@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+package everstack.v1.gateway;
+
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/everstacklabs/everstack/proto/everstack/v1;gateway";

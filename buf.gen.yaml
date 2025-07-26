@@ -1,0 +1,23 @@
+version: v2
+plugins:
+  - remote: buf.build/protocolbuffers/go:v1.36.5
+    out: .artifacts/grpc
+  - remote: buf.build/grpc/go:v1.5.1
+    out: .artifacts/grpc
+  - remote: buf.build/grpc-ecosystem/gateway:v2.26.1
+    out: .artifacts/grpc
+    opt:
+      - allow_delete_body=true
+  - remote: buf.build/grpc-ecosystem/openapiv2:v2.26.3
+    out: .artifacts/grpc
+    opt:
+      - allow_delete_body=true
+  - remote: buf.build/bufbuild/protoschema-jsonschema:v0.3.1
+    out: .artifacts/grpc/mfjson
+    opt:
+      - allow_delete_body=true
+  - remote: buf.build/bufbuild/validate-go:v1.2.1
+    out: .artifacts/grpc
+  - remote: buf.build/community/google-gnostic-openapi:v0.7.0
+    out: .artifacts/grpc/openapi
+

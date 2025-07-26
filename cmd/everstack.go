@@ -1,0 +1,179 @@
+package cmd
+
+import (
+	_ "embed"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/everstacklabs/everstack/cmd/build"
+	"github.com/everstacklabs/everstack/cmd/config/gateway"
+	"github.com/everstacklabs/everstack/cmd/serve"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+)
+
+var (
+	configFiles []string
+
+	//go:embed config/gateway/defaults/server.yaml
+	serverDefaults []byte
+
+	//go:embed config/gateway/defaults/models.yaml
+	modelsDefaults []byte
+
+	//go:embed config/gateway/defaults/providers.yaml
+	providersDefaults []byte
+
+	//go:embed config/gateway/defaults/guardrails.yaml
+	guardrailsDefaults []byte
+
+	//go:embed config/gateway/defaults/alerts.yaml
+	alertsDefaults []byte
+
+	//go:embed config/gateway/defaults/agents.yaml
+	agentsDefaults []byte
+)
+
+func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server) *cobra.Command {
+	rootCmd := &cobra.Command{
+		Use:   "mf",
+		Short: "The Everstack CLI lets you interact with Everstack",
+		Long:  "The Everstack CLI lets you interact with Everstack",
+		// RunE: func(cmd *cobra.Command, args []string) error {
+		// 	return errors.New("Welcome to Everstack CLI, {username from zitadel}")
+		// },
+		Version: build.Version(),
+	}
+	viper.AutomaticEnv()
+	viper.SetEnvPrefix("MF")
+	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
+	viper.SetConfigType("yaml")
+
+	cobra.OnInitialize(initConfig, initDefaults)
+
+	rootCmd.PersistentFlags().StringArrayVar(&configFiles, "config", nil, "path to config file to overwrite system defaults")
+
+	// Create embedded defaults from the go:embed data
+	embeddedDefaults := &serve.EmbeddedDefaults{
+		Server:     serverDefaults,
+		Models:     modelsDefaults,
+		Providers:  providersDefaults,
+		Guardrails: guardrailsDefaults,
+		Alerts:     alertsDefaults,
+		Agents:     agentsDefaults,
+	}
+
+	rootCmd.AddCommand(serve.New(server, embeddedDefaults))
+	return rootCmd
+}
+
+func initConfig() {
+	for _, f := range configFiles {
+		viper.SetConfigFile(f)
+		err := viper.MergeInConfig()
+		logger.WithFields("file", f).OnError(err).Warn("Unable to read config file")
+	}
+}
+
+func initDefaults() {
+	// Load default configurations using go:embed
+	defaults, err := loadEmbeddedDefaults()
+	if err != nil {
+		logger.WithFields("error", err).Fatal("Failed to load embedded defaults")
+	}
+
+	// Validate the loaded configurations
+	if err := gateway.ValidateDefaultConfigs(defaults); err != nil {
+		logger.WithFields("error", err).Warn("Default configurations validation failed")
+	}
+
+	// Merge the loaded defaults with viper
+	mergeDefaultsWithViper(defaults)
+}
+
+// loadEmbeddedDefaults loads default configurations using go:embed
+func loadEmbeddedDefaults() (*gateway.DefaultConfigs, error) {
+	defaults := &gateway.DefaultConfigs{}
+
+	// Load server defaults
+	if len(serverDefaults) > 0 {
+		defaults.Server = serverDefaults
+	} else {
+		return nil, fmt.Errorf("server defaults not found")
+	}
+
+	// Load models defaults
+	if len(modelsDefaults) > 0 {
+		defaults.Models = modelsDefaults
+	} else {
+		return nil, fmt.Errorf("models defaults not found")
+	}
+
+	// Load providers defaults
+	if len(providersDefaults) > 0 {
+		defaults.Providers = providersDefaults
+	} else {
+		return nil, fmt.Errorf("providers defaults not found")
+	}
+
+	// Load guardrails defaults
+	if len(guardrailsDefaults) > 0 {
+		defaults.Guardrails = guardrailsDefaults
+	} else {
+		return nil, fmt.Errorf("guardrails defaults not found")
+	}
+
+	// Load alerts defaults
+	if len(alertsDefaults) > 0 {
+		defaults.Alerts = alertsDefaults
+	} else {
+		return nil, fmt.Errorf("alerts defaults not found")
+	}
+
+	// Load agents defaults (optional)
+	if len(agentsDefaults) > 0 {
+		defaults.Agents = agentsDefaults
+	} else {
+		fmt.Printf("Warning: agents defaults not found, skipping\n")
+	}
+
+	return defaults, nil
+}
+
+// mergeDefaultsWithViper merges the loaded default configurations with viper
+func mergeDefaultsWithViper(defaults *gateway.DefaultConfigs) {
+	// For now, we'll just store the defaults in viper as raw data
+	// When you implement each component, you can load them individually
+
+	// Store server defaults
+	if len(defaults.Server) > 0 {
+		viper.Set("defaults.server", string(defaults.Server))
+	}
+
+	// Store models defaults
+	if len(defaults.Models) > 0 {
+		viper.Set("defaults.models", string(defaults.Models))
+	}
+
+	// Store providers defaults
+	if len(defaults.Providers) > 0 {
+		viper.Set("defaults.providers", string(defaults.Providers))
+	}
+
+	// Store guardrails defaults
+	if len(defaults.Guardrails) > 0 {
+		viper.Set("defaults.guardrails", string(defaults.Guardrails))
+	}
+
+	// Store alerts defaults
+	if len(defaults.Alerts) > 0 {
+		viper.Set("defaults.alerts", string(defaults.Alerts))
+	}
+
+	// Store agents defaults
+	if len(defaults.Agents) > 0 {
+		viper.Set("defaults.agents", string(defaults.Agents))
+	}
+}
