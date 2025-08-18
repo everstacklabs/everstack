@@ -6,6 +6,7 @@ import (
 	"connectrpc.com/connect"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
+	"github.com/everstacklabs/everstack/internal/database"
 )
 
 type AuthPolicy struct {
@@ -14,8 +15,10 @@ type AuthPolicy struct {
 }
 
 type Registry struct {
-	m2m map[string]struct{}
-	jwt map[string]struct{}
+	m2m    map[string]struct{}
+	jwt    map[string]struct{}
+	DBConn *database.Conn
+	Writer database.Writer
 }
 
 func New(policy AuthPolicy) *Registry {
@@ -40,6 +43,12 @@ func (r *Registry) match(set map[string]struct{}, procOrPrefix string) bool {
 		}
 	}
 	return false
+}
+
+// SetDatabase wires a database connection and writer into the registry for later use.
+func (r *Registry) SetDatabase(conn *database.Conn, writer database.Writer) {
+	r.DBConn = conn
+	r.Writer = writer
 }
 
 // BuildInterceptors returns the interceptor chain for a service based on policy.

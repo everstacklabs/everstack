@@ -69,6 +69,7 @@ func MustNewConfig(v *viper.Viper, embeddedDefaults *EmbeddedDefaults) *validato
 		Server:   serverConfig,
 		Gateway:  gatewayConfig,
 		Features: userConfig.Features,
+		Database: userConfig.Database,
 		// Other components will be loaded as you implement them
 	}
 

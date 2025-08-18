@@ -56,26 +56,70 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("messages must contain at least 1 message"))
 	}
 	if norm.Stream {
-		// Mid-stream fallback: try primary, on retryable error continue with next alias
-		aliases := []string{model}
-		for _, a := range base.fallbackAliasOrder(ctx) {
-			if a != "" && a != model {
-				aliases = append(aliases, a)
+		// Streaming: mid-stream fallback with per-step timeout/backoff/attempts
+		steps := base.fallbackPlan(ctx)
+		if len(steps) == 0 {
+			steps = []FallbackStep{{Aliases: []string{model}, Strategy: "priority"}}
+		} else {
+			// Ensure primary alias is first in plan if absent
+			hasPrimary := false
+			for _, st := range steps {
+				for _, al := range st.Aliases {
+					if al == model {
+						hasPrimary = true
+						break
+					}
+				}
+			}
+			if !hasPrimary {
+				steps = append([]FallbackStep{{Aliases: []string{model}, Strategy: "priority"}}, steps...)
 			}
 		}
 		var lastErr error
-		for _, alias := range aliases {
-			r := norm
-			r.Model = alias
-			err := gw.HandleChatStream(ctx, base.router, r, func(c gw.ChatResponseChunk) error { return send(toProtoResponseFromChunk(c)) })
-			if err == nil {
-				return nil
+		for _, step := range steps {
+			for _, alias := range step.Aliases {
+				attempts := step.MaxAttempts
+				if attempts <= 0 {
+					attempts = 1
+				}
+				for a := 1; a <= attempts; a++ {
+					start := time.Now()
+					tx := ctx
+					var cancel context.CancelFunc = func() {}
+					if step.TimeoutMs > 0 {
+						tx, cancel = context.WithTimeout(ctx, time.Duration(step.TimeoutMs)*time.Millisecond)
+					}
+					r := norm
+					r.Model = alias
+					err := gw.HandleChatStream(tx, base.router, r, func(c gw.ChatResponseChunk) error { return send(toProtoResponseFromChunk(c)) })
+					elapsed := time.Since(start)
+					if cancel != nil {
+						cancel()
+					}
+					if err == nil {
+						logger.WithFields(
+							"metric", "gateway_stream_success_latency_ms",
+							"alias", alias,
+							"attempt", a,
+							"elapsed_ms", elapsed.Milliseconds(),
+						).Info("metric: stream success")
+						return nil
+					}
+					lastErr = err
+					logger.WithFields(
+						"alias", alias,
+						"attempt", a,
+						"elapsed_ms", elapsed.Milliseconds(),
+						"retryable", retrypolicy.IsRetryable(err),
+					).Warn("stream attempt failed")
+					if !retrypolicy.IsRetryable(err) || a == attempts {
+						break
+					}
+					if step.BackoffMs > 0 {
+						time.Sleep(time.Duration(step.BackoffMs) * time.Millisecond)
+					}
+				}
 			}
-			lastErr = err
-			if !retrypolicy.IsRetryable(err) {
-				return err
-			}
-			// continue to next alias
 		}
 		if lastErr != nil {
 			return lastErr
@@ -131,9 +175,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				cancel()
 				return send(toProtoResponse(rr))
 			case <-tx.Done():
-				// context canceled; continue
-			default:
-				// If no immediate success, drain errors and continue after small window
+				// timeout/cancel without success; proceed to next step
 				cancel()
 			}
 			continue
@@ -154,18 +196,33 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				if step.TimeoutMs > 0 {
 					tx, cancel = context.WithTimeout(ctx, time.Duration(step.TimeoutMs)*time.Millisecond)
 				}
+				start := time.Now()
 				r := norm
 				r.Model = alias
 				if rr, e := gw.HandleChat(tx, base.router, r); e == nil {
 					if cancel != nil {
 						cancel()
 					}
+					elapsed := time.Since(start)
+					logger.WithFields(
+						"metric", "gateway_unary_success_latency_ms",
+						"alias", alias,
+						"attempt", a,
+						"elapsed_ms", elapsed.Milliseconds(),
+					).Info("metric: unary success")
 					return send(toProtoResponse(rr))
 				} else {
 					last = e
 					if cancel != nil {
 						cancel()
 					}
+					elapsed := time.Since(start)
+					logger.WithFields(
+						"alias", alias,
+						"attempt", a,
+						"elapsed_ms", elapsed.Milliseconds(),
+						"retryable", retrypolicy.IsRetryable(e),
+					).Warn("unary attempt failed")
 					if !retrypolicy.IsRetryable(e) || a == attempts {
 						break
 					}

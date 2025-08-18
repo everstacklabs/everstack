@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -15,6 +16,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/database/dialect"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/gorilla/mux"
@@ -24,16 +27,117 @@ import (
 )
 
 func startAPI(ctx context.Context, config *validator.Config, router *mux.Router) (*api.API, error) {
-	router.Use(middleware.WithOrigin(config.Server.Config.ExternalSecure, config.Server.CORS.AllowedHeaders, config.Server.Config.InstanceHostHeaders, config.Server.Config.PublicHostHeaders))
+	// Safely apply CORS/origin middleware if server config is present
+	if config != nil && config.Server != nil {
+		allowed := config.Server.CORS.AllowedHeaders
+		if allowed == nil {
+			allowed = []string{"*"}
+		}
+		router.Use(middleware.WithOrigin(
+			config.Server.Config.ExternalSecure,
+			allowed,
+			config.Server.Config.InstanceHostHeaders,
+			config.Server.Config.PublicHostHeaders,
+		))
+	}
 
-	tlsConfig, err := config.Server.TLS.Config()
-	if err != nil {
-		return nil, err
+	// TLS is optional; guard nil
+	var tlsConfig *tls.Config
+	if config != nil && config.Server != nil && config.Server.TLS.Enabled {
+		c, err := config.Server.TLS.Config()
+		if err != nil {
+			return nil, err
+		}
+		tlsConfig = c
+	}
+
+	// Initialize database from config (optional)
+	if config != nil && config.Database != nil && config.Database.Type != "" {
+		var dbc database.Config
+		switch strings.ToLower(config.Database.Type) {
+		case "postgres":
+			dbc = database.Config{Type: database.TypePostgres, DSN: config.Database.Postgres.DSN, MaxOpen: config.Database.Postgres.MaxOpen, MaxIdle: config.Database.Postgres.MaxIdle}
+		case "clickhouse":
+			dbc = database.Config{Type: database.TypeClickHouse, DSN: config.Database.ClickHouse.DSN, MaxOpen: config.Database.ClickHouse.MaxOpen, MaxIdle: config.Database.ClickHouse.MaxIdle}
+		case "memory":
+			dbc = database.Config{Type: database.TypeMemory}
+		}
+		if dbc.Type != "" {
+			conn, err := database.Open(ctx, dbc)
+			if err != nil {
+				return nil, fmt.Errorf("failed to open database connection: %w", err)
+			}
+
+			// Test connection with ping
+			if conn.RW != nil {
+				if err := conn.RW.PingContext(ctx); err != nil {
+					return nil, fmt.Errorf("database ping failed: %w", err)
+				}
+				logger.Infof("database connection successful: %s", dbc.Type)
+
+				// Create dialect and ensure schema
+				var d dialect.Dialect
+				if dbc.Type == database.TypePostgres {
+					d = dialect.Postgres{}
+				}
+				if dbc.Type == database.TypeClickHouse {
+					d = dialect.ClickHouse{}
+				}
+				// if d != nil {
+				// 	if err := d.EnsureSchema(ctx, conn.RW); err != nil {
+				// 		return nil, fmt.Errorf("failed to ensure database schema: %w", err)
+				// 	}
+				// 	logger.Infof("database schema verified: %s", dbc.Type)
+
+				// 	// Test basic operations - count events table
+				// 	var count int
+				// 	query := "SELECT COUNT(*) FROM events"
+				// 	if err := conn.RW.GetContext(ctx, &count, query); err != nil {
+				// 		logger.Warnf("failed to query events table: %v", err)
+				// 	} else {
+				// 		logger.Infof("events table ready: %d existing records", count)
+				// 	}
+
+				// 	// Test write operation with a simple database health check event
+				// 	writer := database.NewSQLWriter(conn, d)
+				// 	testEvent := database.Event{
+				// 		Stream:    "system",
+				// 		ID:        "health-check-" + fmt.Sprintf("%d", time.Now().Unix()),
+				// 		Type:      "health.check",
+				// 		Payload:   []byte(`{"status":"ok","timestamp":"` + time.Now().Format(time.RFC3339) + `"}`),
+				// 		CreatedAt: time.Now().Unix(),
+				// 	}
+				// 	if err := writer.Append(ctx, testEvent); err != nil {
+				// 		logger.Warnf("failed to write test event: %v", err)
+				// 	} else {
+				// 		logger.Infof("database write test successful")
+				// 	}
+				// }
+			}
+			logger.Infof("database configured: %s", dbc.Type)
+		}
 	}
 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
-	ctx = context.WithValue(ctx, "gateway_config", config.Gateway)
-	ctx = context.WithValue(ctx, "features_config", config.Features)
+	if config != nil {
+		ctx = context.WithValue(ctx, "gateway_config", config.Gateway)
+		ctx = context.WithValue(ctx, "features_config", config.Features)
+	}
+	// Build API with safe defaults if server config is partially missing
+	port := uint16(8089)
+	externalDomain := "localhost"
+	allowedHeaders := []string{"*"}
+	if config != nil && config.Server != nil {
+		if config.Server.Config.Port != 0 {
+			port = uint16(config.Server.Config.Port)
+		}
+		if config.Server.Config.ExternalDomain != "" {
+			externalDomain = config.Server.Config.ExternalDomain
+		}
+		if config.Server.CORS.AllowedHeaders != nil {
+			allowedHeaders = append([]string{}, append(config.Server.CORS.AllowedHeaders, config.Server.Config.InstanceHostHeaders...)...)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

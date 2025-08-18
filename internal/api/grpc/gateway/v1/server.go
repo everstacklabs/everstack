@@ -247,14 +247,20 @@ func (s *Server) selectOmittedModel(ctx context.Context) string {
 	if s.cfg == nil || !s.cfg.LoadBalancer.Enabled {
 		return s.defaultModel()
 	}
-	// Build provider -> aliases from config
+	// Strategy switch
+	strategy := strings.ToLower(s.cfg.LoadBalancer.Strategy)
+
+	// Build provider -> aliases from config and a flat alias list
 	provToAliases := make(map[string][]string)
 	providerList := make([]string, 0)
 	seenProv := make(map[string]struct{})
+	aliasList := make([]string, 0)
 	for _, mc := range s.cfg.Models {
 		prov := strings.ToLower(mc.Provider)
 		for _, m := range mc.Model {
-			provToAliases[prov] = append(provToAliases[prov], strings.ToLower(m))
+			al := strings.ToLower(m)
+			provToAliases[prov] = append(provToAliases[prov], al)
+			aliasList = append(aliasList, al)
 		}
 		if _, ok := seenProv[prov]; !ok {
 			providerList = append(providerList, prov)
@@ -263,6 +269,23 @@ func (s *Server) selectOmittedModel(ctx context.Context) string {
 	}
 	if len(providerList) == 0 {
 		return s.defaultModel()
+	}
+
+	// priority: always choose default model
+	if strategy == "priority" {
+		return s.defaultModel()
+	}
+
+	// round_robin: rotate deterministically across all aliases using sticky key
+	if strategy == "round_robin" && len(aliasList) > 0 {
+		key := s.hashKeyFromContext(ctx)
+		if key == "" {
+			key = time.Now().UTC().Format(time.RFC3339Nano)
+		}
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(key))
+		idx := int(h.Sum32() % uint32(len(aliasList)))
+		return aliasList[idx]
 	}
 
 	// Build cumulative weights
