@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package everstack.api_key.v1;
+
+import "google/protobuf/struct.proto";
+import "everstack/api_key/v1/api_key.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1;api_key";
+
+service ApiKeyService {
+  rpc CreateApiKey(CreateApiKeyRequest) returns (CreateApiKeyResponse);
+  rpc DeleteApiKey(DeleteApiKeyRequest) returns (DeleteApiKeyResponse);
+  rpc GetApiKey(GetApiKeyRequest) returns (GetApiKeyResponse);
+  rpc ListApiKeys(ListApiKeysRequest) returns (ListApiKeysResponse);
+}

@@ -1,0 +1,363 @@
+package openai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+)
+
+// Provider implements gw.Provider for OpenAI models.
+type Provider struct {
+	cfg    Config
+	client *http.Client
+}
+
+func NewProvider(cfg Config) *Provider {
+	cli := cfg.HTTPClient
+	if cli == nil {
+		cli = http.DefaultClient
+	}
+	// BaseURL should be provided by bootstrap via provider catalog; do not hardcode here.
+	return &Provider{cfg: cfg, client: cli}
+}
+
+func (p *Provider) Name() string { return "openai" }
+
+func (p *Provider) SupportsModel(model string) bool {
+	if len(p.cfg.SupportedModels) == 0 {
+		return strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "text-embedding-")
+	}
+	model = strings.ToLower(model)
+	for _, m := range p.cfg.SupportedModels {
+		if strings.ToLower(m) == model {
+			return true
+		}
+	}
+	return false
+}
+
+// OpenAI Chat API payloads
+type oaChatMessage struct {
+	Role    string          `json:"role"`
+	Content []oaContentPart `json:"content"`
+}
+
+type oaContentPart struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	ImageURL any    `json:"image_url,omitempty"`
+}
+
+type oaChatRequest struct {
+	Model       string          `json:"model"`
+	Messages    []oaChatMessage `json:"messages"`
+	Temperature float64         `json:"temperature,omitempty"`
+	TopP        float64         `json:"top_p,omitempty"`
+	MaxTokens   int             `json:"max_tokens,omitempty"`
+	Stop        []string        `json:"stop,omitempty"`
+	Stream      bool            `json:"stream,omitempty"`
+}
+
+type oaChatChoice struct {
+	Index   int `json:"index"`
+	Message struct {
+		Role    string      `json:"role"`
+		Content interface{} `json:"content"` // string or []parts
+	} `json:"message"`
+	FinishReason string `json:"finish_reason"`
+}
+
+type oaChatResponse struct {
+	ID      string         `json:"id"`
+	Created int64          `json:"created"`
+	Model   string         `json:"model"`
+	Choices []oaChatChoice `json:"choices"`
+	Usage   struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+	} `json:"usage"`
+}
+
+func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
+	msgs := make([]oaChatMessage, 0, len(req.Messages))
+	for _, m := range req.Messages {
+		parts := make([]oaContentPart, 0, len(m.Content))
+		for _, c := range m.Content {
+			switch c.Type {
+			case "text":
+				if c.Text != nil {
+					parts = append(parts, oaContentPart{Type: "text", Text: *c.Text})
+				}
+			case "image_url":
+				if c.ImageURL != nil {
+					parts = append(parts, oaContentPart{Type: "image_url", ImageURL: map[string]string{"url": *c.ImageURL}})
+				}
+			}
+		}
+		msgs = append(msgs, oaChatMessage{Role: string(m.Role), Content: parts})
+	}
+	return oaChatRequest{
+		Model:       req.Model,
+		Messages:    msgs,
+		Temperature: req.Sampling.Temperature,
+		TopP:        req.Sampling.TopP,
+		MaxTokens:   req.Sampling.MaxTokens,
+		Stop:        req.Sampling.Stop,
+		Stream:      req.Stream,
+	}
+}
+
+func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	if strings.TrimSpace(p.cfg.APIKey) == "" {
+		return gw.ChatCompletionResponse{}, fmt.Errorf("openai api key not provided")
+	}
+	if req.Stream {
+		return gw.ChatCompletionResponse{}, gw.ErrNotImplemented("chat_stream_unary")
+	}
+	payload := toOAChatRequest(req)
+	buf, _ := json.Marshal(payload)
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
+	if err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
+	p.setHeaders(httpReq.Header)
+
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return gw.ChatCompletionResponse{}, errors.New("openai chat error: " + string(b))
+	}
+	var oa oaChatResponse
+	if err := json.NewDecoder(resp.Body).Decode(&oa); err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
+	return p.toGatewayChatResponse(oa), nil
+}
+
+func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+	if strings.TrimSpace(p.cfg.APIKey) == "" {
+		return fmt.Errorf("openai api key not provided")
+	}
+	payload := toOAChatRequest(req)
+	payload.Stream = true
+	buf, _ := json.Marshal(payload)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
+	if err != nil {
+		return err
+	}
+	p.setHeaders(httpReq.Header)
+
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return errors.New("openai chat stream error: " + string(b))
+	}
+	// OpenAI streams JSON lines prefixed by "data: ", ending with [DONE]
+	scanner := newSSEScanner(resp.Body)
+	for scanner.Scan() {
+		data := scanner.Data()
+		if data == "[DONE]" {
+			return nil
+		}
+		var partial struct {
+			ID      string `json:"id"`
+			Created int64  `json:"created"`
+			Model   string `json:"model"`
+			Choices []struct {
+				Index int `json:"index"`
+				Delta struct {
+					Content interface{} `json:"content"`
+				} `json:"delta"`
+				FinishReason string `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal([]byte(data), &partial); err != nil {
+			return err
+		}
+		chunk := gw.ChatResponseChunk{ID: partial.ID, Created: time.Unix(partial.Created, 0).UTC(), Model: partial.Model}
+		for _, ch := range partial.Choices {
+			var parts []gw.ContentPart
+			switch v := ch.Delta.Content.(type) {
+			case string:
+				if v != "" {
+					parts = append(parts, gw.Text(v))
+				}
+			case []interface{}:
+				for _, pv := range v {
+					if pm, ok := pv.(map[string]interface{}); ok {
+						if t, ok := pm["type"].(string); ok && t == "text" {
+							if txt, ok := pm["text"].(string); ok {
+								parts = append(parts, gw.Text(txt))
+							}
+						}
+					}
+				}
+			}
+			chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{Index: ch.Index, Delta: gw.Message{Role: gw.RoleAssistant, Content: parts}, FinishReason: ch.FinishReason})
+		}
+		if err := onChunk(chunk); err != nil {
+			return err
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
+	if strings.TrimSpace(p.cfg.APIKey) == "" {
+		return gw.EmbeddingsResponse{}, fmt.Errorf("openai api key not provided")
+	}
+	payload := struct {
+		Model string `json:"model"`
+		Input string `json:"input"`
+	}{Model: req.Model, Input: req.Input}
+	buf, _ := json.Marshal(payload)
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/embeddings", bytes.NewReader(buf))
+	if err != nil {
+		return gw.EmbeddingsResponse{}, err
+	}
+	p.setHeaders(hreq.Header)
+	resp, err := p.client.Do(hreq)
+	if err != nil {
+		return gw.EmbeddingsResponse{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return gw.EmbeddingsResponse{}, errors.New("openai embeddings error: " + string(b))
+	}
+	var parsed struct {
+		Data []struct {
+			Embedding []float64 `json:"embedding"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		return gw.EmbeddingsResponse{}, err
+	}
+	if len(parsed.Data) == 0 {
+		return gw.EmbeddingsResponse{}, errors.New("no embedding returned")
+	}
+	return gw.EmbeddingsResponse{Embedding: parsed.Data[0].Embedding}, nil
+}
+
+func (p *Provider) setHeaders(h http.Header) {
+	h.Set("Authorization", "Bearer "+p.cfg.APIKey)
+	if p.cfg.Organization != "" {
+		h.Set("OpenAI-Organization", p.cfg.Organization)
+	}
+	if p.cfg.Project != "" {
+		h.Set("OpenAI-Project", p.cfg.Project)
+	}
+	h.Set("Content-Type", "application/json")
+}
+
+func (p *Provider) toGatewayChatResponse(oa oaChatResponse) gw.ChatCompletionResponse {
+	choices := make([]gw.Choice, 0, len(oa.Choices))
+	for _, c := range oa.Choices {
+		var parts []gw.ContentPart
+		switch v := c.Message.Content.(type) {
+		case string:
+			if v != "" {
+				parts = append(parts, gw.Text(v))
+			}
+		case []interface{}:
+			for _, pv := range v {
+				if pm, ok := pv.(map[string]interface{}); ok && pm["type"] == "text" {
+					if txt, ok := pm["text"].(string); ok {
+						parts = append(parts, gw.Text(txt))
+					}
+				}
+			}
+		}
+		choices = append(choices, gw.Choice{
+			Index:        c.Index,
+			Message:      gw.Message{Role: gw.RoleAssistant, Content: parts},
+			FinishReason: c.FinishReason,
+		})
+	}
+	return gw.ChatCompletionResponse{
+		ID:      oa.ID,
+		Created: time.Unix(oa.Created, 0).UTC(),
+		Model:   oa.Model,
+		Choices: choices,
+		Usage: gw.Usage{
+			PromptTokens:     oa.Usage.PromptTokens,
+			CompletionTokens: oa.Usage.CompletionTokens,
+			TotalTokens:      oa.Usage.TotalTokens,
+		},
+	}
+}
+
+// Minimal SSE scanner for lines starting with "data: ".
+type sseScanner struct {
+	r    io.Reader
+	buf  []byte
+	err  error
+	data string
+}
+
+func newSSEScanner(r io.Reader) *sseScanner { return &sseScanner{r: r, buf: make([]byte, 0, 64*1024)} }
+
+func (s *sseScanner) Scan() bool {
+	if s.err != nil {
+		return false
+	}
+	// Read until newline; accumulate into buf
+	var tmp [4096]byte
+	s.buf = s.buf[:0]
+	for {
+		n, err := s.r.Read(tmp[:])
+		if n > 0 {
+			// Append and try to split on \n
+			s.buf = append(s.buf, tmp[:n]...)
+			if i := bytes.IndexByte(s.buf, '\n'); i >= 0 {
+				line := strings.TrimSpace(string(s.buf[:i]))
+				s.buf = s.buf[i+1:]
+				if strings.HasPrefix(line, "data: ") {
+					s.data = strings.TrimPrefix(line, "data: ")
+					return true
+				}
+				// skip non-data lines
+				return s.Scan()
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				if len(s.buf) > 0 {
+					line := strings.TrimSpace(string(s.buf))
+					s.buf = s.buf[:0]
+					if strings.HasPrefix(line, "data: ") {
+						s.data = strings.TrimPrefix(line, "data: ")
+						return true
+					}
+				}
+				return false
+			}
+			s.err = err
+			return false
+		}
+	}
+}
+
+func (s *sseScanner) Data() string { return s.data }
+func (s *sseScanner) Err() error   { return s.err }

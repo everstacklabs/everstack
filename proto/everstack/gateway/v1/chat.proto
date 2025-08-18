@@ -1,0 +1,92 @@
+syntax = "proto3";
+
+package everstack.gateway.v1;
+
+import "google/protobuf/struct.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1;gateway";
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_SYSTEM = 1;
+  ROLE_USER = 2;
+  ROLE_ASSISTANT = 3;
+  ROLE_FUNCTION = 4;
+  ROLE_TOOL = 5;
+}
+
+message ContentPart {
+  string type = 1; // "text", "image_url"
+  oneof data {
+    string text = 2;
+    string image_url = 3;
+    string file_id = 4;
+    string tool_call_id = 5;
+    string function_call = 6;
+  }
+}
+
+message Message {
+  Role role = 1;
+  repeated ContentPart content = 2;
+}
+
+message SamplingParams {
+  float temperature = 1;
+  float top_p = 2;
+  int32 max_tokens = 3;
+  repeated string stop = 4;
+}
+
+message Usage {
+  int32 prompt_tokens = 1;
+  int32 completion_tokens = 2;
+  int32 total_tokens = 3;
+}
+
+message Choice {
+  int32 index = 1;
+  Message message = 2;
+  string finish_reason = 3; // "stop", "length", etc.
+}
+
+message ChoiceDelta {
+  int32 index = 1;
+  Message delta = 2; // partial assistant content (typically a text chunk)
+  string finish_reason = 3;
+}
+
+message ChatResponseChunk {
+  string id = 1;
+  int64 created = 2;
+  string model = 3;
+  repeated ChoiceDelta choices = 4;
+}
+
+message ChatCompletionRequest {
+  // Model name as shown in gateway.yaml (e.g., "gpt-4o-mini")
+  string model = 1;
+
+  // Required conversation context
+  repeated Message messages = 2;
+
+  // Optional per-call overrides (override gateway.yaml defaults)
+  SamplingParams sampling = 3;
+
+  // Optional: request JSON response shaping (future-friendly)
+  google.protobuf.Struct response_format = 4;
+
+  // Streaming hint; use ChatStream for true streaming
+  bool stream = 5;
+
+  // Optional per-call metadata/tags
+  google.protobuf.Struct metadata = 6;
+}
+
+message ChatCompletionResponse {
+  string id = 1;
+  int64 created = 2; // epoch seconds
+  string model = 3;
+  repeated Choice choices = 4;
+  Usage usage = 5;
+}

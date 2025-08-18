@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package everstack.gateway.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1;gateway";
+
+message GetGatewayRequest {
+  string id = 1;
+}
+
+message GetGatewayResponse {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+}

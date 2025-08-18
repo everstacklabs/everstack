@@ -1,5 +1,5 @@
 # Default server configurations for the LLM Gateway
-
+# These are pre-configured server settings that users cannot override
 server:
   # Server configuration
   config:
@@ -7,6 +7,10 @@ server:
     external_port: 8089
     external_domain: "localhost"
     external_secure: false
+    public_host_headers:
+      - "x-forwarded-host"
+    instance_host_headers:
+      - "x-forwarded-host"
 
   # Logging configuration
   log:
@@ -20,6 +24,7 @@ server:
     type: "otel" # otel, none
     enabled: true
     port: 9090
+    path: "/metrics" # or any other path
     interval: "15s"
 
   # Tracing configuration
@@ -81,10 +86,12 @@ server:
       - "OPTIONS"
     allowed_headers:
       - "*"
+    exposed_headers: [] # Can be used to set custom headers
     allow_credentials: false
     max_age: "86400s"
 
   # Custom headers configuration
+  # TODO: Decide if we need this - we already have the cors configuration and we can use that to set custom headers
   custom_headers:
     enabled: false
     headers: []

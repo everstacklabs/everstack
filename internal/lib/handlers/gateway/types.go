@@ -1,0 +1,100 @@
+package gateway
+
+import "time"
+
+// MessageRole represents who authored a message in a conversation.
+type MessageRole string
+
+const (
+	RoleSystem    MessageRole = "system"
+	RoleUser      MessageRole = "user"
+	RoleAssistant MessageRole = "assistant"
+	RoleFunction  MessageRole = "function"
+	RoleTool      MessageRole = "tool"
+)
+
+// ContentPart represents a single piece of content within a message.
+// Types can be: "text", "image_url", etc.
+type ContentPart struct {
+	Type         string  `json:"type"`
+	Text         *string `json:"text,omitempty"`
+	ImageURL     *string `json:"image_url,omitempty"`
+	FileID       *string `json:"file_id,omitempty"`
+	ToolCallID   *string `json:"tool_call_id,omitempty"`
+	FunctionCall *string `json:"function_call,omitempty"`
+}
+
+// Message represents a chat message with potentially multi-part content (text, images, etc.).
+type Message struct {
+	Role    MessageRole   `json:"role"`
+	Content []ContentPart `json:"content"`
+}
+
+// SamplingParams configures how models should sample tokens.
+type SamplingParams struct {
+	Temperature      float64  `json:"temperature,omitempty"`
+	TopP             float64  `json:"top_p,omitempty"`
+	MaxTokens        int      `json:"max_tokens,omitempty"`
+	Stop             []string `json:"stop,omitempty"`
+	FrequencyPenalty float64  `json:"frequency_penalty,omitempty"`
+	PresencePenalty  float64  `json:"presence_penalty,omitempty"`
+}
+
+// Usage describes token usage for a request.
+type Usage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+// Choice represents a single non-streaming choice from the model.
+type Choice struct {
+	Index        int     `json:"index"`
+	Message      Message `json:"message"`
+	FinishReason string  `json:"finish_reason,omitempty"`
+}
+
+// ChoiceDelta represents a streaming delta for a single choice index.
+type ChoiceDelta struct {
+	Index        int     `json:"index"`
+	Delta        Message `json:"delta"`
+	FinishReason string  `json:"finish_reason,omitempty"`
+}
+
+// ChatCompletionRequest is the normalized chat request shape across providers.
+type ChatCompletionRequest struct {
+	Model    string                 `json:"model"`
+	Messages []Message              `json:"messages"`
+	Sampling SamplingParams         `json:"sampling,omitempty"`
+	Stream   bool                   `json:"stream,omitempty"`
+	Metadata map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// ChatCompletionResponse is the normalized non-streaming response shape.
+type ChatCompletionResponse struct {
+	ID      string    `json:"id"`
+	Created time.Time `json:"created"`
+	Model   string    `json:"model"`
+	Choices []Choice  `json:"choices"`
+	Usage   Usage     `json:"usage"`
+}
+
+// ChatResponseChunk is the normalized streaming chunk shape.
+type ChatResponseChunk struct {
+	ID      string        `json:"id"`
+	Created time.Time     `json:"created"`
+	Model   string        `json:"model"`
+	Choices []ChoiceDelta `json:"choices"`
+}
+
+// EmbeddingsRequest represents a single embedding generation request.
+type EmbeddingsRequest struct {
+	Model    string                 `json:"model"`
+	Input    string                 `json:"input"`
+	Metadata map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// EmbeddingsResponse is a normalized embedding output.
+type EmbeddingsResponse struct {
+	Embedding []float64 `json:"embedding"`
+}

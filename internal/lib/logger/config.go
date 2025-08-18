@@ -91,16 +91,19 @@ func (c *Config) parseLevel() error {
 }
 
 const (
-	FormatterText = "text"
-	FormatterJSON = "json"
+	FormatterText    = "text"
+	FormatterJSON    = "json"
+	FormatterBracket = "bracket"
 )
 
 func (c *Config) parseFormatter() error {
 	switch c.Formatter.Format {
 	case FormatterJSON:
 		log.Formatter = &logrus.JSONFormatter{}
-	case FormatterText, "":
-		log.Formatter = &logrus.TextFormatter{}
+	// case FormatterText, "":
+	// 	log.Formatter = &logrus.TextFormatter{}
+	case FormatterBracket, FormatterText, "":
+		log.Formatter = NewDefaultBracketFormatter()
 	default:
 		return fmt.Errorf("%s formatter not supported", c.Formatter)
 	}

@@ -1,0 +1,280 @@
+package api
+
+import (
+	"context"
+	"crypto/tls"
+	"net/http"
+	"sort"
+	"strings"
+
+	"connectrpc.com/connect"
+	"connectrpc.com/grpcreflect"
+	"github.com/gorilla/mux"
+
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
+	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
+	http_util "github.com/everstacklabs/everstack/internal/api/http"
+	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
+	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
+	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/mferrors"
+	"google.golang.org/grpc"
+)
+
+type API struct {
+	port            uint16
+	externalDomain  string
+	health          healthCheck
+	router          *mux.Router
+	hostHeaders     []string
+	connectServices map[string][]string
+	grpcGateway     http.Handler
+	grpcGatewayMux  *runtime.ServeMux
+	grpcEndpoint    string
+	grpcDialOpts    []grpc.DialOption
+	serviceRegistry *registry.Registry
+}
+
+func (a *API) ListGrpcServices() []string {
+	services := make([]string, len(a.connectServices))
+	i := 0
+	for prefix := range a.connectServices {
+		services[i] = strings.Trim(prefix, "/")
+		i++
+	}
+	sort.Strings(services)
+	return services
+}
+
+func (a *API) ListGrpcMethods() []string {
+	methods := make([]string, 0)
+	for service, methodList := range a.connectServices {
+		for _, method := range methodList {
+			methods = append(methods, service+method)
+		}
+	}
+	sort.Strings(methods)
+	return methods
+}
+
+type healthCheck interface {
+	Health(ctx context.Context) error
+}
+
+func NewAPI(
+	ctx context.Context,
+	port uint16,
+	externalDomain string,
+	hostHeaders []string,
+	tlsConfig *tls.Config,
+	router *mux.Router,
+) (_ *API, err error) {
+	api := &API{
+		port:            port,
+		externalDomain:  externalDomain,
+		hostHeaders:     hostHeaders,
+		router:          router,
+		connectServices: make(map[string][]string),
+	}
+
+	api.RegisterHandlerOnPrefix("/debug", api.healthHandler())
+
+	// Initialize a grpc-gateway mux and mount it under / if available.
+	if gw, gwErr := grpcserver.NewGRPCJSONGateway(ctx, externalDomain, port, tlsConfig); gwErr == nil {
+		api.grpcGateway = gw
+		// Capture mux and endpoint from server package for per-service registration
+		api.grpcGatewayMux = grpcserver.GatewayMux()
+		api.grpcEndpoint = grpcserver.GatewayEndpoint()
+		api.grpcDialOpts = grpcserver.GatewayDialOpts()
+		// Mount the gateway under /v1 with SSE selection from gateway config
+		api.RegisterHandlerPrefixes(httpmw.WrapWithSSENegotiationWith(gw, func(r *http.Request) string {
+			fmt := "proto"
+			cfg := apiConfigFromCtx(ctx)
+			if cfg != nil {
+				if df := strings.ToLower(cfg.SSE.DefaultFormat); df != "" {
+					fmt = df
+				}
+				for _, rt := range cfg.SSE.Routes {
+					if strings.HasPrefix(r.URL.Path, rt.Path) {
+						fmt = strings.ToLower(rt.Format)
+						break
+					}
+				}
+			}
+			if h := r.Header.Get("X-SSE-Format"); h != "" {
+				fmt = strings.ToLower(h)
+			}
+			if fmt != "openai" {
+				fmt = "proto"
+			}
+			return fmt
+		}), "/v1")
+	} else {
+		logger.WithError(gwErr).Warn("grpc-gateway initialization failed; continuing without REST gateway")
+	}
+	// Serve OpenAPI JSONs under /openapi
+	api.RegisterHandlerOnPrefix("/openapi", http.StripPrefix("/openapi", http.FileServer(http.Dir("openapi"))))
+	return api, nil
+}
+
+// apiConfigFromCtx retrieves the validated gateway config from context if stored by the caller.
+// Fallback: return nil and selector will use defaults.
+func apiConfigFromCtx(ctx context.Context) *validator.GatewayConfig {
+	// In this codebase, NewAPI is invoked with fully-parsed config elsewhere.
+	// If needed, thread it through context.WithValue at the call site and fetch here.
+	cfg, _ := ctx.Value("gateway_config").(*validator.GatewayConfig)
+	return cfg
+}
+
+func (a *API) serverReflection() {
+	reflector := grpcreflect.NewStaticReflector(a.ListGrpcServices()...)
+	a.RegisterHandlerOnPrefix(grpcreflect.NewHandlerV1(reflector))
+	a.RegisterHandlerOnPrefix(grpcreflect.NewHandlerV1Alpha(reflector))
+}
+
+// EnableServerReflection enables server reflection for ConnectRPC services
+func (a *API) EnableServerReflection() {
+	a.serverReflection()
+}
+
+func (a *API) RegisterService(ctx context.Context, srv grpcserver.Server) error {
+	// Right now we're only supporting connectrpc services and not grpc gateway. If we do decide to go with grpc gateway, we need to add the grpc gateway server to the api and register it here.
+	a.registerConnectServer(srv.(grpcserver.ConnectServer))
+
+	// If the service also exposes grpc-gateway handlers and the mux exists, register them now.
+	if registrable, ok := any(srv).(grpcserver.GatewayRegistrable); ok && a.grpcGatewayMux != nil {
+		if err := registrable.RegisterGateway(ctx, a.grpcGatewayMux, a.grpcEndpoint, a.grpcDialOpts); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
+	var interceptors []connect.Interceptor
+	if a.serviceRegistry != nil {
+		interceptors = a.serviceRegistry.BuildInterceptors(service)
+	} else {
+		interceptors = []connect.Interceptor{
+			middleware.CallDurationHandler(),
+			middleware.ActivityInterceptor(),
+			middleware.LLMActivityInterceptor(),
+			middleware.ValidationHandler(),
+		}
+	}
+	prefix, handler := service.RegisterConnectServer(interceptors...)
+	methods := service.FileDescriptor().Services().Get(0).Methods()
+	methodNames := make([]string, methods.Len())
+	for i := 0; i < methods.Len(); i++ {
+		methodNames[i] = string(methods.Get(i).Name())
+	}
+	a.connectServices[prefix] = methodNames
+	a.RegisterHandlerPrefixes(http_mw.CORSInterceptor(handler), prefix)
+}
+
+// SetRegistry allows wiring a service registry for dynamic interceptor selection.
+func (a *API) SetRegistry(r *registry.Registry) { a.serviceRegistry = r }
+
+// HandleFunc allows registering a [http.HandlerFunc] on an exact
+// path, instead of prefix like RegisterHandlerOnPrefix.
+func (a *API) HandleFunc(path string, f http.HandlerFunc) {
+	a.router.HandleFunc(path, f)
+}
+
+// RegisterHandlerOnPrefix registers a http handler on a path prefix
+// the prefix will not be passed to the actual handler
+func (a *API) RegisterHandlerOnPrefix(prefix string, handler http.Handler) {
+	prefix = strings.TrimSuffix(prefix, "/")
+	subRouter := a.router.PathPrefix(prefix).Name(prefix).Subrouter()
+	subRouter.PathPrefix("").Handler(http.StripPrefix(prefix, handler))
+}
+
+// RegisterHandlerPrefixes registers a http handler on a multiple path prefixes
+// the prefix will remain when calling the actual handler
+func (a *API) RegisterHandlerPrefixes(handler http.Handler, prefixes ...string) {
+	for _, prefix := range prefixes {
+		prefix = strings.TrimSuffix(prefix, "/")
+		subRouter := a.router.PathPrefix(prefix).Name(prefix).Subrouter()
+		subRouter.PathPrefix("").Handler(handler)
+	}
+}
+
+// GRPCGateway exposes the mounted grpc-gateway handler for wrapping.
+func (a *API) GRPCGateway() http.Handler { return a.grpcGateway }
+
+func (a *API) healthHandler() http.Handler {
+	checks := []ValidationFunction{}
+
+	// Only add health check if health interface is implemented
+	if a.health != nil {
+		checks = append(checks, func(ctx context.Context) error {
+			if err := a.health.Health(ctx); err != nil {
+				return mferrors.ThrowInternal(err, "API-DBConn-5003", "DB CONNECTION ERROR")
+			}
+			return nil
+		})
+	}
+
+	handler := http.NewServeMux()
+	handler.HandleFunc("/healthz", handleHealth)
+	handler.HandleFunc("/ready", handleReadiness(checks))
+	handler.HandleFunc("/validate", handleValidate(checks))
+	// handler.Handle("/metrics", metricsExporter())
+
+	return handler
+}
+
+func handleHealth(w http.ResponseWriter, r *http.Request) {
+	_, err := w.Write([]byte("ok"))
+	logger.WithFields(
+		// "traceID", tracing.TraceIDFromCtx(r.Context())
+		"traceID", "1234",
+	).OnError(err).Error("error writing ok for health")
+}
+
+func handleReadiness(checks []ValidationFunction) func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		errs := validate(r.Context(), checks)
+		if len(errs) == 0 {
+			http_util.MarshalJSON(w, "ok", nil, http.StatusOK)
+			return
+		}
+		http_util.MarshalJSON(w, nil, errs[0], http.StatusPreconditionFailed)
+	}
+}
+
+func handleValidate(checks []ValidationFunction) func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		errs := validate(r.Context(), checks)
+		if len(errs) == 0 {
+			http_util.MarshalJSON(w, "ok", nil, http.StatusOK)
+			return
+		}
+		http_util.MarshalJSON(w, errs, nil, http.StatusOK)
+	}
+}
+
+type ValidationFunction func(ctx context.Context) error
+
+func validate(ctx context.Context, validations []ValidationFunction) []error {
+	errs := make([]error, 0)
+	for _, validation := range validations {
+		if err := validation(ctx); err != nil {
+			// logger.WithFields("traceID", tracing.TraceIDFromCtx(ctx)).WithError(err).Error("validation failed")
+			errs = append(errs, err)
+		}
+	}
+	return errs
+}
+
+// func metricsExporter() http.Handler {
+// 	exporter := metrics.GetExporter()
+// 	if exporter == nil {
+// 		return http.NotFoundHandler()
+// 	}
+// 	return exporter
+// }

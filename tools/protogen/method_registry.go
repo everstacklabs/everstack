@@ -19,7 +19,7 @@ func main() {
 	content := `package api
 
 import (
-	"github.com/everstacklabs/everstack/pkg/grpc/everstack/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstacklabs/everstack/v1"
 	"google.golang.org/grpc"
 )
 
@@ -30,10 +30,7 @@ func RegisterServices(s *grpc.Server, service *EverstackService) {
 
 // Available methods for EverstackService:
 // - Health
-// - GetSystemInfo  
-// - CreateProject
-// - GetProject
-// - ListProjects
+// - GetSystemInfo
 `
 
 	// Write the file

@@ -1,0 +1,221 @@
+package validator
+
+import (
+	"fmt"
+	"strings"
+)
+
+// ModelsConfig represents the models configuration from defaults
+type ModelsConfig struct {
+	Providers map[string]ProviderConfig `mapstructure:"providers"`
+}
+
+// ProviderConfig represents a provider configuration
+type ProviderConfig struct {
+	Name   string         `mapstructure:"name"`
+	Models []DefaultModel `mapstructure:"models"`
+}
+
+// DefaultModel represents a model in the defaults
+type DefaultModel struct {
+	Name         string   `mapstructure:"name"`
+	DisplayName  string   `mapstructure:"display_name"`
+	MaxTokens    int      `mapstructure:"max_tokens"`
+	InputCost    float64  `mapstructure:"input_cost_per_1k"`
+	OutputCost   float64  `mapstructure:"output_cost_per_1k"`
+	Capabilities []string `mapstructure:"capabilities"`
+	Status       string   `mapstructure:"status"`
+}
+
+// ModelConfig represents a single model configuration
+type ModelConfig struct {
+	Provider         string               `mapstructure:"provider"`
+	Model            []string             `mapstructure:"model"`
+	APIKey           string               `mapstructure:"api_key"`
+	BaseURL          string               `mapstructure:"base_url"`
+	MaxTokens        int                  `mapstructure:"max_tokens"`
+	Temperature      float64              `mapstructure:"temperature"`
+	TopP             float64              `mapstructure:"top_p"`
+	FrequencyPenalty float64              `mapstructure:"frequency_penalty"`
+	PresencePenalty  float64              `mapstructure:"presence_penalty"`
+	Stop             []string             `mapstructure:"stop"`
+	RateLimit        ModelRateLimitConfig `mapstructure:"rate_limit"`
+}
+
+// ModelRateLimitConfig represents rate limiting for a specific model
+type ModelRateLimitConfig struct {
+	Enabled           bool   `mapstructure:"enabled"`
+	RequestsPerMinute int    `mapstructure:"requests_per_minute"`
+	Burst             int    `mapstructure:"burst"`
+	KeySource         string `mapstructure:"key_source"`
+}
+
+// LoadModelsConfig validates user configuration against defaults
+func LoadModelsConfig(userConfig *Config, defaults *DefaultConfigs) (*ModelsConfig, error) {
+	// Validate that user provided models configuration
+	if userConfig.Gateway == nil || len(userConfig.Gateway.Models) == 0 {
+		return nil, fmt.Errorf("models configuration is required in gateway.yaml")
+	}
+
+	// Load the embedded defaults to use as validation reference
+	var defaultModelsConfig ModelsConfig
+	if len(defaults.Models) > 0 {
+		if err := loadYAMLIntoStruct(defaults.Models, &defaultModelsConfig); err != nil {
+			return nil, fmt.Errorf("failed to load models defaults for validation: %w", err)
+		}
+	}
+
+	// Create a ModelsConfig from the user's gateway models
+	userModelsConfig := &ModelsConfig{
+		Providers: make(map[string]ProviderConfig),
+	}
+
+	// Group user models by provider
+	for _, model := range userConfig.Gateway.Models {
+		provider := model.Provider
+		if _, exists := userModelsConfig.Providers[provider]; !exists {
+			userModelsConfig.Providers[provider] = ProviderConfig{
+				Name:   provider,
+				Models: []DefaultModel{},
+			}
+		}
+
+		// Convert user model to DefaultModel format
+		defaultModel := DefaultModel{
+			Name:         strings.Join(model.Model, ","),
+			DisplayName:  strings.Join(model.Model, ","),
+			MaxTokens:    model.MaxTokens,
+			InputCost:    0.0, // User config doesn't have cost info
+			OutputCost:   0.0, // User config doesn't have cost info
+			Capabilities: []string{},
+			Status:       "active",
+		}
+
+		providerConfig := userModelsConfig.Providers[provider]
+		providerConfig.Models = append(providerConfig.Models, defaultModel)
+		userModelsConfig.Providers[provider] = providerConfig
+	}
+
+	// Validate user models against defaults if available
+	if len(defaultModelsConfig.Providers) > 0 {
+		for providerName, userProvider := range userModelsConfig.Providers {
+			if defaultProvider, exists := defaultModelsConfig.Providers[providerName]; exists {
+				// Validate each model in the user provider
+				for _, userModel := range userProvider.Models {
+					modelFound := false
+					for _, defaultModel := range defaultProvider.Models {
+						if defaultModel.Name == userModel.Name {
+							modelFound = true
+							// Validate max_tokens against default
+							if userModel.MaxTokens > defaultModel.MaxTokens {
+								return nil, fmt.Errorf("max_tokens %d exceeds maximum allowed %d for model %s",
+									userModel.MaxTokens, defaultModel.MaxTokens, userModel.Name)
+							}
+							break
+						}
+					}
+					if !modelFound {
+						return nil, fmt.Errorf("model '%s' is not in the whitelist for provider '%s'",
+							userModel.Name, providerName)
+					}
+				}
+			} else {
+				return nil, fmt.Errorf("provider '%s' is not in the whitelist", providerName)
+			}
+		}
+	}
+
+	return userModelsConfig, nil
+}
+
+// validateModelAgainstDefaults validates a single model against the whitelist
+func validateModelAgainstDefaults(model ModelConfig, defaultModelsConfig ModelsConfig) error {
+	var errors []string
+
+	// Check if provider exists in defaults
+	providerFound := false
+	for providerKey, defaultProvider := range defaultModelsConfig.Providers {
+		if providerKey == model.Provider {
+			providerFound = true
+
+			// Check each model in the array
+			for _, modelName := range model.Model {
+				modelFound := false
+				for _, defaultModel := range defaultProvider.Models {
+					if defaultModel.Name == modelName {
+						modelFound = true
+
+						// Validate max_tokens against default
+						if model.MaxTokens > defaultModel.MaxTokens {
+							errors = append(errors, fmt.Sprintf("max_tokens %d exceeds maximum allowed %d for model %s",
+								model.MaxTokens, defaultModel.MaxTokens, modelName))
+						}
+						break
+					}
+				}
+
+				if !modelFound {
+					errors = append(errors, fmt.Sprintf("model '%s' is not in the whitelist for provider '%s'",
+						modelName, model.Provider))
+				}
+			}
+			break
+		}
+	}
+
+	if !providerFound {
+		errors = append(errors, fmt.Sprintf("provider '%s' is not in the whitelist", model.Provider))
+	}
+
+	if len(errors) > 0 {
+		return fmt.Errorf("model validation errors: %s", strings.Join(errors, "; "))
+	}
+
+	return nil
+}
+
+// Validate validates the ModelConfig
+func (m *ModelConfig) Validate() error {
+	var errors []string
+
+	if m.Provider == "" {
+		errors = append(errors, "provider is required")
+	}
+	if len(m.Model) == 0 {
+		errors = append(errors, "model is required")
+	}
+	if m.APIKey == "" {
+		errors = append(errors, "api_key is required")
+	}
+	if m.BaseURL == "" {
+		errors = append(errors, "base_url is required")
+	}
+	if m.MaxTokens <= 0 {
+		errors = append(errors, "max_tokens must be > 0")
+	}
+	if m.Temperature < 0 || m.Temperature > 2 {
+		errors = append(errors, "temperature must be between 0 and 2")
+	}
+	if m.TopP < 0 || m.TopP > 1 {
+		errors = append(errors, "top_p must be between 0 and 1")
+	}
+
+	// Validate rate limit
+	if m.RateLimit.Enabled {
+		if m.RateLimit.RequestsPerMinute <= 0 {
+			errors = append(errors, "rate_limit.requests_per_minute must be > 0")
+		}
+		if m.RateLimit.Burst <= 0 {
+			errors = append(errors, "rate_limit.burst must be > 0")
+		}
+		if m.RateLimit.KeySource == "" {
+			errors = append(errors, "rate_limit.key_source is required when rate limiting is enabled")
+		}
+	}
+
+	if len(errors) > 0 {
+		return fmt.Errorf("model validation errors: %s", strings.Join(errors, "; "))
+	}
+
+	return nil
+}

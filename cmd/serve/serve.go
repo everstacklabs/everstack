@@ -2,11 +2,10 @@ package serve
 
 import (
 	"crypto/tls"
-	"net/http"
 	"os"
 
 	"github.com/gorilla/mux"
-	"github.com/everstacklabs/everstack/cmd/config/gateway"
+	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -30,7 +29,7 @@ func New(server chan<- *Server, embeddedDefaults *EmbeddedDefaults) *cobra.Comma
 			// if err != nil {
 			// 	return err
 			// }
-			return startGatewatServer(cmd.Context(), config, "REDACTED", server)
+			return startGatewayServer(cmd.Context(), config, "REDACTED", server)
 		},
 	}
 
@@ -40,9 +39,8 @@ func New(server chan<- *Server, embeddedDefaults *EmbeddedDefaults) *cobra.Comma
 }
 
 type Server struct {
-	Config     *gateway.Config
-	httpClient *http.Client
-	Router     *mux.Router
-	TLSConfig  *tls.Config
-	Shutdown   chan<- os.Signal
+	Config    *validator.Config
+	Router    *mux.Router
+	TLSConfig *tls.Config
+	Shutdown  chan<- os.Signal
 }

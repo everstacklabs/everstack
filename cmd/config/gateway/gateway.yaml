@@ -5,7 +5,7 @@ server:
     external_domain: localhost # MF_SERVER_EXTERNAL_DOMAIN
 
   log:
-    level: info # MF_LOG_LEVEL
+    level: debug # MF_LOG_LEVEL
     formatter:
       format: text # MF_LOG_FORMATTER_FORMAT
 

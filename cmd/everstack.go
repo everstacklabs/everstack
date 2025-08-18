@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/everstacklabs/everstack/cmd/build"
-	"github.com/everstacklabs/everstack/cmd/config/gateway"
+	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/cmd/serve"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/spf13/cobra"
@@ -85,7 +85,7 @@ func initDefaults() {
 	}
 
 	// Validate the loaded configurations
-	if err := gateway.ValidateDefaultConfigs(defaults); err != nil {
+	if err := validator.ValidateDefaultConfigs(defaults); err != nil {
 		logger.WithFields("error", err).Warn("Default configurations validation failed")
 	}
 
@@ -94,8 +94,8 @@ func initDefaults() {
 }
 
 // loadEmbeddedDefaults loads default configurations using go:embed
-func loadEmbeddedDefaults() (*gateway.DefaultConfigs, error) {
-	defaults := &gateway.DefaultConfigs{}
+func loadEmbeddedDefaults() (*validator.DefaultConfigs, error) {
+	defaults := &validator.DefaultConfigs{}
 
 	// Load server defaults
 	if len(serverDefaults) > 0 {
@@ -143,7 +143,7 @@ func loadEmbeddedDefaults() (*gateway.DefaultConfigs, error) {
 }
 
 // mergeDefaultsWithViper merges the loaded default configurations with viper
-func mergeDefaultsWithViper(defaults *gateway.DefaultConfigs) {
+func mergeDefaultsWithViper(defaults *validator.DefaultConfigs) {
 	// For now, we'll just store the defaults in viper as raw data
 	// When you implement each component, you can load them individually
 

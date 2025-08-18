@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package everstack.gateway.v1;
+
+import "google/protobuf/struct.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1;gateway";
+
+message EmbeddingsRequest {
+  string model = 1;
+  string input = 2;
+  google.protobuf.Struct metadata = 3;
+}
+
+message EmbeddingsResponse {
+  repeated float embedding = 1;
+}

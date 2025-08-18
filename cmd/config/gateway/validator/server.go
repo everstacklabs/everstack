@@ -1,0 +1,239 @@
+package validator
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/everstacklabs/everstack/internal/config/network"
+	"github.com/everstacklabs/everstack/internal/lib/idgenerator"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+)
+
+// Server configuration structs - these are ready to use
+type ServerConfig struct {
+	Config        ServerConfigConfig  `mapstructure:"config"`
+	Log           *logger.Config      // Will be *logger.Config when logger is implemented
+	Metrics       MetricsConfig       `mapstructure:"metrics"`
+	Tracing       TracingConfig       `mapstructure:"tracing"`
+	Telemetry     TelemetryConfig     `mapstructure:"telemetry"`
+	TLS           network.TLS         `mapstructure:"tls"`
+	CORS          CORSConfig          `mapstructure:"cors"`
+	CustomHeaders CustomHeadersConfig `mapstructure:"custom_headers"`
+	Quotas        QuotasConfig        `mapstructure:"quotas"`
+	Machine       *idgenerator.Config // Will be *idgenerator.Config when idgenerator is implemented
+}
+
+type ServerConfigConfig struct {
+	Port                int      `mapstructure:"port"`
+	ExternalPort        int      `mapstructure:"external_port"`
+	ExternalDomain      string   `mapstructure:"external_domain"`
+	ExternalSecure      bool     `mapstructure:"external_secure"`
+	PublicHostHeaders   []string `mapstructure:"public_host_headers"`
+	InstanceHostHeaders []string `mapstructure:"instance_host_headers"`
+}
+
+type MetricsConfig struct {
+	Type     string `mapstructure:"type"`
+	Enabled  bool   `mapstructure:"enabled"`
+	Port     int    `mapstructure:"port"`
+	Path     string `mapstructure:"path"`
+	Interval string `mapstructure:"interval"`
+}
+
+type TracingConfig struct {
+	Type     string     `mapstructure:"type"`
+	Fraction float64    `mapstructure:"fraction"`
+	Enabled  bool       `mapstructure:"enabled"`
+	OTEL     OtelConfig `mapstructure:"otel"`
+}
+
+type OtelConfig struct {
+	Endpoint       string        `mapstructure:"endpoint"`
+	ServiceName    string        `mapstructure:"service_name"`
+	ServiceVersion string        `mapstructure:"service_version"`
+	Timeout        string        `mapstructure:"timeout"`
+	Retry          RetryConfig   `mapstructure:"retry"`
+	TLS            OtelTLSConfig `mapstructure:"tls"`
+}
+
+type RetryConfig struct {
+	Enabled         bool   `mapstructure:"enabled"`
+	MaxAttempts     int    `mapstructure:"max_attempts"`
+	BackoffDuration string `mapstructure:"backoff_duration"`
+}
+
+type OtelTLSConfig struct {
+	Enabled            bool   `mapstructure:"enabled"`
+	CACert             string `mapstructure:"ca_cert"`
+	ClientCert         string `mapstructure:"client_cert"`
+	ClientKey          string `mapstructure:"client_key"`
+	InsecureSkipVerify bool   `mapstructure:"insecure_skip_verify"`
+}
+
+type TelemetryConfig struct {
+	Endpoint string      `mapstructure:"endpoint"`
+	Types    []string    `mapstructure:"types"`
+	Batch    BatchConfig `mapstructure:"batch"`
+}
+
+type BatchConfig struct {
+	Enabled  bool   `mapstructure:"enabled"`
+	MaxSize  int    `mapstructure:"max_size"`
+	Interval string `mapstructure:"interval"`
+}
+
+type CORSConfig struct {
+	Enabled          bool     `mapstructure:"enabled"`
+	AllowedOrigins   []string `mapstructure:"allowed_origins"`
+	AllowedMethods   []string `mapstructure:"allowed_methods"`
+	AllowedHeaders   []string `mapstructure:"allowed_headers"`
+	ExposedHeaders   []string `mapstructure:"exposed_headers"`
+	AllowCredentials bool     `mapstructure:"allow_credentials"`
+	MaxAge           string   `mapstructure:"max_age"`
+}
+
+type CustomHeadersConfig struct {
+	Enabled bool                `mapstructure:"enabled"`
+	Headers []map[string]string `mapstructure:"headers"`
+}
+
+type QuotasConfig struct {
+	Access    QuotaAccessConfig    `mapstructure:"access"`
+	Execution QuotaExecutionConfig `mapstructure:"execution"`
+}
+
+type QuotaAccessConfig struct {
+	Enabled               bool   `mapstructure:"enabled"`
+	MinFrequency          string `mapstructure:"min_frequency"`
+	MaxBulkSize           int    `mapstructure:"max_bulk_size"`
+	ExhaustedCookieKey    string `mapstructure:"exhausted_cookie_key"`
+	ExhaustedCookieMaxAge string `mapstructure:"exhausted_cookie_max_age"`
+}
+
+type QuotaExecutionConfig struct {
+	Enabled      bool   `mapstructure:"enabled"`
+	MinFrequency string `mapstructure:"min_frequency"`
+	MaxBulkSize  int    `mapstructure:"max_bulk_size"`
+}
+
+// LoadServerConfig validates user configuration against defaults
+func LoadServerConfig(userConfig *Config, defaults *DefaultConfigs) (*ServerConfig, error) {
+	// Validate that user provided server configuration
+	if userConfig.Server == nil {
+		return nil, fmt.Errorf("server configuration is required in gateway.yaml")
+	}
+
+	// Load the embedded defaults to use as validation reference
+	var defaultServerConfig ServerConfig
+	if len(defaults.Server) > 0 {
+		if err := loadYAMLIntoStruct(defaults.Server, &defaultServerConfig); err != nil {
+			return nil, fmt.Errorf("failed to load server defaults for validation: %w", err)
+		}
+	}
+
+	// Validate the user's server configuration
+	if err := validateServerConfigAgainstDefaults(*userConfig.Server); err != nil {
+		return nil, fmt.Errorf("server configuration validation failed: %w", err)
+	}
+
+	// Validate the configuration structure
+	if err := userConfig.Server.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid server config: %w", err)
+	}
+
+	return userConfig.Server, nil
+}
+
+// validateServerConfigAgainstDefaults validates user config against default specifications
+func validateServerConfigAgainstDefaults(userConfig ServerConfig) error {
+	var errors []string
+
+	// Validate port configuration
+	if userConfig.Config.Port <= 0 || userConfig.Config.Port > 65535 {
+		errors = append(errors, fmt.Sprintf("invalid server port: %d (must be between 1-65535)", userConfig.Config.Port))
+	}
+
+	// Validate TLS configuration if enabled
+	if userConfig.TLS.Enabled {
+		if userConfig.TLS.CertPath == "" && userConfig.TLS.Cert == nil {
+			errors = append(errors, "TLS is enabled but no certificate provided (cert_path or cert required)")
+		}
+		if userConfig.TLS.KeyPath == "" && userConfig.TLS.Key == nil {
+			errors = append(errors, "TLS is enabled but no private key provided (key_path or key required)")
+		}
+	}
+
+	// Validate CORS configuration if enabled
+	if userConfig.CORS.Enabled {
+		if len(userConfig.CORS.AllowedOrigins) == 0 {
+			errors = append(errors, "CORS is enabled but no allowed origins specified")
+		}
+		if len(userConfig.CORS.AllowedMethods) == 0 {
+			errors = append(errors, "CORS is enabled but no allowed methods specified")
+		}
+	}
+
+	// Validate metrics configuration if enabled
+	if userConfig.Metrics.Enabled {
+		if userConfig.Metrics.Port <= 0 || userConfig.Metrics.Port > 65535 {
+			errors = append(errors, fmt.Sprintf("invalid metrics port: %d (must be between 1-65535)", userConfig.Metrics.Port))
+		}
+	}
+
+	// Validate tracing configuration if enabled
+	if userConfig.Tracing.Enabled {
+		if userConfig.Tracing.OTEL.Endpoint == "" {
+			errors = append(errors, "tracing is enabled but no OTEL endpoint specified")
+		}
+		if userConfig.Tracing.Fraction < 0 || userConfig.Tracing.Fraction > 1 {
+			errors = append(errors, fmt.Sprintf("invalid tracing fraction: %f (must be between 0-1)", userConfig.Tracing.Fraction))
+		}
+	}
+
+	// Validate telemetry configuration
+	if userConfig.Telemetry.Endpoint == "" {
+		// Only require telemetry endpoint if telemetry types are specified
+		if len(userConfig.Telemetry.Types) > 0 {
+			errors = append(errors, "telemetry types specified but no endpoint provided")
+		}
+	}
+
+	// Validate custom headers configuration if enabled
+	if userConfig.CustomHeaders.Enabled {
+		if len(userConfig.CustomHeaders.Headers) == 0 {
+			errors = append(errors, "custom headers is enabled but no headers specified")
+		}
+	}
+
+	// Validate quotas configuration if enabled
+	if userConfig.Quotas.Access.Enabled {
+		if userConfig.Quotas.Access.MinFrequency == "" {
+			errors = append(errors, "access quotas enabled but min_frequency not specified")
+		}
+		if userConfig.Quotas.Access.MaxBulkSize <= 0 {
+			errors = append(errors, fmt.Sprintf("invalid access quota max_bulk_size: %d (must be > 0)", userConfig.Quotas.Access.MaxBulkSize))
+		}
+	}
+
+	if userConfig.Quotas.Execution.Enabled {
+		if userConfig.Quotas.Execution.MinFrequency == "" {
+			errors = append(errors, "execution quotas enabled but min_frequency not specified")
+		}
+		if userConfig.Quotas.Execution.MaxBulkSize <= 0 {
+			errors = append(errors, fmt.Sprintf("invalid execution quota max_bulk_size: %d (must be > 0)", userConfig.Quotas.Execution.MaxBulkSize))
+		}
+	}
+
+	if len(errors) > 0 {
+		return fmt.Errorf("validation errors: %s", strings.Join(errors, "; "))
+	}
+
+	return nil
+}
+
+func (s *ServerConfig) Validate() error {
+	if s.Config.Port <= 0 || s.Config.Port > 65535 {
+		return fmt.Errorf("invalid server port: %d", s.Config.Port)
+	}
+	return nil
+}

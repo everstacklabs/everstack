@@ -1,0 +1,57 @@
+package interceptors
+
+import (
+	"net/http"
+
+	"github.com/rs/cors"
+
+	"github.com/everstacklabs/everstack/internal/api/common"
+)
+
+var (
+	DefaultCORSOptions = cors.Options{
+		// Use specific origins instead of wildcard when credentials are enabled
+		// Browser security requires exact origin matching when credentials are enabled
+		AllowedOrigins: []string{
+			"http://localhost:3000",
+			"http://localhost:4321",
+			"http://localhost:5173",
+		},
+		AllowCredentials: true,
+		AllowedHeaders: []string{
+			common.Origin,
+			common.ContentType,
+			common.Accept,
+			"x-everstack-api-key", // EverstackApiKey
+			"x-everstack-org-id",  // EverstackOrgId
+			common.XUserAgent,
+			common.XGrpcWeb,
+			common.XRequestedWith,
+			common.Authorization,
+			common.ContentType,
+			"Cookie", // Allow Cookie header for auth
+		},
+		AllowedMethods: []string{
+			http.MethodOptions,
+			http.MethodGet,
+			http.MethodPost,
+			http.MethodPut,
+			http.MethodPatch,
+			http.MethodDelete,
+			http.MethodHead,
+		},
+		ExposedHeaders: []string{
+			common.ContentLength,
+			common.Location,
+			"Set-Cookie", // Expose Set-Cookie header to client
+		},
+	}
+)
+
+func CORSInterceptorOpts(opts cors.Options, h http.Handler) http.Handler {
+	return cors.New(opts).Handler(h)
+}
+
+func CORSInterceptor(h http.Handler) http.Handler {
+	return CORSInterceptorOpts(DefaultCORSOptions, h)
+}

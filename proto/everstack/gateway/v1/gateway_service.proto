@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package everstack.gateway.v1;
+
+import "google/api/annotations.proto";
+import "everstack/gateway/v1/chat.proto";
+import "everstack/gateway/v1/embedding.proto";
+import "everstack/gateway/v1/gateway.proto";
+import "protoc-gen-openapiv2/options/annotations.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1;gateway";
+
+service GatewayService {
+  rpc GetGateway(GetGatewayRequest) returns (GetGatewayResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "The created application"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/gateway/{id}"};
+  }
+
+  rpc ChatCompletion(ChatCompletionRequest) returns (stream ChatCompletionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "The chat completion"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/chat/completions"
+      body: "*"
+    };
+  }
+
+  rpc Embeddings(EmbeddingsRequest) returns (stream EmbeddingsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "The embeddings"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/embeddings"
+      body: "*"
+    };
+  }
+}
