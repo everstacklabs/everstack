@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+
+	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 )
 
 // MessagesHandler mirrors the TS messagesHandler: parses request JSON and headers,
@@ -53,7 +55,7 @@ func MessagesHandler(router *Router, defaultModel string) http.Handler {
 	})
 }
 
-func buildChatRequestFromBody(_ context.Context, body map[string]interface{}, hdr http.Header, defaultModel string) (ChatCompletionRequest, error) {
+func buildChatRequestFromBody(ctx context.Context, body map[string]interface{}, hdr http.Header, defaultModel string) (ChatCompletionRequest, error) {
 	// Extract model if present; else from header override; else default
 	headers := make(map[string]string)
 	for k, vv := range hdr {
@@ -110,6 +112,10 @@ func buildChatRequestFromBody(_ context.Context, body map[string]interface{}, hd
 	stream := false
 	if sv, ok := body["stream"].(bool); ok {
 		stream = sv
+	} else {
+		if feat, _ := ctx.Value("features_config").(*validator.FeaturesConfig); feat != nil && feat.Gateway.EnableStreaming {
+			stream = true
+		}
 	}
 
 	// Sampling overrides from body

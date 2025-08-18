@@ -17,6 +17,24 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	norm := toGatewayRequest(req)
 	norm.Model = base.defaultModel()
 	norm.Sampling = base.samplingForModel(norm.Model)
+	// Presence-based defaulting: request overrides; else default to features
+	defaultStream := false
+	if base.feat != nil {
+		defaultStream = base.feat.Gateway.EnableStreaming
+	}
+	// Presence-based defaulting: request overrides; else default to features
+	wantStream := defaultStream
+	if req.Stream != nil { // presence check (now works after proto regen)
+		wantStream = req.GetStream()
+	}
+	if wantStream && base.feat != nil && !base.feat.Gateway.EnableStreaming {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("streaming is disabled by server policy"))
+	}
+	norm.Stream = wantStream
+	// Server-side gate: if streaming requested but disabled by policy, reject
+	if norm.Stream && base.feat != nil && !base.feat.Gateway.EnableStreaming {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("streaming is disabled by server policy"))
+	}
 	if len(norm.Messages) == 0 {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("messages must contain at least 1 message"))
 	}

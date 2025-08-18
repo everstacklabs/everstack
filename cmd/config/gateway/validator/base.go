@@ -30,6 +30,7 @@ type DefaultConfigs struct {
 	Guardrails []byte
 	Alerts     []byte
 	Agents     []byte
+	Gateway    []byte
 }
 
 // LoadConfig loads the main configuration file
@@ -101,6 +102,13 @@ func LoadDefaultConfigs() (*DefaultConfigs, error) {
 		fmt.Printf("Warning: agents.yaml not found, skipping: %v\n", err)
 	} else {
 		defaults.Agents = data
+	}
+
+	// Load gateway defaults (optional; used for SSE routes)
+	if data, err := loadDefaultFileBytes("defaults/gateway.yaml"); err != nil {
+		fmt.Printf("Warning: gateway.yaml not found, skipping: %v\n", err)
+	} else {
+		defaults.Gateway = data
 	}
 
 	return defaults, nil

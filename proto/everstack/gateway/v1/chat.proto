@@ -76,8 +76,8 @@ message ChatCompletionRequest {
   // Optional: request JSON response shaping (future-friendly)
   google.protobuf.Struct response_format = 4;
 
-  // Streaming hint; use ChatStream for true streaming
-  bool stream = 5;
+  // Streaming hint; use ChatStream for true streaming. Optional to allow presence detection.
+  optional bool stream = 5;
 
   // Optional per-call metadata/tags
   google.protobuf.Struct metadata = 6;

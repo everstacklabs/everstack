@@ -15,6 +15,11 @@ func (s *Server) SSEChatHandler() (string, http.Handler) {
 	}
 	path := "/v1/chat/stream"
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Server-side gate for streaming
+		if s.feat != nil && !s.feat.Gateway.EnableStreaming {
+			http.Error(w, "streaming is disabled by server policy", http.StatusPreconditionFailed)
+			return
+		}
 		msg := strings.TrimSpace(r.URL.Query().Get("message"))
 		if msg == "" {
 			msg = "Hello"

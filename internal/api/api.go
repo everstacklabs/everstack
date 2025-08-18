@@ -89,29 +89,38 @@ func NewAPI(
 		api.grpcGatewayMux = grpcserver.GatewayMux()
 		api.grpcEndpoint = grpcserver.GatewayEndpoint()
 		api.grpcDialOpts = grpcserver.GatewayDialOpts()
-		// Mount the gateway under /v1 with SSE selection from gateway config
-		api.RegisterHandlerPrefixes(httpmw.WrapWithSSENegotiationWith(gw, func(r *http.Request) string {
-			fmt := "proto"
-			cfg := apiConfigFromCtx(ctx)
-			if cfg != nil {
-				if df := strings.ToLower(cfg.SSE.DefaultFormat); df != "" {
-					fmt = df
-				}
-				for _, rt := range cfg.SSE.Routes {
-					if strings.HasPrefix(r.URL.Path, rt.Path) {
-						fmt = strings.ToLower(rt.Format)
-						break
+		// Mount the gateway under /v1; streaming is controlled by request body and config only.
+		cfg := apiConfigFromCtx(ctx)
+		handler := gw
+		// Check if SSE is enabled before applying middleware
+		defaultStream := false
+		enableSSE := false
+		if feat, _ := ctx.Value("features_config").(*validator.FeaturesConfig); feat != nil {
+			defaultStream = feat.Gateway.EnableStreaming
+			enableSSE = feat.Gateway.EnableSSE
+		}
+		if enableSSE {
+			inner := httpmw.WrapWithSSENegotiationWith(handler, func(r *http.Request) string {
+				fmt := "proto"
+				if cfg != nil {
+					if df := strings.ToLower(cfg.SSE.DefaultFormat); df != "" {
+						fmt = df
+					}
+					for _, rt := range cfg.SSE.Routes {
+						if strings.HasPrefix(r.URL.Path, rt.Path) {
+							fmt = strings.ToLower(rt.Format)
+							break
+						}
 					}
 				}
-			}
-			if h := r.Header.Get("X-SSE-Format"); h != "" {
-				fmt = strings.ToLower(h)
-			}
-			if fmt != "openai" {
-				fmt = "proto"
-			}
-			return fmt
-		}), "/v1")
+				if h := r.Header.Get("X-SSE-Format"); h != "" {
+					fmt = strings.ToLower(h)
+				}
+				return fmt
+			})
+			handler = httpmw.WithSSEAcceptForStreamingDefault(inner, defaultStream)
+		}
+		api.RegisterHandlerPrefixes(handler, "/v1")
 	} else {
 		logger.WithError(gwErr).Warn("grpc-gateway initialization failed; continuing without REST gateway")
 	}

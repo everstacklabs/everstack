@@ -23,6 +23,7 @@ var _ gatewaypb.GatewayServiceServer = (*GrpcServer)(nil)
 
 type Server struct {
 	cfg    *validator.GatewayConfig
+	feat   *validator.FeaturesConfig
 	reg    *gw.Registry
 	router *gw.Router
 }
@@ -34,15 +35,15 @@ type GrpcServer struct {
 }
 
 // CreateServer builds the Connect handler server
-func CreateServer(cfg *validator.GatewayConfig) *Server {
-	s := &Server{cfg: cfg}
+func CreateServer(cfg *validator.GatewayConfig, features *validator.FeaturesConfig) *Server {
+	s := &Server{cfg: cfg, feat: features}
 	s.bootstrapFromConfig()
 	return s
 }
 
 // CreateClassicServer builds the classic gRPC server backed by the same implementation.
-func CreateClassicServer(cfg *validator.GatewayConfig) gatewaypb.GatewayServiceServer {
-	return &GrpcServer{base: CreateServer(cfg)}
+func CreateClassicServer(cfg *validator.GatewayConfig, features *validator.FeaturesConfig) gatewaypb.GatewayServiceServer {
+	return &GrpcServer{base: CreateServer(cfg, features)}
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {

@@ -171,7 +171,26 @@ func LoadGatewayConfig(userConfig *Config, defaults *DefaultConfigs) (*GatewayCo
 		return nil, fmt.Errorf("invalid gateway config: %w", err)
 	}
 
+	// Merge SSE routes from defaults (users cannot override routes; only toggle enablement)
+	if defaults != nil && len(defaults.Gateway) > 0 {
+		if def, err := ParseGatewayDefaults(defaults.Gateway); err == nil && def != nil {
+			userConfig.Gateway.SSE.Routes = def.SSE.Routes
+			if userConfig.Gateway.SSE.DefaultFormat == "" && def.SSE.DefaultFormat != "" {
+				userConfig.Gateway.SSE.DefaultFormat = def.SSE.DefaultFormat
+			}
+		}
+	}
+
 	return userConfig.Gateway, nil
+}
+
+// ParseGatewayDefaults parses gateway defaults bytes into a GatewayConfig (SSE subset used)
+func ParseGatewayDefaults(data []byte) (*GatewayConfig, error) {
+	var cfg GatewayConfig
+	if err := loadYAMLIntoStruct(data, &cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
 }
 
 // validateGatewayConfigAgainstDefaults validates user config against default specifications

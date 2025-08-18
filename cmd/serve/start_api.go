@@ -31,6 +31,9 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 		return nil, err
 	}
 
+	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
+	ctx = context.WithValue(ctx, "gateway_config", config.Gateway)
+	ctx = context.WithValue(ctx, "features_config", config.Features)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +42,7 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 		return nil, err
 	}
 
-	gwServer := gateway.CreateServer(config.Gateway)
+	gwServer := gateway.CreateServer(config.Gateway, config.Features)
 	if err := apis.RegisterService(ctx, gwServer); err != nil {
 		return nil, err
 	}
@@ -49,11 +52,31 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 	apis.RegisterHandlerOnPrefix(path, h)
 	router.Handle(path, h)
 
-	// If enabled, add exact-path SSE negotiation wrappers so they take precedence
-	if config.Gateway != nil && config.Gateway.EnableSSE {
-		wrapped := middleware.WrapWithSSENegotiation(apis.GRPCGateway())
-		router.Handle("/v1/chat/completions", wrapped)
-		router.Handle("/v1/embeddings", wrapped)
+	// If enabled, add exact-path SSE negotiation wrappers so they take precedence.
+	// We require BOTH streaming and SSE to be enabled in features.gateway for browser EventSource.
+	// For backward compatibility, if features are absent, fall back to gateway.enable_sse alone.
+	enableStreaming := false
+	enableSSE := false
+	if config.Features != nil {
+		enableStreaming = config.Features.Gateway.EnableStreaming
+		enableSSE = config.Features.Gateway.EnableSSE
+	}
+
+	if (enableStreaming && enableSSE) || (config.Features == nil && config.Gateway != nil && config.Gateway.EnableSSE) {
+		// Ensure Accept header is auto-set and stream:true injected when defaulting
+		defaultStream := enableStreaming
+		wrapped := middleware.WithSSEAcceptForStreamingDefault(
+			middleware.WrapWithSSENegotiation(apis.GRPCGateway()),
+			defaultStream,
+		)
+		// Mount on SSE routes from defaults so users cannot alter them
+		if defs, err := validator.LoadDefaultConfigs(); err == nil && len(defs.Gateway) > 0 {
+			if defCfg, e := validator.ParseGatewayDefaults(defs.Gateway); e == nil && defCfg != nil {
+				for _, rt := range defCfg.SSE.Routes {
+					router.Handle(rt.Path, wrapped)
+				}
+			}
+		}
 	}
 
 	apis.SetRegistry(registry.New(registry.AuthPolicy{

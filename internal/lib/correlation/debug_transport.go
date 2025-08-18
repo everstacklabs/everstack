@@ -3,7 +3,6 @@ package correlation
 import (
 	"bytes"
 	"io"
-	"log"
 	"net/http"
 )
 
@@ -14,9 +13,6 @@ type DebugTransport struct {
 
 // RoundTrip implements the http.RoundTripper interface
 func (t *DebugTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Log the request URL and method
-	log.Printf("DEBUG_TRANSPORT: Outgoing HTTP request: %s %s", req.Method, req.URL.String())
-
 	// If this is a token endpoint request, log more details
 	if req.URL.Path == "/oauth/v2/token" {
 		// Clone the request body so we can read it
@@ -26,10 +22,6 @@ func (t *DebugTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			// Restore the body for the actual request
 			req.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
 		}
-
-		// Log the request body
-		log.Printf("DEBUG_TRANSPORT: Token request details: %s %s\nBody: %s", 
-			req.Method, req.URL.String(), string(bodyBytes))
 	}
 
 	// Use the base transport to perform the request
@@ -51,10 +43,6 @@ func (t *DebugTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			// Restore the body for the actual response
 			resp.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
 		}
-
-		// Log the response
-		log.Printf("DEBUG_TRANSPORT: Token response details: Status %d\nBody: %s", 
-			resp.StatusCode, string(bodyBytes))
 	}
 
 	return resp, err

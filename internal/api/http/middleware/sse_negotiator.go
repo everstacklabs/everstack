@@ -25,38 +25,37 @@ func WrapWithSSENegotiation(next http.Handler) http.Handler {
 // selectFormat should return a format key like "openai" or "proto".
 func WrapWithSSENegotiationWith(next http.Handler, selectFormat func(*http.Request) string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !acceptsSSE(r.Header.Get("Accept")) {
+		// Engage SSE if client explicitly requested streaming in body, even if Accept is missing
+		streamWanted := false
+		if r.Body != nil {
+			bodyBytes, _ := io.ReadAll(r.Body)
+			if len(bodyBytes) > 0 {
+				var obj map[string]interface{}
+				_ = json.Unmarshal(bodyBytes, &obj)
+				if v, ok := obj["stream"].(bool); ok && v {
+					streamWanted = true
+				}
+			}
+			// restore body for downstream
+			r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		}
+
+		// Route selector may indicate SSE is desired (e.g., openai format)
+		format := strings.ToLower(selectFormat(r))
+		forceSSE := format != "proto"
+
+		if !acceptsSSE(r.Header.Get("Accept")) && !streamWanted && !forceSSE {
 			next.ServeHTTP(w, r)
 			return
 		}
-
-		// Best-effort: set stream=true for SSE requests so backend takes streaming path
-		if r.Body != nil {
-			bodyBytes, _ := io.ReadAll(r.Body)
-			if len(bodyBytes) > 0 && isLikelyJSON(bodyBytes) {
-				var obj map[string]interface{}
-				if json.Unmarshal(bodyBytes, &obj) == nil {
-					obj["stream"] = true
-					if patched, err := json.Marshal(obj); err == nil {
-						bodyBytes = patched
-					}
-				}
-			}
-			r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-		}
+		// ensure downstream sees SSE expectation
+		r.Header.Set("Accept", "text/event-stream")
 
 		// Prepare SSE response headers
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("X-Accel-Buffering", "no")
-
-		format := strings.ToLower(selectFormat(r))
-		if format == "proto" {
-			// Pass through unmodified so grpc-gateway's event/data framing stays intact
-			next.ServeHTTP(w, r)
-			return
-		}
 
 		// Wrap ResponseWriter to transform newline-delimited JSON to SSE events
 		sseW := &sseWriter{ResponseWriter: w, buf: make([]byte, 0, 4096), format: format}
@@ -67,11 +66,6 @@ func WrapWithSSENegotiationWith(next http.Handler, selectFormat func(*http.Reque
 
 func acceptsSSE(accept string) bool {
 	return strings.Contains(strings.ToLower(accept), "text/event-stream")
-}
-
-func isLikelyJSON(b []byte) bool {
-	t := bytes.TrimSpace(b)
-	return len(t) > 0 && (t[0] == '{' || t[0] == '[')
 }
 
 // sseWriter wraps ResponseWriter and converts each JSON line into an SSE data event.
@@ -97,6 +91,13 @@ func (s *sseWriter) WriteHeader(status int) {
 		return
 	}
 	s.wroteHeader = true
+	// Enforce SSE headers at the moment of sending headers to the client,
+	// so downstream handlers cannot override Content-Type.
+	h := s.ResponseWriter.Header()
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("X-Accel-Buffering", "no")
 	s.ResponseWriter.WriteHeader(status)
 }
 
@@ -156,7 +157,7 @@ func (s *sseWriter) reframeChunk(line string) []byte {
 	if s.format == "openai" {
 		return s.transformToOpenAIChunk(line)
 	}
-	// Default: pass-through
+	// Default: pass-through JSON, but wrapped as SSE by Write()
 	return []byte(line)
 }
 
