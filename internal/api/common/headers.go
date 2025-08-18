@@ -24,6 +24,7 @@ const (
 	ForwardedVia       = "x-forwarded-via"
 	ForwardedBy        = "x-forwarded-by"
 	ForwardedByReason  = "x-forwarded-by-reason"
+	SetCookie          = "set-cookie"
 
 	// Additional headers used by CORS and other components
 	Origin         = "origin"

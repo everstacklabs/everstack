@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"math/rand"
 	"sort"
 	"strings"
 	"time"
@@ -79,21 +78,39 @@ func (f *BracketFormatter) Format(entry *logrus.Entry) ([]byte, error) {
 		lvl = strings.ToUpper(lvl)
 	}
 	if f.PadLevel && len(lvl) < 5 {
-		lvl = lvl + strings.Repeat("", 5-len(lvl))
+		lvl = lvl + strings.Repeat(" ", 5-len(lvl))
 	}
-	// Add color to the level
-	buf.WriteString("\x1b[32m")
-	buf.WriteString("\x1b[32m")
+
+	// Apply color based on level
+	switch entry.Level {
+	case logrus.TraceLevel:
+		buf.WriteString("\x1b[36m") // teal
+	case logrus.DebugLevel:
+		buf.WriteString("\x1b[34m") // blue
+	case logrus.InfoLevel:
+		buf.WriteString("\x1b[32m") // green
+	case logrus.WarnLevel:
+		buf.WriteString("\x1b[33m") // yellow
+	case logrus.ErrorLevel:
+		buf.WriteString("\x1b[31m") // red
+	case logrus.FatalLevel:
+		buf.WriteString("\x1b[31m") // red
+	case logrus.PanicLevel:
+		buf.WriteString("\x1b[31m") // red
+	}
+
 	buf.WriteString("[")
 	buf.WriteString(lvl)
-	buf.WriteString("] ")
-	buf.WriteString("\x1b[0m")
+	buf.WriteString("]")
+	buf.WriteString("\x1b[0m") // reset color
+	buf.WriteString(" ")
+
 	// Message (optional component prefix)
 	if comp, ok := entry.Data["component"].(string); ok && comp != "" {
 		buf.WriteString(comp)
 		buf.WriteString(": ")
 	}
-	buf.WriteString(entry.Message + ":")
+	buf.WriteString(entry.Message)
 
 	// Fields (omit caller; stable order)
 	keys := make([]string, 0, len(entry.Data))
@@ -104,8 +121,8 @@ func (f *BracketFormatter) Format(entry *logrus.Entry) ([]byte, error) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	// Color only the keys and change the color of the keys for each key in the loop. The color should be reset after the key is written. It should not be random, it should be a fixed color for each key.
-	rand.New(rand.NewSource(time.Now().UnixNano()))
+
+	// Color only the keys with fixed colors
 	colors := []string{"\x1b[31m", "\x1b[32m", "\x1b[33m", "\x1b[34m", "\x1b[35m", "\x1b[36m"}
 	for i, k := range keys {
 		buf.WriteByte(' ')

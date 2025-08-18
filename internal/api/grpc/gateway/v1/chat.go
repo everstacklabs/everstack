@@ -6,7 +6,10 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/activity"
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	"google.golang.org/grpc/metadata"
 )
 
 // ChatCompletion implements the streaming Connect signature.
@@ -21,11 +24,39 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 		}
 		activity.TriggerGatewayResponse(ctx, "GatewayService", "ChatCompletion", status, time.Since(start))
 	}()
+
+	// Add correlation ID to response headers if present in context
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"correlation_id", correlationID,
+		"procedure", "ChatCompletion",
+		"has_correlation_id", correlationID != "",
+	).Info("ChatCompletion correlation ID check")
+
+	if correlationID != "" {
+		stream.ResponseHeader().Set(correlation.CorrelationIDHeader, correlationID)
+		logger.WithFields(
+			"correlation_id", correlationID,
+			"procedure", "ChatCompletion",
+		).Trace("Added correlation ID to Connect response headers")
+	} else {
+		logger.Warn("No correlation ID found in context for ChatCompletion")
+	}
+
 	retErr = processChatCompletion(ctx, s, req.Msg, func(r *gatewaypb.ChatCompletionResponse) error { return stream.Send(r) })
 	return retErr
 }
 
 // Classic gRPC ChatCompletion
 func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv gatewaypb.GatewayService_ChatCompletionServer) error {
+	// Add correlation ID to response headers if present in context
+	if correlationID := correlation.GetCorrelationID(srv.Context()); correlationID != "" {
+		// For classic gRPC, we need to add metadata to the response
+		md := metadata.New(map[string]string{
+			correlation.CorrelationIDHeader: correlationID,
+		})
+		srv.SetHeader(md)
+	}
+
 	return processChatCompletion(srv.Context(), g.base, req, func(r *gatewaypb.ChatCompletionResponse) error { return srv.Send(r) })
 }

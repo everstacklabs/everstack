@@ -22,8 +22,11 @@ var (
 			common.Origin,
 			common.ContentType,
 			common.Accept,
-			"x-everstack-api-key", // EverstackApiKey
-			"x-everstack-org-id",  // EverstackOrgId
+
+			common.EverstackLicenseKey,
+			common.EverstackOrgId,
+			common.EverstackApiKey, // API Key header
+			common.Authorization,   // Bearer token header
 			common.XUserAgent,
 			common.XGrpcWeb,
 			common.XRequestedWith,
@@ -43,7 +46,8 @@ var (
 		ExposedHeaders: []string{
 			common.ContentLength,
 			common.Location,
-			"Set-Cookie", // Expose Set-Cookie header to client
+			common.XCorrelationID, // Correlation ID header
+			common.SetCookie,      // Expose Set-Cookie header to client
 		},
 	}
 )

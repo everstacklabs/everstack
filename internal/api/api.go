@@ -99,6 +99,10 @@ func NewAPI(
 			defaultStream = feat.Gateway.EnableStreaming
 			enableSSE = feat.Gateway.EnableSSE
 		}
+
+		// Apply API key validation middleware (require API keys)
+		handler = httpmw.WithAPIKeyValidation(handler, false) // false = require API key
+
 		if enableSSE {
 			inner := httpmw.WrapWithSSENegotiationWith(handler, func(r *http.Request) string {
 				fmt := "proto"
@@ -119,6 +123,8 @@ func NewAPI(
 				return fmt
 			})
 			handler = httpmw.WithSSEAcceptForStreamingDefault(inner, defaultStream)
+		} else {
+			logger.Warn("DEBUG: SSE disabled, not wrapping /v1 handler with SSE middleware")
 		}
 		api.RegisterHandlerPrefixes(handler, "/v1")
 	} else {
@@ -169,6 +175,7 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 		interceptors = a.serviceRegistry.BuildInterceptors(service)
 	} else {
 		interceptors = []connect.Interceptor{
+			middleware.NewAPIKeyInterceptor(false), // require API key; adds correlation id and headers per Connect docs
 			middleware.CallDurationHandler(),
 			middleware.ActivityInterceptor(),
 			middleware.LLMActivityInterceptor(),
@@ -182,7 +189,9 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 		methodNames[i] = string(methods.Get(i).Name())
 	}
 	a.connectServices[prefix] = methodNames
-	a.RegisterHandlerPrefixes(http_mw.CORSInterceptor(handler), prefix)
+	// Wrap the handler with response wrapper to add correlation IDs
+	wrappedHandler := middleware.NewResponseWrapper(http_mw.CORSInterceptor(handler))
+	a.RegisterHandlerPrefixes(wrappedHandler, prefix)
 }
 
 // SetRegistry allows wiring a service registry for dynamic interceptor selection.
