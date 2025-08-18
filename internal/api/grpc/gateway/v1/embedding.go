@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"connectrpc.com/connect"
@@ -36,6 +37,9 @@ func (s *Server) Embeddings(ctx context.Context, req *connect.Request[gatewaypb.
 		logger.Warn("No correlation ID found in context for Embeddings")
 	}
 
+	// Seed sticky key from incoming headers per gateway.yaml load_balancer.key_source
+	ctx = s.withKeySourceFromHeaders(ctx, req.Header())
+
 	retErr = processEmbeddings(ctx, s, req.Msg, func(r *gatewaypb.EmbeddingsResponse) error { return stream.Send(r) })
 	return retErr
 }
@@ -49,6 +53,18 @@ func (g *GrpcServer) Embeddings(req *gatewaypb.EmbeddingsRequest, srv gatewaypb.
 			correlation.CorrelationIDHeader: correlationID,
 		})
 		srv.SetHeader(md)
+	}
+
+	// Seed sticky key from incoming headers per gateway.yaml load_balancer.key_source
+	if md, ok := metadata.FromIncomingContext(srv.Context()); ok {
+		hdr := http.Header{}
+		for k, vals := range md {
+			for _, v := range vals {
+				hdr.Add(k, v)
+			}
+		}
+		ctx := g.base.withKeySourceFromHeaders(srv.Context(), hdr)
+		return processEmbeddings(ctx, g.base, req, func(r *gatewaypb.EmbeddingsResponse) error { return srv.Send(r) })
 	}
 
 	return processEmbeddings(srv.Context(), g.base, req, func(r *gatewaypb.EmbeddingsResponse) error { return srv.Send(r) })

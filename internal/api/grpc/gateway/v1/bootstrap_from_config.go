@@ -13,6 +13,7 @@ import (
 func (s *Server) bootstrapFromConfig() {
 	reg := gw.NewRegistry()
 	modelMap := map[string]string{}
+	modelRoutes := map[string]gw.ModelRoute{}
 
 	// Load whitelisted models from defaults and build provider->allowed set
 	defaults, err := validator.LoadDefaultConfigs()
@@ -51,8 +52,11 @@ func (s *Server) bootstrapFromConfig() {
 				continue
 			}
 			for _, model := range filtered {
-				modelMap[strings.ToLower(model)] = provider
+				alias := strings.ToLower(model)
+				modelMap[alias] = provider
+				modelRoutes[alias] = gw.ModelRoute{ProviderName: provider, ModelName: model}
 			}
+
 			agg := aggregated[provider]
 			if agg == nil {
 				agg = &factory.AggregatedInput{Provider: provider}
@@ -78,13 +82,8 @@ func (s *Server) bootstrapFromConfig() {
 
 	s.reg = reg
 	s.router = gw.NewRouter(reg, modelMap)
-}
-
-func (s *Server) defaultModel() string {
-	if s.cfg != nil && len(s.cfg.Models) > 0 && len(s.cfg.Models[0].Model) > 0 {
-		return s.cfg.Models[0].Model[0]
-	}
-	return "gpt-4o-mini"
+	// Provide explicit alias -> route mapping to enable strict multi-model resolution and suggestions
+	s.router.SetModelRoutes(modelRoutes)
 }
 
 func (s *Server) samplingForModel(model string) gw.SamplingParams {
@@ -104,13 +103,4 @@ func (s *Server) samplingForModel(model string) gw.SamplingParams {
 		}
 	}
 	return out
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

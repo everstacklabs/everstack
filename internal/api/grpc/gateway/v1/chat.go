@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"connectrpc.com/connect"
@@ -43,6 +44,9 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 		logger.Warn("No correlation ID found in context for ChatCompletion")
 	}
 
+	// Seed sticky key from incoming headers per gateway.yaml load_balancer.key_source
+	ctx = s.withKeySourceFromHeaders(ctx, req.Header())
+
 	retErr = processChatCompletion(ctx, s, req.Msg, func(r *gatewaypb.ChatCompletionResponse) error { return stream.Send(r) })
 	return retErr
 }
@@ -56,6 +60,18 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 			correlation.CorrelationIDHeader: correlationID,
 		})
 		srv.SetHeader(md)
+	}
+
+	// Seed sticky key from incoming headers per gateway.yaml load_balancer.key_source
+	if md, ok := metadata.FromIncomingContext(srv.Context()); ok {
+		hdr := http.Header{}
+		for k, vals := range md {
+			for _, v := range vals {
+				hdr.Add(k, v)
+			}
+		}
+		ctx := g.base.withKeySourceFromHeaders(srv.Context(), hdr)
+		return processChatCompletion(ctx, g.base, req, func(r *gatewaypb.ChatCompletionResponse) error { return srv.Send(r) })
 	}
 
 	return processChatCompletion(srv.Context(), g.base, req, func(r *gatewaypb.ChatCompletionResponse) error { return srv.Send(r) })

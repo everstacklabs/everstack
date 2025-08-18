@@ -43,10 +43,11 @@ type RateLimitConfig struct {
 
 // LoadBalancerConfig represents load balancing configuration
 type LoadBalancerConfig struct {
-	Enabled  bool           `mapstructure:"enabled"`
-	Strategy string         `mapstructure:"strategy"`
-	Weights  map[string]int `mapstructure:"weights"`
-	Fallback FallbackConfig `mapstructure:"fallback"`
+	Enabled   bool           `mapstructure:"enabled"`
+	Strategy  string         `mapstructure:"strategy"`
+	Weights   map[string]int `mapstructure:"weights"`
+	KeySource string         `mapstructure:"key_source"`
+	Fallback  FallbackConfig `mapstructure:"fallback"`
 }
 
 // FallbackConfig represents fallback configuration
@@ -67,11 +68,14 @@ type FallbackModelConfig struct {
 
 // FallbackFactorConfig represents a fallback factor
 type FallbackFactorConfig struct {
-	Name     string                   `mapstructure:"name"`
-	Priority int                      `mapstructure:"priority"`
-	Criteria []map[string]interface{} `mapstructure:"criteria"`
-	Strategy string                   `mapstructure:"strategy"`
-	Models   []FallbackModelConfig    `mapstructure:"models"`
+	Name        string                   `mapstructure:"name"`
+	Priority    int                      `mapstructure:"priority"`
+	Criteria    []map[string]interface{} `mapstructure:"criteria"`
+	Strategy    string                   `mapstructure:"strategy"`
+	Models      []FallbackModelConfig    `mapstructure:"models"`
+	TimeoutMs   int                      `mapstructure:"timeout_ms"`
+	BackoffMs   int                      `mapstructure:"backoff_ms"`
+	MaxAttempts int                      `mapstructure:"max_attempts"`
 }
 
 // MemoryConfig represents memory store configuration
@@ -222,8 +226,44 @@ func validateGatewayConfigAgainstDefaults(userConfig GatewayConfig, defaultModel
 		if userConfig.LoadBalancer.Strategy == "" {
 			errors = append(errors, "load_balancer.strategy is required when load balancer is enabled")
 		}
-		if len(userConfig.LoadBalancer.Weights) == 0 {
-			errors = append(errors, "load_balancer.weights must be specified when load balancer is enabled")
+		// Weights providers must exist in models
+		if len(userConfig.LoadBalancer.Weights) > 0 {
+			providers := make(map[string]struct{})
+			for _, mc := range userConfig.Models {
+				providers[strings.ToLower(mc.Provider)] = struct{}{}
+			}
+			for p := range userConfig.LoadBalancer.Weights {
+				if _, ok := providers[strings.ToLower(p)]; !ok {
+					errors = append(errors, fmt.Sprintf("load_balancer.weights references unknown provider '%s'", p))
+				}
+			}
+		}
+		// Validate fallback aliases exist in models
+		if userConfig.LoadBalancer.Fallback.Enabled {
+			aliases := make(map[string]struct{})
+			for _, mc := range userConfig.Models {
+				for _, a := range mc.Model {
+					aliases[strings.ToLower(a)] = struct{}{}
+				}
+			}
+			if userConfig.LoadBalancer.Fallback.Default.Enabled {
+				al := strings.ToLower(userConfig.LoadBalancer.Fallback.Default.Model)
+				if al != "" {
+					if _, ok := aliases[al]; !ok {
+						errors = append(errors, fmt.Sprintf("fallback.default.model '%s' is not in gateway.models", al))
+					}
+				}
+			}
+			for i, f := range userConfig.LoadBalancer.Fallback.Factors {
+				for _, m := range f.Models {
+					al := strings.ToLower(m.Model)
+					if al != "" {
+						if _, ok := aliases[al]; !ok {
+							errors = append(errors, fmt.Sprintf("fallback.factors[%d].model '%s' is not in gateway.models", i, al))
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -262,6 +302,26 @@ func (g *GatewayConfig) Validate() error {
 		}
 	}
 
+	// Enforce unique model aliases across all providers and exactly one default
+	aliasOwner := make(map[string]string)
+	defaultCount := 0
+	for _, mc := range g.Models {
+		for _, alias := range mc.Model {
+			key := strings.ToLower(alias)
+			if owner, exists := aliasOwner[key]; exists {
+				errors = append(errors, fmt.Sprintf("duplicate model alias '%s' across providers: %s and %s", alias, owner, mc.Provider))
+			} else {
+				aliasOwner[key] = mc.Provider
+			}
+		}
+		if mc.Default || mc.DefaultAlias != "" {
+			defaultCount++
+		}
+	}
+	if defaultCount != 1 {
+		errors = append(errors, "exactly one default model must be specified via models[].default or models[].default_alias")
+	}
+
 	// Validate rate limit
 	if g.RateLimit.Enabled {
 		if g.RateLimit.RequestsPerMinute <= 0 {
@@ -279,6 +339,9 @@ func (g *GatewayConfig) Validate() error {
 	if g.LoadBalancer.Enabled {
 		if g.LoadBalancer.Strategy == "" {
 			errors = append(errors, "load_balancer.strategy is required when load balancer is enabled")
+		}
+		if g.LoadBalancer.KeySource == "" {
+			errors = append(errors, "load_balancer.key_source is required when load balancer is enabled")
 		}
 	}
 

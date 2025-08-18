@@ -49,6 +49,9 @@ type ModelConfig struct {
 	PresencePenalty  float64              `mapstructure:"presence_penalty"`
 	Stop             []string             `mapstructure:"stop"`
 	RateLimit        ModelRateLimitConfig `mapstructure:"rate_limit"`
+	// Default model selection within gateway.models
+	Default      bool   `mapstructure:"default"`
+	DefaultAlias string `mapstructure:"default_alias"`
 }
 
 // ModelRateLimitConfig represents rate limiting for a specific model
@@ -207,6 +210,20 @@ func (m *ModelConfig) Validate() error {
 	}
 	if m.TopP < 0 || m.TopP > 1 {
 		errors = append(errors, "top_p must be between 0 and 1")
+	}
+
+	// Default alias must exist if provided
+	if m.DefaultAlias != "" {
+		found := false
+		for _, a := range m.Model {
+			if strings.EqualFold(a, m.DefaultAlias) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			errors = append(errors, "default_alias must be one of model aliases in the entry")
+		}
 	}
 
 	// Validate rate limit

@@ -5,9 +5,11 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/everstacklabs/everstack/internal/activity"
+	"github.com/everstacklabs/everstack/internal/api/common"
 	client_middleware "github.com/everstacklabs/everstack/internal/api/grpc/client/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	gatewayv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
@@ -50,12 +52,24 @@ func NewGRPCJSONGateway(ctx context.Context, host string, port uint16, tlsConfig
 				DiscardUnknown: true,
 			},
 		}),
-		// Forward select HTTP request data to backend via gRPC metadata for activity logging
+		// Forward select HTTP request data and sticky-key headers to backend via gRPC metadata
 		runtime.WithMetadata(func(ctx context.Context, req *http.Request) metadata.MD {
-			return metadata.Pairs(
+			pairs := []string{
 				activity.PathKey, req.URL.Path,
 				activity.RequestMethodKey, req.Method,
-			)
+			}
+			appendHeader := func(key string) {
+				if v := req.Header.Get(key); v != "" {
+					pairs = append(pairs, strings.ToLower(key), v)
+				}
+			}
+			// Headers used for sticky-key selection
+			appendHeader(common.Authorization)
+			appendHeader(common.EverstackApiKey)
+			appendHeader(common.XUserID)
+			appendHeader(common.ForwardedFor)
+			appendHeader("x-real-ip")
+			return metadata.Pairs(pairs...)
 		}),
 	)
 

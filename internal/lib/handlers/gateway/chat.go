@@ -6,18 +6,25 @@ import (
 
 // HandleChat executes a unary chat completion using the routed provider.
 func HandleChat(ctx context.Context, router *Router, req ChatCompletionRequest) (ChatCompletionResponse, error) {
-	provider, _, err := router.Resolve(req.Model)
+	provider, route, err := router.Resolve(req.Model)
 	if err != nil {
 		return ChatCompletionResponse{}, err
+	}
+	// Override model with provider-specific canonical name if provided
+	if route.ModelName != "" {
+		req.Model = route.ModelName
 	}
 	return provider.Chat(ctx, req)
 }
 
 // HandleChatStream executes a streaming chat completion using the routed provider.
 func HandleChatStream(ctx context.Context, router *Router, req ChatCompletionRequest, onChunk func(ChatResponseChunk) error) error {
-	provider, _, err := router.Resolve(req.Model)
+	provider, route, err := router.Resolve(req.Model)
 	if err != nil {
 		return err
+	}
+	if route.ModelName != "" {
+		req.Model = route.ModelName
 	}
 	return provider.ChatStream(ctx, req, onChunk)
 }
@@ -56,7 +63,7 @@ func (p *ProviderAdapter) ChatStream(ctx context.Context, req ChatCompletionRequ
 
 func (p *ProviderAdapter) Embed(ctx context.Context, req EmbeddingsRequest) (EmbeddingsResponse, error) {
 	if p.EmbedImpl == nil {
-		return EmbeddingsResponse{}, ErrNotImplemented("embeddings")
+		return EmbeddingsResponse{}, ErrNotImplemented("embed")
 	}
 	return p.EmbedImpl(ctx, req)
 }
