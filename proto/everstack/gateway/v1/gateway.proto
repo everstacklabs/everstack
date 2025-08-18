@@ -16,3 +16,14 @@ message GetGatewayResponse {
   string name = 2;
   string description = 3;
 }
+
+// ProviderModels describes supported models for a provider
+message ProviderModels {
+  string provider = 1;
+  repeated string models = 2;
+}
+
+message ListModelsRequest {}
+message ListModelsResponse {
+  repeated ProviderModels providers = 1;
+}

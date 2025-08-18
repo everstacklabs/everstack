@@ -21,6 +21,16 @@ service GatewayService {
     option (google.api.http) = {get: "/v1/gateway/{id}"};
   }
 
+  rpc ListModels(ListModelsRequest) returns (ListModelsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Provider model catalog"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/gateway/models"};
+  }
+
   rpc ChatCompletion(ChatCompletionRequest) returns (stream ChatCompletionResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {

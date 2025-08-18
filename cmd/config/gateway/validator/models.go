@@ -27,6 +27,15 @@ type DefaultModel struct {
 	Status       string   `mapstructure:"status"`
 }
 
+// ParseModelsDefaults parses defaults/models.yaml bytes into a ModelsConfig.
+func ParseModelsDefaults(data []byte) (*ModelsConfig, error) {
+	var cfg ModelsConfig
+	if err := loadYAMLIntoStruct(data, &cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
 // ModelConfig represents a single model configuration
 type ModelConfig struct {
 	Provider         string               `mapstructure:"provider"`
