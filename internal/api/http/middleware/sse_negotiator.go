@@ -30,21 +30,20 @@ func WrapWithSSENegotiationWith(next http.Handler, selectFormat func(*http.Reque
 			return
 		}
 
-		// Best-effort: if the request has a JSON body, set stream=true
-		var bodyBytes []byte
+		// Best-effort: set stream=true for SSE requests so backend takes streaming path
 		if r.Body != nil {
-			bodyBytes, _ = io.ReadAll(r.Body)
-		}
-		if len(bodyBytes) > 0 && isLikelyJSON(bodyBytes) {
-			var obj map[string]interface{}
-			if json.Unmarshal(bodyBytes, &obj) == nil {
-				obj["stream"] = true
-				if patched, err := json.Marshal(obj); err == nil {
-					bodyBytes = patched
+			bodyBytes, _ := io.ReadAll(r.Body)
+			if len(bodyBytes) > 0 && isLikelyJSON(bodyBytes) {
+				var obj map[string]interface{}
+				if json.Unmarshal(bodyBytes, &obj) == nil {
+					obj["stream"] = true
+					if patched, err := json.Marshal(obj); err == nil {
+						bodyBytes = patched
+					}
 				}
 			}
+			r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		}
-		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
 		// Prepare SSE response headers
 		w.Header().Set("Cache-Control", "no-cache")
@@ -52,11 +51,16 @@ func WrapWithSSENegotiationWith(next http.Handler, selectFormat func(*http.Reque
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("X-Accel-Buffering", "no")
 
+		format := strings.ToLower(selectFormat(r))
+		if format == "proto" {
+			// Pass through unmodified so grpc-gateway's event/data framing stays intact
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		// Wrap ResponseWriter to transform newline-delimited JSON to SSE events
-		format := selectFormat(r)
-		sseW := &sseWriter{ResponseWriter: w, buf: make([]byte, 0, 4096), format: strings.ToLower(format)}
+		sseW := &sseWriter{ResponseWriter: w, buf: make([]byte, 0, 4096), format: format}
 		next.ServeHTTP(sseW, r)
-		// Flush any remaining buffered data as a final event
 		sseW.flushPending()
 	})
 }
@@ -110,6 +114,14 @@ func (s *sseWriter) Write(p []byte) (int, error) {
 		trimmed := strings.TrimSpace(string(line))
 		if trimmed == "" {
 			continue
+		}
+		// Normalize grpc-gateway event-stream framing
+		if strings.HasPrefix(trimmed, "event: ") {
+			// skip event labels
+			continue
+		}
+		if strings.HasPrefix(trimmed, "data: ") {
+			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "data: "))
 		}
 		// Drop any non-JSON stray lines to avoid leaking logs into SSE
 		if !isLikelyJSON([]byte(trimmed)) {

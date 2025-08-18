@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -91,7 +92,6 @@ type messagesResp struct {
 
 func (p *Provider) messagesURL() string {
 	b := strings.TrimRight(p.baseURL, "/")
-	// Build /v1/messages appropriately
 	return b + "/v1/messages"
 }
 
@@ -147,7 +147,6 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
-	// Map back
 	var text string
 	if len(out.Content) > 0 {
 		text = out.Content[0].Text
@@ -158,15 +157,107 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 }
 
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	// For brevity, use non-streaming endpoint and emit a single chunk; extend with Anthropic events if needed.
-	resp, err := p.Chat(ctx, req)
+	// Send streaming request to Anthropic and parse SSE events
+	wire, err := p.toClaude(req)
 	if err != nil {
 		return err
 	}
-	delta := gw.ChoiceDelta{Index: 0, Delta: resp.Choices[0].Message}
-	return onChunk(gw.NewChatChunk(resp.ID, resp.Model, []gw.ChoiceDelta{delta}))
+	wire.Stream = true
+	b, _ := json.Marshal(wire)
+	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.messagesURL(), bytes.NewReader(b))
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("x-api-key", p.apiKey)
+	httpReq.Header.Set("anthropic-version", p.version)
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("anthropic chat error: %s", string(body))
+	}
+
+	reader := bufio.NewReader(resp.Body)
+	var id, model string
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			s := strings.TrimSpace(line)
+			if s == "" { // event separator
+				continue
+			}
+			if strings.HasPrefix(s, "event:") {
+				// ignore label; data JSON has type
+				continue
+			}
+			if !strings.HasPrefix(s, "data:") {
+				// ignore anything else
+				continue
+			}
+			payload := strings.TrimSpace(strings.TrimPrefix(s, "data:"))
+			if payload == "[DONE]" { // safety
+				return nil
+			}
+			var m map[string]any
+			if err := json.Unmarshal([]byte(payload), &m); err != nil {
+				// ignore malformed chunks
+				continue
+			}
+			typ, _ := m["type"].(string)
+			switch typ {
+			case "message_start":
+				if msg, ok := m["message"].(map[string]any); ok {
+					if v, ok := msg["id"].(string); ok {
+						id = v
+					}
+					if v, ok := msg["model"].(string); ok {
+						model = v
+					}
+				}
+			case "content_block_delta":
+				if delta, ok := m["delta"].(map[string]any); ok {
+					if deltaType, _ := delta["type"].(string); deltaType == "text_delta" {
+						if txt, ok := delta["text"].(string); ok && txt != "" {
+							d := gw.ChoiceDelta{Index: 0, Delta: gw.NewMessage(gw.RoleAssistant, gw.Text(txt))}
+							if err := onChunk(gw.NewChatChunk(id, firstNonEmpty(model, req.Model), []gw.ChoiceDelta{d})); err != nil {
+								return err
+							}
+						}
+					}
+				}
+			case "message_delta":
+				// could read cumulative usage; optional
+			case "message_stop":
+				return nil
+			case "error":
+				if errObj, ok := m["error"].(map[string]any); ok {
+					if msg, ok := errObj["message"].(string); ok {
+						return fmt.Errorf("anthropic stream error: %s", msg)
+					}
+				}
+				return fmt.Errorf("anthropic stream error")
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
 }
 
 func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
 	return gw.EmbeddingsResponse{Embedding: nil}, gw.ErrNotImplemented("embeddings")
+}
+
+// helper
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
