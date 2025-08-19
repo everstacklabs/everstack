@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/database/dialect"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -83,38 +84,24 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 				if dbc.Type == database.TypeClickHouse {
 					d = dialect.ClickHouse{}
 				}
-				// if d != nil {
-				// 	if err := d.EnsureSchema(ctx, conn.RW); err != nil {
-				// 		return nil, fmt.Errorf("failed to ensure database schema: %w", err)
-				// 	}
-				// 	logger.Infof("database schema verified: %s", dbc.Type)
-
-				// 	// Test basic operations - count events table
-				// 	var count int
-				// 	query := "SELECT COUNT(*) FROM events"
-				// 	if err := conn.RW.GetContext(ctx, &count, query); err != nil {
-				// 		logger.Warnf("failed to query events table: %v", err)
-				// 	} else {
-				// 		logger.Infof("events table ready: %d existing records", count)
-				// 	}
-
-				// 	// Test write operation with a simple database health check event
-				// 	writer := database.NewSQLWriter(conn, d)
-				// 	testEvent := database.Event{
-				// 		Stream:    "system",
-				// 		ID:        "health-check-" + fmt.Sprintf("%d", time.Now().Unix()),
-				// 		Type:      "health.check",
-				// 		Payload:   []byte(`{"status":"ok","timestamp":"` + time.Now().Format(time.RFC3339) + `"}`),
-				// 		CreatedAt: time.Now().Unix(),
-				// 	}
-				// 	if err := writer.Append(ctx, testEvent); err != nil {
-				// 		logger.Warnf("failed to write test event: %v", err)
-				// 	} else {
-				// 		logger.Infof("database write test successful")
-				// 	}
-				// }
+				if d != nil {
+					if err := d.EnsureSchema(ctx, conn.RW); err != nil {
+						return nil, fmt.Errorf("failed to ensure database schema: %w", err)
+					}
+					logger.Infof("database schema verified: %s", dbc.Type)
+				}
 			}
 			logger.Infof("database configured: %s", dbc.Type)
+
+			// Initialize CQRS system with the database connection
+			cqrsSystem, err := cqrs.NewSystem(ctx, conn)
+			if err != nil {
+				logger.Warnf("failed to initialize CQRS system: %v", err)
+			} else {
+				logger.Infof("CQRS system initialized successfully")
+				// Store CQRS system in context for use in handlers
+				ctx = cqrs.WithSystem(ctx, cqrsSystem)
+			}
 		}
 	}
 
@@ -146,7 +133,7 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 		return nil, err
 	}
 
-	gwServer := gateway.CreateServer(config.Gateway, config.Features)
+	gwServer := gateway.CreateServerWithContext(ctx, config.Gateway, config.Features)
 	if err := apis.RegisterService(ctx, gwServer); err != nil {
 		return nil, err
 	}

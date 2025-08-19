@@ -1,0 +1,137 @@
+package query
+
+import (
+	"time"
+)
+
+// Read models represent optimized data structures for queries
+
+// ChatSessionReadModel represents a chat session for analytics.
+type ChatSessionReadModel struct {
+	ID            string                 `json:"id" db:"id"`
+	UserID        string                 `json:"user_id" db:"user_id"`
+	APIKey        string                 `json:"api_key" db:"api_key"`
+	Model         string                 `json:"model" db:"model"`
+	Provider      string                 `json:"provider" db:"provider"`
+	MessageCount  int                    `json:"message_count" db:"message_count"`
+	TokensUsed    int                    `json:"tokens_used" db:"tokens_used"`
+	StartedAt     time.Time              `json:"started_at" db:"started_at"`
+	CompletedAt   *time.Time             `json:"completed_at,omitempty" db:"completed_at"`
+	Duration      *time.Duration         `json:"duration,omitempty" db:"duration"`
+	Success       bool                   `json:"success" db:"success"`
+	ErrorCode     *string                `json:"error_code,omitempty" db:"error_code"`
+	ErrorMessage  *string                `json:"error_message,omitempty" db:"error_message"`
+	Metadata      map[string]interface{} `json:"metadata,omitempty" db:"metadata"`
+	CorrelationID string                 `json:"correlation_id" db:"correlation_id"`
+}
+
+// ModelUsageStatsReadModel represents aggregated model usage statistics.
+type ModelUsageStatsReadModel struct {
+	Provider        string    `json:"provider" db:"provider"`
+	Model           string    `json:"model" db:"model"`
+	Period          time.Time `json:"period" db:"period"` // Start of the time period
+	RequestCount    int64     `json:"request_count" db:"request_count"`
+	SuccessCount    int64     `json:"success_count" db:"success_count"`
+	ErrorCount      int64     `json:"error_count" db:"error_count"`
+	AvgLatencyMs    float64   `json:"avg_latency_ms" db:"avg_latency_ms"`
+	MinLatencyMs    int64     `json:"min_latency_ms" db:"min_latency_ms"`
+	MaxLatencyMs    int64     `json:"max_latency_ms" db:"max_latency_ms"`
+	TotalTokensUsed int64     `json:"total_tokens_used" db:"total_tokens_used"`
+	TotalCost       float64   `json:"total_cost" db:"total_cost"`
+	UpdatedAt       time.Time `json:"updated_at" db:"updated_at"`
+}
+
+// LoadBalancerStatsReadModel represents load balancer performance metrics.
+type LoadBalancerStatsReadModel struct {
+	Period          time.Time `json:"period" db:"period"`
+	Strategy        string    `json:"strategy" db:"strategy"`
+	KeySource       string    `json:"key_source" db:"key_source"`
+	RequestCount    int64     `json:"request_count" db:"request_count"`
+	FallbackCount   int64     `json:"fallback_count" db:"fallback_count"`
+	FallbackRate    float64   `json:"fallback_rate" db:"fallback_rate"`
+	AvgLatencyMs    float64   `json:"avg_latency_ms" db:"avg_latency_ms"`
+	PrimarySuccess  int64     `json:"primary_success" db:"primary_success"`
+	FallbackSuccess int64     `json:"fallback_success" db:"fallback_success"`
+	TotalFailures   int64     `json:"total_failures" db:"total_failures"`
+	UpdatedAt       time.Time `json:"updated_at" db:"updated_at"`
+}
+
+// ModelConfigReadModel represents current model configurations.
+type ModelConfigReadModel struct {
+	Provider  string                 `json:"provider" db:"provider"`
+	ModelID   string                 `json:"model_id" db:"model_id"`
+	Alias     string                 `json:"alias" db:"alias"`
+	Config    map[string]interface{} `json:"config" db:"config"`
+	Enabled   bool                   `json:"enabled" db:"enabled"`
+	IsDefault bool                   `json:"is_default" db:"is_default"`
+	CreatedAt time.Time              `json:"created_at" db:"created_at"`
+	UpdatedAt time.Time              `json:"updated_at" db:"updated_at"`
+	Version   int                    `json:"version" db:"version"`
+}
+
+// ErrorRateReadModel represents error rate analytics.
+type ErrorRateReadModel struct {
+	Provider   string    `json:"provider" db:"provider"`
+	Model      string    `json:"model" db:"model"`
+	ErrorType  string    `json:"error_type" db:"error_type"`
+	ErrorCode  string    `json:"error_code" db:"error_code"`
+	Period     time.Time `json:"period" db:"period"`
+	ErrorCount int64     `json:"error_count" db:"error_count"`
+	TotalCount int64     `json:"total_count" db:"total_count"`
+	ErrorRate  float64   `json:"error_rate" db:"error_rate"`
+	UpdatedAt  time.Time `json:"updated_at" db:"updated_at"`
+}
+
+// APIKeyUsageReadModel represents API key usage patterns.
+type APIKeyUsageReadModel struct {
+	APIKeyHash     string    `json:"api_key_hash" db:"api_key_hash"` // Hashed for privacy
+	UserID         string    `json:"user_id" db:"user_id"`
+	Period         time.Time `json:"period" db:"period"`
+	RequestCount   int64     `json:"request_count" db:"request_count"`
+	TokensUsed     int64     `json:"tokens_used" db:"tokens_used"`
+	UniqueSessions int64     `json:"unique_sessions" db:"unique_sessions"`
+	TopModelsUsed  []string  `json:"top_models_used" db:"top_models_used"`
+	AvgLatencyMs   float64   `json:"avg_latency_ms" db:"avg_latency_ms"`
+	ErrorRate      float64   `json:"error_rate" db:"error_rate"`
+	LastActivityAt time.Time `json:"last_activity_at" db:"last_activity_at"`
+	UpdatedAt      time.Time `json:"updated_at" db:"updated_at"`
+}
+
+// ModelUsageSnapshot represents current model usage.
+type ModelUsageSnapshot struct {
+	Provider       string  `json:"provider"`
+	Model          string  `json:"model"`
+	ActiveRequests int     `json:"active_requests"`
+	AvgLatencyMs   float64 `json:"avg_latency_ms"`
+	SuccessRate    float64 `json:"success_rate"`
+}
+
+// LoadBalancerSnapshot represents current LB state.
+type LoadBalancerSnapshot struct {
+	Strategy       string             `json:"strategy"`
+	KeySource      string             `json:"key_source"`
+	ActiveTargets  int                `json:"active_targets"`
+	FallbackActive bool               `json:"fallback_active"`
+	Weights        map[string]float64 `json:"weights"`
+}
+
+// ProviderHealthStatus represents provider availability.
+type ProviderHealthStatus struct {
+	Provider     string    `json:"provider"`
+	Status       string    `json:"status"` // "healthy", "degraded", "unhealthy"
+	LastChecked  time.Time `json:"last_checked"`
+	ResponseTime float64   `json:"response_time_ms"`
+	ErrorRate    float64   `json:"error_rate"`
+}
+
+// RealTimeMetricsReadModel represents current system state.
+type RealTimeMetricsReadModel struct {
+	Timestamp           time.Time              `json:"timestamp" db:"timestamp"`
+	ActiveConnections   int                    `json:"active_connections" db:"active_connections"`
+	RequestsPerSecond   float64                `json:"requests_per_second" db:"requests_per_second"`
+	AvgLatencyMs        float64                `json:"avg_latency_ms" db:"avg_latency_ms"`
+	ErrorRate           float64                `json:"error_rate" db:"error_rate"`
+	TopModels           []ModelUsageSnapshot   `json:"top_models"`
+	LoadBalancerStatus  LoadBalancerSnapshot   `json:"load_balancer_status"`
+	ProviderHealthCheck []ProviderHealthStatus `json:"provider_health_check"`
+}

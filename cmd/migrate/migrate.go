@@ -1,0 +1,144 @@
+package migrate
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/database/migrations"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+)
+
+func New() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "migrate",
+		Short: "Database migrations",
+	}
+
+	cmd.AddCommand(buildDialectCmd("postgres"))
+	cmd.AddCommand(buildDialectCmd("clickhouse"))
+	return cmd
+}
+
+func buildDialectCmd(dialect string) *cobra.Command {
+	dc := &cobra.Command{
+		Use:   dialect,
+		Short: fmt.Sprintf("%s migrations", strings.Title(dialect)),
+	}
+
+	// mf migrate <dialect> new <name>
+	dc.AddCommand(&cobra.Command{
+		Use:   "new [name]",
+		Short: "Create a new timestamped migration",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			up, down, err := migrations.New(dialect, name)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("created: %s\ncreated: %s\n", up, down)
+			return nil
+		},
+	})
+
+	// mf migrate <dialect> up [--dsn]
+	up := &cobra.Command{
+		Use:   "up",
+		Short: "Apply all pending migrations",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dsn := resolveDSN(dialect, cmd)
+			if dsn == "" {
+				return fmt.Errorf("no DSN found; set database.%s.dsn in config or pass --dsn", dialect)
+			}
+			if strings.EqualFold(dialect, string(database.TypeMemory)) {
+				return fmt.Errorf("memory dialect does not support migrations")
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
+			defer cancel()
+			conn, err := openByDialect(ctx, dialect, dsn)
+			if err != nil {
+				return err
+			}
+			defer conn.Close(ctx)
+			return migrations.Ensure(ctx, conn.RW, dialect)
+		},
+	}
+	up.Flags().String("dsn", "", "override connection string (defaults to database.<dialect>.dsn)")
+	dc.AddCommand(up)
+
+	// mf migrate <dialect> down [--steps N|--all] [--dsn]
+	var steps int
+	var all bool
+	down := &cobra.Command{
+		Use:   "down",
+		Short: "Rollback migrations",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dsn := resolveDSN(dialect, cmd)
+			if dsn == "" {
+				return fmt.Errorf("no DSN found; set database.%s.dsn in config or pass --dsn", dialect)
+			}
+			if strings.EqualFold(dialect, string(database.TypeMemory)) {
+				return fmt.Errorf("memory dialect does not support migrations")
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
+			defer cancel()
+			conn, err := openByDialect(ctx, dialect, dsn)
+			if err != nil {
+				return err
+			}
+			defer conn.Close(ctx)
+			return migrations.MigrateDown(ctx, conn.RW, dialect, steps, all)
+		},
+	}
+	down.Flags().IntVar(&steps, "steps", 1, "number of steps to rollback")
+	down.Flags().BoolVar(&all, "all", false, "rollback all applied migrations")
+	down.Flags().String("dsn", "", "override connection string (defaults to database.<dialect>.dsn)")
+	dc.AddCommand(down)
+
+	return dc
+}
+
+func openByDialect(ctx context.Context, dialect, dsn string) (*database.Conn, error) {
+	switch strings.ToLower(dialect) {
+	case "postgres":
+		return database.Open(ctx, database.Config{Type: database.TypePostgres, DSN: dsn})
+	case "clickhouse":
+		return database.Open(ctx, database.Config{Type: database.TypeClickHouse, DSN: dsn})
+	default:
+		return nil, fmt.Errorf("unsupported dialect: %s", dialect)
+	}
+}
+
+func resolveDSN(dialect string, cmd *cobra.Command) string {
+	// explicit flag override
+	if f := cmd.Flags().Lookup("dsn"); f != nil {
+		if v := f.Value.String(); strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	// environment variables
+	switch strings.ToLower(dialect) {
+	case "postgres":
+		if env := os.Getenv("MF_DATABASE_POSTGRES_DSN"); strings.TrimSpace(env) != "" {
+			return env
+		}
+	case "clickhouse":
+		if env := os.Getenv("MF_DATABASE_CLICKHOUSE_DSN"); strings.TrimSpace(env) != "" {
+			return env
+		}
+	}
+	// from active viper config (merged via --config)
+	switch strings.ToLower(dialect) {
+	case "postgres":
+		return viper.GetString("database.postgres.dsn")
+	case "clickhouse":
+		return viper.GetString("database.clickhouse.dsn")
+	default:
+		return viper.GetString("database.dsn")
+	}
+}

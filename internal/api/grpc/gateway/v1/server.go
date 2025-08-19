@@ -33,6 +33,7 @@ type Server struct {
 	feat   *validator.FeaturesConfig
 	reg    *gw.Registry
 	router *gw.Router
+	ctx    context.Context // Context containing CQRS system
 }
 
 // contextKey is a private type for context keys in this package.
@@ -49,6 +50,13 @@ type GrpcServer struct {
 // CreateServer builds the Connect handler server
 func CreateServer(cfg *validator.GatewayConfig, features *validator.FeaturesConfig) *Server {
 	s := &Server{cfg: cfg, feat: features}
+	s.bootstrapFromConfig()
+	return s
+}
+
+// CreateServerWithContext builds the Connect handler server with context
+func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, features *validator.FeaturesConfig) *Server {
+	s := &Server{cfg: cfg, feat: features, ctx: ctx}
 	s.bootstrapFromConfig()
 	return s
 }

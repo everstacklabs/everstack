@@ -8,6 +8,7 @@ import (
 
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/cmd/migrate"
 	"github.com/everstacklabs/everstack/cmd/serve"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/spf13/cobra"
@@ -66,6 +67,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	}
 
 	rootCmd.AddCommand(serve.New(server, embeddedDefaults))
+	rootCmd.AddCommand(migrate.New())
 	return rootCmd
 }
 
