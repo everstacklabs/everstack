@@ -1,4 +1,4 @@
-package handlers
+package error_rates
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/query/handlers/gateway"
 )
 
 // ErrorRatesQueryHandler handles error rate analytics queries.
@@ -27,7 +28,7 @@ func (h *ErrorRatesQueryHandler) QueryType() string {
 
 // Handle processes a GetErrorRatesQuery and returns error rate analytics.
 func (h *ErrorRatesQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
-	errorQuery, ok := q.(*query.GetErrorRatesQuery)
+	errorQuery, ok := q.(*gateway.GetErrorRatesQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type, expected GetErrorRatesQuery")
 	}

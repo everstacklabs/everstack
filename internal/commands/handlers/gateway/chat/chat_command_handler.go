@@ -1,4 +1,4 @@
-package handlers
+package chat
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -28,7 +29,7 @@ func (h *ChatCommandHandler) CommandType() string {
 
 // Handle processes a ProcessChatCommand and produces events.
 func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) ([]database.Event, error) {
-	chatCmd, ok := cmd.(*commands.ProcessChatCommand)
+	chatCmd, ok := cmd.(*gateway.ProcessChatCommand)
 	if !ok {
 		return nil, fmt.Errorf("invalid command type, expected ProcessChatCommand")
 	}
@@ -52,7 +53,7 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 	sessionStartedPayload := map[string]interface{}{
 		"session_id":     chatCmd.ID,
 		"user_id":        chatCmd.UserID,
-		"api_key":        hashAPIKey(chatCmd.APIKey), // Hash for privacy
+		"api_key":        HashAPIKey(chatCmd.APIKey), // Hash for privacy
 		"model":          chatCmd.Model,
 		"provider":       chatCmd.Provider,
 		"stream":         chatCmd.Stream,
@@ -108,7 +109,7 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 		"session_id":      chatCmd.ID,
 		"requested_model": chatCmd.Model,
 		"user_id":         chatCmd.UserID,
-		"api_key_hash":    hashAPIKey(chatCmd.APIKey),
+		"api_key_hash":    HashAPIKey(chatCmd.APIKey),
 		"correlation_id":  correlationID,
 		"timestamp":       now.Format(time.RFC3339),
 	}
@@ -132,7 +133,7 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 }
 
 // hashAPIKey creates a consistent hash of the API key for privacy.
-func hashAPIKey(apiKey string) string {
+func HashAPIKey(apiKey string) string {
 	if apiKey == "" {
 		return ""
 	}

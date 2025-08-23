@@ -1,17 +1,18 @@
-package query
+package gateway
 
 import (
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/everstacklabs/everstack/internal/query"
 )
 
 // Gateway-specific queries for analytics and monitoring
 
 // GetChatHistoryQuery retrieves chat conversation history.
 type GetChatHistoryQuery struct {
-	BaseQuery
+	query.BaseQuery
 	AggregateID string    `json:"aggregate_id,omitempty"`
 	StartTime   time.Time `json:"start_time,omitempty"`
 	EndTime     time.Time `json:"end_time,omitempty"`
@@ -19,7 +20,7 @@ type GetChatHistoryQuery struct {
 
 func NewGetChatHistoryQuery(aggregateID string, startTime, endTime time.Time, userID, apiKey, traceID string) *GetChatHistoryQuery {
 	return &GetChatHistoryQuery{
-		BaseQuery: BaseQuery{
+		BaseQuery: query.BaseQuery{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
 			UserID:    userID,
@@ -47,7 +48,7 @@ func (q GetChatHistoryQuery) Validate() error {
 
 // GetModelUsageStatsQuery retrieves model usage analytics.
 type GetModelUsageStatsQuery struct {
-	BaseQuery
+	query.BaseQuery
 	Provider   string    `json:"provider,omitempty"`
 	Model      string    `json:"model,omitempty"`
 	StartTime  time.Time `json:"start_time,omitempty"`
@@ -58,7 +59,7 @@ type GetModelUsageStatsQuery struct {
 
 func NewGetModelUsageStatsQuery(provider, model string, startTime, endTime time.Time, groupBy, aggregator, userID, traceID string) *GetModelUsageStatsQuery {
 	return &GetModelUsageStatsQuery{
-		BaseQuery: BaseQuery{
+		BaseQuery: query.BaseQuery{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
 			UserID:    userID,
@@ -100,7 +101,7 @@ func (q GetModelUsageStatsQuery) Validate() error {
 
 // GetLoadBalancerStatsQuery retrieves load balancer performance data.
 type GetLoadBalancerStatsQuery struct {
-	BaseQuery
+	query.BaseQuery
 	Strategy  string    `json:"strategy,omitempty"`
 	StartTime time.Time `json:"start_time,omitempty"`
 	EndTime   time.Time `json:"end_time,omitempty"`
@@ -108,7 +109,7 @@ type GetLoadBalancerStatsQuery struct {
 
 func NewGetLoadBalancerStatsQuery(strategy string, startTime, endTime time.Time, userID, traceID string) *GetLoadBalancerStatsQuery {
 	return &GetLoadBalancerStatsQuery{
-		BaseQuery: BaseQuery{
+		BaseQuery: query.BaseQuery{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
 			UserID:    userID,
@@ -132,14 +133,14 @@ func (q GetLoadBalancerStatsQuery) Validate() error {
 
 // GetActiveModelsQuery retrieves currently configured models.
 type GetActiveModelsQuery struct {
-	BaseQuery
+	query.BaseQuery
 	Provider string `json:"provider,omitempty"`
 	Enabled  *bool  `json:"enabled,omitempty"`
 }
 
 func NewGetActiveModelsQuery(provider string, enabled *bool, userID, traceID string) *GetActiveModelsQuery {
 	return &GetActiveModelsQuery{
-		BaseQuery: BaseQuery{
+		BaseQuery: query.BaseQuery{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
 			UserID:    userID,
@@ -156,7 +157,7 @@ func (q GetActiveModelsQuery) Validate() error { return nil }
 
 // GetErrorRatesQuery retrieves error rate analytics.
 type GetErrorRatesQuery struct {
-	BaseQuery
+	query.BaseQuery
 	Provider  string    `json:"provider,omitempty"`
 	Model     string    `json:"model,omitempty"`
 	ErrorType string    `json:"error_type,omitempty"`
@@ -167,7 +168,7 @@ type GetErrorRatesQuery struct {
 
 func NewGetErrorRatesQuery(provider, model, errorType string, startTime, endTime time.Time, groupBy, userID, traceID string) *GetErrorRatesQuery {
 	return &GetErrorRatesQuery{
-		BaseQuery: BaseQuery{
+		BaseQuery: query.BaseQuery{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
 			UserID:    userID,
@@ -202,12 +203,12 @@ func (q GetErrorRatesQuery) Validate() error {
 
 // GetRealTimeMetricsQuery retrieves current system metrics.
 type GetRealTimeMetricsQuery struct {
-	BaseQuery
+	query.BaseQuery
 }
 
 func NewGetRealTimeMetricsQuery(userID, traceID string) *GetRealTimeMetricsQuery {
 	return &GetRealTimeMetricsQuery{
-		BaseQuery: BaseQuery{
+		BaseQuery: query.BaseQuery{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
 			UserID:    userID,

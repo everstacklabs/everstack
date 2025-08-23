@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -28,7 +29,7 @@ func (h *LoadBalancerCommandHandler) CommandType() string {
 
 // Handle processes an UpdateLoadBalancerCommand and produces events.
 func (h *LoadBalancerCommandHandler) Handle(ctx context.Context, cmd commands.Command) ([]database.Event, error) {
-	lbCmd, ok := cmd.(*commands.UpdateLoadBalancerCommand)
+	lbCmd, ok := cmd.(*gateway.UpdateLoadBalancerCommand)
 	if !ok {
 		return nil, fmt.Errorf("invalid command type, expected UpdateLoadBalancerCommand")
 	}

@@ -85,13 +85,14 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 					d = dialect.ClickHouse{}
 				}
 				if d != nil {
+					logger.Infof("running database migrations and validation for %s...", dbc.Type)
 					if err := d.EnsureSchema(ctx, conn.RW); err != nil {
 						return nil, fmt.Errorf("failed to ensure database schema: %w", err)
 					}
-					logger.Infof("database schema verified: %s", dbc.Type)
+					logger.Infof("database migrations applied and schema verified: %s", dbc.Type)
 				}
 			}
-			logger.Infof("database configured: %s", dbc.Type)
+			logger.Debugf("database configured: %s", dbc.Type)
 
 			// Initialize CQRS system with the database connection
 			cqrsSystem, err := cqrs.NewSystem(ctx, conn)

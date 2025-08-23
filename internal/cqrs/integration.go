@@ -6,11 +6,21 @@ import (
 	"fmt"
 
 	"github.com/everstacklabs/everstack/internal/commands"
-	"github.com/everstacklabs/everstack/internal/commands/handlers"
+	apiKeyHandler "github.com/everstacklabs/everstack/internal/commands/handlers/api_key"
+	chatHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
+	embeddingHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/embedding"
+	lbHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/load_balancer"
+	modelsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/models"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/database/dialect"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	queryPkg "github.com/everstacklabs/everstack/internal/query"
-	queryHandlers "github.com/everstacklabs/everstack/internal/query/handlers"
+	apiKeyQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
+	lbStatsHandler "github.com/everstacklabs/everstack/internal/query/handlers/gateway/load_balancer"
+	modelConfigHandler "github.com/everstacklabs/everstack/internal/query/handlers/gateway/models"
+	analyticsHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/analytics"
+	errorRatesHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/error_rates"
+	realTimeHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/real_time"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -31,10 +41,15 @@ func NewSystem(ctx context.Context, conn *database.Conn) (*System, error) {
 	// Create writer based on connection type
 	var writer database.Writer
 	if conn.RW != nil {
-		// SQL writer for Postgres/ClickHouse
-		// Note: dialect would be determined based on connection type
-		// For now, use nil dialect which falls back to basic SQL
-		writer = database.NewSQLWriter(conn, nil)
+		// Select SQL dialect so inserts use correct placeholders/syntax
+		var d dialect.Dialect
+		switch conn.Type {
+		case database.TypePostgres:
+			d = dialect.Postgres{}
+		case database.TypeClickHouse:
+			d = dialect.ClickHouse{}
+		}
+		writer = database.NewSQLWriter(conn, d)
 	} else {
 		// Memory writer for testing/development
 		writer = database.NewMemoryWriter()
@@ -78,24 +93,26 @@ func NewSystem(ctx context.Context, conn *database.Conn) (*System, error) {
 // registerDefaultHandlers registers the default command and query handlers.
 func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 	// Register command handlers
-	s.CommandBus.RegisterHandler(handlers.NewChatCommandHandler())
-	s.CommandBus.RegisterHandler(handlers.NewEmbeddingCommandHandler())
-	s.CommandBus.RegisterHandler(handlers.NewModelConfigCommandHandler())
-	s.CommandBus.RegisterHandler(handlers.NewLoadBalancerCommandHandler())
+	s.CommandBus.RegisterHandler(chatHandler.NewChatCommandHandler())
+	s.CommandBus.RegisterHandler(embeddingHandler.NewEmbeddingCommandHandler())
+	s.CommandBus.RegisterHandler(modelsHandler.NewModelConfigCommandHandler())
+	s.CommandBus.RegisterHandler(lbHandler.NewLoadBalancerCommandHandler())
+	// API key handlers
+	s.CommandBus.RegisterHandler(apiKeyHandler.NewApiKeyCommandHandler())
 
 	// Register query handlers (only if we have a database connection)
 	if db != nil {
-		s.QueryBus.RegisterHandler(queryHandlers.NewAnalyticsQueryHandler(db))
-		s.QueryBus.RegisterHandler(queryHandlers.NewChatHistoryQueryHandler(db))
-		s.QueryBus.RegisterHandler(queryHandlers.NewModelConfigQueryHandler(db))
-		s.QueryBus.RegisterHandler(queryHandlers.NewLoadBalancerStatsQueryHandler(db))
-		s.QueryBus.RegisterHandler(queryHandlers.NewErrorRatesQueryHandler(db))
-		s.QueryBus.RegisterHandler(queryHandlers.NewRealTimeMetricsQueryHandler(db))
+		s.QueryBus.RegisterHandler(analyticsHandler.NewAnalyticsQueryHandler(db))
+		s.QueryBus.RegisterHandler(analyticsHandler.NewChatHistoryQueryHandler(db))
+		s.QueryBus.RegisterHandler(modelConfigHandler.NewModelConfigQueryHandler(db))
+		s.QueryBus.RegisterHandler(lbStatsHandler.NewLoadBalancerStatsQueryHandler(db))
+		s.QueryBus.RegisterHandler(errorRatesHandler.NewErrorRatesQueryHandler(db))
+		s.QueryBus.RegisterHandler(realTimeHandler.NewRealTimeMetricsQueryHandler(db))
+		s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyQueryHandler(db))
 	}
 
-	logger.Info("CQRS handlers registered",
-		"command_handlers", len(s.CommandBus.(*commands.DefaultCommandBus).GetRegisteredHandlers()),
-		"query_handlers", func() int {
+	logger.Debug("CQRS handlers registered ", "command_handlers: ", len(s.CommandBus.(*commands.DefaultCommandBus).GetRegisteredHandlers()),
+		"query_handlers: ", func() int {
 			if db != nil {
 				return len(s.QueryBus.(*queryPkg.DefaultQueryBus).GetRegisteredHandlers())
 			}

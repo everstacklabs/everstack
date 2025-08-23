@@ -33,7 +33,7 @@ func (cb *DefaultCommandBus) RegisterHandler(handler CommandHandler) {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
 	cb.handlers[handler.CommandType()] = handler
-	logger.Infof("registered command handler for type: %s", handler.CommandType())
+	logger.Debugf("registered command handler for type: %s", handler.CommandType())
 }
 
 // Dispatch routes a command to its handler and persists resulting events.

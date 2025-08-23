@@ -7,7 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/activity"
-	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -134,9 +134,9 @@ func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb
 	apiKey := s.extractAPIKey(ctx)
 
 	// Convert protobuf messages to command format
-	var messages []commands.ChatMessage
+	var messages []gateway.ChatMessage
 	for _, msg := range req.Messages {
-		var content []commands.MessageContent
+		var content []gateway.MessageContent
 		for _, c := range msg.Content {
 			// Map protobuf fields to command fields based on oneof structure
 			var text, url string
@@ -149,14 +149,14 @@ func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb
 				url = data.ImageUrl
 			}
 
-			content = append(content, commands.MessageContent{
+			content = append(content, gateway.MessageContent{
 				Type: c.Type,
 				Text: text,
 				URL:  url,
 			})
 		}
 
-		messages = append(messages, commands.ChatMessage{
+		messages = append(messages, gateway.ChatMessage{
 			Role:    msg.Role.String(),
 			Content: content,
 			Name:    "", // Name field might not exist in protobuf
@@ -173,7 +173,7 @@ func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb
 	// Get provider for the resolved model
 	provider := s.getProviderForModel(resolvedModel)
 
-	chatCmd := commands.NewProcessChatCommand(
+	chatCmd := gateway.NewProcessChatCommand(
 		resolvedModel,
 		provider,
 		messages,

@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -28,7 +30,7 @@ func (h *EmbeddingCommandHandler) CommandType() string {
 
 // Handle processes a ProcessEmbeddingCommand and produces events.
 func (h *EmbeddingCommandHandler) Handle(ctx context.Context, cmd commands.Command) ([]database.Event, error) {
-	embeddingCmd, ok := cmd.(*commands.ProcessEmbeddingCommand)
+	embeddingCmd, ok := cmd.(*gateway.ProcessEmbeddingCommand)
 	if !ok {
 		return nil, fmt.Errorf("invalid command type, expected ProcessEmbeddingCommand")
 	}
@@ -51,7 +53,7 @@ func (h *EmbeddingCommandHandler) Handle(ctx context.Context, cmd commands.Comma
 	requestStartedPayload := map[string]interface{}{
 		"request_id":      embeddingCmd.ID,
 		"user_id":         embeddingCmd.UserID,
-		"api_key":         hashAPIKey(embeddingCmd.APIKey),
+		"api_key":         chat.HashAPIKey(embeddingCmd.APIKey),
 		"model":           embeddingCmd.Model,
 		"input_count":     len(embeddingCmd.Input),
 		"encoding_format": embeddingCmd.EncodingFormat,
@@ -96,7 +98,7 @@ func (h *EmbeddingCommandHandler) Handle(ctx context.Context, cmd commands.Comma
 		"request_id":      embeddingCmd.ID,
 		"requested_model": embeddingCmd.Model,
 		"user_id":         embeddingCmd.UserID,
-		"api_key_hash":    hashAPIKey(embeddingCmd.APIKey),
+		"api_key_hash":    chat.HashAPIKey(embeddingCmd.APIKey),
 		"correlation_id":  correlationID,
 		"timestamp":       now.Format(time.RFC3339),
 	}

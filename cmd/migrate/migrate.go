@@ -9,15 +9,43 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/database/migrations"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 func New() *cobra.Command {
+	// Ensure CLI logs use the same bracket formatter as the server
+	logger.SetFormatter(logger.NewDefaultBracketFormatter())
+	logger.SetGlobal()
+
 	cmd := &cobra.Command{
-		Use:   "migrate",
-		Short: "Database migrations",
+		Use:    "migrate",
+		Hidden: true,
+		Short:  "Database migrations",
 	}
+
+	// mf migrate new <name>: create matching migrations for postgres and clickhouse with same timestamp
+	cmd.AddCommand(&cobra.Command{
+		Use:    "new [name]",
+		Short:  "Create a new timestamped migration in both postgres and clickhouse",
+		Hidden: true,
+		Args:   cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			now := time.Now()
+			upPG, downPG, err := migrations.NewAt("postgres", name, now)
+			if err != nil {
+				return err
+			}
+			upCH, downCH, err := migrations.NewAt("clickhouse", name, now)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("created: %s\ncreated: %s\ncreated: %s\ncreated: %s\n", upPG, downPG, upCH, downCH)
+			return nil
+		},
+	})
 
 	cmd.AddCommand(buildDialectCmd("postgres"))
 	cmd.AddCommand(buildDialectCmd("clickhouse"))
@@ -32,9 +60,10 @@ func buildDialectCmd(dialect string) *cobra.Command {
 
 	// mf migrate <dialect> new <name>
 	dc.AddCommand(&cobra.Command{
-		Use:   "new [name]",
-		Short: "Create a new timestamped migration",
-		Args:  cobra.ExactArgs(1),
+		Use:    "new [name]",
+		Short:  "Create a new timestamped migration",
+		Hidden: true,
+		Args:   cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
 			up, down, err := migrations.New(dialect, name)
@@ -48,8 +77,9 @@ func buildDialectCmd(dialect string) *cobra.Command {
 
 	// mf migrate <dialect> up [--dsn]
 	up := &cobra.Command{
-		Use:   "up",
-		Short: "Apply all pending migrations",
+		Use:    "up",
+		Short:  "Apply all pending migrations",
+		Hidden: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dsn := resolveDSN(dialect, cmd)
 			if dsn == "" {
@@ -75,8 +105,9 @@ func buildDialectCmd(dialect string) *cobra.Command {
 	var steps int
 	var all bool
 	down := &cobra.Command{
-		Use:   "down",
-		Short: "Rollback migrations",
+		Use:    "down",
+		Short:  "Rollback migrations",
+		Hidden: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dsn := resolveDSN(dialect, cmd)
 			if dsn == "" {

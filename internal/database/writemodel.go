@@ -25,12 +25,9 @@ func (w *SQLWriter) Append(ctx context.Context, events ...Event) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// Ensure schema and dialect-specific insert
+	// Choose dialect-specific insert; migrations are handled at startup, not per write
 	insert := `INSERT INTO everstack.events(stream, id, type, payload, created_at) VALUES ($1,$2,$3,$4,$5)`
 	if w.d != nil {
-		if err := w.d.EnsureSchema(ctx, w.conn.RW); err != nil {
-			return err
-		}
 		insert = w.d.InsertEventQuery()
 	}
 	for _, e := range events {

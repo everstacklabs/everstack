@@ -41,6 +41,12 @@ func (pm *ProjectionManager) Initialize(ctx context.Context) error {
 
 // createViews creates database views for read models.
 func (pm *ProjectionManager) createViews(ctx context.Context) error {
+	// ClickHouse uses different SQL for JSON and date functions; skip for now
+	// until views are ported to dialect-specific migrations.
+	if pm.db != nil && pm.db.DriverName() == "clickhouse" {
+		logger.Warn("skipping view creation for ClickHouse; views will be added via dialect-specific migrations")
+		return nil
+	}
 	views := []string{
 		// Chat sessions view
 		`CREATE OR REPLACE VIEW everstack.chat_sessions_view AS

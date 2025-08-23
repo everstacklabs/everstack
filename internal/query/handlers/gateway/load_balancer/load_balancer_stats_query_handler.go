@@ -1,4 +1,4 @@
-package handlers
+package load_balancer
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/query/handlers/gateway"
 )
 
 // LoadBalancerStatsQueryHandler handles load balancer statistics queries.
@@ -27,7 +28,7 @@ func (h *LoadBalancerStatsQueryHandler) QueryType() string {
 
 // Handle processes a GetLoadBalancerStatsQuery and returns LB performance data.
 func (h *LoadBalancerStatsQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
-	statsQuery, ok := q.(*query.GetLoadBalancerStatsQuery)
+	statsQuery, ok := q.(*gateway.GetLoadBalancerStatsQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type, expected GetLoadBalancerStatsQuery")
 	}

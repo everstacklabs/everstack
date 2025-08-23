@@ -58,6 +58,12 @@ func (bus *InMemoryEventBus) Subscribe(subscriptionID, eventType, eventStream st
 	}
 	bus.subscribers[eventType] = append(bus.subscribers[eventType], subscriptionID)
 
+	logger.WithFields(
+		"subscription_id", subscriptionID,
+		"event_type", eventType,
+		"event_stream", eventStream,
+	).Debug("event subscription registered")
+
 	return nil
 }
 

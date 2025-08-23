@@ -1,4 +1,4 @@
-package handlers
+package analytics
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/query/handlers/gateway"
 )
 
 // AnalyticsQueryHandler handles analytics-related queries.
@@ -27,7 +28,7 @@ func (h *AnalyticsQueryHandler) QueryType() string {
 
 // Handle processes a GetModelUsageStatsQuery and returns usage statistics.
 func (h *AnalyticsQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
-	statsQuery, ok := q.(*query.GetModelUsageStatsQuery)
+	statsQuery, ok := q.(*gateway.GetModelUsageStatsQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type, expected GetModelUsageStatsQuery")
 	}
@@ -146,7 +147,7 @@ func (h *ChatHistoryQueryHandler) QueryType() string {
 
 // Handle processes a GetChatHistoryQuery and returns chat sessions.
 func (h *ChatHistoryQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
-	historyQuery, ok := q.(*query.GetChatHistoryQuery)
+	historyQuery, ok := q.(*gateway.GetChatHistoryQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type, expected GetChatHistoryQuery")
 	}

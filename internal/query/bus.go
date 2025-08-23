@@ -28,7 +28,7 @@ func (qb *DefaultQueryBus) RegisterHandler(handler QueryHandler) {
 	qb.mu.Lock()
 	defer qb.mu.Unlock()
 	qb.handlers[handler.QueryType()] = handler
-	logger.Infof("registered query handler for type: %s", handler.QueryType())
+	logger.Debugf("registered query handler for type: %s", handler.QueryType())
 }
 
 // Execute routes a query to its handler and returns the result.

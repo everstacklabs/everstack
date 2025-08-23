@@ -1,4 +1,4 @@
-package handlers
+package models
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/query/handlers/gateway"
 )
 
 // ModelConfigQueryHandler handles model configuration queries.
@@ -27,7 +28,7 @@ func (h *ModelConfigQueryHandler) QueryType() string {
 
 // Handle processes a GetActiveModelsQuery and returns model configurations.
 func (h *ModelConfigQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
-	modelsQuery, ok := q.(*query.GetActiveModelsQuery)
+	modelsQuery, ok := q.(*gateway.GetActiveModelsQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type, expected GetActiveModelsQuery")
 	}

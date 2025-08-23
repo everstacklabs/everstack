@@ -1,4 +1,4 @@
-package commands
+package gateway
 
 import (
 	"encoding/json"
@@ -6,13 +6,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/everstacklabs/everstack/internal/commands"
 )
 
 // Gateway-specific commands for LLM operations
 
 // ProcessChatCommand represents a chat completion request.
 type ProcessChatCommand struct {
-	BaseCommand
+	commands.BaseCommand
 	Model           string                 `json:"model"`
 	Provider        string                 `json:"provider"`
 	Messages        []ChatMessage          `json:"messages"`
@@ -39,7 +40,7 @@ type MessageContent struct {
 
 func NewProcessChatCommand(model, provider string, messages []ChatMessage, stream bool, userID, apiKey, traceID string) *ProcessChatCommand {
 	return &ProcessChatCommand{
-		BaseCommand: BaseCommand{
+		BaseCommand: commands.BaseCommand{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
 			UserID:    userID,
@@ -68,7 +69,7 @@ func (c ProcessChatCommand) Validate() error {
 
 // ProcessEmbeddingCommand represents an embedding generation request.
 type ProcessEmbeddingCommand struct {
-	BaseCommand
+	commands.BaseCommand
 	Model           string                 `json:"model"`
 	Input           []string               `json:"input"`
 	EncodingFormat  string                 `json:"encoding_format,omitempty"`
@@ -78,7 +79,7 @@ type ProcessEmbeddingCommand struct {
 
 func NewProcessEmbeddingCommand(model string, input []string, userID, apiKey, traceID string) *ProcessEmbeddingCommand {
 	return &ProcessEmbeddingCommand{
-		BaseCommand: BaseCommand{
+		BaseCommand: commands.BaseCommand{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
 			UserID:    userID,
@@ -105,7 +106,7 @@ func (c ProcessEmbeddingCommand) Validate() error {
 
 // ConfigureModelCommand represents a model configuration change.
 type ConfigureModelCommand struct {
-	BaseCommand
+	commands.BaseCommand
 	Provider string                 `json:"provider"`
 	ModelID  string                 `json:"model_id"`
 	Alias    string                 `json:"alias"`
@@ -115,7 +116,7 @@ type ConfigureModelCommand struct {
 
 func NewConfigureModelCommand(provider, modelID, alias string, config map[string]interface{}, enabled bool, userID, traceID string) *ConfigureModelCommand {
 	return &ConfigureModelCommand{
-		BaseCommand: BaseCommand{
+		BaseCommand: commands.BaseCommand{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
 			UserID:    userID,
@@ -147,7 +148,7 @@ func (c ConfigureModelCommand) Validate() error {
 
 // UpdateLoadBalancerCommand represents a load balancer configuration change.
 type UpdateLoadBalancerCommand struct {
-	BaseCommand
+	commands.BaseCommand
 	Strategy  string             `json:"strategy"`
 	KeySource string             `json:"key_source"`
 	Weights   map[string]float64 `json:"weights,omitempty"`
@@ -156,7 +157,7 @@ type UpdateLoadBalancerCommand struct {
 
 func NewUpdateLoadBalancerCommand(strategy, keySource string, weights map[string]float64, enabled bool, userID, traceID string) *UpdateLoadBalancerCommand {
 	return &UpdateLoadBalancerCommand{
-		BaseCommand: BaseCommand{
+		BaseCommand: commands.BaseCommand{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
 			UserID:    userID,
@@ -197,12 +198,12 @@ func (c UpdateLoadBalancerCommand) Validate() error {
 }
 
 // ToJSON serializes a command to JSON.
-func ToJSON(cmd Command) ([]byte, error) {
+func ToJSON(cmd commands.Command) ([]byte, error) {
 	return json.Marshal(cmd)
 }
 
 // FromJSON deserializes a command from JSON based on command type.
-func FromJSON(commandType string, data []byte) (Command, error) {
+func FromJSON(commandType string, data []byte) (commands.Command, error) {
 	switch commandType {
 	case "ProcessChat":
 		var cmd ProcessChatCommand

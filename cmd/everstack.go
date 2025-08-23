@@ -47,6 +47,8 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 		// },
 		Version: build.Version(),
 	}
+	rootCmd.CompletionOptions.DisableDefaultCmd = true
+
 	viper.AutomaticEnv()
 	viper.SetEnvPrefix("MF")
 	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))

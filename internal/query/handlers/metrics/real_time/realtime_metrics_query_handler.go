@@ -1,4 +1,4 @@
-package handlers
+package real_time
 
 import (
 	"context"

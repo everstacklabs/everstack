@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -28,7 +29,7 @@ func (h *ModelConfigCommandHandler) CommandType() string {
 
 // Handle processes a ConfigureModelCommand and produces events.
 func (h *ModelConfigCommandHandler) Handle(ctx context.Context, cmd commands.Command) ([]database.Event, error) {
-	configCmd, ok := cmd.(*commands.ConfigureModelCommand)
+	configCmd, ok := cmd.(*gateway.ConfigureModelCommand)
 	if !ok {
 		return nil, fmt.Errorf("invalid command type, expected ConfigureModelCommand")
 	}
