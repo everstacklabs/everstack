@@ -131,6 +131,46 @@ func buildDialectCmd(dialect string) *cobra.Command {
 	down.Flags().String("dsn", "", "override connection string (defaults to database.<dialect>.dsn)")
 	dc.AddCommand(down)
 
+	// mf migrate <dialect> status [--dsn]
+	status := &cobra.Command{
+		Use:    "status",
+		Short:  "Show applied and pending migrations",
+		Hidden: false,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dsn := resolveDSN(dialect, cmd)
+			if dsn == "" {
+				return fmt.Errorf("no DSN found; set database.%s.dsn in config or pass --dsn", dialect)
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			defer cancel()
+			conn, err := openByDialect(ctx, dialect, dsn)
+			if err != nil {
+				return err
+			}
+			defer conn.Close(ctx)
+			appliedMap, err := migrations.LoadAppliedForCLI(ctx, conn.RW, dialect)
+			if err != nil {
+				return err
+			}
+			ups, err := migrations.LoadDiskForCLI(dialect)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s migrations\n\n", strings.Title(dialect))
+			for _, m := range ups {
+				key := fmt.Sprintf("%s:%d", strings.ToLower(dialect), m.Version)
+				state := "pending"
+				if _, ok := appliedMap[key]; ok {
+					state = "applied"
+				}
+				fmt.Printf("%s_%014d	%s\n", m.Name, m.Version, state)
+			}
+			return nil
+		},
+	}
+	status.Flags().String("dsn", "", "override connection string (defaults to database.<dialect>.dsn)")
+	dc.AddCommand(status)
+
 	return dc
 }
 

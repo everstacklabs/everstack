@@ -531,3 +531,16 @@ func parseTimestampVersion(ts string) (int64, error) {
 	}
 	return n, nil
 }
+
+// Exported helpers for CLI status
+func LoadAppliedForCLI(ctx context.Context, db *sqlx.DB, dialect string) (map[string]struct{}, error) {
+	return loadApplied(ctx, db, dialect)
+}
+func LoadDiskForCLI(dialect string) ([]Migration, error) {
+	ups, err := loadMigrationsFromDisk(dialect, DirUp)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(ups, func(i, j int) bool { return ups[i].Version < ups[j].Version })
+	return ups, nil
+}

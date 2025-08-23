@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/everstacklabs/everstack/internal/database/sqlutil"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -44,74 +45,64 @@ func (h *AnalyticsQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 		"correlation_id", correlationID,
 	).Debug("executing model usage stats query")
 
-	// Build dynamic query based on parameters
-	whereConditions := []string{"1=1"}
-	args := []interface{}{}
-	argIndex := 1
-
-	if statsQuery.Provider != "" {
-		whereConditions = append(whereConditions, fmt.Sprintf("provider = $%d", argIndex))
-		args = append(args, statsQuery.Provider)
-		argIndex++
-	}
-
-	if statsQuery.Model != "" {
-		whereConditions = append(whereConditions, fmt.Sprintf("model = $%d", argIndex))
-		args = append(args, statsQuery.Model)
-		argIndex++
-	}
-
-	if !statsQuery.StartTime.IsZero() {
-		whereConditions = append(whereConditions, fmt.Sprintf("period >= $%d", argIndex))
-		args = append(args, statsQuery.StartTime)
-		argIndex++
-	}
-
-	if !statsQuery.EndTime.IsZero() {
-		whereConditions = append(whereConditions, fmt.Sprintf("period <= $%d", argIndex))
-		args = append(args, statsQuery.EndTime)
-		argIndex++
-	}
-
-	// Build the query
+	// Named-parameter query with optional filters
 	baseQuery := `
-	SELECT 
-		provider,
-		model,
-		period,
-		request_count,
-		success_count,
-		error_count,
-		avg_latency_ms,
-		min_latency_ms,
-		max_latency_ms,
-		total_tokens_used,
-		total_cost,
-		updated_at
-	FROM everstack.model_usage_stats_view`
+SELECT 
+    provider,
+    model,
+    period,
+    request_count,
+    success_count,
+    error_count,
+    avg_latency_ms,
+    min_latency_ms,
+    max_latency_ms,
+    total_tokens_used,
+    total_cost,
+    updated_at
+FROM everstack.model_usage_stats_view
+WHERE 1=1
+  AND (:provider IS NULL OR provider = :provider)
+  AND (:model IS NULL OR model = :model)
+  AND (:start_time IS NULL OR period >= :start_time)
+  AND (:end_time IS NULL OR period <= :end_time)
+ORDER BY period DESC
+LIMIT :limit OFFSET :offset`
 
-	whereClause := ""
-	if len(whereConditions) > 1 {
-		whereClause = " WHERE " + fmt.Sprintf("%s", whereConditions[1])
-		for i := 2; i < len(whereConditions); i++ {
-			whereClause += " AND " + whereConditions[i]
-		}
+	var provider any
+	if statsQuery.Provider != "" {
+		provider = statsQuery.Provider
+	}
+	var model any
+	if statsQuery.Model != "" {
+		model = statsQuery.Model
+	}
+	var startTime any
+	if !statsQuery.StartTime.IsZero() {
+		startTime = statsQuery.StartTime
+	}
+	var endTime any
+	if !statsQuery.EndTime.IsZero() {
+		endTime = statsQuery.EndTime
 	}
 
-	orderBy := " ORDER BY period DESC"
-	limit := ""
-	if statsQuery.Limit > 0 {
-		limit = fmt.Sprintf(" LIMIT %d", statsQuery.Limit)
-	}
-	if statsQuery.Offset > 0 {
-		limit += fmt.Sprintf(" OFFSET %d", statsQuery.Offset)
+	args := map[string]any{
+		"provider":   provider,
+		"model":      model,
+		"start_time": startTime,
+		"end_time":   endTime,
+		"limit":      statsQuery.Limit,
+		"offset":     statsQuery.Offset,
 	}
 
-	fullQuery := baseQuery + whereClause + orderBy + limit
+	qSQL, qArgs, bindErr := sqlutil.BindNamed("postgres", baseQuery, args)
+	if bindErr != nil {
+		return nil, fmt.Errorf("bind failed: %w", bindErr)
+	}
 
 	// Execute query
 	var results []query.ModelUsageStatsReadModel
-	err := h.db.SelectContext(ctx, &results, fullQuery, args...)
+	err := h.db.SelectContext(ctx, &results, qSQL, qArgs...)
 	if err != nil {
 		logger.WithFields(
 			"query_type", statsQuery.QueryType(),
@@ -161,77 +152,67 @@ func (h *ChatHistoryQueryHandler) Handle(ctx context.Context, q query.Query) (in
 		"correlation_id", correlationID,
 	).Debug("executing chat history query")
 
-	// Build query conditions
-	whereConditions := []string{"1=1"}
-	args := []interface{}{}
-	argIndex := 1
-
-	if historyQuery.AggregateID != "" {
-		whereConditions = append(whereConditions, fmt.Sprintf("id = $%d", argIndex))
-		args = append(args, historyQuery.AggregateID)
-		argIndex++
-	}
-
-	if historyQuery.UserID != "" {
-		whereConditions = append(whereConditions, fmt.Sprintf("user_id = $%d", argIndex))
-		args = append(args, historyQuery.UserID)
-		argIndex++
-	}
-
-	if !historyQuery.StartTime.IsZero() {
-		whereConditions = append(whereConditions, fmt.Sprintf("started_at >= $%d", argIndex))
-		args = append(args, historyQuery.StartTime)
-		argIndex++
-	}
-
-	if !historyQuery.EndTime.IsZero() {
-		whereConditions = append(whereConditions, fmt.Sprintf("started_at <= $%d", argIndex))
-		args = append(args, historyQuery.EndTime)
-		argIndex++
-	}
-
-	// Build the query
+	// Named-parameter query for chat sessions
 	baseQuery := `
-	SELECT 
-		id,
-		user_id,
-		api_key,
-		model,
-		provider,
-		message_count,
-		tokens_used,
-		started_at,
-		completed_at,
-		duration,
-		success,
-		error_code,
-		error_message,
-		metadata,
-		correlation_id
-	FROM everstack.chat_sessions_view`
+SELECT 
+    id,
+    user_id,
+    api_key,
+    model,
+    provider,
+    message_count,
+    tokens_used,
+    started_at,
+    completed_at,
+    duration,
+    success,
+    error_code,
+    error_message,
+    metadata,
+    correlation_id
+FROM everstack.chat_sessions_view
+WHERE 1=1
+  AND (:id IS NULL OR id = :id)
+  AND (:user_id IS NULL OR user_id = :user_id)
+  AND (:start_time IS NULL OR started_at >= :start_time)
+  AND (:end_time IS NULL OR started_at <= :end_time)
+ORDER BY started_at DESC
+LIMIT :limit OFFSET :offset`
 
-	whereClause := ""
-	if len(whereConditions) > 1 {
-		whereClause = " WHERE " + fmt.Sprintf("%s", whereConditions[1])
-		for i := 2; i < len(whereConditions); i++ {
-			whereClause += " AND " + whereConditions[i]
-		}
+	var id any
+	if historyQuery.AggregateID != "" {
+		id = historyQuery.AggregateID
+	}
+	var userID any
+	if historyQuery.UserID != "" {
+		userID = historyQuery.UserID
+	}
+	var startTime any
+	if !historyQuery.StartTime.IsZero() {
+		startTime = historyQuery.StartTime
+	}
+	var endTime any
+	if !historyQuery.EndTime.IsZero() {
+		endTime = historyQuery.EndTime
 	}
 
-	orderBy := " ORDER BY started_at DESC"
-	limit := ""
-	if historyQuery.Limit > 0 {
-		limit = fmt.Sprintf(" LIMIT %d", historyQuery.Limit)
-	}
-	if historyQuery.Offset > 0 {
-		limit += fmt.Sprintf(" OFFSET %d", historyQuery.Offset)
+	args := map[string]any{
+		"id":         id,
+		"user_id":    userID,
+		"start_time": startTime,
+		"end_time":   endTime,
+		"limit":      historyQuery.Limit,
+		"offset":     historyQuery.Offset,
 	}
 
-	fullQuery := baseQuery + whereClause + orderBy + limit
+	qSQL, qArgs, bindErr := sqlutil.BindNamed("postgres", baseQuery, args)
+	if bindErr != nil {
+		return nil, fmt.Errorf("bind failed: %w", bindErr)
+	}
 
 	// Execute query
 	var results []query.ChatSessionReadModel
-	err := h.db.SelectContext(ctx, &results, fullQuery, args...)
+	err := h.db.SelectContext(ctx, &results, qSQL, qArgs...)
 	if err != nil {
 		logger.WithFields(
 			"query_type", historyQuery.QueryType(),

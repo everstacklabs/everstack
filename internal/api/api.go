@@ -19,6 +19,7 @@ import (
 	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	"google.golang.org/grpc"
@@ -92,6 +93,7 @@ func NewAPI(
 		// Mount the gateway under /v1; streaming is controlled by request body and config only.
 		cfg := apiConfigFromCtx(ctx)
 		handler := gw
+
 		// Check if SSE is enabled before applying middleware
 		defaultStream := false
 		enableSSE := false
@@ -102,6 +104,16 @@ func NewAPI(
 
 		// Apply API key validation middleware (require API keys)
 		handler = httpmw.WithAPIKeyValidation(handler, false) // false = require API key
+
+		// Inject CQRS system from startup ctx into each HTTP request context so middleware can access it (must be outermost)
+		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil {
+			base := handler
+			handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// copy system into request context
+				r = r.WithContext(cqrs.WithSystem(r.Context(), sys))
+				base.ServeHTTP(w, r)
+			})
+		}
 
 		if enableSSE {
 			inner := httpmw.WrapWithSSENegotiationWith(handler, func(r *http.Request) string {

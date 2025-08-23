@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/database"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
@@ -47,10 +48,15 @@ func (h *ApiKeyCommandHandler) handleCreate(ctx context.Context, cmd *CreateApiK
 		"correlation_id", correlationID,
 	).Debug("processing api key create command")
 
+	// compute hash
+	hashVal := chat.HashAPIKey(cmd.Plaintext)
+	if hv, ok := apikeylib.Hash(cmd.Plaintext); ok {
+		hashVal = hv
+	}
 	payload := map[string]interface{}{
 		"id":             uuid.New().String(),
 		"name":           cmd.Name,
-		"hash":           chat.HashAPIKey(cmd.Plaintext),
+		"hash":           hashVal,
 		"type":           cmd.Type,
 		"user_id":        cmd.UserID,
 		"created_at":     now.Format(time.RFC3339),

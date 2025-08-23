@@ -101,6 +101,9 @@ server:
     enabled: false
     headers: []
 
+  security:
+    api_key_hash_secret: "<random-32-bytes-base64-string>"
+
   # Quotas configuration
   quotas:
     access:

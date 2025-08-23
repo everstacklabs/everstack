@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,8 +33,16 @@ func NewCommandBus(writer database.Writer, bus database.Bus) *DefaultCommandBus 
 func (cb *DefaultCommandBus) RegisterHandler(handler CommandHandler) {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
-	cb.handlers[handler.CommandType()] = handler
-	logger.Debugf("registered command handler for type: %s", handler.CommandType())
+	cmdType := handler.CommandType()
+	// Support multi-type registration separated by '|'
+	for _, t := range strings.Split(cmdType, "|") {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			continue
+		}
+		cb.handlers[t] = handler
+		logger.Debugf("registered command handler for type: %s", t)
+	}
 }
 
 // Dispatch routes a command to its handler and persists resulting events.

@@ -72,7 +72,6 @@ func (pm *ProjectionManager) createViews(ctx context.Context) error {
 			CAST(payload->>'correlation_id' AS TEXT) as correlation_id
 		FROM everstack.events 
 		WHERE type = 'chat.session.started'`,
-
 		// Model usage stats view
 		`CREATE OR REPLACE VIEW everstack.model_usage_stats_view AS
 		SELECT 
@@ -94,7 +93,6 @@ func (pm *ProjectionManager) createViews(ctx context.Context) error {
 			CAST(payload->>'provider' AS TEXT),
 			CAST(payload->>'model' AS TEXT),
 			DATE_TRUNC('hour', TO_TIMESTAMP(created_at))`,
-
 		// Load balancer stats view
 		`CREATE OR REPLACE VIEW everstack.load_balancer_stats_view AS
 		SELECT 
@@ -118,7 +116,6 @@ func (pm *ProjectionManager) createViews(ctx context.Context) error {
 			DATE_TRUNC('hour', TO_TIMESTAMP(created_at)),
 			CAST(payload->>'strategy' AS TEXT),
 			CAST(payload->>'key_source' AS TEXT)`,
-
 		// Error rates view
 		`CREATE OR REPLACE VIEW everstack.error_rates_view AS
 		SELECT 
@@ -140,7 +137,6 @@ func (pm *ProjectionManager) createViews(ctx context.Context) error {
 			CAST(payload->>'error_type' AS TEXT),
 			CAST(payload->>'error_code' AS TEXT),
 			DATE_TRUNC('hour', TO_TIMESTAMP(created_at))`,
-
 		// Model configurations view
 		`CREATE OR REPLACE VIEW everstack.model_configs_view AS
 		SELECT DISTINCT ON (provider, model_id)
@@ -156,7 +152,6 @@ func (pm *ProjectionManager) createViews(ctx context.Context) error {
 		FROM everstack.events 
 		WHERE type = 'model.config.changed'
 		ORDER BY provider, model_id, created_at DESC`,
-
 		// API key usage view
 		`CREATE OR REPLACE VIEW everstack.api_key_usage_view AS
 		SELECT 
@@ -227,6 +222,24 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		"load_balancer.request.completed",
 		"load-balancer",
 		pm.handleLoadBalancerEvent,
+	); err != nil {
+		return err
+	}
+
+	// API key projections
+	if err := pm.bus.Subscribe(
+		"api-key-created-projection",
+		"api.key.created",
+		"api-keys",
+		pm.handleApiKeyCreated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"api-key-revoked-projection",
+		"api.key.revoked",
+		"api-keys",
+		pm.handleApiKeyRevoked,
 	); err != nil {
 		return err
 	}
@@ -307,4 +320,36 @@ func (pm *ProjectionManager) handleLoadBalancerEvent(ctx context.Context, event 
 	// Track load balancer performance metrics
 
 	return nil
+}
+
+// handleApiKeyCreated upserts API key rows.
+func (pm *ProjectionManager) handleApiKeyCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal api key created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO everstack.api_keys (id, name, hash, type, user_id, org_id, created_at, updated_at, revoked)
+		VALUES ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,FALSE)
+		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=EXCLUDED.hash, type=EXCLUDED.type, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, updated_at=EXCLUDED.updated_at, revoked=FALSE, revoked_at=NULL
+	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["user_id"], payload["org_id"], payload["created_at"], payload["updated_at"])
+	return err
+}
+
+// handleApiKeyRevoked marks API key as revoked.
+func (pm *ProjectionManager) handleApiKeyRevoked(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal api key revoked: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+	_, err := pm.db.ExecContext(ctx, `
+		UPDATE everstack.api_keys SET revoked=TRUE, revoked_at=$2::timestamptz, updated_at=$2::timestamptz WHERE id=$1
+	`, payload["id"], payload["revoked_at"])
+	return err
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/database"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
@@ -49,11 +50,16 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 	// Create events based on the command
 	events := []database.Event{}
 
+	// hash API key
+	hashVal := HashAPIKey(chatCmd.APIKey)
+	if hv, ok := apikeylib.Hash(chatCmd.APIKey); ok {
+		hashVal = hv
+	}
 	// 1. Chat session started event
 	sessionStartedPayload := map[string]interface{}{
 		"session_id":     chatCmd.ID,
 		"user_id":        chatCmd.UserID,
-		"api_key":        HashAPIKey(chatCmd.APIKey), // Hash for privacy
+		"api_key":        hashVal, // Hash for privacy
 		"model":          chatCmd.Model,
 		"provider":       chatCmd.Provider,
 		"stream":         chatCmd.Stream,
@@ -109,7 +115,7 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 		"session_id":      chatCmd.ID,
 		"requested_model": chatCmd.Model,
 		"user_id":         chatCmd.UserID,
-		"api_key_hash":    HashAPIKey(chatCmd.APIKey),
+		"api_key_hash":    hashVal,
 		"correlation_id":  correlationID,
 		"timestamp":       now.Format(time.RFC3339),
 	}

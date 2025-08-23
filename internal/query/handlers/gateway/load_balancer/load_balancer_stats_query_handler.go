@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/everstacklabs/everstack/internal/database/sqlutil"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -41,67 +42,57 @@ func (h *LoadBalancerStatsQueryHandler) Handle(ctx context.Context, q query.Quer
 		"correlation_id", correlationID,
 	).Debug("executing load balancer stats query")
 
-	// Build dynamic query based on parameters
-	whereConditions := []string{"1=1"}
-	args := []interface{}{}
-	argIndex := 1
-
-	if statsQuery.Strategy != "" {
-		whereConditions = append(whereConditions, fmt.Sprintf("strategy = $%d", argIndex))
-		args = append(args, statsQuery.Strategy)
-		argIndex++
-	}
-
-	if !statsQuery.StartTime.IsZero() {
-		whereConditions = append(whereConditions, fmt.Sprintf("period >= $%d", argIndex))
-		args = append(args, statsQuery.StartTime)
-		argIndex++
-	}
-
-	if !statsQuery.EndTime.IsZero() {
-		whereConditions = append(whereConditions, fmt.Sprintf("period <= $%d", argIndex))
-		args = append(args, statsQuery.EndTime)
-		argIndex++
-	}
-
-	// Build the query
+	// Named-parameter query
 	baseQuery := `
-	SELECT 
-		period,
-		strategy,
-		key_source,
-		request_count,
-		fallback_count,
-		fallback_rate,
-		avg_latency_ms,
-		primary_success,
-		fallback_success,
-		total_failures,
-		updated_at
-	FROM everstack.load_balancer_stats_view`
+SELECT 
+    period,
+    strategy,
+    key_source,
+    request_count,
+    fallback_count,
+    fallback_rate,
+    avg_latency_ms,
+    primary_success,
+    fallback_success,
+    total_failures,
+    updated_at
+FROM everstack.load_balancer_stats_view
+WHERE 1=1
+  AND (:strategy IS NULL OR strategy = :strategy)
+  AND (:start_time IS NULL OR period >= :start_time)
+  AND (:end_time IS NULL OR period <= :end_time)
+ORDER BY period DESC
+LIMIT :limit OFFSET :offset`
 
-	whereClause := ""
-	if len(whereConditions) > 1 {
-		whereClause = " WHERE " + fmt.Sprintf("%s", whereConditions[1])
-		for i := 2; i < len(whereConditions); i++ {
-			whereClause += " AND " + whereConditions[i]
-		}
+	var strategy any
+	if statsQuery.Strategy != "" {
+		strategy = statsQuery.Strategy
+	}
+	var startTime any
+	if !statsQuery.StartTime.IsZero() {
+		startTime = statsQuery.StartTime
+	}
+	var endTime any
+	if !statsQuery.EndTime.IsZero() {
+		endTime = statsQuery.EndTime
 	}
 
-	orderBy := " ORDER BY period DESC"
-	limit := ""
-	if statsQuery.Limit > 0 {
-		limit = fmt.Sprintf(" LIMIT %d", statsQuery.Limit)
-	}
-	if statsQuery.Offset > 0 {
-		limit += fmt.Sprintf(" OFFSET %d", statsQuery.Offset)
+	args := map[string]any{
+		"strategy":   strategy,
+		"start_time": startTime,
+		"end_time":   endTime,
+		"limit":      statsQuery.Limit,
+		"offset":     statsQuery.Offset,
 	}
 
-	fullQuery := baseQuery + whereClause + orderBy + limit
+	qSQL, qArgs, bindErr := sqlutil.BindNamed("postgres", baseQuery, args)
+	if bindErr != nil {
+		return nil, fmt.Errorf("bind failed: %w", bindErr)
+	}
 
 	// Execute query
 	var results []query.LoadBalancerStatsReadModel
-	err := h.db.SelectContext(ctx, &results, fullQuery, args...)
+	err := h.db.SelectContext(ctx, &results, qSQL, qArgs...)
 	if err != nil {
 		logger.WithFields(
 			"query_type", statsQuery.QueryType(),

@@ -11,6 +11,7 @@ import (
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api"
+	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
 	everstack "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
 	gateway "github.com/everstacklabs/everstack/internal/api/grpc/gateway/v1"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
@@ -136,6 +137,12 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 
 	gwServer := gateway.CreateServerWithContext(ctx, config.Gateway, config.Features)
 	if err := apis.RegisterService(ctx, gwServer); err != nil {
+		return nil, err
+	}
+
+	// Register ApiKey gRPC service with same context (for CQRS access)
+	apikeyServer := api_key.CreateServerWithContext(ctx)
+	if err := apis.RegisterService(ctx, apikeyServer); err != nil {
 		return nil, err
 	}
 

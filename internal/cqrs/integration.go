@@ -109,6 +109,7 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 		s.QueryBus.RegisterHandler(errorRatesHandler.NewErrorRatesQueryHandler(db))
 		s.QueryBus.RegisterHandler(realTimeHandler.NewRealTimeMetricsQueryHandler(db))
 		s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyQueryHandler(db))
+		s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyByHashQueryHandler(db))
 	}
 
 	logger.Debug("CQRS handlers registered ", "command_handlers: ", len(s.CommandBus.(*commands.DefaultCommandBus).GetRegisteredHandlers()),

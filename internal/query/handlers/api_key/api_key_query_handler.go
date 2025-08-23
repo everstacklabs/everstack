@@ -82,3 +82,58 @@ func (h *ApiKeyQueryHandler) Handle(ctx context.Context, q query.Query) (interfa
 
 	return out, nil
 }
+
+// GetApiKeyByHashQuery retrieves an API key by its hash (not revoked).
+type GetApiKeyByHashQuery struct {
+	query.BaseQuery
+	Hash string `json:"hash"`
+}
+
+func NewGetApiKeyByHashQuery(hash, userID, traceID string) *GetApiKeyByHashQuery {
+	return &GetApiKeyByHashQuery{BaseQuery: query.BaseQuery{}, Hash: hash}
+}
+
+func (q GetApiKeyByHashQuery) QueryType() string { return "GetApiKeyByHash" }
+
+func (q GetApiKeyByHashQuery) Validate() error {
+	if q.Hash == "" {
+		return fmt.Errorf("hash cannot be empty")
+	}
+	return nil
+}
+
+// ApiKeyByHashQueryHandler handles GetApiKeyByHash queries (ensures not revoked).
+type ApiKeyByHashQueryHandler struct{ db *sqlx.DB }
+
+func NewApiKeyByHashQueryHandler(db *sqlx.DB) *ApiKeyByHashQueryHandler {
+	return &ApiKeyByHashQueryHandler{db: db}
+}
+
+func (h *ApiKeyByHashQueryHandler) QueryType() string { return "GetApiKeyByHash" }
+
+func (h *ApiKeyByHashQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*GetApiKeyByHashQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected GetApiKeyByHashQuery")
+	}
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"correlation_id", correlationID,
+	).Debug("executing get api key by hash query")
+
+	var out APIKeyReadModel
+	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, created_at, updated_at FROM everstack.api_keys WHERE hash = $1 AND COALESCE(revoked, FALSE) = FALSE`, qry.Hash)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		logger.WithFields(
+			"query_type", qry.QueryType(),
+			"error", err.Error(),
+			"correlation_id", correlationID,
+		).Error("failed to execute get api key by hash query")
+		return nil, fmt.Errorf("failed to execute query: %w", err)
+	}
+	return out, nil
+}
