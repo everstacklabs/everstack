@@ -14,6 +14,11 @@ server:
 
   # Logging configuration
   log:
+    level: "info" # debug, info, warn, error, trace
+    # Granular level control - only show specific levels
+    include_levels: [] # e.g., ["info", "trace"] to show only info and trace
+    # Granular level control - exclude specific levels
+    exclude_levels: [] # e.g., ["debug"] to exclude debug logs
     formatter:
       format: "text" # text, json
     output: "stdout" # stdout, stderr, file
@@ -95,6 +100,9 @@ server:
   custom_headers:
     enabled: false
     headers: []
+
+  security:
+    api_key_hash_secret: "<random-32-bytes-base64-string>"
 
   # Quotas configuration
   quotas:

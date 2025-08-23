@@ -11,6 +11,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 )
 
 // APIKeyConnectInterceptor implements connect.Interceptor for both unary and streaming RPCs.
@@ -28,9 +29,29 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 		// Ensure correlation ID
 		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
-		logger.WithFields("procedure", req.Spec().Procedure, "correlation_id", correlationID, "allow_missing", i.allowMissing).Info("API key unary interceptor")
+		proc := req.Spec().Procedure
+		logger.WithFields("procedure", proc, "correlation_id", correlationID, "allow_missing", i.allowMissing).Info("API key unary interceptor")
 
-		// Validate API key from headers
+		// Special-case: allow CreateApiKey via Authorization only; do not require API-key header
+		if strings.HasSuffix(proc, "/CreateApiKey") {
+			if !hasAuthBearer(req.Header()) {
+				err := connect.NewError(connect.CodeUnauthenticated, mferrors.CreateEverstackError(nil, "Authorization header required", ""))
+				err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
+				return nil, err
+			}
+			resp, err := next(ctx, req)
+			if err != nil {
+				wrapped := connect.NewError(connect.CodeUnknown, err)
+				wrapped.Meta().Set(correlation.CorrelationIDHeader, correlationID)
+				return nil, wrapped
+			}
+			if resp != nil {
+				resp.Header().Set(correlation.CorrelationIDHeader, correlationID)
+			}
+			return resp, nil
+		}
+
+		// For all other procedures: require presence of API key in headers (Authorization or x-everstack-apikey)
 		if !i.validateFromHeader(req.Header()) {
 			err := connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key is required"))
 			err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
@@ -38,11 +59,15 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 		}
 
 		resp, err := next(ctx, req)
-		// Attach correlation ID to successful unary responses
+		if err != nil {
+			wrapped := connect.NewError(connect.CodeUnknown, err)
+			wrapped.Meta().Set(correlation.CorrelationIDHeader, correlationID)
+			return nil, wrapped
+		}
 		if resp != nil {
 			resp.Header().Set(correlation.CorrelationIDHeader, correlationID)
 		}
-		return resp, err
+		return resp, nil
 	}
 }
 
@@ -51,7 +76,16 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
 		// Ensure correlation ID
 		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
-		logger.WithFields("procedure", conn.Spec().Procedure, "correlation_id", correlationID, "allow_missing", i.allowMissing).Info("API key stream interceptor")
+		proc := conn.Spec().Procedure
+		logger.WithFields("procedure", proc, "correlation_id", correlationID, "allow_missing", i.allowMissing).Info("API key stream interceptor")
+
+		// Special-case: allow CreateApiKey via Authorization only
+		if strings.HasSuffix(proc, "/CreateApiKey") {
+			if !hasAuthBearer(conn.RequestHeader()) {
+				return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("Authorization header required"))
+			}
+			return next(ctx, conn)
+		}
 
 		// Validate API key from initial request headers
 		if !i.validateFromHeader(conn.RequestHeader()) {
@@ -92,15 +126,22 @@ func (i *APIKeyConnectInterceptor) validateFromHeader(hdr http.Header) bool {
 		return true
 	}
 	// Authorization: Bearer <key>
-	authHeader := hdr.Get("Authorization")
-	if authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
-		if strings.TrimPrefix(authHeader, "Bearer ") != "" {
-			return true
-		}
+	if hasAuthBearer(hdr) {
+		return true
 	}
 	// x-everstack-apikey
 	if k := hdr.Get(common.EverstackApiKey); k != "" {
 		return true
+	}
+	return false
+}
+
+func hasAuthBearer(hdr http.Header) bool {
+	authHeader := hdr.Get(common.Authorization)
+	if authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
+		if strings.TrimPrefix(authHeader, "Bearer ") != "" {
+			return true
+		}
 	}
 	return false
 }

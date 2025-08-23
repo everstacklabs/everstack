@@ -1,0 +1,546 @@
+package migrations
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"database/sql"
+
+	"github.com/jmoiron/sqlx"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+)
+
+// Conventions
+// - Migration files live under internal/database/migrations/sql/{dialect}/
+// - Folder style: {name}_{YYYYMMDDHHMMSS}/up.sql and down.sql
+// - Legacy flat files supported: {name}_{YYYYMMDDHHMMSS}.up.sql and .down.sql
+// - A generic set can live under internal/database/migrations/sql/common/
+
+var (
+	downSuffix    = ".down.sql"
+	fileNameRegex = regexp.MustCompile(`^(?P<name>.+)_(?P<ts>\d{14})\.(up|down)\.sql$`)
+	dirNameRegex  = regexp.MustCompile(`^(?P<name>.+)_(?P<ts>\d{14})$`)
+)
+
+type Direction string
+
+const (
+	DirUp   Direction = "up"
+	DirDown Direction = "down"
+)
+
+type Migration struct {
+	Name      string
+	Version   int64
+	Direction Direction
+	Path      string
+	SQL       string
+}
+
+// Ensure ensures the schema_migrations table exists, validates, and applies all pending migrations (common + dialect-specific).
+func Ensure(ctx context.Context, db *sqlx.DB, dialect string) error {
+	if db == nil {
+		return errors.New("nil db")
+	}
+	if err := ensureMigrationsTable(ctx, db, dialect); err != nil {
+		return err
+	}
+	// Validate common and dialect before applying
+	if err := Validate(ctx, db, "common"); err != nil {
+		return fmt.Errorf("migrations validation failed (common): %w", err)
+	}
+	if err := Validate(ctx, db, dialect); err != nil {
+		return fmt.Errorf("migrations validation failed (%s): %w", dialect, err)
+	}
+	// Apply common first, then dialect-specific
+	if err := MigrateUp(ctx, db, "common"); err != nil {
+		return err
+	}
+	return MigrateUp(ctx, db, dialect)
+}
+
+// Validate checks migration files and DB state for issues.
+// It validates that:
+// - No duplicate versions exist on disk
+// - For each up migration on disk, a down migration exists (folder or flat)
+// - For each applied DB version, a down migration exists on disk (to allow rollback)
+func Validate(ctx context.Context, db *sqlx.DB, dialect string) error {
+	// gather ups
+	ups, err := loadMigrationsFromDisk(dialect, DirUp)
+	if err != nil {
+		return err
+	}
+	seen := make(map[int64]string)
+	for _, m := range ups {
+		if _, ok := seen[m.Version]; ok {
+			return fmt.Errorf("duplicate migration version %d on disk", m.Version)
+		}
+		seen[m.Version] = m.Name
+		// ensure matching down exists
+		if _, err := findDownMigration(dialect, m.Name, m.Version); err != nil {
+			return fmt.Errorf("missing down migration for %s_%014d: %w", m.Name, m.Version, err)
+		}
+	}
+	// ensure applied have a down available
+	applied, err := listAppliedDescending(ctx, db, dialect)
+	if err != nil {
+		return err
+	}
+	for _, a := range applied {
+		if _, err := findDownMigration(dialect, a.Name, a.Version); err != nil {
+			return fmt.Errorf("applied migration %s_%014d has no down migration available: %w", a.Name, a.Version, err)
+		}
+	}
+	return nil
+}
+
+// UpToLatest applies all missing up migrations.
+func MigrateUp(ctx context.Context, db *sqlx.DB, dialect string) error {
+	applied, err := loadApplied(ctx, db, dialect)
+	if err != nil {
+		return err
+	}
+	ups, err := loadMigrationsFromDisk(dialect, DirUp)
+	if err != nil {
+		return err
+	}
+	// Sort by version ascending
+	sort.Slice(ups, func(i, j int) bool { return ups[i].Version < ups[j].Version })
+	appliedAny := false
+	for _, m := range ups {
+		key := fmt.Sprintf("%s:%d", dialectKey(dialect), m.Version)
+		if _, ok := applied[key]; ok {
+			continue
+		}
+		logger.Infof("migrations: applying %s_%014d (%s) for %s", m.Name, m.Version, filepath.Base(m.Path), strings.ToLower(dialect))
+		logger.Debugf("migrations: SQL to apply (up)\n%s", m.SQL)
+		if err := execSQL(ctx, db, m.SQL); err != nil {
+			return fmt.Errorf("apply migration %s failed: %w", filepath.Base(m.Path), err)
+		}
+		if err := recordApplied(ctx, db, dialect, m); err != nil {
+			return err
+		}
+		logger.Infof("migrations: applied %s_%014d", m.Name, m.Version)
+		appliedAny = true
+	}
+	if !appliedAny {
+		rows, err := listAppliedDescending(ctx, db, dialect)
+		if err == nil {
+			if len(rows) > 0 {
+				logger.Infof("migrations: up-to-date for %s; latest %s_%014d", strings.ToLower(dialect), rows[0].Name, rows[0].Version)
+			}
+		}
+	}
+	return nil
+}
+
+// Down rolls back the last N applied migrations for the given dialect. If steps == -1 and all=true, roll back all.
+func MigrateDown(ctx context.Context, db *sqlx.DB, dialect string, steps int, all bool) error {
+	if all {
+		steps = -1
+	}
+	applied, err := listAppliedDescending(ctx, db, dialect)
+	if err != nil {
+		return err
+	}
+	if len(applied) == 0 {
+		return nil
+	}
+	count := len(applied)
+	if steps >= 0 && steps < count {
+		count = steps
+	}
+	for i := 0; i < count; i++ {
+		a := applied[i]
+		// Find matching down migration file on disk
+		downMig, err := findDownMigration(dialect, a.Name, a.Version)
+		if err != nil {
+			return err
+		}
+		logger.Infof("migrations: rolling back %s_%014d (%s) for %s", a.Name, a.Version, filepath.Base(downMig.Path), strings.ToLower(dialect))
+		logger.Debugf("migrations: SQL to apply (down)\n%s", downMig.SQL)
+		if err := execSQL(ctx, db, downMig.SQL); err != nil {
+			return fmt.Errorf("rollback migration %s failed: %w", filepath.Base(downMig.Path), err)
+		}
+		if err := deleteApplied(ctx, db, dialect, a.Version); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// New creates folder-style up/down migration files for a dialect with a timestamped name.
+func New(dialect, name string) (upPath, downPath string, err error) {
+	return NewAt(dialect, name, time.Now())
+}
+
+// NewAt creates folder-style up/down migration files for a dialect using the provided timestamp.
+func NewAt(dialect, name string, when time.Time) (upPath, downPath string, err error) {
+	safeName := toSnake(name)
+	baseDir := baseDirForDialect(dialect)
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+		return "", "", err
+	}
+	// Guard: disallow another migration with the same base name to avoid accidental duplicates
+	if entries, readErr := os.ReadDir(baseDir); readErr == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			if strings.HasPrefix(strings.ToLower(e.Name()), safeName+"_") {
+				return "", "", fmt.Errorf("migration with name '%s' already exists: %s", safeName, e.Name())
+			}
+		}
+	}
+	ts := when.Format("20060102150405")
+	dir := filepath.Join(baseDir, fmt.Sprintf("%s_%s", safeName, ts))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", "", err
+	}
+	upPath = filepath.Join(dir, "up.sql")
+	downPath = filepath.Join(dir, "down.sql")
+	if err := os.WriteFile(upPath, []byte("-- write your UP migration SQL here\n"), 0o644); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(downPath, []byte("-- write your DOWN migration SQL here\n"), 0o644); err != nil {
+		return "", "", err
+	}
+	return upPath, downPath, nil
+}
+
+// Helpers
+
+type execer interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func execSQL(ctx context.Context, db *sqlx.DB, sqlStr string) error {
+	// Split on ";\n" boundaries to avoid multi-statement driver issues while allowing simple files
+	parts := splitStatements(sqlStr)
+	tx, _ := db.BeginTxx(ctx, nil)
+	useTx := tx != nil
+	var e execer
+	if useTx {
+		e = tx
+	} else {
+		e = db
+	}
+	for _, p := range parts {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		logger.Debugf("migrations: executing statement\n%s", p)
+		if _, err := e.ExecContext(ctx, p); err != nil {
+			if useTx {
+				_ = tx.Rollback()
+			}
+			return err
+		}
+	}
+	if useTx {
+		return tx.Commit()
+	}
+	return nil
+}
+
+func splitStatements(sql string) []string {
+	// Split on ';' and trim whitespace to handle both ';' and ';\n' styles
+	raw := strings.Split(sql, ";")
+	out := make([]string, 0, len(raw))
+	for _, part := range raw {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func ensureMigrationsTable(ctx context.Context, db *sqlx.DB, dialect string) error {
+	d := strings.ToLower(dialect)
+	switch d {
+	case "postgres":
+		_, err := db.ExecContext(ctx, `
+CREATE SCHEMA IF NOT EXISTS everstack;
+CREATE TABLE IF NOT EXISTS everstack.schema_migrations (
+    dialect    TEXT    NOT NULL,
+    version    BIGINT  NOT NULL,
+    name       TEXT    NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (dialect, version)
+);`)
+		return err
+	case "clickhouse":
+		// ClickHouse driver forbids multi-statement Exec; use execSQL to split and run sequentially
+		return execSQL(ctx, db, `CREATE DATABASE IF NOT EXISTS everstack;
+CREATE TABLE IF NOT EXISTS everstack.schema_migrations (
+    dialect String,
+    version Int64,
+    name String,
+    applied_at DateTime DEFAULT now()
+) ENGINE = MergeTree() ORDER BY (dialect, version);`)
+	case "common":
+		// common piggybacks on the same table created by concrete dialects
+		return nil
+	default:
+		// generic SQL fallback
+		_, err := db.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    dialect    TEXT    NOT NULL,
+    version    BIGINT  NOT NULL,
+    name       TEXT    NOT NULL,
+    applied_at TEXT    NOT NULL,
+    PRIMARY KEY (dialect, version)
+);`)
+		return err
+	}
+}
+
+func loadApplied(ctx context.Context, db *sqlx.DB, dialect string) (map[string]struct{}, error) {
+	rows, err := db.QueryxContext(ctx, `SELECT dialect, version FROM everstack.schema_migrations`)
+	if err != nil {
+		// fallback to default table name for generic SQL
+		rows, err = db.QueryxContext(ctx, `SELECT dialect, version FROM schema_migrations`)
+		if err != nil {
+			return nil, err
+		}
+	}
+	defer rows.Close()
+	m := make(map[string]struct{})
+	for rows.Next() {
+		var d string
+		var v int64
+		if err := rows.Scan(&d, &v); err != nil {
+			return nil, err
+		}
+		m[fmt.Sprintf("%s:%d", d, v)] = struct{}{}
+	}
+	return m, nil
+}
+
+type appliedRow struct {
+	Name    string
+	Version int64
+}
+
+func listAppliedDescending(ctx context.Context, db *sqlx.DB, dialect string) ([]appliedRow, error) {
+	q := `SELECT name, version FROM everstack.schema_migrations WHERE dialect = $1 ORDER BY version DESC`
+	// ClickHouse uses ? placeholders; but sqlx will rewrite for pgx only. We'll branch by dialect
+	d := strings.ToLower(dialect)
+	if d == "clickhouse" {
+		q = `SELECT name, version FROM everstack.schema_migrations WHERE dialect = ? ORDER BY version DESC`
+	}
+	rows, err := db.QueryxContext(ctx, q, dialectKey(dialect))
+	if err != nil {
+		// fallback generic
+		q2 := `SELECT name, version FROM schema_migrations WHERE dialect = ? ORDER BY version DESC`
+		if d == "postgres" {
+			q2 = `SELECT name, version FROM schema_migrations WHERE dialect = $1 ORDER BY version DESC`
+		}
+		rows, err = db.QueryxContext(ctx, q2, dialectKey(dialect))
+		if err != nil {
+			return nil, err
+		}
+	}
+	defer rows.Close()
+	out := make([]appliedRow, 0)
+	for rows.Next() {
+		var r appliedRow
+		if err := rows.Scan(&r.Name, &r.Version); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func recordApplied(ctx context.Context, db *sqlx.DB, dialect string, m Migration) error {
+	d := strings.ToLower(dialect)
+	switch d {
+	case "postgres":
+		_, err := db.ExecContext(ctx, `INSERT INTO everstack.schema_migrations(dialect, version, name) VALUES ($1,$2,$3)`, dialectKey(dialect), m.Version, m.Name)
+		return err
+	case "clickhouse":
+		_, err := db.ExecContext(ctx, `INSERT INTO everstack.schema_migrations(dialect, version, name) VALUES (?,?,?)`, dialectKey(dialect), m.Version, m.Name)
+		return err
+	default:
+		_, err := db.ExecContext(ctx, `INSERT INTO schema_migrations(dialect, version, name, applied_at) VALUES (?,?,?,?)`, dialectKey(dialect), m.Version, m.Name, time.Now().UTC().Format(time.RFC3339))
+		return err
+	}
+}
+
+func deleteApplied(ctx context.Context, db *sqlx.DB, dialect string, version int64) error {
+	d := strings.ToLower(dialect)
+	switch d {
+	case "postgres":
+		_, err := db.ExecContext(ctx, `DELETE FROM everstack.schema_migrations WHERE dialect = $1 AND version = $2`, dialectKey(dialect), version)
+		return err
+	case "clickhouse":
+		_, err := db.ExecContext(ctx, `ALTER TABLE everstack.schema_migrations DELETE WHERE dialect = ? AND version = ?`, dialectKey(dialect), version)
+		return err
+	default:
+		_, err := db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE dialect = ? AND version = ?`, dialectKey(dialect), version)
+		return err
+	}
+}
+
+func findDownMigration(dialect, name string, version int64) (*Migration, error) {
+	baseDir := baseDirForDialect(dialect)
+	// First try folder-style down.sql
+	dirName := fmt.Sprintf("%s_%014d", toSnake(name), version)
+	folderDown := filepath.Join(baseDir, dirName, "down.sql")
+	if b, err := os.ReadFile(folderDown); err == nil {
+		return &Migration{Name: name, Version: version, Direction: DirDown, Path: folderDown, SQL: string(b)}, nil
+	}
+	// Fallback to legacy flat file style
+	legacy := filepath.Join(baseDir, fmt.Sprintf("%s_%014d%s", toSnake(name), version, downSuffix))
+	b, err := os.ReadFile(legacy)
+	if err != nil {
+		return nil, fmt.Errorf("down migration not found: %s", legacy)
+	}
+	return &Migration{Name: name, Version: version, Direction: DirDown, Path: legacy, SQL: string(b)}, nil
+}
+
+func loadMigrationsFromDisk(dialect string, dir Direction) ([]Migration, error) {
+	root := baseDirForDialect(dialect)
+	list := make([]Migration, 0)
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			// Folder style: <name>_<ts>/up.sql|down.sql
+			base := filepath.Base(path)
+			match := dirNameRegex.FindStringSubmatch(base)
+			if len(match) == 0 {
+				return nil
+			}
+			nameIdx := dirNameRegex.SubexpIndex("name")
+			tsIdx := dirNameRegex.SubexpIndex("ts")
+			migName := match[nameIdx]
+			ts := match[tsIdx]
+			ver, err := parseTimestampVersion(ts)
+			if err != nil {
+				return nil
+			}
+			target := "up.sql"
+			if dir == DirDown {
+				target = "down.sql"
+			}
+			filePath := filepath.Join(path, target)
+			if b, readErr := os.ReadFile(filePath); readErr == nil {
+				list = append(list, Migration{
+					Name:      migName,
+					Version:   ver,
+					Direction: dir,
+					Path:      filePath,
+					SQL:       string(b),
+				})
+			}
+			return nil
+		}
+		// Legacy flat file style: <name>_<ts>.up.sql/down.sql
+		if !strings.HasSuffix(path, string(dir)+".sql") {
+			return nil
+		}
+		file := filepath.Base(path)
+		match := fileNameRegex.FindStringSubmatch(file)
+		if len(match) == 0 {
+			return nil
+		}
+		idx := fileNameRegex.SubexpIndex("ts")
+		ts := match[idx]
+		ver, err := parseTimestampVersion(ts)
+		if err != nil {
+			return nil
+		}
+		nameIdx := fileNameRegex.SubexpIndex("name")
+		name := match[nameIdx]
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		list = append(list, Migration{
+			Name:      name,
+			Version:   ver,
+			Direction: dir,
+			Path:      path,
+			SQL:       string(b),
+		})
+		return nil
+	})
+	return list, nil
+}
+
+func baseDirForDialect(dialect string) string {
+	d := strings.ToLower(dialect)
+	switch d {
+	case "postgres":
+		return filepath.Join("internal", "database", "migrations", "sql", "postgres")
+	case "clickhouse":
+		return filepath.Join("internal", "database", "migrations", "sql", "clickhouse")
+	case "common":
+		return filepath.Join("internal", "database", "migrations", "sql", "common")
+	default:
+		return filepath.Join("internal", "database", "migrations", "sql", d)
+	}
+}
+
+func toSnake(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.ReplaceAll(s, " ", "_")
+	s = strings.ReplaceAll(s, "-", "_")
+	s = strings.ToLower(s)
+	// collapse multiple underscores
+	for strings.Contains(s, "__") {
+		s = strings.ReplaceAll(s, "__", "_")
+	}
+	return s
+}
+
+func dialectKey(d string) string {
+	return strings.ToLower(d)
+}
+
+func parseTimestampVersion(ts string) (int64, error) {
+	// ts is expected to be 14 digits YYYYMMDDHHMMSS
+	if len(ts) != 14 {
+		return 0, fmt.Errorf("invalid timestamp length: %s", ts)
+	}
+	// avoid importing strconv at top by parsing via time then formatting back
+	t, err := time.Parse("20060102150405", ts)
+	if err != nil {
+		return 0, err
+	}
+	// Preserve the 14-digit timestamp as integer by formatting back
+	// Note: converting to int64 may drop leading zeros, but we pad when generating filenames
+	// Use Unix milli-style uniqueness not required; the 14-digit time encodes ordering sufficiently
+	var buf = t.Format("20060102150405")
+	var n int64 = 0
+	for i := 0; i < len(buf); i++ {
+		n = n*10 + int64(buf[i]-'0')
+	}
+	return n, nil
+}
+
+// Exported helpers for CLI status
+func LoadAppliedForCLI(ctx context.Context, db *sqlx.DB, dialect string) (map[string]struct{}, error) {
+	return loadApplied(ctx, db, dialect)
+}
+func LoadDiskForCLI(dialect string) ([]Migration, error) {
+	ups, err := loadMigrationsFromDisk(dialect, DirUp)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(ups, func(i, j int) bool { return ups[i].Version < ups[j].Version })
+	return ups, nil
+}
