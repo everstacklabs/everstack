@@ -20,6 +20,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/database/dialect"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/gorilla/mux"
@@ -29,6 +30,11 @@ import (
 )
 
 func startAPI(ctx context.Context, config *validator.Config, router *mux.Router) (*api.API, error) {
+	// Require API key hash secret
+	if !apikeylib.SecretPresent() {
+		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret or MF_API_KEY_HASH_SECRET")
+	}
+
 	// Safely apply CORS/origin middleware if server config is present
 	if config != nil && config.Server != nil {
 		allowed := config.Server.CORS.AllowedHeaders

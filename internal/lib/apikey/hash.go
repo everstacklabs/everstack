@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/spf13/viper"
 )
 
@@ -20,7 +19,6 @@ var (
 func loadSecret() {
 	// Prefer config (server.yaml): server.security.api_key_hash_secret
 	secretVal = strings.TrimSpace(viper.GetString("server.security.api_key_hash_secret"))
-	logger.WithFields("secret_val", secretVal).Info("api key hash secret")
 	if secretVal == "" {
 		secretVal = os.Getenv("MF_API_KEY_HASH_SECRET")
 	}

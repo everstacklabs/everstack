@@ -58,7 +58,5 @@ func (s *Server) MethodPrefix() string {
 
 // RegisterGateway wires REST endpoints under /v1 via grpc-gateway
 func (s *Server) RegisterGateway(ctx context.Context, mux *runtime.ServeMux, endpoint string, opts []grpc.DialOption) error {
-	// Use local server registration to avoid requiring an in-process gRPC server
-	classic := &GrpcServer{base: s}
-	return api_keypb.RegisterApiKeyServiceHandlerServer(ctx, mux, classic)
+	return api_keypb.RegisterApiKeyServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
 }

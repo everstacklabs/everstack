@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 
 	"connectrpc.com/connect"
 	api_keycmd "github.com/everstacklabs/everstack/internal/commands/handlers/api_key"
@@ -12,6 +13,12 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	apikey "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
 	api_keypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1"
+)
+
+var (
+	svcAcctPrefix = "sk-mf-svcacct-"
+	usrAcctPrefix = "sk-mf-usracct-"
+	apiVersion    = "api01"
 )
 
 func (s *Server) CreateApiKey(ctx context.Context, req *connect.Request[api_keypb.CreateApiKeyRequest]) (*connect.Response[api_keypb.CreateApiKeyResponse], error) {
@@ -22,10 +29,17 @@ func (s *Server) CreateApiKey(ctx context.Context, req *connect.Request[api_keyp
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
-	// Generate a random plaintext key to satisfy validation and hashing
+	// Generate a random plaintext key
 	buf := make([]byte, 32)
 	_, _ = rand.Read(buf)
-	plaintext := base64.RawURLEncoding.EncodeToString(buf)
+	raw := base64.RawURLEncoding.EncodeToString(buf)
+	// Dynamic prefix
+	acct := svcAcctPrefix
+	if req.Msg.GetType() == api_keypb.ApiKeyType_API_KEY_TYPE_USER {
+		acct = usrAcctPrefix
+	}
+	prefix := fmt.Sprintf("%s%s-", acct, apiVersion)
+	plaintext := prefix + raw
 
 	cmd := api_keycmd.NewCreateApiKeyCommand(req.Msg.GetName(), req.Msg.GetType().String(), plaintext, req.Msg.GetUserId(), "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
