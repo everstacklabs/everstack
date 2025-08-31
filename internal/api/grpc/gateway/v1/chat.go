@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -55,6 +56,25 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 		resolvedModel = s.selectOmittedModel(ctx)
 	}
 
+	// NOTE: ************** MOCK PATH **************
+	// Baseline mock path: when X-MF-Mock: true is present, short-circuit provider call
+	if strings.EqualFold(req.Header().Get("X-MF-Mock"), "true") {
+		logger.WithFields(
+			"correlation_id", correlationID,
+			"procedure", "ChatCompletion",
+			"mock", true,
+		).Info("Connect mock short-circuit")
+		resp := &gatewaypb.ChatCompletionResponse{
+			Id:      correlationID,
+			Created: time.Now().Unix(),
+			Model:   resolvedModel,
+			Choices: []*gatewaypb.Choice{
+				{Index: 0, Message: &gatewaypb.Message{Role: gatewaypb.Role_ROLE_ASSISTANT, Content: []*gatewaypb.ContentPart{{Type: "text", Data: &gatewaypb.ContentPart_Text{Text: "mock response"}}}}, FinishReason: "stop"},
+			},
+		}
+		return stream.Send(resp)
+	}
+
 	// Execute CQRS command for chat completion with resolved model
 	if err := s.executeChatCommandWithModel(ctx, req.Msg, resolvedModel, correlationID); err != nil {
 		logger.WithFields("correlation_id", correlationID, "error", err.Error()).Warn("failed to execute CQRS chat command")
@@ -73,6 +93,32 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 			correlation.CorrelationIDHeader: correlationID,
 		})
 		srv.SetHeader(md)
+	}
+
+	// MOCK PATH for grpc-gateway calls: respect X-MF-Mock header forwarded into metadata
+	if md, ok := metadata.FromIncomingContext(srv.Context()); ok {
+		vals := md.Get("x-mf-mock")
+		if len(vals) > 0 && strings.EqualFold(vals[0], "true") {
+			cid := correlation.GetCorrelationID(srv.Context())
+			logger.WithFields(
+				"correlation_id", cid,
+				"procedure", "ChatCompletion",
+				"mock", true,
+			).Info("gRPC mock short-circuit")
+			model := req.GetModel()
+			if model == "" {
+				model = g.base.selectOmittedModel(srv.Context())
+			}
+			resp := &gatewaypb.ChatCompletionResponse{
+				Id:      cid,
+				Created: time.Now().Unix(),
+				Model:   model,
+				Choices: []*gatewaypb.Choice{
+					{Index: 0, Message: &gatewaypb.Message{Role: gatewaypb.Role_ROLE_ASSISTANT, Content: []*gatewaypb.ContentPart{{Type: "text", Data: &gatewaypb.ContentPart_Text{Text: "mock response"}}}}, FinishReason: "stop"},
+				},
+			}
+			return srv.Send(resp)
+		}
 	}
 
 	// Seed sticky key from incoming headers per gateway.yaml load_balancer.key_source

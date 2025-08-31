@@ -16,6 +16,7 @@ import (
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
+	"github.com/everstacklabs/everstack/internal/api/http/handlers"
 	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
@@ -139,6 +140,10 @@ func NewAPI(
 		} else {
 			logger.Warn("DEBUG: SSE disabled, not wrapping /v1 handler with SSE middleware")
 		}
+
+		// Add rate limit headers middleware to forward provider rate limit info to clients
+		handler = httpmw.RateLimitHeadersMiddleware(handler)
+
 		api.RegisterHandlerPrefixes(handler, "/v1")
 	} else {
 		logger.WithError(gwErr).Warn("grpc-gateway initialization failed; continuing without REST gateway")
@@ -202,8 +207,16 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 		methodNames[i] = string(methods.Get(i).Name())
 	}
 	a.connectServices[prefix] = methodNames
+	// Add JSON compatibility first: if clients POST application/json to Connect RPC paths,
+	// forward them to the grpc-gateway REST endpoints.
+	var finalHandler http.Handler = handler
+	if a.grpcGatewayMux != nil {
+		finalHandler = jsonCompatForConnectPaths(handler, a.grpcGatewayMux)
+	}
+
 	// Wrap the handler with response wrapper to add correlation IDs
-	wrappedHandler := middleware.NewResponseWrapper(http_mw.CORSInterceptor(handler))
+	wrappedHandler := middleware.NewResponseWrapper(http_mw.CORSInterceptor(finalHandler))
+
 	a.RegisterHandlerPrefixes(wrappedHandler, prefix)
 }
 
@@ -259,6 +272,10 @@ func (a *API) healthHandler() http.Handler {
 	handler.HandleFunc("/validate", handleValidate(checks))
 	// handler.Handle("/metrics", metricsExporter())
 
+	// Add rate limit monitoring endpoints
+	handler.HandleFunc("/ratelimit/status", handlers.RateLimitStatusHandler)
+	handler.HandleFunc("/ratelimit/subscribe", handlers.RateLimitSubscribeHandler)
+
 	return handler
 }
 
@@ -290,6 +307,35 @@ func handleValidate(checks []ValidationFunction) func(w http.ResponseWriter, r *
 		}
 		http_util.MarshalJSON(w, errs, nil, http.StatusOK)
 	}
+}
+
+// jsonCompatForConnectPaths dispatches application/json requests sent to
+// ConnectRPC service paths to the grpc-gateway REST endpoints for
+// compatibility with simple curl/clients.
+func jsonCompatForConnectPaths(next http.Handler, gwMux *runtime.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ct := strings.ToLower(r.Header.Get("Content-Type"))
+		if strings.HasPrefix(ct, "application/json") {
+			p := r.URL.Path
+			if strings.HasPrefix(p, "/everstack.gateway.v1.GatewayService/") {
+				var mapped string
+				switch {
+				case strings.HasSuffix(p, "/ChatCompletion"):
+					mapped = "/v1/chat/completions"
+				case strings.HasSuffix(p, "/Embeddings"):
+					mapped = "/v1/embeddings"
+				}
+				if mapped != "" {
+					// Clone the request and rewrite the path
+					r2 := r.Clone(r.Context())
+					r2.URL.Path = mapped
+					gwMux.ServeHTTP(w, r2)
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type ValidationFunction func(ctx context.Context) error

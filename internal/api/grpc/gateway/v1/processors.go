@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"sync/atomic"
+
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -13,6 +15,28 @@ import (
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"google.golang.org/grpc/metadata"
 )
+
+// Provider latency EWMA in milliseconds (alpha≈0.2 via integer smoothing)
+var providerLatencyMsEWMA int64
+
+// updateProviderLatency updates the EWMA of provider latency
+func updateProviderLatency(d time.Duration) {
+	ms := d.Milliseconds()
+	if ms <= 0 {
+		return
+	}
+	old := atomic.LoadInt64(&providerLatencyMsEWMA)
+	if old == 0 {
+		atomic.StoreInt64(&providerLatencyMsEWMA, ms)
+		return
+	}
+	// new = (4*old + ms)/5  (alpha = 0.2)
+	newV := (4*old + ms) / 5
+	atomic.StoreInt64(&providerLatencyMsEWMA, newV)
+}
+
+// ProviderLatencyMsEWMA exposes the current EWMA for tuning
+func ProviderLatencyMsEWMA() int64 { return atomic.LoadInt64(&providerLatencyMsEWMA) }
 
 // Shared handler for ChatCompletion across Connect & gRPC
 func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.ChatCompletionRequest, send func(*gatewaypb.ChatCompletionResponse) error) error {

@@ -11,7 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
+	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
 
 // Provider implements gw.Provider for OpenAI models.
@@ -23,7 +27,7 @@ type Provider struct {
 func NewProvider(cfg Config) *Provider {
 	cli := cfg.HTTPClient
 	if cli == nil {
-		cli = http.DefaultClient
+		cli = clientx.Default()
 	}
 	// BaseURL should be provided by bootstrap via provider catalog; do not hardcode here.
 	return &Provider{cfg: cfg, client: cli}
@@ -57,13 +61,15 @@ type oaContentPart struct {
 }
 
 type oaChatRequest struct {
-	Model       string          `json:"model"`
-	Messages    []oaChatMessage `json:"messages"`
-	Temperature float64         `json:"temperature,omitempty"`
-	TopP        float64         `json:"top_p,omitempty"`
-	MaxTokens   int             `json:"max_tokens,omitempty"`
-	Stop        []string        `json:"stop,omitempty"`
-	Stream      bool            `json:"stream,omitempty"`
+	Model       string                 `json:"model"`
+	Messages    []oaChatMessage        `json:"messages"`
+	Temperature float64                `json:"temperature,omitempty"`
+	TopP        float64                `json:"top_p,omitempty"`
+	MaxTokens   int                    `json:"max_tokens,omitempty"`
+	Stop        []string               `json:"stop,omitempty"`
+	Stream      bool                   `json:"stream,omitempty"`
+	Store       bool                   `json:"store,omitempty"`
+	Metadata    map[string]interface{} `json:"metadata,omitempty"`
 }
 
 type oaChatChoice struct {
@@ -105,6 +111,9 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 		}
 		msgs = append(msgs, oaChatMessage{Role: string(m.Role), Content: parts})
 	}
+	// Set store=true if metadata is provided (required by OpenAI API)
+	store := len(req.Metadata) > 0
+
 	return oaChatRequest{
 		Model:       req.Model,
 		Messages:    msgs,
@@ -113,6 +122,8 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 		MaxTokens:   req.Sampling.MaxTokens,
 		Stop:        req.Sampling.Stop,
 		Stream:      req.Stream,
+		Store:       store,
+		Metadata:    req.Metadata,
 	}
 }
 
@@ -126,17 +137,35 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	payload := toOAChatRequest(req)
 	buf, _ := json.Marshal(payload)
 
+	// Apply a per-request timeout for the unary call to avoid long hangs
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
 	p.setHeaders(httpReq.Header)
 
+	// Observability: log outgoing provider request
+	cid := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"provider", "openai",
+		"endpoint", p.cfg.BaseURL+"/chat/completions",
+		"model", req.Model,
+		"stream", false,
+		"correlation_id", cid,
+	).Info("provider request issued")
+
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
 	defer resp.Body.Close()
+
+	// Capture and monitor rate limit information
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "openai", req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return gw.ChatCompletionResponse{}, errors.New("openai chat error: " + string(b))
@@ -166,6 +195,11 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		return err
 	}
 	defer resp.Body.Close()
+
+	// Capture and monitor rate limit information for streaming
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "openai", req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return errors.New("openai chat stream error: " + string(b))
