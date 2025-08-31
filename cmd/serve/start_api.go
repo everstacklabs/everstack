@@ -26,6 +26,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/net"
+	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
 
@@ -345,6 +346,13 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 			},
 		})
 	})
+
+	// Initialize rate limit monitoring with provider catalog
+	if cat, err := ratelimit.NewCatalogFromDefaults(); err == nil {
+		ratelimit.GlobalMonitor.SetProviderCatalog(cat)
+	} else {
+		logger.Warn("Failed to load provider catalog for rate limiting, using fallback", "error", err)
+	}
 
 	return apis, nil
 }

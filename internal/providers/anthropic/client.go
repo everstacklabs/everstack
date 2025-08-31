@@ -16,6 +16,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
+	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
 
 type Provider struct {
@@ -155,6 +156,11 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		return gw.ChatCompletionResponse{}, err
 	}
 	defer resp.Body.Close()
+
+	// Capture and monitor rate limit information
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "anthropic", req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
 		return gw.ChatCompletionResponse{}, fmt.Errorf("anthropic chat error: %s", string(body))
@@ -189,6 +195,11 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		return err
 	}
 	defer resp.Body.Close()
+
+	// Capture and monitor rate limit information for streaming
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "anthropic", req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("anthropic chat error: %s", string(body))

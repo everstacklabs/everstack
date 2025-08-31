@@ -15,6 +15,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
+	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
 
 // Provider implements gw.Provider for OpenAI models.
@@ -60,13 +61,15 @@ type oaContentPart struct {
 }
 
 type oaChatRequest struct {
-	Model       string          `json:"model"`
-	Messages    []oaChatMessage `json:"messages"`
-	Temperature float64         `json:"temperature,omitempty"`
-	TopP        float64         `json:"top_p,omitempty"`
-	MaxTokens   int             `json:"max_tokens,omitempty"`
-	Stop        []string        `json:"stop,omitempty"`
-	Stream      bool            `json:"stream,omitempty"`
+	Model       string                 `json:"model"`
+	Messages    []oaChatMessage        `json:"messages"`
+	Temperature float64                `json:"temperature,omitempty"`
+	TopP        float64                `json:"top_p,omitempty"`
+	MaxTokens   int                    `json:"max_tokens,omitempty"`
+	Stop        []string               `json:"stop,omitempty"`
+	Stream      bool                   `json:"stream,omitempty"`
+	Store       bool                   `json:"store,omitempty"`
+	Metadata    map[string]interface{} `json:"metadata,omitempty"`
 }
 
 type oaChatChoice struct {
@@ -108,6 +111,9 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 		}
 		msgs = append(msgs, oaChatMessage{Role: string(m.Role), Content: parts})
 	}
+	// Set store=true if metadata is provided (required by OpenAI API)
+	store := len(req.Metadata) > 0
+
 	return oaChatRequest{
 		Model:       req.Model,
 		Messages:    msgs,
@@ -116,6 +122,8 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 		MaxTokens:   req.Sampling.MaxTokens,
 		Stop:        req.Sampling.Stop,
 		Stream:      req.Stream,
+		Store:       store,
+		Metadata:    req.Metadata,
 	}
 }
 
@@ -153,6 +161,11 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		return gw.ChatCompletionResponse{}, err
 	}
 	defer resp.Body.Close()
+
+	// Capture and monitor rate limit information
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "openai", req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return gw.ChatCompletionResponse{}, errors.New("openai chat error: " + string(b))
@@ -182,6 +195,11 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		return err
 	}
 	defer resp.Body.Close()
+
+	// Capture and monitor rate limit information for streaming
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "openai", req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return errors.New("openai chat stream error: " + string(b))

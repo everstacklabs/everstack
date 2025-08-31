@@ -87,3 +87,12 @@ func (c *Catalog) Require(provider string) (Spec, error) {
 	}
 	return Spec{}, errors.New("provider not found: " + provider)
 }
+
+// GetAllProviderNames returns a slice of all known provider names
+func (c *Catalog) GetAllProviderNames() []string {
+	names := make([]string, 0, len(c.byName))
+	for name := range c.byName {
+		names = append(names, name)
+	}
+	return names
+}

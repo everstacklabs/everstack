@@ -3,6 +3,7 @@ package v1
 import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequest {
@@ -15,7 +16,7 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 			Stop:        in.GetSampling().GetStop(),
 		},
 		Stream:   in.GetStream(),
-		Metadata: nil,
+		Metadata: convertMetadata(in.GetMetadata()),
 	}
 	for _, m := range in.GetMessages() {
 		parts := make([]gw.ContentPart, 0, len(m.GetContent()))
@@ -58,6 +59,14 @@ func mapRoleFromProto(r gatewaypb.Role) gw.MessageRole {
 	default:
 		return gw.RoleUser
 	}
+}
+
+// convertMetadata converts google.protobuf.Struct to map[string]interface{}
+func convertMetadata(pbStruct *structpb.Struct) map[string]interface{} {
+	if pbStruct == nil {
+		return nil
+	}
+	return pbStruct.AsMap()
 }
 
 func toProtoResponse(resp gw.ChatCompletionResponse) *gatewaypb.ChatCompletionResponse {
