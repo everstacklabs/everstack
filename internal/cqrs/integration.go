@@ -31,6 +31,8 @@ type System struct {
 	EventBus          *database.InMemoryEventBus
 	ProjectionManager *database.ProjectionManager
 	Writer            database.Writer
+	ConnType          database.Type
+	AnalyticsDB       *sqlx.DB
 }
 
 // NewSystem creates and configures a complete CQRS system.
@@ -61,9 +63,9 @@ func NewSystem(ctx context.Context, conn *database.Conn) (*System, error) {
 	// Create query bus
 	queryBus := queryPkg.NewQueryBus()
 
-	// Create projection manager (only for SQL databases)
+	// Create projection manager (transactional projections only; Postgres)
 	var projectionManager *database.ProjectionManager
-	if conn.RW != nil {
+	if conn.RW != nil && conn.Type == database.TypePostgres {
 		projectionManager = database.NewProjectionManager(conn.RW, eventBus)
 	}
 
@@ -73,6 +75,7 @@ func NewSystem(ctx context.Context, conn *database.Conn) (*System, error) {
 		EventBus:          eventBus,
 		ProjectionManager: projectionManager,
 		Writer:            writer,
+		ConnType:          conn.Type,
 	}
 
 	// Register default handlers
@@ -90,6 +93,63 @@ func NewSystem(ctx context.Context, conn *database.Conn) (*System, error) {
 	return system, nil
 }
 
+// NewHybridSystem creates a CQRS system with a primary transactional connection
+// (typically Postgres) and an optional analytics DB (typically ClickHouse).
+func NewHybridSystem(ctx context.Context, primary *database.Conn, analytics *sqlx.DB) (*System, error) {
+	// Create event bus
+	eventBus := database.NewInMemoryEventBus()
+
+	// Create primary writer with appropriate dialect
+	var primaryDialect dialect.Dialect
+	switch primary.Type {
+	case database.TypePostgres:
+		primaryDialect = dialect.Postgres{}
+	case database.TypeClickHouse:
+		primaryDialect = dialect.ClickHouse{}
+	}
+	primaryWriter := database.NewSQLWriter(primary, primaryDialect)
+
+	// If analytics DB provided, use ClickHouse writer exclusively (no Postgres writes in hybrid)
+	var writer database.Writer = primaryWriter
+	if analytics != nil {
+		chConn := &database.Conn{Type: database.TypeClickHouse, RW: analytics}
+		chWriter := database.NewSQLWriter(chConn, dialect.ClickHouse{})
+		writer = chWriter
+	}
+
+	// Create buses
+	commandBus := commands.NewCommandBus(writer, eventBus)
+	queryBus := queryPkg.NewQueryBus()
+
+	// Projections only on transactional store (Postgres)
+	var projectionManager *database.ProjectionManager
+	if primary.RW != nil && primary.Type == database.TypePostgres {
+		projectionManager = database.NewProjectionManager(primary.RW, eventBus)
+	}
+
+	system := &System{
+		CommandBus:        commandBus,
+		QueryBus:          queryBus,
+		EventBus:          eventBus,
+		ProjectionManager: projectionManager,
+		Writer:            writer,
+		ConnType:          primary.Type,
+		AnalyticsDB:       analytics,
+	}
+
+	// Register handlers using primary DB for transactional reads
+	if err := system.registerDefaultHandlers(primary.RW); err != nil {
+		return nil, fmt.Errorf("failed to register default handlers: %w", err)
+	}
+	// Initialize projections (if available)
+	if projectionManager != nil {
+		if err := projectionManager.Initialize(ctx); err != nil {
+			return nil, fmt.Errorf("failed to initialize projections: %w", err)
+		}
+	}
+	return system, nil
+}
+
 // registerDefaultHandlers registers the default command and query handlers.
 func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 	// Register command handlers
@@ -97,19 +157,34 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 	s.CommandBus.RegisterHandler(embeddingHandler.NewEmbeddingCommandHandler())
 	s.CommandBus.RegisterHandler(modelsHandler.NewModelConfigCommandHandler())
 	s.CommandBus.RegisterHandler(lbHandler.NewLoadBalancerCommandHandler())
-	// API key handlers
-	s.CommandBus.RegisterHandler(apiKeyHandler.NewApiKeyCommandHandler())
+	// API key commands are transactional; only on Postgres/memory
+	if s.ConnType == database.TypePostgres || s.ConnType == database.TypeMemory {
+		s.CommandBus.RegisterHandler(apiKeyHandler.NewApiKeyCommandHandler())
+	}
 
 	// Register query handlers (only if we have a database connection)
 	if db != nil {
-		s.QueryBus.RegisterHandler(analyticsHandler.NewAnalyticsQueryHandler(db))
-		s.QueryBus.RegisterHandler(analyticsHandler.NewChatHistoryQueryHandler(db))
+		// Prefer analytics DB for analytics queries if provided (e.g., ClickHouse)
+		analyticsDB := db
+		analyticsDialect := "postgres"
+		if s.AnalyticsDB != nil {
+			analyticsDB = s.AnalyticsDB
+			analyticsDialect = "clickhouse"
+		}
+		s.QueryBus.RegisterHandler(analyticsHandler.NewAnalyticsQueryHandler(analyticsDB, analyticsDialect))
+		s.QueryBus.RegisterHandler(analyticsHandler.NewChatHistoryQueryHandler(analyticsDB, analyticsDialect))
+
+		// Operational/query handlers remain on primary DB
 		s.QueryBus.RegisterHandler(modelConfigHandler.NewModelConfigQueryHandler(db))
 		s.QueryBus.RegisterHandler(lbStatsHandler.NewLoadBalancerStatsQueryHandler(db))
-		s.QueryBus.RegisterHandler(errorRatesHandler.NewErrorRatesQueryHandler(db))
+		s.QueryBus.RegisterHandler(errorRatesHandler.NewErrorRatesQueryHandler(analyticsDB, analyticsDialect))
 		s.QueryBus.RegisterHandler(realTimeHandler.NewRealTimeMetricsQueryHandler(db))
-		s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyQueryHandler(db))
-		s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyByHashQueryHandler(db))
+
+		// API key queries are transactional; only on Postgres/memory
+		if s.ConnType == database.TypePostgres || s.ConnType == database.TypeMemory {
+			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyQueryHandler(db))
+			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyByHashQueryHandler(db))
+		}
 	}
 
 	logger.Debug("CQRS handlers registered ", "command_handlers: ", len(s.CommandBus.(*commands.DefaultCommandBus).GetRegisteredHandlers()),

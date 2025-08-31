@@ -14,12 +14,13 @@ import (
 
 // AnalyticsQueryHandler handles analytics-related queries.
 type AnalyticsQueryHandler struct {
-	db *sqlx.DB
+	db      *sqlx.DB
+	dialect string
 }
 
 // NewAnalyticsQueryHandler creates a new analytics query handler.
-func NewAnalyticsQueryHandler(db *sqlx.DB) *AnalyticsQueryHandler {
-	return &AnalyticsQueryHandler{db: db}
+func NewAnalyticsQueryHandler(db *sqlx.DB, dialect string) *AnalyticsQueryHandler {
+	return &AnalyticsQueryHandler{db: db, dialect: dialect}
 }
 
 // QueryType returns the query type this handler processes.
@@ -95,7 +96,7 @@ LIMIT :limit OFFSET :offset`
 		"offset":     statsQuery.Offset,
 	}
 
-	qSQL, qArgs, bindErr := sqlutil.BindNamed("postgres", baseQuery, args)
+	qSQL, qArgs, bindErr := sqlutil.BindNamed(h.dialect, baseQuery, args)
 	if bindErr != nil {
 		return nil, fmt.Errorf("bind failed: %w", bindErr)
 	}
@@ -123,12 +124,13 @@ LIMIT :limit OFFSET :offset`
 
 // ChatHistoryQueryHandler handles chat history queries.
 type ChatHistoryQueryHandler struct {
-	db *sqlx.DB
+	db      *sqlx.DB
+	dialect string
 }
 
 // NewChatHistoryQueryHandler creates a new chat history query handler.
-func NewChatHistoryQueryHandler(db *sqlx.DB) *ChatHistoryQueryHandler {
-	return &ChatHistoryQueryHandler{db: db}
+func NewChatHistoryQueryHandler(db *sqlx.DB, dialect string) *ChatHistoryQueryHandler {
+	return &ChatHistoryQueryHandler{db: db, dialect: dialect}
 }
 
 // QueryType returns the query type this handler processes.
@@ -205,7 +207,7 @@ LIMIT :limit OFFSET :offset`
 		"offset":     historyQuery.Offset,
 	}
 
-	qSQL, qArgs, bindErr := sqlutil.BindNamed("postgres", baseQuery, args)
+	qSQL, qArgs, bindErr := sqlutil.BindNamed(h.dialect, baseQuery, args)
 	if bindErr != nil {
 		return nil, fmt.Errorf("bind failed: %w", bindErr)
 	}

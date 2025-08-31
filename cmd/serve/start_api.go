@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api"
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
+	events "github.com/everstacklabs/everstack/internal/api/grpc/events/v1"
 	everstack "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
 	gateway "github.com/everstacklabs/everstack/internal/api/grpc/gateway/v1"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
@@ -21,13 +22,20 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/database/dialect"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/gorilla/mux"
+	"github.com/jmoiron/sqlx"
 
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 )
+
+// dbHealth implements the API health check by delegating to a provided function.
+type dbHealth struct{ check func(context.Context) error }
+
+func (d dbHealth) Health(c context.Context) error { return d.check(c) }
 
 func startAPI(ctx context.Context, config *validator.Config, router *mux.Router) (*api.API, error) {
 	// Require API key hash secret
@@ -60,63 +68,122 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 	}
 
 	// Initialize database from config (optional)
-	if config != nil && config.Database != nil && config.Database.Type != "" {
-		var dbc database.Config
-		switch strings.ToLower(config.Database.Type) {
-		case "postgres":
-			dbc = database.Config{Type: database.TypePostgres, DSN: config.Database.Postgres.DSN, MaxOpen: config.Database.Postgres.MaxOpen, MaxIdle: config.Database.Postgres.MaxIdle}
-		case "clickhouse":
-			dbc = database.Config{Type: database.TypeClickHouse, DSN: config.Database.ClickHouse.DSN, MaxOpen: config.Database.ClickHouse.MaxOpen, MaxIdle: config.Database.ClickHouse.MaxIdle}
-		case "memory":
-			dbc = database.Config{Type: database.TypeMemory}
+	if config != nil {
+		mode := strings.ToLower(config.Database.Mode)
+		// Warn if hybrid mode but primary type isn't postgres
+		if mode == "hybrid" && strings.ToLower(config.Database.Type) != "" && strings.ToLower(config.Database.Type) != "postgres" {
+			logger.Warn("database.mode=hybrid requires database.type=postgres for primary store; proceeding with postgres as primary")
 		}
-		if dbc.Type != "" {
-			conn, err := database.Open(ctx, dbc)
+		if mode == "hybrid" {
+			// Primary: Postgres (required)
+			pgCfg := database.Config{Type: database.TypePostgres, DSN: config.Database.Postgres.DSN, MaxOpen: config.Database.Postgres.MaxOpen, MaxIdle: config.Database.Postgres.MaxIdle}
+			pgConn, err := database.Open(ctx, pgCfg)
 			if err != nil {
-				return nil, fmt.Errorf("failed to open database connection: %w", err)
+				return nil, fmt.Errorf("failed to open postgres connection: %w", err)
+			}
+			if pgConn.RW != nil {
+				if err := pgConn.RW.PingContext(ctx); err != nil {
+					return nil, fmt.Errorf("postgres ping failed: %w", err)
+				}
+				if err := (dialect.Postgres{}).EnsureSchema(ctx, pgConn.RW); err != nil {
+					return nil, fmt.Errorf("postgres schema ensure failed: %w", err)
+				}
+				logger.Infof("postgres migrations applied and schema verified")
 			}
 
-			// Test connection with ping
-			if conn.RW != nil {
-				if err := conn.RW.PingContext(ctx); err != nil {
-					return nil, fmt.Errorf("database ping failed: %w", err)
-				}
-				logger.Infof("database connection successful: %s", dbc.Type)
-
-				// Create dialect and ensure schema
-				var d dialect.Dialect
-				if dbc.Type == database.TypePostgres {
-					d = dialect.Postgres{}
-				}
-				if dbc.Type == database.TypeClickHouse {
-					d = dialect.ClickHouse{}
-				}
-				if d != nil {
-					logger.Infof("running database migrations and validation for %s...", dbc.Type)
-					if err := d.EnsureSchema(ctx, conn.RW); err != nil {
-						return nil, fmt.Errorf("failed to ensure database schema: %w", err)
-					}
-					logger.Infof("database migrations applied and schema verified: %s", dbc.Type)
-				}
+			// Analytics: ClickHouse (required in hybrid)
+			var chx *sqlx.DB
+			dsn := config.Database.ClickHouse.DSN
+			if dsn == "" {
+				return nil, fmt.Errorf("database.mode=hybrid requires database.clickhouse.dsn to be set")
 			}
-			logger.Debugf("database configured: %s", dbc.Type)
-
-			// Initialize CQRS system with the database connection
-			cqrsSystem, err := cqrs.NewSystem(ctx, conn)
+			chConn, err := database.Open(ctx, database.Config{Type: database.TypeClickHouse, DSN: dsn, MaxOpen: config.Database.ClickHouse.MaxOpen, MaxIdle: config.Database.ClickHouse.MaxIdle})
 			if err != nil {
-				logger.Warnf("failed to initialize CQRS system: %v", err)
+				return nil, fmt.Errorf("failed to open clickhouse connection: %w", err)
+			}
+			if chConn.RW != nil {
+				if err := chConn.RW.PingContext(ctx); err != nil {
+					return nil, fmt.Errorf("clickhouse ping failed: %w", err)
+				}
+				if err := (dialect.ClickHouse{}).EnsureSchema(ctx, chConn.RW); err != nil {
+					return nil, fmt.Errorf("clickhouse schema ensure failed: %w", err)
+				}
+				logger.Infof("clickhouse migrations applied and schema verified")
+				// Keep sqlx.DB for analytics routing
+				chx = chConn.RW
+			}
+
+			// Initialize CQRS hybrid system
+			cqrsSystem, err := cqrs.NewHybridSystem(ctx, pgConn, chx)
+			if err != nil {
+				logger.Warnf("failed to initialize CQRS hybrid system: %v", err)
 			} else {
-				logger.Infof("CQRS system initialized successfully")
-				// Store CQRS system in context for use in handlers
+				logger.Infof("CQRS hybrid system initialized successfully")
 				ctx = cqrs.WithSystem(ctx, cqrsSystem)
+			}
+		} else {
+			// Single mode: default to postgres if unspecified
+			typeStr := "postgres"
+			if config.Database != nil && config.Database.Type != "" {
+				typeStr = strings.ToLower(config.Database.Type)
+			}
+			var dbc database.Config
+			switch typeStr {
+			case "postgres":
+				dbc = database.Config{Type: database.TypePostgres, DSN: config.Database.Postgres.DSN, MaxOpen: config.Database.Postgres.MaxOpen, MaxIdle: config.Database.Postgres.MaxIdle}
+			case "clickhouse":
+				dbc = database.Config{Type: database.TypeClickHouse, DSN: config.Database.ClickHouse.DSN, MaxOpen: config.Database.ClickHouse.MaxOpen, MaxIdle: config.Database.ClickHouse.MaxIdle}
+			case "memory":
+				dbc = database.Config{Type: database.TypeMemory}
+			}
+			if dbc.Type != "" {
+				conn, err := database.Open(ctx, dbc)
+				if err != nil {
+					return nil, fmt.Errorf("failed to open database connection: %w", err)
+				}
+
+				// Test connection with ping
+				if conn.RW != nil {
+					if err := conn.RW.PingContext(ctx); err != nil {
+						return nil, fmt.Errorf("database ping failed: %w", err)
+					}
+					logger.Infof("database connection successful: %s", dbc.Type)
+
+					// Create dialect and ensure schema
+					var d dialect.Dialect
+					if dbc.Type == database.TypePostgres {
+						d = dialect.Postgres{}
+					}
+					if dbc.Type == database.TypeClickHouse {
+						d = dialect.ClickHouse{}
+					}
+					if d != nil {
+						logger.Infof("running database migrations and validation for %s...", dbc.Type)
+						if err := d.EnsureSchema(ctx, conn.RW); err != nil {
+							return nil, fmt.Errorf("failed to ensure database schema: %w", err)
+						}
+						logger.Infof("database migrations applied and schema verified: %s", dbc.Type)
+					}
+				}
+				logger.Debugf("database configured: %s", dbc.Type)
+
+				// Initialize CQRS system with the database connection
+				cqrsSystem, err := cqrs.NewSystem(ctx, conn)
+				if err != nil {
+					logger.Warnf("failed to initialize CQRS system: %v", err)
+				} else {
+					logger.Infof("CQRS system initialized successfully")
+					// Store CQRS system in context for use in handlers
+					ctx = cqrs.WithSystem(ctx, cqrsSystem)
+				}
 			}
 		}
 	}
 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
 	if config != nil {
-		ctx = context.WithValue(ctx, "gateway_config", config.Gateway)
-		ctx = context.WithValue(ctx, "features_config", config.Features)
+		ctx = context.WithValue(ctx, contextkeys.GatewayConfig, config.Gateway)
+		ctx = context.WithValue(ctx, contextkeys.FeaturesConfig, config.Features)
 	}
 	// Build API with safe defaults if server config is partially missing
 	port := uint16(8089)
@@ -137,6 +204,45 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 		return nil, err
 	}
 
+	// Wire readiness/health checks: in hybrid, ping both Postgres and ClickHouse
+	if config != nil && strings.ToLower(config.Database.Mode) == "hybrid" {
+		pgDSN := config.Database.Postgres.DSN
+		chDSN := config.Database.ClickHouse.DSN
+		apis.SetHealth(dbHealth{check: func(c context.Context) error {
+			ctxPing, cancel := context.WithTimeout(c, 3*time.Second)
+			defer cancel()
+			if pgDSN == "" {
+				return fmt.Errorf("postgres dsn missing for hybrid health")
+			}
+			pgConn, err := database.Open(ctxPing, database.Config{Type: database.TypePostgres, DSN: pgDSN})
+			if err != nil {
+				return err
+			}
+			defer pgConn.Close(ctxPing)
+			if pgConn.RW == nil {
+				return fmt.Errorf("postgres connection not initialized")
+			}
+			if err := pgConn.RW.PingContext(ctxPing); err != nil {
+				return err
+			}
+			if chDSN == "" {
+				return fmt.Errorf("clickhouse dsn missing for hybrid health")
+			}
+			chConn, err := database.Open(ctxPing, database.Config{Type: database.TypeClickHouse, DSN: chDSN})
+			if err != nil {
+				return err
+			}
+			defer chConn.Close(ctxPing)
+			if chConn.RW == nil {
+				return fmt.Errorf("clickhouse connection not initialized")
+			}
+			if err := chConn.RW.PingContext(ctxPing); err != nil {
+				return err
+			}
+			return nil
+		}})
+	}
+
 	if err := apis.RegisterService(ctx, everstack.CreateServer(apis.ListGrpcMethods, apis.ListGrpcServices)); err != nil {
 		return nil, err
 	}
@@ -149,6 +255,12 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 	// Register ApiKey gRPC service with same context (for CQRS access)
 	apikeyServer := api_key.CreateServerWithContext(ctx)
 	if err := apis.RegisterService(ctx, apikeyServer); err != nil {
+		return nil, err
+	}
+
+	// Register Events gRPC service (Connect)
+	eventsServer := events.CreateServerWithContext(ctx)
+	if err := apis.RegisterService(ctx, eventsServer); err != nil {
 		return nil, err
 	}
 

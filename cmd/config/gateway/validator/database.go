@@ -2,6 +2,7 @@ package validator
 
 // DatabaseConfig maps the top-level database section.
 type DatabaseConfig struct {
+	Mode       string            `mapstructure:"mode"`
 	Type       string            `mapstructure:"type"`
 	Options    map[string]string `mapstructure:"options"`
 	Postgres   PostgresDB        `mapstructure:"postgres"`

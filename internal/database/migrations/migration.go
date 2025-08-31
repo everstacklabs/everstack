@@ -237,8 +237,12 @@ func execSQL(ctx context.Context, db *sqlx.DB, sqlStr string) error {
 		if strings.TrimSpace(p) == "" {
 			continue
 		}
-		logger.Debugf("migrations: executing statement\n%s", p)
-		if _, err := e.ExecContext(ctx, p); err != nil {
+		cleaned := stripSQLComments(p)
+		if strings.TrimSpace(cleaned) == "" {
+			continue
+		}
+		logger.Debugf("migrations: executing statement\n%s", cleaned)
+		if _, err := e.ExecContext(ctx, cleaned); err != nil {
 			if useTx {
 				_ = tx.Rollback()
 			}
@@ -261,6 +265,34 @@ func splitStatements(sql string) []string {
 			continue
 		}
 		out = append(out, p)
+	}
+	return out
+}
+
+// stripSQLComments removes simple line (--) and block (/* */) comments.
+func stripSQLComments(s string) string {
+	// remove line comments
+	lines := strings.Split(s, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, ln := range lines {
+		if idx := strings.Index(ln, "--"); idx >= 0 {
+			ln = ln[:idx]
+		}
+		kept = append(kept, ln)
+	}
+	out := strings.Join(kept, "\n")
+	// remove block comments (naive)
+	for {
+		start := strings.Index(out, "/*")
+		if start < 0 {
+			break
+		}
+		end := strings.Index(out[start+2:], "*/")
+		if end < 0 {
+			out = out[:start]
+			break
+		}
+		out = out[:start] + out[start+2+end+2:]
 	}
 	return out
 }

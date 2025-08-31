@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
 
 // MessagesHandler mirrors the TS messagesHandler: parses request JSON and headers,
@@ -113,7 +114,7 @@ func buildChatRequestFromBody(ctx context.Context, body map[string]interface{}, 
 	if sv, ok := body["stream"].(bool); ok {
 		stream = sv
 	} else {
-		if feat, _ := ctx.Value("features_config").(*validator.FeaturesConfig); feat != nil && feat.Gateway.EnableStreaming {
+		if feat, _ := ctx.Value(contextkeys.FeaturesConfig).(*validator.FeaturesConfig); feat != nil && feat.Gateway.EnableStreaming {
 			stream = true
 		}
 	}

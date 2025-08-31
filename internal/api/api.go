@@ -20,6 +20,7 @@ import (
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	"google.golang.org/grpc"
@@ -97,7 +98,7 @@ func NewAPI(
 		// Check if SSE is enabled before applying middleware
 		defaultStream := false
 		enableSSE := false
-		if feat, _ := ctx.Value("features_config").(*validator.FeaturesConfig); feat != nil {
+		if feat, _ := ctx.Value(contextkeys.FeaturesConfig).(*validator.FeaturesConfig); feat != nil {
 			defaultStream = feat.Gateway.EnableStreaming
 			enableSSE = feat.Gateway.EnableSSE
 		}
@@ -152,7 +153,7 @@ func NewAPI(
 func apiConfigFromCtx(ctx context.Context) *validator.GatewayConfig {
 	// In this codebase, NewAPI is invoked with fully-parsed config elsewhere.
 	// If needed, thread it through context.WithValue at the call site and fetch here.
-	cfg, _ := ctx.Value("gateway_config").(*validator.GatewayConfig)
+	cfg, _ := ctx.Value(contextkeys.GatewayConfig).(*validator.GatewayConfig)
 	return cfg
 }
 
@@ -235,6 +236,9 @@ func (a *API) RegisterHandlerPrefixes(handler http.Handler, prefixes ...string) 
 
 // GRPCGateway exposes the mounted grpc-gateway handler for wrapping.
 func (a *API) GRPCGateway() http.Handler { return a.grpcGateway }
+
+// SetHealth sets the health checker used by /debug/ready and /debug/validate.
+func (a *API) SetHealth(h healthCheck) { a.health = h }
 
 func (a *API) healthHandler() http.Handler {
 	checks := []ValidationFunction{}

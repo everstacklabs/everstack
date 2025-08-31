@@ -14,12 +14,13 @@ import (
 
 // ErrorRatesQueryHandler handles error rate analytics queries.
 type ErrorRatesQueryHandler struct {
-	db *sqlx.DB
+	db      *sqlx.DB
+	dialect string
 }
 
 // NewErrorRatesQueryHandler creates a new error rates query handler.
-func NewErrorRatesQueryHandler(db *sqlx.DB) *ErrorRatesQueryHandler {
-	return &ErrorRatesQueryHandler{db: db}
+func NewErrorRatesQueryHandler(db *sqlx.DB, dialect string) *ErrorRatesQueryHandler {
+	return &ErrorRatesQueryHandler{db: db, dialect: dialect}
 }
 
 // QueryType returns the query type this handler processes.
@@ -44,8 +45,8 @@ func (h *ErrorRatesQueryHandler) Handle(ctx context.Context, q query.Query) (int
 		"correlation_id", correlationID,
 	).Debug("executing error rates query")
 
-	// Dialect-agnostic SQL using simple macros for JSON/time parts (postgres here)
-	baseQuery := sqlutil.ExpandMacros("postgres", `
+	// Dialect-agnostic SQL using simple macros for JSON/time parts
+	baseQuery := sqlutil.ExpandMacros(h.dialect, `
 SELECT 
     provider,
     model,
@@ -118,7 +119,7 @@ LIMIT :limit OFFSET :offset`)
 	}
 
 	// Bind named and rebind based on dialect
-	querySQL, vals, nerr := sqlutil.BindNamed("postgres", baseQuery, args)
+	querySQL, vals, nerr := sqlutil.BindNamed(h.dialect, baseQuery, args)
 	if nerr != nil {
 		return nil, fmt.Errorf("failed to bind named params: %w", nerr)
 	}

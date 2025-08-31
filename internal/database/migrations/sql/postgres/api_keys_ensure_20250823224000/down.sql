@@ -1,1 +1,1 @@
--- no-op (leave table)
+DROP TABLE IF EXISTS everstack.api_keys;
