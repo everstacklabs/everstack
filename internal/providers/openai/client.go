@@ -11,7 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 )
 
 // Provider implements gw.Provider for OpenAI models.
@@ -23,7 +26,7 @@ type Provider struct {
 func NewProvider(cfg Config) *Provider {
 	cli := cfg.HTTPClient
 	if cli == nil {
-		cli = http.DefaultClient
+		cli = clientx.Default()
 	}
 	// BaseURL should be provided by bootstrap via provider catalog; do not hardcode here.
 	return &Provider{cfg: cfg, client: cli}
@@ -126,11 +129,24 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	payload := toOAChatRequest(req)
 	buf, _ := json.Marshal(payload)
 
+	// Apply a per-request timeout for the unary call to avoid long hangs
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
 	p.setHeaders(httpReq.Header)
+
+	// Observability: log outgoing provider request
+	cid := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"provider", "openai",
+		"endpoint", p.cfg.BaseURL+"/chat/completions",
+		"model", req.Model,
+		"stream", false,
+		"correlation_id", cid,
+	).Info("provider request issued")
 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {

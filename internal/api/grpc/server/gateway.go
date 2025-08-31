@@ -69,6 +69,8 @@ func NewGRPCJSONGateway(ctx context.Context, host string, port uint16, tlsConfig
 			appendHeader(common.XUserID)
 			appendHeader(common.ForwardedFor)
 			appendHeader("x-real-ip")
+			// Forward mock header explicitly so grpc handlers can short-circuit
+			appendHeader("x-mf-mock")
 			return metadata.Pairs(pairs...)
 		}),
 	)

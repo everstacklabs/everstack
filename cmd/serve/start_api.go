@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -121,6 +122,16 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 				logger.Infof("CQRS hybrid system initialized successfully")
 				ctx = cqrs.WithSystem(ctx, cqrsSystem)
 			}
+			// Start adaptive pool tuner using configured caps (fallback PG=50, CH=100)
+			pgCap := config.Database.Postgres.MaxOpen
+			if pgCap <= 0 {
+				pgCap = 50
+			}
+			chCap := config.Database.ClickHouse.MaxOpen
+			if chCap <= 0 {
+				chCap = 100
+			}
+			startAdaptivePoolTuner(pgConn.RW, chx, pgCap, chCap)
 		} else {
 			// Single mode: default to postgres if unspecified
 			typeStr := "postgres"
@@ -175,6 +186,12 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 					logger.Infof("CQRS system initialized successfully")
 					// Store CQRS system in context for use in handlers
 					ctx = cqrs.WithSystem(ctx, cqrsSystem)
+					// Start adaptive pool tuner with single connection using configured cap
+					capPG := config.Database.Postgres.MaxOpen
+					if capPG <= 0 {
+						capPG = 50
+					}
+					startAdaptivePoolTuner(conn.RW, nil, capPG, 0)
 				}
 			}
 		}
@@ -303,12 +320,38 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 	// Enable server reflection after services are registered
 	apis.EnableServerReflection()
 
+	// Non-overlapping perf path to avoid /debug PathPrefix stripping
+	router.HandleFunc("/perf/mock/completions", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = r.Body.Close()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"result": map[string]any{
+				"id":      "mock-perf",
+				"created": time.Now().Unix(),
+				"model":   "mock",
+				"choices": []any{map[string]any{
+					"message": map[string]any{
+						"role":    3,
+						"content": []any{map[string]any{"type": "text", "text": "mock"}},
+					},
+				}},
+			},
+		})
+	})
+
 	return apis, nil
 }
 
 func listenAndServe(ctx context.Context, router *mux.Router, port uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal) error {
 	http2Server := &http2.Server{}
-	wrapped := http_mw.CORSInterceptor(http_mw.CallDurationHandler(router))
+	wrapped := withInFlight(http_mw.CORSInterceptor(http_mw.CallDurationHandler(router)))
 	http1Server := &http.Server{Handler: h2c.NewHandler(wrapped, http2Server), TLSConfig: tlsConfig}
 
 	lc := net.ListenConfig()

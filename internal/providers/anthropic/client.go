@@ -12,7 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 )
 
 type Provider struct {
@@ -42,7 +45,7 @@ func NewProvider(cfg Config) *Provider {
 	for _, v := range cfg.Models {
 		m[strings.ToLower(v)] = struct{}{}
 	}
-	return &Provider{baseURL: base, apiKey: cfg.APIKey, version: ver, client: &http.Client{Timeout: 60 * time.Second}, models: m}
+	return &Provider{baseURL: base, apiKey: cfg.APIKey, version: ver, client: clientx.Default(), models: m}
 }
 
 func (p *Provider) Name() string { return "anthropic" }
@@ -130,10 +133,23 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		return gw.ChatCompletionResponse{}, err
 	}
 	b, _ := json.Marshal(wire)
+	// Apply a per-request timeout for the unary call
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
 	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.messagesURL(), bytes.NewReader(b))
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("x-api-key", p.apiKey)
 	httpReq.Header.Set("anthropic-version", p.version)
+
+	// Observability: log outgoing provider request
+	cid := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"provider", "anthropic",
+		"endpoint", p.messagesURL(),
+		"model", req.Model,
+		"stream", false,
+		"correlation_id", cid,
+	).Info("provider request issued")
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
