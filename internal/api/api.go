@@ -138,7 +138,7 @@ func NewAPI(
 			})
 			handler = httpmw.WithSSEAcceptForStreamingDefault(inner, defaultStream)
 		} else {
-			logger.Warn("DEBUG: SSE disabled, not wrapping /v1 handler with SSE middleware")
+			logger.Warn("SSE disabled, not wrapping /v1 handler with SSE middleware")
 		}
 
 		// Add rate limit headers middleware to forward provider rate limit info to clients

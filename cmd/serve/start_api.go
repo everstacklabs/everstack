@@ -350,8 +350,10 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 	// Initialize rate limit monitoring with provider catalog
 	if cat, err := ratelimit.NewCatalogFromDefaults(); err == nil {
 		ratelimit.GlobalMonitor.SetProviderCatalog(cat)
+		logger.Infof("Rate limit monitoring initialized with provider catalog")
+		logger.Infof("Providers initialized: %v", cat.GetAllProviderNames())
 	} else {
-		logger.Warn("Failed to load provider catalog for rate limiting, using fallback", "error", err)
+		logger.Warnf("Failed to load provider catalog for rate limiting, using fallback: %v", err)
 	}
 
 	return apis, nil
