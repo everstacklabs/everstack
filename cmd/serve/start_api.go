@@ -357,7 +357,7 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 	return apis, nil
 }
 
-func listenAndServe(ctx context.Context, router *mux.Router, port uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal) error {
+func listenAndServe(ctx context.Context, router *mux.Router, port uint16, externalPort uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal) error {
 	http2Server := &http2.Server{}
 	wrapped := withInFlight(http_mw.CORSInterceptor(http_mw.CallDurationHandler(router)))
 	http1Server := &http.Server{Handler: h2c.NewHandler(wrapped, http2Server), TLSConfig: tlsConfig}
@@ -371,7 +371,12 @@ func listenAndServe(ctx context.Context, router *mux.Router, port uint16, tlsCon
 	errCh := make(chan error)
 
 	go func() {
-		logger.Infof("server is listening on %s", lis.Addr().String())
+		logger.Debugf("Port: %d, ExternalPort: %d", port, externalPort)
+		if externalPort != 0 && externalPort != port {
+			logger.Infof("server is listening on [::]:%d", externalPort)
+		} else {
+			logger.Infof("server is listening on %s", lis.Addr().String())
+		}
 		if tlsConfig != nil {
 			// we don't need to pass the files here, because we already initialized the TLS config on the server
 			errCh <- http1Server.ServeTLS(lis, "", "")
