@@ -21,8 +21,9 @@ tmp/
 .artifacts/
 build/
 !build/Dockerfile.runtime
-dist/
-!dist/everstack
+dist/*
+!dist/everstack-linux-*
+!dist/SHA256SUMS.txt
 
 # Test files and results
 *_test.go
