@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/cmd/migrate"
 	"github.com/everstacklabs/everstack/cmd/serve"
+	"github.com/everstacklabs/everstack/cmd/version"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -47,6 +48,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 		// },
 		Version: build.Version(),
 	}
+	rootCmd.SetVersionTemplate("{{.Version}}\n")
 	rootCmd.CompletionOptions.DisableDefaultCmd = true
 
 	viper.AutomaticEnv()
@@ -70,6 +72,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 
 	rootCmd.AddCommand(serve.New(server, embeddedDefaults))
 	rootCmd.AddCommand(migrate.New())
+	rootCmd.AddCommand(version.New())
 	return rootCmd
 }
 

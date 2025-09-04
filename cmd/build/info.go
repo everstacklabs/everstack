@@ -1,6 +1,11 @@
 package build
 
-import "time"
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
 
 var (
 	version  = ""
@@ -13,11 +18,38 @@ func Version() string {
 	if version != "" {
 		return version
 	}
+	// Prefer env override for development runs
+	if v := strings.TrimSpace(os.Getenv("MF_VERSION")); v != "" {
+		version = v
+		return version
+	}
+	// Prefer exact tag at HEAD (released version)
+	if v := strings.TrimSpace(gitDescribeExact()); v != "" {
+		version = v
+		return version
+	}
+	// Fallback to latest tag in repository
+	if v := strings.TrimSpace(gitLatestTag()); v != "" {
+		version = v
+		return version
+	}
+	// Fallback to short commit if available
+	if c := strings.TrimSpace(gitCommitShort()); c != "" {
+		version = c
+		return version
+	}
+	// Final fallback: RFC3339 timestamp
 	version = Date().Format(time.RFC3339)
 	return version
 }
 
 func Commit() string {
+	if commit != "" {
+		return commit
+	}
+	if c := strings.TrimSpace(gitCommit()); c != "" {
+		commit = c
+	}
 	return commit
 }
 
@@ -27,7 +59,45 @@ func Date() time.Time {
 	}
 	dateTime, _ = time.Parse(time.RFC3339, date)
 	if dateTime.IsZero() {
-		dateTime = time.Now()
+		if ds := strings.TrimSpace(gitCommitDateISO()); ds != "" {
+			if t, err := time.Parse(time.RFC3339, ds); err == nil {
+				dateTime = t
+			}
+		}
+		if dateTime.IsZero() {
+			dateTime = time.Now()
+		}
 	}
 	return dateTime
+}
+
+// --- git helpers used for development builds (when ldflags are not provided) ---
+
+func gitDescribeExact() string {
+	return execGit("describe", "--tags", "--exact-match")
+}
+
+func gitLatestTag() string {
+	return execGit("describe", "--tags", "--abbrev=0")
+}
+
+func gitCommitShort() string {
+	return execGit("rev-parse", "--short", "HEAD")
+}
+
+func gitCommit() string {
+	return execGit("rev-parse", "HEAD")
+}
+
+func gitCommitDateISO() string {
+	return execGit("show", "-s", "--format=%cI", "HEAD")
+}
+
+func execGit(args ...string) string {
+	cmd := exec.Command("git", args...)
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
