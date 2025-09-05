@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/everstacklabs/everstack/cmd/build"
@@ -12,12 +13,14 @@ import (
 	"github.com/everstacklabs/everstack/cmd/serve"
 	"github.com/everstacklabs/everstack/cmd/version"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/updatecheck"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 var (
-	configFiles []string
+	configFiles   []string
+	noUpdateCheck bool
 
 	//go:embed config/gateway/defaults/server.yaml
 	serverDefaults []byte
@@ -51,6 +54,14 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.SetVersionTemplate("{{.Version}}\n")
 	rootCmd.CompletionOptions.DisableDefaultCmd = true
 
+	// Ensure flags are parsed before running update check
+	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
+		if noUpdateCheck {
+			_ = os.Setenv("MF_NO_UPDATE_CHECK", "1")
+		}
+		updatecheck.CheckForUpdate(rootCmd.Version)
+	}
+
 	viper.AutomaticEnv()
 	viper.SetEnvPrefix("MF")
 	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
@@ -59,6 +70,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	cobra.OnInitialize(initConfig, initDefaults)
 
 	rootCmd.PersistentFlags().StringArrayVar(&configFiles, "config", nil, "path to config file to overwrite system defaults")
+	rootCmd.PersistentFlags().BoolVar(&noUpdateCheck, "no-update-check", false, "disable automatic update checks (env: MF_NO_UPDATE_CHECK)")
 
 	// Create embedded defaults from the go:embed data
 	embeddedDefaults := &serve.EmbeddedDefaults{
