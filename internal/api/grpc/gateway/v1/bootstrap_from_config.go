@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"os"
 	"strings"
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -62,8 +63,13 @@ func (s *Server) bootstrapFromConfig() {
 				agg = &factory.AggregatedInput{Provider: provider}
 				aggregated[provider] = agg
 			}
+			// Fallback env expansion for API keys in case upstream config loader didn't expand
 			if agg.APIKey == "" && mc.APIKey != "" {
-				agg.APIKey = mc.APIKey
+				key := mc.APIKey
+				if strings.Contains(key, "${") {
+					key = os.ExpandEnv(key)
+				}
+				agg.APIKey = key
 			}
 			if agg.BaseURL == "" && mc.BaseURL != "" {
 				agg.BaseURL = mc.BaseURL
