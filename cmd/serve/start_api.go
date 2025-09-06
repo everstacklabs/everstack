@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api"
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
+	configsvc "github.com/everstacklabs/everstack/internal/api/grpc/config/v1"
 	events "github.com/everstacklabs/everstack/internal/api/grpc/events/v1"
 	everstack "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
 	gateway "github.com/everstacklabs/everstack/internal/api/grpc/gateway/v1"
@@ -268,6 +269,22 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 	gwServer := gateway.CreateServerWithContext(ctx, config.Gateway, config.Features)
 	if err := apis.RegisterService(ctx, gwServer); err != nil {
 		return nil, err
+	}
+
+	// Register Config validation service (REST via grpc-gateway under /v1)
+	{
+		// Load schemas from existing files to power validation endpoints
+		schemaFiles := map[string]string{
+			"config": "cmd/config/gateway/schemas/config.json",
+			"models": "cmd/config/gateway/schemas/models.json",
+		}
+		cfgServer, err := configsvc.CreateServerWithSchemas(schemaFiles)
+		if err != nil {
+			return nil, fmt.Errorf("failed to initialize config validation service: %w", err)
+		}
+		if err := apis.RegisterService(ctx, cfgServer); err != nil {
+			return nil, err
+		}
 	}
 
 	// Register ApiKey gRPC service with same context (for CQRS access)

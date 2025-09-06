@@ -5,7 +5,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/config"
 	"github.com/everstacklabs/everstack/internal/config/validator"
-	configpb "github.com/everstacklabs/everstack/proto/everstack/config/v1"
+	configpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/config/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -70,7 +70,7 @@ func (s *Server) GetValidationHistory(ctx context.Context, req *configpb.GetVali
 	}
 
 	history := s.service.GetValidationHistory(limit)
-	
+
 	entries := make([]*configpb.ValidationHistoryEntry, len(history))
 	for i, entry := range history {
 		entries[i] = &configpb.ValidationHistoryEntry{

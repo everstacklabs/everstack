@@ -12,7 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/grpc/config"
 	configservice "github.com/everstacklabs/everstack/internal/config"
 	"github.com/everstacklabs/everstack/internal/config/validator"
-	configpb "github.com/everstacklabs/everstack/proto/everstack/config/v1"
+	configpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/config/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -25,7 +25,7 @@ func main() {
 
 	// 1. Create configuration service with schemas
 	service := configservice.NewService()
-	
+
 	// Load schemas (in a real application, these would come from files)
 	schemas := map[string][]byte{
 		"config": []byte(`{
@@ -77,7 +77,7 @@ func main() {
 	// 4. Start HTTP gateway
 	ctx := context.Background()
 	mux := runtime.NewServeMux()
-	
+
 	opts := []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}
 	err = configpb.RegisterConfigServiceHandlerFromEndpoint(ctx, mux, "localhost:50051", opts)
 	if err != nil {
@@ -162,7 +162,7 @@ func printValidationResult(name string, result *validator.ValidationResult) {
 	fmt.Printf("   Valid: %t\n", result.Valid)
 	fmt.Printf("   Errors: %d\n", len(result.Errors))
 	fmt.Printf("   Warnings: %d\n", len(result.Warnings))
-	
+
 	if len(result.Errors) > 0 {
 		fmt.Println("   Error Details:")
 		for _, err := range result.Errors {
@@ -177,13 +177,13 @@ func printValidationResult(name string, result *validator.ValidationResult) {
 
 func printValidationStatus(status *validator.ValidationStatus) {
 	statusJSON, _ := json.MarshalIndent(map[string]interface{}{
-		"state":             status.State.String(),
-		"message":           status.Message,
-		"error_count":       status.ErrorCount,
-		"warning_count":     status.WarningCount,
-		"last_validated":    status.LastValidated.Format("2006-01-02 15:04:05"),
+		"state":              status.State.String(),
+		"message":            status.Message,
+		"error_count":        status.ErrorCount,
+		"warning_count":      status.WarningCount,
+		"last_validated":     status.LastValidated.Format("2006-01-02 15:04:05"),
 		"validated_sections": status.ValidatedSections,
-		"failed_sections":   status.FailedSections,
+		"failed_sections":    status.FailedSections,
 	}, "", "  ")
 	fmt.Println(string(statusJSON))
 }
