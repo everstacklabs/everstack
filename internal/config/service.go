@@ -214,6 +214,29 @@ func (s *Service) ListAvailableSchemas() []string {
 	return names
 }
 
+// GetValidationStatus returns the current validation status
+func (s *Service) GetValidationStatus() *validator.ValidationStatus {
+	if s.validator == nil {
+		return &validator.ValidationStatus{State: validator.ValidationStatePending}
+	}
+	return s.validator.GetValidationStatus()
+}
+
+// GetValidationHistory returns the validation history
+func (s *Service) GetValidationHistory(limit int) []validator.ValidationHistoryEntry {
+	if s.validator == nil {
+		return []validator.ValidationHistoryEntry{}
+	}
+	return s.validator.GetValidationHistory(limit)
+}
+
+// ClearValidationHistory clears the validation history
+func (s *Service) ClearValidationHistory() {
+	if s.validator != nil {
+		s.validator.ClearHistory()
+	}
+}
+
 // ValidateAndMerge validates a configuration and merges it with defaults
 func (s *Service) ValidateAndMerge(userConfig map[string]interface{}) (*validator.ValidationResult, map[string]interface{}, error) {
 	// First validate the user configuration

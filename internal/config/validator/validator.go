@@ -1,22 +1,31 @@
 package validator
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 )
 
 // ValidationResult represents the result of a validation operation
 type ValidationResult struct {
-	Valid    bool
-	Errors   []ValidationError
-	Warnings []ValidationWarning
+	Valid         bool
+	Errors        []ValidationError
+	Warnings      []ValidationWarning
+	Status        *ValidationStatus
+	ValidatedAt   time.Time
+	ConfigHash    string
+	ValidatedSections []string
 }
 
 // ValidationError represents a validation error
 type ValidationError struct {
-	Field   string
-	Message string
-	Code    string
+	Field    string
+	Message  string
+	Code     string
+	Severity ValidationSeverity
 }
 
 // ValidationWarning represents a validation warning
@@ -26,24 +35,117 @@ type ValidationWarning struct {
 	Code    string
 }
 
+// ValidationStatus represents the overall validation status
+type ValidationStatus struct {
+	State           ValidationState
+	Message         string
+	ErrorCount      int
+	WarningCount    int
+	LastValidated   time.Time
+	ValidatedSections []string
+	FailedSections  []string
+	mu              sync.RWMutex
+}
+
+// ValidationState represents the current validation state
+type ValidationState int
+
+const (
+	ValidationStateUnspecified ValidationState = iota
+	ValidationStateValid
+	ValidationStateInvalid
+	ValidationStateWarning
+	ValidationStatePartial
+	ValidationStatePending
+	ValidationStateError
+)
+
+func (s ValidationState) String() string {
+	switch s {
+	case ValidationStateValid:
+		return "VALID"
+	case ValidationStateInvalid:
+		return "INVALID"
+	case ValidationStateWarning:
+		return "WARNING"
+	case ValidationStatePartial:
+		return "PARTIAL"
+	case ValidationStatePending:
+		return "PENDING"
+	case ValidationStateError:
+		return "ERROR"
+	default:
+		return "UNSPECIFIED"
+	}
+}
+
+// ValidationSeverity represents the severity level of validation issues
+type ValidationSeverity int
+
+const (
+	ValidationSeverityUnspecified ValidationSeverity = iota
+	ValidationSeverityInfo
+	ValidationSeverityWarning
+	ValidationSeverityError
+	ValidationSeverityCritical
+)
+
+func (s ValidationSeverity) String() string {
+	switch s {
+	case ValidationSeverityInfo:
+		return "INFO"
+	case ValidationSeverityWarning:
+		return "WARNING"
+	case ValidationSeverityError:
+		return "ERROR"
+	case ValidationSeverityCritical:
+		return "CRITICAL"
+	default:
+		return "UNSPECIFIED"
+	}
+}
+
+// ValidationHistoryEntry represents a single validation history entry
+type ValidationHistoryEntry struct {
+	Timestamp   time.Time
+	State       ValidationState
+	ErrorCount  int
+	WarningCount int
+	ConfigHash  string
+	Sections    []string
+}
+
 // ConfigValidator provides validation functionality for configuration
 type ConfigValidator struct {
-	schemas map[string]map[string]interface{}
+	schemas         map[string]map[string]interface{}
+	status          *ValidationStatus
+	history         []ValidationHistoryEntry
+	maxHistorySize  int
+	mu              sync.RWMutex
 }
 
 // NewConfigValidator creates a new configuration validator
 func NewConfigValidator(schemas map[string]map[string]interface{}) *ConfigValidator {
 	return &ConfigValidator{
-		schemas: schemas,
+		schemas:        schemas,
+		status:         &ValidationStatus{State: ValidationStatePending},
+		history:        make([]ValidationHistoryEntry, 0),
+		maxHistorySize: 100, // Keep last 100 validation attempts
 	}
 }
 
 // ValidateConfig validates a complete configuration against the main schema
 func (v *ConfigValidator) ValidateConfig(config map[string]interface{}) *ValidationResult {
+	now := time.Now()
+	configHash := v.calculateConfigHash(config)
+	
 	result := &ValidationResult{
-		Valid:    true,
-		Errors:   []ValidationError{},
-		Warnings: []ValidationWarning{},
+		Valid:             true,
+		Errors:            []ValidationError{},
+		Warnings:          []ValidationWarning{},
+		ValidatedAt:       now,
+		ConfigHash:        configHash,
+		ValidatedSections: []string{"config"},
 	}
 
 	// Get the main config schema
@@ -51,10 +153,12 @@ func (v *ConfigValidator) ValidateConfig(config map[string]interface{}) *Validat
 	if !exists {
 		result.Valid = false
 		result.Errors = append(result.Errors, ValidationError{
-			Field:   "schema",
-			Message: "main configuration schema not found",
-			Code:    "SCHEMA_NOT_FOUND",
+			Field:    "schema",
+			Message:  "main configuration schema not found",
+			Code:     "SCHEMA_NOT_FOUND",
+			Severity: ValidationSeverityCritical,
 		})
+		v.updateStatus(result)
 		return result
 	}
 
@@ -65,6 +169,9 @@ func (v *ConfigValidator) ValidateConfig(config map[string]interface{}) *Validat
 		result.Errors = append(result.Errors, validationErrors...)
 	}
 
+	// Update status and history
+	v.updateStatus(result)
+	
 	return result
 }
 
@@ -143,9 +250,10 @@ func (v *ConfigValidator) validateAgainstSchema(data interface{}, schema map[str
 							fieldPath = path + "." + reqStr
 						}
 						errors = append(errors, ValidationError{
-							Field:   fieldPath,
-							Message: fmt.Sprintf("field '%s' is required", reqStr),
-							Code:    "MISSING_FIELD",
+							Field:    fieldPath,
+							Message:  fmt.Sprintf("field '%s' is required", reqStr),
+							Code:     "MISSING_FIELD",
+							Severity: ValidationSeverityError,
 						})
 					}
 				}
@@ -157,9 +265,10 @@ func (v *ConfigValidator) validateAgainstSchema(data interface{}, schema map[str
 	if schemaType, ok := schema["type"].(string); ok {
 		if !v.validateType(data, schemaType) {
 			errors = append(errors, ValidationError{
-				Field:   path,
-				Message: fmt.Sprintf("expected type '%s', got '%T'", schemaType, data),
-				Code:    "INVALID_TYPE",
+				Field:    path,
+				Message:  fmt.Sprintf("expected type '%s', got '%T'", schemaType, data),
+				Code:     "INVALID_TYPE",
+				Severity: ValidationSeverityError,
 			})
 		}
 	}
@@ -199,18 +308,20 @@ func (v *ConfigValidator) validateAgainstSchema(data interface{}, schema map[str
 		if min, ok := schema["minimum"].(float64); ok {
 			if num < min {
 				errors = append(errors, ValidationError{
-					Field:   path,
-					Message: fmt.Sprintf("value %f is less than minimum %f", num, min),
-					Code:    "BELOW_MINIMUM",
+					Field:    path,
+					Message:  fmt.Sprintf("value %f is less than minimum %f", num, min),
+					Code:     "BELOW_MINIMUM",
+					Severity: ValidationSeverityError,
 				})
 			}
 		}
 		if max, ok := schema["maximum"].(float64); ok {
 			if num > max {
 				errors = append(errors, ValidationError{
-					Field:   path,
-					Message: fmt.Sprintf("value %f is greater than maximum %f", num, max),
-					Code:    "ABOVE_MAXIMUM",
+					Field:    path,
+					Message:  fmt.Sprintf("value %f is greater than maximum %f", num, max),
+					Code:     "ABOVE_MAXIMUM",
+					Severity: ValidationSeverityError,
 				})
 			}
 		}
@@ -221,18 +332,20 @@ func (v *ConfigValidator) validateAgainstSchema(data interface{}, schema map[str
 		if min, ok := schema["minimum"].(int); ok {
 			if num < min {
 				errors = append(errors, ValidationError{
-					Field:   path,
-					Message: fmt.Sprintf("value %d is less than minimum %d", num, min),
-					Code:    "BELOW_MINIMUM",
+					Field:    path,
+					Message:  fmt.Sprintf("value %d is less than minimum %d", num, min),
+					Code:     "BELOW_MINIMUM",
+					Severity: ValidationSeverityError,
 				})
 			}
 		}
 		if max, ok := schema["maximum"].(int); ok {
 			if num > max {
 				errors = append(errors, ValidationError{
-					Field:   path,
-					Message: fmt.Sprintf("value %d is greater than maximum %d", num, max),
-					Code:    "ABOVE_MAXIMUM",
+					Field:    path,
+					Message:  fmt.Sprintf("value %d is greater than maximum %d", num, max),
+					Code:     "ABOVE_MAXIMUM",
+					Severity: ValidationSeverityError,
 				})
 			}
 		}
@@ -249,9 +362,10 @@ func (v *ConfigValidator) validateAgainstSchema(data interface{}, schema map[str
 		}
 		if !found {
 			errors = append(errors, ValidationError{
-				Field:   path,
-				Message: fmt.Sprintf("value '%v' is not in allowed enum values: %v", data, enum),
-				Code:    "INVALID_ENUM",
+				Field:    path,
+				Message:  fmt.Sprintf("value '%v' is not in allowed enum values: %v", data, enum),
+				Code:     "INVALID_ENUM",
+				Severity: ValidationSeverityError,
 			})
 		}
 	}
@@ -289,11 +403,17 @@ func (v *ConfigValidator) validateType(data interface{}, expectedType string) bo
 
 // AddError adds an error to the validation result
 func (r *ValidationResult) AddError(field, message, code string) {
+	r.AddErrorWithSeverity(field, message, code, ValidationSeverityError)
+}
+
+// AddErrorWithSeverity adds an error with specific severity to the validation result
+func (r *ValidationResult) AddErrorWithSeverity(field, message, code string, severity ValidationSeverity) {
 	r.Valid = false
 	r.Errors = append(r.Errors, ValidationError{
-		Field:   field,
-		Message: message,
-		Code:    code,
+		Field:    field,
+		Message:  message,
+		Code:     code,
+		Severity: severity,
 	})
 }
 
@@ -347,4 +467,136 @@ func (r *ValidationResult) String() string {
 	}
 
 	return strings.Join(parts, "\n")
+}
+
+// calculateConfigHash calculates a hash of the configuration for change detection
+func (v *ConfigValidator) calculateConfigHash(config map[string]interface{}) string {
+	data := fmt.Sprintf("%+v", config)
+	hash := sha256.Sum256([]byte(data))
+	return hex.EncodeToString(hash[:])
+}
+
+// updateStatus updates the validation status and adds to history
+func (v *ConfigValidator) updateStatus(result *ValidationResult) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	// Determine validation state
+	state := ValidationStateValid
+	message := "Configuration is valid"
+	var failedSections []string
+
+	if len(result.Errors) > 0 {
+		hasCritical := false
+		for _, err := range result.Errors {
+			if err.Severity == ValidationSeverityCritical {
+				hasCritical = true
+				break
+			}
+		}
+		
+		if hasCritical {
+			state = ValidationStateError
+			message = "Configuration has critical errors"
+		} else {
+			state = ValidationStateInvalid
+			message = "Configuration has validation errors"
+		}
+		failedSections = result.ValidatedSections
+	} else if len(result.Warnings) > 0 {
+		state = ValidationStateWarning
+		message = "Configuration is valid but has warnings"
+	}
+
+	// Update status
+	v.status.State = state
+	v.status.Message = message
+	v.status.ErrorCount = len(result.Errors)
+	v.status.WarningCount = len(result.Warnings)
+	v.status.LastValidated = result.ValidatedAt
+	v.status.ValidatedSections = result.ValidatedSections
+	v.status.FailedSections = failedSections
+
+	// Add to history
+	entry := ValidationHistoryEntry{
+		Timestamp:    result.ValidatedAt,
+		State:        state,
+		ErrorCount:   len(result.Errors),
+		WarningCount: len(result.Warnings),
+		ConfigHash:   result.ConfigHash,
+		Sections:     result.ValidatedSections,
+	}
+
+	v.history = append(v.history, entry)
+
+	// Trim history if it exceeds max size
+	if len(v.history) > v.maxHistorySize {
+		v.history = v.history[len(v.history)-v.maxHistorySize:]
+	}
+
+	// Set status in result
+	result.Status = &ValidationStatus{
+		State:             v.status.State,
+		Message:           v.status.Message,
+		ErrorCount:        v.status.ErrorCount,
+		WarningCount:      v.status.WarningCount,
+		LastValidated:     v.status.LastValidated,
+		ValidatedSections: v.status.ValidatedSections,
+		FailedSections:    v.status.FailedSections,
+	}
+}
+
+// GetValidationStatus returns the current validation status
+func (v *ConfigValidator) GetValidationStatus() *ValidationStatus {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+
+	if v.status == nil {
+		return &ValidationStatus{State: ValidationStatePending}
+	}
+
+	// Return a copy to avoid race conditions
+	return &ValidationStatus{
+		State:             v.status.State,
+		Message:           v.status.Message,
+		ErrorCount:        v.status.ErrorCount,
+		WarningCount:      v.status.WarningCount,
+		LastValidated:     v.status.LastValidated,
+		ValidatedSections: append([]string{}, v.status.ValidatedSections...),
+		FailedSections:    append([]string{}, v.status.FailedSections...),
+	}
+}
+
+// GetValidationHistory returns the validation history
+func (v *ConfigValidator) GetValidationHistory(limit int) []ValidationHistoryEntry {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+
+	if limit <= 0 || limit > len(v.history) {
+		limit = len(v.history)
+	}
+
+	// Return the most recent entries
+	start := len(v.history) - limit
+	if start < 0 {
+		start = 0
+	}
+
+	history := make([]ValidationHistoryEntry, limit)
+	copy(history, v.history[start:])
+	
+	// Reverse to get most recent first
+	for i := 0; i < len(history)/2; i++ {
+		j := len(history) - 1 - i
+		history[i], history[j] = history[j], history[i]
+	}
+
+	return history
+}
+
+// ClearHistory clears the validation history
+func (v *ConfigValidator) ClearHistory() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.history = make([]ValidationHistoryEntry, 0)
 }
