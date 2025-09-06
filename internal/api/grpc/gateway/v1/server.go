@@ -197,9 +197,6 @@ func (s *Server) extractStickyKey(source string, get func(string) string) string
 	switch strings.ToLower(source) {
 	case "api_key":
 		key := get(common.EverstackApiKey)
-		if key == "" {
-			key = get(common.Authorization)
-		}
 		return key
 	case "user_id":
 		return get(common.XUserID)

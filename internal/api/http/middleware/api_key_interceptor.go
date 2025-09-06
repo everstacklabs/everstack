@@ -71,6 +71,11 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 
 		// Validate API key presence
 		validateStart := time.Now()
+		// Explicitly reject Authorization header for non-exempt routes
+		if hasAuthBearer(r.Header) {
+			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid authorization token; use "+common.EverstackApiKey, correlationID)
+			return
+		}
 		if !i.validateAPIKey(r) {
 			i.writeErrorResponse(w, http.StatusUnauthorized, "API key is required", correlationID)
 			return
@@ -181,14 +186,6 @@ func (i *APIKeyInterceptor) rememberCache(hash string, valid bool) {
 }
 
 func extractAPIKeyFromHeaders(h http.Header) string {
-	if authHeader := h.Get(common.Authorization); authHeader != "" {
-		if strings.HasPrefix(authHeader, "Bearer ") {
-			key := strings.TrimPrefix(authHeader, "Bearer ")
-			if key != "" {
-				return key
-			}
-		}
-	}
 	if v := h.Get(common.EverstackApiKey); v != "" {
 		return v
 	}
@@ -213,18 +210,7 @@ func (i *APIKeyInterceptor) validateAPIKey(r *http.Request) bool {
 		return true
 	}
 
-	// Check for API key in Authorization header (Bearer token)
-	authHeader := r.Header.Get(common.Authorization)
-	if authHeader != "" {
-		if strings.HasPrefix(authHeader, "Bearer ") {
-			apiKey := strings.TrimPrefix(authHeader, "Bearer ")
-			if apiKey != "" {
-				return true
-			}
-		}
-	}
-
-	// Check for API key in x-everstack-apikey header
+	// Only accept API key in x-everstack-apikey header
 	apiKey := r.Header.Get(common.EverstackApiKey)
 	return apiKey != ""
 }

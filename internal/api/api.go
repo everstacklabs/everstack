@@ -144,6 +144,9 @@ func NewAPI(
 		// Add rate limit headers middleware to forward provider rate limit info to clients
 		handler = httpmw.RateLimitHeadersMiddleware(handler)
 
+		// Ensure the JSON shim targets the wrapped/validated gateway handler
+		api.grpcGateway = handler
+
 		api.RegisterHandlerPrefixes(handler, "/v1")
 	} else {
 		logger.WithError(gwErr).Warn("grpc-gateway initialization failed; continuing without REST gateway")
@@ -210,8 +213,8 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 	// Add JSON compatibility first: if clients POST application/json to Connect RPC paths,
 	// forward them to the grpc-gateway REST endpoints.
 	var finalHandler http.Handler = handler
-	if a.grpcGatewayMux != nil {
-		finalHandler = jsonCompatForConnectPaths(handler, a.grpcGatewayMux)
+	if a.grpcGateway != nil {
+		finalHandler = jsonCompatForConnectPaths(handler, a.grpcGateway)
 	}
 
 	// Wrap the handler with response wrapper to add correlation IDs
@@ -312,7 +315,7 @@ func handleValidate(checks []ValidationFunction) func(w http.ResponseWriter, r *
 // jsonCompatForConnectPaths dispatches application/json requests sent to
 // ConnectRPC service paths to the grpc-gateway REST endpoints for
 // compatibility with simple curl/clients.
-func jsonCompatForConnectPaths(next http.Handler, gwMux *runtime.ServeMux) http.Handler {
+func jsonCompatForConnectPaths(next http.Handler, gw http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ct := strings.ToLower(r.Header.Get("Content-Type"))
 		if strings.HasPrefix(ct, "application/json") {
@@ -329,7 +332,7 @@ func jsonCompatForConnectPaths(next http.Handler, gwMux *runtime.ServeMux) http.
 					// Clone the request and rewrite the path
 					r2 := r.Clone(r.Context())
 					r2.URL.Path = mapped
-					gwMux.ServeHTTP(w, r2)
+					gw.ServeHTTP(w, r2)
 					return
 				}
 			}

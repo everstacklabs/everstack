@@ -41,5 +41,7 @@ const (
 	XUserID        = "x-user-id"
 	XRealIP        = "x-real-ip"
 
-	EverstackOrgId = "x-everstack-org-id"
+	// Everstack specific headers
+	EverstackApiKey = "x-mf-api-key"
+	EverstackOrgId  = "x-mf-org-id"
 )
