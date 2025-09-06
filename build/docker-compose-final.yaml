@@ -1,0 +1,202 @@
+name: "everstack"
+
+services:
+  # Everstack Gateway - The main application
+  everstack:
+    build: everstacklabs/everstack:latest
+    container_name: everstack-gateway
+    restart: unless-stopped
+    ports:
+      - "8089:8089"  # Everstack gateway port
+    environment:
+      # Database configuration
+      - MF_DATABASE_POSTGRES_HOST=db
+      - MF_DATABASE_POSTGRES_PORT=5432
+      - MF_DATABASE_POSTGRES_DATABASE=everstack
+      - MF_DATABASE_POSTGRES_USER=postgres
+      - MF_DATABASE_POSTGRES_PASSWORD="YOUR_VALUE"
+      
+      # Redis configuration
+      - MF_CACHE_REDIS_ADDRESS=redis:6379
+      - MF_CACHE_REDIS_PASSWORD="YOUR_VALUE"
+      
+      # ClickHouse configuration  
+      - MF_LOGSTORE_CLICKHOUSE_HOST=clickhouse
+      - MF_LOGSTORE_CLICKHOUSE_PORT=9000
+      - MF_LOGSTORE_CLICKHOUSE_DATABASE=everstack
+      - MF_LOGSTORE_CLICKHOUSE_USER=clickhouse
+      - MF_LOGSTORE_CLICKHOUSE_PASSWORD="YOUR_VALUE"
+      
+      # Server configuration
+      - MF_SERVER_PORT=8089
+      - MF_SERVER_HOST=0.0.0.0
+      
+
+      # Telemetry
+      - MF_TELEMETRY_ENABLED=true
+      - MF_TELEMETRY_OTLP_ENDPOINT=http://otel-collector:4317
+      
+      # Feature flags
+      - MF_FEATURES_GATEWAY_ENABLE_STREAMING=true
+      - MF_FEATURES_GATEWAY_ENABLE_RESPONSE_CACHING=true
+      - MF_FEATURES_GATEWAY_ENABLE_REQUEST_LOGGING=true
+    volumes:
+      - ../examples/gateway.yaml:/app/config/gateway.yaml:ro
+      - everstack-logs:/app/logs
+      - everstack-data:/app/data
+    networks:
+      - everstack
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8089/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s'
+    
+  # Database
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    container_name: everstack-postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data:rw
+    environment:
+      POSTGRES_DB: everstack
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=en_US.UTF-8"
+    ports:
+      - "5432:5432"
+    networks:
+      - everstack
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d $${POSTGRES_DB} -U $${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 30s
+      retries: 5
+      start_period: 20s
+
+  # Cache & Session Store
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    container_name: everstack-redis
+    ports:
+      - "6379:6379"
+    command: >
+      redis-server 
+      --requirepass mysecretpassword
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    networks:
+      - everstack
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 30s
+      retries: 5
+      start_period: 20s
+
+  # Analytics & Logging Database
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    restart: unless-stopped
+    container_name: everstack-clickhouse
+    hostname: clickhouse
+    environment:
+      CLICKHOUSE_DB: everstack
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: clickhouse
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse:rw
+      - clickhouse-logs:/var/log/clickhouse-server:rw
+    networks:
+      - everstack
+    ports:
+      - "8123:8123"  # HTTP interface
+      - "9000:9000"  # Native TCP interface
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Distributed Tracing
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: everstack-jaeger
+    environment:
+      - COLLECTOR_ZIPKIN_HOST_PORT=:9411
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686"  # Jaeger UI
+      - "14250:14250"  # gRPC collector
+      - "4317:4317"    # OTLP gRPC
+      - "4318:4318"    # OTLP HTTP
+    networks:
+      - everstack
+    restart: unless-stopped
+
+  # Metrics & Monitoring
+  grafana:
+    image: grafana/grafana-enterprise:latest
+    container_name: everstack-grafana
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin123
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_INSTALL_PLUGINS=grafana-clickhouse-datasource
+    networks:
+      - everstack
+    volumes:
+      - grafana-storage:/var/lib/grafana
+
+  # OpenTelemetry Collector
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: everstack-otel-collector
+    command: ["--config=/otel-collector-config.yaml"]
+    volumes:
+      - ./build/otel-collector-config.yaml:/otel-collector-config.yaml:ro
+    ports:
+      - "4319:4317"  # OTLP gRPC (external)
+      - "4320:4318"  # OTLP HTTP (external)
+    networks:
+      - everstack
+    restart: unless-stopped
+    depends_on:
+      - jaeger
+      - grafana
+
+networks:
+  everstack:
+    driver: bridge
+
+volumes:
+  grafana-storage:
+    driver: local
+  postgres-data:
+    driver: local
+  redis-data:
+    driver: local
+  clickhouse-data:
+    driver: local
+  clickhouse-logs:
+    driver: local
+  everstack-logs:
+    driver: local
+  everstack-data:
+    driver: local

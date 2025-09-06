@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/drone/envsubst"
 	"github.com/spf13/viper"
 )
 
@@ -35,25 +36,30 @@ type DefaultConfigs struct {
 
 // LoadConfig loads the main configuration file
 func LoadConfig(configPath string) (*Config, error) {
-	// Load main configuration
-	viper.SetConfigFile(configPath)
-	viper.SetConfigType("yaml")
-
-	// Set environment variable prefix
-	viper.SetEnvPrefix("MF")
-	viper.AutomaticEnv()
-	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-
-	if err := viper.ReadInConfig(); err != nil {
+	// Read file and expand ${VAR} using process environment
+	data, err := os.ReadFile(configPath)
+	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
-
-	// Parse main configuration
-	var config Config
-	if err := viper.Unmarshal(&config); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
+	expanded, err := envsubst.EvalEnv(string(data))
+	if err != nil {
+		return nil, fmt.Errorf("failed to expand environment variables in config: %w", err)
 	}
 
+	// Parse expanded YAML with isolated Viper that still honors MF_* overrides
+	v := viper.New()
+	v.SetConfigType("yaml")
+	v.SetEnvPrefix("MF")
+	v.AutomaticEnv()
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	if err := v.ReadConfig(strings.NewReader(expanded)); err != nil {
+		return nil, fmt.Errorf("failed to read expanded config: %w", err)
+	}
+
+	var config Config
+	if err := v.Unmarshal(&config); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
+	}
 	return &config, nil
 }
 
