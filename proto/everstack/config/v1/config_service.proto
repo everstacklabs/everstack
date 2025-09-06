@@ -6,7 +6,7 @@ import "google/api/annotations.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/everstacklabs/everstack/proto/everstack/config/v1;configpb";
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/config/v1;config";
 
 // ConfigService provides configuration validation and management functionality
 service ConfigService {
@@ -28,30 +28,22 @@ service ConfigService {
 
   // GetValidationStatus returns the current validation status of the configuration
   rpc GetValidationStatus(GetValidationStatusRequest) returns (ValidationStatus) {
-    option (google.api.http) = {
-      get: "/api/v1/config/validation-status"
-    };
+    option (google.api.http) = {get: "/api/v1/config/validation-status"};
   }
 
   // GetValidationHistory returns the validation history
   rpc GetValidationHistory(GetValidationHistoryRequest) returns (ValidationHistory) {
-    option (google.api.http) = {
-      get: "/api/v1/config/validation-history"
-    };
+    option (google.api.http) = {get: "/api/v1/config/validation-history"};
   }
 
   // GetSchema returns a specific schema
   rpc GetSchema(GetSchemaRequest) returns (SchemaResponse) {
-    option (google.api.http) = {
-      get: "/api/v1/config/schemas/{name}"
-    };
+    option (google.api.http) = {get: "/api/v1/config/schemas/{name}"};
   }
 
   // ListSchemas returns available schemas
   rpc ListSchemas(ListSchemasRequest) returns (ListSchemasResponse) {
-    option (google.api.http) = {
-      get: "/api/v1/config/schemas"
-    };
+    option (google.api.http) = {get: "/api/v1/config/schemas"};
   }
 }
 
