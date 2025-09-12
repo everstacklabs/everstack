@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"sync"
+
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/common"
@@ -34,6 +36,8 @@ type Server struct {
 	reg    *gw.Registry
 	router *gw.Router
 	ctx    context.Context // Context containing CQRS system
+
+	mu sync.RWMutex
 }
 
 // contextKey is a private type for context keys in this package.
