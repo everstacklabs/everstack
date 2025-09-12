@@ -30,6 +30,8 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/fsnotify/fsnotify"
+	"github.com/spf13/viper"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 )
@@ -39,7 +41,7 @@ type dbHealth struct{ check func(context.Context) error }
 
 func (d dbHealth) Health(c context.Context) error { return d.check(c) }
 
-func startAPI(ctx context.Context, config *validator.Config, router *mux.Router) (*api.API, error) {
+func startAPI(ctx context.Context, config *validator.Config, configPath string, router *mux.Router) (*api.API, error) {
 	// Require API key hash secret
 	if !apikeylib.SecretPresent() {
 		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret or MF_API_KEY_HASH_SECRET")
@@ -354,6 +356,11 @@ func startAPI(ctx context.Context, config *validator.Config, router *mux.Router)
 		logger.Infof("Providers initialized: %v", cat.GetAllProviderNames())
 	} else {
 		logger.Warnf("Failed to load provider catalog for rate limiting, using fallback: %v", err)
+	}
+
+	// Watch the config file and hot-reload gateway/features without restart
+	if configPath != "" {
+		watcher, err := fsnotify.NewWatcher()
 	}
 
 	return apis, nil

@@ -201,24 +201,24 @@ gateway:
     #     burst: 200
     #     key_source: "api_key" # or "ip" or "user_id"
 
-    - provider: openai
-      model:
-        - gpt-3.5-turbo
-      api_key: ${OPENAI_API_KEY}
-      base_url: https://api.openai.com/v1
-      max_tokens: 1000
-      temperature: 0.5
-      top_p: 1
-      frequency_penalty: 0
-      presence_penalty: 0
-      stop: null
-      rate_limit:
-        enabled: true
-        requests_per_minute: 1000
-        burst: 200
-        key_source: "api_key" # or "ip" or "user_id"
-      default: true
-      default_alias: gpt-3.5-turbo
+    # - provider: openai
+    #   model:
+    #     - gpt-3.5-turbo
+    #   api_key: ${OPENAI_API_KEY}
+    #   base_url: https://api.openai.com/v1
+    #   max_tokens: 1000
+    #   temperature: 0.5
+    #   top_p: 1
+    #   frequency_penalty: 0
+    #   presence_penalty: 0
+    #   stop: null
+    #   rate_limit:
+    #     enabled: true
+    #     requests_per_minute: 1000
+    #     burst: 200
+    #     key_source: "api_key" # or "ip" or "user_id"
+    #   default: true
+    #   default_alias: gpt-3.5-turbo
 
     - provider: openai
       model:
@@ -232,6 +232,7 @@ gateway:
       frequency_penalty: 0
       presence_penalty: 0
       stop:
+      default: true
       rate_limit:
         enabled: true
         requests_per_minute: 1000
