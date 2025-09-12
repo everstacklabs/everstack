@@ -33,11 +33,12 @@ func New(server chan<- *Server, embeddedDefaults *EmbeddedDefaults) *cobra.Comma
 			}
 
 			config := MustNewConfig(viper.GetViper(), embeddedDefaults)
+			cfgPath := viper.ConfigFileUsed()
 			// instanceLicenseKey, err := license.LicenseKey(cmd)
 			// if err != nil {
 			// 	return err
 			// }
-			return startGatewayServer(cmd.Context(), config, "REDACTED", server)
+			return startGatewayServer(cmd.Context(), config, cfgPath, "REDACTED", server)
 		},
 	}
 
