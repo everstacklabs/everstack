@@ -15,7 +15,7 @@ import (
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
 	configsvc "github.com/everstacklabs/everstack/internal/api/grpc/config/v1"
 	events "github.com/everstacklabs/everstack/internal/api/grpc/events/v1"
-	everstack "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
+	everstackv1 "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
 	gateway "github.com/everstacklabs/everstack/internal/api/grpc/gateway/v1"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
@@ -28,6 +28,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
 
@@ -48,28 +49,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret or MF_API_KEY_HASH_SECRET")
 	}
 
-	// Safely apply CORS/origin middleware if server config is present
-	if config != nil && config.Server != nil {
-		allowed := config.Server.CORS.AllowedHeaders
-		if allowed == nil {
-			allowed = []string{"*"}
-		}
-		router.Use(middleware.WithOrigin(
-			config.Server.Config.ExternalSecure,
-			allowed,
-			config.Server.Config.InstanceHostHeaders,
-			config.Server.Config.PublicHostHeaders,
-		))
-	}
-
-	// TLS is optional; guard nil
+	// Safely apply origin and security middleware via shared helper
 	var tlsConfig *tls.Config
-	if config != nil && config.Server != nil && config.Server.TLS.Enabled {
-		c, err := config.Server.TLS.Config()
+	if config != nil && config.Server != nil {
+		var err error
+		tlsConfig, err = sechttp.ConfigureFromServerConfig(router, config.Server)
 		if err != nil {
 			return nil, err
 		}
-		tlsConfig = c
 	}
 
 	// Initialize database from config (optional)
@@ -264,7 +251,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}})
 	}
 
-	if err := apis.RegisterService(ctx, everstack.CreateServer(apis.ListGrpcMethods, apis.ListGrpcServices)); err != nil {
+	if err := apis.RegisterService(ctx, everstackv1.CreateServer(apis.ListGrpcMethods, apis.ListGrpcServices)); err != nil {
 		return nil, err
 	}
 
@@ -385,7 +372,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 func listenAndServe(ctx context.Context, router *mux.Router, port uint16, externalPort uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal) error {
 	http2Server := &http2.Server{}
-	wrapped := withInFlight(http_mw.CORSInterceptor(http_mw.CallDurationHandler(router)))
+	wrapped := withInFlight(http_mw.CallDurationHandler(router))
 	http1Server := &http.Server{Handler: h2c.NewHandler(wrapped, http2Server), TLSConfig: tlsConfig}
 
 	lc := net.ListenConfig()

@@ -14,17 +14,17 @@ type TLS struct {
 	//If enabled, ZITADEL will serve all traffic over TLS (HTTPS and gRPC)
 	//you must then also provide a private key and certificate to be used for the connection
 	//either directly or by a path to the corresponding file
-	Enabled bool
+	Enabled bool `mapstructure:"enabled"`
 	//Path to the private key of the TLS certificate, it will be loaded into the Key
 	//and overwrite any exising value
-	KeyPath string
+	KeyPath string `mapstructure:"key_path"`
 	//Path to the certificate for the TLS connection, it will be loaded into the Cert
 	//and overwrite any exising value
-	CertPath string
+	CertPath string `mapstructure:"cert_path"`
 	//Private key of the TLS certificate (KeyPath will this overwrite, if specified)
-	Key []byte
+	Key []byte `mapstructure:"key"`
 	//Certificate for the TLS connection (CertPath will this overwrite, if specified)
-	Cert []byte
+	Cert []byte `mapstructure:"cert"`
 }
 
 func (t *TLS) Config() (_ *tls.Config, err error) {
