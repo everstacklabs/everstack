@@ -20,17 +20,15 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
-	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
-	"github.com/everstacklabs/everstack/internal/database/dialect"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	domain "github.com/everstacklabs/everstack/internal/lib/domain"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/gorilla/mux"
-	"github.com/jmoiron/sqlx"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/viper"
@@ -57,135 +55,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if err != nil {
 			return nil, err
 		}
+
+		// Enforce external_domain: reject access via other hosts (e.g., localhost)
+		if host := strings.TrimSpace(config.Server.Config.ExternalDomain); host != "" {
+			router.Use(domain.EnforceExternalDomain(host))
+		}
 	}
 
-	// Initialize database from config (optional)
-	if config != nil {
-		mode := strings.ToLower(config.Database.Mode)
-		// Warn if hybrid mode but primary type isn't postgres
-		if mode == "hybrid" && strings.ToLower(config.Database.Type) != "" && strings.ToLower(config.Database.Type) != "postgres" {
-			logger.Warn("database.mode=hybrid requires database.type=postgres for primary store; proceeding with postgres as primary")
-		}
-		if mode == "hybrid" {
-			// Primary: Postgres (required)
-			pgCfg := database.Config{Type: database.TypePostgres, DSN: config.Database.Postgres.DSN, MaxOpen: config.Database.Postgres.MaxOpen, MaxIdle: config.Database.Postgres.MaxIdle}
-			pgConn, err := database.Open(ctx, pgCfg)
-			if err != nil {
-				return nil, fmt.Errorf("failed to open postgres connection: %w", err)
-			}
-			if pgConn.RW != nil {
-				if err := pgConn.RW.PingContext(ctx); err != nil {
-					return nil, fmt.Errorf("postgres ping failed: %w", err)
-				}
-				if err := (dialect.Postgres{}).EnsureSchema(ctx, pgConn.RW); err != nil {
-					return nil, fmt.Errorf("postgres schema ensure failed: %w", err)
-				}
-				logger.Infof("postgres migrations applied and schema verified")
-			}
-
-			// Analytics: ClickHouse (required in hybrid)
-			var chx *sqlx.DB
-			dsn := config.Database.ClickHouse.DSN
-			if dsn == "" {
-				return nil, fmt.Errorf("database.mode=hybrid requires database.clickhouse.dsn to be set")
-			}
-			chConn, err := database.Open(ctx, database.Config{Type: database.TypeClickHouse, DSN: dsn, MaxOpen: config.Database.ClickHouse.MaxOpen, MaxIdle: config.Database.ClickHouse.MaxIdle})
-			if err != nil {
-				return nil, fmt.Errorf("failed to open clickhouse connection: %w", err)
-			}
-			if chConn.RW != nil {
-				if err := chConn.RW.PingContext(ctx); err != nil {
-					return nil, fmt.Errorf("clickhouse ping failed: %w", err)
-				}
-				if err := (dialect.ClickHouse{}).EnsureSchema(ctx, chConn.RW); err != nil {
-					return nil, fmt.Errorf("clickhouse schema ensure failed: %w", err)
-				}
-				logger.Infof("clickhouse migrations applied and schema verified")
-				// Keep sqlx.DB for analytics routing
-				chx = chConn.RW
-			}
-
-			// Initialize CQRS hybrid system
-			cqrsSystem, err := cqrs.NewHybridSystem(ctx, pgConn, chx)
-			if err != nil {
-				logger.Warnf("failed to initialize CQRS hybrid system: %v", err)
-			} else {
-				logger.Infof("CQRS hybrid system initialized successfully")
-				ctx = cqrs.WithSystem(ctx, cqrsSystem)
-			}
-			// Start adaptive pool tuner using configured caps (fallback PG=50, CH=100)
-			pgCap := config.Database.Postgres.MaxOpen
-			if pgCap <= 0 {
-				pgCap = 50
-			}
-			chCap := config.Database.ClickHouse.MaxOpen
-			if chCap <= 0 {
-				chCap = 100
-			}
-			startAdaptivePoolTuner(pgConn.RW, chx, pgCap, chCap)
-		} else {
-			// Single mode: default to postgres if unspecified
-			typeStr := "postgres"
-			if config.Database != nil && config.Database.Type != "" {
-				typeStr = strings.ToLower(config.Database.Type)
-			}
-			var dbc database.Config
-			switch typeStr {
-			case "postgres":
-				dbc = database.Config{Type: database.TypePostgres, DSN: config.Database.Postgres.DSN, MaxOpen: config.Database.Postgres.MaxOpen, MaxIdle: config.Database.Postgres.MaxIdle}
-			case "clickhouse":
-				dbc = database.Config{Type: database.TypeClickHouse, DSN: config.Database.ClickHouse.DSN, MaxOpen: config.Database.ClickHouse.MaxOpen, MaxIdle: config.Database.ClickHouse.MaxIdle}
-			case "memory":
-				dbc = database.Config{Type: database.TypeMemory}
-			}
-			if dbc.Type != "" {
-				conn, err := database.Open(ctx, dbc)
-				if err != nil {
-					return nil, fmt.Errorf("failed to open database connection: %w", err)
-				}
-
-				// Test connection with ping
-				if conn.RW != nil {
-					if err := conn.RW.PingContext(ctx); err != nil {
-						return nil, fmt.Errorf("database ping failed: %w", err)
-					}
-					logger.Infof("database connection successful: %s", dbc.Type)
-
-					// Create dialect and ensure schema
-					var d dialect.Dialect
-					if dbc.Type == database.TypePostgres {
-						d = dialect.Postgres{}
-					}
-					if dbc.Type == database.TypeClickHouse {
-						d = dialect.ClickHouse{}
-					}
-					if d != nil {
-						logger.Infof("running database migrations and validation for %s...", dbc.Type)
-						if err := d.EnsureSchema(ctx, conn.RW); err != nil {
-							return nil, fmt.Errorf("failed to ensure database schema: %w", err)
-						}
-						logger.Infof("database migrations applied and schema verified: %s", dbc.Type)
-					}
-				}
-				logger.Debugf("database configured: %s", dbc.Type)
-
-				// Initialize CQRS system with the database connection
-				cqrsSystem, err := cqrs.NewSystem(ctx, conn)
-				if err != nil {
-					logger.Warnf("failed to initialize CQRS system: %v", err)
-				} else {
-					logger.Infof("CQRS system initialized successfully")
-					// Store CQRS system in context for use in handlers
-					ctx = cqrs.WithSystem(ctx, cqrsSystem)
-					// Start adaptive pool tuner with single connection using configured cap
-					capPG := config.Database.Postgres.MaxOpen
-					if capPG <= 0 {
-						capPG = 50
-					}
-					startAdaptivePoolTuner(conn.RW, nil, capPG, 0)
-				}
-			}
-		}
+	_, err := database.InitializeFromConfig(ctx, config)
+	if err != nil {
+		return nil, err
 	}
 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
