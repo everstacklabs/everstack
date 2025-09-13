@@ -1,0 +1,25 @@
+services:
+  # proxy-disabled-tls:
+  #   image: "caddy:latest"
+  #   volumes:
+  #     - "./disabled-tls.Caddyfile:/etc/caddy/Caddyfile:ro"
+  #   ports:
+  #     - "80:80"
+  
+  everstack-external-tls:
+    image: "caddy:latest"
+    volumes:
+      - "./external-tls.Caddyfile:/etc/caddy/Caddyfile:ro"
+      - "./certs/100.64.0.1.sslip.io.pem:/etc/certs/100.64.0.1.sslip.io.pem:ro"
+      - "./certs/100.64.0.1.sslip.io-key.pem:/etc/certs/100.64.0.1.sslip.io-key.pem:ro"
+    ports:
+      - "443:443"
+
+  # proxy-enabled-tls:
+  #   image: "caddy:latest"
+  #   volumes:
+  #     - "./enabled-tls.Caddyfile:/etc/caddy/Caddyfile:ro"
+  #     - "./selfsigned.crt:/etc/certs/selfsigned.crt:ro"
+  #     - "./selfsigned.key:/etc/certs/selfsigned.key:ro"
+  #   ports:
+  #     - "443:443"

@@ -2,7 +2,8 @@ server:
   config:
     port: 8089 # MF_SERVER_PORT
     external_port: 8089 # MF_SERVER_EXTERNAL_PORT
-    external_domain: localhost # MF_SERVER_EXTERNAL_DOMAIN
+    external_domain: 127.0.0.1.sslip.io # MF_SERVER_EXTERNAL_DOMAIN
+    external_secure: false # MF_SERVER_EXTERNAL_SECURE
 
   log:
     level: trace # MF_LOG_LEVEL
@@ -74,19 +75,18 @@ server:
   tls:
     # If enabled, the server will use TLS to encrypt the connection.
     enabled: false # MF_TLS_ENABLED
-    key_path: "" # MF_TLS_KEY_PATH
+    key_path: "examples/certs/key.pem" # MF_TLS_KEY_PATH
     key: "" # MF_TLS_KEY
-    cert_path: "" # MF_TLS_CERT_PATH
-    cert: "" # MF_TLS_CERT
+    cert_path: "examples/certs/cert.pem" # MF_TLS_CERT_PATH
+    cert: # MF_TLS_CERT
 
   cors:
-    enabled: false # MF_CORS_ENABLED
+    enabled: true # MF_CORS_ENABLED
     allowed_origins:
-      - "*"
-    allowed_methods:
-      - "*"
-    allowed_headers:
-      - "*"
+      - https://127.0.0.1.sslip.io
+    allowed_methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+    allowed_headers: ["content-type", "authorization", "x-everstack-api-key"]
+    allow_credentials: true
 
   security:
     api_key_hash_secret: "YOUR_VALUE"

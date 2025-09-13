@@ -96,18 +96,27 @@ func showConfigSummary(config *validator.Config) {
 	if config.Server.TLS.Enabled || config.Server.Config.ExternalSecure {
 		http = "https"
 	}
-	// consoleURL := fmt.Sprintf("%s://%s:%v/ui/console\n", http, config.ExternalDomain, config.ExternalPort)
-	healthCheckURL := fmt.Sprintf("%s://%s:%v/debug/healthz\n", http, config.Server.Config.ExternalDomain, config.Server.Config.ExternalPort)
-	// machineIdMethod := id.MachineIdentificationMethod()
+	// Build host and port with sensible fallbacks if user didn't specify external values
+	host := config.Server.Config.ExternalDomain
+	if host == "" {
+		host = "localhost"
+	}
+	port := config.Server.Config.ExternalPort
+	if port == 0 {
+		port = config.Server.Config.Port
+		if port == 0 {
+			port = 8089
+		}
+	}
+	healthCheckURL := fmt.Sprintf("%s://%s:%v/debug/healthz\n", http, host, port)
 	insecure := !config.Server.TLS.Enabled && !config.Server.Config.ExternalSecure
 
 	fmt.Printf("═══════════════════════════════════════════════════════════════════════════════\n\n")
-	fmt.Printf(" Version          	: %s\n", build.Version())
-	fmt.Printf(" TLS enabled      	: %v\n", config.Server.TLS.Enabled)
-	fmt.Printf(" External Secure 	: %v\n", config.Server.Config.ExternalSecure)
-	// fmt.Printf(" Machine Id Method	: %v\n", machineIdMethod)
-	// fmt.Printf(" Console URL      	: %s", color.BlueString(consoleURL))
-	fmt.Printf(" Health Check URL 	: %s", color.BlueString(healthCheckURL))
+	fmt.Printf(" Version          \t: %s\n", build.Version())
+	fmt.Printf(" TLS enabled      \t: %v\n", config.Server.TLS.Enabled)
+	fmt.Printf(" External Secure \t: %v\n", config.Server.Config.ExternalSecure)
+	// fmt.Printf(" Console URL     \t: %s", color.BlueString(consoleURL))
+	fmt.Printf(" Health Check URL \t: %s", color.BlueString(healthCheckURL))
 	if insecure {
 		fmt.Printf("\n %s: you're using plain http without TLS. Be aware this is \n", color.RedString("Warning"))
 		fmt.Printf(" not a secure setup and should only be used for test systems.         \n")
