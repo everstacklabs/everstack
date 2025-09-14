@@ -20,6 +20,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -62,9 +63,28 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	_, err := database.InitializeFromConfig(ctx, config)
+	initRes, err := database.InitializeFromConfig(ctx, config)
 	if err != nil {
 		return nil, err
+	}
+
+	// Initialize CQRS system and inject into context for downstream services/middleware
+	if initRes != nil && initRes.Primary != nil {
+		var sys *cqrs.System
+		if strings.ToLower(initRes.Mode) == "hybrid" && initRes.Analytics != nil {
+			if s, e := cqrs.NewHybridSystem(ctx, initRes.Primary, initRes.Analytics); e == nil {
+				sys = s
+			} else {
+				return nil, e
+			}
+		} else {
+			if s, e := cqrs.NewSystem(ctx, initRes.Primary); e == nil {
+				sys = s
+			} else {
+				return nil, e
+			}
+		}
+		ctx = cqrs.WithSystem(ctx, sys)
 	}
 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
