@@ -210,7 +210,7 @@ func (i *APIKeyInterceptor) validateAPIKey(r *http.Request) bool {
 		return true
 	}
 
-	// Only accept API key in x-everstack-apikey header
+	// Only accept API key in x-everstack-api-key header
 	apiKey := r.Header.Get(common.EverstackApiKey)
 	return apiKey != ""
 }

@@ -34,6 +34,7 @@ const (
 	ForwardedVia       = "x-forwarded-via"
 	ForwardedBy        = "x-forwarded-by"
 	ForwardedByReason  = "x-forwarded-by-reason"
+	GrpcMetadataPrefix = "Grpc-Metadata-"
 
 	// Additional headers used by CORS and other components
 	Origin         = "origin"
@@ -68,7 +69,7 @@ const (
 	PermissionsPolicy       = "permissions-policy"
 
 	// Everstack specific headers
-	EverstackOrgId = "x-everstack-orgid"
+	EverstackOrgId = "x-everstack-org-id"
 
 	OrgIdInPathVariableName = "orgId"
 	OrgIdInPathVariable     = "{" + OrgIdInPathVariableName + "}"

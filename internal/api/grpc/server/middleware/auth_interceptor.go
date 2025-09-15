@@ -7,10 +7,11 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
+	http_util "github.com/everstacklabs/everstack/internal/api/http"
 )
 
 // M2MAuthInterceptorForPrefixes enforces presence of M2M credentials
-// (Authorization: Bearer <token> or x-everstack-apikey) only for methods
+// (Authorization: Bearer <token> or x-everstack-api-key) only for methods
 // whose fully-qualified procedure starts with any of the provided prefixes.
 // Example prefix: "/everstack.health.v1.HealthService/".
 func M2MAuthInterceptorForPrefixes(prefixes []string) connect.UnaryInterceptorFunc {
@@ -55,10 +56,10 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 }
 
 func hasM2MCredentials(h http.Header) bool {
-	if key := h.Get("x-everstack-apikey"); key != "" {
+	if key := h.Get(http_util.EverstackApiKey); key != "" {
 		return true
 	}
-	if auth := h.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") && len(auth) > len("Bearer ") {
+	if auth := h.Get(http_util.Authorization); strings.HasPrefix(auth, "Bearer ") && len(auth) > len("Bearer ") {
 		return true
 	}
 	return false

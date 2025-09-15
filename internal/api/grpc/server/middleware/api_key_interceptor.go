@@ -51,7 +51,7 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 			return resp, nil
 		}
 
-		// For all other procedures: require presence of API key in headers (x-everstack-apikey only)
+		// For all other procedures: require presence of API key in headers (x-everstack-api-key only)
 		if hasAuthBearer(req.Header()) {
 			err := connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("Invalid authorization token; use "+common.EverstackApiKey))
 			err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
@@ -94,7 +94,7 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 
 		// Validate API key from initial request headers
 		if hasAuthBearer(conn.RequestHeader()) {
-			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("Invalid authorization token; use x-everstack-api-key"))
+			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("Invalid authorization token; use "+common.EverstackApiKey))
 		}
 		if !i.validateFromHeader(conn.RequestHeader()) {
 			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key is required"))
@@ -128,12 +128,12 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 	}
 }
 
-// validateFromHeader checks for API key in x-everstack-apikey header only.
+// validateFromHeader checks for API key in x-everstack-api-key header only.
 func (i *APIKeyConnectInterceptor) validateFromHeader(hdr http.Header) bool {
 	if i.allowMissing {
 		return true
 	}
-	// x-everstack-apikey only
+	// x-everstack-api-key only
 	if k := hdr.Get(common.EverstackApiKey); k != "" {
 		return true
 	}

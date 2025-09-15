@@ -10,6 +10,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/activity"
 	"github.com/everstacklabs/everstack/internal/api/grpc/mferrors"
+	http_util "github.com/everstacklabs/everstack/internal/api/http"
 	ainfo "github.com/everstacklabs/everstack/internal/api/info"
 )
 
@@ -49,12 +50,12 @@ func isLLMService(method string) bool {
 
 func hasAPIKey(req connect.AnyRequest) bool {
 	// Check for Everstack API key
-	if req.Header().Get("x-everstack-apikey") != "" {
+	if req.Header().Get(http_util.EverstackApiKey) != "" {
 		return true
 	}
 
 	// Check for Authorization header with Bearer token
-	if auth := req.Header().Get("Authorization"); auth != "" && strings.HasPrefix(auth, "Bearer ") {
+	if auth := req.Header().Get(http_util.Authorization); auth != "" && strings.HasPrefix(auth, "Bearer ") {
 		return true
 	}
 
@@ -66,11 +67,11 @@ func activityInfoFromGateway(ctx context.Context, headers http.Header) *ainfo.Ac
 	path := headers.Get(activity.PathKey)
 	if path == "" {
 		// grpc-gateway sends metadata as HTTP headers with "Grpc-Metadata-" prefix
-		path = headers.Get("Grpc-Metadata-" + activity.PathKey)
+		path = headers.Get(http_util.GrpcMetadataPrefix + activity.PathKey)
 	}
 	requestMethod := headers.Get(activity.RequestMethodKey)
 	if requestMethod == "" {
-		requestMethod = headers.Get("Grpc-Metadata-" + activity.RequestMethodKey)
+		requestMethod = headers.Get(http_util.GrpcMetadataPrefix + activity.RequestMethodKey)
 	}
 	return info.SetPath(path).SetRequestMethod(requestMethod)
 }
