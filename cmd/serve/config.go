@@ -1,12 +1,14 @@
 package serve
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/common-nighthawk/go-figure"
 	"github.com/fatih/color"
+	"github.com/fsnotify/fsnotify"
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/lib/idgenerator"
@@ -14,6 +16,12 @@ import (
 	"github.com/mitchellh/mapstructure"
 	"github.com/spf13/viper"
 )
+
+// gatewayReloader is the minimal interface required from the gateway server
+// to support hot-reload of gateway and features configuration.
+type gatewayReloader interface {
+	Reload(gwCfg *validator.GatewayConfig, features *validator.FeaturesConfig)
+}
 
 // EmbeddedDefaults holds the embedded default configurations
 type EmbeddedDefaults struct {
@@ -86,6 +94,73 @@ func MustNewConfig(v *viper.Viper, embeddedDefaults *EmbeddedDefaults) *validato
 	showConfigSummary(config)
 
 	return config
+}
+
+// startConfigWatcher attaches a file watcher on the provided configPath and
+// applies validated gateway/features config to the provided reloader with a
+// debounce to coalesce writes from editors that save atomically.
+func startConfigWatcher(ctx context.Context, configPath string, reloader gatewayReloader) {
+	if configPath == "" || reloader == nil {
+		return
+	}
+
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		return
+	}
+	_ = watcher.Add(configPath)
+	logger.WithFields("path", configPath).Info("hot-reload watcher active")
+
+	go func() {
+		defer watcher.Close()
+		var t *time.Timer
+		debounce := 800 * time.Millisecond
+
+		fire := func() {
+			logger.WithFields("path", configPath).Info("hot-reload: applying config")
+			if userCfg, e := validator.LoadConfig(configPath); e == nil {
+				defs := &validator.DefaultConfigs{
+					Server:     []byte(viper.GetString("defaults.server")),
+					Models:     []byte(viper.GetString("defaults.models")),
+					Providers:  []byte(viper.GetString("defaults.providers")),
+					Guardrails: []byte(viper.GetString("defaults.guardrails")),
+					Alerts:     []byte(viper.GetString("defaults.alerts")),
+					Agents:     []byte(viper.GetString("defaults.agents")),
+					Gateway:    []byte(viper.GetString("defaults.gateway")),
+				}
+				if gwCfg, e3 := validator.LoadGatewayConfig(userCfg, defs); e3 == nil {
+					reloader.Reload(gwCfg, userCfg.Features)
+				} else {
+					logger.WithError(e3).Warn("hot-reload: gateway config invalid, keeping previous")
+				}
+			} else {
+				logger.WithError(e).Warn("hot-reload: failed reading config, keeping previous")
+			}
+		}
+
+		for {
+			select {
+			case ev := <-watcher.Events:
+				logger.WithFields("op", ev.Op.String(), "name", ev.Name).Debug("hot-reload: fsnotify event")
+				if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename) != 0 {
+					if t != nil {
+						t.Stop()
+					}
+					// Re-attach on rename/create to handle editors using atomic save
+					if ev.Op&(fsnotify.Rename|fsnotify.Create) != 0 {
+						_ = watcher.Remove(configPath)
+						_ = watcher.Add(configPath)
+					}
+					logger.WithFields("debounce_ms", int(debounce/time.Millisecond)).Debug("hot-reload: scheduling apply")
+					t = time.AfterFunc(debounce, fire)
+				}
+			case err := <-watcher.Errors:
+				logger.WithError(err).Warn("config watcher error")
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 }
 
 // showConfigSummary displays a clean CLI summary of the loaded configuration

@@ -3,6 +3,7 @@ package ratelimit
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -137,306 +138,152 @@ func (m *Monitor) IsRateLimited(provider string) bool {
 	return info.RequestRemaining < 10 || info.TokenRemaining < 1000
 }
 
-// ParseHeaders extracts rate limit info from provider response headers
-// It automatically detects the provider type based on header patterns
-func ParseHeaders(headers http.Header, provider, model string) RateLimitInfo {
-	switch provider {
-	case "openai":
-		return ParseOpenAIHeaders(headers, model)
-	case "anthropic":
-		return ParseAnthropicHeaders(headers, model)
-	case "cohere":
-		return ParseCohereHeaders(headers, model)
-	case "google":
-		return ParseGoogleHeaders(headers, model)
-	case "mistral":
-		return ParseMistralHeaders(headers, model)
-	default:
-		// Generic parser - try common rate limit header patterns
-		return ParseGenericHeaders(headers, provider, model)
-	}
-}
+// Unified rate-limit header mapping and parsing (moved maps/types to config.go)
 
-// ParseOpenAIHeaders extracts rate limit info from OpenAI response headers
-func ParseOpenAIHeaders(headers http.Header, model string) RateLimitInfo {
-	info := RateLimitInfo{
-		Provider:  "openai",
-		Model:     model,
-		Timestamp: time.Now(),
-	}
-
-	// Parse request limits
-	if val := headers.Get("x-ratelimit-limit-requests"); val != "" {
-		info.RequestLimit, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("x-ratelimit-remaining-requests"); val != "" {
-		info.RequestRemaining, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("x-ratelimit-reset-requests"); val != "" {
-		info.RequestReset = parseResetDuration(val)
-	}
-
-	// Parse token limits
-	if val := headers.Get("x-ratelimit-limit-tokens"); val != "" {
-		info.TokenLimit, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("x-ratelimit-remaining-tokens"); val != "" {
-		info.TokenRemaining, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("x-ratelimit-reset-tokens"); val != "" {
-		info.TokenReset = parseResetDuration(val)
-	}
-
-	// Check if rate limited
-	if val := headers.Get("retry-after"); val != "" {
-		info.IsRateLimited = true
-		info.RetryAfter, _ = strconv.Atoi(val)
-	}
-
-	return info
-}
-
-// ParseAnthropicHeaders extracts rate limit info from Anthropic response headers
-func ParseAnthropicHeaders(headers http.Header, model string) RateLimitInfo {
-	info := RateLimitInfo{
-		Provider:  "anthropic",
-		Model:     model,
-		Timestamp: time.Now(),
-	}
-
-	// Anthropic uses different header names
-	if val := headers.Get("anthropic-ratelimit-requests-limit"); val != "" {
-		info.RequestLimit, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("anthropic-ratelimit-requests-remaining"); val != "" {
-		info.RequestRemaining, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("anthropic-ratelimit-requests-reset"); val != "" {
-		if reset, err := time.Parse(time.RFC3339, val); err == nil {
-			info.RequestReset = int(time.Until(reset).Seconds())
-		}
-	}
-
-	if val := headers.Get("anthropic-ratelimit-tokens-limit"); val != "" {
-		info.TokenLimit, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("anthropic-ratelimit-tokens-remaining"); val != "" {
-		info.TokenRemaining, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("anthropic-ratelimit-tokens-reset"); val != "" {
-		if reset, err := time.Parse(time.RFC3339, val); err == nil {
-			info.TokenReset = int(time.Until(reset).Seconds())
-		}
-	}
-
-	if val := headers.Get("retry-after"); val != "" {
-		info.IsRateLimited = true
-		info.RetryAfter, _ = strconv.Atoi(val)
-	}
-
-	return info
-}
-
-// ParseCohereHeaders extracts rate limit info from Cohere response headers
-func ParseCohereHeaders(headers http.Header, model string) RateLimitInfo {
-	info := RateLimitInfo{
-		Provider:  "cohere",
-		Model:     model,
-		Timestamp: time.Now(),
-	}
-
-	// Cohere typically uses standard rate limit headers
-	if val := headers.Get("x-ratelimit-limit"); val != "" {
-		info.RequestLimit, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("x-ratelimit-remaining"); val != "" {
-		info.RequestRemaining, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("x-ratelimit-reset"); val != "" {
-		info.RequestReset, _ = strconv.Atoi(val)
-	}
-
-	if val := headers.Get("retry-after"); val != "" {
-		info.IsRateLimited = true
-		info.RetryAfter, _ = strconv.Atoi(val)
-	}
-
-	return info
-}
-
-// ParseGoogleHeaders extracts rate limit info from Google response headers
-func ParseGoogleHeaders(headers http.Header, model string) RateLimitInfo {
-	info := RateLimitInfo{
-		Provider:  "google",
-		Model:     model,
-		Timestamp: time.Now(),
-	}
-
-	// Google uses standard rate limit headers
-	if val := headers.Get("x-ratelimit-limit"); val != "" {
-		info.RequestLimit, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("x-ratelimit-remaining"); val != "" {
-		info.RequestRemaining, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("x-ratelimit-reset"); val != "" {
-		info.RequestReset, _ = strconv.Atoi(val)
-	}
-
-	if val := headers.Get("retry-after"); val != "" {
-		info.IsRateLimited = true
-		info.RetryAfter, _ = strconv.Atoi(val)
-	}
-
-	return info
-}
-
-// ParseMistralHeaders extracts rate limit info from Mistral AI response headers
-func ParseMistralHeaders(headers http.Header, model string) RateLimitInfo {
-	info := RateLimitInfo{
-		Provider:  "mistral",
-		Model:     model,
-		Timestamp: time.Now(),
-	}
-
-	// Mistral uses standard rate limit headers
-	if val := headers.Get("x-ratelimit-limit"); val != "" {
-		info.RequestLimit, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("x-ratelimit-remaining"); val != "" {
-		info.RequestRemaining, _ = strconv.Atoi(val)
-	}
-	if val := headers.Get("x-ratelimit-reset"); val != "" {
-		info.RequestReset, _ = strconv.Atoi(val)
-	}
-
-	if val := headers.Get("retry-after"); val != "" {
-		info.IsRateLimited = true
-		info.RetryAfter, _ = strconv.Atoi(val)
-	}
-
-	return info
-}
-
-// ParseGenericHeaders extracts rate limit info using common header patterns
-func ParseGenericHeaders(headers http.Header, provider, model string) RateLimitInfo {
-	info := RateLimitInfo{
-		Provider:  provider,
-		Model:     model,
-		Timestamp: time.Now(),
-	}
-
-	// Try common rate limit header patterns
-	rateLimitHeaders := []string{
-		"x-ratelimit-limit",
-		"ratelimit-limit",
-		"x-rate-limit-limit",
-		"rate-limit-limit",
-	}
-
-	remainingHeaders := []string{
-		"x-ratelimit-remaining",
-		"ratelimit-remaining",
-		"x-rate-limit-remaining",
-		"rate-limit-remaining",
-	}
-
-	resetHeaders := []string{
-		"x-ratelimit-reset",
-		"ratelimit-reset",
-		"x-rate-limit-reset",
-		"rate-limit-reset",
-	}
-
-	// Parse request limits
-	for _, header := range rateLimitHeaders {
-		if val := headers.Get(header); val != "" {
-			info.RequestLimit, _ = strconv.Atoi(val)
-			break
-		}
-	}
-
-	for _, header := range remainingHeaders {
-		if val := headers.Get(header); val != "" {
-			info.RequestRemaining, _ = strconv.Atoi(val)
-			break
-		}
-	}
-
-	for _, header := range resetHeaders {
-		if val := headers.Get(header); val != "" {
-			if reset, err := strconv.Atoi(val); err == nil {
-				info.RequestReset = reset
-			} else {
-				// Try parsing as duration
-				info.RequestReset = parseResetDuration(val)
+func firstInt(headers http.Header, keys []string) (int, bool) {
+	for _, k := range keys {
+		if v := strings.TrimSpace(headers.Get(k)); v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				return n, true
 			}
-			break
 		}
 	}
+	return 0, false
+}
 
-	// Check for rate limiting
-	if val := headers.Get("retry-after"); val != "" {
-		info.IsRateLimited = true
-		info.RetryAfter, _ = strconv.Atoi(val)
+// firstResetSeconds tries duration (e.g., "12s"), integer seconds, or RFC3339 timestamp → seconds until reset
+func firstResetSeconds(headers http.Header, keys []string) (int, bool) {
+	for _, k := range keys {
+		v := strings.TrimSpace(headers.Get(k))
+		if v == "" {
+			continue
+		}
+		// Try duration
+		if d, err := time.ParseDuration(v); err == nil {
+			return int(d.Seconds()), true
+		}
+		// Try integer seconds
+		if n, err := strconv.Atoi(v); err == nil {
+			return n, true
+		}
+		// Try RFC3339 timestamp
+		if ts, err := time.Parse(time.RFC3339, v); err == nil {
+			return int(time.Until(ts).Seconds()), true
+		}
+	}
+	return 0, false
+}
+
+// ParseHeaders extracts rate limit info from provider response headers using unified mapping
+func ParseHeaders(headers http.Header, provider, model string) RateLimitInfo {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	m, ok := providerHeaderMaps[p]
+	if !ok {
+		m = stdHeaderMap
 	}
 
+	info := RateLimitInfo{Provider: provider, Model: model, Timestamp: time.Now()}
+
+	if n, ok := firstInt(headers, m.ReqLimit); ok {
+		info.RequestLimit = n
+	}
+	if n, ok := firstInt(headers, m.ReqRemaining); ok {
+		info.RequestRemaining = n
+	}
+	if n, ok := firstResetSeconds(headers, m.ReqReset); ok {
+		info.RequestReset = n
+	}
+
+	if n, ok := firstInt(headers, m.TokenLimit); ok {
+		info.TokenLimit = n
+	}
+	if n, ok := firstInt(headers, m.TokenRemaining); ok {
+		info.TokenRemaining = n
+	}
+	if n, ok := firstResetSeconds(headers, m.TokenReset); ok {
+		info.TokenReset = n
+	}
+
+	if n, ok := firstInt(headers, m.RetryAfter); ok {
+		info.IsRateLimited = true
+		info.RetryAfter = n
+	}
+
+	// Discovery: log unknown rate-limit style headers to refine mappings later
+	if unknown := discoverUnknownRateLimitHeaders(headers, m); len(unknown) > 0 {
+		logger.WithFields("provider", provider, "unknown_headers", strings.Join(unknown, ",")).Debug("ratelimit: discovered provider headers")
+	}
 	return info
 }
 
-// parseResetDuration converts OpenAI's reset format (e.g., "12s", "5m15s") to seconds
-func parseResetDuration(val string) int {
-	duration, err := time.ParseDuration(val)
-	if err != nil {
-		// Try parsing as plain seconds
-		if seconds, err := strconv.Atoi(val); err == nil {
-			return seconds
-		}
-		return 0
+// ForwardHeaders adds rate limit headers to the client response (copies any known header present)
+func ForwardHeaders(clientHeaders http.Header, providerHeaders http.Header) {
+	// Collect all known keys from provider-specific maps and standard map
+	collect := func(m rateLimitHeaderMap) []string {
+		var out []string
+		out = append(out, m.ReqLimit...)
+		out = append(out, m.ReqRemaining...)
+		out = append(out, m.ReqReset...)
+		out = append(out, m.TokenLimit...)
+		out = append(out, m.TokenRemaining...)
+		out = append(out, m.TokenReset...)
+		out = append(out, m.RetryAfter...)
+		return out
 	}
-	return int(duration.Seconds())
+
+	keys := collect(stdHeaderMap)
+	for _, pm := range providerHeaderMaps {
+		keys = append(keys, collect(pm)...)
+	}
+
+	// Deduplicate keys
+	seen := make(map[string]struct{}, len(keys))
+	unique := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			unique = append(unique, k)
+		}
+	}
+
+	for _, k := range unique {
+		if v := providerHeaders.Get(k); v != "" {
+			clientHeaders.Set(k, v)
+		}
+	}
 }
 
-// ForwardHeaders adds rate limit headers to the client response
-func ForwardHeaders(clientHeaders http.Header, providerHeaders http.Header) {
-	// Forward rate limit headers to client - comprehensive list covering all known providers
-	rateLimitHeaders := []string{
-		// OpenAI format
-		"x-ratelimit-limit-requests",
-		"x-ratelimit-remaining-requests",
-		"x-ratelimit-reset-requests",
-		"x-ratelimit-limit-tokens",
-		"x-ratelimit-remaining-tokens",
-		"x-ratelimit-reset-tokens",
-
-		// Anthropic format
-		"anthropic-ratelimit-requests-limit",
-		"anthropic-ratelimit-requests-remaining",
-		"anthropic-ratelimit-requests-reset",
-		"anthropic-ratelimit-tokens-limit",
-		"anthropic-ratelimit-tokens-remaining",
-		"anthropic-ratelimit-tokens-reset",
-
-		// Standard formats (Cohere, Google, Mistral, etc.)
-		"x-ratelimit-limit",
-		"x-ratelimit-remaining",
-		"x-ratelimit-reset",
-		"ratelimit-limit",
-		"ratelimit-remaining",
-		"ratelimit-reset",
-		"x-rate-limit-limit",
-		"x-rate-limit-remaining",
-		"x-rate-limit-reset",
-
-		// Common headers
-		"retry-after",
-	}
-
-	for _, header := range rateLimitHeaders {
-		if val := providerHeaders.Get(header); val != "" {
-			clientHeaders.Set(header, val)
+// discoverUnknownRateLimitHeaders returns present header keys that look like rate-limit headers
+// but are not covered by the provided mapping.
+func discoverUnknownRateLimitHeaders(headers http.Header, mapping rateLimitHeaderMap) []string {
+	known := make(map[string]struct{})
+	add := func(keys []string) {
+		for _, k := range keys {
+			known[strings.ToLower(k)] = struct{}{}
 		}
 	}
+	add(mapping.ReqLimit)
+	add(mapping.ReqRemaining)
+	add(mapping.ReqReset)
+	add(mapping.TokenLimit)
+	add(mapping.TokenRemaining)
+	add(mapping.TokenReset)
+	add(mapping.RetryAfter)
+
+	var out []string
+	for k := range headers {
+		lk := strings.ToLower(k)
+		if _, ok := known[lk]; ok {
+			continue
+		}
+		if strings.Contains(lk, "ratelimit") || strings.Contains(lk, "rate-limit") || strings.Contains(lk, "x-rate-limit") {
+			out = append(out, k)
+		}
+		if lk == "retry-after" { // include if not already in mapping
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // ShouldBackoff returns whether requests to a provider should be backed off

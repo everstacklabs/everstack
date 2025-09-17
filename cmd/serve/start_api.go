@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api"
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
@@ -31,8 +32,6 @@ import (
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/gorilla/mux"
 
-	"github.com/fsnotify/fsnotify"
-	"github.com/spf13/viper"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 )
@@ -226,6 +225,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Enable server reflection after services are registered
 	apis.EnableServerReflection()
 
+	router.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(fmt.Sprintf(`{"message": "Welcome to Everstack by Everstack! 🚀", "version": "%s", "timestamp": "%s"}`, build.Version(), time.Now().Format(time.RFC3339))))
+	})
+
 	// Non-overlapping perf path to avoid /debug PathPrefix stripping
 	router.HandleFunc("/perf/mock/completions", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -262,9 +266,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Watch the config file and hot-reload gateway/features without restart
-	if configPath != "" {
-		watcher, err := fsnotify.NewWatcher()
-	}
+	startConfigWatcher(ctx, configPath, gwServer)
 
 	return apis, nil
 }
