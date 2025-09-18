@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package everstack.license.v1;
+
+import "everstack/license/v1/license.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/license/v1;license";
+
+service LicenseService {
+  rpc GetLicense(GetLicenseRequest) returns (GetLicenseResponse);
+  rpc CreateLicense(CreateLicenseRequest) returns (CreateLicenseResponse);
+  rpc UpdateLicense(UpdateLicenseRequest) returns (UpdateLicenseResponse);
+  rpc DeleteLicense(DeleteLicenseRequest) returns (DeleteLicenseResponse);
+  rpc ValidateLicense(ValidateLicenseRequest) returns (ValidateLicenseResponse);
+}

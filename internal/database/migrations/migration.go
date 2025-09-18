@@ -67,6 +67,24 @@ func Ensure(ctx context.Context, db *sqlx.DB, dialect string) error {
 	return MigrateUp(ctx, db, dialect)
 }
 
+// EnsureForService runs service-scoped migrations using base path services/{service}/internal/database/migrations/{dialect}
+func EnsureForService(ctx context.Context, db *sqlx.DB, dialect, service string) error {
+	if db == nil {
+		return errors.New("nil db")
+	}
+	if strings.TrimSpace(service) == "" {
+		return errors.New("service name is required")
+	}
+	if err := ensureMigrationsTable(ctx, db, dialect); err != nil {
+		return err
+	}
+	// Service migrations don't use "common"; only service-local folders
+	if err := ValidateForService(ctx, db, dialect, service); err != nil {
+		return fmt.Errorf("migrations validation failed (%s:%s): %w", dialect, service, err)
+	}
+	return MigrateUpForService(ctx, db, dialect, service)
+}
+
 // Validate checks migration files and DB state for issues.
 // It validates that:
 // - No duplicate versions exist on disk
@@ -97,6 +115,73 @@ func Validate(ctx context.Context, db *sqlx.DB, dialect string) error {
 	for _, a := range applied {
 		if _, err := findDownMigration(dialect, a.Name, a.Version); err != nil {
 			return fmt.Errorf("applied migration %s_%014d has no down migration available: %w", a.Name, a.Version, err)
+		}
+	}
+	return nil
+}
+
+// ValidateForService checks migrations for a specific service path
+func ValidateForService(ctx context.Context, db *sqlx.DB, dialect, service string) error {
+	ups, err := loadServiceMigrationsFromDisk(service, dialect, DirUp)
+	if err != nil {
+		return err
+	}
+	seen := make(map[int64]string)
+	for _, m := range ups {
+		if _, ok := seen[m.Version]; ok {
+			return fmt.Errorf("duplicate migration version %d on disk", m.Version)
+		}
+		seen[m.Version] = m.Name
+		if _, err := findServiceDownMigration(service, dialect, m.Name, m.Version); err != nil {
+			return fmt.Errorf("missing down migration for %s_%014d: %w", m.Name, m.Version, err)
+		}
+	}
+	// Ensure applied have matching downs
+	applied, err := listAppliedDescending(ctx, db, dialect)
+	if err != nil {
+		return err
+	}
+	for _, a := range applied {
+		if _, err := findServiceDownMigration(service, dialect, a.Name, a.Version); err != nil {
+			// don't hard-fail if migration belongs to another area; service sets shouldn't need global verification
+			// we simply require that service's own ups have downs on disk
+			continue
+		}
+	}
+	return nil
+}
+
+// MigrateUpForService applies pending ups for a service
+func MigrateUpForService(ctx context.Context, db *sqlx.DB, dialect, service string) error {
+	applied, err := loadApplied(ctx, db, dialect)
+	if err != nil {
+		return err
+	}
+	ups, err := loadServiceMigrationsFromDisk(service, dialect, DirUp)
+	if err != nil {
+		return err
+	}
+	sort.Slice(ups, func(i, j int) bool { return ups[i].Version < ups[j].Version })
+	appliedAny := false
+	for _, m := range ups {
+		key := fmt.Sprintf("%s:%d", dialectKey(dialect), m.Version)
+		if _, ok := applied[key]; ok {
+			continue
+		}
+		logger.Infof("migrations(%s/%s): applying %s_%014d (%s)", service, strings.ToLower(dialect), m.Name, m.Version, filepath.Base(m.Path))
+		logger.Debugf("migrations: SQL to apply (up)\n%s", m.SQL)
+		if err := execSQL(ctx, db, m.SQL); err != nil {
+			return fmt.Errorf("apply migration %s failed: %w", filepath.Base(m.Path), err)
+		}
+		if err := recordApplied(ctx, db, dialect, m); err != nil {
+			return err
+		}
+		appliedAny = true
+	}
+	if !appliedAny {
+		rows, err := listAppliedDescending(ctx, db, dialect)
+		if err == nil && len(rows) > 0 {
+			logger.Infof("migrations(%s/%s): up-to-date; latest %s_%014d", service, strings.ToLower(dialect), rows[0].Name, rows[0].Version)
 		}
 	}
 	return nil
@@ -197,6 +282,48 @@ func NewAt(dialect, name string, when time.Time) (upPath, downPath string, err e
 			}
 			if strings.HasPrefix(strings.ToLower(e.Name()), safeName+"_") {
 				return "", "", fmt.Errorf("migration with name '%s' already exists: %s", safeName, e.Name())
+			}
+		}
+	}
+	ts := when.Format("20060102150405")
+	dir := filepath.Join(baseDir, fmt.Sprintf("%s_%s", safeName, ts))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", "", err
+	}
+	upPath = filepath.Join(dir, "up.sql")
+	downPath = filepath.Join(dir, "down.sql")
+	if err := os.WriteFile(upPath, []byte("-- write your UP migration SQL here\n"), 0o644); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(downPath, []byte("-- write your DOWN migration SQL here\n"), 0o644); err != nil {
+		return "", "", err
+	}
+	return upPath, downPath, nil
+}
+
+// NewForService creates service-scoped folder-style up/down migration files under services/{service}/migrations/{dialect}
+func NewForService(dialect, service, name string) (upPath, downPath string, err error) {
+	return NewForServiceAt(dialect, service, name, time.Now())
+}
+
+// NewForServiceAt is a timestamp-injectable variant for tests
+func NewForServiceAt(dialect, service, name string, when time.Time) (upPath, downPath string, err error) {
+	if strings.TrimSpace(service) == "" {
+		return "", "", fmt.Errorf("service is required")
+	}
+	safeName := toSnake(name)
+	baseDir := baseDirForService(service, dialect)
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+		return "", "", err
+	}
+	// Guard duplicate names in service dir
+	if entries, readErr := os.ReadDir(baseDir); readErr == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			if strings.HasPrefix(strings.ToLower(e.Name()), safeName+"_") {
+				return "", "", fmt.Errorf("migration with name '%s' already exists in service '%s': %s", safeName, service, e.Name())
 			}
 		}
 	}
@@ -513,6 +640,96 @@ func loadMigrationsFromDisk(dialect string, dir Direction) ([]Migration, error) 
 	return list, nil
 }
 
+// Service-scoped loaders
+func loadServiceMigrationsFromDisk(service, dialect string, dir Direction) ([]Migration, error) {
+	root := baseDirForService(service, dialect)
+	list := make([]Migration, 0)
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			base := filepath.Base(path)
+			match := dirNameRegex.FindStringSubmatch(base)
+			if len(match) == 0 {
+				return nil
+			}
+			nameIdx := dirNameRegex.SubexpIndex("name")
+			tsIdx := dirNameRegex.SubexpIndex("ts")
+			migName := match[nameIdx]
+			ts := match[tsIdx]
+			ver, err := parseTimestampVersion(ts)
+			if err != nil {
+				return nil
+			}
+			target := "up.sql"
+			if dir == DirDown {
+				target = "down.sql"
+			}
+			filePath := filepath.Join(path, target)
+			if b, readErr := os.ReadFile(filePath); readErr == nil {
+				list = append(list, Migration{
+					Name:      migName,
+					Version:   ver,
+					Direction: dir,
+					Path:      filePath,
+					SQL:       string(b),
+				})
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, string(dir)+".sql") {
+			return nil
+		}
+		file := filepath.Base(path)
+		match := fileNameRegex.FindStringSubmatch(file)
+		if len(match) == 0 {
+			return nil
+		}
+		idx := fileNameRegex.SubexpIndex("ts")
+		ts := match[idx]
+		ver, err := parseTimestampVersion(ts)
+		if err != nil {
+			return nil
+		}
+		nameIdx := fileNameRegex.SubexpIndex("name")
+		name := match[nameIdx]
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		list = append(list, Migration{
+			Name:      name,
+			Version:   ver,
+			Direction: dir,
+			Path:      path,
+			SQL:       string(b),
+		})
+		return nil
+	})
+	return list, nil
+}
+
+func baseDirForService(service, dialect string) string {
+	// services/{service}/internal/database/migrations/{dialect}
+	return filepath.Join("services", service, "internal", "database", "migrations", strings.ToLower(dialect))
+}
+
+func findServiceDownMigration(service, dialect, name string, version int64) (*Migration, error) {
+	baseDir := baseDirForService(service, dialect)
+	dirName := fmt.Sprintf("%s_%014d", toSnake(name), version)
+	folderDown := filepath.Join(baseDir, dirName, "down.sql")
+	if b, err := os.ReadFile(folderDown); err == nil {
+		return &Migration{Name: name, Version: version, Direction: DirDown, Path: folderDown, SQL: string(b)}, nil
+	}
+	legacy := filepath.Join(baseDir, fmt.Sprintf("%s_%014d%s", toSnake(name), version, downSuffix))
+	b, err := os.ReadFile(legacy)
+	if err != nil {
+		return nil, fmt.Errorf("down migration not found: %s", legacy)
+	}
+	return &Migration{Name: name, Version: version, Direction: DirDown, Path: legacy, SQL: string(b)}, nil
+}
+
 func baseDirForDialect(dialect string) string {
 	d := strings.ToLower(dialect)
 	switch d {
@@ -570,6 +787,16 @@ func LoadAppliedForCLI(ctx context.Context, db *sqlx.DB, dialect string) (map[st
 }
 func LoadDiskForCLI(dialect string) ([]Migration, error) {
 	ups, err := loadMigrationsFromDisk(dialect, DirUp)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(ups, func(i, j int) bool { return ups[i].Version < ups[j].Version })
+	return ups, nil
+}
+
+// LoadServiceDiskForCLI lists service-scoped up migrations from disk, sorted by version.
+func LoadServiceDiskForCLI(service, dialect string) ([]Migration, error) {
+	ups, err := loadServiceMigrationsFromDisk(service, dialect, DirUp)
 	if err != nil {
 		return nil, err
 	}

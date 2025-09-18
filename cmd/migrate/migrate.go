@@ -58,14 +58,23 @@ func buildDialectCmd(dialect string) *cobra.Command {
 		Short: fmt.Sprintf("%s migrations", strings.Title(dialect)),
 	}
 
-	// mf migrate <dialect> new <name>
-	dc.AddCommand(&cobra.Command{
+	// mf migrate <dialect> new <name> [--service]
+	newCmd := &cobra.Command{
 		Use:    "new [name]",
 		Short:  "Create a new timestamped migration",
 		Hidden: true,
 		Args:   cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			service := cmd.Flags().Lookup("service").Value.String()
+			if strings.TrimSpace(service) != "" {
+				up, down, err := migrations.NewForService(dialect, service, name)
+				if err != nil {
+					return err
+				}
+				fmt.Printf("created: %s\ncreated: %s\n", up, down)
+				return nil
+			}
 			up, down, err := migrations.New(dialect, name)
 			if err != nil {
 				return err
@@ -73,9 +82,11 @@ func buildDialectCmd(dialect string) *cobra.Command {
 			fmt.Printf("created: %s\ncreated: %s\n", up, down)
 			return nil
 		},
-	})
+	}
+	newCmd.Flags().String("service", "", "service name for service-scoped path: services/{service}/internal/database/migrations/{dialect}")
+	dc.AddCommand(newCmd)
 
-	// mf migrate <dialect> up [--dsn]
+	// mf migrate <dialect> up [--dsn] [--service]
 	up := &cobra.Command{
 		Use:    "up",
 		Short:  "Apply all pending migrations",
@@ -95,10 +106,15 @@ func buildDialectCmd(dialect string) *cobra.Command {
 				return err
 			}
 			defer conn.Close(ctx)
+			service := cmd.Flags().Lookup("service").Value.String()
+			if strings.TrimSpace(service) != "" {
+				return migrations.EnsureForService(ctx, conn.RW, dialect, service)
+			}
 			return migrations.Ensure(ctx, conn.RW, dialect)
 		},
 	}
 	up.Flags().String("dsn", "", "override connection string (defaults to database.<dialect>.dsn)")
+	up.Flags().String("service", "", "service name for service-scoped migrations: services/{service}/internal/database/migrations/{dialect}")
 	dc.AddCommand(up)
 
 	// mf migrate <dialect> down [--steps N|--all] [--dsn]
@@ -131,7 +147,7 @@ func buildDialectCmd(dialect string) *cobra.Command {
 	down.Flags().String("dsn", "", "override connection string (defaults to database.<dialect>.dsn)")
 	dc.AddCommand(down)
 
-	// mf migrate <dialect> status [--dsn]
+	// mf migrate <dialect> status [--dsn] [--service]
 	status := &cobra.Command{
 		Use:    "status",
 		Short:  "Show applied and pending migrations",
@@ -152,7 +168,13 @@ func buildDialectCmd(dialect string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ups, err := migrations.LoadDiskForCLI(dialect)
+			service := cmd.Flags().Lookup("service").Value.String()
+			var ups []migrations.Migration
+			if strings.TrimSpace(service) != "" {
+				ups, err = migrations.LoadServiceDiskForCLI(service, dialect)
+			} else {
+				ups, err = migrations.LoadDiskForCLI(dialect)
+			}
 			if err != nil {
 				return err
 			}
@@ -163,12 +185,13 @@ func buildDialectCmd(dialect string) *cobra.Command {
 				if _, ok := appliedMap[key]; ok {
 					state = "applied"
 				}
-				fmt.Printf("%s_%014d	%s\n", m.Name, m.Version, state)
+				fmt.Printf("%s_%014d\t%s\n", m.Name, m.Version, state)
 			}
 			return nil
 		},
 	}
 	status.Flags().String("dsn", "", "override connection string (defaults to database.<dialect>.dsn)")
+	status.Flags().String("service", "", "service name for service-scoped migrations: services/{service}/internal/database/migrations/{dialect}")
 	dc.AddCommand(status)
 
 	return dc

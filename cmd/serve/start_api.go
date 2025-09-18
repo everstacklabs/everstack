@@ -5,7 +5,10 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -32,6 +35,9 @@ import (
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
 
+	"github.com/spf13/viper"
+	yaml "gopkg.in/yaml.v3"
+
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 )
@@ -40,6 +46,26 @@ import (
 type dbHealth struct{ check func(context.Context) error }
 
 func (d dbHealth) Health(c context.Context) error { return d.check(c) }
+
+// statusRecorder captures status code and response size
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	bytes  int
+}
+
+func (r *statusRecorder) WriteHeader(code int) { r.status = code; r.ResponseWriter.WriteHeader(code) }
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	n, err := r.ResponseWriter.Write(b)
+	r.bytes += n
+	return n, err
+}
+
+// stdLogger returns a stdlib logger backed by our logger
+func stdLogger() *log.Logger {
+	l := log.New(os.Stderr, "proxy ", log.LstdFlags)
+	return l
+}
 
 func startAPI(ctx context.Context, config *validator.Config, configPath string, router *mux.Router) (*api.API, error) {
 	// Require API key hash secret
@@ -224,6 +250,50 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Enable server reflection after services are registered
 	apis.EnableServerReflection()
+
+	// Reverse proxy for internal services based on defaults server.yaml (generic)
+	if data := viper.GetString("defaults.server"); strings.TrimSpace(data) != "" {
+		var defaults map[string]any
+		if err := yaml.Unmarshal([]byte(data), &defaults); err == nil {
+			if gw, ok := defaults["gateway"].(map[string]any); ok {
+				if proxyMap, ok := gw["proxy"].(map[string]any); ok {
+					for name, raw := range proxyMap {
+						p, ok := raw.(map[string]any)
+						enabled, _ := p["enabled"].(bool)
+						prefix, _ := p["mount_prefix"].(string)
+						upstream, _ := p["upstream"].(string)
+						if !enabled || strings.TrimSpace(prefix) == "" || strings.TrimSpace(upstream) == "" {
+							continue
+						}
+						// Register reverse proxy for this service
+						if u, err := url.Parse(upstream); err == nil {
+							rp := httputil.NewSingleHostReverseProxy(u)
+							rp.ErrorLog = stdLogger()
+							rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
+								logger.WithFields("service", name, "path", r.URL.Path, "upstream", upstream, "error", e.Error()).Error("proxy error")
+								w.WriteHeader(http.StatusBadGateway)
+							}
+							wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+								rec := &statusRecorder{ResponseWriter: w, status: 200}
+								start := time.Now()
+								rp.ServeHTTP(rec, r)
+								logger.WithFields(
+									"service", name,
+									"method", r.Method,
+									"path", r.URL.Path,
+									"status", rec.status,
+									"bytes", rec.bytes,
+									"upstream", upstream,
+									"elapsed_ms", time.Since(start).Milliseconds(),
+								).Info("proxy")
+							})
+							apis.RegisterHandlerPrefixes(wrapped, prefix)
+						}
+					}
+				}
+			}
+		}
+	}
 
 	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist
 	// or MF_UI_DIST if provided, with index.html fallback for client routes.

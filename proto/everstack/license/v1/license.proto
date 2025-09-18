@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package everstack.license.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/license/v1;license";
+
+enum LicenseType {
+  LICENSE_TYPE_UNSPECIFIED = 0;
+  LICENSE_TYPE_FREE = 1;
+  LICENSE_TYPE_BASIC = 2;
+  LICENSE_TYPE_PRO = 3;
+  LICENSE_TYPE_ENTERPRISE = 4;
+}
+
+enum LicenseStatus {
+  LICENSE_STATUS_UNSPECIFIED = 0;
+  LICENSE_STATUS_ACTIVE = 1;
+  LICENSE_STATUS_INACTIVE = 2;
+  LICENSE_STATUS_EXPIRED = 3;
+  LICENSE_STATUS_SUSPENDED = 4;
+  LICENSE_STATUS_CANCELLED = 5;
+}
+
+message License {
+  LicenseType type = 1;
+  LicenseStatus status = 2;
+  string license_key = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp updated_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  string instance_id = 7;
+}
+
+message CreateLicenseRequest {}
+
+message CreateLicenseResponse {}
+
+message UpdateLicenseRequest {}
+
+message UpdateLicenseResponse {}
+
+message DeleteLicenseRequest {
+  string license_key = 1;
+}
+
+message DeleteLicenseResponse {
+  bool success = 1;
+}
+
+message GetLicenseRequest {
+  string license_key = 1;
+}
+
+message GetLicenseResponse {
+  string license_key = 1;
+}
+
+message ValidateLicenseRequest {
+  string license_key = 1;
+}
+
+message ValidateLicenseResponse {
+  bool valid = 1;
+}
