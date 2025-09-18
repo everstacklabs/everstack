@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api"
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
@@ -30,6 +29,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
+	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
 
 	"golang.org/x/net/http2"
@@ -225,10 +225,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Enable server reflection after services are registered
 	apis.EnableServerReflection()
 
-	router.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(fmt.Sprintf(`{"message": "Welcome to Everstack by Everstack! 🚀", "version": "%s", "timestamp": "%s"}`, build.Version(), time.Now().Format(time.RFC3339))))
-	})
+	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist
+	// or MF_UI_DIST if provided, with index.html fallback for client routes.
+	router.PathPrefix("/").Handler(ui.NewSPAHandler())
 
 	// Non-overlapping perf path to avoid /debug PathPrefix stripping
 	router.HandleFunc("/perf/mock/completions", func(w http.ResponseWriter, r *http.Request) {
