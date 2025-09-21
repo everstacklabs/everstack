@@ -117,7 +117,7 @@ func buildDialectCmd(dialect string) *cobra.Command {
 	up.Flags().String("service", "", "service name for service-scoped migrations: services/{service}/internal/database/migrations/{dialect}")
 	dc.AddCommand(up)
 
-	// mf migrate <dialect> down [--steps N|--all] [--dsn]
+	// mf migrate <dialect> down [--steps N|--all] [--dsn] [--service]
 	var steps int
 	var all bool
 	down := &cobra.Command{
@@ -139,12 +139,17 @@ func buildDialectCmd(dialect string) *cobra.Command {
 				return err
 			}
 			defer conn.Close(ctx)
+			service := cmd.Flags().Lookup("service").Value.String()
+			if strings.TrimSpace(service) != "" {
+				return migrations.MigrateDownForService(ctx, conn.RW, dialect, service, steps, all)
+			}
 			return migrations.MigrateDown(ctx, conn.RW, dialect, steps, all)
 		},
 	}
 	down.Flags().IntVar(&steps, "steps", 1, "number of steps to rollback")
 	down.Flags().BoolVar(&all, "all", false, "rollback all applied migrations")
 	down.Flags().String("dsn", "", "override connection string (defaults to database.<dialect>.dsn)")
+	down.Flags().String("service", "", "service name for service-scoped migrations: services/{service}/internal/database/migrations/{dialect}")
 	dc.AddCommand(down)
 
 	// mf migrate <dialect> status [--dsn] [--service]

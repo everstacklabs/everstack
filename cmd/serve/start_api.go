@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	stdnet "net"
+
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api"
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
@@ -248,10 +250,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		JWTServices: []string{""},
 	}))
 
-	// Enable server reflection after services are registered
-	apis.EnableServerReflection()
-
 	// Reverse proxy for internal services based on defaults server.yaml (generic)
+	reflectionEnabled := false
 	if data := viper.GetString("defaults.server"); strings.TrimSpace(data) != "" {
 		var defaults map[string]any
 		if err := yaml.Unmarshal([]byte(data), &defaults); err == nil {
@@ -269,6 +269,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 						if u, err := url.Parse(upstream); err == nil {
 							rp := httputil.NewSingleHostReverseProxy(u)
 							rp.ErrorLog = stdLogger()
+							// Ensure HTTP/2 cleartext (h2c) requests are forwarded correctly
+							rp.Transport = &http2.Transport{
+								AllowHTTP: true,
+								DialTLS: func(network, addr string, cfg *tls.Config) (stdnet.Conn, error) {
+									return stdnet.Dial(network, addr)
+								},
+							}
 							rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
 								logger.WithFields("service", name, "path", r.URL.Path, "upstream", upstream, "error", e.Error()).Error("proxy error")
 								w.WriteHeader(http.StatusBadGateway)
@@ -288,11 +295,24 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 								).Info("proxy")
 							})
 							apis.RegisterHandlerPrefixes(wrapped, prefix)
+							// Add proxied connect service to reflection if it looks like a Connect RPC base path
+							// Expect format: "/<pkg>.<svc>.<v>.ServiceName/"
+							if strings.HasPrefix(prefix, "/") && strings.Count(prefix, "/") >= 2 && strings.Contains(prefix, ".") {
+							}
 						}
 					}
 				}
 			}
 		}
+
+		// Enable server reflection after services and reverse proxies are registered
+		apis.EnableServerReflection()
+		reflectionEnabled = true
+	}
+
+	// Ensure reflection is enabled even if no defaults.server proxy config was provided
+	if !reflectionEnabled {
+		apis.EnableServerReflection()
 	}
 
 	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist

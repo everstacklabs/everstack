@@ -96,6 +96,7 @@ func Validate(ctx context.Context, db *sqlx.DB, dialect string) error {
 	if err != nil {
 		return err
 	}
+	// seen holds versions and names found on disk for this dialect's global migrations
 	seen := make(map[int64]string)
 	for _, m := range ups {
 		if _, ok := seen[m.Version]; ok {
@@ -113,6 +114,12 @@ func Validate(ctx context.Context, db *sqlx.DB, dialect string) error {
 		return err
 	}
 	for _, a := range applied {
+		// Only validate downs for versions that exist in the global disk set for this dialect.
+		// This avoids failing when service-scoped migrations (recorded in the same table) are present.
+		if diskName, ok := seen[a.Version]; !ok || diskName != a.Name {
+			// Not a global migration on disk; likely service-scoped. Skip global down check.
+			continue
+		}
 		if _, err := findDownMigration(dialect, a.Name, a.Version); err != nil {
 			return fmt.Errorf("applied migration %s_%014d has no down migration available: %w", a.Name, a.Version, err)
 		}
@@ -257,6 +264,59 @@ func MigrateDown(ctx context.Context, db *sqlx.DB, dialect string, steps int, al
 		}
 		if err := deleteApplied(ctx, db, dialect, a.Version); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// MigrateDownForService rolls back service-scoped migrations from services/{service}/internal/database/migrations/{dialect}
+func MigrateDownForService(ctx context.Context, db *sqlx.DB, dialect, service string, steps int, all bool) error {
+	if db == nil {
+		return errors.New("nil db")
+	}
+	if strings.TrimSpace(service) == "" {
+		return errors.New("service is required")
+	}
+	if all {
+		steps = -1
+	}
+
+	// Load applied for this dialect, but we need to filter only those whose files exist under the service dir
+	applied, err := listAppliedDescending(ctx, db, dialect)
+	if err != nil {
+		return err
+	}
+
+	// Build set of service migration versions from disk
+	ups, err := loadServiceMigrationsFromDisk(service, dialect, DirUp)
+	if err != nil {
+		return err
+	}
+	svcVers := make(map[int64]struct{}, len(ups))
+	for _, m := range ups {
+		svcVers[m.Version] = struct{}{}
+	}
+
+	count := 0
+	for _, a := range applied {
+		if _, ok := svcVers[a.Version]; !ok {
+			continue
+		}
+		downMig, err := findServiceDownMigration(service, dialect, a.Name, a.Version)
+		if err != nil {
+			return err
+		}
+		logger.Infof("migrations(%s/%s): rolling back %s_%014d (%s)", service, strings.ToLower(dialect), a.Name, a.Version, filepath.Base(downMig.Path))
+		logger.Debugf("migrations: SQL to apply (down)\n%s", downMig.SQL)
+		if err := execSQL(ctx, db, downMig.SQL); err != nil {
+			return err
+		}
+		if err := deleteApplied(ctx, db, dialect, a.Version); err != nil {
+			return err
+		}
+		count++
+		if steps >= 0 && count >= steps {
+			break
 		}
 	}
 	return nil

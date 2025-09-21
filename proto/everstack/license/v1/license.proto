@@ -23,26 +23,63 @@ enum LicenseStatus {
   LICENSE_STATUS_CANCELLED = 5;
 }
 
-message License {
-  LicenseType type = 1;
-  LicenseStatus status = 2;
-  string license_key = 3;
-  google.protobuf.Timestamp created_at = 4;
-  google.protobuf.Timestamp updated_at = 5;
-  google.protobuf.Timestamp expires_at = 6;
-  string instance_id = 7;
+enum UsageLimitsType {
+  USAGE_LIMITS_TYPE_UNSPECIFIED = 0;
+  USAGE_LIMITS_TYPE_REQUESTS = 1;
+  USAGE_LIMITS_TYPE_EXECUTIONS = 2;
+  USAGE_LIMITS_TYPE_STORAGE = 3;
+  USAGE_LIMITS_TYPE_BANDWIDTH = 4;
+  USAGE_LIMITS_TYPE_RPS = 5;
+  USAGE_LIMITS_TYPE_RPM = 6;
+  USAGE_LIMITS_TYPE_RPH = 7;
 }
 
-message CreateLicenseRequest {}
+message UsageLimits {
+  UsageLimitsType type = 1;
+  int64 value = 2;
+}
 
-message CreateLicenseResponse {}
+message FeatureFlag {
+  string name = 1;
+  bool enabled = 2;
+}
+
+message License {
+  string id = 1;
+  LicenseType type = 2;
+  LicenseStatus license_status = 3;
+  string license_key = 4;
+  repeated UsageLimits usage_limits = 5;
+  repeated FeatureFlag feature_flags = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+  string instance_id = 10;
+}
+
+message CreateLicenseRequest {
+  LicenseType type = 1;
+  LicenseStatus license_status = 2;
+  repeated UsageLimits usage_limits = 4;
+  repeated FeatureFlag feature_flags = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  google.protobuf.Timestamp expires_at = 8;
+  string instance_id = 9;
+}
+
+message CreateLicenseResponse {
+  License license = 1;
+  reserved 2 to 10;
+  reserved "instance_id", "license_status", "type", "usage_limits", "feature_flags", "created_at", "updated_at", "expires_at";
+}
 
 message UpdateLicenseRequest {}
 
 message UpdateLicenseResponse {}
 
 message DeleteLicenseRequest {
-  string license_key = 1;
+  string id = 1;
 }
 
 message DeleteLicenseResponse {

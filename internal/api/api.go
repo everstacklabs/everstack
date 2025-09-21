@@ -168,8 +168,10 @@ func apiConfigFromCtx(ctx context.Context) *validator.GatewayConfig {
 
 func (a *API) serverReflection() {
 	reflector := grpcreflect.NewStaticReflector(a.ListGrpcServices()...)
-	a.RegisterHandlerOnPrefix(grpcreflect.NewHandlerV1(reflector))
-	a.RegisterHandlerOnPrefix(grpcreflect.NewHandlerV1Alpha(reflector))
+	v1Pattern, v1Handler := grpcreflect.NewHandlerV1(reflector)
+	a.RegisterHandlerPrefixes(v1Handler, v1Pattern)
+	v1aPattern, v1aHandler := grpcreflect.NewHandlerV1Alpha(reflector)
+	a.RegisterHandlerPrefixes(v1aHandler, v1aPattern)
 }
 
 // EnableServerReflection enables server reflection for ConnectRPC services
@@ -248,6 +250,27 @@ func (a *API) RegisterHandlerPrefixes(handler http.Handler, prefixes ...string) 
 		prefix = strings.TrimSuffix(prefix, "/")
 		subRouter := a.router.PathPrefix(prefix).Name(prefix).Subrouter()
 		subRouter.PathPrefix("").Handler(handler)
+	}
+}
+
+// AddExternalServicePrefixes registers external Connect service prefixes so they
+// appear in server reflection, even if the handlers are reverse-proxied.
+// Provide prefixes like "/pkg.svc.v1.ServiceName/".
+func (a *API) AddExternalServicePrefixes(prefixes ...string) {
+	for _, p := range prefixes {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		// Normalize to have leading and trailing slashes
+		if !strings.HasPrefix(p, "/") {
+			p = "/" + p
+		}
+		if !strings.HasSuffix(p, "/") {
+			p = p + "/"
+		}
+		if _, exists := a.connectServices[p]; !exists {
+			a.connectServices[p] = []string{}
+		}
 	}
 }
 
