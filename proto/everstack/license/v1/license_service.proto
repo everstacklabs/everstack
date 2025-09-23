@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package everstack.license.v1;
 
+import "everstack/license/v1/instance.proto";
 import "everstack/license/v1/license.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/license/v1;license";
@@ -12,4 +13,11 @@ service LicenseService {
   rpc UpdateLicense(UpdateLicenseRequest) returns (UpdateLicenseResponse);
   rpc DeleteLicense(DeleteLicenseRequest) returns (DeleteLicenseResponse);
   rpc ValidateLicense(ValidateLicenseRequest) returns (ValidateLicenseResponse);
+}
+
+// InstanceService provides instance lifecycle and activation signing
+service InstanceService {
+  rpc CreateInstance(CreateInstanceRequest) returns (CreateInstanceResponse);
+  rpc GetInstance(GetInstanceRequest) returns (GetInstanceResponse);
+  rpc ActivateInstance(ActivateInstanceRequest) returns (ActivateInstanceResponse);
 }

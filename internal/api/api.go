@@ -11,7 +11,6 @@ import (
 	"connectrpc.com/grpcreflect"
 	"github.com/gorilla/mux"
 
-	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/common"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
@@ -25,6 +24,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
 )
 
@@ -228,6 +228,8 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 
 // SetRegistry allows wiring a service registry for dynamic interceptor selection.
 func (a *API) SetRegistry(r *registry.Registry) { a.serviceRegistry = r }
+
+func (a *API) GetRegistry() *registry.Registry { return a.serviceRegistry }
 
 // HandleFunc allows registering a [http.HandlerFunc] on an exact
 // path, instead of prefix like RegisterHandlerOnPrefix.

@@ -3,17 +3,12 @@ package serve
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"strings"
 	"time"
-
-	stdnet "net"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api"
@@ -33,12 +28,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
-
-	"github.com/spf13/viper"
-	yaml "gopkg.in/yaml.v3"
 
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
@@ -112,6 +105,36 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}
 		ctx = cqrs.WithSystem(ctx, sys)
+		if initRes.Primary.RW != nil {
+			ctx = context.WithValue(ctx, contextkeys.PrimaryDB, initRes.Primary.RW)
+		}
+		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
+			if len(svcCfg.Services.Security.Policy.BypassServices) > 0 || len(svcCfg.Services.Security.Policy.BypassPrefixes) > 0 {
+				if len(svcCfg.Services.Security.Policy.BypassServices) > 0 {
+					p.BypassServices = make(map[string]struct{}, len(svcCfg.Services.Security.Policy.BypassServices))
+					for _, s := range svcCfg.Services.Security.Policy.BypassServices {
+					}
+				}
+				if len(svcCfg.Services.Security.Policy.BypassPrefixes) > 0 {
+					p.BypassPrefixes = append([]string{}, svcCfg.Services.Security.Policy.BypassPrefixes...)
+				}
+			}
+		}
+
+		sharedLE.Start(ctx.Done())
+	}
+
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		actCfg := instance.Config{}
+		if svcCfg, err := servicescfg.Load(""); err == nil {
+			actCfg.PlatformURL = act.PlatformURL
+			actCfg.PlatformAPIKey = act.PlatformAPIKey
+			actCfg.InstanceSalt = act.InstanceSalt
+		}
+		mgr := instance.NewManager(initRes.Primary.RW, actCfg)
+		// Ensure there is at least one pending/active instance row
+		_ = mgr.EnsureOne(ctx)
+		mgr.Start(ctx)
 	}
 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
@@ -251,64 +274,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}))
 
 	// Reverse proxy for internal services based on defaults server.yaml (generic)
-	reflectionEnabled := false
-	if data := viper.GetString("defaults.server"); strings.TrimSpace(data) != "" {
-		var defaults map[string]any
-		if err := yaml.Unmarshal([]byte(data), &defaults); err == nil {
-			if gw, ok := defaults["gateway"].(map[string]any); ok {
-				if proxyMap, ok := gw["proxy"].(map[string]any); ok {
-					for name, raw := range proxyMap {
-						p, ok := raw.(map[string]any)
-						enabled, _ := p["enabled"].(bool)
-						prefix, _ := p["mount_prefix"].(string)
-						upstream, _ := p["upstream"].(string)
-						if !enabled || strings.TrimSpace(prefix) == "" || strings.TrimSpace(upstream) == "" {
-							continue
-						}
-						// Register reverse proxy for this service
-						if u, err := url.Parse(upstream); err == nil {
-							rp := httputil.NewSingleHostReverseProxy(u)
-							rp.ErrorLog = stdLogger()
-							// Ensure HTTP/2 cleartext (h2c) requests are forwarded correctly
-							rp.Transport = &http2.Transport{
-								AllowHTTP: true,
-								DialTLS: func(network, addr string, cfg *tls.Config) (stdnet.Conn, error) {
-									return stdnet.Dial(network, addr)
-								},
-							}
-							rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
-								logger.WithFields("service", name, "path", r.URL.Path, "upstream", upstream, "error", e.Error()).Error("proxy error")
-								w.WriteHeader(http.StatusBadGateway)
-							}
-							wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-								rec := &statusRecorder{ResponseWriter: w, status: 200}
-								start := time.Now()
-								rp.ServeHTTP(rec, r)
-								logger.WithFields(
-									"service", name,
-									"method", r.Method,
-									"path", r.URL.Path,
-									"status", rec.status,
-									"bytes", rec.bytes,
-									"upstream", upstream,
-									"elapsed_ms", time.Since(start).Milliseconds(),
-								).Info("proxy")
-							})
-							apis.RegisterHandlerPrefixes(wrapped, prefix)
-							// Add proxied connect service to reflection if it looks like a Connect RPC base path
-							// Expect format: "/<pkg>.<svc>.<v>.ServiceName/"
-							if strings.HasPrefix(prefix, "/") && strings.Count(prefix, "/") >= 2 && strings.Contains(prefix, ".") {
-							}
-						}
-					}
-				}
-			}
-		}
-
-		// Enable server reflection after services and reverse proxies are registered
-		apis.EnableServerReflection()
-		reflectionEnabled = true
-	}
+	reflectionEnabled := wireReverseProxies(ctx, apis, router)
 
 	// Ensure reflection is enabled even if no defaults.server proxy config was provided
 	if !reflectionEnabled {
@@ -318,32 +284,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist
 	// or MF_UI_DIST if provided, with index.html fallback for client routes.
 	router.PathPrefix("/").Handler(ui.NewSPAHandler())
-
-	// Non-overlapping perf path to avoid /debug PathPrefix stripping
-	router.HandleFunc("/perf/mock/completions", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		_ = r.Body.Close()
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"result": map[string]any{
-				"id":      "mock-perf",
-				"created": time.Now().Unix(),
-				"model":   "mock",
-				"choices": []any{map[string]any{
-					"message": map[string]any{
-						"role":    3,
-						"content": []any{map[string]any{"type": "text", "text": "mock"}},
-					},
-				}},
-			},
-		})
-	})
 
 	// Initialize rate limit monitoring with provider catalog
 	if cat, err := ratelimit.NewCatalogFromDefaults(); err == nil {
@@ -359,6 +299,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	return apis, nil
 }
+
+// legacy loader removed; activation now uses services/config/config.yaml
 
 func listenAndServe(ctx context.Context, router *mux.Router, port uint16, externalPort uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal) error {
 	http2Server := &http2.Server{}

@@ -69,7 +69,9 @@ const (
 	PermissionsPolicy       = "permissions-policy"
 
 	// Everstack specific headers
-	EverstackOrgId = "x-everstack-org-id"
+	// Everstack specific headers
+	EverstackApiKey = "x-mf-api-key"
+	EverstackOrgId  = "x-mf-org-id"
 
 	OrgIdInPathVariableName = "orgId"
 	OrgIdInPathVariable     = "{" + OrgIdInPathVariableName + "}"
