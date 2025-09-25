@@ -78,7 +78,7 @@ func (qb *DefaultQueryBus) Execute(ctx context.Context, query Query) (interface{
 		"query_type", query.QueryType(),
 		"correlation_id", correlationID,
 		"elapsed_ms", elapsed.Milliseconds(),
-	).Info("query executed successfully")
+	).Debug("query executed successfully")
 
 	// Wrap result with metadata
 	response := &Response{

@@ -5,13 +5,17 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
+	"github.com/everstacklabs/everstack/internal/cqrs"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
+	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
 )
 
 // APIKeyConnectInterceptor implements connect.Interceptor for both unary and streaming RPCs.
@@ -51,14 +55,36 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 			return resp, nil
 		}
 
-		// For all other procedures: require presence of API key in headers (x-everstack-api-key only)
+		// For all other procedures: require presence of API key and validate against DB
 		if hasAuthBearer(req.Header()) {
 			err := connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("Invalid authorization token; use "+common.EverstackApiKey))
 			err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
 			return nil, err
 		}
-		if !i.validateFromHeader(req.Header()) {
+		key := req.Header().Get(common.EverstackApiKey)
+		if strings.TrimSpace(key) == "" {
 			err := connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key is required"))
+			err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
+			return nil, err
+		}
+		// Hash and DB lookup
+		hash, ok := apikeylib.Hash(key)
+		if !ok || strings.TrimSpace(hash) == "" {
+			err := connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
+			err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
+			return nil, err
+		}
+		if sys, e := cqrs.GetSystemFromContext(ctx); e == nil && sys != nil {
+			start := time.Now()
+			q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
+			if resp, qerr := sys.QueryBus.Execute(ctx, q); qerr != nil || resp == nil {
+				logger.WithFields("elapsed_ms", time.Since(start).Milliseconds()).Warn("apikey: not found")
+				err := connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
+				err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
+				return nil, err
+			}
+		} else {
+			err := connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key validation unavailable"))
 			err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
 			return nil, err
 		}
@@ -92,12 +118,25 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 			return next(ctx, conn)
 		}
 
-		// Validate API key from initial request headers
+		// Validate API key from initial request headers and DB
 		if hasAuthBearer(conn.RequestHeader()) {
 			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("Invalid authorization token; use "+common.EverstackApiKey))
 		}
-		if !i.validateFromHeader(conn.RequestHeader()) {
+		key := conn.RequestHeader().Get(common.EverstackApiKey)
+		if strings.TrimSpace(key) == "" {
 			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key is required"))
+		}
+		hash, ok := apikeylib.Hash(key)
+		if !ok || strings.TrimSpace(hash) == "" {
+			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
+		}
+		if sys, e := cqrs.GetSystemFromContext(ctx); e == nil && sys != nil {
+			q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
+			if resp, qerr := sys.QueryBus.Execute(ctx, q); qerr != nil || resp == nil {
+				return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
+			}
+		} else {
+			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key validation unavailable"))
 		}
 		return next(ctx, conn)
 	}
@@ -120,25 +159,31 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
 		logger.WithFields("procedure", conn.Spec().Procedure, "correlation_id", correlationID, "allow_missing", i.allowMissing).Info("API key handler stream interceptor")
 
-		// Validate API key from initial request headers
-		if !i.validateFromHeader(conn.RequestHeader()) {
+		// Validate API key from initial request headers and DB
+		if hasAuthBearer(conn.RequestHeader()) {
+			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("Invalid authorization token; use "+common.EverstackApiKey))
+		}
+		key := conn.RequestHeader().Get(common.EverstackApiKey)
+		if strings.TrimSpace(key) == "" {
 			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key is required"))
+		}
+		hash, ok := apikeylib.Hash(key)
+		if !ok || strings.TrimSpace(hash) == "" {
+			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
+		}
+		if sys, e := cqrs.GetSystemFromContext(ctx); e == nil && sys != nil {
+			q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
+			if resp, qerr := sys.QueryBus.Execute(ctx, q); qerr != nil || resp == nil {
+				return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
+			}
+		} else {
+			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key validation unavailable"))
 		}
 		return next(ctx, conn)
 	}
 }
 
-// validateFromHeader checks for API key in x-everstack-api-key header only.
-func (i *APIKeyConnectInterceptor) validateFromHeader(hdr http.Header) bool {
-	if i.allowMissing {
-		return true
-	}
-	// x-everstack-api-key only
-	if k := hdr.Get(common.EverstackApiKey); k != "" {
-		return true
-	}
-	return false
-}
+// DB-backed validation implemented inline in handlers above
 
 func hasAuthBearer(hdr http.Header) bool {
 	authHeader := hdr.Get(common.Authorization)

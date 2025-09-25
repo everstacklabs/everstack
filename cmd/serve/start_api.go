@@ -3,14 +3,13 @@ package serve
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
-	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api"
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
@@ -29,7 +28,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
+	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
 
 	"golang.org/x/net/http2"
@@ -40,6 +41,26 @@ import (
 type dbHealth struct{ check func(context.Context) error }
 
 func (d dbHealth) Health(c context.Context) error { return d.check(c) }
+
+// statusRecorder captures status code and response size
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	bytes  int
+}
+
+func (r *statusRecorder) WriteHeader(code int) { r.status = code; r.ResponseWriter.WriteHeader(code) }
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	n, err := r.ResponseWriter.Write(b)
+	r.bytes += n
+	return n, err
+}
+
+// stdLogger returns a stdlib logger backed by our logger
+func stdLogger() *log.Logger {
+	l := log.New(os.Stderr, "proxy ", log.LstdFlags)
+	return l
+}
 
 func startAPI(ctx context.Context, config *validator.Config, configPath string, router *mux.Router) (*api.API, error) {
 	// Require API key hash secret
@@ -84,6 +105,36 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}
 		ctx = cqrs.WithSystem(ctx, sys)
+		if initRes.Primary.RW != nil {
+			ctx = context.WithValue(ctx, contextkeys.PrimaryDB, initRes.Primary.RW)
+		}
+		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
+			if len(svcCfg.Services.Security.Policy.BypassServices) > 0 || len(svcCfg.Services.Security.Policy.BypassPrefixes) > 0 {
+				if len(svcCfg.Services.Security.Policy.BypassServices) > 0 {
+					p.BypassServices = make(map[string]struct{}, len(svcCfg.Services.Security.Policy.BypassServices))
+					for _, s := range svcCfg.Services.Security.Policy.BypassServices {
+					}
+				}
+				if len(svcCfg.Services.Security.Policy.BypassPrefixes) > 0 {
+					p.BypassPrefixes = append([]string{}, svcCfg.Services.Security.Policy.BypassPrefixes...)
+				}
+			}
+		}
+
+		sharedLE.Start(ctx.Done())
+	}
+
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		actCfg := instance.Config{}
+		if svcCfg, err := servicescfg.Load(""); err == nil {
+			actCfg.PlatformURL = act.PlatformURL
+			actCfg.PlatformAPIKey = act.PlatformAPIKey
+			actCfg.InstanceSalt = act.InstanceSalt
+		}
+		mgr := instance.NewManager(initRes.Primary.RW, actCfg)
+		// Ensure there is at least one pending/active instance row
+		_ = mgr.EnsureOne(ctx)
+		mgr.Start(ctx)
 	}
 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
@@ -222,39 +273,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		JWTServices: []string{""},
 	}))
 
-	// Enable server reflection after services are registered
-	apis.EnableServerReflection()
+	// Reverse proxy for internal services based on defaults server.yaml (generic)
+	reflectionEnabled := wireReverseProxies(ctx, apis, router)
 
-	router.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(fmt.Sprintf(`{"message": "Welcome to Everstack by Everstack! 🚀", "version": "%s", "timestamp": "%s"}`, build.Version(), time.Now().Format(time.RFC3339))))
-	})
+	// Ensure reflection is enabled even if no defaults.server proxy config was provided
+	if !reflectionEnabled {
+		apis.EnableServerReflection()
+	}
 
-	// Non-overlapping perf path to avoid /debug PathPrefix stripping
-	router.HandleFunc("/perf/mock/completions", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		_ = r.Body.Close()
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"result": map[string]any{
-				"id":      "mock-perf",
-				"created": time.Now().Unix(),
-				"model":   "mock",
-				"choices": []any{map[string]any{
-					"message": map[string]any{
-						"role":    3,
-						"content": []any{map[string]any{"type": "text", "text": "mock"}},
-					},
-				}},
-			},
-		})
-	})
+	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist
+	// or MF_UI_DIST if provided, with index.html fallback for client routes.
+	router.PathPrefix("/").Handler(ui.NewSPAHandler())
 
 	// Initialize rate limit monitoring with provider catalog
 	if cat, err := ratelimit.NewCatalogFromDefaults(); err == nil {
@@ -270,6 +299,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	return apis, nil
 }
+
+// legacy loader removed; activation now uses services/config/config.yaml
 
 func listenAndServe(ctx context.Context, router *mux.Router, port uint16, externalPort uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal) error {
 	http2Server := &http2.Server{}

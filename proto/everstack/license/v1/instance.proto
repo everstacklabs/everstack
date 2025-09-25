@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+package everstack.license.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/license/v1;license";
+
+// id                 UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+// instance_id_hash   TEXT        NOT NULL UNIQUE,
+// signed_payload     JSONB       NOT NULL,
+// instance_signature          TEXT        NOT NULL,
+// instance_kid                TEXT        NOT NULL,
+// instance_status             TEXT        NOT NULL DEFAULT 'uninitialized',
+// retry_count        INT         NOT NULL DEFAULT 0,
+// last_attempt_at    TIMESTAMPTZ,
+// next_attempt_at    TIMESTAMPTZ,
+// error_reason       TEXT,
+// created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+// updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+
+message Instance {
+  string id = 1;
+  string instance_id_hash = 2;
+  string instance_status = 3;
+  bytes signed_payload = 4; // canonical JSON bytes of signed instance payload
+  string instance_signature = 5;
+  string instance_kid = 6;
+  int32 retry_count = 7;
+  google.protobuf.Timestamp last_attempt_at = 8;
+  google.protobuf.Timestamp next_attempt_at = 9;
+  string error_reason = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+}
+
+message CreateInstanceRequest {}
+
+message CreateInstanceResponse {
+  Instance instance = 1;
+}
+
+// Activation request used by InstanceService.ActivateInstance
+message ActivateInstanceRequest {
+  string instance_id = 1; // plain instance_id (UUID v4)
+  google.protobuf.Timestamp issued_at = 2; // when the request was created
+  int32 version = 3; // schema/version for payload
+  string nonce = 4; // random nonce for replay protection
+}
+
+// Activation response returns a signed payload that the gateway can verify and store
+message ActivateInstanceResponse {
+  bytes signed_payload = 1; // canonical JSON bytes: {instance_id, issued_at, version, kid, nonce}
+  string signature = 2; // base64url(Ed25519(signature))
+  string kid = 3; // key id used to sign
+}
+
+message GetInstanceRequest {
+  string instance_id = 1;
+}
+
+message GetInstanceResponse {
+  Instance instance = 1;
+}
+

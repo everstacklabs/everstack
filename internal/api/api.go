@@ -11,7 +11,6 @@ import (
 	"connectrpc.com/grpcreflect"
 	"github.com/gorilla/mux"
 
-	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/common"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
@@ -25,6 +24,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
 )
 
@@ -168,8 +168,10 @@ func apiConfigFromCtx(ctx context.Context) *validator.GatewayConfig {
 
 func (a *API) serverReflection() {
 	reflector := grpcreflect.NewStaticReflector(a.ListGrpcServices()...)
-	a.RegisterHandlerOnPrefix(grpcreflect.NewHandlerV1(reflector))
-	a.RegisterHandlerOnPrefix(grpcreflect.NewHandlerV1Alpha(reflector))
+	v1Pattern, v1Handler := grpcreflect.NewHandlerV1(reflector)
+	a.RegisterHandlerPrefixes(v1Handler, v1Pattern)
+	v1aPattern, v1aHandler := grpcreflect.NewHandlerV1Alpha(reflector)
+	a.RegisterHandlerPrefixes(v1aHandler, v1aPattern)
 }
 
 // EnableServerReflection enables server reflection for ConnectRPC services
@@ -227,6 +229,8 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 // SetRegistry allows wiring a service registry for dynamic interceptor selection.
 func (a *API) SetRegistry(r *registry.Registry) { a.serviceRegistry = r }
 
+func (a *API) GetRegistry() *registry.Registry { return a.serviceRegistry }
+
 // HandleFunc allows registering a [http.HandlerFunc] on an exact
 // path, instead of prefix like RegisterHandlerOnPrefix.
 func (a *API) HandleFunc(path string, f http.HandlerFunc) {
@@ -248,6 +252,27 @@ func (a *API) RegisterHandlerPrefixes(handler http.Handler, prefixes ...string) 
 		prefix = strings.TrimSuffix(prefix, "/")
 		subRouter := a.router.PathPrefix(prefix).Name(prefix).Subrouter()
 		subRouter.PathPrefix("").Handler(handler)
+	}
+}
+
+// AddExternalServicePrefixes registers external Connect service prefixes so they
+// appear in server reflection, even if the handlers are reverse-proxied.
+// Provide prefixes like "/pkg.svc.v1.ServiceName/".
+func (a *API) AddExternalServicePrefixes(prefixes ...string) {
+	for _, p := range prefixes {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		// Normalize to have leading and trailing slashes
+		if !strings.HasPrefix(p, "/") {
+			p = "/" + p
+		}
+		if !strings.HasSuffix(p, "/") {
+			p = p + "/"
+		}
+		if _, exists := a.connectServices[p]; !exists {
+			a.connectServices[p] = []string{}
+		}
 	}
 }
 

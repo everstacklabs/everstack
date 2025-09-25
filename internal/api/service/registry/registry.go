@@ -6,6 +6,7 @@ import (
 	"connectrpc.com/connect"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
+	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/database"
 )
 
@@ -19,6 +20,7 @@ type Registry struct {
 	jwt    map[string]struct{}
 	DBConn *database.Conn
 	Writer database.Writer
+	LP     *apilic.Policy
 }
 
 func New(policy AuthPolicy) *Registry {
@@ -33,6 +35,7 @@ func New(policy AuthPolicy) *Registry {
 	return &Registry{
 		m2m: toSet(policy.M2MServices),
 		jwt: toSet(policy.JWTServices),
+		LP:  apilic.NewDefaultPolicy(),
 	}
 }
 

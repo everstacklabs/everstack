@@ -9,4 +9,8 @@ const (
 	GatewayConfig key = iota
 	// FeaturesConfig stores a pointer to validator.FeaturesConfig in context.
 	FeaturesConfig
+	// PrimaryDB stores *sqlx.DB for convenience in HTTP layer (legacy path).
+	PrimaryDB
+	// LicenseEnforcer stores a shared *LicenseEnforcer for HTTP/proxy reuse.
+	LicenseEnforcer
 )

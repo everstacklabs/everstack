@@ -343,3 +343,9 @@ categories:
     - "cache"
     - "database"
     - "quotas"
+
+security:
+  policy:
+    bypass_services:
+    bypass_prefixes:
+

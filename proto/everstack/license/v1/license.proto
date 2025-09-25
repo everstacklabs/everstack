@@ -1,0 +1,103 @@
+syntax = "proto3";
+
+package everstack.license.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/license/v1;license";
+
+enum LicenseType {
+  LICENSE_TYPE_UNSPECIFIED = 0;
+  LICENSE_TYPE_FREE = 1;
+  LICENSE_TYPE_BASIC = 2;
+  LICENSE_TYPE_PRO = 3;
+  LICENSE_TYPE_ENTERPRISE = 4;
+}
+
+enum LicenseStatus {
+  LICENSE_STATUS_UNSPECIFIED = 0;
+  LICENSE_STATUS_ACTIVE = 1;
+  LICENSE_STATUS_INACTIVE = 2;
+  LICENSE_STATUS_EXPIRED = 3;
+  LICENSE_STATUS_SUSPENDED = 4;
+  LICENSE_STATUS_CANCELLED = 5;
+}
+
+enum UsageLimitsType {
+  USAGE_LIMITS_TYPE_UNSPECIFIED = 0;
+  USAGE_LIMITS_TYPE_REQUESTS = 1;
+  USAGE_LIMITS_TYPE_EXECUTIONS = 2;
+  USAGE_LIMITS_TYPE_STORAGE = 3;
+  USAGE_LIMITS_TYPE_BANDWIDTH = 4;
+  USAGE_LIMITS_TYPE_RPS = 5;
+  USAGE_LIMITS_TYPE_RPM = 6;
+  USAGE_LIMITS_TYPE_RPH = 7;
+}
+
+message UsageLimits {
+  UsageLimitsType type = 1;
+  int64 value = 2;
+}
+
+message FeatureFlag {
+  string name = 1;
+  bool enabled = 2;
+}
+
+message License {
+  string id = 1;
+  LicenseType type = 2;
+  LicenseStatus license_status = 3;
+  string license_key = 4;
+  repeated UsageLimits usage_limits = 5;
+  repeated FeatureFlag feature_flags = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+  string instance_id = 10;
+}
+
+message CreateLicenseRequest {
+  LicenseType type = 1;
+  LicenseStatus license_status = 2;
+  repeated UsageLimits usage_limits = 4;
+  repeated FeatureFlag feature_flags = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  google.protobuf.Timestamp expires_at = 8;
+  string instance_id = 9;
+}
+
+message CreateLicenseResponse {
+  License license = 1;
+  reserved 2 to 10;
+  reserved "instance_id", "license_status", "type", "usage_limits", "feature_flags", "created_at", "updated_at", "expires_at";
+}
+
+message UpdateLicenseRequest {}
+
+message UpdateLicenseResponse {}
+
+message DeleteLicenseRequest {
+  string id = 1;
+}
+
+message DeleteLicenseResponse {
+  bool success = 1;
+}
+
+message GetLicenseRequest {
+  string license_key = 1;
+}
+
+message GetLicenseResponse {
+  string license_key = 1;
+}
+
+message ValidateLicenseRequest {
+  string license_key = 1;
+}
+
+message ValidateLicenseResponse {
+  bool valid = 1;
+}

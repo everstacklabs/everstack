@@ -185,12 +185,13 @@ func showConfigSummary(config *validator.Config) {
 	}
 	healthCheckURL := fmt.Sprintf("%s://%s:%v/debug/healthz\n", http, host, port)
 	insecure := !config.Server.TLS.Enabled && !config.Server.Config.ExternalSecure
+	consoleURL := fmt.Sprintf("%s://%s:%v\n", http, host, port)
 
 	fmt.Printf("═══════════════════════════════════════════════════════════════════════════════\n\n")
 	fmt.Printf(" Version          \t: %s\n", build.Version())
 	fmt.Printf(" TLS enabled      \t: %v\n", config.Server.TLS.Enabled)
 	fmt.Printf(" External Secure \t: %v\n", config.Server.Config.ExternalSecure)
-	// fmt.Printf(" Console URL     \t: %s", color.BlueString(consoleURL))
+	fmt.Printf(" Console URL     \t: %s", color.BlueString(consoleURL))
 	fmt.Printf(" Health Check URL \t: %s", color.BlueString(healthCheckURL))
 	if insecure {
 		fmt.Printf("\n %s: you're using plain http without TLS. Be aware this is \n", color.RedString("Warning"))
@@ -199,113 +200,115 @@ func showConfigSummary(config *validator.Config) {
 	}
 	fmt.Printf("\n═══════════════════════════════════════════════════════════════════════════════\n\n")
 
-	// Server Configuration Summary
-	fmt.Println("🔧 Server Configuration:")
-	if config.Server != nil {
-		fmt.Printf("   • Port: %d\n", config.Server.Config.Port)
-		fmt.Printf("   • External: %s:%d (secure: %t)\n",
-			config.Server.Config.ExternalDomain,
-			config.Server.Config.ExternalPort,
-			config.Server.Config.ExternalSecure)
-		fmt.Printf("   • Metrics: %s (port: %d)\n",
-			config.Server.Metrics.Type,
-			config.Server.Metrics.Port)
-		fmt.Printf("   • Tracing: %s (fraction: %.2f)\n",
-			config.Server.Tracing.Type,
-			config.Server.Tracing.Fraction)
-		fmt.Printf("   • TLS: %t\n", config.Server.TLS.Enabled)
-		fmt.Printf("   • CORS: %t\n", config.Server.CORS.Enabled)
-	} else {
-		fmt.Println("   • Not configured")
-	}
-	fmt.Println()
+	if viper.GetBool("info") {
+		// Server Configuration Summary
+		fmt.Println("🔧 Server Configuration:")
+		if config.Server != nil {
+			fmt.Printf("   • Port: %d\n", config.Server.Config.Port)
+			fmt.Printf("   • External: %s:%d (secure: %t)\n",
+				config.Server.Config.ExternalDomain,
+				config.Server.Config.ExternalPort,
+				config.Server.Config.ExternalSecure)
+			fmt.Printf("   • Metrics: %s (port: %d)\n",
+				config.Server.Metrics.Type,
+				config.Server.Metrics.Port)
+			fmt.Printf("   • Tracing: %s (fraction: %.2f)\n",
+				config.Server.Tracing.Type,
+				config.Server.Tracing.Fraction)
+			fmt.Printf("   • TLS: %t\n", config.Server.TLS.Enabled)
+			fmt.Printf("   • CORS: %t\n", config.Server.CORS.Enabled)
+		} else {
+			fmt.Println("   • Not configured")
+		}
+		fmt.Println()
 
-	// Gateway Configuration Summary
-	fmt.Println("🚪 Gateway Configuration:")
-	if config.Gateway != nil {
-		fmt.Printf("   • Models: %d configured\n", len(config.Gateway.Models))
-		fmt.Printf("   • Rate Limiting: %t\n", config.Gateway.RateLimit.Enabled)
-		fmt.Printf("   • Load Balancer: %t\n", config.Gateway.LoadBalancer.Enabled)
-		fmt.Printf("   • Memory: %t\n", config.Gateway.Memory.Enabled)
-		fmt.Printf("   • Function Calling: %t\n", config.Gateway.Capabilities.FunctionCalling.Enabled)
-		fmt.Printf("   • File Processing: %t\n", config.Gateway.FileProcessing.Enabled)
-		fmt.Printf("   • Plugins: %t\n", config.Gateway.Plugins.Enabled)
-		fmt.Printf("   • Guardrails: %t\n", config.Gateway.Guardrails.Enabled)
-		fmt.Printf("   • Agents: %t\n", config.Gateway.Agents.Enabled)
+		// Gateway Configuration Summary
+		fmt.Println("🚪 Gateway Configuration:")
+		if config.Gateway != nil {
+			fmt.Printf("   • Models: %d configured\n", len(config.Gateway.Models))
+			fmt.Printf("   • Rate Limiting: %t\n", config.Gateway.RateLimit.Enabled)
+			fmt.Printf("   • Load Balancer: %t\n", config.Gateway.LoadBalancer.Enabled)
+			fmt.Printf("   • Memory: %t\n", config.Gateway.Memory.Enabled)
+			fmt.Printf("   • Function Calling: %t\n", config.Gateway.Capabilities.FunctionCalling.Enabled)
+			fmt.Printf("   • File Processing: %t\n", config.Gateway.FileProcessing.Enabled)
+			fmt.Printf("   • Plugins: %t\n", config.Gateway.Plugins.Enabled)
+			fmt.Printf("   • Guardrails: %t\n", config.Gateway.Guardrails.Enabled)
+			fmt.Printf("   • Agents: %t\n", config.Gateway.Agents.Enabled)
 
-		// Show model details if any
-		if len(config.Gateway.Models) > 0 {
-			fmt.Println("   • Models:")
-			for i, model := range config.Gateway.Models {
-				fmt.Printf("     %d. %s (%s) - %d tokens\n",
-					i+1,
-					strings.Join(model.Model, ","),
-					model.Provider,
-					model.MaxTokens)
+			// Show model details if any
+			if len(config.Gateway.Models) > 0 {
+				fmt.Println("   • Models:")
+				for i, model := range config.Gateway.Models {
+					fmt.Printf("     %d. %s (%s) - %d tokens\n",
+						i+1,
+						strings.Join(model.Model, ","),
+						model.Provider,
+						model.MaxTokens)
+				}
 			}
+		} else {
+			fmt.Println("   • Not configured")
 		}
-	} else {
-		fmt.Println("   • Not configured")
-	}
-	fmt.Println()
+		fmt.Println()
 
-	// Component Status
-	fmt.Println("🔌 Component Status:")
-	components := []struct {
-		name    string
-		config  interface{}
-		enabled bool
-	}{
-		{"Secret Manager", config.SecretManager, config.SecretManager != nil},
-		{"Database", config.Database, config.Database != nil},
-		{"Cache", config.Cache, config.Cache != nil},
-		{"Backup", config.Backup, config.Backup != nil},
-		{"Alerts", config.Alerts, config.Alerts != nil},
-		{"Features", config.Features, config.Features != nil},
-	}
-
-	for _, comp := range components {
-		status := "❌ Not configured"
-		if comp.enabled {
-			status = "✅ Configured"
+		// Component Status
+		fmt.Println("🔌 Component Status:")
+		components := []struct {
+			name    string
+			config  interface{}
+			enabled bool
+		}{
+			{"Secret Manager", config.SecretManager, config.SecretManager != nil},
+			{"Database", config.Database, config.Database != nil},
+			{"Cache", config.Cache, config.Cache != nil},
+			{"Backup", config.Backup, config.Backup != nil},
+			{"Alerts", config.Alerts, config.Alerts != nil},
+			{"Features", config.Features, config.Features != nil},
 		}
-		fmt.Printf("   • %s: %s\n", comp.name, status)
-	}
-	fmt.Println()
 
-	// Configuration Summary
-	fmt.Println("📊 Configuration Summary:")
-	totalComponents := 8 // server, gateway, secret_manager, database, cache, backup, alerts, features
-	configuredComponents := 0
-	if config.Server != nil {
-		configuredComponents++
-	}
-	if config.Gateway != nil {
-		configuredComponents++
-	}
-	if config.SecretManager != nil {
-		configuredComponents++
-	}
-	if config.Database != nil {
-		configuredComponents++
-	}
-	if config.Cache != nil {
-		configuredComponents++
-	}
-	if config.Backup != nil {
-		configuredComponents++
-	}
-	if config.Alerts != nil {
-		configuredComponents++
-	}
-	if config.Features != nil {
-		configuredComponents++
-	}
+		for _, comp := range components {
+			status := "❌ Not configured"
+			if comp.enabled {
+				status = "✅ Configured"
+			}
+			fmt.Printf("   • %s: %s\n", comp.name, status)
+		}
+		fmt.Println()
 
-	fmt.Printf("   • Components configured: %d/%d\n", configuredComponents, totalComponents)
-	fmt.Printf("   • Configuration completeness: %.1f%%\n", float64(configuredComponents)/float64(totalComponents)*100)
+		// Configuration Summary
+		fmt.Println("📊 Configuration Summary:")
+		totalComponents := 8 // server, gateway, secret_manager, database, cache, backup, alerts, features
+		configuredComponents := 0
+		if config.Server != nil {
+			configuredComponents++
+		}
+		if config.Gateway != nil {
+			configuredComponents++
+		}
+		if config.SecretManager != nil {
+			configuredComponents++
+		}
+		if config.Database != nil {
+			configuredComponents++
+		}
+		if config.Cache != nil {
+			configuredComponents++
+		}
+		if config.Backup != nil {
+			configuredComponents++
+		}
+		if config.Alerts != nil {
+			configuredComponents++
+		}
+		if config.Features != nil {
+			configuredComponents++
+		}
 
-	fmt.Printf("\n═══════════════════════════════════════════════════════════════════════════════\n\n")
+		fmt.Printf("   • Components configured: %d/%d\n", configuredComponents, totalComponents)
+		fmt.Printf("   • Configuration completeness: %.1f%%\n", float64(configuredComponents)/float64(totalComponents)*100)
+
+		fmt.Printf("\n═══════════════════════════════════════════════════════════════════════════════\n\n")
+	}
 }
 
 // Legacy function for backward compatibility (if needed)
