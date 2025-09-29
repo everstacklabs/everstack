@@ -3,6 +3,7 @@ package v1
 import (
 	context "context"
 	"net/http"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cqrs"
@@ -28,19 +29,87 @@ func (s *Server) AppName() string      { return eventsconnect.EventsServiceName 
 func (s *Server) MethodPrefix() string { return eventsconnect.EventsServiceName }
 
 // Methods
-func (s *Server) ListEvents(ctx context.Context, req *connect.Request[eventspb.ListEventsRequest]) (*connect.Response[eventspb.ListEventsResponse], error) {
+func (s *Server) ListEvents(ctx context.Context, req *connect.Request[eventspb.ListEventsRequest], stream *connect.ServerStream[eventspb.ListEventsResponse]) error {
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return connect.NewError(connect.CodeInternal, err)
 	}
-	resp, err := queryevents.ListEvents(ctx, sys, req.Msg)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	// Initial backfill: send one batch according to the request, then tail.
+	// This provides historical events immediately, then live updates.
+	lastFrom := req.Msg.GetFrom()
+	sent := make(map[string]struct{}, 1024)
+	if initResp, ierr := queryevents.ListEvents(ctx, sys, req.Msg); ierr == nil {
+		if initResp != nil && len(initResp.Events) > 0 {
+			// stream the initial batch; track max created_at and sent IDs
+			maxCreated := lastFrom
+			for _, e := range initResp.Events {
+				if e.GetId() == "" {
+					continue
+				}
+				if err := stream.Send(&eventspb.ListEventsResponse{Events: []*eventspb.Event{e}}); err != nil {
+					return connect.NewError(connect.CodeInternal, err)
+				}
+				sent[e.GetId()] = struct{}{}
+				if ts := e.GetCreatedAt(); ts != "" {
+					if maxCreated == "" || ts > maxCreated {
+						maxCreated = ts
+					}
+				}
+			}
+			if maxCreated != "" {
+				lastFrom = maxCreated
+			}
+		}
 	}
-	return connect.NewResponse(resp), nil
+	if lastFrom == "" {
+		// default: look back a short window to avoid missing just-inserted rows
+		lastFrom = time.Now().Add(-5 * time.Second).UTC().Format(time.RFC3339)
+	}
+
+	// Tail loop: query periodically and stream any new events beyond lastFrom
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			// query with moving window [lastFrom, now]
+			cur := &eventspb.ListEventsRequest{
+				Type:       req.Msg.GetType(),
+				ApiKeyHash: req.Msg.GetApiKeyHash(),
+				From:       lastFrom,
+				To:         "",
+				PageSize:   req.Msg.GetPageSize(),
+				PageToken:  "",
+			}
+			batch, qerr := queryevents.ListEvents(ctx, sys, cur)
+			if qerr != nil {
+				return connect.NewError(connect.CodeInternal, qerr)
+			}
+			if batch != nil && len(batch.Events) > 0 {
+				for _, e := range batch.Events {
+					if e.GetId() == "" {
+						continue
+					}
+					if _, ok := sent[e.GetId()]; ok {
+						continue // de-dup already sent
+					}
+					if err := stream.Send(&eventspb.ListEventsResponse{Events: []*eventspb.Event{e}}); err != nil {
+						return connect.NewError(connect.CodeInternal, err)
+					}
+					sent[e.GetId()] = struct{}{}
+					if e.GetCreatedAt() != "" {
+						lastFrom = e.GetCreatedAt()
+					}
+				}
+			}
+		}
+	}
 }
 
 func (s *Server) GetEvent(ctx context.Context, req *connect.Request[eventspb.GetEventRequest]) (*connect.Response[eventspb.GetEventResponse], error) {

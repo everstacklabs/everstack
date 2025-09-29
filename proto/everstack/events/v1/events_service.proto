@@ -42,7 +42,7 @@ message GetEventPayloadResponse {
 }
 
 service EventsService {
-  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+  rpc ListEvents(ListEventsRequest) returns (stream ListEventsResponse);
   rpc GetEvent(GetEventRequest) returns (GetEventResponse);
   rpc GetEventPayload(GetEventPayloadRequest) returns (GetEventPayloadResponse);
 }

@@ -13,7 +13,18 @@ import (
 )
 
 var (
-	uiDist = "apps/web/out"
+	uiDist = "apps/admin/dist"
+	uiURL  = "http://localhost:3000"
+	// Static configuration (prefer editing here over envs). Only MF_UI_PROXY_URL
+	// is read from the environment for dev proxying.
+	UIRootOverride         = ""                             // absolute/relative path; if empty, use uiDist
+	SSRURL                 = ""                             // optional SSR server (TanStack Start); if empty, SSR disabled
+	SSRPrefixes            = []string{"/api", "/serverFn/"} // request path prefixes to proxy to SSR when SSRURL is set
+	TrailingSlash          = ""                             // "add" | "remove" | "" for no redirect
+	NoCache                = false                          // when true, disable HTTP caching for files
+	NextRoutesManifestPath = ""                             // optional Next.js routes-manifest path or dir
+	TanstackManifestPath   = ""                             // optional TanStack routes manifest path or dir
+	ViteManifestPath       = ""                             // optional Vite client manifest path or dir
 )
 
 // NewSPAHandler serves a built single-page app (SPA) from disk with a
@@ -22,7 +33,11 @@ var (
 // It serves from MF_UI_DIST if set; otherwise tries apps/web/out then apps/web/dist.
 func NewSPAHandler() http.Handler {
 	// Prefer dev proxy for hot-reload if configured
-	if proxy := strings.TrimSpace(os.Getenv("MF_UI_PROXY_URL")); proxy != "" {
+	proxy := strings.TrimSpace(os.Getenv("MF_UI_PROXY_URL"))
+	if proxy == "" {
+		proxy = strings.TrimSpace(uiURL)
+	}
+	if proxy != "" {
 		if u, err := url.Parse(proxy); err == nil {
 			rp := httputil.NewSingleHostReverseProxy(u)
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -31,11 +46,21 @@ func NewSPAHandler() http.Handler {
 		}
 	}
 
+	// Optional TanStack Start SSR proxy (production SSR or server functions)
+	var ssrProxy *httputil.ReverseProxy
+	var ssrPrefixes []string
+	if ssr := strings.TrimSpace(SSRURL); ssr != "" {
+		if u, err := url.Parse(ssr); err == nil {
+			ssrProxy = httputil.NewSingleHostReverseProxy(u)
+		}
+	}
+	ssrPrefixes = append(ssrPrefixes, SSRPrefixes...)
+
 	// Select root directory
 	var root string
 	{
 		candidates := []string{
-			strings.TrimSpace(os.Getenv("MF_UI_DIST")),
+			strings.TrimSpace(UIRootOverride),
 			uiDist,
 		}
 		for _, c := range candidates {
@@ -52,18 +77,34 @@ func NewSPAHandler() http.Handler {
 		}
 	}
 
-	// Optionally load Next.js routes-manifest.json for redirects/rewrites/headers
-	// MF_UI_ROUTES_MANIFEST can override the lookup directory (defaults to root)
+	// Optionally load framework-specific route manifests
+	// Next.js: NextRoutesManifestPath can override the lookup directory (defaults to root)
 	var nextRules *compiledNext
-	if nextDir := strings.TrimSpace(os.Getenv("MF_UI_ROUTES_MANIFEST")); nextDir != "" {
+	if nextDir := strings.TrimSpace(NextRoutesManifestPath); nextDir != "" {
 		nextRules = loadNextManifest(nextDir)
 	} else {
 		nextRules = loadNextManifest(root)
+	}
+	// TanStack Router (Vite): TanstackManifestPath can point to file/dir; defaults to root
+	var tanRules *TanstackRules
+	if tanPath := strings.TrimSpace(TanstackManifestPath); tanPath != "" {
+		tanRules = LoadTanstackManifest(tanPath)
+	} else {
+		tanRules = LoadTanstackManifest(root)
 	}
 
 	// Use a disk-backed file server
 	fsys := os.DirFS(root)
 	fileServer := http.FileServer(http.Dir(root))
+
+	// Optionally load Vite client manifest (TanStack Start/Router builds)
+	// ViteManifestPath can point to file or directory; defaults to common locations under root
+	var vite *compiledVite
+	if mp := strings.TrimSpace(ViteManifestPath); mp != "" {
+		vite = loadViteManifest(root, mp)
+	} else {
+		vite = loadViteManifest(root, "")
+	}
 
 	// Helper to check if a path exists in the FS and is a file
 	exists := func(name string) bool {
@@ -72,11 +113,10 @@ func NewSPAHandler() http.Handler {
 	}
 
 	// Trailing slash behavior: "add" | "remove" | other = no redirect
-	trailing := strings.ToLower(strings.TrimSpace(os.Getenv("MF_UI_TRAILING_SLASH")))
+	trailing := strings.ToLower(strings.TrimSpace(TrailingSlash))
 
 	// Optionally disable HTTP caching for rapid local iteration
-	noCache := strings.EqualFold(strings.TrimSpace(os.Getenv("MF_UI_NO_CACHE")), "1") ||
-		strings.EqualFold(strings.TrimSpace(os.Getenv("MF_UI_NO_CACHE")), "true")
+	noCache := NoCache
 
 	setNoCache := func(h http.Header) {
 		if noCache {
@@ -87,6 +127,15 @@ func NewSPAHandler() http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// If TanStack Start SSR is configured, route configured prefixes to SSR (server functions)
+		if ssrProxy != nil {
+			for _, p := range ssrPrefixes {
+				if strings.HasPrefix(r.URL.Path, p) {
+					ssrProxy.ServeHTTP(w, r)
+					return
+				}
+			}
+		}
 		// Next.js redirects/headers/rewrites via routes-manifest.json (best-effort)
 		if nextRules != nil {
 			// Redirects
@@ -122,6 +171,43 @@ func NewSPAHandler() http.Handler {
 				return false
 			}
 			_ = rewriteOnce(nextRules.Rewrites.BeforeFiles)
+		}
+
+		// TanStack (Vite) redirects/headers/rewrites via tanstack.routes.json (best-effort)
+		if tanRules != nil {
+			// Redirects
+			for _, rd := range tanRules.Redirects {
+				if m := rd.re.FindStringSubmatch(r.URL.Path); m != nil {
+					dest := replaceWithGroups(rd.dest, m)
+					if strings.HasPrefix(dest, "/") {
+						http.Redirect(w, r, dest, rd.code)
+						return
+					}
+				}
+			}
+			// Headers
+			for _, hh := range tanRules.Headers {
+				if hh.re.MatchString(r.URL.Path) {
+					for _, kv := range hh.set {
+						w.Header().Set(kv[0], kv[1])
+					}
+					break
+				}
+			}
+			// Rewrites
+			rewriteOnce := func(list []tanRewrite) bool {
+				for _, rw := range list {
+					if m := rw.re.FindStringSubmatch(r.URL.Path); m != nil {
+						dest := replaceWithGroups(rw.dest, m)
+						if strings.HasPrefix(dest, "/") {
+							r.URL.Path = dest
+							return true
+						}
+					}
+				}
+				return false
+			}
+			_ = rewriteOnce(tanRules.Rewrites)
 		}
 
 		// Attempt to serve the exact file first
@@ -174,12 +260,22 @@ func NewSPAHandler() http.Handler {
 			return
 		}
 
-		// 4) SPA fallback to root index.html
+		// 4) SPA fallback: prefer index.html if present; else SSR (if configured); else synthesize from Vite manifest (TanStack)
 		if exists("index.html") {
 			setNoCache(w.Header())
 			r2 := r.Clone(r.Context())
 			r2.URL.Path = "/index.html"
 			fileServer.ServeHTTP(w, r2)
+			return
+		}
+		if ssrProxy != nil {
+			ssrProxy.ServeHTTP(w, r)
+			return
+		}
+		if vite != nil && vite.entryPath != "" {
+			setNoCache(w.Header())
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			writeViteShell(w, vite)
 			return
 		}
 

@@ -40,6 +40,8 @@ type API struct {
 	grpcEndpoint    string
 	grpcDialOpts    []grpc.DialOption
 	serviceRegistry *registry.Registry
+	// baseCtx carries process-level context (with CQRS system) for injecting into requests
+	baseCtx context.Context
 }
 
 func (a *API) ListGrpcServices() []string {
@@ -82,6 +84,7 @@ func NewAPI(
 		hostHeaders:     hostHeaders,
 		router:          router,
 		connectServices: make(map[string][]string),
+		baseCtx:         ctx,
 	}
 
 	api.RegisterHandlerOnPrefix("/debug", api.healthHandler())
@@ -195,16 +198,20 @@ func (a *API) RegisterService(ctx context.Context, srv grpcserver.Server) error 
 
 func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 	var interceptors []connect.Interceptor
+	// Always inject CQRS system first so downstream interceptors (API key) can use it
+	if sys, err := cqrs.GetSystemFromContext(a.baseCtx); err == nil && sys != nil {
+		interceptors = append(interceptors, middleware.NewSystemContextInjector(sys))
+	}
 	if a.serviceRegistry != nil {
-		interceptors = a.serviceRegistry.BuildInterceptors(service)
+		interceptors = append(interceptors, a.serviceRegistry.BuildInterceptors(service)...)
 	} else {
-		interceptors = []connect.Interceptor{
+		interceptors = append(interceptors,
 			middleware.NewAPIKeyInterceptor(false), // require API key; adds correlation id and headers per Connect docs
 			middleware.CallDurationHandler(),
 			middleware.ActivityInterceptor(),
 			middleware.LLMActivityInterceptor(),
 			middleware.ValidationHandler(),
-		}
+		)
 	}
 	prefix, handler := service.RegisterConnectServer(interceptors...)
 	methods := service.FileDescriptor().Services().Get(0).Methods()
