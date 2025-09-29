@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+@theme {
+  --color-blue-1000: #2a8af6;
+  --color-purple-1000: #a853ba;
+  --color-red-1000: #e92a67;
+
+  /* Brand Shared */
+  --brand-main-50: oklch(0.8796 0.0055 275.0906);
+  --brand-main-100: oklch(0.7606 0.0088 271.3593);
+  --brand-main-200: oklch(0.6383 0.015 276.9631);
+  --brand-main-300: oklch(0.5193 0.0207 275.3585);
+  --brand-main-400: oklch(0.3988 0.0245 269.7803);
+  --brand-main-500: oklch(0.2785 0.0309 268.4584);
+  --brand-main-600: oklch(0.254 0.0253 271.2464);
+  --brand-main-700: oklch(0.2313 0.0203 267.7859);
+  --brand-main-800: oklch(0.2091 0.0147 266.8769);
+  --brand-main-900: oklch(0.1823 0.0107 268.1014);
+  --brand-main-950: oklch(0.1456 0.0088 273.8726);
+}
