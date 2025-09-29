@@ -3,6 +3,8 @@
 package ui
 
 import (
+	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httputil"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 var (
@@ -263,10 +266,22 @@ func NewSPAHandler() http.Handler {
 		// 4) SPA fallback: prefer index.html if present; else SSR (if configured); else synthesize from Vite manifest (TanStack)
 		if exists("index.html") {
 			setNoCache(w.Header())
-			r2 := r.Clone(r.Context())
-			r2.URL.Path = "/index.html"
-			fileServer.ServeHTTP(w, r2)
-			return
+			// Serve index.html directly for SPA routes instead of using fileServer
+			// to avoid directory redirect behavior
+			file, err := fsys.Open("index.html")
+			if err == nil {
+				defer file.Close()
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				if stat, err := file.Stat(); err == nil {
+					w.Header().Set("Content-Length", fmt.Sprintf("%d", stat.Size()))
+				}
+				if seeker, ok := file.(io.ReadSeeker); ok {
+					http.ServeContent(w, r, "index.html", time.Time{}, seeker)
+				} else {
+					io.Copy(w, file)
+				}
+				return
+			}
 		}
 		if ssrProxy != nil {
 			ssrProxy.ServeHTTP(w, r)

@@ -109,11 +109,11 @@ function NavGroupItem({
                     onPointerLeave={() => setHovered(false)}
                     onClick={onClick}
                     className={cn(
-                        "relative flex size-11 items-center justify-center rounded-md transition-colors duration-150",
+                        "relative flex size-10 items-center justify-center rounded-sm transition-colors duration-150",
                         "outline-none focus-visible:ring-2 focus-visible:ring-black/50",
                         active
-                            ? "bg-white text-brand-main-700"
-                            : "hover:bg-bg-inverted/5 active:bg-bg-inverted/10 text-brand-main-200",
+                            ? "bg-brand-secondary-200 font-medium text-brand-secondary-800 hover:bg-brand-secondary-200 active:bg-brand-secondary-200"
+                            : "hover:bg-bg-inverted/5 active:bg-bg-inverted/10 text-brand-secondary-100",
                     )}
                 >
                     {Icon && (
@@ -156,7 +156,7 @@ function NavItem({ item }: { item: NavItemType | NavSubItemType }) {
     }, [pathname, href, exact, customIsActive]);
 
     return (
-        <div>
+        <div className='space-y-1'>
             <Link
                 to={items ? "." : (href as any)}
                 data-active={isActive}
@@ -173,17 +173,17 @@ function NavItem({ item }: { item: NavItemType | NavSubItemType }) {
                     }
                 }}
                 className={cn(
-                    "text-brand-main-50 group flex items-center justify-between rounded-sm p-2 text-sm leading-none transition-[background-color,color,font-weight] duration-75",
+                    "text-brand-main-50 group flex items-center justify-between rounded px-2 py-1.5 text-sm leading-none transition-[background-color,color,font-weight] duration-75",
                     "outline-none focus-visible:ring-2 focus-visible:ring-black/50",
                     isActive && !items
-                        ? "bg-white font-medium text-brand-main-700 hover:bg-brand-main-50 active:bg-white-50"
+                        ? "bg-brand-secondary-200 font-medium text-brand-secondary-800 hover:bg-brand-secondary-200 active:bg-brand-secondary-200"
                         : locked
                             ? "cursor-not-allowed opacity-75"
                             : "hover:bg-bg-inverted/5 active:bg-bg-inverted/10",
                 )}
                 aria-disabled={locked}
             >
-                <span className="flex items-center gap-2.5">
+                <span className="flex items-center gap-2">
                     {locked ? (
                         <Lock className="size-4" />
                     ) : (

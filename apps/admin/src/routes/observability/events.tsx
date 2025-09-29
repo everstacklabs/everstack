@@ -109,7 +109,7 @@ function Events() {
                 <div className="flex-shrink-0 border-b border-brand-main-600 bg-brand-main-950">
                     <table className="w-full caption-bottom text-sm text-white/90">
                         <TableHeader>
-                            <TableRow className="border-b border-brand-main-600">
+                            <TableRow className="text-left border-b border-brand-main-600">
                                 <TableHead className="w-2/5">ID</TableHead>
                                 <TableHead className="w-1/5">Type</TableHead>
                                 <TableHead className="w-1/5">API Key Hash</TableHead>

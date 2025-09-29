@@ -24,6 +24,16 @@ const router = createRouter({
   defaultPreloadStaleTime: 0,
 })
 
+// Handle trailing slash redirects on the client side
+if (typeof window !== 'undefined') {
+  const currentPath = window.location.pathname;
+  if (currentPath.endsWith('/') && currentPath !== '/') {
+    const newPath = currentPath.slice(0, -1);
+    window.history.replaceState(null, '', newPath + window.location.search);
+    window.location.reload();
+  }
+}
+
 // Register the router instance for type safety
 declare module '@tanstack/react-router' {
   interface Register {

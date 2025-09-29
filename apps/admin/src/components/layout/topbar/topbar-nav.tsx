@@ -10,19 +10,23 @@ export function TopbarNav() {
     const pageTitle = useMemo(() => {
         return pathname.split('/').pop()
     }, [pathname])
+
+    if (pathname === '/') return null;
+
     return (
         <header className={cn(
-            'z-40 w-full border-b-[1px] border-brand-main-500 rounded-tl-xl',
+            'z-40 w-full border-b-[1px] border-brand-main-500 rounded-tl-lg',
         )}>
             <div className="mx-auto px-3 py-3">
                 <div className="flex justify-start items-center">
                     <button
                         type="button"
                         aria-label="Toggle sidebar"
-                        className="md:hidden flex items-center justify-center   text-brand-main-50 mb-0.5 rounded-sm hover:bg-white/10 focus-visible:ring-2 p-0.5 focus-visible:ring-white/50"
+                        onClick={() => sidebarContext.setIsOpen(true)}
+                        className="md:hidden flex items-center justify-center text-brand-main-50 mb-0.5 rounded-sm hover:bg-white/10 focus-visible:ring-2 p-0.5 focus-visible:ring-white/50"
                     >
                         {/* simple hamburger */}
-                        <Iconify.Icon onClick={() => sidebarContext.setIsOpen(true)} icon="fluent:window-20-regular" className="rotate-270 h-5 w-5 text-brand-main-50" />
+                        <Iconify.Icon icon="fluent:window-20-regular" className="rotate-270 h-5 w-5 text-brand-main-50" />
                     </button>
 
                     <div className="flex items-center ml-2 text-lg font-semibold">
