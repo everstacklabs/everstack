@@ -101,3 +101,16 @@ message ValidateLicenseRequest {
 message ValidateLicenseResponse {
   bool valid = 1;
 }
+
+// GenerateActivationToken - Portal endpoint to generate activation tokens
+message GenerateActivationTokenRequest {
+  string tenant_id = 1;  // Tenant ID from authenticated portal session
+  string plan_tier = 2;  // free, basic, pro, enterprise
+  int32 ttl_seconds = 3; // Token validity duration (default: 600 = 10 minutes)
+}
+
+message GenerateActivationTokenResponse {
+  string activation_token = 1; // JWT token to be provided to gateway
+  string nonce = 2;            // Nonce for tracking (optional, for audit)
+  int64 expires_at = 3;        // Unix timestamp when token expires
+}

@@ -21,14 +21,25 @@ export function Provider({
       : undefined) ?? {}
   ) as Record<string, string | undefined>
 
-  const baseUrl = `${env.VITE_API_BASE_URL ?? 'http://localhost:8089'}${env.VITE_CONNECT_BASE_PATH ?? ''}`
+  // Force client-side API URL detection
+  const getBaseUrl = () => {
+    if (env.VITE_API_BASE_URL) {
+      return env.VITE_API_BASE_URL;
+    }
+
+
+    console.warn('[TanStack Provider] Window not available, using localhost fallback');
+    return 'http://localhost:8089';
+  };
+
+  const baseUrl = `${getBaseUrl()}${env.VITE_CONNECT_BASE_PATH ?? ''}`
   const apiKey = env.VITE_API_KEY
 
   const transport = createConnectTransport({
     baseUrl,
     useBinaryFormat: true,
     interceptors: [
-      (next) => async (req) => {
+      (next: (req: any) => Promise<any>) => async (req: any) => {
         if (apiKey) req.header.set('x-mf-api-key', apiKey)
         return next(req)
       },

@@ -15,7 +15,7 @@ export function TopbarNav() {
 
     return (
         <header className={cn(
-            'z-40 w-full border-b-[1px] border-brand-main-500 rounded-tl-lg',
+            'w-full border-b-[1px] border-brand-main-500 rounded-tl-lg',
         )}>
             <div className="mx-auto px-3 py-3">
                 <div className="flex justify-start items-center">

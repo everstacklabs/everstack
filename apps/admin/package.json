@@ -14,10 +14,11 @@
   },
   "dependencies": {
     "@iconify/react": "6.0.2",
-    "@everstack/ui": "workspace:*",
-    "@everstack/utils": "workspace:*",
     "@everstack/client": "workspace:*",
     "@everstack/proto": "workspace:*",
+    "@everstack/ui": "workspace:*",
+    "@everstack/utils": "workspace:*",
+    "@radix-ui/react-dialog": "^1.1.15",
     "@t3-oss/env-core": "^0.12.0",
     "@tailwindcss/vite": "^4.0.6",
     "@tanstack/match-sorter-utils": "^8.19.4",

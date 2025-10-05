@@ -12,12 +12,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 var (
 	uiDist = "apps/admin/dist"
-	uiURL  = "http://localhost:3000"
+	uiURL  = "http://localhost:3000" // Empty = serve from disk; set to "http://localhost:3000" for dev mode with hot reload
 	// Static configuration (prefer editing here over envs). Only MF_UI_PROXY_URL
 	// is read from the environment for dev proxying.
 	UIRootOverride         = ""                             // absolute/relative path; if empty, use uiDist
@@ -43,6 +42,30 @@ func NewSPAHandler() http.Handler {
 	if proxy != "" {
 		if u, err := url.Parse(proxy); err == nil {
 			rp := httputil.NewSingleHostReverseProxy(u)
+			// Customize the director to make requests appear as if they're coming from Vite's origin
+			originalDirector := rp.Director
+			rp.Director = func(req *http.Request) {
+				originalDirector(req)
+				// Set Origin to match Vite's dev server so it accepts the requests
+				req.Header.Set("Origin", u.String())
+				// Set Referer to Vite's origin as well
+				req.Header.Set("Referer", u.String()+"/")
+				// Preserve original host in X-Forwarded-Host for debugging
+				req.Header.Set("X-Forwarded-Host", req.Host)
+				// Allow Vite HMR WebSocket upgrade
+				if req.Header.Get("Upgrade") == "websocket" {
+					req.Header.Set("Connection", "Upgrade")
+				}
+			}
+			// Modify response headers to allow CORS from the Go server's origin
+			rp.ModifyResponse = func(resp *http.Response) error {
+				// Allow the browser to accept responses from the proxied Vite server
+				resp.Header.Set("Access-Control-Allow-Origin", "*")
+				resp.Header.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+				resp.Header.Set("Access-Control-Allow-Headers", "*")
+				resp.Header.Set("Access-Control-Allow-Credentials", "true")
+				return nil
+			}
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				rp.ServeHTTP(w, r)
 			})
@@ -266,20 +289,29 @@ func NewSPAHandler() http.Handler {
 		// 4) SPA fallback: prefer index.html if present; else SSR (if configured); else synthesize from Vite manifest (TanStack)
 		if exists("index.html") {
 			setNoCache(w.Header())
-			// Serve index.html directly for SPA routes instead of using fileServer
-			// to avoid directory redirect behavior
+			// Serve index.html directly for SPA routes and inject runtime env
 			file, err := fsys.Open("index.html")
 			if err == nil {
 				defer file.Close()
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				if stat, err := file.Stat(); err == nil {
-					w.Header().Set("Content-Length", fmt.Sprintf("%d", stat.Size()))
+				// Read file content
+				b, _ := io.ReadAll(file)
+				// Inject runtime env: window.__env with API base derived from request
+				scheme := "http"
+				if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+					scheme = "https"
 				}
-				if seeker, ok := file.(io.ReadSeeker); ok {
-					http.ServeContent(w, r, "index.html", time.Time{}, seeker)
+				host := r.Host
+				inject := fmt.Sprintf("<script>window.__env=Object.assign(window.__env||{}, {VITE_API_BASE_URL: '%s://%s'});</script>", scheme, host)
+				// Insert before closing head if present, else prepend
+				html := string(b)
+				if idx := strings.Index(strings.ToLower(html), "</head>"); idx != -1 {
+					html = html[:idx] + inject + html[idx:]
 				} else {
-					io.Copy(w, file)
+					html = inject + html
 				}
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Content-Length", fmt.Sprintf("%d", len(html)))
+				io.WriteString(w, html)
 				return
 			}
 		}

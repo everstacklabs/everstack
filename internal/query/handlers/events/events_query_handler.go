@@ -39,6 +39,7 @@ SELECT id,
        JSONExtractString(payload, 'api_key_hash')   AS api_key_hash,
        JSONExtractString(payload, 'correlation_id') AS correlation_id,
        toString(toDateTime(created_at))             AS created_at,
+	   	payload,
        payload_size_bytes,
        blob_id
 FROM everstack.events
@@ -90,7 +91,8 @@ LIMIT :limit`
 		var apiKeyHash sql.NullString
 		var correlationID sql.NullString
 		var blobID sql.NullString
-		if err := rows.Scan(&e.Id, &e.Type, &apiKeyHash, &correlationID, &e.CreatedAt, &e.PayloadSizeBytes, &blobID); err != nil {
+		var payload sql.NullString
+		if err := rows.Scan(&e.Id, &e.Type, &apiKeyHash, &correlationID, &e.CreatedAt, &payload, &e.PayloadSizeBytes, &blobID); err != nil {
 			return nil, err
 		}
 		if apiKeyHash.Valid {
@@ -101,6 +103,9 @@ LIMIT :limit`
 		}
 		if blobID.Valid {
 			e.BlobId = blobID.String
+		}
+		if payload.Valid {
+			e.Payload = []byte(payload.String)
 		}
 		resp.Events = append(resp.Events, &e)
 	}
@@ -119,6 +124,7 @@ SELECT id,
        JSONExtractString(payload, 'api_key_hash')   AS api_key_hash,
        JSONExtractString(payload, 'correlation_id') AS correlation_id,
        toString(toDateTime(created_at))             AS created_at,
+       payload,
        payload_size_bytes,
        blob_id
 FROM everstack.events
@@ -134,6 +140,7 @@ LIMIT 1`
 	var apiKeyHash sql.NullString
 	var correlationID sql.NullString
 	var blobID sql.NullString
+	var payload sql.NullString
 	if err := db.QueryRowxContext(ctx, bound, bindArgs...).Scan(
 		&e.Id, &e.Type, &apiKeyHash, &correlationID, &e.CreatedAt, &e.PayloadSizeBytes, &blobID,
 	); err != nil {
@@ -150,6 +157,9 @@ LIMIT 1`
 	}
 	if blobID.Valid {
 		e.BlobId = blobID.String
+	}
+	if payload.Valid {
+		e.Payload = []byte(payload.String)
 	}
 	return &eventspb.GetEventResponse{Event: &e}, nil
 }

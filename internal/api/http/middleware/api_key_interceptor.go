@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
+	http_util "github.com/everstacklabs/everstack/internal/api/http"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
@@ -65,6 +66,18 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Authorization header required", correlationID)
 				return
 			}
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Skip API key validation for Vite dev server assets (HMR, client, etc.)
+		if isViteDevServerPath(path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Allow missing API key when request is same-origin as the server (frontend served by this instance)
+		if isSameOriginRequest(r) || i.allowMissing {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -166,6 +179,59 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Call the next handler
 		next.ServeHTTP(w, r)
 	})
+}
+
+// isViteDevServerPath checks if the request is for Vite dev server assets
+// that should bypass API key validation during development
+func isViteDevServerPath(path string) bool {
+	vitePatterns := []string{
+		"/@vite/",
+		"/@react-refresh",
+		"/@fs/",
+		"/src/",
+		"/node_modules/",
+		"/@id/",
+		"/__vite_ping",
+	}
+	for _, pattern := range vitePatterns {
+		if strings.HasPrefix(path, pattern) || strings.Contains(path, pattern) {
+			return true
+		}
+	}
+	// Also allow common static assets
+	if strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".css") ||
+		strings.HasSuffix(path, ".tsx") || strings.HasSuffix(path, ".ts") ||
+		strings.HasSuffix(path, ".jsx") || strings.HasSuffix(path, ".map") {
+		return true
+	}
+	return false
+}
+
+// isSameOriginRequest returns true when the HTTP request originates from the same origin
+// (scheme + host[:port]) as the server handling the request. This allows skipping API key
+// validation for first-party browser calls to the embedded admin UI.
+func isSameOriginRequest(r *http.Request) bool {
+	dc := http_util.DomainContext(r.Context())
+	serverOrigin := dc.Origin()
+
+	// 1) Explicit Origin header match
+	if o := r.Header.Get(common.Origin); o != "" && o == serverOrigin {
+		return true
+	}
+	// 2) Referer matches server origin
+	if ref := r.Header.Get("Referer"); ref != "" && strings.HasPrefix(ref, serverOrigin+"/") {
+		return true
+	}
+	// 3) Same host handling (no Origin header for some same-origin requests)
+	// Compare requested host with instance/public host
+	if h := r.Host; h != "" && (h == dc.RequestedHost()) {
+		return true
+	}
+	// 4) Hint header sent by modern browsers for same-origin navigations
+	if sfs := r.Header.Get("Sec-Fetch-Site"); strings.EqualFold(sfs, "same-origin") {
+		return true
+	}
+	return false
 }
 
 func (i *APIKeyInterceptor) lookupCache(hash string) (bool, bool) {

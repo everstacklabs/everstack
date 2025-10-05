@@ -11,7 +11,8 @@ message Event {
   string correlation_id = 4;
   string created_at = 5; // ISO-8601
   uint64 payload_size_bytes = 6;
-  string blob_id = 7; // nullable on wire if not externalized
+  bytes payload = 7;
+  string blob_id = 8; // nullable on wire if not externalized
 }
 
 message ListEventsRequest {

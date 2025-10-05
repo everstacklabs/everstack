@@ -1,4 +1,4 @@
-import { cn } from "@/lib/utils.js"
+import { cn } from "../../lib/utils"
 import * as React from "react"
 
 function Table({ className, ...props }: React.ComponentProps<"table">) {
@@ -20,7 +20,7 @@ function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
   return (
     <thead
       data-slot="table-header"
-      className={cn("[&_tr]:border-b", className)}
+      className={cn("[&_tr]:border-b [&_tr]:border-b-brand-main-600", className)}
       {...props}
     />
   )
@@ -54,7 +54,7 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
     <tr
       data-slot="table-row"
       className={cn(
-        "bg-brand-main-600 hover:bg-muted/50 data-[state=selected]:bg-brand-main-500 border-b transition-colors",
+        "bg-brand-main-600 hover:bg-muted/50 data-[state=selected]:bg-brand-main-500 border-b border-b-brand-main-600 transition-colors",
         className
       )}
       {...props}

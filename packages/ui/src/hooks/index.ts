@@ -1,1 +1,1 @@
-export * from './use-media-query.js'
+export * from './use-media-query'

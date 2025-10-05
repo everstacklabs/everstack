@@ -22,11 +22,23 @@ const env = (
         ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
         : undefined) ?? {}
 ) as Record<string, string | undefined>
-const baseUrl = (env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:8089'
+
+// Force client-side API URL detection
+const getBaseUrl = () => {
+    if (env.VITE_API_BASE_URL) {
+        return env.VITE_API_BASE_URL;
+    }
+
+
+    console.warn('[Events Service] Window not available, using localhost fallback');
+    return 'http://localhost:8089';
+};
+
+const baseUrl = getBaseUrl()
 const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
 const API_KEY = env.VITE_API_KEY as string | undefined
 
-const apiKeyInterceptor = (next: any) => async (req: any) => {
+const apiKeyInterceptor = (next: (req: any) => Promise<any>) => async (req: any) => {
     if (API_KEY) {
         req.header.set('x-mf-api-key', API_KEY)
     }

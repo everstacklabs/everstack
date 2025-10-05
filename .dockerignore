@@ -79,6 +79,6 @@ competitive/
 high_volume/
 ramp/
 
-# Portal/frontend (not needed for backend)
+# Portal/frontend (not needed for backend builds, but apps/ needed for UI embedding)
 portal/
-apps/
+# apps/ - commented out to allow UI embedding builds

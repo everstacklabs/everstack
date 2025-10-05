@@ -13,11 +13,14 @@ service LicenseService {
   rpc UpdateLicense(UpdateLicenseRequest) returns (UpdateLicenseResponse);
   rpc DeleteLicense(DeleteLicenseRequest) returns (DeleteLicenseResponse);
   rpc ValidateLicense(ValidateLicenseRequest) returns (ValidateLicenseResponse);
+  rpc GenerateActivationToken(GenerateActivationTokenRequest) returns (GenerateActivationTokenResponse);
 }
 
-// InstanceService provides instance lifecycle and activation signing
+// InstanceService provides instance lifecycle, activation, and refresh
 service InstanceService {
   rpc CreateInstance(CreateInstanceRequest) returns (CreateInstanceResponse);
   rpc GetInstance(GetInstanceRequest) returns (GetInstanceResponse);
   rpc ActivateInstance(ActivateInstanceRequest) returns (ActivateInstanceResponse);
+  rpc RefreshInstance(RefreshInstanceRequest) returns (RefreshInstanceResponse);
+  rpc RevokeInstance(RevokeInstanceRequest) returns (RevokeInstanceResponse);
 }

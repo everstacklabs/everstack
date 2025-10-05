@@ -1,15 +1,9 @@
 import { createClientTransport } from "@everstack/client/web";
+import { getApiBaseUrl } from "@/utils/api-url";
 
 /** Returns a sane default base URL for API calls */
 export function getDefaultBaseUrl(): string {
-    const viteEnv = (typeof import.meta !== "undefined" && (import.meta as any).env) || undefined;
-    const nodeEnv = typeof process !== "undefined" && typeof process.env !== "undefined" ? process.env : undefined;
-    return (
-        (viteEnv?.VITE_API_BASE_URL as string | undefined) ||
-        (nodeEnv?.VITE_API_BASE_URL as string | undefined) ||
-        (nodeEnv?.API_BASE_URL as string | undefined) ||
-        "http://localhost:8089"
-    );
+    return getApiBaseUrl();
 }
 
 /**

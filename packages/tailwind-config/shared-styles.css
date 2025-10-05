@@ -30,3 +30,8 @@
   --color-brand-secondary-900: oklch(0.25 0.138 281.71);
   --color-brand-secondary-950: oklch(0.203 0.111 282.03);
 }
+
+.scrollbar-hide {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}

@@ -3,6 +3,7 @@ syntax = "proto3";
 package everstack.license.v1;
 
 import "google/protobuf/timestamp.proto";
+import "everstack/license/v1/license.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/license/v1;license";
 
@@ -40,19 +41,52 @@ message CreateInstanceResponse {
   Instance instance = 1;
 }
 
-// Activation request used by InstanceService.ActivateInstance
-message ActivateInstanceRequest {
-  string instance_id = 1; // plain instance_id (UUID v4)
-  google.protobuf.Timestamp issued_at = 2; // when the request was created
-  int32 version = 3; // schema/version for payload
-  string nonce = 4; // random nonce for replay protection
+// LicenseState represents the current state of a license for enforcement
+message LicenseState {
+  string instance_id = 1;
+  string tenant_id = 2;
+  LicenseType plan_tier = 3;
+  repeated FeatureFlag features = 4;
+  repeated UsageLimits usage_limits = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  int32 refresh_interval_secs = 7;
+  int32 grace_period_secs = 8;
+  LicenseStatus status = 9;
 }
 
-// Activation response returns a signed payload that the gateway can verify and store
+// Activation request from gateway with single-use token from portal
+message ActivateInstanceRequest {
+  string activation_token = 1; // JWT from portal (short-lived, single-use)
+  string device_fingerprint_hash = 2; // optional: SHA256(MAC+CPU+Disk)
+}
+
+// Activation response with instance binding and refresh token
 message ActivateInstanceResponse {
-  bytes signed_payload = 1; // canonical JSON bytes: {instance_id, issued_at, version, kid, nonce}
-  string signature = 2; // base64url(Ed25519(signature))
-  string kid = 3; // key id used to sign
+  string instance_id = 1;
+  string refresh_token = 2; // long-lived token for refresh calls
+  LicenseState license_state = 3;
+}
+
+// Refresh request to get updated license state
+message RefreshInstanceRequest {
+  string instance_id = 1;
+  string refresh_token = 2;
+  string device_fingerprint_hash = 3; // optional: must match activation
+}
+
+// Refresh response with updated license state
+message RefreshInstanceResponse {
+  LicenseState license_state = 1;
+}
+
+// Revoke request to disable an instance
+message RevokeInstanceRequest {
+  string instance_id = 1;
+  string reason = 2;
+}
+
+message RevokeInstanceResponse {
+  bool success = 1;
 }
 
 message GetInstanceRequest {
@@ -62,4 +96,3 @@ message GetInstanceRequest {
 message GetInstanceResponse {
   Instance instance = 1;
 }
-
