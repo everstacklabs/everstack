@@ -2,7 +2,7 @@ import { type Event } from '@everstack/proto/everstack/events/v1/events_service_
 import { Maximize2, ui } from '@everstack/ui';
 import { JsonBlock } from '@everstack/ui/components';
 import { useState } from 'react';
-import { transformEventForUser, getEventTypeLabel, isEventVisibleToUser, formatTimestamp } from '@/lib/event-transform';
+import { transformEventForUser, getEventTypeLabel, isEventVisibleToUser } from '@/lib/event-transform';
 
 export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
     const { Table, TableHeader, TableHead, TableRow, TableCell, TableBody, Dialog, DialogContent, DialogTitle } = ui;
