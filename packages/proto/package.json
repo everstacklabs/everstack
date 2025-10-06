@@ -75,6 +75,7 @@
   },
   "sideEffects": false,
   "scripts": {
+    "build": "buf generate ../../proto",
     "generate": "buf generate ../../proto",
     "clean": "rm -rf everstack .turbo node_modules google protoc-gen-openapiv2 validate cjs types es esquery"
   },
