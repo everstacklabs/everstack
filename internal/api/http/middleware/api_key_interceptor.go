@@ -70,6 +70,19 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 
+		// Allow instance activation without API key (needed before gateway is activated)
+		if strings.Contains(path, "/gateway/instance/activate") ||
+			strings.Contains(path, "/gateway/instance/status") ||
+			strings.Contains(path, "/ActivateGatewayInstance") ||
+			strings.Contains(path, "/GetGatewayInstanceStatus") {
+			logger.WithFields(map[string]interface{}{
+				"path":           path,
+				"correlation_id": correlationID,
+			}).Info("Bypassing API key validation for instance activation endpoint")
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		// Skip API key validation for Vite dev server assets (HMR, client, etc.)
 		if isViteDevServerPath(path) {
 			next.ServeHTTP(w, r)

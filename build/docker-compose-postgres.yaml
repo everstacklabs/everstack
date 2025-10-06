@@ -19,6 +19,16 @@ services:
       retries: 5
       start_period: "20s"
 
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: everstack
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: clickhouse
+    ports:
+      - "8124:8123"
+      - "9001:9000"
 
 volumes:
   postgres-data:

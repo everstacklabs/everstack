@@ -1,5 +1,5 @@
 import { createClientTransport } from "@everstack/client/web";
-import { getApiBaseUrl } from "@/utils/api-url";
+import { getApiBaseUrl } from "@/lib/api-url";
 
 /** Returns a sane default base URL for API calls */
 export function getDefaultBaseUrl(): string {

@@ -93,6 +93,26 @@ func gitCommitDateISO() string {
 	return execGit("show", "-s", "--format=%cI", "HEAD")
 }
 
+// readVersionFile reads the version from .github/version file if it exists
+func readVersionFile() string {
+	// Try current directory first
+	data, err := os.ReadFile(".github/version")
+	if err == nil {
+		return strings.TrimSpace(string(data))
+	}
+
+	// Try finding git root and reading from there
+	gitRoot := execGit("rev-parse", "--show-toplevel")
+	if gitRoot != "" {
+		data, err = os.ReadFile(gitRoot + "/.github/version")
+		if err == nil {
+			return strings.TrimSpace(string(data))
+		}
+	}
+
+	return ""
+}
+
 func execGit(args ...string) string {
 	cmd := exec.Command("git", args...)
 	out, err := cmd.Output()

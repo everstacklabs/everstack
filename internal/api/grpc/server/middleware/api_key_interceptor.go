@@ -35,7 +35,7 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 		// Ensure correlation ID
 		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
 		proc := req.Spec().Procedure
-		logger.WithFields("procedure", proc, "correlation_id", correlationID, "allow_missing", i.allowMissing).Info("API key unary interceptor")
+		logger.WithFields("procedure", proc, "correlation_id", correlationID, "allow_missing", i.allowMissing).Debug("API key unary interceptor")
 
 		// Special-case: allow CreateApiKey via Authorization only; do not require API-key header
 		if strings.HasSuffix(proc, "/CreateApiKey") {
@@ -44,6 +44,21 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 				err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
 				return nil, err
 			}
+			resp, err := next(ctx, req)
+			if err != nil {
+				wrapped := connect.NewError(connect.CodeUnknown, err)
+				wrapped.Meta().Set(correlation.CorrelationIDHeader, correlationID)
+				return nil, wrapped
+			}
+			if resp != nil {
+				resp.Header().Set(correlation.CorrelationIDHeader, correlationID)
+			}
+			return resp, nil
+		}
+
+		// Allow instance activation endpoints without API key (needed before gateway is activated)
+		if strings.HasSuffix(proc, "/ActivateGatewayInstance") || strings.HasSuffix(proc, "/GetGatewayInstanceStatus") {
+			logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation for instance activation endpoint")
 			resp, err := next(ctx, req)
 			if err != nil {
 				wrapped := connect.NewError(connect.CodeUnknown, err)
@@ -112,13 +127,19 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 		// Ensure correlation ID
 		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
 		proc := conn.Spec().Procedure
-		logger.WithFields("procedure", proc, "correlation_id", correlationID, "allow_missing", i.allowMissing).Info("API key stream interceptor")
+		logger.WithFields("procedure", proc, "correlation_id", correlationID, "allow_missing", i.allowMissing).Debug("API key stream interceptor")
 
 		// Special-case: allow CreateApiKey via Authorization only
 		if strings.HasSuffix(proc, "/CreateApiKey") {
 			if !hasAuthBearer(conn.RequestHeader()) {
 				return connect.NewError(connect.CodeUnauthenticated, mferrors.CreateEverstackError(nil, "Authorization header required", ""))
 			}
+			return next(ctx, conn)
+		}
+
+		// Allow instance activation endpoints without API key (needed before gateway is activated)
+		if strings.HasSuffix(proc, "/ActivateGatewayInstance") || strings.HasSuffix(proc, "/GetGatewayInstanceStatus") {
+			logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation for instance activation endpoint (streaming)")
 			return next(ctx, conn)
 		}
 
@@ -153,7 +174,7 @@ func (i *APIKeyConnectInterceptor) WrapStreamingClient(next connect.StreamingCli
 	return func(ctx context.Context, spec connect.Spec) connect.StreamingClientConn {
 		// Ensure correlation ID for client-side streaming
 		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
-		logger.WithFields("procedure", spec.Procedure, "correlation_id", correlationID).Info("API key client stream interceptor")
+		logger.WithFields("procedure", spec.Procedure, "correlation_id", correlationID).Debug("API key client stream interceptor")
 		return next(ctx, spec)
 	}
 }
@@ -163,7 +184,7 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
 		// Ensure correlation ID
 		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
-		logger.WithFields("procedure", conn.Spec().Procedure, "correlation_id", correlationID, "allow_missing", i.allowMissing).Info("API key handler stream interceptor")
+		logger.WithFields("procedure", conn.Spec().Procedure, "correlation_id", correlationID, "allow_missing", i.allowMissing).Debug("API key handler stream interceptor")
 
 		// Validate API key from initial request headers and DB
 		if hasAuthBearer(conn.RequestHeader()) {

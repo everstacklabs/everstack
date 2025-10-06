@@ -56,4 +56,28 @@ service GatewayService {
       body: "*"
     };
   }
+
+  // Admin endpoints for Gateway instance management
+  rpc ActivateGatewayInstance(ActivateGatewayInstanceRequest) returns (ActivateGatewayInstanceResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Gateway instance activated successfully"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/gateway/instance/activate"
+      body: "*"
+    };
+  }
+
+  rpc GetGatewayInstanceStatus(GetGatewayInstanceStatusRequest) returns (GetGatewayInstanceStatusResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Gateway instance status"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/gateway/instance/status"};
+  }
 }

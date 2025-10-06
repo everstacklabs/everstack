@@ -13,4 +13,8 @@ const (
 	PrimaryDB
 	// LicenseEnforcer stores a shared *LicenseEnforcer for HTTP/proxy reuse.
 	LicenseEnforcer
+	// InstanceManager stores *instance.Manager for gateway activation.
+	InstanceManager
+	// LicenseServiceURL stores the URL of the license service for activation calls.
+	LicenseServiceURL
 )

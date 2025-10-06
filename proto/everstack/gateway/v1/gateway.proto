@@ -4,6 +4,8 @@ package everstack.gateway.v1;
 
 import "google/api/annotations.proto";
 import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+import "everstack/license/v1/instance.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1;gateway";
 
@@ -26,4 +28,57 @@ message ProviderModels {
 message ListModelsRequest {}
 message ListModelsResponse {
   repeated ProviderModels providers = 1;
+}
+
+// Gateway instance activation messages (called by Admin UI)
+message ActivateGatewayInstanceRequest {
+  // The activation token obtained from the cloud portal
+  string activation_token = 1;
+
+  // Optional device fingerprint for additional security
+  string device_fingerprint_hash = 2;
+}
+
+message ActivateGatewayInstanceResponse {
+  // Activation status
+  string status = 1;
+
+  // Instance ID assigned by the License Service
+  string instance_id = 2;
+
+  // Tenant ID for multi-tenant tracking
+  string tenant_id = 3;
+
+  // Plan tier (free, pro, enterprise)
+  string plan_tier = 4;
+
+  // When the instance was activated
+  google.protobuf.Timestamp activated_at = 5;
+
+  // When the license expires (if applicable)
+  google.protobuf.Timestamp expires_at = 6;
+}
+
+message GetGatewayInstanceStatusRequest {
+  // Empty request - returns current status
+}
+
+message GetGatewayInstanceStatusResponse {
+  // Status: "active" or "inactive"
+  string status = 1;
+
+  // Whether the gateway is activated
+  bool activated = 2;
+
+  // Instance ID (only if activated)
+  string instance_id = 3;
+
+  // When the instance was activated (only if activated)
+  google.protobuf.Timestamp activated_at = 4;
+
+  // Current license state (only if activated)
+  everstack.license.v1.LicenseState license_state = 5;
+
+  // Human-readable message
+  string message = 6;
 }

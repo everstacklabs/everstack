@@ -19,7 +19,7 @@ const codeBlockData = (code: any) => [
     }
 ]
 
-export const JsonBlock = ({ code }: { code: string }) => (
+export const JsonBlock = ({ code }: { code: Record<string, unknown> }) => (
     <CodeBlock data={codeBlockData(code)} defaultValue={(codeBlockData(code)[0]?.language ?? 'json') as BundledLanguage}>
         <CodeBlockBody>
             {(item) => (

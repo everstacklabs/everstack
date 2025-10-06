@@ -2,11 +2,20 @@ import { type Event } from '@everstack/proto/everstack/events/v1/events_service_
 import { Maximize2, ui } from '@everstack/ui';
 import { JsonBlock } from '@everstack/ui/components';
 import { useState } from 'react';
+import { transformEventForUser, getEventTypeLabel, isEventVisibleToUser, formatTimestamp } from '@/lib/event-transform';
 
 export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
-    const { Table, TableHeader, TableHead, TableRow, TableCell, TableBody, Dialog, DialogContent, DialogTitle } = ui;
+    const { Table, TableHeader, TableHead, TableRow, TableCell, TableBody, Dialog, DialogContent, DialogTitle, Badge } = ui;
     const [isExpanded, setIsExpanded] = useState(false);
     const [currentRowId, setCurrentRowId] = useState<string | null>(null);
+
+    // Filter and transform events for user display
+    const userEvents = pageEvents
+        .filter(event => isEventVisibleToUser(event.type))
+        .map(event => ({
+            original: event,
+            transformed: transformEventForUser(event)
+        }));
     const formatPayload = (payload: number[] | Uint8Array) => {
         if (!payload || payload.length === 0) {
             return '-';
@@ -40,33 +49,7 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
         }
     };
 
-    const parsePayload = (payload?: number[] | Uint8Array | null) => {
-        if (!payload || payload.length === 0) return '-';
-
-        const bytes = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
-        let decoded = new TextDecoder().decode(bytes);
-
-        const trimmed = decoded.trim();
-        if (/^\[\s*\d+(?:\s*,\s*\d+)*\s*\]$/.test(trimmed)) {
-            try {
-                const arr: number[] = JSON.parse(trimmed);
-                decoded = new TextDecoder().decode(new Uint8Array(arr));
-            } catch {
-                // ignore and keep original decoded
-            }
-        }
-
-        try {
-            return JSON.parse(decoded);
-        } catch {
-            return decoded;
-        }
-    };
-
     const handleDialogClose = () => {
-        if (currentRowId !== null) {
-            setCurrentRowId(null);
-        }
         setIsExpanded(false);
     };
 
@@ -81,7 +64,7 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
             <Table className='w-full h-full flex flex-col min-w-max min-h-0'>
                 <TableHeader className='flex-shrink-0 w-full bg-brand-main-950'>
                     <TableRow className='flex w-full border-b border-brand-main-600 hover:bg-transparent'>
-                        <TableHead className='px-4 flex items-center font-medium text-white/90 bg-brand-main-950 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: '150px', width: '150px' }}>
+                        <TableHead className='px-4 flex items-center font-medium text-white/90 bg-brand-main-950 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: '200px', width: '150px' }}>
                             Type
                         </TableHead>
                         <TableHead className='px-4 flex items-center font-medium overflow-clip text-white/90 bg-brand-main-950 [&:has([role=checkbox])]:pr-0 flex-1 shrink-0' style={{ minWidth: '300px', width: '300px' }}>
@@ -110,7 +93,7 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
                                 key={event.id}
                                 className='flex w-full border-b border-white/5 py-1'
                             >
-                                <TableCell className='px-4 flex items-center text-white/90 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: '150px', width: '150px' }}>
+                                <TableCell className='px-4 flex items-center text-white/90 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: '200px', width: '150px' }}>
                                     <span className='break-words'>{event.type}</span>
                                 </TableCell>
                                 <TableCell className='px-4 flex-1 items-start overflow-auto scrollbar-hide text-white/90 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: 'auto', width: '300px' }} onMouseEnter={() => {
@@ -146,17 +129,30 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
                     <DialogContent className='w-[700px]'>
                         <DialogTitle>
                             <div className='text-lg font-semibold flex justify-between items-center gap-1'>
-                                {pageEvents.find((e) => e.id === currentRowId)?.type}
+                                {(() => {
+                                    const userEvent = userEvents.find(({ original }) => original.id === currentRowId)
+                                    return userEvent ? getEventTypeLabel(userEvent.original.type) : 'Event Details'
+                                })()}
                             </div>
                             <div className='text-xs text-white/70'>
-                                {pageEvents.find((e) => e.id === currentRowId)?.createdAt}
+                                {(() => {
+                                    const userEvent = userEvents.find(({ original }) => original.id === currentRowId)
+                                    return userEvent?.transformed.createdAt
+                                })()}
                             </div>
+                            {(() => {
+                                const userEvent = userEvents.find(({ original }) => original.id === currentRowId)
+                                return userEvent?.transformed.message && (
+                                    <div className='text-sm text-white/80 mt-2'>
+                                        {userEvent.transformed.message}
+                                    </div>
+                                )
+                            })()}
                         </DialogTitle>
-                        {/* <JsonPrettify
-                            json={parsePayload(pageEvents.find((e) => e.id === currentRowId)?.payload)}
-                        /> */}
                         <JsonBlock
-                            code={parsePayload(pageEvents.find((e) => e.id === currentRowId)?.payload)}
+                            code={
+                                userEvents.find(({ original }) => original.id === currentRowId)?.transformed.displayData || {}
+                            }
                         />
                     </DialogContent>
                 </Dialog>

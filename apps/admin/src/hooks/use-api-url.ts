@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { getApiBaseUrl } from '@/utils/api-url';
+import { getApiBaseUrl } from '@/lib/api-url';
 
 /**
  * React hook to get the API base URL.

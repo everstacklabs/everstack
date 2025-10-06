@@ -1,5 +1,6 @@
 import { createServerTransport } from '@/server'
 import { createClientFor, create } from '@everstack/client'
+import { getApiBaseUrl } from '@/lib/api-url'
 import { EventsService } from '@everstack/proto/everstack/events/v1/events_service_pb'
 import type {
     ListEventsRequest,
@@ -23,18 +24,7 @@ const env = (
         : undefined) ?? {}
 ) as Record<string, string | undefined>
 
-// Force client-side API URL detection
-const getBaseUrl = () => {
-    if (env.VITE_API_BASE_URL) {
-        return env.VITE_API_BASE_URL;
-    }
-
-
-    console.warn('[Events Service] Window not available, using localhost fallback');
-    return 'http://localhost:8089';
-};
-
-const baseUrl = getBaseUrl()
+const baseUrl = getApiBaseUrl()
 const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
 const API_KEY = env.VITE_API_KEY as string | undefined
 

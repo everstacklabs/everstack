@@ -124,6 +124,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sharedLE.Start(ctx.Done())
 	}
 
+	var instanceMgr *instance.Manager
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		actCfg := instance.Config{}
 		if svcCfg, err := servicescfg.Load(""); err == nil {
@@ -131,10 +132,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			actCfg.PlatformAPIKey = act.PlatformAPIKey
 			actCfg.InstanceSalt = act.InstanceSalt
 		}
-		mgr := instance.NewManager(initRes.Primary.RW, actCfg)
+		instanceMgr = instance.NewManager(initRes.Primary.RW, actCfg)
+		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil && sys.CommandBus != nil {
+		}
 		// Ensure there is at least one pending/active instance row
-		_ = mgr.EnsureOne(ctx)
-		mgr.Start(ctx)
+		_ = instanceMgr.EnsureOne(ctx)
+
 	}
 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
