@@ -16,7 +16,7 @@ import (
 
 var (
 	uiDist = "apps/admin/dist"
-	uiURL  = "http://localhost:3000" // Empty = serve from disk; set to "http://localhost:3000" for dev mode with hot reload
+	uiURL  = "" // Empty = serve from disk (production); set MF_UI_PROXY_URL="http://localhost:3000" for dev hot reload
 	// Static configuration (prefer editing here over envs). Only MF_UI_PROXY_URL
 	// is read from the environment for dev proxying.
 	UIRootOverride         = ""                             // absolute/relative path; if empty, use uiDist

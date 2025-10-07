@@ -2,7 +2,7 @@ server:
   config:
     port: 8089 # MF_SERVER_PORT
     external_port: 8089 # MF_SERVER_EXTERNAL_PORT
-    external_domain: localhost # MF_SERVER_EXTERNAL_DOMAIN
+    external_domain: 100.64.0.1 # MF_SERVER_EXTERNAL_DOMAIN
 
   log:
     level: trace # MF_LOG_LEVEL
