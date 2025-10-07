@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	uiDist = "apps/admin/dist"
-	uiURL  = "" // Empty = serve from disk (production); set MF_UI_PROXY_URL="http://localhost:3000" for dev hot reload
+	uiDist = "ui/dist" // In Docker: /app/ui/dist; Local dev: apps/admin/dist (set via MF_UI_DIST)
+	uiURL  = ""        // Empty = serve from disk (production); set MF_UI_PROXY_URL="http://localhost:3000" for dev hot reload
 	// Static configuration (prefer editing here over envs). Only MF_UI_PROXY_URL
 	// is read from the environment for dev proxying.
 	UIRootOverride         = ""                             // absolute/relative path; if empty, use uiDist
@@ -85,8 +85,12 @@ func NewSPAHandler() http.Handler {
 	// Select root directory
 	var root string
 	{
+		// Check MF_UI_DIST env var for runtime override (e.g., local dev)
+		envDist := strings.TrimSpace(os.Getenv("MF_UI_DIST"))
+
 		candidates := []string{
 			strings.TrimSpace(UIRootOverride),
+			envDist,
 			uiDist,
 		}
 		for _, c := range candidates {
