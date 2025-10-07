@@ -11,6 +11,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/api/common"
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
+	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
@@ -22,11 +23,15 @@ import (
 // APIKeyConnectInterceptor implements connect.Interceptor for both unary and streaming RPCs.
 type APIKeyConnectInterceptor struct {
 	allowMissing bool
+	policy       *apilic.Policy
 }
 
 // NewAPIKeyInterceptor constructs an interceptor that enforces API key presence and injects correlation IDs.
 func NewAPIKeyInterceptor(allowMissing bool) *APIKeyConnectInterceptor {
-	return &APIKeyConnectInterceptor{allowMissing: allowMissing}
+	return &APIKeyConnectInterceptor{
+		allowMissing: allowMissing,
+		policy:       apilic.FromGlobal(),
+	}
 }
 
 // WrapUnary implements connect.Interceptor for unary RPCs.
@@ -56,9 +61,9 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 			return resp, nil
 		}
 
-		// Allow instance activation endpoints without API key (needed before gateway is activated)
-		if strings.HasSuffix(proc, "/ActivateGatewayInstance") || strings.HasSuffix(proc, "/GetGatewayInstanceStatus") {
-			logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation for instance activation endpoint")
+		// Check policy-based bypass (configured in services/config/config.yaml)
+		if i.policy != nil && i.policy.ShouldBypassProcedure(proc) {
+			logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation per policy")
 			resp, err := next(ctx, req)
 			if err != nil {
 				wrapped := connect.NewError(connect.CodeUnknown, err)
@@ -137,9 +142,9 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 			return next(ctx, conn)
 		}
 
-		// Allow instance activation endpoints without API key (needed before gateway is activated)
-		if strings.HasSuffix(proc, "/ActivateGatewayInstance") || strings.HasSuffix(proc, "/GetGatewayInstanceStatus") {
-			logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation for instance activation endpoint (streaming)")
+		// Check policy-based bypass (configured in services/config/config.yaml)
+		if i.policy != nil && i.policy.ShouldBypassProcedure(proc) {
+			logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation per policy (streaming)")
 			return next(ctx, conn)
 		}
 

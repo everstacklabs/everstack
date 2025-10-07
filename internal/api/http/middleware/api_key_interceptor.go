@@ -9,6 +9,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/api/common"
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
+	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
@@ -26,15 +27,17 @@ const (
 // APIKeyInterceptor validates API keys and adds correlation IDs
 type APIKeyInterceptor struct {
 	allowMissing bool
+	policy       *apilic.Policy
 	cache        map[string]apiKeyCacheEntry
 	mu           sync.RWMutex
 	cacheTTL     time.Duration
 }
 
-// NewAPIKeyInterceptor creates a new API key interceptor
+// NewAPIKeyInterceptor creates a new API key interceptor with policy loaded from global config
 func NewAPIKeyInterceptor(allowMissing bool) *APIKeyInterceptor {
 	return &APIKeyInterceptor{
 		allowMissing: allowMissing,
+		policy:       apilic.FromGlobal(),
 		cache:        make(map[string]apiKeyCacheEntry, 1024),
 		cacheTTL:     60 * time.Second,
 	}
@@ -70,15 +73,11 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 
-		// Allow instance activation without API key (needed before gateway is activated)
-		if strings.Contains(path, "/gateway/instance/activate") ||
-			strings.Contains(path, "/gateway/instance/status") ||
-			strings.Contains(path, "/ActivateGatewayInstance") ||
-			strings.Contains(path, "/GetGatewayInstanceStatus") {
+		if i.policy != nil && i.policy.ShouldBypassPath(path) {
 			logger.WithFields(map[string]interface{}{
 				"path":           path,
 				"correlation_id": correlationID,
-			}).Info("Bypassing API key validation for instance activation endpoint")
+			}).Debug("Bypassing API key validation per policy")
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -321,5 +320,14 @@ func (i *APIKeyInterceptor) writeErrorResponse(w http.ResponseWriter, statusCode
 // WithAPIKeyValidation is a convenience function that creates an interceptor and wraps a handler
 func WithAPIKeyValidation(next http.Handler, allowMissing bool) http.Handler {
 	interceptor := NewAPIKeyInterceptor(allowMissing)
+	return interceptor.WithAPIKeyValidation(next)
+}
+
+// WithAPIKeyValidationAndPolicy creates an interceptor with a custom policy
+func WithAPIKeyValidationAndPolicy(next http.Handler, allowMissing bool, policy *apilic.Policy) http.Handler {
+	interceptor := NewAPIKeyInterceptor(allowMissing)
+	if policy != nil {
+		interceptor.policy = policy
+	}
 	return interceptor.WithAPIKeyValidation(next)
 }
