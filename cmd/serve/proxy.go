@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -51,6 +52,33 @@ func wireReverseProxies(ctx context.Context, apis *api.API, router *mux.Router) 
 	return true
 }
 
+// expandEnvVar expands environment variables in the format ${VAR_NAME} or $VAR_NAME
+// If the variable is not set, it returns the original string or a fallback if provided
+func expandEnvVar(value string) string {
+	// Support ${VAR_NAME:default} syntax for fallback values
+	if strings.HasPrefix(value, "${") && strings.HasSuffix(value, "}") {
+		inner := value[2 : len(value)-1]
+		parts := strings.SplitN(inner, ":", 2)
+		envKey := strings.TrimSpace(parts[0])
+		fallback := ""
+		if len(parts) > 1 {
+			fallback = parts[1]
+		}
+		if envVal := os.Getenv(envKey); envVal != "" {
+			return envVal
+		}
+		return fallback
+	}
+	// Support $VAR_NAME syntax
+	if strings.HasPrefix(value, "$") {
+		envKey := strings.TrimPrefix(value, "$")
+		if envVal := os.Getenv(envKey); envVal != "" {
+			return envVal
+		}
+	}
+	return value
+}
+
 // loadProxySpecs parses defaults.server YAML from viper and extracts enabled proxy specs.
 func loadProxySpecs() []proxySpec {
 	data := strings.TrimSpace(viper.GetString("defaults.server"))
@@ -78,9 +106,14 @@ func loadProxySpecs() []proxySpec {
 		enabled, _ := p["enabled"].(bool)
 		prefix, _ := p["mount_prefix"].(string)
 		upstream, _ := p["upstream"].(string)
+
+		// Expand environment variables in upstream URL
+		upstream = expandEnvVar(upstream)
+
 		if !enabled || strings.TrimSpace(prefix) == "" || strings.TrimSpace(upstream) == "" {
 			continue
 		}
+		logger.WithFields("proxy", name, "prefix", prefix, "upstream", upstream).Info("registering reverse proxy")
 		out = append(out, proxySpec{name: name, prefix: prefix, upstream: upstream})
 	}
 	return out
