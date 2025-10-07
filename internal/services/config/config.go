@@ -30,6 +30,10 @@ func Load(path string) (*ServicesConfig, error) {
 		path = defaultPath()
 	}
 	vp.SetConfigFile(path)
+
+	vp.AutomaticEnv()
+	vp.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+
 	var out ServicesConfig
 	if err := vp.Unmarshal(&out); err != nil {
 		return nil, err
