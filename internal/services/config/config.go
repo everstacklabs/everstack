@@ -34,6 +34,12 @@ func Load(path string) (*ServicesConfig, error) {
 	vp.AutomaticEnv()
 	vp.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 
+	// Merge into global Viper so policy.FromGlobal() can access bypass rules
+	globalViper := viper.GetViper()
+	for _, key := range vp.AllKeys() {
+		globalViper.Set(key, vp.Get(key))
+	}
+
 	var out ServicesConfig
 	if err := vp.Unmarshal(&out); err != nil {
 		return nil, err

@@ -203,6 +203,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}})
 	}
 
+	// Initialize registry BEFORE registering services so all services get proper interceptors
+	apis.SetRegistry(registry.New(registry.AuthPolicy{
+		JWTServices: []string{""},
+	}))
+
 	if err := apis.RegisterService(ctx, everstackv1.CreateServer(apis.ListGrpcMethods, apis.ListGrpcServices)); err != nil {
 		return nil, err
 	}
@@ -271,10 +276,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}
 	}
-
-	apis.SetRegistry(registry.New(registry.AuthPolicy{
-		JWTServices: []string{""},
-	}))
 
 	// Reverse proxy for internal services based on defaults server.yaml (generic)
 	reflectionEnabled := wireReverseProxies(ctx, apis, router)
