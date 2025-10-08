@@ -13,10 +13,7 @@ export function getApiBaseUrl(): string {
     }
     // Prefer same-origin (window) when available
     if (typeof window !== "undefined" && window.location) {
-        const protocol = window.location.protocol
-        const hostname = window.location.hostname
-        const detectedUrl = `${protocol}//${hostname}:8089`
-        console.log('[API URL] Using window.location:', detectedUrl);
+        const detectedUrl = `${window.location.protocol}//${window.location.host}`
         return detectedUrl
     }
     // Fallback to explicit env if provided and not localhost
@@ -41,21 +38,16 @@ export function getApiBaseUrl(): string {
 export function getClientApiBaseUrl(): string {
     // Force client-side detection by checking for window again
     if (typeof window === "undefined") {
-        console.warn('[Client API URL] Called on server-side, returning localhost fallback');
         return 'http://localhost:8089';
     }
 
     // Use the same detection logic but ensure we're client-side
     const env = (window as any).__env__ || {};
     if (env.VITE_API_BASE_URL) {
-        console.log('[Client API URL] Using window.__env__.VITE_API_BASE_URL:', env.VITE_API_BASE_URL);
         return env.VITE_API_BASE_URL;
     }
 
-    const protocol = window.location.protocol;
-    const hostname = window.location.hostname;
-    const detectedUrl = `${protocol}//${hostname}:8089`;
+    const detectedUrl = `${window.location.protocol}//${window.location.host}`;
 
-    console.log('[Client API URL] Detected URL:', detectedUrl);
     return detectedUrl;
 }

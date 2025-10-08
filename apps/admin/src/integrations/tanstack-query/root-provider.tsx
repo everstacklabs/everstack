@@ -39,8 +39,14 @@ export function Provider({
     baseUrl,
     useBinaryFormat: true,
     interceptors: [
+      // Only add API key if explicitly provided (not needed for same-origin requests)
       (next: (req: any) => Promise<any>) => async (req: any) => {
-        if (apiKey) req.header.set('x-mf-api-key', apiKey)
+        if (apiKey) {
+          req.header.set('x-mf-api-key', apiKey)
+          console.log('[Transport] Using explicit API key')
+        } else {
+          console.log('[Transport] No API key - relying on same-origin bypass')
+        }
         return next(req)
       },
     ],
