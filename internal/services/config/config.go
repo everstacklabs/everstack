@@ -1,11 +1,21 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"strings"
 
 	"github.com/spf13/viper"
 )
+
+// Global embedded defaults (set by cmd/everstack.go)
+var embeddedServicesDefaults []byte
+
+// SetEmbeddedDefaults sets the embedded services configuration defaults.
+// This should be called early in the application startup (from cmd/everstack.go).
+func SetEmbeddedDefaults(defaults []byte) {
+	embeddedServicesDefaults = defaults
+}
 
 type SecurityPolicy struct {
 	BypassServices []string `mapstructure:"bypass_services" yaml:"bypass_services"`
@@ -26,10 +36,21 @@ type ServicesConfig struct {
 
 func Load(path string) (*ServicesConfig, error) {
 	vp := viper.New()
+	vp.SetConfigType("yaml")
+
+	// 1. First, load embedded defaults if available (baked into binary)
+	if len(embeddedServicesDefaults) > 0 {
+		if err := vp.ReadConfig(bytes.NewReader(embeddedServicesDefaults)); err != nil {
+			return nil, err
+		}
+	}
+
 	if strings.TrimSpace(path) == "" {
 		path = defaultPath()
 	}
 	vp.SetConfigFile(path)
+	// Don't fail if file doesn't exist - embedded defaults are sufficient
+	_ = vp.MergeInConfig()
 
 	vp.AutomaticEnv()
 	vp.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))

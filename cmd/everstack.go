@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/serve"
 	"github.com/everstacklabs/everstack/cmd/version"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	"github.com/everstacklabs/everstack/internal/updatecheck"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -39,6 +40,9 @@ var (
 
 	//go:embed config/gateway/defaults/agents.yaml
 	agentsDefaults []byte
+
+	//go:embed config/services/defaults/services.yaml
+	servicesDefaults []byte
 )
 
 func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server) *cobra.Command {
@@ -71,6 +75,9 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 
 	rootCmd.PersistentFlags().StringArrayVar(&configFiles, "config", nil, "path to config file to overwrite system defaults")
 	rootCmd.PersistentFlags().BoolVar(&noUpdateCheck, "no-update-check", false, "disable automatic update checks (env: MF_NO_UPDATE_CHECK)")
+
+	// Set embedded services defaults (security policies, activation, etc.)
+	servicescfg.SetEmbeddedDefaults(servicesDefaults)
 
 	// Create embedded defaults from the go:embed data
 	embeddedDefaults := &serve.EmbeddedDefaults{
