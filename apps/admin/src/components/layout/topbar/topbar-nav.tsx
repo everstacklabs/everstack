@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils'
 import { useLocation } from '@tanstack/react-router'
-import { useContext, useMemo } from 'react'
+import { useContext } from 'react'
 import { SideNavContext } from '../main-nav'
 import { Iconify } from '@everstack/ui'
 import { TopbarActions } from './topbar-actions'

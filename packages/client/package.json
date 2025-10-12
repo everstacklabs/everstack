@@ -76,6 +76,7 @@
     "@bufbuild/protocompile": "^0.0.1",
     "@everstack/typescript-config": "workspace:*",
     "@types/node": "^24.0.14",
+    "@everstack/eslint-config": "workspace:*",
     "@typescript-eslint/eslint-plugin": "^8.15.0",
     "@typescript-eslint/parser": "^8.15.0",
     "eslint": "^8.57.0",

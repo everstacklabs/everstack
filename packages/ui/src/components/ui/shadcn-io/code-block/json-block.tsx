@@ -6,12 +6,11 @@ import {
     CodeBlockBody,
     CodeBlockContent,
     CodeBlockCopyButton,
-    CodeBlockHeader,
     CodeBlockItem,
 } from './code-block.js';
 
 
-const codeBlockData = (code: any) => [
+const codeBlockData = (code: Record<string, unknown>) => [
     {
         language: 'json',
         filename: 'data.json',
