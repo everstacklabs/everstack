@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, isValidElement } from 'react'
 import { ui } from '@everstack/ui'
 import { type ButtonAction as ButtonActionType } from '../types'
 
@@ -10,11 +10,14 @@ interface ButtonActionProps {
 }
 
 export function ButtonAction({ action, onDialogOpen }: ButtonActionProps) {
-    const IconComponent = action.icon
-
     const handleClick = useCallback(() => {
         action.onClick(onDialogOpen)()
     }, [action, onDialogOpen])
+
+    // Check if icon is already a React element or a component
+    const iconElement = isValidElement(action.icon)
+        ? action.icon
+        : (() => { const Icon = action.icon as any; return <Icon size={16} /> })()
 
     return (
         <Button
@@ -22,7 +25,7 @@ export function ButtonAction({ action, onDialogOpen }: ButtonActionProps) {
             onClick={handleClick}
             className={`flex items-center gap-2 ${action.className || ''}`}
         >
-            <IconComponent size={16} />
+            {iconElement}
             {action.label}
         </Button>
     )

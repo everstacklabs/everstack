@@ -4,7 +4,7 @@ import { ui } from '@everstack/ui'
 import { Search } from '@everstack/ui/icons'
 import { type SearchAction as SearchActionType } from '../types'
 
-const { Input } = ui
+const { InputWithIcon } = ui
 
 interface SearchActionProps {
     action: SearchActionType
@@ -27,11 +27,15 @@ export function SearchAction({ action }: SearchActionProps) {
     const [localValue, setLocalValue] = useState('')
     const search = useSearch({ strict: false })
     const debouncedUpdateRef = useRef<((value: string) => void) | null>(null)
+    const ref = useRef<HTMLDivElement>(null)
 
     // Initialize local value from URL search params on mount
     useEffect(() => {
         const urlValue = (search as any)?.[action.searchParam] || ''
         setLocalValue(urlValue)
+        if (ref.current) {
+            ref.current.focus()
+        }
     }, []) // Only run on mount
 
     // Initialize debounced function once
@@ -57,16 +61,17 @@ export function SearchAction({ action }: SearchActionProps) {
     }, [])
 
     return (
-        <div className="relative">
-            <Search size={16} className="absolute left-3 top-1/2 transform -translate-y-1/2 text-white/50" />
-            <Input
-                key={action.key}
-                type="text"
-                placeholder={action.placeholder || `Search ${action.label.toLowerCase()}...`}
-                value={localValue}
-                onChange={(e) => handleChange(e.target.value)}
-                className={`pl-10 bg-brand-main-800 border-brand-main-600 text-white placeholder:text-white/50 focus:border-brand-main-400 ${action.className || ''}`}
-            />
-        </div>
+        <InputWithIcon
+            ref={ref}
+            key={action.key}
+            type="text"
+            icon={<Search className='text-white/50' />}
+            iconPosition="left"
+            iconSize={16}
+            placeholder={action.placeholder || `Search ${action.label.toLowerCase()}...`}
+            value={localValue}
+            onChange={(e) => handleChange(e.target.value)}
+            className={`bg-brand-main-800 w-60 ${action.className || ''}`}
+        />
     )
 }

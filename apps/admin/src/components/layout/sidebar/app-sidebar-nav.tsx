@@ -18,14 +18,14 @@ type SidebarNavData = {
 }
 
 const NAV_GROUPS: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
-    {
-        name: 'Home',
-        icon: 'hugeicons:home-02',
-        description: 'Home',
-        learnMoreHref: 'https://everstack.ai/docs/home',
-        href: '/',
-        active: pathname === ('/'),
-    },
+    // {
+    //     name: 'Home',
+    //     icon: 'hugeicons:home-02',
+    //     description: 'Home',
+    //     learnMoreHref: 'https://everstack.ai/docs/home',
+    //     href: '/',
+    //     active: pathname === ('/'),
+    // },
     {
         name: 'Observability',
         icon: 'hugeicons:telescope-02',
@@ -58,7 +58,6 @@ const NAV_GROUPS: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
         href: '/vault/api-keys',
         active: pathname.startsWith('/vault'),
     },
-
 ]
 
 const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
@@ -119,7 +118,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                     {
                         name: 'LLM Providers',
                         href: '/vault/llm-providers',
-                        icon: 'stash:vault-duotone',
+                        icon: 'hugeicons:ai-lock',
                     },
                 ],
             },

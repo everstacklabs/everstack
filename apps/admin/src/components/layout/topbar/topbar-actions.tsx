@@ -1,114 +1,31 @@
 import { useLocation } from '@tanstack/react-router'
 import { useState, useCallback, useMemo } from 'react'
-import { Plus, Download, Settings } from '@everstack/ui/icons'
 import { CreateApiKeyDialog } from '@/components/keys'
-import { type RouteActions, type TopbarAction } from './types'
+import { type TopbarAction } from './types'
 import { SearchAction, FilterAction, ButtonAction, CustomAction } from './action-components'
-import { getApiKeyTypeOptions } from '@/lib/api-key-utils'
-
-// Define action configurations for different routes with smart grouping
-const routeActions: RouteActions = {
-    '/vault/api-keys': [
-        {
-            title: 'API Keys',
-            actions: [
-                // Search actions
-                {
-                    type: 'search',
-                    key: 'search-keys',
-                    label: 'Search',
-                    searchParam: 'search',
-                    placeholder: 'Search by name or hash...',
-                    debounceMs: 300,
-                },
-                // Filter actions
-                {
-                    type: 'filter',
-                    key: 'filter-type',
-                    label: 'Type',
-                    filterType: 'select',
-                    storeKey: 'type',
-                    storeAction: 'setType',
-                    options: getApiKeyTypeOptions(),
-                },
-                {
-                    type: 'filter',
-                    key: 'filter-status',
-                    label: 'Status',
-                    filterType: 'select',
-                    storeKey: 'status',
-                    storeAction: 'setStatus',
-                    options: [
-                        { value: 'all', label: 'All Status' },
-                        { value: 'active', label: 'Active' },
-                        { value: 'expired', label: 'Expired' },
-                    ],
-                },
-            ]
-        },
-        {
-            actions: [
-                // Button actions
-                {
-                    type: 'button',
-                    key: 'create-api-key',
-                    label: 'Create New Key',
-                    icon: Plus,
-                    variant: 'default',
-                    onClick: (setDialogOpen: (open: boolean) => void) => () => setDialogOpen(true),
-                }
-            ]
-        }
-    ],
-    '/observability/events': [
-        {
-            title: 'System Events',
-            actions: [
-                {
-                    type: 'button',
-                    key: 'export-events',
-                    label: 'Export Events',
-                    icon: Download,
-                    variant: 'outline',
-                    className: 'border-brand-main-600 text-white hover:bg-brand-main-800',
-                    onClick: () => () => {
-                        // TODO: Implement export functionality
-                        console.log('Export events clicked')
-                    },
-                }
-            ]
-        }
-    ],
-    '/settings': [
-        {
-            title: 'Settings',
-            actions: [
-                {
-                    type: 'button',
-                    key: 'save-settings',
-                    label: 'Save Settings',
-                    icon: Settings,
-                    variant: 'default',
-                    className: 'bg-green-600 hover:bg-green-700 text-white',
-                    onClick: () => () => {
-                        // TODO: Implement save settings functionality
-                        console.log('Save settings clicked')
-                    },
-                }
-            ]
-        }
-    ]
-}
+import { routeActions } from './routes'
 
 export function TopbarActions() {
     const { pathname } = useLocation()
     const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
 
     // Get action groups for current route
-    const currentGroups = useMemo(() =>
-        routeActions[pathname as keyof typeof routeActions] || [],
-        [pathname]
-    )
+    const currentGroups = useMemo(() => {
+        // Split pathname into parts (e.g., '/vault/api-keys' => ['/vault', '/api-keys'])
+        const pathParts = pathname.split('/').filter(Boolean)
+
+        if (pathParts.length === 0) return []
+
+        // Get base route (e.g., '/vault')
+        const baseRoute = `/${pathParts[0]}`
+        const subRoute = pathParts.length > 1 ? `/${pathParts.slice(1).join('/')}` : ''
+
+        // Look up nested route structure
+        const baseRouteConfig = routeActions[baseRoute]
+        if (!baseRouteConfig || !subRoute) return []
+
+        return baseRouteConfig[subRoute] || []
+    }, [pathname])
 
     // Memoized render function for individual actions
     const renderAction = useCallback((action: TopbarAction) => {
@@ -137,9 +54,9 @@ export function TopbarActions() {
         if (currentGroups.length === 0) return null
 
         return (
-            <div className="flex items-center justify-between gap-4 pr-2 w-full">
+            <div className="flex items-center gap-4 pr-2 w-full">
                 {/* Title and Search/Filters section */}
-                <div className="flex items-center gap-4 flex-1">
+                <div className="flex items-center justify-between gap-4 flex-1">
                     {/* Page title */}
                     {currentGroups[0]?.title && (
                         <div className="flex items-center ml-2 text-lg font-semibold text-white">
@@ -168,7 +85,7 @@ export function TopbarActions() {
     }, [currentGroups, renderAction])
 
     return (
-        <div className='flex items-center justify-between w-full'>
+        <div className='flex items-center justify-end w-full'>
             {renderActionGroups}
 
             {/* Global dialogs */}

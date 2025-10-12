@@ -1,4 +1,4 @@
-import { type LucideIcon } from 'lucide-react'
+import { type Icon } from '@everstack/ui/icons'
 
 // Base interface for all topbar actions
 export interface TopbarActionBase {
@@ -10,7 +10,7 @@ export interface TopbarActionBase {
 // Button action - simple onClick handlers
 export interface ButtonAction extends TopbarActionBase {
     type: 'button'
-    icon: LucideIcon
+    icon: Icon | React.ReactNode
     variant: string
     onClick: (setDialogOpen: (open: boolean) => void) => () => void
 }
@@ -50,7 +50,7 @@ export interface ActionGroup {
 
 // Route configuration with grouped actions
 export interface RouteActions {
-    [route: string]: ActionGroup[]
+    [route: string]: Record<string, ActionGroup[]>
 }
 
 // Legacy interface for backward compatibility
@@ -58,7 +58,7 @@ export interface LegacyTopbarAction {
     pageTitle: string
     key: string
     label: string
-    icon: LucideIcon
+    icon: Icon
     variant: string
     className?: string
     children?: React.ReactNode

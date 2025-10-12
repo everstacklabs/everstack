@@ -4,6 +4,7 @@ export * from './button.js'
 export * from './sheet.js'
 export * from "./shadcn-io/index.js"
 export * from "./input.js"
+export * from "./input-with-icon.js"
 export * from "./label.js"
 export * from "./badge.js"
 export * from "./select.js"
