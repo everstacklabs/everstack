@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 	api_keycmd "github.com/everstacklabs/everstack/internal/commands/handlers/api_key"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/lib/utils"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikey "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
 	api_keypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1"
@@ -54,15 +55,6 @@ func (s *Server) CreateApiKey(ctx context.Context, req *connect.Request[api_keyp
 	return out, nil
 }
 
-func (g *GrpcServer) CreateApiKey(ctx context.Context, req *api_keypb.CreateApiKeyRequest) (*api_keypb.CreateApiKeyResponse, error) {
-	cReq := &connect.Request[api_keypb.CreateApiKeyRequest]{Msg: req}
-	resp, err := g.base.CreateApiKey(ctx, cReq)
-	if err != nil {
-		return nil, err
-	}
-	return resp.Msg, nil
-}
-
 func (s *Server) DeleteApiKey(ctx context.Context, req *connect.Request[api_keypb.DeleteApiKeyRequest]) (*connect.Response[api_keypb.DeleteApiKeyResponse], error) {
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
@@ -76,15 +68,6 @@ func (s *Server) DeleteApiKey(ctx context.Context, req *connect.Request[api_keyp
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	return connect.NewResponse(&api_keypb.DeleteApiKeyResponse{Success: true, Message: "revocation dispatched"}), nil
-}
-
-func (g *GrpcServer) DeleteApiKey(ctx context.Context, req *api_keypb.DeleteApiKeyRequest) (*api_keypb.DeleteApiKeyResponse, error) {
-	cReq := &connect.Request[api_keypb.DeleteApiKeyRequest]{Msg: req}
-	resp, err := g.base.DeleteApiKey(ctx, cReq)
-	if err != nil {
-		return nil, err
-	}
-	return resp.Msg, nil
 }
 
 func (s *Server) GetApiKey(ctx context.Context, req *connect.Request[api_keypb.GetApiKeyRequest]) (*connect.Response[api_keypb.GetApiKeyResponse], error) {
@@ -111,7 +94,11 @@ func (s *Server) GetApiKey(ctx context.Context, req *connect.Request[api_keypb.G
 	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected data type"))
 	}
-	pb := &api_keypb.ApiKey{Id: rm.ID, Name: rm.Name, Hash: rm.Hash, Type: api_keypb.ApiKeyType(api_keypb.ApiKeyType_value[rm.Type]), CreatedAt: rm.CreatedAt, UpdatedAt: rm.UpdatedAt}
+	sensitiveID := ""
+	if rm.SensitiveID != "" {
+		sensitiveID = rm.SensitiveID
+	}
+	pb := &api_keypb.ApiKey{Id: rm.ID, Name: rm.Name, Hash: rm.Hash, Type: api_keypb.ApiKeyType(api_keypb.ApiKeyType_value[rm.Type]), SensitiveId: sensitiveID, CreatedAt: utils.ParseTimestamp(rm.CreatedAt), UpdatedAt: utils.ParseTimestamp(rm.UpdatedAt)}
 	return connect.NewResponse(&api_keypb.GetApiKeyResponse{ApiKey: pb}), nil
 }
 
@@ -125,14 +112,81 @@ func (g *GrpcServer) GetApiKey(ctx context.Context, req *api_keypb.GetApiKeyRequ
 }
 
 func (s *Server) ListApiKeys(ctx context.Context, req *connect.Request[api_keypb.ListApiKeysRequest]) (*connect.Response[api_keypb.ListApiKeysResponse], error) {
-	return connect.NewResponse(&api_keypb.ListApiKeysResponse{}), nil
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+	}
+
+	// Convert the request parameters
+	userID := req.Msg.GetUserId()
+	orgID := req.Msg.GetOrgId()
+	var typeStr string
+	if req.Msg.GetType() != api_keypb.ApiKeyType_API_KEY_TYPE_UNSPECIFIED {
+		typeStr = req.Msg.GetType().String()
+	}
+
+	q := apikey.NewListApiKeysQuery(userID, orgID, typeStr, "")
+	res, err := sys.QueryBus.Execute(ctx, q)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	// Handle the response
+	var apiKeys []*api_keypb.ApiKey
+	if res != nil {
+		// Check if it's a query.Response wrapper
+		if qr, ok := res.(*query.Response); ok {
+			if qr.Data != nil {
+				if apiKeyList, ok := qr.Data.([]apikey.APIKeyReadModel); ok {
+					for _, rm := range apiKeyList {
+						sensitiveID := ""
+						if rm.SensitiveID != "" {
+							sensitiveID = rm.SensitiveID
+						}
+						pb := &api_keypb.ApiKey{
+							Id:          rm.ID,
+							Name:        rm.Name,
+							Hash:        rm.Hash,
+							Type:        api_keypb.ApiKeyType(api_keypb.ApiKeyType_value[rm.Type]),
+							SensitiveId: sensitiveID,
+							CreatedAt:   utils.ParseTimestamp(rm.CreatedAt),
+							UpdatedAt:   utils.ParseTimestamp(rm.UpdatedAt),
+						}
+						apiKeys = append(apiKeys, pb)
+					}
+				}
+			}
+		} else if apiKeyList, ok := res.([]apikey.APIKeyReadModel); ok {
+			// Direct list (fallback)
+			for _, rm := range apiKeyList {
+				sensitiveID := ""
+				if rm.SensitiveID != "" {
+					sensitiveID = rm.SensitiveID
+				}
+				pb := &api_keypb.ApiKey{
+					Id:          rm.ID,
+					Name:        rm.Name,
+					Hash:        rm.Hash,
+					Type:        api_keypb.ApiKeyType(api_keypb.ApiKeyType_value[rm.Type]),
+					SensitiveId: sensitiveID,
+					CreatedAt:   utils.ParseTimestamp(rm.CreatedAt),
+					UpdatedAt:   utils.ParseTimestamp(rm.UpdatedAt),
+				}
+				apiKeys = append(apiKeys, pb)
+			}
+		}
+	}
+
+	return connect.NewResponse(&api_keypb.ListApiKeysResponse{ApiKeys: apiKeys}), nil
 }
 
-func (g *GrpcServer) ListApiKeys(ctx context.Context, req *api_keypb.ListApiKeysRequest) (*api_keypb.ListApiKeysResponse, error) {
-	cReq := &connect.Request[api_keypb.ListApiKeysRequest]{Msg: req}
-	resp, err := g.base.ListApiKeys(ctx, cReq)
-	if err != nil {
-		return nil, err
-	}
-	return resp.Msg, nil
+func (s *Server) RegenerateApiKey(ctx context.Context, req *connect.Request[api_keypb.RegenerateApiKeyRequest]) (*connect.Response[api_keypb.RegenerateApiKeyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("RegenerateApiKey not implemented"))
+}
+
+func (s *Server) UpdateApiKey(ctx context.Context, req *connect.Request[api_keypb.UpdateApiKeyRequest]) (*connect.Response[api_keypb.UpdateApiKeyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("UpdateApiKey not implemented"))
 }

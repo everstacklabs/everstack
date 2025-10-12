@@ -21,6 +21,24 @@ service ApiKeyService {
       body: "*"
     };
   }
+  rpc RegenerateApiKey(RegenerateApiKeyRequest) returns (RegenerateApiKeyResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Regenerate Everstack API key"}
+      }
+    };
+    option (google.api.http) = {post: "/v1/api-key/regenerate"};
+  }
+  rpc UpdateApiKey(UpdateApiKeyRequest) returns (UpdateApiKeyResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Update Everstack API key"}
+      }
+    };
+    option (google.api.http) = {post: "/v1/api-key/update"};
+  }
   rpc DeleteApiKey(DeleteApiKeyRequest) returns (DeleteApiKeyResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {

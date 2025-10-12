@@ -4,6 +4,7 @@
  */
 
 import type { Event } from '@everstack/proto/everstack/events/v1/events_service_pb'
+import { truncateString } from '@everstack/utils/functions/common'
 
 /**
  * User-visible event type
@@ -109,6 +110,19 @@ export function transformLicenseRefreshed(payload: Record<string, unknown>): Use
 }
 
 /**
+ * Transform api.key.created event for user display
+ */
+export function transformApiKeyCreated(payload: Record<string, unknown>): UserEvent['displayData'] {
+    return {
+        name: payload.name as string || 'Unnamed',
+        type: payload.type as string || 'Unknown',
+        sensitive_id: truncateString(payload.sensitive_id as string || 'N/A'),
+        user_id: payload.user_id as string || 'System',
+        created_at: payload.created_at as string,
+    }
+}
+
+/**
  * Transform generic event (fallback)
  */
 export function transformGenericEvent(payload: Record<string, unknown>): UserEvent['displayData'] {
@@ -119,10 +133,18 @@ export function transformGenericEvent(payload: Record<string, unknown>): UserEve
     delete sanitized.instance_id
     delete sanitized.device_fingerprint_hash
     delete sanitized.ip_address
+    delete sanitized.hash // Remove raw hash from display
 
     // Sanitize tokens if present
     if (sanitized.activation_token && typeof sanitized.activation_token === 'string') {
         sanitized.activation_token = sanitizeToken(sanitized.activation_token)
+    }
+
+    // Sanitize sensitive_id if present (masked API keys)
+    if (sanitized.sensitive_id && typeof sanitized.sensitive_id === 'string') {
+        // Keep the masked version as-is since it's already safe to display
+        sanitized.api_key = sanitized.sensitive_id
+        delete sanitized.sensitive_id
     }
 
     // Format plan tier if present
@@ -159,6 +181,11 @@ export function transformEventForUser(event: Event): UserEvent {
         case 'license.refreshed':
             displayData = transformLicenseRefreshed(payload)
             message = `License refreshed (${displayData.status})`
+            break
+
+        case 'api.key.created':
+            displayData = transformApiKeyCreated(payload)
+            message = `API key "${displayData.name}" created`
             break
 
         default:

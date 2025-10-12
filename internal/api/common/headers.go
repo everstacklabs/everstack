@@ -25,6 +25,7 @@ const (
 	ForwardedBy        = "x-forwarded-by"
 	ForwardedByReason  = "x-forwarded-by-reason"
 	SetCookie          = "set-cookie"
+	SecFetchSite       = "sec-fetch-site"
 
 	// Additional headers used by CORS and other components
 	Origin         = "origin"
@@ -40,6 +41,7 @@ const (
 	XOrgID         = "x-org-id"
 	XUserID        = "x-user-id"
 	XRealIP        = "x-real-ip"
+	SameOrigin     = "same-origin"
 
 	// Everstack specific headers
 	EverstackApiKey = "x-mf-api-key"

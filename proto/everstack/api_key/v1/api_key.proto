@@ -3,6 +3,7 @@ syntax = "proto3";
 package everstack.api_key.v1;
 
 import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1;api_key";
 
@@ -19,8 +20,10 @@ message ApiKey {
   optional string user_id = 4;
   optional string org_id = 5;
   ApiKeyType type = 6;
-  string created_at = 7;
-  string updated_at = 8;
+  string sensitive_id = 8;
+  google.protobuf.Timestamp last_used_at = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
 }
 
 message CreateApiKeyRequest {
@@ -59,4 +62,24 @@ message ListApiKeysRequest {
 
 message ListApiKeysResponse {
   repeated ApiKey api_keys = 1;
+}
+
+message RegenerateApiKeyRequest {
+  string id = 1;
+}
+
+message RegenerateApiKeyResponse {
+  ApiKey api_key = 1;
+}
+
+message UpdateApiKeyRequest {
+  string id = 1;
+  optional string name = 2;
+  optional string user_id = 3;
+  optional string org_id = 4;
+  optional ApiKeyType type = 5;
+}
+
+message UpdateApiKeyResponse {
+  ApiKey api_key = 1;
 }

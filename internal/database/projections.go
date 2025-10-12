@@ -187,10 +187,10 @@ func (pm *ProjectionManager) handleApiKeyCreated(ctx context.Context, event Even
 		return nil
 	}
 	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO everstack.api_keys (id, name, hash, type, user_id, org_id, created_at, updated_at, revoked)
-		VALUES ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,FALSE)
-		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=EXCLUDED.hash, type=EXCLUDED.type, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, updated_at=EXCLUDED.updated_at, revoked=FALSE, revoked_at=NULL
-	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["user_id"], payload["org_id"], payload["created_at"], payload["updated_at"])
+		INSERT INTO everstack.api_keys (id, name, hash, type, sensitive_id, user_id, org_id, created_at, updated_at, revoked)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8::timestamptz,$9::timestamptz,FALSE)
+		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=EXCLUDED.hash, type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, updated_at=EXCLUDED.updated_at, revoked=FALSE, revoked_at=NULL
+	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["created_at"], payload["updated_at"])
 	return err
 }
 

@@ -55,9 +55,10 @@ const NAV_GROUPS: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
         icon: 'ph:key-bold',
         description: 'Vault',
         learnMoreHref: 'https://everstack.ai/docs/vault',
-        href: '/vault',
+        href: '/vault/api-keys',
         active: pathname.startsWith('/vault'),
     },
+
 ]
 
 const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
@@ -103,12 +104,22 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         direction: 'left',
         content: [
             {
-                name: 'Vault',
+                name: 'API Keys',
                 items: [
                     {
-                        name: 'Vault',
-                        href: '/vault',
+                        name: 'API Keys',
+                        href: '/vault/api-keys',
                         icon: 'ph:key-bold',
+                    },
+                ],
+            },
+            {
+                name: 'LLM Providers',
+                items: [
+                    {
+                        name: 'LLM Providers',
+                        href: '/vault/llm-providers',
+                        icon: 'stash:vault-duotone',
                     },
                 ],
             },

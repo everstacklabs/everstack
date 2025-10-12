@@ -139,4 +139,35 @@ code {
   .scrollbar-hide {
     @apply [&::-webkit-scrollbar]:h-0 [&::-webkit-scrollbar]:w-0 [&::-webkit-scrollbar]:rounded-none [&::-webkit-scrollbar-track]:rounded-none [&::-webkit-scrollbar-thumb]:rounded-none;
   }
+
+  /* macOS-style auto-hiding scrollbar */
+  .scrollbar-macos {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    transition: scrollbar-color 0.3s ease;
+  }
+
+  .scrollbar-macos::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .scrollbar-macos::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-macos::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border-radius: 4px;
+    transition: background-color 0.3s ease;
+  }
+
+  .scrollbar-macos:hover::-webkit-scrollbar-thumb,
+  .scrollbar-macos:active::-webkit-scrollbar-thumb {
+    background-color: var(--color-brand-secondary-500);
+  }
+
+  .scrollbar-macos:hover {
+    scrollbar-color: var(--color-brand-secondary-500) transparent;
+  }
 }

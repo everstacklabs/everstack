@@ -113,7 +113,6 @@ func loadProxySpecs() []proxySpec {
 		if !enabled || strings.TrimSpace(prefix) == "" || strings.TrimSpace(upstream) == "" {
 			continue
 		}
-		logger.WithFields("proxy", name, "prefix", prefix, "upstream", upstream).Info("registering reverse proxy")
 		out = append(out, proxySpec{name: name, prefix: prefix, upstream: upstream})
 	}
 	return out

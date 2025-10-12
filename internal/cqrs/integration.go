@@ -184,6 +184,7 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 		if s.ConnType == database.TypePostgres || s.ConnType == database.TypeMemory {
 			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyQueryHandler(db))
 			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyByHashQueryHandler(db))
+			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewListApiKeysQueryHandler(db))
 		}
 	}
 

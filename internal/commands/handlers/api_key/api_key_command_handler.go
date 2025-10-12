@@ -13,6 +13,7 @@ import (
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/utils"
 )
 
 // ApiKeyCommandHandler handles API key create/revoke commands.
@@ -53,11 +54,16 @@ func (h *ApiKeyCommandHandler) handleCreate(ctx context.Context, cmd *CreateApiK
 	if hv, ok := apikeylib.Hash(cmd.Plaintext); ok {
 		hashVal = hv
 	}
+	
+	// create masked version for display
+	maskedKey := utils.MaskApiKey(cmd.Plaintext)
+	
 	payload := map[string]interface{}{
 		"id":             uuid.New().String(),
 		"name":           cmd.Name,
 		"hash":           hashVal,
 		"type":           cmd.Type,
+		"sensitive_id":   maskedKey,
 		"user_id":        cmd.UserID,
 		"created_at":     now.Format(time.RFC3339),
 		"updated_at":     now.Format(time.RFC3339),

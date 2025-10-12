@@ -156,7 +156,7 @@ function NavItem({ item }: { item: NavItemType | NavSubItemType }) {
     }, [pathname, href, exact, customIsActive]);
 
     return (
-        <div className='space-y-1'>
+        <div className='space-y-1 my-0.5'>
             <Link
                 to={items ? "." : (href as any)}
                 data-active={isActive}

@@ -2,9 +2,10 @@ package middleware
 
 import (
 	"context"
-	"fmt"
+	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -20,108 +21,177 @@ import (
 	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
 )
 
-// APIKeyConnectInterceptor implements connect.Interceptor for both unary and streaming RPCs.
+const (
+	cacheExpiration = 5 * time.Minute
+	cacheCleanup    = 10 * time.Minute
+)
+
+// cacheEntry holds cached API key validation results
+type cacheEntry struct {
+	valid     bool
+	expiresAt time.Time
+}
+
+// APIKeyConnectInterceptor implements connect.Interceptor with caching and optimized validation.
 type APIKeyConnectInterceptor struct {
 	allowMissing bool
 	policy       *apilic.Policy
+	cache        sync.Map // map[string]cacheEntry
 }
 
-// NewAPIKeyInterceptor constructs an interceptor that enforces API key presence and injects correlation IDs.
+// NewAPIKeyInterceptor constructs an interceptor with API key validation and caching.
 func NewAPIKeyInterceptor(allowMissing bool) *APIKeyConnectInterceptor {
-	return &APIKeyConnectInterceptor{
+	interceptor := &APIKeyConnectInterceptor{
 		allowMissing: allowMissing,
 		policy:       apilic.FromGlobal(),
 	}
+
+	// Start cache cleanup goroutine
+	go interceptor.cleanupCache()
+
+	return interceptor
+}
+
+// cleanupCache periodically removes expired entries
+func (i *APIKeyConnectInterceptor) cleanupCache() {
+	ticker := time.NewTicker(cacheCleanup)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		now := time.Now()
+		i.cache.Range(func(key, value interface{}) bool {
+			if entry, ok := value.(cacheEntry); ok {
+				if now.After(entry.expiresAt) {
+					i.cache.Delete(key)
+				}
+			}
+			return true
+		})
+	}
+}
+
+// validateCached checks if a key hash is valid, using cache when available
+func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, hash string) bool {
+	// Check cache first
+	if cached, ok := i.cache.Load(hash); ok {
+		if entry, ok := cached.(cacheEntry); ok {
+			if time.Now().Before(entry.expiresAt) {
+				return entry.valid
+			}
+			// Expired, remove it
+			i.cache.Delete(hash)
+		}
+	}
+
+	// Cache miss or expired - validate from DB
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil || sys == nil {
+		return false
+	}
+
+	start := time.Now()
+	q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
+	resp, qerr := sys.QueryBus.Execute(ctx, q)
+
+	valid := qerr == nil && resp != nil
+
+	if !valid {
+		logger.WithFields("elapsed_ms", time.Since(start).Milliseconds()).Warn("apikey: not found or invalid")
+	}
+
+	// Cache the result
+	i.cache.Store(hash, cacheEntry{
+		valid:     valid,
+		expiresAt: time.Now().Add(cacheExpiration),
+	})
+
+	return valid
+}
+
+// validateAPIKey performs the complete API key validation flow
+func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.Header, proc string, correlationID string) error {
+	// Check policy-based bypass (configured in services/config/config.yaml)
+	if i.policy != nil && i.policy.ShouldBypassProcedure(proc) {
+		logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation per policy")
+		return nil
+	}
+
+	// Reject Bearer tokens for non-CreateApiKey procedures
+	if hasAuthBearer(hdr) {
+		return i.errorWithCorrelation(
+			connect.CodeUnauthenticated,
+			mferrors.CreateEverstackError(nil, "Invalid authorization token; use "+common.EverstackApiKey, ""),
+			correlationID,
+		)
+	}
+
+	// Allow same-origin requests without API key
+	if isSameOrigin(ctx, hdr) {
+		return nil
+	}
+
+	// Extract and validate API key
+	key := strings.TrimSpace(hdr.Get(common.EverstackApiKey))
+	if key == "" {
+		return i.errorWithCorrelation(
+			connect.CodeUnauthenticated,
+			mferrors.CreateEverstackError(nil, "API key is required", ""),
+			correlationID,
+		)
+	}
+
+	// Hash the key
+	hash, ok := apikeylib.Hash(key)
+	if !ok || strings.TrimSpace(hash) == "" {
+		return i.errorWithCorrelation(
+			connect.CodeUnauthenticated,
+			mferrors.CreateEverstackError(nil, "invalid API key format", ""),
+			correlationID,
+		)
+	}
+
+	// Validate against DB with caching
+	if !i.validateCached(ctx, hash) {
+		return i.errorWithCorrelation(
+			connect.CodeUnauthenticated,
+			mferrors.CreateEverstackError(nil, "invalid API key", ""),
+			correlationID,
+		)
+	}
+
+	return nil
+}
+
+// errorWithCorrelation creates a connect error with correlation ID
+func (i *APIKeyConnectInterceptor) errorWithCorrelation(code connect.Code, err error, correlationID string) error {
+	connErr := connect.NewError(code, err)
+	connErr.Meta().Set(correlation.CorrelationIDHeader, correlationID)
+	return connErr
 }
 
 // WrapUnary implements connect.Interceptor for unary RPCs.
 func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-		// Ensure correlation ID
 		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
 		proc := req.Spec().Procedure
-		logger.WithFields("procedure", proc, "correlation_id", correlationID, "allow_missing", i.allowMissing).Debug("API key unary interceptor")
-
-		// Special-case: allow CreateApiKey via Authorization only; do not require API-key header
-		if strings.HasSuffix(proc, "/CreateApiKey") {
-			if !hasAuthBearer(req.Header()) {
-				err := connect.NewError(connect.CodeUnauthenticated, mferrors.CreateEverstackError(nil, "Authorization header required", ""))
-				err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
-				return nil, err
-			}
-			resp, err := next(ctx, req)
-			if err != nil {
-				wrapped := connect.NewError(connect.CodeUnknown, err)
-				wrapped.Meta().Set(correlation.CorrelationIDHeader, correlationID)
-				return nil, wrapped
-			}
-			if resp != nil {
-				resp.Header().Set(correlation.CorrelationIDHeader, correlationID)
-			}
-			return resp, nil
-		}
-
-		// Check policy-based bypass (configured in services/config/config.yaml)
-		if i.policy != nil && i.policy.ShouldBypassProcedure(proc) {
-			logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation per policy")
-			resp, err := next(ctx, req)
-			if err != nil {
-				wrapped := connect.NewError(connect.CodeUnknown, err)
-				wrapped.Meta().Set(correlation.CorrelationIDHeader, correlationID)
-				return nil, wrapped
-			}
-			if resp != nil {
-				resp.Header().Set(correlation.CorrelationIDHeader, correlationID)
-			}
-			return resp, nil
-		}
-
-		// For all other procedures: require presence of API key and validate against DB
-		if hasAuthBearer(req.Header()) {
-			err := connect.NewError(connect.CodeUnauthenticated, mferrors.CreateEverstackError(nil, "Invalid authorization token; use "+common.EverstackApiKey, ""))
-			err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
+		// Validate API key
+		if err := i.validateAPIKey(ctx, req.Header(), proc, correlationID); err != nil {
 			return nil, err
 		}
-		// Allow missing API key when request is same-origin as the server (browser calls from embedded UI)
-		if !isSameOrigin(ctx, req.Header()) {
-			key := req.Header().Get(common.EverstackApiKey)
-			if strings.TrimSpace(key) == "" {
-				err := connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key is required"))
-				err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
-				return nil, err
-			}
-			// Hash and DB lookup
-			hash, ok := apikeylib.Hash(key)
-			if !ok || strings.TrimSpace(hash) == "" {
-				err := connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
-				err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
-				return nil, err
-			}
-			if sys, e := cqrs.GetSystemFromContext(ctx); e == nil && sys != nil {
-				start := time.Now()
-				q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
-				if resp, qerr := sys.QueryBus.Execute(ctx, q); qerr != nil || resp == nil {
-					logger.WithFields("elapsed_ms", time.Since(start).Milliseconds()).Warn("apikey: not found")
-					err := connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
-					err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
-					return nil, err
-				}
-			} else {
-				err := connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key validation unavailable"))
-				err.Meta().Set(correlation.CorrelationIDHeader, correlationID)
-				return nil, err
-			}
-		}
-
+		// Call next handler
 		resp, err := next(ctx, req)
+
+		// Add correlation ID to response
 		if err != nil {
 			wrapped := connect.NewError(connect.CodeUnknown, err)
 			wrapped.Meta().Set(correlation.CorrelationIDHeader, correlationID)
 			return nil, wrapped
 		}
+
 		if resp != nil {
 			resp.Header().Set(correlation.CorrelationIDHeader, correlationID)
 		}
+
 		return resp, nil
 	}
 }
@@ -129,46 +199,11 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 // WrapStreaming implements connect.Interceptor for streaming RPCs.
 func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-		// Ensure correlation ID
 		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
 		proc := conn.Spec().Procedure
-		logger.WithFields("procedure", proc, "correlation_id", correlationID, "allow_missing", i.allowMissing).Debug("API key stream interceptor")
-
-		// Special-case: allow CreateApiKey via Authorization only
-		if strings.HasSuffix(proc, "/CreateApiKey") {
-			if !hasAuthBearer(conn.RequestHeader()) {
-				return connect.NewError(connect.CodeUnauthenticated, mferrors.CreateEverstackError(nil, "Authorization header required", ""))
-			}
-			return next(ctx, conn)
-		}
-
-		// Check policy-based bypass (configured in services/config/config.yaml)
-		if i.policy != nil && i.policy.ShouldBypassProcedure(proc) {
-			logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation per policy (streaming)")
-			return next(ctx, conn)
-		}
-
-		// Validate API key from initial request headers and DB
-		if hasAuthBearer(conn.RequestHeader()) {
-			return connect.NewError(connect.CodeUnauthenticated, mferrors.CreateEverstackError(nil, "Invalid authorization token; use "+common.EverstackApiKey, ""))
-		}
-		if !isSameOrigin(ctx, conn.RequestHeader()) {
-			key := conn.RequestHeader().Get(common.EverstackApiKey)
-			if strings.TrimSpace(key) == "" {
-				return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key is required"))
-			}
-			hash, ok := apikeylib.Hash(key)
-			if !ok || strings.TrimSpace(hash) == "" {
-				return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
-			}
-			if sys, e := cqrs.GetSystemFromContext(ctx); e == nil && sys != nil {
-				q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
-				if resp, qerr := sys.QueryBus.Execute(ctx, q); qerr != nil || resp == nil {
-					return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
-				}
-			} else {
-				return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key validation unavailable"))
-			}
+		// Validate API key
+		if err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID); err != nil {
+			return err
 		}
 		return next(ctx, conn)
 	}
@@ -177,9 +212,7 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 // WrapStreamingClient implements connect.Interceptor for client-side streaming.
 func (i *APIKeyConnectInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
 	return func(ctx context.Context, spec connect.Spec) connect.StreamingClientConn {
-		// Ensure correlation ID for client-side streaming
-		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
-		logger.WithFields("procedure", spec.Procedure, "correlation_id", correlationID).Debug("API key client stream interceptor")
+		ctx, _ = correlation.EnsureCorrelationID(ctx)
 		return next(ctx, spec)
 	}
 }
@@ -187,63 +220,103 @@ func (i *APIKeyConnectInterceptor) WrapStreamingClient(next connect.StreamingCli
 // WrapStreamingHandler implements connect.Interceptor for server-side streaming.
 func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-		// Ensure correlation ID
 		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
-		logger.WithFields("procedure", conn.Spec().Procedure, "correlation_id", correlationID, "allow_missing", i.allowMissing).Debug("API key handler stream interceptor")
+		proc := conn.Spec().Procedure
 
-		// Validate API key from initial request headers and DB
-		if hasAuthBearer(conn.RequestHeader()) {
-			return connect.NewError(connect.CodeUnauthenticated, mferrors.CreateEverstackError(nil, "Invalid authorization token; use "+common.EverstackApiKey, ""))
+		// Validate API key
+		if err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID); err != nil {
+			return err
 		}
-		key := conn.RequestHeader().Get(common.EverstackApiKey)
-		if strings.TrimSpace(key) == "" {
-			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key is required"))
-		}
-		hash, ok := apikeylib.Hash(key)
-		if !ok || strings.TrimSpace(hash) == "" {
-			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
-		}
-		if sys, e := cqrs.GetSystemFromContext(ctx); e == nil && sys != nil {
-			q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
-			if resp, qerr := sys.QueryBus.Execute(ctx, q); qerr != nil || resp == nil {
-				return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid API key"))
-			}
-		} else {
-			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("API key validation unavailable"))
-		}
+
 		return next(ctx, conn)
 	}
 }
 
-// DB-backed validation implemented inline in handlers above
-
+// hasAuthBearer checks if Authorization header contains a Bearer token
 func hasAuthBearer(hdr http.Header) bool {
 	authHeader := hdr.Get(common.Authorization)
-	if authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
-		if strings.TrimPrefix(authHeader, "Bearer ") != "" {
-			return true
-		}
+	if authHeader == "" {
+		return false
 	}
-	return false
+
+	if !strings.HasPrefix(authHeader, "Bearer ") {
+		return false
+	}
+
+	token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+	return token != ""
 }
 
-// isSameOriginConnect determines same-origin using DomainContext and headers on connect.AnyRequest
+// isSameOrigin determines if request is same-origin using multiple indicators
 func isSameOrigin(ctx context.Context, hdr http.Header) bool {
 	dc := http_util.DomainContext(ctx)
 	serverOrigin := dc.Origin()
-	if o := hdr.Get(common.Origin); o != "" && o == serverOrigin {
-		return true
+
+	// Enhanced same-origin detection with connection validation
+	// Check if request comes from localhost/loopback (stronger indicator)
+	if isLocalhostConnection(ctx) {
+		// Additional validation: ensure no proxy headers indicating external access
+		if hdr.Get(common.ForwardedFor) == "" && hdr.Get(common.XRealIP) == "" {
+			return true
+		}
 	}
-	if ref := hdr.Get("Referer"); ref != "" && strings.HasPrefix(ref, serverOrigin+"/") {
-		return true
+
+	// Check Origin header (browser-sent, can be spoofed by curl/Postman)
+	if origin := hdr.Get(common.Origin); origin != "" {
+		return origin == serverOrigin
 	}
-	if sfs := hdr.Get("Sec-Fetch-Site"); strings.EqualFold(sfs, "same-origin") {
-		return true
+
+	// Check Referer header (browser-sent, can be spoofed)
+	if referer := hdr.Get(common.Referer); referer != "" {
+		return strings.HasPrefix(referer, serverOrigin+"/")
 	}
+
+	// Check Sec-Fetch-Site header
+	if secFetchSite := hdr.Get(common.SecFetchSite); secFetchSite != "" {
+		return strings.EqualFold(secFetchSite, common.SameOrigin)
+	}
+
 	return false
 }
 
-// APIKeyInterceptorForPrefixes creates an interceptor that applies only to specific service prefixes.
+// isLocalhostConnection checks if the request comes from localhost/loopback
+func isLocalhostConnection(ctx context.Context) bool {
+	remoteAddr := getRemoteAddr(ctx)
+	if remoteAddr == "" {
+		return false
+	}
+
+	// Parse IP address
+	ip := net.ParseIP(remoteAddr)
+	if ip == nil {
+		return false
+	}
+
+	// Check if it's a loopback address
+	return ip.IsLoopback()
+}
+
+// getRemoteAddr extracts the remote address from context
+func getRemoteAddr(ctx context.Context) string {
+	// Use the existing http_util function to get remote IP
+	return http_util.RemoteIPFromCtx(ctx)
+}
+
+// APIKeyInterceptorForPrefixes creates an interceptor for specific service prefixes.
+// Note: Current implementation doesn't filter by prefix - enhance if needed.
 func APIKeyInterceptorForPrefixes(prefixes []string, allowMissing bool) connect.Interceptor {
 	return NewAPIKeyInterceptor(allowMissing)
+}
+
+// InvalidateCache removes a specific API key hash from the cache
+func (i *APIKeyConnectInterceptor) InvalidateCache(hash string) {
+	i.cache.Delete(hash)
+}
+
+// ClearCache removes all entries from the cache
+func (i *APIKeyConnectInterceptor) ClearCache() {
+	i.cache.Range(func(key, value interface{}) bool {
+		i.cache.Delete(key)
+		return true
+	})
 }

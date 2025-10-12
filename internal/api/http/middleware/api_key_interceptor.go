@@ -62,17 +62,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Add correlation ID to response headers
 		w.Header().Set(correlation.CorrelationIDHeader, correlationID)
 
-		// Allow CreateApiKey without API key header: require Authorization Bearer and bypass DB validation
 		path := r.URL.Path
-		if strings.HasSuffix(path, "/everstack.api_key.v1.ApiKeyService/CreateApiKey") || strings.HasSuffix(path, "/api-key/create") {
-			if !hasAuthBearer(r.Header) {
-				i.writeErrorResponse(w, http.StatusUnauthorized, "Authorization header required", correlationID)
-				return
-			}
-			next.ServeHTTP(w, r)
-			return
-		}
-
 		if i.policy != nil && i.policy.ShouldBypassPath(path) {
 			logger.WithFields(map[string]interface{}{
 				"path":           path,

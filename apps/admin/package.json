@@ -31,6 +31,7 @@
     "@tanstack/router-plugin": "^1.132.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "dayjs": "^1.11.18",
     "framer-motion": "^12.23.22",
     "lucide-react": "^0.476.0",
     "react": "^19.0.0",

@@ -3,9 +3,11 @@ import { Maximize2, ui } from '@everstack/ui';
 import { JsonBlock } from '@everstack/ui/components';
 import { useState } from 'react';
 import { transformEventForUser, getEventTypeLabel, isEventVisibleToUser } from '@/lib/event-transform';
+import { ResponsiveTable, type ColumnConfig } from '@/ui/table';
+
+const { Dialog, DialogContent, DialogTitle, TableCell } = ui;
 
 export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
-    const { Table, TableHeader, TableHead, TableRow, TableCell, TableBody, Dialog, DialogContent, DialogTitle } = ui;
     const [isExpanded, setIsExpanded] = useState(false);
     const [currentRowId, setCurrentRowId] = useState<string | null>(null);
 
@@ -16,38 +18,6 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
             original: event,
             transformed: transformEventForUser(event)
         }));
-    const formatPayload = (payload: number[] | Uint8Array) => {
-        if (!payload || payload.length === 0) {
-            return '-';
-        }
-
-        // If payload is already Uint8Array, use directly, otherwise convert
-        const bytes = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
-
-        // First decode bytes into string
-        let decoded = new TextDecoder().decode(bytes);
-
-        // If decoded looks like a JSON array of numbers (e.g. "[123,34,...]")
-        // it represents raw bytes serialized as numbers. Convert back to bytes and decode again.
-        const trimmed = decoded.trim();
-        if (/^\[\s*\d+(?:\s*,\s*\d+)*\s*\]$/.test(trimmed)) {
-            try {
-                const arr: number[] = JSON.parse(trimmed);
-                decoded = new TextDecoder().decode(new Uint8Array(arr));
-            } catch {
-                // ignore and keep original decoded
-                console.error('Failed to parse as JSON:', decoded);
-            }
-        }
-
-        // Now try to parse the (possibly re-decoded) JSON string
-        try {
-            const obj = JSON.parse(decoded);
-            return JSON.stringify(obj); // single line for horizontal scrolling
-        } catch {
-            return decoded; // fallback: show raw string
-        }
-    };
 
     const handleDialogClose = () => {
         setIsExpanded(false);
@@ -59,104 +29,108 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
         }
     };
 
+    const columns: ColumnConfig[] = [
+        {
+            header: 'Type',
+            width: 'minmax(150px, 1fr)',
+            render: (row: typeof userEvents[0]) => (
+                <span className='break-words'>{getEventTypeLabel(row.original.type)}</span>
+            )
+        },
+        {
+            header: 'Details',
+            width: 'minmax(250px, 2.5fr)',
+            render: (row: typeof userEvents[0]) => (
+                <div
+                    className='flex justify-between items-center w-full min-w-0'
+                    onMouseEnter={() => setCurrentRowId(row.original.id)}
+                    onMouseLeave={handleMouseLeave}
+                >
+                    <pre className='whitespace-nowrap py-0.5 flex-1 overflow-hidden overflow-ellipsis font-mono text-xs min-w-0'>
+                        {JSON.stringify(row.transformed.displayData)}
+                    </pre>
+                    {currentRowId === row.original.id && (
+                        <button
+                            type='button'
+                            aria-label='Expand payload'
+                            className='rounded p-0.5 hover:bg-white hover:text-brand-main-950 cursor-pointer flex-shrink-0 ml-2'
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setCurrentRowId(row.original.id);
+                                setIsExpanded(true);
+                            }}
+                        >
+                            <Maximize2 size={14} />
+                        </button>
+                    )}
+                </div>
+            )
+        },
+        {
+            header: 'Created At',
+            width: 'minmax(140px, 1fr)',
+            render: (row: typeof userEvents[0]) => (
+                <span className='break-words text-sm text-white/70'>{row.transformed.createdAt}</span>
+            )
+        },
+        {
+            header: 'Payload Size',
+            width: 'minmax(100px, 0.6fr)',
+            render: (row: typeof userEvents[0]) => row.original.payloadSizeBytes
+        }
+    ];
+
     return (
         <>
-            <Table className='w-full h-full flex flex-col min-w-max min-h-0'>
-                <TableHeader className='flex-shrink-0 w-full bg-brand-main-950'>
-                    <TableRow className='flex w-full border-b border-brand-main-600 hover:bg-transparent'>
-                        <TableHead className='px-4 flex items-center font-medium text-white/90 bg-brand-main-950 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: '200px', width: '150px' }}>
-                            Type
-                        </TableHead>
-                        <TableHead className='px-4 flex items-center font-medium overflow-clip text-white/90 bg-brand-main-950 [&:has([role=checkbox])]:pr-0 flex-1 shrink-0' style={{ minWidth: '300px', width: '300px' }}>
-                            Payload
-                        </TableHead>
-                        <TableHead className='px-4 flex items-center font-medium text-white/90 bg-brand-main-950 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: '190px', width: '190px' }}>
-                            Created At
-                        </TableHead>
-                        <TableHead className='px-4 flex items-center font-medium text-white/90 bg-brand-main-950 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: '150px', width: '150px' }}>
-                            Payload Size
-                        </TableHead>
-                    </TableRow>
-                </TableHeader>
-                <TableBody
-                    className='flex-1 flex flex-col w-full overflow-auto min-h-0'
-                >
-                    {pageEvents.length === 0 ? (
-                        <TableRow className='flex w-full border-b border-brand-main-500'>
-                            <TableCell colSpan={4} className='flex-1 h-24 flex items-center justify-center text-white/70'>
-                                No events found.
-                            </TableCell>
-                        </TableRow>
-                    ) : (
-                        pageEvents.map((event) => (
-                            <TableRow
-                                key={event.id}
-                                className='flex w-full border-b border-white/5 py-1'
+            <ResponsiveTable
+                columns={columns}
+                data={userEvents}
+                emptyMessage='No events found.'
+                minTableWidth='750px'
+                renderRow={(row, columns) => (
+                    <>
+                        {columns.map((column, colIdx) => (
+                            <TableCell
+                                key={colIdx}
+                                className={`px-4 flex items-center text-white/90 min-w-0 ${column.className || ''}`}
                             >
-                                <TableCell className='px-4 flex items-center text-white/90 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: '200px', width: '150px' }}>
-                                    <span className='break-words'>{event.type}</span>
-                                </TableCell>
-                                <TableCell className='px-4 flex-1 items-start overflow-auto scrollbar-hide text-white/90 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: 'auto', width: '300px' }} onMouseEnter={() => {
-                                    setCurrentRowId(event.id);
-                                }} onMouseLeave={handleMouseLeave}>
-                                    <div className=' flex justify-between items-center'>
-                                        <pre className='whitespace-nowrap py-0.5 w-[95%] overflow-hidden overflow-ellipsis font-mono text-xs'>{formatPayload(event.payload)}</pre>
-                                        {currentRowId === event.id && <button
-                                            type='button'
-                                            aria-label='Expand payload'
-                                            className='rounded p-0.5 hover:bg-white hover:text-brand-main-950 cursor-pointer'
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setCurrentRowId(event.id);
-                                                setIsExpanded(true);
-                                            }}
-                                        >
-                                            <Maximize2 size={14} />
-                                        </button>}
-                                    </div>
-                                </TableCell>
-                                <TableCell className='px-4 flex items-center text-white/70 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: '190px', width: '190px' }}>
-                                    <span className='break-words'>{event.createdAt}</span>
-                                </TableCell>
-                                <TableCell className='px-4 flex items-center text-white/90 [&:has([role=checkbox])]:pr-0 shrink-0' style={{ minWidth: '140px', width: '140px' }}>
-                                    {event.payloadSizeBytes}
-                                </TableCell>
-                            </TableRow>
-                        ))
-                    )}
-                </TableBody>
-                <Dialog open={isExpanded} onOpenChange={handleDialogClose}>
-                    <DialogContent className='w-[700px]'>
-                        <DialogTitle>
-                            <div className='text-lg font-semibold flex justify-between items-center gap-1'>
-                                {(() => {
-                                    const userEvent = userEvents.find(({ original }) => original.id === currentRowId)
-                                    return userEvent ? getEventTypeLabel(userEvent.original.type) : 'Event Details'
-                                })()}
-                            </div>
-                            <div className='text-xs text-white/70'>
-                                {(() => {
-                                    const userEvent = userEvents.find(({ original }) => original.id === currentRowId)
-                                    return userEvent?.transformed.createdAt
-                                })()}
-                            </div>
+                                {column.render ? column.render(row) : null}
+                            </TableCell>
+                        ))}
+                    </>
+                )}
+            />
+            <Dialog open={isExpanded} onOpenChange={handleDialogClose}>
+                <DialogContent className='w-[700px]'>
+                    <DialogTitle>
+                        <div className='text-lg font-semibold flex justify-between items-center gap-1'>
                             {(() => {
                                 const userEvent = userEvents.find(({ original }) => original.id === currentRowId)
-                                return userEvent?.transformed.message && (
-                                    <div className='text-sm text-white/80 mt-2'>
-                                        {userEvent.transformed.message}
-                                    </div>
-                                )
+                                return userEvent ? getEventTypeLabel(userEvent.original.type) : 'Event Details'
                             })()}
-                        </DialogTitle>
-                        <JsonBlock
-                            code={
-                                userEvents.find(({ original }) => original.id === currentRowId)?.transformed.displayData || {}
-                            }
-                        />
-                    </DialogContent>
-                </Dialog>
-            </Table>
+                        </div>
+                        <div className='text-xs text-white/70'>
+                            {(() => {
+                                const userEvent = userEvents.find(({ original }) => original.id === currentRowId)
+                                return userEvent?.transformed.createdAt
+                            })()}
+                        </div>
+                        {(() => {
+                            const userEvent = userEvents.find(({ original }) => original.id === currentRowId)
+                            return userEvent?.transformed.message && (
+                                <div className='text-sm text-white/80 mt-2'>
+                                    {userEvent.transformed.message}
+                                </div>
+                            )
+                        })()}
+                    </DialogTitle>
+                    <JsonBlock
+                        code={
+                            userEvents.find(({ original }) => original.id === currentRowId)?.transformed.displayData || {}
+                        }
+                    />
+                </DialogContent>
+            </Dialog>
         </>
     )
 }

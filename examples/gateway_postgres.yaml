@@ -84,6 +84,8 @@ server:
     enabled: true # MF_CORS_ENABLED
     allowed_origins:
       - https://127.0.0.1.sslip.io
+      - http://100.64.0.1
+      - http://localhost
     allowed_methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
     allowed_headers: ["content-type", "authorization", "x-everstack-api-key"]
     allow_credentials: true

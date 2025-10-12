@@ -36,12 +36,13 @@ func (q GetApiKeyByIDQuery) Validate() error {
 
 // APIKeyReadModel maps to everstack.api_keys
 type APIKeyReadModel struct {
-	ID        string `db:"id" json:"id"`
-	Name      string `db:"name" json:"name"`
-	Hash      string `db:"hash" json:"hash"`
-	Type      string `db:"type" json:"type"`
-	CreatedAt string `db:"created_at" json:"created_at"`
-	UpdatedAt string `db:"updated_at" json:"updated_at"`
+	ID          string `db:"id" json:"id"`
+	Name        string `db:"name" json:"name"`
+	Hash        string `db:"hash" json:"hash"`
+	Type        string `db:"type" json:"type"`
+	SensitiveID string `db:"sensitive_id" json:"sensitive_id"`
+	CreatedAt   string `db:"created_at" json:"created_at"`
+	UpdatedAt   string `db:"updated_at" json:"updated_at"`
 }
 
 // ApiKeyQueryHandler handles GetApiKeyByID queries.
@@ -67,7 +68,7 @@ func (h *ApiKeyQueryHandler) Handle(ctx context.Context, q query.Query) (interfa
 	).Debug("executing get api key by id query")
 
 	var out APIKeyReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, created_at, updated_at FROM everstack.api_keys WHERE id = $1`, qry.ID)
+	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, created_at, updated_at FROM everstack.api_keys WHERE id = $1`, qry.ID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -123,7 +124,7 @@ func (h *ApiKeyByHashQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	).Debug("executing get api key by hash query")
 
 	var out APIKeyReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, created_at, updated_at FROM everstack.api_keys WHERE hash = $1 AND COALESCE(revoked, FALSE) = FALSE`, qry.Hash)
+	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, created_at, updated_at FROM everstack.api_keys WHERE hash = $1 AND COALESCE(revoked, FALSE) = FALSE`, qry.Hash)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -135,5 +136,93 @@ func (h *ApiKeyByHashQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		).Error("failed to execute get api key by hash query")
 		return nil, fmt.Errorf("failed to execute query: %w", err)
 	}
+	return out, nil
+}
+
+// ListApiKeysQuery retrieves all API keys (not revoked).
+type ListApiKeysQuery struct {
+	query.BaseQuery
+	UserID string `json:"user_id"`
+	OrgID  string `json:"org_id"`
+	Type   string `json:"type"`
+}
+
+func NewListApiKeysQuery(userID, orgID, type_, traceID string) *ListApiKeysQuery {
+	return &ListApiKeysQuery{
+		BaseQuery: query.BaseQuery{},
+		UserID:    userID,
+		OrgID:     orgID,
+		Type:      type_,
+	}
+}
+
+func (q ListApiKeysQuery) QueryType() string { return "ListApiKeys" }
+
+func (q ListApiKeysQuery) Validate() error {
+	return nil // All fields are optional
+}
+
+// ListApiKeysQueryHandler handles ListApiKeys queries.
+type ListApiKeysQueryHandler struct {
+	db *sqlx.DB
+}
+
+func NewListApiKeysQueryHandler(db *sqlx.DB) *ListApiKeysQueryHandler {
+	return &ListApiKeysQueryHandler{db: db}
+}
+
+func (h *ListApiKeysQueryHandler) QueryType() string { return "ListApiKeys" }
+
+func (h *ListApiKeysQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*ListApiKeysQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected ListApiKeysQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"user_id", qry.UserID,
+		"org_id", qry.OrgID,
+		"type", qry.Type,
+		"correlation_id", correlationID,
+	).Debug("executing list api keys query")
+
+	// Build the query with optional filters
+	query := `SELECT id, name, hash, type, sensitive_id, created_at, updated_at FROM everstack.api_keys WHERE COALESCE(revoked, FALSE) = FALSE`
+	args := []interface{}{}
+	argIndex := 1
+
+	if qry.UserID != "" {
+		query += fmt.Sprintf(" AND user_id = $%d", argIndex)
+		args = append(args, qry.UserID)
+		argIndex++
+	}
+
+	if qry.OrgID != "" {
+		query += fmt.Sprintf(" AND org_id = $%d", argIndex)
+		args = append(args, qry.OrgID)
+		argIndex++
+	}
+
+	if qry.Type != "" {
+		query += fmt.Sprintf(" AND type = $%d", argIndex)
+		args = append(args, qry.Type)
+		argIndex++
+	}
+
+	query += " ORDER BY created_at DESC"
+
+	var out []APIKeyReadModel
+	err := h.db.SelectContext(ctx, &out, query, args...)
+	if err != nil {
+		logger.WithFields(
+			"query_type", qry.QueryType(),
+			"error", err.Error(),
+			"correlation_id", correlationID,
+		).Error("failed to execute list api keys query")
+		return nil, fmt.Errorf("failed to execute query: %w", err)
+	}
+
 	return out, nil
 }

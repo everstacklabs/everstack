@@ -12,7 +12,6 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
-	"github.com/everstacklabs/everstack/internal/api/common"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
@@ -355,18 +354,18 @@ func jsonCompatForConnectPaths(next http.Handler, gw http.Handler) http.Handler 
 			p := r.URL.Path
 			if strings.HasPrefix(p, "/everstack.gateway.v1.GatewayService/") {
 				// Defense-in-depth: enforce API key requirement and reject Authorization Bearer here too
-				if auth := r.Header.Get(common.Authorization); auth != "" && strings.HasPrefix(auth, "Bearer ") {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusUnauthorized)
-					_, _ = w.Write([]byte(`{"error":{"code":401,"message":"Invalid authorization token; use x-mf-api-key"}}`))
-					return
-				}
-				if r.Header.Get(common.EverstackApiKey) == "" {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusUnauthorized)
-					_, _ = w.Write([]byte(`{"error":{"code":401,"message":"API key is required"}}`))
-					return
-				}
+				// if auth := r.Header.Get(common.Authorization); auth != "" && strings.HasPrefix(auth, "Bearer ") {
+				// 	w.Header().Set("Content-Type", "application/json")
+				// 	w.WriteHeader(http.StatusUnauthorized)
+				// 	_, _ = w.Write([]byte(`{"error":{"code":401,"message":"Invalid authorization token; use x-mf-api-key"}}`))
+				// 	return
+				// }
+				// if r.Header.Get(common.EverstackApiKey) == "" {
+				// 	w.Header().Set("Content-Type", "application/json")
+				// 	w.WriteHeader(http.StatusUnauthorized)
+				// 	_, _ = w.Write([]byte(`{"error":{"code":401,"message":"API key is required"}}`))
+				// 	return
+				// }
 				var mapped string
 				switch {
 				case strings.HasSuffix(p, "/ChatCompletion"):

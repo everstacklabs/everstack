@@ -60,3 +60,48 @@ func (s *Server) MethodPrefix() string {
 func (s *Server) RegisterGateway(ctx context.Context, mux *runtime.ServeMux, endpoint string, opts []grpc.DialOption) error {
 	return api_keypb.RegisterApiKeyServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
 }
+
+func (g *GrpcServer) CreateApiKey(ctx context.Context, req *api_keypb.CreateApiKeyRequest) (*api_keypb.CreateApiKeyResponse, error) {
+	cReq := &connect.Request[api_keypb.CreateApiKeyRequest]{Msg: req}
+	resp, err := g.base.CreateApiKey(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DeleteApiKey(ctx context.Context, req *api_keypb.DeleteApiKeyRequest) (*api_keypb.DeleteApiKeyResponse, error) {
+	cReq := &connect.Request[api_keypb.DeleteApiKeyRequest]{Msg: req}
+	resp, err := g.base.DeleteApiKey(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListApiKeys(ctx context.Context, req *api_keypb.ListApiKeysRequest) (*api_keypb.ListApiKeysResponse, error) {
+	cReq := &connect.Request[api_keypb.ListApiKeysRequest]{Msg: req}
+	resp, err := g.base.ListApiKeys(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) RegenerateApiKey(ctx context.Context, req *api_keypb.RegenerateApiKeyRequest) (*api_keypb.RegenerateApiKeyResponse, error) {
+	cReq := &connect.Request[api_keypb.RegenerateApiKeyRequest]{Msg: req}
+	resp, err := g.base.RegenerateApiKey(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) UpdateApiKey(ctx context.Context, req *api_keypb.UpdateApiKeyRequest) (*api_keypb.UpdateApiKeyResponse, error) {
+	cReq := &connect.Request[api_keypb.UpdateApiKeyRequest]{Msg: req}
+	resp, err := g.base.UpdateApiKey(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
