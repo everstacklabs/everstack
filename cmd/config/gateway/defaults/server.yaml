@@ -95,6 +95,12 @@ server:
     allow_credentials: false
     max_age: "86400s"
 
+  # Catalog sync configuration
+  catalog:
+    source: "remote" # "remote" or "local"
+    local_path: "model-catalog" # Used when source is "local"
+    enable_auto_sync: true
+
   # Custom headers configuration
   # TODO: Decide if we need this - we already have the cors configuration and we can use that to set custom headers
   custom_headers:
@@ -259,6 +265,10 @@ templates:
         enabled: false
       cors:
         enabled: true
+      catalog:
+        source: "local" # Use local filesystem in dev
+        local_path: "model-catalog"
+        enable_auto_sync: false # Disable auto-sync in dev
     database:
       memory:
         enabled: true

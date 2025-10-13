@@ -136,8 +136,8 @@ func loadDefaultFileBytes(filepath string) ([]byte, error) {
 	return data, nil
 }
 
-// loadYAMLIntoStruct loads YAML bytes into a struct
-func loadYAMLIntoStruct(data []byte, target interface{}) error {
+// LoadYAMLIntoStruct loads YAML bytes into a struct (exported for use by other packages)
+func LoadYAMLIntoStruct(data []byte, target interface{}) error {
 	v := viper.New()
 	v.SetConfigType("yaml")
 
@@ -150,6 +150,11 @@ func loadYAMLIntoStruct(data []byte, target interface{}) error {
 	}
 
 	return nil
+}
+
+// loadYAMLIntoStruct is kept for backward compatibility within the package
+func loadYAMLIntoStruct(data []byte, target interface{}) error {
+	return LoadYAMLIntoStruct(data, target)
 }
 
 // LoadDefaultConfigsWithRetry loads default configurations with retry logic
@@ -173,6 +178,45 @@ func LoadDefaultConfigsWithRetry(maxRetries int) (*DefaultConfigs, error) {
 	}
 
 	return nil, fmt.Errorf("failed to load default configs after %d attempts: %w", maxRetries+1, lastErr)
+}
+
+// LoadModelsAndProvidersDefaults loads only models and providers defaults (used by provider catalog)
+func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err error) {
+	// Try multiple paths (for different run locations)
+	modelsPaths := []string{
+		"cmd/config/gateway/defaults/models.yaml",
+		"defaults/models.yaml",
+	}
+	providersPaths := []string{
+		"cmd/config/gateway/defaults/providers.yaml",
+		"defaults/providers.yaml",
+	}
+
+	var modelsData []byte
+	var modelsErr error
+	for _, path := range modelsPaths {
+		modelsData, modelsErr = loadDefaultFileBytes(path)
+		if modelsErr == nil {
+			break
+		}
+	}
+	if modelsErr != nil {
+		return nil, nil, fmt.Errorf("failed to load models defaults (tried %v): %w", modelsPaths, modelsErr)
+	}
+
+	var providersData []byte
+	var providersErr error
+	for _, path := range providersPaths {
+		providersData, providersErr = loadDefaultFileBytes(path)
+		if providersErr == nil {
+			break
+		}
+	}
+	if providersErr != nil {
+		return nil, nil, fmt.Errorf("failed to load providers defaults (tried %v): %w", providersPaths, providersErr)
+	}
+
+	return modelsData, providersData, nil
 }
 
 // ValidateDefaultConfigs validates that all required default files are present

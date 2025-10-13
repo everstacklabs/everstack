@@ -19,6 +19,7 @@ type GatewayConfig struct {
 	Agents         AgentsConfig         `mapstructure:"agents"`
 	EnableSSE      bool                 `mapstructure:"enable_sse"`
 	SSE            SSEConfig            `mapstructure:"sse"`
+	Catalog        CatalogConfig        `mapstructure:"catalog"`
 }
 
 // SSEConfig defines how SSE output should be framed.
@@ -360,4 +361,11 @@ func (g *GatewayConfig) Validate() error {
 	}
 
 	return nil
+}
+
+// CatalogConfig represents catalog sync configuration
+type CatalogConfig struct {
+	RemoteURL      string `mapstructure:"remote_url"`
+	EnableAutoSync bool   `mapstructure:"enable_auto_sync"`
+	SyncInterval   string `mapstructure:"sync_interval"`
 }

@@ -4,6 +4,7 @@ import { CreateApiKeyDialog } from '@/components/keys'
 import { type TopbarAction } from './types'
 import { SearchAction, FilterAction, ButtonAction, CustomAction } from './action-components'
 import { routeActions } from './routes'
+import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
 
 export function TopbarActions() {
     const { pathname } = useLocation()
@@ -94,6 +95,10 @@ export function TopbarActions() {
                     open={isCreateDialogOpen}
                     onOpenChange={setIsCreateDialogOpen}
                 />
+            )}
+
+            {pathname === '/vault/llm-providers' && (
+                <CatalogSyncSettings />
             )}
         </div>
     )

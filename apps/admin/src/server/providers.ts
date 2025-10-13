@@ -1,0 +1,101 @@
+import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
+import { getApiBaseUrl } from '@/lib/api-url'
+import { ProvidersService } from '@everstack/proto/everstack/providers/providers_service_pb'
+import type {
+    ListProviderCatalogRequest,
+    ListProviderCatalogResponse,
+    ListConfiguredProvidersRequest,
+    ListConfiguredProvidersResponse,
+    GetProviderRequest,
+    GetProviderResponse,
+    ConfigureProviderRequest,
+    ConfigureProviderResponse,
+    DeleteProviderConfigurationRequest,
+    DeleteProviderConfigurationResponse,
+    ProviderCatalogEntry,
+    ProviderStatus,
+} from '@everstack/proto/everstack/providers/providers_pb'
+import {
+    ListProviderCatalogRequestSchema,
+    ListConfiguredProvidersRequestSchema,
+    GetProviderRequestSchema,
+    ConfigureProviderRequestSchema,
+    DeleteProviderConfigurationRequestSchema,
+} from '@everstack/proto/everstack/providers/providers_pb'
+
+const env = (
+    (typeof import.meta !== 'undefined'
+        ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+        : undefined) ?? {}
+) as Record<string, string | undefined>
+
+const baseUrl = getApiBaseUrl()
+const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
+
+// No API key interceptor needed - same-origin requests are allowed
+const transport = createServerTransport(undefined, {
+    baseUrl: `${baseUrl}${connectBase}`,
+    interceptors: [],
+})
+const providersClient = createClientFor(ProvidersService)(transport)
+
+export type ConfigureProviderParams = {
+    providerName: string
+    apiKey?: string // Optional for updates (required only for initial configuration)
+    enabledModels: string[]
+    customBaseUrl?: string
+    customSettings?: Record<string, string>
+}
+
+/**
+ * Fetches the full provider catalog (all available providers from defaults)
+ */
+export async function listProviderCatalog(): Promise<ListProviderCatalogResponse> {
+    const req: ListProviderCatalogRequest = create(ListProviderCatalogRequestSchema, {})
+    return providersClient.listProviderCatalog(req)
+}
+
+/**
+ * Fetches only the providers that have been configured by the user
+ */
+export async function listConfiguredProviders(): Promise<ListConfiguredProvidersResponse> {
+    const req: ListConfiguredProvidersRequest = create(ListConfiguredProvidersRequestSchema, {})
+    return providersClient.listConfiguredProviders(req)
+}
+
+/**
+ * Fetches detailed information about a specific provider
+ */
+export async function getProvider(providerName: string): Promise<GetProviderResponse> {
+    const req: GetProviderRequest = create(GetProviderRequestSchema, { providerName })
+    return providersClient.getProvider(req)
+}
+
+/**
+ * Creates or updates a provider configuration
+ */
+export async function configureProvider(params: ConfigureProviderParams): Promise<ConfigureProviderResponse> {
+    const { providerName, apiKey, enabledModels, customBaseUrl, customSettings } = params
+    const req: ConfigureProviderRequest = create(ConfigureProviderRequestSchema, {
+        providerName,
+        apiKey: apiKey ?? '', // Empty string if not provided (for updates)
+        enabledModels,
+        customBaseUrl: customBaseUrl ?? '',
+        customSettings: customSettings ?? {},
+    })
+    return providersClient.configureProvider(req)
+}
+
+/**
+ * Deletes a provider configuration
+ */
+export async function deleteProviderConfiguration(providerName: string): Promise<DeleteProviderConfigurationResponse> {
+    const req: DeleteProviderConfigurationRequest = create(DeleteProviderConfigurationRequestSchema, { providerName })
+    return providersClient.deleteProviderConfiguration(req)
+}
+
+// Re-export types for convenience
+export type { ProviderCatalogEntry, ProviderStatus }
+
+

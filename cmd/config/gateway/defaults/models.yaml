@@ -218,6 +218,26 @@ providers:
         capabilities: ["chat", "function_calling"]
         status: "stable"
 
+  openrouter:
+    name: "OpenRouter"
+    base_url: "https://openrouter.ai/api/v1"
+    models:
+      - name: "openai/gpt-4o"
+        display_name: "GPT-4o (OpenRouter)"
+        max_tokens: 128000
+        input_cost_per_1k: 0.005
+        output_cost_per_1k: 0.015
+        capabilities: ["chat", "function_calling", "vision"]
+        status: "stable"
+
+      - name: "anthropic/claude-3-5-sonnet"
+        display_name: "Claude 3.5 Sonnet (OpenRouter)"
+        max_tokens: 200000
+        input_cost_per_1k: 0.003
+        output_cost_per_1k: 0.015
+        capabilities: ["chat", "function_calling", "vision"]
+        status: "stable"
+
 # Model categories for easy filtering
 categories:
   chat:

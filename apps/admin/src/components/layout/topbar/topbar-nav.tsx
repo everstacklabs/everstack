@@ -13,7 +13,7 @@ export function TopbarNav() {
 
     return (
         <header className={cn(
-            'w-full border-b-[1px] border-brand-main-500 rounded-tl-lg',
+            'w-full border-b-[1px] backdrop-blur-2xl border-brand-main-500 rounded-t-lg',
             'sticky top-0 z-10',
         )}>
             <div className="mx-auto px-3 py-3">

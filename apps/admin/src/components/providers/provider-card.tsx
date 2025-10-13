@@ -1,0 +1,110 @@
+import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
+import type { ProviderStatus } from '@/server/providers'
+import { cn } from '@everstack/utils/functions/cn'
+import { ProviderDisplay } from './provider-icon'
+import { NewModelsIndicator } from '@/components/catalog'
+import { Button } from '@everstack/ui/components'
+
+const { Card, CardContent, CardHeader, CardTitle, Badge } = ui
+
+interface ProviderCardProps {
+    provider: ProviderStatus
+    onConfigure: (providerName: string) => void
+    onDelete: (providerName: string) => void
+    useImage?: boolean // Optional prop to enable/disable image usage
+}
+
+export function ProviderCard({ provider, onConfigure, onDelete, useImage = true }: ProviderCardProps) {
+    const isConfigured = provider.isConfigured
+    const isActive = provider.isActive
+    const catalog = provider.catalog
+    const configuration = provider.configuration
+
+    return (
+        <Card className={cn(
+            'bg-brand-main-800 border-brand-main-500 hover:border-brand-main-600 transition-colors',
+            isActive && 'ring-1 ring-brand-secondary-500/50'
+        )}>
+            <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-2">
+                <div className="flex items-center gap-3">
+                    <div className={cn(
+                        'p-2 rounded-lg',
+                        isActive ? 'bg-brand-secondary-500/10' : 'bg-brand-main-700'
+                    )}>
+                        <ProviderDisplay
+                            providerName={catalog?.name || ''}
+                            isActive={isActive}
+                            useImage={useImage}
+                        />
+                    </div>
+                    <div className="flex flex-col">
+                        <CardTitle className="text-base text-white">
+                            {catalog?.displayName}
+                        </CardTitle>
+                        <p className="text-xs text-white/50">
+                            {catalog?.name}
+                        </p>
+                    </div>
+                </div>
+                <div className="flex items-center gap-2">
+                    <NewModelsIndicator providerName={catalog?.name} />
+                    {isConfigured && (
+                        <Badge variant={isActive ? "default" : "secondary"} className="text-xs">
+                            {isActive ? 'Active' : 'Inactive'}
+                        </Badge>
+                    )}
+                    {!isConfigured && (
+                        <Badge variant="outline" className="text-xs border-brand-main-400">
+                            Not Configured
+                        </Badge>
+                    )}
+                </div>
+            </CardHeader>
+            <CardContent>
+                <div className="space-y-3">
+                    {/* Models info */}
+                    <div className="flex items-center justify-between text-sm">
+                        <span className="text-white/60">Models</span>
+                        <span className="text-white">
+                            {isConfigured
+                                ? `${provider.configuredModelsCount} enabled`
+                                : `${provider.availableModelsCount} available`
+                            }
+                        </span>
+                    </div>
+
+                    {/* Base URL */}
+                    {catalog?.baseUrl && (
+                        <div className="flex items-center justify-between text-sm">
+                            <span className="text-white/60">Base URL</span>
+                            <span className="text-white/80 text-xs truncate max-w-[200px]">
+                                {configuration?.customBaseUrl || catalog.baseUrl}
+                            </span>
+                        </div>
+                    )}
+
+                    {/* Actions */}
+                    <div className="flex items-center gap-2 pt-2">
+                        <Button
+                            variant={isConfigured ? 'secondary' : 'default'}
+                            onClick={() => onConfigure(catalog?.name || '')}
+                            className="flex-1"
+                        >
+                            {isConfigured ? 'Configure' : 'Set Up'}
+                        </Button>
+                        {isConfigured && (
+                            <Button
+                                variant="destructive"
+                                onClick={() => onDelete(catalog?.name || '')}
+                                className="px-3 py-2 rounded-md text-sm font-medium bg-red-600/10 hover:bg-red-600/20 text-red-400 transition-colors"
+                            >
+                                <Iconify.Icon icon="heroicons:trash" className="size-4" />
+                            </Button>
+                        )}
+                    </div>
+                </div>
+            </CardContent>
+        </Card>
+    )
+}

@@ -1,0 +1,440 @@
+package provider_config
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+)
+
+// ProviderType represents the type of provider
+type ProviderType string
+
+const (
+	ProviderTypeStatic ProviderType = "static" // Fixed catalog providers
+	ProviderTypeMeta   ProviderType = "meta"   // Dynamic model discovery providers
+)
+
+// Configuration represents a provider configuration stored in the database
+type Configuration struct {
+	ID              string            `db:"id"`
+	ProviderName    string            `db:"provider_name"`
+	APIKeyEncrypted string            `db:"api_key_encrypted"`
+	EnabledModels   []string          `db:"-"` // Handled separately as JSONB
+	CustomBaseURL   *string           `db:"custom_base_url"`
+	CustomSettings  map[string]string `db:"-"` // Handled separately as JSONB
+	IsActive        bool              `db:"is_active"`
+	CreatedAt       time.Time         `db:"created_at"`
+	UpdatedAt       time.Time         `db:"updated_at"`
+	SyncedToYAMLAt  *time.Time        `db:"synced_to_yaml_at"`
+
+	// Catalog sync fields
+	CatalogStatus   string     `db:"catalog_status"`    // "available", "configured", "active", "deprecated"
+	IsFromCatalog   bool       `db:"is_from_catalog"`   // True if synced from catalog
+	CatalogSyncedAt *time.Time `db:"catalog_synced_at"` // Last sync from catalog
+	DeprecatedAt    *time.Time `db:"deprecated_at"`     // When marked deprecated
+
+	// Meta-provider fields
+	ProviderType           ProviderType `db:"provider_type"`            // Type of provider (static or meta)
+	SupportsModelDiscovery bool         `db:"supports_model_discovery"` // Whether provider supports model discovery
+	DiscoveryAPIEndpoint   *string      `db:"discovery_api_endpoint"`   // API endpoint for model discovery
+
+	// Internal fields for JSONB handling (exported so sqlx can scan into them)
+	EnabledModelsJSON  []byte `db:"enabled_models"`
+	CustomSettingsJSON []byte `db:"custom_settings"`
+}
+
+// Repository handles database operations for provider configurations
+type Repository struct {
+	db *sqlx.DB
+}
+
+// NewRepository creates a new provider configuration repository
+func NewRepository(db *sqlx.DB) *Repository {
+	return &Repository{db: db}
+}
+
+// List returns all provider configurations
+func (r *Repository) List(ctx context.Context) ([]*Configuration, error) {
+	query := `
+		SELECT id, provider_name, api_key_encrypted, enabled_models, custom_base_url,
+		       custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
+		       COALESCE(catalog_status, '') as catalog_status, 
+		       COALESCE(is_from_catalog, false) as is_from_catalog,
+		       catalog_synced_at, deprecated_at,
+		       COALESCE(provider_type, 'static') as provider_type,
+		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
+		       discovery_api_endpoint
+		FROM everstack.provider_configurations
+		ORDER BY provider_name ASC
+	`
+
+	var rows []Configuration
+	if err := r.db.SelectContext(ctx, &rows, query); err != nil {
+		return nil, fmt.Errorf("failed to list provider configurations: %w", err)
+	}
+
+	// Unmarshal JSONB fields
+	configs := make([]*Configuration, 0, len(rows))
+	for i := range rows {
+		if err := rows[i].unmarshalJSONB(); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		}
+		configs = append(configs, &rows[i])
+	}
+
+	return configs, nil
+}
+
+// Get returns a provider configuration by provider name
+func (r *Repository) Get(ctx context.Context, providerName string) (*Configuration, error) {
+	query := `
+		SELECT id, provider_name, api_key_encrypted, enabled_models, custom_base_url,
+		       custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
+		       COALESCE(catalog_status, '') as catalog_status, 
+		       COALESCE(is_from_catalog, false) as is_from_catalog,
+		       catalog_synced_at, deprecated_at,
+		       COALESCE(provider_type, 'static') as provider_type,
+		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
+		       discovery_api_endpoint
+		FROM everstack.provider_configurations
+		WHERE provider_name = $1
+	`
+
+	var config Configuration
+	if err := r.db.GetContext(ctx, &config, query, providerName); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("provider configuration not found: %s", providerName)
+		}
+		return nil, fmt.Errorf("failed to get provider configuration: %w", err)
+	}
+
+	if err := config.unmarshalJSONB(); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal JSONB: %w", err)
+	}
+
+	return &config, nil
+}
+
+// Exists checks if a provider configuration exists
+func (r *Repository) Exists(ctx context.Context, providerName string) (bool, error) {
+	query := `
+		SELECT EXISTS(
+			SELECT 1 FROM everstack.provider_configurations 
+			WHERE provider_name = $1
+		)
+	`
+
+	var exists bool
+	if err := r.db.GetContext(ctx, &exists, query, providerName); err != nil {
+		return false, fmt.Errorf("failed to check if provider exists: %w", err)
+	}
+
+	return exists, nil
+}
+
+// Upsert creates or updates a provider configuration
+func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
+	// Generate ID if not set
+	if config.ID == "" {
+		config.ID = uuid.New().String()
+	}
+
+	// Marshal JSONB fields
+	if err := config.marshalJSONB(); err != nil {
+		return fmt.Errorf("failed to marshal JSONB: %w", err)
+	}
+
+	query := `
+		INSERT INTO everstack.provider_configurations 
+		(id, provider_name, api_key_encrypted, enabled_models, custom_base_url, 
+		 custom_settings, is_active, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (provider_name) 
+		DO UPDATE SET
+			api_key_encrypted = EXCLUDED.api_key_encrypted,
+			enabled_models = EXCLUDED.enabled_models,
+			custom_base_url = EXCLUDED.custom_base_url,
+			custom_settings = EXCLUDED.custom_settings,
+			is_active = EXCLUDED.is_active,
+			updated_at = EXCLUDED.updated_at
+		RETURNING id, created_at, updated_at
+	`
+
+	now := time.Now()
+	if config.CreatedAt.IsZero() {
+		config.CreatedAt = now
+	}
+	config.UpdatedAt = now
+
+	var returned struct {
+		ID        string    `db:"id"`
+		CreatedAt time.Time `db:"created_at"`
+		UpdatedAt time.Time `db:"updated_at"`
+	}
+
+	err := r.db.GetContext(ctx, &returned, query,
+		config.ID,
+		config.ProviderName,
+		config.APIKeyEncrypted,
+		config.EnabledModelsJSON,
+		config.CustomBaseURL,
+		config.CustomSettingsJSON,
+		config.IsActive,
+		config.CreatedAt,
+		config.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to upsert provider configuration: %w", err)
+	}
+
+	config.ID = returned.ID
+	config.CreatedAt = returned.CreatedAt
+	config.UpdatedAt = returned.UpdatedAt
+
+	return nil
+}
+
+// Delete removes a provider configuration
+func (r *Repository) Delete(ctx context.Context, providerName string) error {
+	query := `
+		DELETE FROM everstack.provider_configurations
+		WHERE provider_name = $1
+	`
+
+	result, err := r.db.ExecContext(ctx, query, providerName)
+	if err != nil {
+		return fmt.Errorf("failed to delete provider configuration: %w", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+
+	if rows == 0 {
+		return fmt.Errorf("provider configuration not found: %s", providerName)
+	}
+
+	return nil
+}
+
+// UpdateSyncTime updates the synced_to_yaml_at timestamp
+func (r *Repository) UpdateSyncTime(ctx context.Context, providerName string) error {
+	query := `
+		UPDATE everstack.provider_configurations
+		SET synced_to_yaml_at = $1
+		WHERE provider_name = $2
+	`
+
+	_, err := r.db.ExecContext(ctx, query, time.Now(), providerName)
+	if err != nil {
+		return fmt.Errorf("failed to update sync time: %w", err)
+	}
+
+	return nil
+}
+
+// GetLastSyncTime returns the last sync time for a provider
+func (r *Repository) GetLastSyncTime(ctx context.Context, providerName string) (*time.Time, error) {
+	query := `
+		SELECT synced_to_yaml_at
+		FROM everstack.provider_configurations
+		WHERE provider_name = $1
+	`
+
+	var syncTime *time.Time
+	if err := r.db.GetContext(ctx, &syncTime, query, providerName); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get last sync time: %w", err)
+	}
+
+	return syncTime, nil
+}
+
+// ListActive returns only active provider configurations
+func (r *Repository) ListActive(ctx context.Context) ([]*Configuration, error) {
+	query := `
+		SELECT id, provider_name, api_key_encrypted, enabled_models, custom_base_url,
+		       custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
+		       COALESCE(provider_type, 'static') as provider_type,
+		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
+		       discovery_api_endpoint
+		FROM everstack.provider_configurations
+		WHERE is_active = true
+		ORDER BY provider_name ASC
+	`
+
+	var rows []Configuration
+	if err := r.db.SelectContext(ctx, &rows, query); err != nil {
+		return nil, fmt.Errorf("failed to list active provider configurations: %w", err)
+	}
+
+	// Unmarshal JSONB fields
+	configs := make([]*Configuration, 0, len(rows))
+	for i := range rows {
+		if err := rows[i].unmarshalJSONB(); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		}
+		configs = append(configs, &rows[i])
+	}
+
+	return configs, nil
+}
+
+// marshalJSONB converts Go types to JSONB bytes
+func (c *Configuration) marshalJSONB() error {
+	// Marshal enabled models
+	if c.EnabledModels == nil {
+		c.EnabledModels = []string{}
+	}
+	modelsJSON, err := json.Marshal(c.EnabledModels)
+	if err != nil {
+		return fmt.Errorf("failed to marshal enabled_models: %w", err)
+	}
+	c.EnabledModelsJSON = modelsJSON
+
+	// Marshal custom settings
+	if c.CustomSettings == nil {
+		c.CustomSettings = make(map[string]string)
+	}
+	settingsJSON, err := json.Marshal(c.CustomSettings)
+	if err != nil {
+		return fmt.Errorf("failed to marshal custom_settings: %w", err)
+	}
+	c.CustomSettingsJSON = settingsJSON
+
+	return nil
+}
+
+// unmarshalJSONB converts JSONB bytes to Go types
+func (c *Configuration) unmarshalJSONB() error {
+	// Unmarshal enabled models
+	if len(c.EnabledModelsJSON) > 0 {
+		if err := json.Unmarshal(c.EnabledModelsJSON, &c.EnabledModels); err != nil {
+			return fmt.Errorf("failed to unmarshal enabled_models: %w", err)
+		}
+	} else {
+		c.EnabledModels = []string{}
+	}
+
+	// Unmarshal custom settings
+	if len(c.CustomSettingsJSON) > 0 {
+		if err := json.Unmarshal(c.CustomSettingsJSON, &c.CustomSettings); err != nil {
+			return fmt.Errorf("failed to unmarshal custom_settings: %w", err)
+		}
+	} else {
+		c.CustomSettings = make(map[string]string)
+	}
+
+	return nil
+}
+
+// UpsertFromCatalog inserts or updates a provider from catalog sync
+func (r *Repository) UpsertFromCatalog(ctx context.Context, providerName string, catalogStatus string) error {
+	now := time.Now()
+
+	query := `
+		INSERT INTO everstack.provider_configurations (
+			id, provider_name, api_key_encrypted, enabled_models, custom_settings,
+			is_active, catalog_status, is_from_catalog, catalog_synced_at,
+			created_at, updated_at
+		) VALUES (
+			$1, $2, '', '[]'::jsonb, '{}'::jsonb,
+			false, $3, true, $4,
+			$5, $6
+		)
+		ON CONFLICT (provider_name) 
+		DO UPDATE SET
+			catalog_status = $3,
+			is_from_catalog = true,
+			catalog_synced_at = $4,
+			updated_at = $6
+		WHERE everstack.provider_configurations.is_from_catalog = true
+	`
+
+	_, err := r.db.ExecContext(ctx, query,
+		uuid.New().String(), providerName, catalogStatus, &now, now, now)
+
+	if err != nil {
+		return fmt.Errorf("failed to upsert provider from catalog: %w", err)
+	}
+
+	return nil
+}
+
+// MarkDeprecated marks a provider as deprecated
+func (r *Repository) MarkDeprecated(ctx context.Context, providerName string) error {
+	now := time.Now()
+
+	query := `
+		UPDATE everstack.provider_configurations
+		SET catalog_status = 'deprecated',
+		    deprecated_at = $1,
+		    updated_at = $2
+		WHERE provider_name = $3 AND is_from_catalog = true
+	`
+
+	result, err := r.db.ExecContext(ctx, query, &now, now, providerName)
+	if err != nil {
+		return fmt.Errorf("failed to mark provider as deprecated: %w", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+
+	if rows == 0 {
+		return fmt.Errorf("provider not found or not from catalog: %s", providerName)
+	}
+
+	return nil
+}
+
+// ListAllWithCatalogStatus returns all provider configurations with their catalog status
+func (r *Repository) ListAllWithCatalogStatus(ctx context.Context) ([]*Configuration, error) {
+	query := `
+		SELECT id, provider_name, api_key_encrypted, enabled_models, custom_base_url,
+		       custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
+		       COALESCE(catalog_status, 'configured') as catalog_status, 
+		       COALESCE(is_from_catalog, false) as is_from_catalog,
+		       catalog_synced_at, deprecated_at,
+		       COALESCE(provider_type, 'static') as provider_type,
+		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
+		       discovery_api_endpoint
+		FROM everstack.provider_configurations
+		ORDER BY 
+			CASE catalog_status
+				WHEN 'active' THEN 1
+				WHEN 'configured' THEN 2
+				WHEN 'available' THEN 3
+				WHEN 'deprecated' THEN 4
+				ELSE 5
+			END,
+			provider_name ASC
+	`
+
+	var rows []Configuration
+	if err := r.db.SelectContext(ctx, &rows, query); err != nil {
+		return nil, fmt.Errorf("failed to list provider configurations with catalog status: %w", err)
+	}
+
+	// Unmarshal JSONB fields
+	configs := make([]*Configuration, 0, len(rows))
+	for i := range rows {
+		if err := rows[i].unmarshalJSONB(); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		}
+		configs = append(configs, &rows[i])
+	}
+
+	return configs, nil
+}

@@ -63,21 +63,48 @@ func (s *Server) bootstrapFromConfig() {
 				agg = &factory.AggregatedInput{Provider: provider}
 				aggregated[provider] = agg
 			}
-			// Fallback env expansion for API keys in case upstream config loader didn't expand
-			if agg.APIKey == "" && mc.APIKey != "" {
-				key := mc.APIKey
-				if strings.Contains(key, "${") {
-					key = os.ExpandEnv(key)
+
+			// Handle multiple API keys from YAML
+			if len(mc.APIKeys) > 0 && len(agg.APIKeys) == 0 {
+				agg.APIKeys = make([]factory.APIKeyInput, len(mc.APIKeys))
+				for i, yamlKey := range mc.APIKeys {
+					key := yamlKey.Key
+					// Expand env vars if needed
+					if strings.Contains(key, "${") {
+						key = os.ExpandEnv(key)
+					}
+					agg.APIKeys[i] = factory.APIKeyInput{
+						ID:           provider + "-key-" + strings.ToLower(yamlKey.Name), // Generate temp ID
+						KeyName:      yamlKey.Name,
+						KeyEncrypted: key,
+						Weight:       yamlKey.Weight,
+						IsActive:     true,
+					}
 				}
-				agg.APIKey = key
+			} else {
+				// Fallback to legacy single key
+				if agg.APIKey == "" && mc.APIKey != "" {
+					key := mc.APIKey
+					if strings.Contains(key, "${") {
+						key = os.ExpandEnv(key)
+					}
+					agg.APIKey = key
+				}
 			}
+
 			if agg.BaseURL == "" && mc.BaseURL != "" {
 				agg.BaseURL = mc.BaseURL
 			}
 			agg.Models = append(agg.Models, filtered...)
 			agg.Raw = append(agg.Raw, mc)
 		}
+
+		// Extract sticky key from context for consistent API key selection
+		ctx := s.ctx
+		stickyKey := s.hashKeyFromContext(ctx)
+
 		for prov, in := range aggregated {
+			in.StickyKey = stickyKey // Set sticky key for each provider
 			if f, ok := factory.Default.Get(prov); ok {
 				if p, err := f(*in); err == nil && p != nil {
 					reg.Register(p)

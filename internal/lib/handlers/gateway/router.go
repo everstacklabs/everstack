@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"strings"
 )
@@ -9,6 +10,12 @@ import (
 type ModelRoute struct {
 	ProviderName string
 	ModelName    string
+	IsCustom     bool // Whether this route is for a custom model
+}
+
+// CustomModelResolver defines an interface for resolving custom models
+type CustomModelResolver interface {
+	ResolveCustomModel(ctx context.Context, modelName string) (providerName string, customModelName string, found bool, err error)
 }
 
 // Router resolves a provider from a model name and configuration.
@@ -20,6 +27,8 @@ type Router struct {
 	modelRoutes map[string]ModelRoute
 	// fallbacks maps alias -> ordered fallback routes
 	fallbacks map[string][]ModelRoute
+	// customResolver for resolving custom models from database
+	customResolver CustomModelResolver
 }
 
 func NewRouter(registry *Registry, modelToProvider map[string]string) *Router {
@@ -31,6 +40,9 @@ func (r *Router) SetModelRoutes(routes map[string]ModelRoute) { r.modelRoutes = 
 
 // SetFallbacks configures ordered fallback routes per alias.
 func (r *Router) SetFallbacks(fb map[string][]ModelRoute) { r.fallbacks = fb }
+
+// SetCustomResolver sets the custom model resolver for looking up custom models from database
+func (r *Router) SetCustomResolver(resolver CustomModelResolver) { r.customResolver = resolver }
 
 // FallbacksFor returns fallback routes for a public alias, if any.
 func (r *Router) FallbacksFor(alias string) []ModelRoute {
@@ -46,12 +58,35 @@ func (r *Router) ProviderForRoute(route ModelRoute) (Provider, bool) {
 }
 
 // Resolve finds the provider and canonical model for the given requested model.
+// Deprecated: Use ResolveWithContext for custom model support
 func (r *Router) Resolve(requestedModel string) (Provider, ModelRoute, error) {
+	return r.ResolveWithContext(context.Background(), requestedModel)
+}
+
+// ResolveWithContext finds the provider and canonical model for the given requested model.
+// It checks custom models first, then falls back to catalog-based routing.
+func (r *Router) ResolveWithContext(ctx context.Context, requestedModel string) (Provider, ModelRoute, error) {
 	if requestedModel == "" {
 		return nil, ModelRoute{}, errors.New("model is required")
 	}
 
-	// Explicit route map takes precedence
+	// 1. Check custom models first (highest priority for user-configured models)
+	if r.customResolver != nil {
+		providerName, customModelName, found, err := r.customResolver.ResolveCustomModel(ctx, requestedModel)
+		if err == nil && found {
+			if p, exists := r.registry.Get(providerName); exists {
+				return p, ModelRoute{
+					ProviderName: providerName,
+					ModelName:    customModelName,
+					IsCustom:     true,
+				}, nil
+			}
+		}
+		// If error occurred during custom model resolution, log it but continue to catalog
+		// This ensures the gateway doesn't fail if the database is temporarily unavailable
+	}
+
+	// 2. Explicit route map takes precedence (from configuration)
 	if r.modelRoutes != nil {
 		if route, ok := r.modelRoutes[strings.ToLower(requestedModel)]; ok {
 			if p, exists := r.registry.Get(route.ProviderName); exists {
@@ -60,7 +95,7 @@ func (r *Router) Resolve(requestedModel string) (Provider, ModelRoute, error) {
 		}
 	}
 
-	// First, consult explicit mapping if present
+	// 3. Consult explicit mapping if present (from gateway.yaml)
 	if r.modelToProvider != nil {
 		if providerName, ok := r.modelToProvider[strings.ToLower(requestedModel)]; ok {
 			if p, exists := r.registry.Get(providerName); exists {
@@ -69,7 +104,7 @@ func (r *Router) Resolve(requestedModel string) (Provider, ModelRoute, error) {
 		}
 	}
 
-	// Otherwise, ask each provider if it supports the requested model
+	// 4. Ask each provider if it supports the requested model (catalog lookup)
 	for name, p := range r.registry.All() {
 		if p.SupportsModel(requestedModel) {
 			return p, ModelRoute{ProviderName: name, ModelName: requestedModel}, nil

@@ -1,0 +1,266 @@
+package provider_config
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/everstacklabs/everstack/internal/domain/provider_config"
+	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
+)
+
+// Service provides business logic for provider configuration management
+type Service struct {
+	catalog *provider_catalog.Service
+	repo    *provider_config.Repository
+}
+
+// ProviderStatus represents the merged view of catalog and configuration
+type ProviderStatus struct {
+	Catalog               *provider_catalog.ProviderCatalogEntry
+	Configuration         *provider_config.Configuration
+	IsConfigured          bool
+	IsActive              bool
+	ConfiguredModelsCount int
+	AvailableModelsCount  int
+	CatalogStatus         string // "available", "configured", "active", "deprecated"
+	IsFromCatalog         bool   // True if synced from catalog
+}
+
+// New creates a new provider configuration service
+func New(catalog *provider_catalog.Service, repo *provider_config.Repository) *Service {
+	return &Service{
+		catalog: catalog,
+		repo:    repo,
+	}
+}
+
+// ListAll returns all providers with their status (catalog + config)
+func (s *Service) ListAll(ctx context.Context) ([]ProviderStatus, error) {
+	// Get all providers from catalog
+	catalogProviders := s.catalog.GetCatalog()
+
+	// Get all configurations from database
+	configs, err := s.repo.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list configurations: %w", err)
+	}
+
+	// Create a map of configurations by provider name
+	configMap := make(map[string]*provider_config.Configuration)
+	for _, config := range configs {
+		configMap[strings.ToLower(config.ProviderName)] = config
+	}
+
+	// Merge catalog and configuration data
+	statuses := make([]ProviderStatus, 0, len(catalogProviders))
+	for providerName, catalogEntry := range catalogProviders {
+		status := ProviderStatus{
+			Catalog:              catalogEntry,
+			AvailableModelsCount: len(catalogEntry.Models),
+		}
+
+		// Check if this provider has a configuration
+		if config, exists := configMap[providerName]; exists {
+			status.Configuration = config
+			status.IsConfigured = config.APIKeyEncrypted != "" && len(config.EnabledModels) > 0
+			status.IsActive = config.IsActive && status.IsConfigured
+			status.ConfiguredModelsCount = len(config.EnabledModels)
+			status.CatalogStatus = config.CatalogStatus
+			status.IsFromCatalog = config.IsFromCatalog
+
+			// If catalog status is empty, infer it from configuration
+			if status.CatalogStatus == "" {
+				if status.IsActive {
+					status.CatalogStatus = "active"
+				} else if status.IsConfigured {
+					status.CatalogStatus = "configured"
+				} else {
+					status.CatalogStatus = "available"
+				}
+			}
+		} else {
+			// No configuration, default to available
+			status.CatalogStatus = "available"
+			status.IsFromCatalog = false
+		}
+
+		statuses = append(statuses, status)
+	}
+
+	return statuses, nil
+}
+
+// GetProviderStatus returns status for a specific provider
+func (s *Service) GetProviderStatus(ctx context.Context, providerName string) (*ProviderStatus, error) {
+	// Get from catalog
+	catalogEntry, exists := s.catalog.GetProvider(providerName)
+	if !exists {
+		return nil, fmt.Errorf("provider not found in catalog: %s", providerName)
+	}
+
+	status := &ProviderStatus{
+		Catalog:              catalogEntry,
+		AvailableModelsCount: len(catalogEntry.Models),
+	}
+
+	// Try to get configuration
+	config, err := s.repo.Get(ctx, providerName)
+	if err != nil {
+		// If not found, that's ok - provider just isn't configured yet
+		if !strings.Contains(err.Error(), "not found") {
+			return nil, fmt.Errorf("failed to get configuration: %w", err)
+		}
+	} else {
+		status.Configuration = config
+		// A provider is configured if it has at least one enabled model
+		// API keys can be in either the main config (legacy) or provider_api_keys table (multi-key)
+		status.IsConfigured = len(config.EnabledModels) > 0
+		status.IsActive = config.IsActive && status.IsConfigured
+		status.ConfiguredModelsCount = len(config.EnabledModels)
+	}
+
+	return status, nil
+}
+
+// ConfigureProviderRequest represents a request to configure a provider
+type ConfigureProviderRequest struct {
+	ProviderName   string
+	APIKey         string
+	EnabledModels  []string
+	CustomBaseURL  *string
+	CustomSettings map[string]string
+}
+
+// ConfigureProvider validates and saves a provider configuration
+func (s *Service) ConfigureProvider(ctx context.Context, req ConfigureProviderRequest) (*ProviderStatus, error) {
+	// Validate provider exists in catalog
+	catalogEntry, exists := s.catalog.GetProvider(req.ProviderName)
+	if !exists {
+		return nil, fmt.Errorf("provider '%s' not found in catalog", req.ProviderName)
+	}
+
+	// Validate models
+	if err := s.ValidateModels(req.ProviderName, req.EnabledModels); err != nil {
+		return nil, fmt.Errorf("invalid models: %w", err)
+	}
+
+	// Get existing configuration (if any)
+	existingConfig, err := s.repo.Get(ctx, req.ProviderName)
+	// Ignore "not found" errors - we'll create a new config
+	if err != nil && !isNotFoundError(err) {
+		return nil, fmt.Errorf("failed to get existing configuration: %w", err)
+	}
+
+	// Determine API key to use
+	var encryptedKey string
+	if req.APIKey != "" {
+		// New API key provided - use it
+		// TODO: Encrypt API key before storing
+		// For now, we'll store it as-is (should be encrypted in production)
+		encryptedKey = req.APIKey
+	} else if existingConfig != nil {
+		// No new API key provided - keep existing one
+		encryptedKey = existingConfig.APIKeyEncrypted
+	} else {
+		// No new API key and no existing config - this is an error
+		return nil, fmt.Errorf("api_key is required for initial configuration")
+	}
+
+	// Create or update configuration
+	config := &provider_config.Configuration{
+		ProviderName:    req.ProviderName,
+		APIKeyEncrypted: encryptedKey,
+		EnabledModels:   req.EnabledModels,
+		CustomBaseURL:   req.CustomBaseURL,
+		CustomSettings:  req.CustomSettings,
+		IsActive:        true,
+	}
+
+	if err := s.repo.Upsert(ctx, config); err != nil {
+		return nil, fmt.Errorf("failed to save configuration: %w", err)
+	}
+
+	// Return the updated status
+	return &ProviderStatus{
+		Catalog:               catalogEntry,
+		Configuration:         config,
+		IsConfigured:          true,
+		IsActive:              true,
+		ConfiguredModelsCount: len(config.EnabledModels),
+		AvailableModelsCount:  len(catalogEntry.Models),
+	}, nil
+}
+
+// DeleteConfiguration removes a provider configuration
+func (s *Service) DeleteConfiguration(ctx context.Context, providerName string) error {
+	return s.repo.Delete(ctx, providerName)
+}
+
+// isNotFoundError checks if an error is a "not found" error
+func isNotFoundError(err error) bool {
+	if err == nil {
+		return false
+	}
+	// Check if error message contains "not found"
+	errMsg := err.Error()
+	return errMsg == "provider configuration not found" ||
+		(len(errMsg) >= 36 && errMsg[:36] == "provider configuration not found: ")
+}
+
+// ValidateModels checks if all models exist for the provider
+func (s *Service) ValidateModels(providerName string, models []string) error {
+	if len(models) == 0 {
+		return fmt.Errorf("at least one model must be enabled")
+	}
+
+	for _, model := range models {
+		if err := s.catalog.ValidateModel(providerName, model); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// ListActiveProviders returns only providers that are configured and active
+func (s *Service) ListActiveProviders(ctx context.Context) ([]ProviderStatus, error) {
+	// Get active configurations
+	configs, err := s.repo.ListActive(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list active configurations: %w", err)
+	}
+
+	statuses := make([]ProviderStatus, 0, len(configs))
+	for _, config := range configs {
+		// Get catalog entry
+		catalogEntry, exists := s.catalog.GetProvider(config.ProviderName)
+		if !exists {
+			// Skip if provider not in catalog (shouldn't happen, but handle gracefully)
+			continue
+		}
+
+		status := ProviderStatus{
+			Catalog:               catalogEntry,
+			Configuration:         config,
+			IsConfigured:          config.APIKeyEncrypted != "" && len(config.EnabledModels) > 0,
+			IsActive:              config.IsActive,
+			ConfiguredModelsCount: len(config.EnabledModels),
+			AvailableModelsCount:  len(catalogEntry.Models),
+		}
+
+		statuses = append(statuses, status)
+	}
+
+	return statuses, nil
+}
+
+// GetConfiguration returns just the configuration (without catalog data)
+func (s *Service) GetConfiguration(ctx context.Context, providerName string) (*provider_config.Configuration, error) {
+	return s.repo.Get(ctx, providerName)
+}
+
+// ListConfigurations returns all provider configurations
+func (s *Service) ListConfigurations(ctx context.Context) ([]*provider_config.Configuration, error) {
+	return s.repo.List(ctx)
+}
