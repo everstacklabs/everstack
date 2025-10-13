@@ -3,6 +3,7 @@ import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { cn } from '@everstack/utils/functions/cn'
 import type { ProviderAPIKey } from '@everstack/proto/everstack/providers/providers_pb'
+import { truncateString } from '@everstack/utils/functions/common'
 
 const { Input, Label, Button } = ui
 
@@ -16,6 +17,8 @@ interface APIKeyRowProps {
 export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKeyRowProps) {
     const [weight, setWeight] = useState(apiKey.weight)
     const [isEditing, setIsEditing] = useState(false)
+
+    const isConfigKey = apiKey.source === 'config'
 
     const handleWeightSave = () => {
         if (weight !== apiKey.weight && weight > 0) {
@@ -44,6 +47,14 @@ export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKey
                     <div className="text-sm font-medium text-white truncate">
                         {apiKey.keyName}
                     </div>
+
+                    {/* Add "from Config" badge */}
+                    {isConfigKey && (
+                        <span className="text-xs px-2 py-0.5 rounded bg-blue-600/20 text-blue-400 border border-blue-600/30">
+                            Config
+                        </span>
+                    )}
+
                     {!apiKey.isActive && (
                         <span className="text-xs px-1.5 py-0.5 rounded bg-yellow-600/20 text-yellow-400 border border-yellow-600/30">
                             Inactive
@@ -51,14 +62,14 @@ export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKey
                     )}
                 </div>
                 <div className="text-xs text-white/50 font-mono">
-                    {apiKey.keyMasked}
+                    {truncateString(apiKey.keyMasked)}
                 </div>
             </div>
 
-            {/* Weight Control */}
+            {/* Weight Control - disable for config keys */}
             <div className="flex items-center gap-2">
                 <Label className="text-xs text-white/60 whitespace-nowrap">Weight:</Label>
-                {isEditing ? (
+                {isEditing && !isConfigKey ? (
                     <div className="flex items-center gap-1">
                         <Input
                             type="number"
@@ -81,15 +92,22 @@ export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKey
                 ) : (
                     <button
                         type="button"
-                        onClick={() => setIsEditing(true)}
-                        className="text-sm text-white bg-brand-main-600 hover:bg-brand-main-500 px-2 py-0.5 rounded transition-colors"
+                        onClick={() => !isConfigKey && setIsEditing(true)}
+                        disabled={isConfigKey}
+                        className={cn(
+                            "text-sm text-white px-2 py-0.5 rounded transition-colors",
+                            isConfigKey
+                                ? "bg-brand-main-500 border border-brand-main-400 cursor-not-allowed opacity-50"
+                                : "bg-brand-main-500 border border-brand-main-400 hover:bg-brand-main-500"
+                        )}
+                        title={isConfigKey ? "Config keys cannot be modified from UI" : "Click to edit"}
                     >
                         {weight}
                     </button>
                 )}
             </div>
 
-            {/* Actions */}
+            {/* Actions - disable for config keys */}
             <div className="flex items-center gap-1">
                 <Button
                     type="button"
@@ -97,11 +115,12 @@ export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKey
                     size="sm"
                     onClick={() => onToggle(apiKey.id, !apiKey.isActive)}
                     className="h-7 w-7 p-0"
-                    title={apiKey.isActive ? "Deactivate" : "Activate"}
+                    title={isConfigKey ? "Config keys cannot be toggled from UI" : (apiKey.isActive ? "Deactivate" : "Activate")}
+                    disabled={isConfigKey}
                 >
                     <Iconify.Icon
                         icon={apiKey.isActive ? "heroicons:eye" : "heroicons:eye-slash"}
-                        className={cn("size-4", apiKey.isActive ? "text-blue-400" : "text-gray-400")}
+                        className={cn("size-4", apiKey.isActive ? "text-blue-400" : "text-gray-400", isConfigKey && "opacity-50")}
                     />
                 </Button>
                 <Button
@@ -110,9 +129,10 @@ export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKey
                     size="sm"
                     onClick={() => onDelete(apiKey.id)}
                     className="h-7 w-7 p-0"
-                    title="Delete"
+                    title={isConfigKey ? "Config keys cannot be deleted from UI" : "Delete"}
+                    disabled={isConfigKey}
                 >
-                    <Iconify.Icon icon="heroicons:trash" className="size-4 text-red-400" />
+                    <Iconify.Icon icon="heroicons:trash" className={cn("size-4 text-red-400", isConfigKey && "opacity-50")} />
                 </Button>
             </div>
         </div>

@@ -3,9 +3,10 @@ package v1
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"connectrpc.com/connect"
-	"github.com/everstacklabs/everstack/internal/services/provider_config"
+	providerCmd "github.com/everstacklabs/everstack/internal/commands/provider"
 	providerspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1"
 )
 
@@ -22,23 +23,33 @@ func (s *Server) ConfigureProvider(ctx context.Context, req *connect.Request[pro
 	// API key is only required for initial configuration
 	// For updates, empty API key means "keep existing key"
 
-	// Build configuration request
-	configReq := provider_config.ConfigureProviderRequest{
+	// Build command
+	var customBaseURL *string
+	if req.Msg.CustomBaseUrl != "" {
+		customBaseURL = &req.Msg.CustomBaseUrl
+	}
+
+	cmd := providerCmd.ConfigureProviderCommand{
 		ProviderName:   req.Msg.ProviderName,
 		APIKey:         req.Msg.ApiKey,
 		EnabledModels:  req.Msg.EnabledModels,
+		CustomBaseURL:  customBaseURL,
 		CustomSettings: req.Msg.CustomSettings,
+		UserID:         "", // TODO: Extract from context
+		TraceID:        "", // TODO: Extract from context
+		Timestamp:      time.Now(),
 	}
 
-	// Set custom base URL if provided
-	if req.Msg.CustomBaseUrl != "" {
-		configReq.CustomBaseURL = &req.Msg.CustomBaseUrl
-	}
-
-	// Configure the provider
-	status, err := s.configService.ConfigureProvider(ctx, configReq)
+	// Execute command via handler
+	_, err := s.providerHandler.HandleConfigureProvider(ctx, cmd)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	// Get provider status for response
+	status, err := s.configService.GetProviderStatus(ctx, req.Msg.ProviderName)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get provider status: %w", err))
 	}
 
 	// Trigger async YAML sync

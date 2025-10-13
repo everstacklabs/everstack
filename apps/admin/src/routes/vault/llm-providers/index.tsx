@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useConfiguredProviders, useDeleteProvider } from '@/hooks/vault/use-providers'
 import { ProviderCard, ConfigureProviderDialog } from '@/components/providers'
-import { CatalogUpdateBanner, CatalogSyncSettings } from '@/components/catalog'
+import { CatalogUpdateBanner } from '@/components/catalog'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
@@ -149,9 +149,9 @@ function LLMProvidersPage() {
             {/* Delete Confirmation Dialog */}
             <Dialog open={!!deleteConfirmProvider} onOpenChange={(open) => !open && setDeleteConfirmProvider(null)}>
                 <DialogContent className="bg-brand-main-800 border-brand-main-500">
-                    <DialogHeader>
-                        <DialogTitle className="text-white">Delete Provider Configuration</DialogTitle>
-                        <DialogDescription className="text-white/60">
+                    <DialogHeader className='flex flex-col gap-2 space-y-4'>
+                        <DialogTitle className="text-white text-left">Delete Provider Configuration</DialogTitle>
+                        <DialogDescription className="text-white/60 text-left">
                             Are you sure you want to delete the configuration for{' '}
                             <span className="font-semibold text-white">
                                 {providers.find(p => p.catalog?.name === deleteConfirmProvider)?.catalog?.displayName}
@@ -168,18 +168,18 @@ function LLMProvidersPage() {
                             Cancel
                         </Button>
                         <Button
+                            variant="destructive"
                             onClick={() => deleteConfirmProvider && handleDelete(deleteConfirmProvider)}
                             disabled={deleteProviderMutation.isPending}
-                            className="bg-red-600 hover:bg-red-700 text-white"
                         >
                             {deleteProviderMutation.isPending ? (
                                 <>
-                                    <Iconify.Icon icon="heroicons:arrow-path" className="size-4 animate-spin mr-2" />
+                                    <Iconify.Icon icon="heroicons:arrow-path" className="size-4 animate-spin" />
                                     Deleting...
                                 </>
                             ) : (
                                 <>
-                                    <Iconify.Icon icon="heroicons:trash" className="size-4 mr-2" />
+                                    <Iconify.Icon icon="heroicons:trash" className="size-4" />
                                     Delete
                                 </>
                             )}

@@ -44,6 +44,11 @@ func SyncToYAML(configPath string, configs []*provider_config.Configuration) err
 		return fmt.Errorf("failed to set models field: %w", err)
 	}
 
+	// Clean up load_balancer.weights to remove deleted providers
+	if err := cleanupLoadBalancerWeights(gatewayNode, configs); err != nil {
+		return fmt.Errorf("failed to cleanup load_balancer weights: %w", err)
+	}
+
 	// Write to temporary file first (atomic write)
 	tempPath := configPath + ".tmp"
 	output, err := yaml.Marshal(&root)
@@ -72,6 +77,8 @@ type ModelConfig struct {
 	APIKey           string           `yaml:"api_key"`
 	BaseURL          string           `yaml:"base_url,omitempty"`
 	MaxTokens        int              `yaml:"max_tokens,omitempty"`
+	Default          bool             `yaml:"default,omitempty"`
+	DefaultAlias     string           `yaml:"default_alias,omitempty"`
 	Temperature      float64          `yaml:"temperature,omitempty"`
 	TopP             float64          `yaml:"top_p,omitempty"`
 	FrequencyPenalty float64          `yaml:"frequency_penalty,omitempty"`
@@ -112,6 +119,12 @@ func configsToModels(configs []*provider_config.Configuration) []ModelConfig {
 		// Add custom settings if present
 		if val, ok := config.CustomSettings["max_tokens"]; ok {
 			fmt.Sscanf(val, "%d", &model.MaxTokens)
+		}
+		if val, ok := config.CustomSettings["default"]; ok {
+			model.Default = val == "true"
+		}
+		if val, ok := config.CustomSettings["default_alias"]; ok {
+			model.DefaultAlias = val
 		}
 		if val, ok := config.CustomSettings["temperature"]; ok {
 			fmt.Sscanf(val, "%f", &model.Temperature)
@@ -211,9 +224,67 @@ func createModelsNode(models []ModelConfig) (*yaml.Node, error) {
 	return &node, nil
 }
 
+// cleanupLoadBalancerWeights removes providers from load_balancer.weights that are no longer configured
+func cleanupLoadBalancerWeights(gatewayNode *yaml.Node, configs []*provider_config.Configuration) error {
+	if gatewayNode.Kind != yaml.MappingNode {
+		return fmt.Errorf("expected mapping node")
+	}
+
+	// Build set of active provider names
+	activeProviders := make(map[string]bool)
+	for _, config := range configs {
+		if config.IsActive {
+			activeProviders[config.ProviderName] = true
+		}
+	}
+
+	// Find load_balancer node
+	var loadBalancerNode *yaml.Node
+	for i := 0; i < len(gatewayNode.Content); i += 2 {
+		if gatewayNode.Content[i].Value == "load_balancer" {
+			loadBalancerNode = gatewayNode.Content[i+1]
+			break
+		}
+	}
+
+	// If no load_balancer node, nothing to clean up
+	if loadBalancerNode == nil || loadBalancerNode.Kind != yaml.MappingNode {
+		return nil
+	}
+
+	// Find weights node within load_balancer
+	var weightsNode *yaml.Node
+	for i := 0; i < len(loadBalancerNode.Content); i += 2 {
+		if loadBalancerNode.Content[i].Value == "weights" {
+			weightsNode = loadBalancerNode.Content[i+1]
+			break
+		}
+	}
+
+	// If no weights node, nothing to clean up
+	if weightsNode == nil || weightsNode.Kind != yaml.MappingNode {
+		return nil
+	}
+
+	// Filter out weights for providers that no longer exist
+	newContent := make([]*yaml.Node, 0, len(weightsNode.Content))
+	for i := 0; i < len(weightsNode.Content); i += 2 {
+		providerName := weightsNode.Content[i].Value
+		if activeProviders[providerName] {
+			// Keep this provider weight
+			newContent = append(newContent, weightsNode.Content[i], weightsNode.Content[i+1])
+		}
+		// Otherwise, skip it (effectively removing it)
+	}
+
+	// Update weights content
+	weightsNode.Content = newContent
+
+	return nil
+}
+
 // EnsureDirectoryExists ensures the directory for the config file exists
 func EnsureDirectoryExists(configPath string) error {
 	dir := filepath.Dir(configPath)
 	return os.MkdirAll(dir, 0755)
 }
-

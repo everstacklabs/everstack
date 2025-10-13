@@ -9,15 +9,18 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/api/grpc/mferrors"
+	providerHandler "github.com/everstacklabs/everstack/internal/commands/handlers/provider"
+	providerCmd "github.com/everstacklabs/everstack/internal/commands/provider"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
+	"github.com/everstacklabs/everstack/internal/events"
+	providerSubscriber "github.com/everstacklabs/everstack/internal/events/subscribers/provider"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/services/config_sync"
 	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
 	provider_config_svc "github.com/everstacklabs/everstack/internal/services/provider_config"
 	providerspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
-	"github.com/google/uuid"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/jmoiron/sqlx"
 	"google.golang.org/grpc"
@@ -32,10 +35,11 @@ var _ interface {
 
 // Server implements the ProvidersService gRPC server
 type Server struct {
-	catalog       *provider_catalog.Service
-	configService *provider_config_svc.Service
-	syncWorker    *config_sync.Worker
-	db            *sqlx.DB // Added for API key repository access
+	catalog         *provider_catalog.Service
+	configService   *provider_config_svc.Service
+	syncWorker      *config_sync.Worker
+	db              *sqlx.DB // Added for API key repository access
+	providerHandler *providerHandler.Handler
 }
 
 // NewServerWithDB creates a new ProvidersService server with database access
@@ -44,12 +48,14 @@ func NewServerWithDB(
 	configService *provider_config_svc.Service,
 	syncWorker *config_sync.Worker,
 	db *sqlx.DB,
+	providerHandler *providerHandler.Handler,
 ) *Server {
 	return &Server{
-		catalog:       catalog,
-		configService: configService,
-		syncWorker:    syncWorker,
-		db:            db,
+		catalog:         catalog,
+		configService:   configService,
+		syncWorker:      syncWorker,
+		db:              db,
+		providerHandler: providerHandler,
 	}
 }
 
@@ -89,8 +95,11 @@ func CreateServerWithContext(ctx context.Context, configPath string) (*Server, e
 	// Initialize config service
 	configService := provider_config_svc.New(catalog, repo)
 
+	// Initialize event bus first so reconciler can use it
+	eventBus := events.NewInMemoryBus()
+
 	// Initialize reconciler and run startup reconciliation
-	reconciler := config_sync.NewReconciler(repo, configPath)
+	reconciler := config_sync.NewReconciler(repo, configPath, eventBus)
 	if err := reconciler.ReconcileOnStartup(ctx); err != nil {
 		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to reconcile YAML and database: %w", err))
 	}
@@ -99,7 +108,15 @@ func CreateServerWithContext(ctx context.Context, configPath string) (*Server, e
 	syncWorker := config_sync.NewWorker(repo, configPath)
 	syncWorker.Start()
 
-	return NewServerWithDB(catalog, configService, syncWorker, db), nil
+	// Initialize provider command handler
+	apiKeyRepo := provider_api_keys.NewPostgresRepository(db)
+	handler := providerHandler.NewHandler(repo, apiKeyRepo, eventBus)
+
+	// Subscribe to events for YAML sync
+	subscriber := providerSubscriber.NewSyncSubscriber(syncWorker)
+	subscriber.Subscribe(eventBus)
+
+	return NewServerWithDB(catalog, configService, syncWorker, db, handler), nil
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
@@ -125,45 +142,24 @@ func (s *Server) RegisterGateway(ctx context.Context, mux *runtime.ServeMux, end
 func (s *Server) AddProviderAPIKey(ctx context.Context, req *connect.Request[providerspb.AddProviderAPIKeyRequest]) (*connect.Response[providerspb.AddProviderAPIKeyResponse], error) {
 	msg := req.Msg
 
-	// Validate request
-	if msg.ProviderConfigId == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("provider_config_id is required"))
-	}
-	if msg.KeyName == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("key_name is required"))
-	}
-	if msg.ApiKey == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("api_key is required"))
-	}
-	if msg.Weight <= 0 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("weight must be greater than 0"))
-	}
-
-	// TODO: Encrypt API key before storing (matching existing TODO in provider_config service)
-	// For now, store as-is for consistency
-	encryptedKey := msg.ApiKey
-
-	// Create repository
-	repo := provider_api_keys.NewPostgresRepository(s.db)
-
-	// Create new API key
-	newKey := &provider_api_keys.ProviderAPIKey{
-		ID:               uuid.New().String(),
+	// Create command
+	cmd := providerCmd.AddProviderAPIKeyCommand{
 		ProviderConfigID: msg.ProviderConfigId,
 		KeyName:          msg.KeyName,
-		KeyEncrypted:     encryptedKey,
+		APIKey:           msg.ApiKey,
 		Weight:           int(msg.Weight),
-		IsActive:         true,
-		RateLimitData:    make(map[string]interface{}),
-		CreatedAt:        time.Now(),
-		UpdatedAt:        time.Now(),
+		UserID:           "", // TODO: Extract from context
+		TraceID:          "", // TODO: Extract from context
+		Timestamp:        time.Now(),
 	}
 
-	if err := repo.Create(ctx, newKey); err != nil {
-		if strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "unique constraint") {
-			return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("API key with name '%s' already exists for this provider", msg.KeyName))
+	// Execute command via handler
+	newKey, err := s.providerHandler.HandleAddProviderAPIKey(ctx, cmd)
+	if err != nil {
+		if strings.Contains(err.Error(), "already exists") {
+			return nil, connect.NewError(connect.CodeAlreadyExists, err)
 		}
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create API key: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	// Return created key
@@ -185,45 +181,35 @@ func (s *Server) AddProviderAPIKey(ctx context.Context, req *connect.Request[pro
 func (s *Server) UpdateAPIKeyWeight(ctx context.Context, req *connect.Request[providerspb.UpdateAPIKeyWeightRequest]) (*connect.Response[providerspb.UpdateAPIKeyWeightResponse], error) {
 	msg := req.Msg
 
-	// Validate request
-	if msg.KeyId == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("key_id is required"))
-	}
-	if msg.Weight <= 0 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("weight must be greater than 0"))
+	// Create command
+	cmd := providerCmd.UpdateAPIKeyWeightCommand{
+		KeyID:     msg.KeyId,
+		Weight:    int(msg.Weight),
+		UserID:    "", // TODO: Extract from context
+		TraceID:   "", // TODO: Extract from context
+		Timestamp: time.Now(),
 	}
 
-	// Create repository
-	repo := provider_api_keys.NewPostgresRepository(s.db)
-
-	// Get existing key
-	existingKey, err := repo.GetByID(ctx, msg.KeyId)
+	// Execute command via handler
+	updatedKey, err := s.providerHandler.HandleUpdateAPIKeyWeight(ctx, cmd)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
-			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("API key not found"))
+			return nil, connect.NewError(connect.CodeNotFound, err)
 		}
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get API key: %w", err))
-	}
-
-	// Update weight
-	existingKey.Weight = int(msg.Weight)
-	existingKey.UpdatedAt = time.Now()
-
-	if err := repo.Update(ctx, existingKey); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update API key weight: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	// Return updated key
 	return connect.NewResponse(&providerspb.UpdateAPIKeyWeightResponse{
 		Key: &providerspb.ProviderAPIKey{
-			Id:               existingKey.ID,
-			ProviderConfigId: existingKey.ProviderConfigID,
-			KeyName:          existingKey.KeyName,
-			KeyMasked:        maskAPIKey(existingKey.KeyEncrypted),
-			Weight:           int32(existingKey.Weight),
-			IsActive:         existingKey.IsActive,
-			CreatedAt:        existingKey.CreatedAt.Format(time.RFC3339),
-			UpdatedAt:        existingKey.UpdatedAt.Format(time.RFC3339),
+			Id:               updatedKey.ID,
+			ProviderConfigId: updatedKey.ProviderConfigID,
+			KeyName:          updatedKey.KeyName,
+			KeyMasked:        maskAPIKey(updatedKey.KeyEncrypted),
+			Weight:           int32(updatedKey.Weight),
+			IsActive:         updatedKey.IsActive,
+			CreatedAt:        updatedKey.CreatedAt.Format(time.RFC3339),
+			UpdatedAt:        updatedKey.UpdatedAt.Format(time.RFC3339),
 		},
 	}), nil
 }
@@ -232,42 +218,35 @@ func (s *Server) UpdateAPIKeyWeight(ctx context.Context, req *connect.Request[pr
 func (s *Server) ToggleAPIKey(ctx context.Context, req *connect.Request[providerspb.ToggleAPIKeyRequest]) (*connect.Response[providerspb.ToggleAPIKeyResponse], error) {
 	msg := req.Msg
 
-	// Validate request
-	if msg.KeyId == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("key_id is required"))
+	// Create command
+	cmd := providerCmd.ToggleAPIKeyCommand{
+		KeyID:     msg.KeyId,
+		IsActive:  msg.IsActive,
+		UserID:    "", // TODO: Extract from context
+		TraceID:   "", // TODO: Extract from context
+		Timestamp: time.Now(),
 	}
 
-	// Create repository
-	repo := provider_api_keys.NewPostgresRepository(s.db)
-
-	// Get existing key
-	existingKey, err := repo.GetByID(ctx, msg.KeyId)
+	// Execute command via handler
+	toggledKey, err := s.providerHandler.HandleToggleAPIKey(ctx, cmd)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
-			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("API key not found"))
+			return nil, connect.NewError(connect.CodeNotFound, err)
 		}
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get API key: %w", err))
-	}
-
-	// Toggle active status
-	existingKey.IsActive = msg.IsActive
-	existingKey.UpdatedAt = time.Now()
-
-	if err := repo.Update(ctx, existingKey); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to toggle API key: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	// Return updated key
 	return connect.NewResponse(&providerspb.ToggleAPIKeyResponse{
 		Key: &providerspb.ProviderAPIKey{
-			Id:               existingKey.ID,
-			ProviderConfigId: existingKey.ProviderConfigID,
-			KeyName:          existingKey.KeyName,
-			KeyMasked:        maskAPIKey(existingKey.KeyEncrypted),
-			Weight:           int32(existingKey.Weight),
-			IsActive:         existingKey.IsActive,
-			CreatedAt:        existingKey.CreatedAt.Format(time.RFC3339),
-			UpdatedAt:        existingKey.UpdatedAt.Format(time.RFC3339),
+			Id:               toggledKey.ID,
+			ProviderConfigId: toggledKey.ProviderConfigID,
+			KeyName:          toggledKey.KeyName,
+			KeyMasked:        maskAPIKey(toggledKey.KeyEncrypted),
+			Weight:           int32(toggledKey.Weight),
+			IsActive:         toggledKey.IsActive,
+			CreatedAt:        toggledKey.CreatedAt.Format(time.RFC3339),
+			UpdatedAt:        toggledKey.UpdatedAt.Format(time.RFC3339),
 		},
 	}), nil
 }
@@ -276,26 +255,21 @@ func (s *Server) ToggleAPIKey(ctx context.Context, req *connect.Request[provider
 func (s *Server) DeleteProviderAPIKey(ctx context.Context, req *connect.Request[providerspb.DeleteProviderAPIKeyRequest]) (*connect.Response[providerspb.DeleteProviderAPIKeyResponse], error) {
 	msg := req.Msg
 
-	// Validate request
-	if msg.KeyId == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("key_id is required"))
+	// Create command
+	cmd := providerCmd.DeleteProviderAPIKeyCommand{
+		KeyID:     msg.KeyId,
+		UserID:    "", // TODO: Extract from context
+		TraceID:   "", // TODO: Extract from context
+		Timestamp: time.Now(),
 	}
 
-	// Create repository
-	repo := provider_api_keys.NewPostgresRepository(s.db)
-
-	// Verify key exists before deleting
-	_, err := repo.GetByID(ctx, msg.KeyId)
+	// Execute command via handler
+	err := s.providerHandler.HandleDeleteProviderAPIKey(ctx, cmd)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
-			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("API key not found"))
+			return nil, connect.NewError(connect.CodeNotFound, err)
 		}
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get API key: %w", err))
-	}
-
-	// Delete the key
-	if err := repo.Delete(ctx, msg.KeyId); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete API key: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	return connect.NewResponse(&providerspb.DeleteProviderAPIKeyResponse{
@@ -333,6 +307,7 @@ func (s *Server) ListProviderAPIKeys(ctx context.Context, req *connect.Request[p
 			IsActive:         key.IsActive,
 			CreatedAt:        key.CreatedAt.Format(time.RFC3339),
 			UpdatedAt:        key.UpdatedAt.Format(time.RFC3339),
+			Source:           key.Source,
 		}
 	}
 

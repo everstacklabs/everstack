@@ -73,9 +73,11 @@ type ModelRateLimitConfig struct {
 
 // LoadModelsConfig validates user configuration against defaults
 func LoadModelsConfig(userConfig *Config, defaults *DefaultConfigs) (*ModelsConfig, error) {
-	// Validate that user provided models configuration
+	// Allow zero models configuration for flexible setup
 	if userConfig.Gateway == nil || len(userConfig.Gateway.Models) == 0 {
-		return nil, fmt.Errorf("models configuration is required in gateway.yaml")
+		return &ModelsConfig{
+			Providers: make(map[string]ProviderConfig),
+		}, nil
 	}
 
 	// Load the embedded defaults to use as validation reference

@@ -59,6 +59,11 @@ func NewRepository(db *sqlx.DB) *Repository {
 	return &Repository{db: db}
 }
 
+// GetDB returns the underlying database connection
+func (r *Repository) GetDB() *sqlx.DB {
+	return r.db
+}
+
 // List returns all provider configurations
 func (r *Repository) List(ctx context.Context) ([]*Configuration, error) {
 	query := `

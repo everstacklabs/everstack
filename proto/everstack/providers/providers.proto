@@ -155,6 +155,7 @@ message ProviderAPIKey {
   bool is_active = 6;
   string created_at = 7;
   string updated_at = 8;
+  string source = 9; // "manual" or "config"
 }
 
 // AddProviderAPIKeyRequest - request to add a new API key to a provider

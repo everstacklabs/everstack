@@ -116,8 +116,8 @@ func NewProviderAddedFromCatalogEvent(providerName, catalogStatus, catalogVersio
 
 	return database.Event{
 		ID:        generateEventID(),
-		Type:      "ProviderAddedFromCatalog",
-		Stream:    "provider:" + providerName,
+		Type:      "catalog.provider.added",
+		Stream:    "provider." + providerName,
 		Payload:   payload,
 		CreatedAt: time.Now().Unix(),
 	}
@@ -143,8 +143,8 @@ func NewProviderUpdatedFromCatalogEvent(providerName, catalogVersion string, upd
 
 	return database.Event{
 		ID:        generateEventID(),
-		Type:      "ProviderUpdatedFromCatalog",
-		Stream:    "provider:" + providerName,
+		Type:      "catalog.provider.updated",
+		Stream:    "provider." + providerName,
 		Payload:   payload,
 		CreatedAt: time.Now().Unix(),
 	}

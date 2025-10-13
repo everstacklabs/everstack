@@ -13,6 +13,7 @@ type ProviderAPIKey struct {
 	KeyEncrypted     string
 	Weight           int
 	IsActive         bool
+	Source           string // "manual" or "config"
 	RateLimitData    map[string]interface{}
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
@@ -37,4 +38,10 @@ type Repository interface {
 
 	// GetByID retrieves a single API key by ID
 	GetByID(ctx context.Context, id string) (*ProviderAPIKey, error)
+
+	// UpsertConfigKey upserts a config-sourced API key (special handling)
+	UpsertConfigKey(ctx context.Context, key *ProviderAPIKey) error
+
+	// DeactivateConfigKeys marks all config-sourced keys as inactive for a provider
+	DeactivateConfigKeys(ctx context.Context, providerConfigID string) error
 }

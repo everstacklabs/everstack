@@ -1,7 +1,6 @@
-import { useState, useEffect } from 'react'
-import { ui } from '@everstack/ui'
+import { useQueryClient } from '@tanstack/react-query'
 import { Iconify } from '@everstack/ui/icons'
-import { useConfigureProvider, useProvider } from '@/hooks/vault/use-providers'
+import { useConfigureProvider, useProvider, providerKeys } from '@/hooks/vault/use-providers'
 import type { ConfigureProviderParams } from '@/server/providers'
 import { toast } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
@@ -25,8 +24,11 @@ interface ConfigureProviderDialogProps {
 }
 
 export function ConfigureProviderDialog({ open, onOpenChange, providerName }: ConfigureProviderDialogProps) {
-    const [apiKey, setApiKey] = useState('')
+    const queryClient = useQueryClient()
     const [customBaseUrl, setCustomBaseUrl] = useState('')
+    const [maxTokens, setMaxTokens] = useState(4096)
+    const [isDefaultProvider, setIsDefaultProvider] = useState(false)
+    const [defaultModel, setDefaultModel] = useState<string>('')
     const [selectedModels, setSelectedModels] = useState<Set<string>>(new Set())
     const [discoveryDialogOpen, setDiscoveryDialogOpen] = useState(false)
     const [showAddKeyForm, setShowAddKeyForm] = useState(false)
@@ -60,37 +62,93 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
     // Reset form when provider changes or dialog opens
     useEffect(() => {
         if (open && providerStatus) {
-            setApiKey('')
-            setCustomBaseUrl(configuration?.customBaseUrl || '')
+            setCustomBaseUrl(configuration?.customBaseUrl || catalog?.baseUrl || '')
+            setMaxTokens(parseInt(configuration?.customSettings?.max_tokens || '4096'))
+            setIsDefaultProvider(configuration?.customSettings?.default === 'true')
+            setDefaultModel(configuration?.customSettings?.default_alias || '')
             setSelectedModels(new Set(configuration?.enabledModels || []))
             setShowAddKeyForm(false)
             setNewKeyName('')
             setNewKeyValue('')
             setNewKeyWeight(1)
         }
-    }, [open, providerStatus, configuration])
+    }, [open, providerStatus, configuration, catalog])
 
     // API Key Management Handlers
-    const handleAddKey = async (e: React.FormEvent) => {
-        e.preventDefault()
-        if (!providerConfigId || !newKeyName.trim() || !newKeyValue.trim()) {
+    const handleAddKey = async () => {
+        if (!newKeyName.trim() || !newKeyValue.trim()) {
             toast.error('Please fill in all API key fields')
             return
         }
 
         try {
+            let configId = providerConfigId
+            const isInitialSetup = !configId
+
+            // If provider is not configured yet, configure it first with the API key
+            if (isInitialSetup) {
+
+                // Use selected models if any, otherwise use just the first model as minimal default
+                // The user can later select more models and click "Save Configuration"
+                const modelsToUse = selectedModels.size > 0
+                    ? Array.from(selectedModels)
+                    : (catalog?.models?.[0]?.name ? [catalog.models[0].name] : [])
+
+                // Configure the provider with the API key
+                // This creates the provider config with the old single-key system
+                // Build custom settings without undefined values
+                const customSettings: Record<string, string> = {
+                    max_tokens: maxTokens.toString(),
+                }
+                if (isDefaultProvider) {
+                    customSettings.default = 'true'
+                }
+                if (defaultModel) {
+                    customSettings.default_alias = defaultModel
+                }
+
+                const configureResult = await configureProviderMutation.mutateAsync({
+                    providerName: providerName!,
+                    apiKey: newKeyValue.trim(), // Provide the API key for initial setup
+                    enabledModels: modelsToUse,
+                    customBaseUrl: customBaseUrl.trim() || catalog?.baseUrl || undefined,
+                    customSettings,
+                })
+
+
+                // Get the config ID from the mutation response
+                configId = configureResult?.provider?.configuration?.id
+
+
+                if (!configId) {
+                    throw new Error('Failed to get provider configuration ID after setup')
+                }
+            }
+
+            // Ensure we have a config ID before adding the key
+            if (!configId) {
+                throw new Error('Provider configuration ID is missing')
+            }
+
+            // Add the API key with the user's specified name to the multi-key system
+
             await addKeyMutation.mutateAsync({
-                providerConfigId,
+                providerConfigId: configId,
                 keyName: newKeyName.trim(),
                 apiKey: newKeyValue.trim(),
                 weight: newKeyWeight,
             })
+
+            // Force invalidate all provider queries to update UI
+            await queryClient.invalidateQueries({ queryKey: providerKeys.all })
+
             toast.success(`API key "${newKeyName}" added successfully`)
             setShowAddKeyForm(false)
             setNewKeyName('')
             setNewKeyValue('')
             setNewKeyWeight(1)
         } catch (error) {
+            console.error('[AddKey] Error:', error)
             toast.error(`Failed to add API key: ${error instanceof Error ? error.message : 'Unknown error'}`)
         }
     }
@@ -127,9 +185,13 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
 
-        // Only require API key for initial configuration (when no config ID exists)
-        if (!providerName || (!providerConfigId && !apiKey.trim())) {
-            toast.error('Please provide an API key for initial configuration')
+        if (!providerName) {
+            return
+        }
+
+        // For unconfigured providers, require at least one API key to be added first
+        if (!providerConfigId) {
+            toast.error('Please add at least one API key to configure this provider')
             return
         }
 
@@ -138,19 +200,36 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
             return
         }
 
+        if (!customBaseUrl.trim()) {
+            toast.error('Base URL is required')
+            return
+        }
+
+        // Build custom settings without undefined values
+        const customSettings: Record<string, string> = {
+            max_tokens: maxTokens.toString(),
+        }
+        if (isDefaultProvider) {
+            customSettings.default = 'true'
+        }
+        if (defaultModel) {
+            customSettings.default_alias = defaultModel
+        }
+
         const params: ConfigureProviderParams = {
             providerName,
-            apiKey: apiKey.trim() || undefined, // Optional for already saved providers
+            apiKey: undefined, // API keys are managed separately via multi-key system
             enabledModels: Array.from(selectedModels),
             customBaseUrl: customBaseUrl.trim() || undefined,
+            customSettings,
         }
 
         try {
             await configureProviderMutation.mutateAsync(params)
-            toast.success(`${catalog?.displayName || providerName} configured successfully`)
+            toast.success(`${catalog?.displayName || providerName} settings updated successfully`)
             onOpenChange(false)
         } catch (error) {
-            toast.error(`Failed to configure provider: ${error instanceof Error ? error.message : 'Unknown error'}`)
+            toast.error(`Failed to update provider: ${error instanceof Error ? error.message : 'Unknown error'}`)
         }
     }
 
@@ -159,8 +238,16 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
             const newSet = new Set(prev)
             if (newSet.has(modelName)) {
                 newSet.delete(modelName)
+                // If we're removing the default model, clear it
+                if (defaultModel === modelName) {
+                    setDefaultModel('')
+                }
             } else {
                 newSet.add(modelName)
+                // If this is the first model, auto-set it as default
+                if (newSet.size === 1) {
+                    setDefaultModel(modelName)
+                }
             }
             return newSet
         })
@@ -168,18 +255,24 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
 
     const selectAllModels = () => {
         if (catalog?.models) {
-            setSelectedModels(new Set(catalog.models.map(m => m.name)))
+            const allModels = new Set(catalog.models.map(m => m.name))
+            setSelectedModels(allModels)
+            // Set first model as default if no default is set
+            if (!defaultModel && allModels.size > 0) {
+                setDefaultModel(Array.from(allModels)[0])
+            }
         }
     }
 
     const deselectAllModels = () => {
         setSelectedModels(new Set())
+        setDefaultModel('')
     }
 
     return (
         <>
             <Dialog open={open} onOpenChange={onOpenChange}>
-                <DialogContent className="bg-brand-main-900 border-brand-main-500 max-w-2xl max-h-[80vh] overflow-y-auto">
+                <DialogContent className="bg-brand-main-900 border-brand-main-500 max-w-2xl max-h-[80vh] overflow-y-auto scrollbar-macos">
                     <DialogHeader>
                         <DialogTitle className="text-white">
                             Configure {catalog?.displayName || providerName}
@@ -195,133 +288,106 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                         </div>
                     ) : (
                         <form onSubmit={handleSubmit} className="space-y-6">
-                            {/* API Key Input - Show only if provider not yet saved to DB */}
-                            {!providerConfigId && (
-                                <div className="space-y-2">
-                                    <Label htmlFor="apiKey" className="text-white">
-                                        API Key <span className="text-red-400">*</span>
-                                    </Label>
-                                    <div className="relative">
-                                        <Input
-                                            id="apiKey"
-                                            type="password"
-                                            value={apiKey}
-                                            onChange={(e) => setApiKey(e.target.value)}
-                                            placeholder="Enter your API key"
-                                            className="bg-brand-main-700 border-brand-main-500 text-white placeholder:text-white/40"
-                                            required
-                                        />
-                                        <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                                            <Iconify.Icon icon="heroicons:key" className="size-4 text-white/40" />
-                                        </div>
-                                    </div>
-                                    <p className="text-xs text-white/50">
-                                        Your API key is encrypted and stored securely
-                                    </p>
+                            {/* Multi-API Key Management - Always show for consistency */}
+                            <div className="space-y-3">
+                                <div className="flex items-center justify-between">
+                                    <Label className="text-white">API Keys</Label>
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => setShowAddKeyForm(!showAddKeyForm)}
+                                        className="text-blue-400 hover:text-blue-300 hover:bg-blue-500/10"
+                                    >
+                                        <Iconify.Icon icon={showAddKeyForm ? "heroicons:x-mark" : "heroicons:plus"} className="size-4 mr-1" />
+                                        {showAddKeyForm ? 'Cancel' : 'Add Key'}
+                                    </Button>
                                 </div>
-                            )}
 
-                            {/* Multi-API Key Management - Show only if provider has been saved */}
-                            {providerConfigId && (
-                                <div className="space-y-3">
-                                    <div className="flex items-center justify-between">
-                                        <Label className="text-white">API Keys</Label>
+                                {/* Add New Key Form */}
+                                {showAddKeyForm && (
+                                    <div className="border border-brand-main-500 rounded-md p-4 space-y-3 bg-brand-main-800/50">
+                                        <div className="space-y-2">
+                                            <Label htmlFor="newKeyName" className="text-white text-sm">Key Name</Label>
+                                            <Input
+                                                id="newKeyName"
+                                                value={newKeyName}
+                                                onChange={(e) => setNewKeyName(e.target.value)}
+                                                placeholder="e.g., Production Key, Backup Key"
+                                                className="bg-brand-main-700 border-brand-main-500 text-white placeholder:text-white/40"
+                                                required
+                                            />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="newKeyValue" className="text-white text-sm">API Key</Label>
+                                            <Input
+                                                id="newKeyValue"
+                                                type="password"
+                                                value={newKeyValue}
+                                                onChange={(e) => setNewKeyValue(e.target.value)}
+                                                placeholder="Enter API key"
+                                                className="bg-brand-main-700 border-brand-main-500 text-white placeholder:text-white/40"
+                                                required
+                                            />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="newKeyWeight" className="text-white text-sm">Weight (for load balancing)</Label>
+                                            <Input
+                                                id="newKeyWeight"
+                                                type="number"
+                                                min="1"
+                                                value={newKeyWeight}
+                                                onChange={(e) => setNewKeyWeight(parseInt(e.target.value) || 1)}
+                                                className="bg-brand-main-700 border-brand-main-500 text-white"
+                                            />
+                                            <p className="text-xs text-white/50">Higher weight = more traffic</p>
+                                        </div>
                                         <Button
                                             type="button"
-                                            variant="ghost"
+                                            onClick={handleAddKey}
                                             size="sm"
-                                            onClick={() => setShowAddKeyForm(!showAddKeyForm)}
-                                            className="text-blue-400 hover:text-blue-300 hover:bg-blue-500/10"
+                                            disabled={addKeyMutation.isPending}
+                                            className="w-full"
                                         >
-                                            <Iconify.Icon icon={showAddKeyForm ? "heroicons:x-mark" : "heroicons:plus"} className="size-4 mr-1" />
-                                            {showAddKeyForm ? 'Cancel' : 'Add Key'}
+                                            {addKeyMutation.isPending ? (
+                                                <>
+                                                    <Iconify.Icon icon="heroicons:arrow-path" className="size-4 animate-spin mr-2" />
+                                                    Adding...
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Iconify.Icon icon="heroicons:plus" className="size-4 mr-2" />
+                                                    Add API Key
+                                                </>
+                                            )}
                                         </Button>
                                     </div>
+                                )}
 
-                                    {/* Add New Key Form */}
-                                    {showAddKeyForm && (
-                                        <form onSubmit={handleAddKey} className="border border-brand-main-500 rounded-md p-4 space-y-3 bg-brand-main-800/50">
-                                            <div className="space-y-2">
-                                                <Label htmlFor="newKeyName" className="text-white text-sm">Key Name</Label>
-                                                <Input
-                                                    id="newKeyName"
-                                                    value={newKeyName}
-                                                    onChange={(e) => setNewKeyName(e.target.value)}
-                                                    placeholder="e.g., Production Key, Backup Key"
-                                                    className="bg-brand-main-700 border-brand-main-500 text-white placeholder:text-white/40"
-                                                    required
-                                                />
-                                            </div>
-                                            <div className="space-y-2">
-                                                <Label htmlFor="newKeyValue" className="text-white text-sm">API Key</Label>
-                                                <Input
-                                                    id="newKeyValue"
-                                                    type="password"
-                                                    value={newKeyValue}
-                                                    onChange={(e) => setNewKeyValue(e.target.value)}
-                                                    placeholder="Enter API key"
-                                                    className="bg-brand-main-700 border-brand-main-500 text-white placeholder:text-white/40"
-                                                    required
-                                                />
-                                            </div>
-                                            <div className="space-y-2">
-                                                <Label htmlFor="newKeyWeight" className="text-white text-sm">Weight (for load balancing)</Label>
-                                                <Input
-                                                    id="newKeyWeight"
-                                                    type="number"
-                                                    min="1"
-                                                    value={newKeyWeight}
-                                                    onChange={(e) => setNewKeyWeight(parseInt(e.target.value) || 1)}
-                                                    className="bg-brand-main-700 border-brand-main-500 text-white"
-                                                />
-                                                <p className="text-xs text-white/50">Higher weight = more traffic</p>
-                                            </div>
-                                            <Button
-                                                type="submit"
-                                                size="sm"
-                                                disabled={addKeyMutation.isPending}
-                                                className="w-full"
-                                            >
-                                                {addKeyMutation.isPending ? (
-                                                    <>
-                                                        <Iconify.Icon icon="heroicons:arrow-path" className="size-4 animate-spin mr-2" />
-                                                        Adding...
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <Iconify.Icon icon="heroicons:plus" className="size-4 mr-2" />
-                                                        Add API Key
-                                                    </>
-                                                )}
-                                            </Button>
-                                        </form>
+                                {/* Existing API Keys List */}
+                                <div className="space-y-2">
+                                    {apiKeys.length > 0 ? (
+                                        apiKeys.map((key) => (
+                                            <APIKeyRow
+                                                key={key.id}
+                                                apiKey={key}
+                                                onUpdateWeight={handleUpdateWeight}
+                                                onToggle={handleToggleKey}
+                                                onDelete={handleDeleteKey}
+                                            />
+                                        ))
+                                    ) : (
+                                        <div className="text-center text-white/50 py-4 border border-brand-main-500 rounded-md bg-brand-main-900/50">
+                                            No API keys configured yet. Click "Add Key" to get started.
+                                        </div>
                                     )}
-
-                                    {/* Existing API Keys List */}
-                                    <div className="space-y-2">
-                                        {apiKeys.length > 0 ? (
-                                            apiKeys.map((key) => (
-                                                <APIKeyRow
-                                                    key={key.id}
-                                                    apiKey={key}
-                                                    onUpdateWeight={handleUpdateWeight}
-                                                    onToggle={handleToggleKey}
-                                                    onDelete={handleDeleteKey}
-                                                />
-                                            ))
-                                        ) : (
-                                            <div className="text-center text-white/50 py-4 border border-brand-main-500 rounded-md bg-brand-main-900/50">
-                                                No API keys configured yet. Click "Add Key" to get started.
-                                            </div>
-                                        )}
-                                    </div>
                                 </div>
-                            )}
+                            </div>
 
-                            {/* Custom Base URL (Optional) */}
+                            {/* Base URL */}
                             <div className="space-y-2">
                                 <Label htmlFor="baseUrl" className="text-white">
-                                    Custom Base URL (Optional)
+                                    Base URL <span className="text-red-400">*</span>
                                 </Label>
                                 <Input
                                     id="baseUrl"
@@ -330,9 +396,30 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                     onChange={(e) => setCustomBaseUrl(e.target.value)}
                                     placeholder={catalog?.baseUrl || 'https://api.example.com/v1'}
                                     className="bg-brand-main-700 border-brand-main-500 text-white placeholder:text-white/40"
+                                    required
                                 />
                                 <p className="text-xs text-white/50">
-                                    Leave empty to use the default: {catalog?.baseUrl}
+                                    Default: {catalog?.baseUrl}
+                                </p>
+                            </div>
+
+                            {/* Max Tokens */}
+                            <div className="space-y-2">
+                                <Label htmlFor="maxTokens" className="text-white">
+                                    Max Tokens <span className="text-red-400">*</span>
+                                </Label>
+                                <Input
+                                    id="maxTokens"
+                                    type="number"
+                                    min="1"
+                                    max="1000000"
+                                    value={maxTokens}
+                                    onChange={(e) => setMaxTokens(parseInt(e.target.value) || 4096)}
+                                    className="bg-brand-main-700 border-brand-main-500 text-white"
+                                    required
+                                />
+                                <p className="text-xs text-white/50">
+                                    Maximum tokens for responses (default: 4096)
                                 </p>
                             </div>
 
@@ -456,6 +543,53 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                 </p>
                             </div>
 
+                            {/* Provider Settings */}
+                            <div className="space-y-4">
+                                {/* Set as Default Provider */}
+                                <div className="space-y-2">
+                                    <div className="flex items-center gap-3">
+                                        <input
+                                            id="isDefaultProvider"
+                                            type="checkbox"
+                                            checked={isDefaultProvider}
+                                            onChange={(e) => setIsDefaultProvider(e.target.checked)}
+                                            className="w-4 h-4 text-blue-600 bg-brand-main-700 border-brand-main-500 rounded focus:ring-blue-500 focus:ring-2"
+                                        />
+                                        <Label htmlFor="isDefaultProvider" className="text-white cursor-pointer">
+                                            Set as default provider
+                                        </Label>
+                                    </div>
+                                    <p className="text-xs text-white/50 ml-7">
+                                        Default provider will be used when no specific provider is requested. Only one provider can be default at a time.
+                                    </p>
+                                </div>
+
+                                {/* Default Model Selection */}
+                                {selectedModels.size > 0 && (
+                                    <div className="space-y-2">
+                                        <Label htmlFor="defaultModel" className="text-white">
+                                            Default Model (Optional)
+                                        </Label>
+                                        <select
+                                            id="defaultModel"
+                                            value={defaultModel}
+                                            onChange={(e) => setDefaultModel(e.target.value)}
+                                            className="w-full bg-brand-main-700 border border-brand-main-500 text-white rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                        >
+                                            <option value="">No default model</option>
+                                            {Array.from(selectedModels).map((modelName) => (
+                                                <option key={modelName} value={modelName}>
+                                                    {modelName}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <p className="text-xs text-white/50">
+                                            Default model for this provider when no specific model is requested
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
+
                             <DialogFooter>
                                 <Button
                                     type="button"
@@ -467,7 +601,7 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                 </Button>
                                 <Button
                                     type="submit"
-                                    disabled={configureProviderMutation.isPending || (!providerConfigId && !apiKey.trim()) || selectedModels.size === 0}
+                                    disabled={configureProviderMutation.isPending || !providerConfigId || selectedModels.size === 0}
                                 >
                                     {configureProviderMutation.isPending ? (
                                         <>
@@ -477,7 +611,7 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                     ) : (
                                         <>
                                             <Iconify.Icon icon="heroicons:check" className="size-4 mr-2" />
-                                            Save Configuration
+                                            {providerConfigId ? 'Save Configuration' : 'Add API Key First'}
                                         </>
                                     )}
                                 </Button>

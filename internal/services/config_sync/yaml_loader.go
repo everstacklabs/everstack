@@ -56,6 +56,12 @@ func LoadFromYAML(configPath string) ([]*provider_config.Configuration, error) {
 		if modelConfig.MaxTokens > 0 {
 			config.CustomSettings["max_tokens"] = fmt.Sprintf("%d", modelConfig.MaxTokens)
 		}
+		if modelConfig.Default {
+			config.CustomSettings["default"] = "true"
+		}
+		if modelConfig.DefaultAlias != "" {
+			config.CustomSettings["default_alias"] = modelConfig.DefaultAlias
+		}
 		if modelConfig.Temperature > 0 {
 			config.CustomSettings["temperature"] = fmt.Sprintf("%f", modelConfig.Temperature)
 		}
@@ -79,4 +85,3 @@ func GetYAMLModifiedTime(configPath string) (int64, error) {
 	// For now, return 0 to indicate we should implement this
 	return 0, fmt.Errorf("not implemented yet - need to check file mtime")
 }
-

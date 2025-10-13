@@ -63,7 +63,9 @@ func (s *Service) ListAll(ctx context.Context) ([]ProviderStatus, error) {
 		// Check if this provider has a configuration
 		if config, exists := configMap[providerName]; exists {
 			status.Configuration = config
-			status.IsConfigured = config.APIKeyEncrypted != "" && len(config.EnabledModels) > 0
+			// A provider is configured if it has at least one enabled model
+			// API keys can be in either the main config (legacy) or provider_api_keys table (multi-key)
+			status.IsConfigured = len(config.EnabledModels) > 0
 			status.IsActive = config.IsActive && status.IsConfigured
 			status.ConfiguredModelsCount = len(config.EnabledModels)
 			status.CatalogStatus = config.CatalogStatus
@@ -241,9 +243,11 @@ func (s *Service) ListActiveProviders(ctx context.Context) ([]ProviderStatus, er
 		}
 
 		status := ProviderStatus{
-			Catalog:               catalogEntry,
-			Configuration:         config,
-			IsConfigured:          config.APIKeyEncrypted != "" && len(config.EnabledModels) > 0,
+			Catalog:       catalogEntry,
+			Configuration: config,
+			// A provider is configured if it has at least one enabled model
+			// API keys can be in either the main config (legacy) or provider_api_keys table (multi-key)
+			IsConfigured:          len(config.EnabledModels) > 0,
 			IsActive:              config.IsActive,
 			ConfiguredModelsCount: len(config.EnabledModels),
 			AvailableModelsCount:  len(catalogEntry.Models),

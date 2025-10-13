@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -28,6 +29,7 @@ type dbProviderAPIKey struct {
 	KeyEncrypted     string    `db:"key_encrypted"`
 	Weight           int       `db:"weight"`
 	IsActive         bool      `db:"is_active"`
+	Source           string    `db:"source"`
 	RateLimitData    []byte    `db:"rate_limit_tracking"`
 	CreatedAt        time.Time `db:"created_at"`
 	UpdatedAt        time.Time `db:"updated_at"`
@@ -37,7 +39,7 @@ type dbProviderAPIKey struct {
 func (r *PostgresRepository) ListByProviderConfig(ctx context.Context, providerConfigID string) ([]*ProviderAPIKey, error) {
 	query := `
 		SELECT id, provider_config_id, key_name, key_encrypted, weight, is_active, 
-		       rate_limit_tracking, created_at, updated_at
+		       COALESCE(source, 'manual') as source, rate_limit_tracking, created_at, updated_at
 		FROM everstack.provider_api_keys
 		WHERE provider_config_id = $1
 		ORDER BY weight DESC, created_at ASC
@@ -70,10 +72,15 @@ func (r *PostgresRepository) Create(ctx context.Context, key *ProviderAPIKey) er
 		return fmt.Errorf("failed to convert key for insert: %w", err)
 	}
 
+	// Default source to 'manual' if not set
+	if dbKey.Source == "" {
+		dbKey.Source = "manual"
+	}
+
 	query := `
 		INSERT INTO everstack.provider_api_keys 
-		(id, provider_config_id, key_name, key_encrypted, weight, is_active, rate_limit_tracking, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		(id, provider_config_id, key_name, key_encrypted, weight, is_active, source, rate_limit_tracking, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	`
 
 	_, err = r.db.ExecContext(ctx, query,
@@ -83,6 +90,7 @@ func (r *PostgresRepository) Create(ctx context.Context, key *ProviderAPIKey) er
 		dbKey.KeyEncrypted,
 		dbKey.Weight,
 		dbKey.IsActive,
+		dbKey.Source,
 		dbKey.RateLimitData,
 		dbKey.CreatedAt,
 		dbKey.UpdatedAt,
@@ -191,7 +199,7 @@ func (r *PostgresRepository) UpdateRateLimitData(ctx context.Context, keyID stri
 func (r *PostgresRepository) GetByID(ctx context.Context, id string) (*ProviderAPIKey, error) {
 	query := `
 		SELECT id, provider_config_id, key_name, key_encrypted, weight, is_active, 
-		       rate_limit_tracking, created_at, updated_at
+		       COALESCE(source, 'manual') as source, rate_limit_tracking, created_at, updated_at
 		FROM everstack.provider_api_keys
 		WHERE id = $1
 	`
@@ -221,6 +229,11 @@ func (r *PostgresRepository) toDB(key *ProviderAPIKey) (*dbProviderAPIKey, error
 		rateLimitData = []byte("{}")
 	}
 
+	source := key.Source
+	if source == "" {
+		source = "manual"
+	}
+
 	return &dbProviderAPIKey{
 		ID:               key.ID,
 		ProviderConfigID: key.ProviderConfigID,
@@ -228,6 +241,7 @@ func (r *PostgresRepository) toDB(key *ProviderAPIKey) (*dbProviderAPIKey, error
 		KeyEncrypted:     key.KeyEncrypted,
 		Weight:           key.Weight,
 		IsActive:         key.IsActive,
+		Source:           source,
 		RateLimitData:    rateLimitData,
 		CreatedAt:        key.CreatedAt,
 		UpdatedAt:        key.UpdatedAt,
@@ -250,8 +264,74 @@ func (r *PostgresRepository) fromDB(dbKey *dbProviderAPIKey) (*ProviderAPIKey, e
 		KeyEncrypted:     dbKey.KeyEncrypted,
 		Weight:           dbKey.Weight,
 		IsActive:         dbKey.IsActive,
+		Source:           dbKey.Source,
 		RateLimitData:    rateLimitData,
 		CreatedAt:        dbKey.CreatedAt,
 		UpdatedAt:        dbKey.UpdatedAt,
 	}, nil
+}
+
+// UpsertConfigKey upserts a config-sourced API key (special handling)
+func (r *PostgresRepository) UpsertConfigKey(ctx context.Context, key *ProviderAPIKey) error {
+	// Upsert: update if exists with same provider_config_id and source='config', otherwise insert
+	query := `
+		INSERT INTO everstack.provider_api_keys 
+		(id, provider_config_id, key_name, key_encrypted, weight, is_active, source, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, 'config', $7, $8)
+		ON CONFLICT (provider_config_id, key_name) 
+		DO UPDATE SET
+			key_encrypted = EXCLUDED.key_encrypted,
+			weight = EXCLUDED.weight,
+			is_active = EXCLUDED.is_active,
+			updated_at = EXCLUDED.updated_at
+		WHERE everstack.provider_api_keys.source = 'config'
+		RETURNING id, created_at, updated_at
+	`
+
+	now := time.Now()
+	if key.ID == "" {
+		// Generate a proper UUID
+		newID, err := uuid.NewRandom()
+		if err != nil {
+			return fmt.Errorf("failed to generate UUID: %w", err)
+		}
+		key.ID = newID.String()
+	}
+
+	var returned struct {
+		ID        string    `db:"id"`
+		CreatedAt time.Time `db:"created_at"`
+		UpdatedAt time.Time `db:"updated_at"`
+	}
+
+	err := r.db.GetContext(ctx, &returned, query,
+		key.ID, key.ProviderConfigID, key.KeyName, key.KeyEncrypted,
+		key.Weight, key.IsActive, now, now,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to upsert config API key: %w", err)
+	}
+
+	key.ID = returned.ID
+	key.CreatedAt = returned.CreatedAt
+	key.UpdatedAt = returned.UpdatedAt
+	key.Source = "config"
+
+	return nil
+}
+
+// DeactivateConfigKeys marks all config-sourced keys as inactive for a provider
+func (r *PostgresRepository) DeactivateConfigKeys(ctx context.Context, providerConfigID string) error {
+	query := `
+		UPDATE everstack.provider_api_keys
+		SET is_active = false, updated_at = $1
+		WHERE provider_config_id = $2 AND source = 'config'
+	`
+
+	_, err := r.db.ExecContext(ctx, query, time.Now(), providerConfigID)
+	if err != nil {
+		return fmt.Errorf("failed to deactivate config keys: %w", err)
+	}
+
+	return nil
 }

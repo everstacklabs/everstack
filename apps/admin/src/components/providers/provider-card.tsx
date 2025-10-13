@@ -20,16 +20,18 @@ export function ProviderCard({ provider, onConfigure, onDelete, useImage = true 
     const isActive = provider.isActive
     const catalog = provider.catalog
     const configuration = provider.configuration
+    const isDefault = configuration?.customSettings?.default === 'true'
 
     return (
         <Card className={cn(
             'bg-brand-main-800 border-brand-main-500 hover:border-brand-main-600 transition-colors',
-            isActive && 'ring-1 ring-brand-secondary-500/50'
+            isActive && 'ring-1 ring-brand-secondary-500/50',
+            isDefault && 'ring-2 ring-blue-500/50'
         )}>
             <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-2">
                 <div className="flex items-center gap-3">
                     <div className={cn(
-                        'p-2 rounded-lg',
+                        'p-2 rounded-md',
                         isActive ? 'bg-brand-secondary-500/10' : 'bg-brand-main-700'
                     )}>
                         <ProviderDisplay
@@ -49,13 +51,18 @@ export function ProviderCard({ provider, onConfigure, onDelete, useImage = true 
                 </div>
                 <div className="flex items-center gap-2">
                     <NewModelsIndicator providerName={catalog?.name} />
+                    {isDefault && (
+                        <Badge className="text-xs rounded-sm px-1.5 py-0.5 bg-blue-600/20 text-blue-400 border border-blue-600/30">
+                            Default
+                        </Badge>
+                    )}
                     {isConfigured && (
-                        <Badge variant={isActive ? "default" : "secondary"} className="text-xs">
+                        <Badge variant={isActive ? "active" : "secondary"} className="text-xs rounded-sm px-1 py-0.5 border-brand-main-400">
                             {isActive ? 'Active' : 'Inactive'}
                         </Badge>
                     )}
                     {!isConfigured && (
-                        <Badge variant="outline" className="text-xs border-brand-main-400">
+                        <Badge variant="outline" className="rounded-sm px-1 py-0.5 text-xs border-brand-main-400">
                             Not Configured
                         </Badge>
                     )}
