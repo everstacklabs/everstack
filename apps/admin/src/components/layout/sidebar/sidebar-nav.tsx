@@ -1,6 +1,6 @@
 import { AnimatedSizeContainer } from '@/components/animated-size-container'
 import { cn } from '@/lib/utils'
-import { ClientOnly, useMediaQuery } from '@everstack/ui'
+import { ClientOnly, useMediaQuery, ui } from '@everstack/ui'
 import {
     ArrowUpRight,
     BookOpen,
@@ -23,6 +23,8 @@ import React, {
     type ReactNode,
 } from 'react'
 import { SideNavContext } from '../main-nav'
+
+const { Tooltip, TooltipProvider } = ui
 
 export type NavItemCommon = {
     name: string
@@ -51,9 +53,9 @@ export type NavGroupType = {
         referenceElement: HTMLElement | null
     }>
     badge?: ReactNode
-
-    description: string
+    description?: string
     learnMoreHref?: string
+    showTooltip?: boolean
 }
 
 export type SidebarNavGroups<T extends Record<any, any>> = (
@@ -76,8 +78,24 @@ export type SidebarNavAreas<T extends Record<any, any>> = Record<
 >
 
 
+export function NavGroupTooltip({
+    name,
+    description,
+    learnMoreHref,
+    disabled,
+    children,
+}: PropsWithChildren<{
+    name: string
+    description?: string
+    learnMoreHref?: string
+    disabled?: boolean
+}>) {
+}
+
 export function SidebarNav<T extends Record<any, any>>({
     groups,
+    groupsTop,
+    groupsBottom,
     areas,
     currentArea,
     data,
@@ -87,6 +105,8 @@ export function SidebarNav<T extends Record<any, any>>({
     bottom,
 }: {
     groups?: SidebarNavGroups<T>
+    groupsTop?: SidebarNavGroups<T>
+    groupsBottom?: SidebarNavGroups<T>
     areas: SidebarNavAreas<T>
     currentArea: string | null
     data: T
@@ -100,13 +120,42 @@ export function SidebarNav<T extends Record<any, any>>({
 }
 
 function NavGroupItem({
-    group: { icon: Icon, href, active, badge, onClick, popup: Popup },
+    group: {
+        icon: Icon,
+        href,
+        active,
+        badge,
+        onClick,
+        popup: Popup,
+        name,
+        description,
+        learnMoreHref,
+        showTooltip = true,
+    },
 }: {
     group: NavGroupType
 }) {
     const [_element, setElement] = useState<HTMLAnchorElement | null>(null)
     const [hovered, setHovered] = useState(false)
 
+
+    return (
+        <>
+            <div>
+                {showTooltip ? (
+                    <NavGroupTooltip
+                        name={name}
+                        description={description}
+                        learnMoreHref={learnMoreHref}
+                    >
+                        {linkElement}
+                    </NavGroupTooltip>
+                ) : (
+                    linkElement
+                )}
+            </div>
+        </>
+    )
 }
 
 function NavItem({ item }: { item: NavItemType | NavSubItemType }) {

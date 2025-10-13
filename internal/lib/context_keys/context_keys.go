@@ -7,6 +7,8 @@ type key int
 const (
 	// GatewayConfig stores a pointer to validator.GatewayConfig in context.
 	GatewayConfig key = iota
+	// ServerConfig stores a pointer to validator.ServerConfig in context.
+	ServerConfig
 	// FeaturesConfig stores a pointer to validator.FeaturesConfig in context.
 	FeaturesConfig
 	// PrimaryDB stores *sqlx.DB for convenience in HTTP layer (legacy path).
@@ -17,4 +19,6 @@ const (
 	InstanceManager
 	// LicenseServiceURL stores the URL of the license service for activation calls.
 	LicenseServiceURL
+	// CatalogSync stores the catalog sync service for provider catalog updates.
+	CatalogSync
 )

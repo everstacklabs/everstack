@@ -11,12 +11,24 @@ import (
 // gateway.yaml entries. The factory should fill in defaults as needed and
 // return a configured gw.Provider.
 type AggregatedInput struct {
-	Provider string
-	APIKey   string
-	BaseURL  string
-	Models   []string
+	Provider  string
+	APIKey    string        // Legacy: single key
+	APIKeys   []APIKeyInput // New: multiple keys from DB or YAML
+	BaseURL   string
+	Models    []string
+	StickyKey string // For sticky-hash key selection
 	// Original model blocks for advanced use (optional)
 	Raw []validator.ModelConfig
+}
+
+// APIKeyInput represents a single API key for provider initialization
+// This is a simplified version of domain.ProviderAPIKey for factory use
+type APIKeyInput struct {
+	ID           string
+	KeyName      string
+	KeyEncrypted string
+	Weight       int
+	IsActive     bool
 }
 
 type ProviderFactory func(in AggregatedInput) (gw.Provider, error)

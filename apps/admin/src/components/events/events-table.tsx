@@ -101,7 +101,7 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
                 )}
             />
             <Dialog open={isExpanded} onOpenChange={handleDialogClose}>
-                <DialogContent className='w-[700px]'>
+                <DialogContent className='w-[700px] max-h-[80vh] overflow-y-auto scrollbar-macos'>
                     <DialogTitle>
                         <div className='text-lg font-semibold flex justify-between items-center gap-1'>
                             {(() => {

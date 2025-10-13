@@ -2,6 +2,7 @@ package validator
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/everstacklabs/everstack/internal/config/network"
@@ -21,6 +22,7 @@ type ServerConfig struct {
 	CustomHeaders CustomHeadersConfig `mapstructure:"custom_headers"`
 	Quotas        QuotasConfig        `mapstructure:"quotas"`
 	Machine       *idgenerator.Config // Will be *idgenerator.Config when idgenerator is implemented
+	Catalog       CatalogSyncConfig   `mapstructure:"catalog"`
 }
 
 type ServerConfigConfig struct {
@@ -116,6 +118,15 @@ type QuotaExecutionConfig struct {
 	MaxBulkSize  int    `mapstructure:"max_bulk_size"`
 }
 
+// CatalogSyncConfig represents catalog sync configuration
+type CatalogSyncConfig struct {
+	Source         string `mapstructure:"source"`           // "remote" or "local"
+	RemoteURL      string `mapstructure:"remote_url"`       // URL for remote catalog
+	LocalPath      string `mapstructure:"local_path"`       // Path for local catalog
+	EnableAutoSync bool   `mapstructure:"enable_auto_sync"` // Enable automatic syncing
+	SyncInterval   string `mapstructure:"sync_interval"`    // Sync interval (e.g., "24h")
+}
+
 // LoadServerConfig validates user configuration against defaults
 func LoadServerConfig(userConfig *Config, defaults *DefaultConfigs) (*ServerConfig, error) {
 	// Validate that user provided server configuration
@@ -128,6 +139,32 @@ func LoadServerConfig(userConfig *Config, defaults *DefaultConfigs) (*ServerConf
 	if len(defaults.Server) > 0 {
 		if err := loadYAMLIntoStruct(defaults.Server, &defaultServerConfig); err != nil {
 			return nil, fmt.Errorf("failed to load server defaults for validation: %w", err)
+		}
+	}
+
+	// Merge catalog defaults if not provided by user (internal config)
+	// Automatically use local catalog in development mode
+	if userConfig.Server.Catalog.Source == "" {
+		userConfig.Server.Catalog = defaultServerConfig.Catalog
+
+		// Auto-detect development environment
+		isDev := false
+		if env := os.Getenv("MF_ENV"); env == "development" || env == "dev" {
+			isDev = true
+		} else if env := os.Getenv("GO_ENV"); env == "development" || env == "dev" {
+			isDev = true
+		} else if env := os.Getenv("NODE_ENV"); env == "development" {
+			isDev = true
+		} else if _, err := os.Stat("go.mod"); err == nil {
+			// If go.mod exists in current dir, likely development
+			isDev = true
+		}
+
+		// Use local catalog in development
+		if isDev {
+			userConfig.Server.Catalog.Source = "local"
+			userConfig.Server.Catalog.LocalPath = "model-catalog"
+			userConfig.Server.Catalog.EnableAutoSync = false
 		}
 	}
 

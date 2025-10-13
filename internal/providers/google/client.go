@@ -1,0 +1,214 @@
+package google
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
+	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+)
+
+// Provider implements the Google (Gemini) LLM provider
+type Provider struct {
+	cfg    Config
+	client *http.Client
+}
+
+// NewProvider creates a new Google provider
+func NewProvider(cfg Config) *Provider {
+	cli := clientx.Default()
+	return &Provider{
+		cfg:    cfg,
+		client: cli,
+	}
+}
+
+// Name returns the provider name
+func (p *Provider) Name() string {
+	return "gemini"
+}
+
+// Wire types for Google Gemini API
+type geminiContent struct {
+	Role  string                   `json:"role"`
+	Parts []map[string]interface{} `json:"parts"`
+}
+
+type geminiChatReq struct {
+	Contents         []geminiContent        `json:"contents"`
+	GenerationConfig map[string]interface{} `json:"generationConfig,omitempty"`
+}
+
+type geminiChatResp struct {
+	Candidates []struct {
+		Content struct {
+			Parts []struct {
+				Text string `json:"text"`
+			} `json:"parts"`
+		} `json:"content"`
+	} `json:"candidates"`
+	UsageMetadata struct {
+		PromptTokenCount     int `json:"promptTokenCount"`
+		CandidatesTokenCount int `json:"candidatesTokenCount"`
+		TotalTokenCount      int `json:"totalTokenCount"`
+	} `json:"usageMetadata"`
+}
+
+// Chat sends a chat completion request to Google Gemini
+func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	contents := make([]geminiContent, 0, len(req.Messages))
+	for _, msg := range req.Messages {
+		var textContent string
+		for _, c := range msg.Content {
+			if c.Type == "text" && c.Text != nil {
+				textContent = *c.Text
+				break
+			}
+		}
+		contents = append(contents, geminiContent{
+			Role:  convertRole(string(msg.Role)),
+			Parts: []map[string]interface{}{{"text": textContent}},
+		})
+	}
+
+	genConfig := make(map[string]interface{})
+	if req.Sampling.Temperature > 0 {
+		genConfig["temperature"] = req.Sampling.Temperature
+	}
+	if req.Sampling.MaxTokens > 0 {
+		genConfig["maxOutputTokens"] = req.Sampling.MaxTokens
+	}
+
+	geminiReq := geminiChatReq{
+		Contents:         contents,
+		GenerationConfig: genConfig,
+	}
+
+	body, _ := json.Marshal(geminiReq)
+	url := fmt.Sprintf("%s/models/%s:generateContent", p.cfg.BaseURL, req.Model)
+
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+
+	httpReq, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	httpReq.Header.Set("x-goog-api-key", p.cfg.APIKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	cid := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"provider", "google",
+		"endpoint", url,
+		"model", req.Model,
+		"stream", false,
+		"correlation_id", cid,
+	).Info("provider request issued")
+
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
+	defer resp.Body.Close()
+
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "google", req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
+	if resp.StatusCode >= 400 {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return gw.ChatCompletionResponse{}, fmt.Errorf("google error: %s", string(bodyBytes))
+	}
+
+	var geminiResp geminiChatResp
+	if err := json.NewDecoder(resp.Body).Decode(&geminiResp); err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
+
+	var content string
+	if len(geminiResp.Candidates) > 0 && len(geminiResp.Candidates[0].Content.Parts) > 0 {
+		content = geminiResp.Candidates[0].Content.Parts[0].Text
+	}
+
+	choice := gw.Choice{
+		Index:   0,
+		Message: gw.NewMessage(gw.RoleAssistant, gw.Text(content)),
+	}
+
+	usage := gw.Usage{
+		PromptTokens:     geminiResp.UsageMetadata.PromptTokenCount,
+		CompletionTokens: geminiResp.UsageMetadata.CandidatesTokenCount,
+		TotalTokens:      geminiResp.UsageMetadata.TotalTokenCount,
+	}
+
+	return gw.NewChatResponse(fmt.Sprintf("google-%d", time.Now().Unix()), req.Model, []gw.Choice{choice}, usage), nil
+}
+
+// ChatStream implements streaming (not supported yet)
+func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+	return gw.ErrNotImplemented("google_chat_stream")
+}
+
+// Embed generates embeddings using Google
+func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
+	geminiReq := map[string]interface{}{
+		"content": map[string]interface{}{
+			"parts": []map[string]interface{}{{"text": req.Input}},
+		},
+	}
+
+	body, _ := json.Marshal(geminiReq)
+	url := fmt.Sprintf("%s/models/%s:embedContent", p.cfg.BaseURL, req.Model)
+	httpReq, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	httpReq.Header.Set("x-goog-api-key", p.cfg.APIKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return gw.EmbeddingsResponse{}, err
+	}
+	defer resp.Body.Close()
+
+	var geminiResp struct {
+		Embedding struct {
+			Values []float64 `json:"values"`
+		} `json:"embedding"`
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&geminiResp); err != nil {
+		return gw.EmbeddingsResponse{}, err
+	}
+
+	return gw.EmbeddingsResponse{Embedding: geminiResp.Embedding.Values}, nil
+}
+
+// SupportsModel checks if a model is supported
+func (p *Provider) SupportsModel(model string) bool {
+	if len(p.cfg.SupportedModels) == 0 {
+		return true
+	}
+	for _, m := range p.cfg.SupportedModels {
+		if strings.EqualFold(m, model) {
+			return true
+		}
+	}
+	return false
+}
+
+// convertRole converts OpenAI-style roles to Gemini roles
+func convertRole(role string) string {
+	switch role {
+	case "system", "user":
+		return "user"
+	case "assistant":
+		return "model"
+	default:
+		return "user"
+	}
+}

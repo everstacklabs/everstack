@@ -290,6 +290,112 @@ providers:
       "model_not_found": "model_unavailable"
       "invalid_api_key": "authentication_failed"
 
+  openrouter:
+    name: "OpenRouter"
+    display_name: "OpenRouter"
+    base_url: "https://openrouter.ai/api/v1"
+    api_version: "2024-01-01"
+
+    # Provider type and model discovery
+    provider_type: "meta"
+    supports_model_discovery: true
+    discovery_api_endpoint: "https://openrouter.ai/api/v1/models"
+
+    # Authentication
+    auth:
+      type: "api_key"
+      header_name: "Authorization"
+      header_format: "Bearer {api_key}"
+      env_var: "OPENROUTER_API_KEY"
+
+    # Rate limiting
+    rate_limits:
+      requests_per_minute: 1000
+      tokens_per_minute: 30000
+      concurrent_requests: 20
+
+    # Supported features
+    capabilities:
+      chat: true
+      completions: true
+      embeddings: true
+      function_calling: true
+      vision: true
+      streaming: true
+      fine_tuning: true
+      assistants: true
+      web_search: true
+
+  huggingface:
+    name: "Hugging Face"
+    display_name: "Hugging Face"
+    base_url: "https://api.huggingface.co/v1"
+    api_version: "2024-01-01"
+
+    # Provider type and model discovery
+    provider_type: "meta"
+    supports_model_discovery: true
+    discovery_api_endpoint: "https://huggingface.co/api/models"
+
+    # Authentication
+    auth:
+      type: "api_key"
+      header_name: "Authorization"
+      header_format: "Bearer {api_key}"
+      env_var: "HUGGINGFACE_API_KEY"
+
+    # Rate limiting
+    rate_limits:
+      requests_per_minute: 1000
+      tokens_per_minute: 30000
+      concurrent_requests: 20
+
+    # Supported features
+    capabilities:
+      chat: true
+      completions: true
+      embeddings: true
+      function_calling: true
+      vision: false
+      streaming: true
+      fine_tuning: false
+      assistants: false
+
+  ollama:
+    name: "Ollama"
+    display_name: "Ollama"
+    base_url: "http://localhost:11434"
+    api_version: "2024-01-01"
+
+    # Provider type and model discovery
+    provider_type: "meta"
+    supports_model_discovery: true
+    discovery_api_endpoint: "http://localhost:11434/api/tags"
+
+    # Authentication
+    auth:
+      type: "none"
+      header_name: ""
+      header_format: ""
+      env_var: ""
+
+    # Rate limiting
+    rate_limits:
+      requests_per_minute: 10000
+      tokens_per_minute: 100000
+      concurrent_requests: 10
+
+    # Supported features
+    capabilities:
+      chat: true
+      completions: true
+      embeddings: true
+      function_calling: false
+      vision: false
+      streaming: true
+      fine_tuning: false
+      assistants: false
+
 # Provider templates for common configurations
 templates:
   # High-performance configuration
@@ -337,7 +443,7 @@ categories:
     - "cohere"
     - "google"
     - "mistral"
-
+    - "openrouter"
   embedding_specialists:
     - "openai"
     - "cohere"
@@ -346,9 +452,11 @@ categories:
     - "openai"
     - "anthropic"
     - "google"
+    - "openrouter"
 
   function_calling:
     - "openai"
     - "anthropic"
     - "google"
     - "mistral"
+    - "openrouter"

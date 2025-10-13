@@ -14,6 +14,7 @@ import (
 // RateLimitInfo contains rate limit information from provider responses
 type RateLimitInfo struct {
 	Provider  string    `json:"provider"`
+	KeyID     string    `json:"key_id,omitempty"` // NEW: Specific API key ID (optional)
 	Model     string    `json:"model,omitempty"`
 	Timestamp time.Time `json:"timestamp"`
 
@@ -84,23 +85,33 @@ func (m *Monitor) Subscribe(callback func(RateLimitInfo)) {
 	defer m.mu.Unlock()
 }
 
-// Update rate limit info for a provider
+// Update rate limit info for a provider or specific API key
 func (m *Monitor) Update(info RateLimitInfo) {
+	// Build tracking key: "provider:keyID" if KeyID is set, otherwise just "provider"
+	key := info.Provider
+	if info.KeyID != "" {
+		key = info.Provider + ":" + info.KeyID
+	}
+
 	m.mu.Lock()
-	m.providers[info.Provider] = &info
+	m.providers[key] = &info
 	subscribers := make([]func(RateLimitInfo), len(m.subscribers))
 	copy(subscribers, m.subscribers)
 	m.mu.Unlock()
 
 	// Log rate limit status
-	logger.WithFields(
-		"provider", info.Provider,
-		"model", info.Model,
-		"request_remaining", info.RequestRemaining,
-		"token_remaining", info.TokenRemaining,
-		"is_rate_limited", info.IsRateLimited,
-		"retry_after", info.RetryAfter,
-	).Info("rate limit status updated")
+	logFields := map[string]interface{}{
+		"provider":          info.Provider,
+		"model":             info.Model,
+		"request_remaining": info.RequestRemaining,
+		"token_remaining":   info.TokenRemaining,
+		"is_rate_limited":   info.IsRateLimited,
+		"retry_after":       info.RetryAfter,
+	}
+	if info.KeyID != "" {
+		logFields["key_id"] = info.KeyID
+	}
+	logger.WithFields(logFields).Info("rate limit status updated")
 
 	// Notify subscribers
 	for _, callback := range subscribers {
@@ -108,12 +119,13 @@ func (m *Monitor) Update(info RateLimitInfo) {
 	}
 }
 
-// GetStatus returns current rate limit status for a provider
-func (m *Monitor) GetStatus(provider string) *RateLimitInfo {
+// GetStatus returns current rate limit status for a provider or API key
+// Parameter can be: provider name, keyID, or "provider:keyID"
+func (m *Monitor) GetStatus(providerOrKeyID string) *RateLimitInfo {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	if info, exists := m.providers[provider]; exists {
+	if info, exists := m.providers[providerOrKeyID]; exists {
 		// Return a copy to avoid races
 		copy := *info
 		return &copy
@@ -121,9 +133,10 @@ func (m *Monitor) GetStatus(provider string) *RateLimitInfo {
 	return nil
 }
 
-// IsRateLimited checks if a provider is currently rate limited
-func (m *Monitor) IsRateLimited(provider string) bool {
-	info := m.GetStatus(provider)
+// IsRateLimited checks if a provider or API key is currently rate limited
+// Parameter can be: provider name, keyID, or "provider:keyID"
+func (m *Monitor) IsRateLimited(providerOrKeyID string) bool {
+	info := m.GetStatus(providerOrKeyID)
 	if info == nil {
 		return false
 	}

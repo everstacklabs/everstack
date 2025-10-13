@@ -12,8 +12,9 @@ type ModelsConfig struct {
 
 // ProviderConfig represents a provider configuration
 type ProviderConfig struct {
-	Name   string         `mapstructure:"name"`
-	Models []DefaultModel `mapstructure:"models"`
+	Name    string         `mapstructure:"name"`
+	BaseURL string         `mapstructure:"base_url"`
+	Models  []DefaultModel `mapstructure:"models"`
 }
 
 // DefaultModel represents a model in the defaults
@@ -36,11 +37,19 @@ func ParseModelsDefaults(data []byte) (*ModelsConfig, error) {
 	return &cfg, nil
 }
 
+// APIKeyConfig represents a single API key with weight for load balancing
+type APIKeyConfig struct {
+	Key    string `mapstructure:"key" json:"key"`
+	Name   string `mapstructure:"name" json:"name"`
+	Weight int    `mapstructure:"weight" json:"weight"`
+}
+
 // ModelConfig represents a single model configuration
 type ModelConfig struct {
 	Provider         string               `mapstructure:"provider"`
 	Model            []string             `mapstructure:"model"`
-	APIKey           string               `mapstructure:"api_key"`
+	APIKey           string               `mapstructure:"api_key"`  // Legacy: single key
+	APIKeys          []APIKeyConfig       `mapstructure:"api_keys"` // New: multiple keys with weights
 	BaseURL          string               `mapstructure:"base_url"`
 	MaxTokens        int                  `mapstructure:"max_tokens"`
 	Temperature      float64              `mapstructure:"temperature"`
@@ -64,9 +73,11 @@ type ModelRateLimitConfig struct {
 
 // LoadModelsConfig validates user configuration against defaults
 func LoadModelsConfig(userConfig *Config, defaults *DefaultConfigs) (*ModelsConfig, error) {
-	// Validate that user provided models configuration
+	// Allow zero models configuration for flexible setup
 	if userConfig.Gateway == nil || len(userConfig.Gateway.Models) == 0 {
-		return nil, fmt.Errorf("models configuration is required in gateway.yaml")
+		return &ModelsConfig{
+			Providers: make(map[string]ProviderConfig),
+		}, nil
 	}
 
 	// Load the embedded defaults to use as validation reference
@@ -196,9 +207,39 @@ func (m *ModelConfig) Validate() error {
 	if len(m.Model) == 0 {
 		errors = append(errors, "model is required")
 	}
-	if m.APIKey == "" {
-		errors = append(errors, "api_key is required")
+
+	// Validate API key configuration (support both single and multiple keys)
+	hasLegacyKey := m.APIKey != ""
+	hasMultipleKeys := len(m.APIKeys) > 0
+
+	if !hasLegacyKey && !hasMultipleKeys {
+		errors = append(errors, "either api_key or api_keys must be provided")
 	}
+	if hasLegacyKey && hasMultipleKeys {
+		errors = append(errors, "cannot specify both api_key and api_keys")
+	}
+
+	// Validate multiple keys
+	if hasMultipleKeys {
+		names := make(map[string]bool)
+		for i, key := range m.APIKeys {
+			if key.Key == "" {
+				errors = append(errors, fmt.Sprintf("api_keys[%d].key is required", i))
+			}
+			if key.Name == "" {
+				errors = append(errors, fmt.Sprintf("api_keys[%d].name is required", i))
+			}
+			if names[key.Name] {
+				errors = append(errors, fmt.Sprintf("duplicate key name: %s", key.Name))
+			}
+			names[key.Name] = true
+			// Auto-fix weight if not set or invalid
+			if key.Weight <= 0 {
+				m.APIKeys[i].Weight = 1
+			}
+		}
+	}
+
 	if m.BaseURL == "" {
 		errors = append(errors, "base_url is required")
 	}

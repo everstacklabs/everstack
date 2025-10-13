@@ -19,6 +19,20 @@
             "format": "uri",
             "description": "Provider API base URL"
           },
+          "provider_type": {
+            "type": "string",
+            "enum": ["static", "meta"],
+            "description": "Provider type: static (fixed catalog) or meta (dynamic model discovery)"
+          },
+          "supports_model_discovery": {
+            "type": "boolean",
+            "description": "Whether the provider supports dynamic model discovery via API"
+          },
+          "discovery_api_endpoint": {
+            "type": "string",
+            "format": "uri",
+            "description": "API endpoint for discovering available models (for meta-providers)"
+          },
           "models": {
             "type": "array",
             "description": "List of models for this provider",

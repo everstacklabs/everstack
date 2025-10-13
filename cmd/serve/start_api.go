@@ -13,21 +13,27 @@ import (
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api"
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
+	catalog "github.com/everstacklabs/everstack/internal/api/grpc/catalog/v1"
 	configsvc "github.com/everstacklabs/everstack/internal/api/grpc/config/v1"
 	events "github.com/everstacklabs/everstack/internal/api/grpc/events/v1"
 	everstackv1 "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
 	gateway "github.com/everstacklabs/everstack/internal/api/grpc/gateway/v1"
+	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
+	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	catalogCmdHandler "github.com/everstacklabs/everstack/internal/commands/handlers/catalog"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	domain "github.com/everstacklabs/everstack/internal/lib/domain"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/everstacklabs/everstack/ui"
@@ -143,6 +149,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
 	if config != nil {
 		ctx = context.WithValue(ctx, contextkeys.GatewayConfig, config.Gateway)
+		ctx = context.WithValue(ctx, contextkeys.ServerConfig, config.Server)
 		ctx = context.WithValue(ctx, contextkeys.FeaturesConfig, config.Features)
 	}
 	// Build API with safe defaults if server config is partially missing
@@ -245,6 +252,72 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
+	// Register Catalog gRPC service (Connect) - BEFORE providers so catalog sync is available
+	catalogServer, err := catalog.CreateServerWithContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize catalog service: %w", err)
+	}
+	if err := apis.RegisterService(ctx, catalogServer); err != nil {
+		return nil, err
+	}
+
+	// Store catalog sync service in context for provider catalog to use
+	if catalogServer != nil && catalogServer.GetSyncService() != nil {
+		ctx = context.WithValue(ctx, contextkeys.CatalogSync, catalogServer.GetSyncService())
+
+		// Wire up CQRS-based DB reconciler if CQRS system and database are available
+		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil && sys.CommandBus != nil {
+			if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+				providerRepo := provider_config.NewRepository(initRes.Primary.RW)
+				modelRepo := provider_config.NewModelRepository(initRes.Primary.RW)
+
+				// Register catalog command handlers in CQRS system
+				catalogHandlers := catalogCmdHandler.NewCatalogCommandHandlers(providerRepo, modelRepo)
+				for _, handler := range catalogHandlers {
+					sys.CommandBus.RegisterHandler(handler)
+				}
+
+				// Create CQRS-based DB reconciler
+				dbReconciler := catalog_sync.NewDBReconciler(sys.CommandBus)
+				catalogServer.GetSyncService().SetDBReconciler(dbReconciler)
+
+				// Start freshness update job
+				freshnessJob := catalog_sync.NewFreshnessJob(modelRepo)
+				go freshnessJob.Start(ctx)
+
+				// Start cleanup job
+				cleanupJob := catalog_sync.NewCleanupJob(providerRepo, modelRepo)
+				go cleanupJob.Start(ctx)
+			}
+		}
+	}
+
+	// Register Providers gRPC service (Connect) - AFTER catalog so it can use catalog sync
+	providersServer, err := providers.CreateServerWithContext(ctx, configPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize providers service: %w", err)
+	}
+	if err := apis.RegisterService(ctx, providersServer); err != nil {
+		return nil, err
+	}
+
+	// Wire up catalog refresher so provider catalog reloads when catalog sync updates
+	if catalogServer != nil && catalogServer.GetSyncService() != nil && providersServer != nil {
+		catalogServer.GetSyncService().SetCatalogRefresher(providersServer.GetCatalog())
+		logger.Info("catalog_refresh: provider catalog will auto-refresh when catalog sync updates")
+	}
+
+	// Register Model Discovery gRPC service (Connect) - for meta-provider model search
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		modelDiscoveryServer, err := model_discovery.CreateServerWithContext(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to initialize model discovery service: %w", err)
+		}
+		if err := apis.RegisterService(ctx, modelDiscoveryServer); err != nil {
+			return nil, err
+		}
+	}
+
 	// Mount SSE streaming route for curl testing
 	path, h := gwServer.SSEChatHandler()
 	apis.RegisterHandlerOnPrefix(path, h)
@@ -287,7 +360,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist
 	// or MF_UI_DIST if provided, with index.html fallback for client routes.
-	router.PathPrefix("/").Handler(ui.NewSPAHandler())
 
 	// Initialize rate limit monitoring with provider catalog
 	if cat, err := ratelimit.NewCatalogFromDefaults(); err == nil {
@@ -297,6 +369,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	} else {
 		logger.Warnf("Failed to load provider catalog for rate limiting, using fallback: %v", err)
 	}
+
+	router.PathPrefix("/").Handler(ui.NewSPAHandler())
 
 	// Watch the config file and hot-reload gateway/features without restart
 	startConfigWatcher(ctx, configPath, gwServer)

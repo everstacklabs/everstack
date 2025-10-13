@@ -1,0 +1,41 @@
+package v1
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"connectrpc.com/connect"
+	providerspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1"
+)
+
+// DeleteProviderConfiguration removes a provider configuration
+func (s *Server) DeleteProviderConfiguration(ctx context.Context, req *connect.Request[providerspb.DeleteProviderConfigurationRequest]) (*connect.Response[providerspb.DeleteProviderConfigurationResponse], error) {
+	if req.Msg.ProviderName == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("provider_name is required"))
+	}
+
+	// Delete the configuration
+	err := s.configService.DeleteConfiguration(ctx, req.Msg.ProviderName)
+	if err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	// Trigger async YAML sync
+	syncTriggered := false
+	if s.syncWorker != nil {
+		s.syncWorker.TriggerSync()
+		syncTriggered = true
+	}
+
+	resp := &providerspb.DeleteProviderConfigurationResponse{
+		Success:       true,
+		Message:       fmt.Sprintf("Provider '%s' configuration deleted successfully", req.Msg.ProviderName),
+		SyncTriggered: syncTriggered,
+	}
+
+	return connect.NewResponse(resp), nil
+}

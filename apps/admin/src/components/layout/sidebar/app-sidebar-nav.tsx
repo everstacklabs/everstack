@@ -17,7 +17,7 @@ type SidebarNavData = {
     showConversionGuides?: boolean
 }
 
-const NAV_GROUPS: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
+const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
     // {
     //     name: 'Home',
     //     icon: 'hugeicons:home-02',
@@ -58,6 +58,15 @@ const NAV_GROUPS: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
         href: '/vault/api-keys',
         active: pathname.startsWith('/vault'),
     },
+]
+
+const NAV_GROUPS_BOTTOM: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
+    {
+        name: 'Settings',
+        icon: 'ph:gear-bold',
+        href: '/settings',
+        active: pathname.startsWith('/settings'),
+    }
 ]
 
 const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
@@ -168,6 +177,51 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
             },
         ],
     }),
+
+    settings: ({ showNews }) => ({
+        title: 'Settings',
+        showNews,
+        direction: 'left',
+        content: [
+            {
+                name: 'Workspace',
+                items: [
+                    {
+                        name: 'General',
+                        href: '/settings/general',
+                        icon: 'hugeicons:settings-03',
+                    },
+                    {
+                    },
+                    {
+                        name: 'Domain',
+                        href: '/settings/domain',
+                        icon: 'ph:globe',
+                    },
+                    {
+                        name: 'Integrations',
+                        href: '/settings/integrations',
+                        icon: 'ri:apps-line',
+                    }
+                ],
+            },
+            {
+                name: 'AI Gateway',
+                items: [
+                    {
+                        name: 'General',
+                        href: '/settings/gateway',
+                        icon: 'carbon:gateway-security',
+                    },
+                    {
+                        name: 'Catalog',
+                        href: '/settings/catalog',
+                        icon: 'hugeicons:catalogue',
+                    },
+                ],
+            }
+        ],
+    })
 }
 
 export const AppSidebarNav = ({
@@ -194,13 +248,16 @@ export const AppSidebarNav = ({
                     ? 'vault'
                     : pathname.startsWith('/observability')
                         ? 'observability'
-                        : 'observability'
+                        : pathname.startsWith('/settings')
+                            ? 'settings'
+                            : 'observability'
     }, [pathname])
 
     return (
         <div>
             <SidebarNav
-                groups={NAV_GROUPS}
+                groupsTop={NAV_GROUPS_TOP}
+                groupsBottom={NAV_GROUPS_BOTTOM}
                 areas={pathname === '/' ? {} : NAV_AREAS}
                 currentArea={currentArea}
                 data={data}
