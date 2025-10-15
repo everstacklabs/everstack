@@ -208,19 +208,10 @@ func (m *ModelConfig) Validate() error {
 		errors = append(errors, "model is required")
 	}
 
-	// Validate API key configuration (support both single and multiple keys)
-	hasLegacyKey := m.APIKey != ""
-	hasMultipleKeys := len(m.APIKeys) > 0
+	// API key validation removed - not required
 
-	if !hasLegacyKey && !hasMultipleKeys {
-		errors = append(errors, "either api_key or api_keys must be provided")
-	}
-	if hasLegacyKey && hasMultipleKeys {
-		errors = append(errors, "cannot specify both api_key and api_keys")
-	}
-
-	// Validate multiple keys
-	if hasMultipleKeys {
+	// Validate multiple keys (if provided)
+	if len(m.APIKeys) > 0 {
 		names := make(map[string]bool)
 		for i, key := range m.APIKeys {
 			if key.Key == "" {

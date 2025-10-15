@@ -128,7 +128,7 @@ providers:
   cohere:
     name: "Cohere"
     display_name: "Cohere"
-    base_url: "https://api.cohere.com/v1"
+    base_url: "https://api.cohere.com"
     api_version: "2024-01-01"
 
     # Authentication

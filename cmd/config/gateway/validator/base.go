@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/drone/envsubst"
+	"github.com/everstacklabs/everstack/internal/api/grpc/mferrors"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/spf13/viper"
 )
 
@@ -74,30 +76,30 @@ func LoadDefaultConfigs() (*DefaultConfigs, error) {
 		defaults.Server = data
 	}
 
-	// Load models defaults
-	if data, err := loadDefaultFileBytes("defaults/models.yaml"); err != nil {
-		return nil, fmt.Errorf("failed to load models defaults: %w", err)
+	// Load models from model-catalog (source of truth)
+	if data, err := loadDefaultFileBytes("model-catalog/models.yaml"); err != nil {
+		return nil, fmt.Errorf("failed to load models catalog: %w", err)
 	} else {
 		defaults.Models = data
 	}
 
-	// Load providers defaults
-	if data, err := loadDefaultFileBytes("defaults/providers.yaml"); err != nil {
-		return nil, fmt.Errorf("failed to load providers defaults: %w", err)
+	// Load providers from model-catalog (source of truth)
+	if data, err := loadDefaultFileBytes("model-catalog/providers.yaml"); err != nil {
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to load providers catalog: %w", err))
 	} else {
 		defaults.Providers = data
 	}
 
 	// Load guardrails defaults
 	if data, err := loadDefaultFileBytes("defaults/guardrails.yaml"); err != nil {
-		return nil, fmt.Errorf("failed to load guardrails defaults: %w", err)
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to load guardrails defaults: %w", err))
 	} else {
 		defaults.Guardrails = data
 	}
 
 	// Load alerts defaults
 	if data, err := loadDefaultFileBytes("defaults/alerts.yaml"); err != nil {
-		return nil, fmt.Errorf("failed to load alerts defaults: %w", err)
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to load alerts defaults: %w", err))
 	} else {
 		defaults.Alerts = data
 	}
@@ -105,14 +107,14 @@ func LoadDefaultConfigs() (*DefaultConfigs, error) {
 	// Load agents defaults (optional)
 	if data, err := loadDefaultFileBytes("defaults/agents.yaml"); err != nil {
 		// Agents file is optional, so we don't return an error
-		fmt.Printf("Warning: agents.yaml not found, skipping: %v\n", err)
+		logger.Warnf("Warning: agents.yaml not found, skipping: %v", err)
 	} else {
 		defaults.Agents = data
 	}
 
 	// Load gateway defaults (optional; used for SSE routes)
 	if data, err := loadDefaultFileBytes("defaults/gateway.yaml"); err != nil {
-		fmt.Printf("Warning: gateway.yaml not found, skipping: %v\n", err)
+		logger.Warnf("Warning: gateway.yaml not found, skipping: %v", err)
 	} else {
 		defaults.Gateway = data
 	}
@@ -180,16 +182,16 @@ func LoadDefaultConfigsWithRetry(maxRetries int) (*DefaultConfigs, error) {
 	return nil, fmt.Errorf("failed to load default configs after %d attempts: %w", maxRetries+1, lastErr)
 }
 
-// LoadModelsAndProvidersDefaults loads only models and providers defaults (used by provider catalog)
+// LoadModelsAndProvidersDefaults loads only models and providers from model-catalog (source of truth)
 func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err error) {
 	// Try multiple paths (for different run locations)
 	modelsPaths := []string{
-		"cmd/config/gateway/defaults/models.yaml",
-		"defaults/models.yaml",
+		"model-catalog/models.yaml",
+		"../model-catalog/models.yaml",
 	}
 	providersPaths := []string{
-		"cmd/config/gateway/defaults/providers.yaml",
-		"defaults/providers.yaml",
+		"model-catalog/providers.yaml",
+		"../model-catalog/providers.yaml",
 	}
 
 	var modelsData []byte

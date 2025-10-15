@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"sync/atomic"
@@ -53,6 +54,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	model := req.GetModel()
 	if model == "" {
 		model = base.selectOmittedModel(ctx)
+		if model == "" {
+			return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider"))
+		}
 	}
 	// build normalized request
 	norm := toGatewayRequest(req)
@@ -136,6 +140,52 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						"elapsed_ms", elapsed.Milliseconds(),
 						"retryable", retrypolicy.IsRetryable(err),
 					).Warn("stream attempt failed")
+
+					// If auth error on first attempt, try key rotation before giving up on this alias
+					if a == 1 && retrypolicy.IsAuthenticationError(err) {
+						logger.WithFields("alias", alias, "error", err.Error()).Info("gateway: stream auth error, attempting key rotation")
+						maxKeyRotations := 10
+						for keyRotation := 0; keyRotation < maxKeyRotations; keyRotation++ {
+							rotated, currentKeyID := base.attemptKeyRotation(ctx, alias)
+							if !rotated {
+								break
+							}
+							if currentKeyID != "" {
+								base.markFailedKey(currentKeyID)
+							}
+
+							// Retry with rotated key
+							logger.WithFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream retrying with rotated key")
+							tx2 := ctx
+							var cancel2 context.CancelFunc = func() {}
+							if step.TimeoutMs > 0 {
+								tx2, cancel2 = context.WithTimeout(ctx, time.Duration(step.TimeoutMs)*time.Millisecond)
+							}
+							r2 := norm
+							r2.Model = alias
+							err = gw.HandleChatStream(tx2, base.router, r2, func(c gw.ChatResponseChunk) error { return send(toProtoResponseFromChunk(c)) })
+							if cancel2 != nil {
+								cancel2()
+							}
+
+							if err == nil {
+								if currentKeyID != "" {
+									base.clearFailedKey(currentKeyID)
+								}
+								logger.WithFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream success after key rotation")
+								return nil
+							}
+
+							if !retrypolicy.IsAuthenticationError(err) {
+								break // Different error, stop rotating
+							}
+							logger.WithFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream key rotation failed")
+						}
+						// After all rotations, update lastErr and break to next alias
+						lastErr = err
+						break
+					}
+
 					if !retrypolicy.IsRetryable(err) || a == attempts {
 						break
 					}
@@ -161,6 +211,46 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	if err == nil {
 		return send(toProtoResponse(resp))
 	}
+
+	// If auth error, attempt key rotation before provider fallback
+	if retrypolicy.IsAuthenticationError(err) {
+		logger.WithFields("model", model, "error", err.Error()).Info("gateway: authentication error detected, attempting key rotation")
+
+		// Try rotating through all available keys for this provider
+		maxKeyRotations := 10 // Prevent infinite loop
+		for keyRotation := 0; keyRotation < maxKeyRotations; keyRotation++ {
+			rotated, currentKeyID := base.attemptKeyRotation(ctx, model)
+			if !rotated {
+				logger.Info("gateway: no more keys available for rotation, proceeding to provider fallback")
+				break
+			}
+
+			// Mark the current key as failed
+			if currentKeyID != "" {
+				base.markFailedKey(currentKeyID)
+			}
+
+			// Retry with rotated provider
+			logger.WithFields("model", model, "rotation_attempt", keyRotation+1).Info("gateway: retrying with rotated key")
+			resp, err = gw.HandleChat(ctx, base.router, norm)
+			if err == nil {
+				// Success! Clear the failed key marker for next request
+				if currentKeyID != "" {
+					base.clearFailedKey(currentKeyID)
+				}
+				return send(toProtoResponse(resp))
+			}
+
+			// Check if still auth error
+			if !retrypolicy.IsAuthenticationError(err) {
+				logger.WithFields("model", model, "error", err.Error()).Info("gateway: non-auth error after key rotation")
+				break // Different error type, proceed to fallback
+			}
+
+			logger.WithFields("model", model, "rotation_attempt", keyRotation+1, "error", err.Error()).Info("gateway: key rotation attempt failed")
+		}
+	}
+
 	// Build fallback plan (supports priority, round_robin, parallel)
 	plan := base.fallbackPlan(ctx)
 	for _, step := range plan {
@@ -274,6 +364,9 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	model := req.GetModel()
 	if model == "" {
 		model = base.selectOmittedModel(ctx)
+		if model == "" {
+			return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider"))
+		}
 	}
 	// Primary
 	norm := gw.EmbeddingsRequest{Model: model, Input: req.GetInput()}

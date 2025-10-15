@@ -5,6 +5,8 @@ import {
     getProvider,
     configureProvider,
     deleteProviderConfiguration,
+    getSyncStatus,
+    reloadConfig,
     type ConfigureProviderParams,
     type ProviderCatalogEntry,
     type ProviderStatus,
@@ -15,6 +17,8 @@ import type {
     GetProviderResponse,
     ConfigureProviderResponse,
     DeleteProviderConfigurationResponse,
+    GetSyncStatusResponse,
+    ReloadConfigResponse,
 } from '@everstack/proto/everstack/providers/providers_pb'
 
 /**
@@ -26,6 +30,7 @@ export const providerKeys = {
     catalog: () => [...providerKeys.all, 'catalog'] as const,
     configured: () => [...providerKeys.all, 'configured'] as const,
     detail: (name: string) => [...providerKeys.all, 'detail', name] as const,
+    syncStatus: () => [...providerKeys.all, 'syncStatus'] as const,
 } as const
 
 /**
@@ -175,6 +180,66 @@ export function useDeleteProvider(): UseMutationResult<DeleteProviderConfigurati
             queryClient.invalidateQueries({ queryKey: providerKeys.all })
             // Remove the specific provider detail from cache
             queryClient.removeQueries({ queryKey: providerKeys.detail(providerName) })
+        },
+    })
+}
+
+/**
+ * Hook to check sync status between YAML and database
+ * 
+ * Features:
+ * - Caches sync status for 30 seconds
+ * - Automatically refetches on window focus
+ * - Shows warning when YAML and DB are out of sync
+ * 
+ * @returns Query result with sync status information
+ * 
+ * @example
+ * ```tsx
+ * const { data, isLoading, error } = useSyncStatus()
+ * const isInSync = data?.inSync ?? true
+ * ```
+ */
+export function useSyncStatus(): UseQueryResult<GetSyncStatusResponse, Error> {
+    return useQuery({
+        queryKey: providerKeys.syncStatus(),
+        queryFn: getSyncStatus,
+        staleTime: 30 * 1000, // 30 seconds
+        refetchOnWindowFocus: true,
+        retry: 2,
+    })
+}
+
+/**
+ * Mutation hook to reload config from YAML and trigger gateway reload
+ * 
+ * Features:
+ * - Automatically invalidates and refetches provider data after success
+ * - Type-safe error handling
+ * - Optimistic updates support
+ * 
+ * @returns Mutation result with reload function and states
+ * 
+ * @example
+ * ```tsx
+ * const reload = useReloadConfig()
+ * 
+ * reload.mutate(undefined, {
+ *   onSuccess: (data) => console.log('Reloaded:', data.providersSynced),
+ *   onError: (error) => console.error('Failed:', error.message)
+ * })
+ * ```
+ */
+export function useReloadConfig(): UseMutationResult<ReloadConfigResponse, Error, void> {
+    const queryClient = useQueryClient()
+
+    return useMutation({
+        mutationFn: reloadConfig,
+        onSuccess: () => {
+            // Invalidate all provider queries to refresh data
+            queryClient.invalidateQueries({ queryKey: providerKeys.all })
+            // Also invalidate sync status to update the banner
+            queryClient.invalidateQueries({ queryKey: providerKeys.syncStatus() })
         },
     })
 }

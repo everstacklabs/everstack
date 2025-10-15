@@ -169,10 +169,59 @@ func (s *Service) ConfigureProvider(ctx context.Context, req ConfigureProviderRe
 		return nil, fmt.Errorf("api_key is required for initial configuration")
 	}
 
+	// Auto-set as default if this is the first/only provider
+	if req.CustomSettings == nil || req.CustomSettings["default"] != "true" {
+		// Check if there are any other configured providers
+		allConfigs, err := s.repo.List(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check existing providers: %w", err)
+		}
+
+		// Count configured providers (excluding current one if it's an update)
+		configuredCount := 0
+		for _, cfg := range allConfigs {
+			if cfg.ProviderName != req.ProviderName && len(cfg.EnabledModels) > 0 {
+				configuredCount++
+			}
+		}
+
+		// If this is the first/only provider, auto-set as default
+		if configuredCount == 0 {
+			if req.CustomSettings == nil {
+				req.CustomSettings = make(map[string]string)
+			}
+			req.CustomSettings["default"] = "true"
+			// Unset other defaults (shouldn't be any, but be safe)
+			if err := s.unsetAllDefaultProviders(ctx); err != nil {
+				return nil, fmt.Errorf("failed to unset other default providers: %w", err)
+			}
+		}
+	}
+
+	// If this provider is being set as default, unset all other defaults
+	if req.CustomSettings != nil && req.CustomSettings["default"] == "true" {
+		if err := s.unsetAllDefaultProviders(ctx); err != nil {
+			return nil, fmt.Errorf("failed to unset other default providers: %w", err)
+		}
+	}
+
+	// Determine API key source
+	apiKeySource := "yaml"
+	if req.APIKey != "" {
+		// If API key is provided and it's not an env variable reference, it's from UI
+		if !strings.HasPrefix(req.APIKey, "${") {
+			apiKeySource = "ui"
+		}
+	} else if existingConfig != nil {
+		// Keep existing source if no new API key provided
+		apiKeySource = existingConfig.APIKeySource
+	}
+
 	// Create or update configuration
 	config := &provider_config.Configuration{
 		ProviderName:    req.ProviderName,
 		APIKeyEncrypted: encryptedKey,
+		APIKeySource:    apiKeySource,
 		EnabledModels:   req.EnabledModels,
 		CustomBaseURL:   req.CustomBaseURL,
 		CustomSettings:  req.CustomSettings,
@@ -267,4 +316,28 @@ func (s *Service) GetConfiguration(ctx context.Context, providerName string) (*p
 // ListConfigurations returns all provider configurations
 func (s *Service) ListConfigurations(ctx context.Context) ([]*provider_config.Configuration, error) {
 	return s.repo.List(ctx)
+}
+
+// unsetAllDefaultProviders removes the default flag from all providers
+func (s *Service) unsetAllDefaultProviders(ctx context.Context) error {
+	// Get all configurations
+	configs, err := s.repo.List(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to list configurations: %w", err)
+	}
+
+	// Unset default flag for each provider
+	for _, config := range configs {
+		if config.CustomSettings != nil && config.CustomSettings["default"] == "true" {
+			// Remove the default flag
+			delete(config.CustomSettings, "default")
+
+			// Update the configuration
+			if err := s.repo.Upsert(ctx, config); err != nil {
+				return fmt.Errorf("failed to update provider %s: %w", config.ProviderName, err)
+			}
+		}
+	}
+
+	return nil
 }

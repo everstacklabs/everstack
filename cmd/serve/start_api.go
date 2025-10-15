@@ -26,6 +26,7 @@ import (
 	catalogCmdHandler "github.com/everstacklabs/everstack/internal/commands/handlers/catalog"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -33,6 +34,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
@@ -68,7 +70,7 @@ func stdLogger() *log.Logger {
 	return l
 }
 
-func startAPI(ctx context.Context, config *validator.Config, configPath string, router *mux.Router) (*api.API, error) {
+func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, error) {
 	// Require API key hash secret
 	if !apikeylib.SecretPresent() {
 		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret or MF_API_KEY_HASH_SECRET")
@@ -152,6 +154,24 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		ctx = context.WithValue(ctx, contextkeys.ServerConfig, config.Server)
 		ctx = context.WithValue(ctx, contextkeys.FeaturesConfig, config.Features)
 	}
+
+	// Initialize encryption service for API key encryption/decryption
+	// Use the same secret as API key hashing (already loaded by viper)
+	apiKeySecret := apikeylib.GetSecret()
+	if apiKeySecret == "" {
+		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret in config or MF_API_KEY_HASH_SECRET env var")
+	}
+
+	// Initialize catalog service BEFORE gateway creation for model/provider validation
+	catalogSvc := catalogsvc.NewService(embeddedDefaults.Models, embeddedDefaults.Providers)
+	if err := catalogSvc.LoadCatalog(); err != nil {
+		return nil, fmt.Errorf("failed to load catalog: %w", err)
+	}
+	logger.Infof("catalog: version %s loaded from %s", catalogSvc.GetVersion(), catalogSvc.GetSource())
+	ctx = context.WithValue(ctx, contextkeys.CatalogService, catalogSvc)
+
+	catalogSvc.StartBackgroundSync(ctx, "24h", remoteSyncSvc)
+
 	// Build API with safe defaults if server config is partially missing
 	port := uint16(8089)
 	externalDomain := "localhost"
@@ -219,6 +239,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
+	// Initialize provider and API key repositories BEFORE creating gateway server
+	// so the gateway can load from database instead of YAML
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		providerRepo := provider_config.NewRepository(initRes.Primary.RW)
+		apiKeyRepo := provider_api_keys.NewPostgresRepository(initRes.Primary.RW)
+
+		// Add repositories to context for Gateway server to use
+		ctx = context.WithValue(ctx, contextkeys.ProviderRepo, providerRepo)
+		ctx = context.WithValue(ctx, contextkeys.APIKeyRepo, apiKeyRepo)
+	}
+
 	gwServer := gateway.CreateServerWithContext(ctx, config.Gateway, config.Features)
 	if err := apis.RegisterService(ctx, gwServer); err != nil {
 		return nil, err
@@ -268,7 +299,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Wire up CQRS-based DB reconciler if CQRS system and database are available
 		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil && sys.CommandBus != nil {
 			if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
-				providerRepo := provider_config.NewRepository(initRes.Primary.RW)
+				// Reuse provider repo from context (already created earlier for gateway)
+				providerRepo := ctx.Value(contextkeys.ProviderRepo).(*provider_config.Repository)
+
+				// Create model repo
 				modelRepo := provider_config.NewModelRepository(initRes.Primary.RW)
 
 				// Register catalog command handlers in CQRS system

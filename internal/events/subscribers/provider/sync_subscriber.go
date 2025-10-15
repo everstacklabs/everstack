@@ -50,12 +50,10 @@ func (s *SyncSubscriber) handleProviderConfigured(ctx context.Context, event int
 		"config_id", e.ConfigID,
 		"user_id", e.UserID,
 		"trace_id", e.TraceID,
-	).Debug("Provider configured, triggering YAML sync")
+	).Debug("Provider configured")
 
-	// Trigger async YAML sync
-	if s.syncWorker != nil {
-		s.syncWorker.TriggerSync()
-	}
+	// REMOVED: Automatic YAML sync
+	// Users will manually sync from config tab
 
 	return nil
 }
@@ -72,12 +70,10 @@ func (s *SyncSubscriber) handleProviderDeleted(ctx context.Context, event interf
 		"config_id", e.ConfigID,
 		"user_id", e.UserID,
 		"trace_id", e.TraceID,
-	).Debug("Provider deleted, triggering YAML sync")
+	).Debug("Provider deleted")
 
-	// Trigger async YAML sync
-	if s.syncWorker != nil {
-		s.syncWorker.TriggerSync()
-	}
+	// REMOVED: Automatic YAML sync
+	// Users will manually sync from config tab
 
 	return nil
 }

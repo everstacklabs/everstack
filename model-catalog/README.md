@@ -4,10 +4,12 @@ This directory contains the centralized model and provider catalog that can be d
 
 ## Structure
 
-- `models.yaml` - Model definitions (uses embedded defaults from `cmd/config/gateway/defaults/models.yaml`)
-- `providers.yaml` - Provider configurations (uses embedded defaults from `cmd/config/gateway/defaults/providers.yaml`)
+- `models.yaml` - **Source of truth** for all model definitions, validation, and whitelists
+- `providers.yaml` - **Source of truth** for all provider configurations
 - `version.txt` - Current catalog version (semantic versioning: MAJOR.MINOR.PATCH)
 - `changelog.yaml` - Version history and change tracking
+
+> **Note**: `cmd/config/gateway/defaults/models.yaml` and `providers.yaml` are deprecated and kept only for backward compatibility. All updates should be made to this catalog.
 
 ## Version Format
 
@@ -21,7 +23,7 @@ We use semantic versioning:
 
 ### Adding a New Model
 
-1. Update `models.yaml` (or the embedded defaults)
+1. Update `models.yaml` in this directory (this is the source of truth)
 2. Increment version in `version.txt` (minor bump for new models)
 3. Add entry to `changelog.yaml`:
    ```yaml
@@ -59,7 +61,8 @@ Gateways automatically check for updates daily and download new catalogs.
 
 ## Notes
 
-- The embedded defaults in the binary serve as the base catalog
-- Remote catalog additions are merged with embedded defaults
-- Gateways fall back to embedded defaults if remote is unavailable
+- This catalog is embedded in the binary and serves as the **single source of truth**
+- All model validation, whitelisting, and provider configuration reads from this catalog
+- Remote catalog sync allows self-hosted gateways to receive updates without rebuilding
+- Gateways check for updates daily and merge remote changes with the embedded catalog
 - Users can opt-out of automatic syncing in gateway settings

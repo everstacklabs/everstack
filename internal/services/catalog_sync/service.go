@@ -88,9 +88,8 @@ func (s *Service) Start(ctx context.Context) error {
 	// Start background sync goroutine
 	go s.backgroundSync(ctx)
 
-	// Initial sync after 5 minutes (delayed start)
+	// Initial sync - immediate for all sources
 	go func() {
-		time.Sleep(5 * time.Minute)
 		if err := s.syncCatalog(ctx, false); err != nil {
 			logger.Warnf("catalog_sync: initial catalog sync failed: %v", err)
 		}
@@ -130,7 +129,14 @@ func (s *Service) IsAutoSyncEnabled() bool {
 
 // TriggerSync triggers a manual catalog sync
 func (s *Service) TriggerSync(ctx context.Context) error {
-	return s.syncCatalog(ctx, true)
+	logger.Debug("catalog_sync: manual sync triggered")
+	err := s.syncCatalog(ctx, true)
+	if err != nil {
+		logger.Errorf("catalog_sync: manual sync failed: %v", err)
+		return err
+	}
+	logger.Debug("catalog_sync: manual sync completed successfully")
+	return nil
 }
 
 // GetCachedCatalog returns the cached catalog
@@ -262,7 +268,7 @@ func (s *Service) syncCatalog(ctx context.Context, force bool) error {
 
 	// Update service state
 	s.mu.Lock()
-	s.currentVersion = cachedVersion
+	s.currentVersion = files.Version // Update to the NEW version after sync
 	s.remoteVersion = remoteVersion
 	s.hasUpdates = len(mergeResult.NewModels) > 0 || len(mergeResult.NewProviders) > 0
 	s.newModelsCount = len(mergeResult.NewModels)

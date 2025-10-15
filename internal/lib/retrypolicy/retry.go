@@ -10,8 +10,13 @@ import (
 
 // IsRetryable returns true for errors that are safe to retry or fallback on.
 // Heuristics: timeouts, unavailable, resource exhausted (rate limit), transient internal.
+// NOTE: Auth errors are NOT retryable with the same key, but should trigger key rotation.
 func IsRetryable(err error) bool {
 	if err == nil {
+		return false
+	}
+	// Auth errors should not be retried with the same key
+	if IsAuthenticationError(err) {
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -34,4 +39,28 @@ func IsRetryable(err error) bool {
 		return true
 	}
 	return false
+}
+
+// IsAuthenticationError returns true if the error is an authentication/authorization failure.
+// These errors indicate invalid API key and should trigger key rotation instead of retry.
+func IsAuthenticationError(err error) bool {
+	if err == nil {
+		return false
+	}
+	// Check for explicit unauthenticated error type
+	if mf.IsUnauthenticated(err) {
+		return true
+	}
+	// Fuzzy checks for common auth error patterns
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "invalid api token") ||
+		strings.Contains(msg, "invalid api key") ||
+		strings.Contains(msg, "authentication failed") ||
+		strings.Contains(msg, "unauthorized") ||
+		strings.Contains(msg, "unauthenticated") ||
+		strings.Contains(msg, "invalid_api_key") ||
+		strings.Contains(msg, "invalid_request_error") ||
+		strings.Contains(msg, "401") ||
+		strings.Contains(msg, "403") ||
+		strings.Contains(msg, "cohere error") // Catch Cohere API errors
 }

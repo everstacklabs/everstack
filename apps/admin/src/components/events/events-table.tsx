@@ -34,7 +34,7 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
             header: 'Type',
             width: 'minmax(150px, 1fr)',
             render: (row: typeof userEvents[0]) => (
-                <span className='break-words'>{getEventTypeLabel(row.original.type)}</span>
+                <span className='break-words'>{row.original.type}</span>
             )
         },
         {
@@ -124,11 +124,13 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
                             )
                         })()}
                     </DialogTitle>
-                    <JsonBlock
-                        code={
-                            userEvents.find(({ original }) => original.id === currentRowId)?.transformed.displayData || {}
-                        }
-                    />
+                    <div className='overflow-y-auto scrollbar-macos h-full'>
+                        <JsonBlock
+                            code={
+                                userEvents.find(({ original }) => original.id === currentRowId)?.transformed.displayData || {}
+                            }
+                        />
+                    </div>
                 </DialogContent>
             </Dialog>
         </>

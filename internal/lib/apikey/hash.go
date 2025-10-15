@@ -30,6 +30,12 @@ func SecretPresent() bool {
 	return secretVal != ""
 }
 
+// GetSecret returns the configured API key hash secret
+func GetSecret() string {
+	secretOnce.Do(loadSecret)
+	return secretVal
+}
+
 // Hash computes HMAC-SHA256(apiKey) using the configured secret and returns base64url (no padding).
 // The second return value is false if no secret is configured; callers may fallback to legacy hashing.
 func Hash(apiKey string) (string, bool) {

@@ -10,7 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 )
 
-func startGatewayServer(ctx context.Context, config *validator.Config, configPath string, server chan<- *Server) error {
+func startGatewayServer(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, server chan<- *Server) error {
 	router := mux.NewRouter()
 
 	tlsConfig, err := config.Server.TLS.Config()
@@ -18,7 +18,7 @@ func startGatewayServer(ctx context.Context, config *validator.Config, configPat
 		return err
 	}
 
-	_, err = startAPI(ctx, config, configPath, router)
+	_, err = startAPI(ctx, config, configPath, embeddedDefaults, router)
 	if err != nil {
 		return err
 	}

@@ -126,11 +126,19 @@ providers:
 
   cohere:
     name: "Cohere"
-    base_url: "https://api.cohere.com/v1"
+    base_url: "https://api.cohere.com"
     models:
       # Chat Models
-      - name: "command"
-        display_name: "Command"
+      - name: "command-a-03-2025"
+        display_name: "command-a-03-2025"
+        max_tokens: 4096
+        input_cost_per_1k: 0.0015
+        output_cost_per_1k: 0.002
+        capabilities: ["chat"]
+        status: "stable"
+
+      - name: "command-a-reasoning-08-2025"
+        display_name: "command-a-reasoning-08-2025"
         max_tokens: 4096
         input_cost_per_1k: 0.0015
         output_cost_per_1k: 0.002
@@ -186,35 +194,6 @@ providers:
         max_tokens: 32768
         input_cost_per_1k: 0.0005
         output_cost_per_1k: 0.0015
-        capabilities: ["chat", "function_calling"]
-        status: "stable"
-
-  mistral:
-    name: "Mistral AI"
-    base_url: "https://api.mistral.ai/v1"
-    models:
-      # Mistral Models
-      - name: "mistral-large-latest"
-        display_name: "Mistral Large"
-        max_tokens: 32768
-        input_cost_per_1k: 0.007
-        output_cost_per_1k: 0.024
-        capabilities: ["chat", "function_calling"]
-        status: "stable"
-
-      - name: "mistral-medium-latest"
-        display_name: "Mistral Medium"
-        max_tokens: 32768
-        input_cost_per_1k: 0.0027
-        output_cost_per_1k: 0.0081
-        capabilities: ["chat", "function_calling"]
-        status: "stable"
-
-      - name: "mistral-small-latest"
-        display_name: "Mistral Small"
-        max_tokens: 32768
-        input_cost_per_1k: 0.002
-        output_cost_per_1k: 0.006
         capabilities: ["chat", "function_calling"]
         status: "stable"
 
@@ -324,6 +303,26 @@ providers:
     base_url: "http://localhost:11434"
     models: [] # Models are discovered dynamically
 
+  mistral:
+    name: "Mistral"
+    base_url: "https://api.mistral.ai/v1"
+    models:
+      - name: "magistral-small-2509"
+        display_name: "Magistral Small 1.2"
+        max_tokens: 128000
+        input_cost_per_1k: 0.005
+        output_cost_per_1k: 0.015
+        capabilities: ["chat", "function_calling", "vision"]
+        status: "stable"
+
+      - name: "voxtral-small-2507"
+        display_name: "Voxtral Small"
+        max_tokens: 128000
+        input_cost_per_1k: 0.005
+        output_cost_per_1k: 0.015
+        capabilities: ["chat", "function_calling", "vision"]
+        status: "stable"
+
 # Model categories for easy filtering
 categories:
   chat:
@@ -337,20 +336,20 @@ categories:
     - "claude-3-opus-20240229"
     - "claude-3-sonnet-20240229"
     - "claude-3-haiku-20240307"
-    - "command"
+    - "command-a-03-2025"
+    - "command-a-reasoning-08-2025"
     - "command-light"
     - "gemini-1.5-pro"
     - "gemini-1.5-flash"
     - "gemini-pro"
-    - "mistral-large-latest"
-    - "mistral-medium-latest"
-    - "mistral-small-latest"
     - "huggingface/gpt-4o"
     - "huggingface/gpt-4o-mini"
     - "huggingface/gpt-4-turbo"
     - "huggingface/gpt-4"
     - "huggingface/gpt-3.5-turbo"
     - "huggingface/text-embedding-ada-002"
+    - "magistral-small-2509"
+    - "voxtral-small-2507"
 
   embeddings:
     - "text-embedding-ada-002"
@@ -391,9 +390,6 @@ categories:
     - "gemini-1.5-pro"
     - "gemini-1.5-flash"
     - "gemini-pro"
-    - "mistral-large-latest"
-    - "mistral-medium-latest"
-    - "mistral-small-latest"
     - "huggingface/gpt-4o"
     - "huggingface/gpt-4o-mini"
     - "huggingface/gpt-4-turbo"

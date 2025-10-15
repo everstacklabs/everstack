@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	"gopkg.in/yaml.v3"
@@ -100,8 +101,9 @@ func configsToModels(configs []*provider_config.Configuration) []ModelConfig {
 	models := make([]ModelConfig, 0, len(configs))
 
 	for _, config := range configs {
+		// Only include active providers in YAML
 		if !config.IsActive {
-			continue // Skip inactive providers
+			continue
 		}
 
 		baseURL := ""
@@ -109,10 +111,20 @@ func configsToModels(configs []*provider_config.Configuration) []ModelConfig {
 			baseURL = *config.CustomBaseURL
 		}
 
+		// Determine API key value
+		apiKey := config.APIKeyEncrypted
+
+		// If key was added from UI (not from YAML), use env variable placeholder
+		if config.APIKeySource == "ui" && apiKey != "" {
+			// Convert provider name to uppercase for env variable
+			providerUpper := strings.ToUpper(config.ProviderName)
+			apiKey = fmt.Sprintf("${%s_API_KEY}", providerUpper)
+		}
+
 		model := ModelConfig{
 			Provider: config.ProviderName,
 			Model:    config.EnabledModels,
-			APIKey:   config.APIKeyEncrypted,
+			APIKey:   apiKey,
 			BaseURL:  baseURL,
 		}
 

@@ -26,9 +26,15 @@ var (
 	//go:embed config/gateway/defaults/server.yaml
 	serverDefaults []byte
 
+	// Catalog files embedded in binary for production use
+	// Source of truth is model-catalog/ (loaded from filesystem in dev, embedded in production)
+	// Build process should copy model-catalog/*.yaml to cmd/config/gateway/defaults/ before building
 	//go:embed config/gateway/defaults/models.yaml
 	modelsDefaults []byte
 
+	// Catalog files embedded in binary for production use
+	// Source of truth is model-catalog/ (loaded from filesystem in dev, embedded in production)
+	// Build process should copy model-catalog/*.yaml to cmd/config/gateway/defaults/ before building
 	//go:embed config/gateway/defaults/providers.yaml
 	providersDefaults []byte
 

@@ -213,3 +213,48 @@ message ListProviderAPIKeysRequest {
 message ListProviderAPIKeysResponse {
   repeated ProviderAPIKey keys = 1;
 }
+
+// GetSyncStatusRequest - request to check YAML vs DB sync status
+message GetSyncStatusRequest {
+  // Empty request
+}
+
+// GetSyncStatusResponse - response with sync status information
+message GetSyncStatusResponse {
+  bool in_sync = 1; // Whether YAML and DB are in sync
+  string yaml_mod_time = 2; // YAML file modification time
+  string last_sync_time = 3; // Last time DB was synced to YAML
+}
+
+// GetConfigYAMLRequest - request to get current YAML config
+message GetConfigYAMLRequest {
+  // Empty request
+}
+
+// GetConfigYAMLResponse - response with YAML config content
+message GetConfigYAMLResponse {
+  string yaml_content = 1; // The YAML config as string
+}
+
+// SaveConfigYAMLRequest - request to save YAML config
+message SaveConfigYAMLRequest {
+  string yaml_content = 1; // The YAML config to save
+}
+
+// SaveConfigYAMLResponse - response after saving config
+message SaveConfigYAMLResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// ReloadConfigRequest - request to reload config from YAML
+message ReloadConfigRequest {
+  // Empty request
+}
+
+// ReloadConfigResponse - response after reloading config
+message ReloadConfigResponse {
+  bool success = 1;
+  string message = 2;
+  int32 providers_synced = 3;
+}

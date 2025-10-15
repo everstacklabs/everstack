@@ -1,12 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { useConfiguredProviders, useDeleteProvider } from '@/hooks/vault/use-providers'
+import { useConfiguredProviders, useDeleteProvider, useSyncStatus, useReloadConfig, providerKeys } from '@/hooks/vault/use-providers'
 import { ProviderCard, ConfigureProviderDialog } from '@/components/providers'
 import { CatalogUpdateBanner } from '@/components/catalog'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
+import { configureProvider, getProvider } from '@/server/providers'
+import { useQueryClient } from '@tanstack/react-query'
 
 const { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } = ui
 
@@ -16,15 +18,68 @@ export const Route = createFileRoute('/vault/llm-providers/')({
 
 function LLMProvidersPage() {
     const { data, isLoading, error } = useConfiguredProviders()
+    const { data: syncStatus } = useSyncStatus()
+    const reloadMutation = useReloadConfig()
     const providers = data?.providers || []
     const [configureDialogOpen, setConfigureDialogOpen] = useState(false)
     const [selectedProviderName, setSelectedProviderName] = useState<string | null>(null)
     const [deleteConfirmProvider, setDeleteConfirmProvider] = useState<string | null>(null)
     const deleteProviderMutation = useDeleteProvider()
+    const queryClient = useQueryClient()
 
     const handleConfigure = (providerName: string) => {
         setSelectedProviderName(providerName)
         setConfigureDialogOpen(true)
+    }
+
+    const handleToggleDefault = async (providerName: string, setAsDefault: boolean) => {
+        try {
+            // Get current provider config
+            const providerResponse = await getProvider(providerName)
+            const provider = providerResponse.provider
+            const config = provider?.configuration
+
+            if (!config) {
+                toast.error('Provider not configured')
+                return
+            }
+
+            // If trying to remove default and this is the only provider, prevent it
+            if (!setAsDefault) {
+                const configuredProviders = providers.filter(p => p.isConfigured)
+                if (configuredProviders.length === 1) {
+                    toast.error('Cannot remove default status from the only configured provider')
+                    return
+                }
+            }
+
+            // Update custom settings
+            const customSettings = { ...(config.customSettings || {}) }
+            if (setAsDefault) {
+                customSettings.default = 'true'
+            } else {
+                delete customSettings.default
+            }
+
+            // Update provider configuration
+            await configureProvider({
+                providerName,
+                apiKey: undefined, // Keep existing
+                enabledModels: config.enabledModels || [],
+                customBaseUrl: config.customBaseUrl || undefined,
+                customSettings,
+            })
+
+            // Refresh providers list
+            queryClient.invalidateQueries({ queryKey: providerKeys.all })
+
+            toast.success(setAsDefault
+                ? `${providerName} set as default provider`
+                : `${providerName} removed as default provider`
+            )
+        } catch (error) {
+            toast.error(`Failed to update default provider: ${error instanceof Error ? error.message : 'Unknown error'}`)
+        }
     }
 
     const handleDelete = async (providerName: string) => {
@@ -71,6 +126,28 @@ function LLMProvidersPage() {
                     {/* Header with Catalog Update Banner and Settings */}
                     <CatalogUpdateBanner />
 
+                    {/* Sync Status Warning - Subtle */}
+                    {syncStatus && !syncStatus.inSync && (
+                        <div className='flex items-center gap-2 text-xs text-yellow-100 bg-yellow-700/40 border border-yellow-700 rounded px-3 py-2'>
+                            <Iconify.Icon icon='mdi:alert-circle' className='h-4 w-4' />
+                            <span>Config out of sync</span>
+                            <button
+                                onClick={async () => {
+                                    try {
+                                        await reloadMutation.mutateAsync()
+                                        toast.success('Config reloaded successfully')
+                                    } catch (error) {
+                                        toast.error(`Reload failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
+                                    }
+                                }}
+                                disabled={reloadMutation.isPending}
+                                className='underline hover:text-yellow-700 disabled:opacity-50 disabled:cursor-not-allowed'
+                            >
+                                {reloadMutation.isPending ? 'Reloading...' : 'Reload'}
+                            </button>
+                        </div>
+                    )}
+
                     {/* Configured Providers Section */}
                     {configuredProviders.length > 0 && (
                         <div className='space-y-4'>
@@ -89,6 +166,7 @@ function LLMProvidersPage() {
                                         provider={provider}
                                         onConfigure={handleConfigure}
                                         onDelete={(name) => setDeleteConfirmProvider(name)}
+                                        onToggleDefault={handleToggleDefault}
                                     />
                                 ))}
                             </div>
@@ -113,6 +191,7 @@ function LLMProvidersPage() {
                                         provider={provider}
                                         onConfigure={handleConfigure}
                                         onDelete={(name) => setDeleteConfirmProvider(name)}
+                                        onToggleDefault={handleToggleDefault}
                                     />
                                 ))}
                             </div>

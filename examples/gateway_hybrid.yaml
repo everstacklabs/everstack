@@ -232,7 +232,31 @@ cache:
 # Core LLM Gateway Configuration
 gateway:
     # Model configurations
-    models: []
+    models:
+        - provider: anthropic
+          model:
+            - claude-sonnet-4-20250514
+            - claude-3-5-haiku-20241022
+            - claude-3-5-sonnet-20241022
+          api_key: ""
+          base_url: https://api.anthropic.com/v1
+          max_tokens: 4096
+          default_alias: claude-3-5-haiku-20241022
+        - provider: cohere
+          model:
+            - command-a-03-2025
+          api_key: ""
+          base_url: https://api.cohere.com
+          max_tokens: 4096
+        - provider: openai
+          model:
+            - gpt-4o
+            - gpt-4o-mini
+          api_key: ""
+          base_url: https://api.openai.com/v1
+          max_tokens: 200000
+          default: true
+          default_alias: gpt-4o-mini
     # Gateway-level rate limiting (safety net)
     rate_limit: # MF_MODELS_CONFIG
         enabled: true # MF_RATE_LIMIT_ENABLED
@@ -242,15 +266,15 @@ gateway:
     # Load balancing and routing
     load_balancer:
         enabled: true # MF_LOAD_BALANCER_ENABLED
-        strategy: round_robin # MF_LOAD_BALANCER_STRATEGY
+        strategy: priority # MF_LOAD_BALANCER_STRATEGY (priority respects default setting, round_robin rotates)
         key_source: "correlation" # or "ip" or "user_id" or "api_key" or "correlation" # MF_LOAD_BALANCER_KEY_SOURCE
         weights: {}
         fallback: # MF_FALLBACK_CONFIG
-            enabled: false # MF_FALLBACK_ENABLED
+            enabled: true # MF_FALLBACK_ENABLED
             default:
                 enabled: false
                 provider: cohere
-                model: command
+                model: command-a-03-2025
                 max_tokens: 500
                 temperature: 0.5
             factors:
@@ -277,10 +301,10 @@ gateway:
                   backoff_ms: 50 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_BACKOFF_MS
                   max_attempts: 1 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MAX_ATTEMPTS
                   models: # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODELS
-                    - provider: openai # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_PROVIDER
-                      model: gpt-3.5-turbo # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_MODEL
-                      max_tokens: 300 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_MAX_TOKENS
-                      temperature: 0.7 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_TEMPERATURE
+                    # - provider: openai # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_PROVIDER
+                    #   model: gpt-3.5-turbo # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_MODEL
+                    #   max_tokens: 300 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_MAX_TOKENS
+                    #   temperature: 0.7 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_TEMPERATURE
                     - provider: anthropic # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_PROVIDER
                       model: claude-3-5-haiku-20241022 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_MODEL
                       max_tokens: 300 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_MAX_TOKENS
@@ -294,10 +318,10 @@ gateway:
                   backoff_ms: 100 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_BACKOFF_MS
                   max_attempts: 1 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MAX_ATTEMPTS
                   models: # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODELS
-                    - provider: openai # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_PROVIDER
-                      model: gpt-4o-mini # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_MODEL
-                      max_tokens: 400 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_MAX_TOKENS
-                      temperature: 0.5 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_TEMPERATURE
+                    # - provider: openai # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_PROVIDER
+                    #   model: gpt-4o-mini # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_MODEL
+                    #   max_tokens: 400 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_MAX_TOKENS
+                    #   temperature: 0.5 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_TEMPERATURE
                     - provider: anthropic # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_PROVIDER
                       model: claude-3-5-sonnet-20241022 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_MODEL
                       max_tokens: 400 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_MAX_TOKENS
@@ -311,8 +335,8 @@ gateway:
                   backoff_ms: 1000 # MF_FALLBACK_COST_LIMIT_EXCEEDED_BACKOFF_MS
                   max_attempts: 3 # MF_FALLBACK_COST_LIMIT_EXCEEDED_MAX_ATTEMPTS
                   models: # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODELS
-                    - provider: openai # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODEL_PROVIDER
-                      model: gpt-3.5-turbo # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODEL_MODEL
+                    - provider: anthropic # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODEL_PROVIDER
+                      model: claude-3-5-haiku-20241022 # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODEL_MODEL
                       max_tokens: 200 # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODEL_MAX_TOKENS
                       temperature: 0.5 # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODEL_TEMPERATURE
         # Memory store configuration for conversation history and context

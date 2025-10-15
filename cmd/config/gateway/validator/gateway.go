@@ -304,9 +304,9 @@ func (g *GatewayConfig) Validate() error {
 			}
 		}
 
-		// Enforce unique model aliases across all providers and exactly one default
+		// Enforce unique model aliases across all providers
+		// Note: Default model validation removed - defaults are now managed via database
 		aliasOwner := make(map[string]string)
-		defaultCount := 0
 		for _, mc := range g.Models {
 			for _, alias := range mc.Model {
 				key := strings.ToLower(alias)
@@ -316,12 +316,6 @@ func (g *GatewayConfig) Validate() error {
 					aliasOwner[key] = mc.Provider
 				}
 			}
-			if mc.Default || mc.DefaultAlias != "" {
-				defaultCount++
-			}
-		}
-		if defaultCount != 1 {
-			errors = append(errors, "exactly one default model must be specified via models[].default or models[].default_alias")
 		}
 	}
 

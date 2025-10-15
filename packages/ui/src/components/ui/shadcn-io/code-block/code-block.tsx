@@ -568,8 +568,8 @@ export type CodeBlockContentProps = HTMLAttributes<HTMLDivElement> & {
 export const CodeBlockContent = ({
   children,
   themes = {
-    light: 'github-light',
-    dark: 'github-dark',
+    light: 'catppuccin-mocha',
+    dark: 'catppuccin-mocha',
   },
   language = 'typescript',
   syntaxHighlighting = true,

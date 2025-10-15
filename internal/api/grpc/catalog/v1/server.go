@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/grpc/mferrors"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	catalogv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/catalog/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/catalog/v1/catalogconnect"
@@ -120,15 +122,23 @@ func (s *Server) GetCatalogStatus(ctx context.Context, req *connect.Request[cata
 	// Get sync URL/path from service config
 	syncSource := s.syncService.GetSyncSource()
 
+	// Format timestamps, handle zero time
+	lastSyncStr := ""
+	lastCheckStr := ""
+	if !lastSync.IsZero() {
+		lastSyncStr = lastSync.Format(time.RFC3339)
+		lastCheckStr = lastSync.Format(time.RFC3339)
+	}
+
 	status := &catalogv1.CatalogStatus{
 		CurrentVersion:    currentVersion,
 		RemoteVersion:     remoteVersion,
-		LastCheck:         lastSync.Format("2006-01-02T15:04:05Z"),
+		LastCheck:         lastCheckStr,
 		SyncEnabled:       s.syncService.IsAutoSyncEnabled(),
 		SyncUrl:           syncSource,
 		NewModelsCount:    int32(newModelsCount),
 		NewProvidersCount: int32(newProvidersCount),
-		LastSync:          lastSync.Format("2006-01-02T15:04:05Z"),
+		LastSync:          lastSyncStr,
 		HasUpdates:        hasUpdates,
 	}
 
@@ -225,15 +235,21 @@ func (s *Server) GetNewModels(ctx context.Context, req *connect.Request[catalogv
 
 // TriggerSync triggers manual catalog sync
 func (s *Server) TriggerSync(ctx context.Context, req *connect.Request[catalogv1.TriggerSyncRequest]) (*connect.Response[catalogv1.SyncStatus], error) {
+	logger.Debug("catalog_api: received sync trigger request")
+
 	err := s.syncService.TriggerSync(ctx)
 	if err != nil {
+		logger.Errorf("catalog_api: sync failed: %v", err)
 		return connect.NewResponse(&catalogv1.SyncStatus{
 			Success: false,
-			Message: err.Error(),
+			Message: mferrors.MFToConnectError(err).Error(),
 		}), nil
 	}
 
 	_, remoteVersion, _, newModelsCount, newProvidersCount, _ := s.syncService.GetStatus()
+
+	logger.Debugf("catalog_api: sync completed - version: %s, new models: %d, new providers: %d",
+		remoteVersion, newModelsCount, newProvidersCount)
 
 	return connect.NewResponse(&catalogv1.SyncStatus{
 		Success:           true,

@@ -128,7 +128,7 @@ providers:
   cohere:
     name: "Cohere"
     display_name: "Cohere"
-    base_url: "https://api.cohere.com/v1"
+    base_url: "https://api.cohere.com"
     api_version: "2024-01-01"
 
     # Authentication
@@ -236,59 +236,59 @@ providers:
       "model_not_found": "model_unavailable"
       "invalid_api_key": "authentication_failed"
 
-  mistral:
-    name: "Mistral AI"
-    display_name: "Mistral AI"
-    base_url: "https://api.mistral.ai/v1"
-    api_version: "2024-01-01"
+  # mistral:
+  #   name: "Mistral AI"
+  #   display_name: "Mistral AI"
+  #   base_url: "https://api.mistral.ai/v1"
+  #   api_version: "2024-01-01"
 
-    # Authentication
-    auth:
-      type: "api_key"
-      header_name: "Authorization"
-      header_format: "Bearer {api_key}"
-      env_var: "MISTRAL_API_KEY"
+  #   # Authentication
+  #   auth:
+  #     type: "api_key"
+  #     header_name: "Authorization"
+  #     header_format: "Bearer {api_key}"
+  #     env_var: "MISTRAL_API_KEY"
 
-    # Rate limiting
-    rate_limits:
-      requests_per_minute: 800
-      tokens_per_minute: 40000
-      concurrent_requests: 15
+  #   # Rate limiting
+  #   rate_limits:
+  #     requests_per_minute: 800
+  #     tokens_per_minute: 40000
+  #     concurrent_requests: 15
 
-    # Supported features
-    capabilities:
-      chat: true
-      completions: false
-      embeddings: false
-      function_calling: true
-      vision: false
-      streaming: true
-      fine_tuning: false
-      assistants: false
+  #   # Supported features
+  #   capabilities:
+  #     chat: true
+  #     completions: false
+  #     embeddings: false
+  #     function_calling: true
+  #     vision: false
+  #     streaming: true
+  #     fine_tuning: false
+  #     assistants: false
 
-    # Model families
-    model_families:
-      mistral:
-        description: "Mistral family models"
-        capabilities: ["chat", "function_calling"]
-        max_tokens: 32768
+  #   # Model families
+  #   model_families:
+  #     mistral:
+  #       description: "Mistral family models"
+  #       capabilities: ["chat", "function_calling"]
+  #       max_tokens: 32768
 
-    # Default settings
-    defaults:
-      temperature: 0.7
-      max_tokens: 1000
-      top_p: 1.0
-      top_k: 40
-      timeout: 60s
-      retry_attempts: 3
-      retry_delay: 1s
+  #   # Default settings
+  #   defaults:
+  #     temperature: 0.7
+  #     max_tokens: 1000
+  #     top_p: 1.0
+  #     top_k: 40
+  #     timeout: 60s
+  #     retry_attempts: 3
+  #     retry_delay: 1s
 
-    # Error handling
-    error_mapping:
-      "rate_limit_exceeded": "rate_limit_exceeded"
-      "quota_exceeded": "payment_required"
-      "model_not_found": "model_unavailable"
-      "invalid_api_key": "authentication_failed"
+  #   # Error handling
+  #   error_mapping:
+  #     "rate_limit_exceeded": "rate_limit_exceeded"
+  #     "quota_exceeded": "payment_required"
+  #     "model_not_found": "model_unavailable"
+  #     "invalid_api_key": "authentication_failed"
 
   openrouter:
     name: "OpenRouter"
@@ -325,7 +325,6 @@ providers:
       fine_tuning: true
       assistants: true
       web_search: true
-
   huggingface:
     name: "Hugging Face"
     display_name: "Hugging Face"
@@ -356,10 +355,33 @@ providers:
       completions: true
       embeddings: true
       function_calling: true
-      vision: false
+      vision: true
       streaming: true
-      fine_tuning: false
-      assistants: false
+      fine_tuning: true
+      assistants: true
+      web_search: true
+
+    # Model families
+    model_families:
+      huggingface:
+        description: "Hugging Face family models"
+        capabilities: ["chat", "function_calling", "vision"]
+        max_tokens: 32768
+
+    # Default settings
+    defaults:
+      temperature: 0.7
+      max_tokens: 1000
+      top_p: 1.0
+      top_k: 40
+      timeout: 60s
+      retry_attempts: 3
+      retry_delay: 1s
+
+    # Error handling
+    error_mapping:
+      "rate_limit_exceeded": "rate_limit_exceeded"
+      "quota_exceeded": "payment_required"
 
   ollama:
     name: "Ollama"
@@ -382,8 +404,8 @@ providers:
     # Rate limiting
     rate_limits:
       requests_per_minute: 10000
-      tokens_per_minute: 100000
-      concurrent_requests: 10
+      tokens_per_minute: 1000000
+      concurrent_requests: 100
 
     # Supported features
     capabilities:
@@ -396,7 +418,29 @@ providers:
       fine_tuning: false
       assistants: false
 
-# Provider templates for common configurations
+    # Model families
+    model_families:
+      ollama:
+        description: "Local Ollama models"
+        capabilities: ["chat", "completions", "embeddings"]
+        max_tokens: 32768
+
+    # Default settings
+    defaults:
+      temperature: 0.7
+      max_tokens: 1000
+      top_p: 1.0
+      top_k: 40
+      timeout: 120s
+      retry_attempts: 3
+      retry_delay: 1s
+
+    # Error handling
+    error_mapping:
+      "connection_failed": "server_error"
+      "model_not_found": "model_unavailable"
+
+  # Provider templates for common configurations
 templates:
   # High-performance configuration
   high_performance:
@@ -438,21 +482,37 @@ categories:
   premium:
     - "openai"
     - "anthropic"
+    - "huggingface"
+    - "openrouter"
+    - "azure"
 
   standard:
     - "cohere"
     - "google"
     - "mistral"
     - "openrouter"
+    - "huggingface"
+    - "azure"
+    - "aws"
+    - "deepseek"
+
   embedding_specialists:
     - "openai"
     - "cohere"
+    - "huggingface"
+    - "azure"
+    - "aws"
+    - "deepseek"
 
   vision_capable:
     - "openai"
     - "anthropic"
     - "google"
     - "openrouter"
+    - "huggingface"
+    - "azure"
+    - "aws"
+    - "deepseek"
 
   function_calling:
     - "openai"
@@ -460,3 +520,7 @@ categories:
     - "google"
     - "mistral"
     - "openrouter"
+    - "huggingface"
+    - "azure"
+    - "aws"
+    - "deepseek"

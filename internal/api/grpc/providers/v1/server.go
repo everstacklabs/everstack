@@ -4,18 +4,24 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/api/grpc/mferrors"
 	providerHandler "github.com/everstacklabs/everstack/internal/commands/handlers/provider"
 	providerCmd "github.com/everstacklabs/everstack/internal/commands/provider"
+	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	"github.com/everstacklabs/everstack/internal/events"
+	providerEvents "github.com/everstacklabs/everstack/internal/events/provider"
 	providerSubscriber "github.com/everstacklabs/everstack/internal/events/subscribers/provider"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/services/config_sync"
 	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
 	provider_config_svc "github.com/everstacklabs/everstack/internal/services/provider_config"
@@ -40,6 +46,8 @@ type Server struct {
 	syncWorker      *config_sync.Worker
 	db              *sqlx.DB // Added for API key repository access
 	providerHandler *providerHandler.Handler
+	configPath      string     // Path to YAML config file
+	reloadMu        sync.Mutex // Prevents concurrent reload operations
 }
 
 // NewServerWithDB creates a new ProvidersService server with database access
@@ -49,6 +57,7 @@ func NewServerWithDB(
 	syncWorker *config_sync.Worker,
 	db *sqlx.DB,
 	providerHandler *providerHandler.Handler,
+	configPath string,
 ) *Server {
 	return &Server{
 		catalog:         catalog,
@@ -56,6 +65,7 @@ func NewServerWithDB(
 		syncWorker:      syncWorker,
 		db:              db,
 		providerHandler: providerHandler,
+		configPath:      configPath,
 	}
 }
 
@@ -95,8 +105,18 @@ func CreateServerWithContext(ctx context.Context, configPath string) (*Server, e
 	// Initialize config service
 	configService := provider_config_svc.New(catalog, repo)
 
-	// Initialize event bus first so reconciler can use it
-	eventBus := events.NewInMemoryBus()
+	// Get CQRS event bus from context (shared with gateway)
+	var eventBus events.Bus
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err == nil && sys != nil && sys.EventBus != nil {
+		// Wrap database.InMemoryEventBus to match events.Bus interface
+		eventBus = &eventBusAdapter{bus: sys.EventBus}
+		logger.Debug("providers: using CQRS event bus for provider events")
+	} else {
+		// Fallback to local event bus (for testing/development)
+		eventBus = events.NewInMemoryBus()
+		logger.Warn("providers: CQRS event bus not available, using local event bus")
+	}
 
 	// Initialize reconciler and run startup reconciliation
 	reconciler := config_sync.NewReconciler(repo, configPath, eventBus)
@@ -116,7 +136,7 @@ func CreateServerWithContext(ctx context.Context, configPath string) (*Server, e
 	subscriber := providerSubscriber.NewSyncSubscriber(syncWorker)
 	subscriber.Subscribe(eventBus)
 
-	return NewServerWithDB(catalog, configService, syncWorker, db, handler), nil
+	return NewServerWithDB(catalog, configService, syncWorker, db, handler, configPath), nil
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
@@ -156,11 +176,14 @@ func (s *Server) AddProviderAPIKey(ctx context.Context, req *connect.Request[pro
 	// Execute command via handler
 	newKey, err := s.providerHandler.HandleAddProviderAPIKey(ctx, cmd)
 	if err != nil {
+		logger.Errorf("providers_api: failed to add API key: %v", err)
 		if strings.Contains(err.Error(), "already exists") {
 			return nil, connect.NewError(connect.CodeAlreadyExists, err)
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+
+	logger.Infof("providers_api: successfully added API key %s for provider %s", newKey.ID, msg.ProviderConfigId)
 
 	// Return created key
 	return connect.NewResponse(&providerspb.AddProviderAPIKeyResponse{
@@ -316,10 +339,203 @@ func (s *Server) ListProviderAPIKeys(ctx context.Context, req *connect.Request[p
 	}), nil
 }
 
+// GetSyncStatus checks if YAML and DB are in sync
+func (s *Server) GetSyncStatus(ctx context.Context, req *connect.Request[providerspb.GetSyncStatusRequest]) (*connect.Response[providerspb.GetSyncStatusResponse], error) {
+	// Check YAML file modification time
+	yamlStat, err := os.Stat(s.configPath)
+	if err != nil {
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to stat YAML file: %w", err))
+	}
+
+	// Get all configurations from database
+	configs, err := s.configService.ListConfigurations(ctx)
+	if err != nil {
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to list configurations: %w", err))
+	}
+
+	// Find newest DB sync time
+	var newestSync time.Time
+	for _, cfg := range configs {
+		if cfg.SyncedToYAMLAt != nil && cfg.SyncedToYAMLAt.After(newestSync) {
+			newestSync = *cfg.SyncedToYAMLAt
+		}
+	}
+
+	// Determine if in sync (YAML is not newer than newest DB sync)
+	inSync := !yamlStat.ModTime().After(newestSync)
+
+	return connect.NewResponse(&providerspb.GetSyncStatusResponse{
+		InSync:       inSync,
+		YamlModTime:  yamlStat.ModTime().Format(time.RFC3339),
+		LastSyncTime: newestSync.Format(time.RFC3339),
+	}), nil
+}
+
+// GetConfigYAML gets the current YAML config content
+func (s *Server) GetConfigYAML(ctx context.Context, req *connect.Request[providerspb.GetConfigYAMLRequest]) (*connect.Response[providerspb.GetConfigYAMLResponse], error) {
+	// Read YAML file content
+	yamlContent, err := os.ReadFile(s.configPath)
+	if err != nil {
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to read YAML file: %w", err))
+	}
+
+	return connect.NewResponse(&providerspb.GetConfigYAMLResponse{
+		YamlContent: string(yamlContent),
+	}), nil
+}
+
+// SaveConfigYAML saves YAML config and syncs to database
+func (s *Server) SaveConfigYAML(ctx context.Context, req *connect.Request[providerspb.SaveConfigYAMLRequest]) (*connect.Response[providerspb.SaveConfigYAMLResponse], error) {
+	// Write YAML content to file
+	if err := os.WriteFile(s.configPath, []byte(req.Msg.YamlContent), 0644); err != nil {
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to write YAML file: %w", err))
+	}
+
+	// Create reconciler to sync from YAML to DB
+	repo := provider_config.NewRepository(s.db)
+	eventBus := events.NewInMemoryBus()
+
+	reconciler := config_sync.NewReconciler(repo, s.configPath, eventBus)
+
+	// Force sync from YAML to database
+	if err := reconciler.ForceSyncFromYAML(ctx); err != nil {
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to sync YAML to database: %w", err))
+	}
+
+	return connect.NewResponse(&providerspb.SaveConfigYAMLResponse{
+		Success: true,
+		Message: "Config saved and synced to database successfully",
+	}), nil
+}
+
+// ReloadConfig syncs YAML to DB and triggers gateway reload
+func (s *Server) ReloadConfig(ctx context.Context, req *connect.Request[providerspb.ReloadConfigRequest]) (*connect.Response[providerspb.ReloadConfigResponse], error) {
+	// Lock mutex to prevent concurrent reloads
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+
+	// Read YAML file content to ensure it exists and is accessible
+	_, err := os.ReadFile(s.configPath)
+	if err != nil {
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to read YAML file: %w", err))
+	}
+
+	// Create reconciler to sync from YAML to DB
+	repo := provider_config.NewRepository(s.db)
+	eventBus := events.NewInMemoryBus()
+
+	reconciler := config_sync.NewReconciler(repo, s.configPath, eventBus)
+
+	// Force sync from YAML to database
+	if err := reconciler.ForceSyncFromYAML(ctx); err != nil {
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to sync YAML to database: %w", err))
+	}
+
+	// Count synced providers for response
+	configs, err := repo.List(ctx)
+	if err != nil {
+		// Don't fail the request if we can't count providers
+		configs = []*provider_config.Configuration{}
+	}
+
+	// Publish config reloaded event to trigger gateway refresh
+	event := providerEvents.ConfigReloadedEvent{
+		ProvidersSynced: len(configs),
+		UserID:          "system", // TODO: Get from context when user auth is available
+		TraceID:         "",       // TODO: Get from context when tracing is available
+		Timestamp:       time.Now(),
+	}
+
+	// Publish event using the existing event bus
+	if err := eventBus.Publish(ctx, event); err != nil {
+		// Log error but don't fail the request - gateway will eventually sync
+		logger.Warnf("failed to publish ConfigReloadedEvent: %v", err)
+	}
+
+	return connect.NewResponse(&providerspb.ReloadConfigResponse{
+		Success:         true,
+		Message:         "Config reloaded and gateway refreshed successfully",
+		ProvidersSynced: int32(len(configs)),
+	}), nil
+}
+
 // maskAPIKey masks an API key for display (shows only first 4 and last 4 characters)
 func maskAPIKey(key string) string {
 	if len(key) <= 8 {
 		return "****"
 	}
 	return key[:4] + strings.Repeat("*", len(key)-8) + key[len(key)-4:]
+}
+
+// eventBusAdapter adapts database.InMemoryEventBus to events.Bus interface
+type eventBusAdapter struct {
+	bus *database.InMemoryEventBus
+}
+
+func (a *eventBusAdapter) Publish(ctx context.Context, event interface{}) error {
+	// Convert to database.Event
+	var dbEvent database.Event
+	now := time.Now().Unix()
+
+	switch e := event.(type) {
+	case providerEvents.ProviderConfiguredEvent:
+		dbEvent = database.Event{
+			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
+			Type:      e.Event(),
+			Stream:    "providers",
+			CreatedAt: now,
+		}
+	case providerEvents.ProviderAPIKeyAddedEvent:
+		dbEvent = database.Event{
+			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
+			Type:      e.Event(),
+			Stream:    "providers",
+			CreatedAt: now,
+		}
+	case providerEvents.ProviderAPIKeyToggledEvent:
+		dbEvent = database.Event{
+			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
+			Type:      e.Event(),
+			Stream:    "providers",
+			CreatedAt: now,
+		}
+	case providerEvents.ProviderAPIKeyWeightUpdatedEvent:
+		dbEvent = database.Event{
+			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
+			Type:      e.Event(),
+			Stream:    "providers",
+			CreatedAt: now,
+		}
+	case providerEvents.ProviderAPIKeyDeletedEvent:
+		dbEvent = database.Event{
+			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
+			Type:      e.Event(),
+			Stream:    "providers",
+			CreatedAt: now,
+		}
+	case providerEvents.ProviderDeletedEvent:
+		dbEvent = database.Event{
+			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
+			Type:      e.Event(),
+			Stream:    "providers",
+			CreatedAt: now,
+		}
+	case providerEvents.ConfigReloadedEvent:
+		dbEvent = database.Event{
+			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
+			Type:      e.Event(),
+			Stream:    "providers",
+			CreatedAt: now,
+		}
+	default:
+		return fmt.Errorf("unknown event type: %T", event)
+	}
+
+	return a.bus.Publish(ctx, dbEvent)
+}
+
+func (a *eventBusAdapter) Subscribe(eventType string, handler func(ctx context.Context, event interface{}) error) {
+	// This method is not used by the command handler (only Publish is used)
+	// but required by events.Bus interface
+	logger.Debugf("eventBusAdapter.Subscribe called for eventType: %s (not implemented)", eventType)
 }

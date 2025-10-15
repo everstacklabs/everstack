@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -54,6 +55,9 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 	resolvedModel := req.Msg.Model
 	if resolvedModel == "" {
 		resolvedModel = s.selectOmittedModel(ctx)
+		if resolvedModel == "" {
+			return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider"))
+		}
 	}
 
 	// NOTE: ************** MOCK PATH **************
@@ -108,6 +112,9 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 			model := req.GetModel()
 			if model == "" {
 				model = g.base.selectOmittedModel(srv.Context())
+				if model == "" {
+					return fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider")
+				}
 			}
 			resp := &gatewaypb.ChatCompletionResponse{
 				Id:      cid,
@@ -136,6 +143,9 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 		resolvedModel := req.Model
 		if resolvedModel == "" {
 			resolvedModel = g.base.selectOmittedModel(ctx)
+			if resolvedModel == "" {
+				return fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider")
+			}
 		}
 		if err := g.base.executeChatCommandWithModel(ctx, req, resolvedModel, correlationID); err != nil {
 			logger.WithFields("correlation_id", correlationID, "error", err.Error()).Warn("failed to execute CQRS chat command")
@@ -149,6 +159,9 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 	resolvedModel := req.Model
 	if resolvedModel == "" {
 		resolvedModel = g.base.selectOmittedModel(srv.Context())
+		if resolvedModel == "" {
+			return fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider")
+		}
 	}
 	if err := g.base.executeChatCommandWithModel(srv.Context(), req, resolvedModel, correlationID); err != nil {
 		logger.WithFields("correlation_id", correlationID, "error", err.Error()).Warn("failed to execute CQRS chat command")

@@ -77,6 +77,14 @@ type ProviderConfigAPIKeySyncedEvent struct {
 	Timestamp        time.Time
 }
 
+// ConfigReloadedEvent is published when config is reloaded from YAML
+type ConfigReloadedEvent struct {
+	ProvidersSynced int
+	UserID          string
+	TraceID         string
+	Timestamp       time.Time
+}
+
 // Event returns the event name for each event type
 func (e ProviderConfiguredEvent) Event() string          { return "provider.configured" }
 func (e ProviderAPIKeyAddedEvent) Event() string         { return "provider.api_key.added" }
@@ -85,3 +93,4 @@ func (e ProviderAPIKeyToggledEvent) Event() string       { return "provider.api_
 func (e ProviderAPIKeyDeletedEvent) Event() string       { return "provider.api_key.deleted" }
 func (e ProviderDeletedEvent) Event() string             { return "provider.deleted" }
 func (e ProviderConfigAPIKeySyncedEvent) Event() string  { return "provider.config_api_key.synced" }
+func (e ConfigReloadedEvent) Event() string              { return "provider.config.reloaded" }

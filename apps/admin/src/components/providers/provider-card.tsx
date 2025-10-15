@@ -5,6 +5,7 @@ import { cn } from '@everstack/utils/functions/cn'
 import { ProviderDisplay } from './provider-icon'
 import { NewModelsIndicator } from '@/components/catalog'
 import { Button } from '@everstack/ui/components'
+import { useProviderAPIKeys } from '@/hooks/vault'
 
 const { Card, CardContent, CardHeader, CardTitle, Badge } = ui
 
@@ -12,21 +13,24 @@ interface ProviderCardProps {
     provider: ProviderStatus
     onConfigure: (providerName: string) => void
     onDelete: (providerName: string) => void
+    onToggleDefault: (providerName: string, setAsDefault: boolean) => void
     useImage?: boolean // Optional prop to enable/disable image usage
 }
 
-export function ProviderCard({ provider, onConfigure, onDelete, useImage = true }: ProviderCardProps) {
+export function ProviderCard({ provider, onConfigure, onDelete, onToggleDefault, useImage = true }: ProviderCardProps) {
     const isConfigured = provider.isConfigured
     const isActive = provider.isActive
     const catalog = provider.catalog
     const configuration = provider.configuration
     const isDefault = configuration?.customSettings?.default === 'true'
+    const { data: apiKeysData } = useProviderAPIKeys(configuration?.id || '')
+    const apiKeys = apiKeysData?.keys || []
 
     return (
         <Card className={cn(
             'bg-brand-main-800 border-brand-main-500 hover:border-brand-main-600 transition-colors',
-            isActive && 'ring-1 ring-brand-secondary-500/50',
-            isDefault && 'ring-2 ring-blue-500/50'
+            // isActive && 'ring-1 ring-brand-secondary-500/50',
+            isDefault && 'ring-2 ring-brand-secondary-500/50'
         )}>
             <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-2">
                 <div className="flex items-center gap-3">
@@ -51,6 +55,15 @@ export function ProviderCard({ provider, onConfigure, onDelete, useImage = true 
                 </div>
                 <div className="flex items-center gap-2">
                     <NewModelsIndicator providerName={catalog?.name} />
+                    {apiKeys.length > 0 ? (
+                        <Badge className="text-xs rounded-sm px-1.5 py-0.5 bg-blue-600/20 text-blue-400 border border-blue-600/30">
+                            {apiKeys.length} API Keys
+                        </Badge>
+                    ) : isConfigured && (
+                        <Badge variant="outline" className="text-xs rounded-sm px-1.5 py-0.5 bg-orange-600/20 text-orange-400 border border-orange-600/30">
+                            No API Keys
+                        </Badge>
+                    )}
                     {isDefault && (
                         <Badge className="text-xs rounded-sm px-1.5 py-0.5 bg-blue-600/20 text-blue-400 border border-blue-600/30">
                             Default
@@ -100,6 +113,24 @@ export function ProviderCard({ provider, onConfigure, onDelete, useImage = true 
                         >
                             {isConfigured ? 'Configure' : 'Set Up'}
                         </Button>
+
+                        {/* Default toggle button for configured providers */}
+                        {isConfigured && (
+                            <Button
+                                variant="ghost"
+                                onClick={() => onToggleDefault(catalog?.name || '', !isDefault)}
+                                className={cn(
+                                    "px-3 py-2 rounded-md text-sm font-medium transition-colors",
+                                    isDefault
+                                        ? "bg-blue-600/20 hover:bg-blue-600/30 text-blue-400"
+                                        : "bg-brand-main-700 hover:bg-brand-main-600 text-white/60"
+                                )}
+                                title={isDefault ? "Unset as default" : "Set as default"}
+                            >
+                                <Iconify.Icon icon={isDefault ? "heroicons:star-solid" : "heroicons:star"} className="size-4" />
+                            </Button>
+                        )}
+
                         {isConfigured && (
                             <Button
                                 variant="destructive"

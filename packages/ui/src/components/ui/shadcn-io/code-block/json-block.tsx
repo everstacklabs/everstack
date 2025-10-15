@@ -19,7 +19,7 @@ const codeBlockData = (code: Record<string, unknown>) => [
 ]
 
 export const JsonBlock = ({ code }: { code: Record<string, unknown> }) => (
-    <CodeBlock data={codeBlockData(code)} defaultValue={(codeBlockData(code)[0]?.language ?? 'json') as BundledLanguage}>
+    <CodeBlock className='scrollbar-macos overflow-y-auto h-full' data={codeBlockData(code)} defaultValue={(codeBlockData(code)[0]?.language ?? 'json') as BundledLanguage}>
         <CodeBlockBody>
             {(item) => (
                 <CodeBlockItem key={item.language} value={item.language} className='relative'>

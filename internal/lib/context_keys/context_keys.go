@@ -21,4 +21,12 @@ const (
 	LicenseServiceURL
 	// CatalogSync stores the catalog sync service for provider catalog updates.
 	CatalogSync
+	// EncryptionService stores the encryption service for API key encryption/decryption.
+	EncryptionService
+	// ProviderRepo stores the provider configuration repository.
+	ProviderRepo
+	// APIKeyRepo stores the provider API keys repository.
+	APIKeyRepo
+	// CatalogService stores the model catalog service for validation and lookups.
+	CatalogService
 )

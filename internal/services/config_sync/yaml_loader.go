@@ -7,6 +7,64 @@ import (
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 )
 
+// LoadFromGatewayConfig converts gateway config models to provider configurations
+func LoadFromGatewayConfig(cfg *validator.GatewayConfig) ([]*provider_config.Configuration, error) {
+	if cfg == nil || cfg.Models == nil {
+		return []*provider_config.Configuration{}, nil
+	}
+
+	// Group models by provider (existing logic from LoadFromYAML)
+	providerModels := make(map[string]*provider_config.Configuration)
+
+	for _, modelConfig := range cfg.Models {
+		provider := modelConfig.Provider
+		config, exists := providerModels[provider]
+		if !exists {
+			config = &provider_config.Configuration{
+				ProviderName:    provider,
+				APIKeyEncrypted: modelConfig.APIKey,
+				APIKeySource:    "yaml",
+				EnabledModels:   []string{},
+				CustomSettings:  make(map[string]string),
+				IsActive:        true,
+			}
+			providerModels[provider] = config
+		}
+
+		// Set API key if not already set
+		if config.APIKeyEncrypted == "" && modelConfig.APIKey != "" {
+			config.APIKeyEncrypted = modelConfig.APIKey
+		}
+
+		// Set base URL
+		if modelConfig.BaseURL != "" {
+			config.CustomBaseURL = &modelConfig.BaseURL
+		}
+
+		// Add models
+		config.EnabledModels = append(config.EnabledModels, modelConfig.Model...)
+
+		// Store custom settings including default flags
+		if modelConfig.MaxTokens > 0 {
+			config.CustomSettings["max_tokens"] = fmt.Sprintf("%d", modelConfig.MaxTokens)
+		}
+		if modelConfig.Default {
+			config.CustomSettings["default"] = "true"
+		}
+		if modelConfig.DefaultAlias != "" {
+			config.CustomSettings["default_alias"] = modelConfig.DefaultAlias
+		}
+	}
+
+	// Convert map to slice
+	result := make([]*provider_config.Configuration, 0, len(providerModels))
+	for _, config := range providerModels {
+		result = append(result, config)
+	}
+
+	return result, nil
+}
+
 // LoadFromYAML reads provider configurations from a gateway YAML file
 func LoadFromYAML(configPath string) ([]*provider_config.Configuration, error) {
 	// Load the config file
@@ -29,9 +87,11 @@ func LoadFromYAML(configPath string) ([]*provider_config.Configuration, error) {
 		// Get or create configuration for this provider
 		config, exists := providerModels[provider]
 		if !exists {
+			// Store API keys as plaintext (no encryption for now)
 			config = &provider_config.Configuration{
 				ProviderName:    provider,
-				APIKeyEncrypted: modelConfig.APIKey,
+				APIKeyEncrypted: modelConfig.APIKey, // Actually plaintext, field name is legacy
+				APIKeySource:    "yaml",
 				EnabledModels:   []string{},
 				CustomSettings:  make(map[string]string),
 				IsActive:        true,

@@ -13,6 +13,14 @@ import type {
     ConfigureProviderResponse,
     DeleteProviderConfigurationRequest,
     DeleteProviderConfigurationResponse,
+    GetSyncStatusRequest,
+    GetSyncStatusResponse,
+    GetConfigYAMLRequest,
+    GetConfigYAMLResponse,
+    SaveConfigYAMLRequest,
+    SaveConfigYAMLResponse,
+    ReloadConfigRequest,
+    ReloadConfigResponse,
     ProviderCatalogEntry,
     ProviderStatus,
 } from '@everstack/proto/everstack/providers/providers_pb'
@@ -22,6 +30,10 @@ import {
     GetProviderRequestSchema,
     ConfigureProviderRequestSchema,
     DeleteProviderConfigurationRequestSchema,
+    GetSyncStatusRequestSchema,
+    GetConfigYAMLRequestSchema,
+    SaveConfigYAMLRequestSchema,
+    ReloadConfigRequestSchema,
 } from '@everstack/proto/everstack/providers/providers_pb'
 
 const env = (
@@ -93,6 +105,38 @@ export async function configureProvider(params: ConfigureProviderParams): Promis
 export async function deleteProviderConfiguration(providerName: string): Promise<DeleteProviderConfigurationResponse> {
     const req: DeleteProviderConfigurationRequest = create(DeleteProviderConfigurationRequestSchema, { providerName })
     return providersClient.deleteProviderConfiguration(req)
+}
+
+/**
+ * Gets the sync status between YAML and database
+ */
+export async function getSyncStatus(): Promise<GetSyncStatusResponse> {
+    const req: GetSyncStatusRequest = create(GetSyncStatusRequestSchema, {})
+    return providersClient.getSyncStatus(req)
+}
+
+/**
+ * Gets the current YAML config content
+ */
+export async function getConfigYAML(): Promise<GetConfigYAMLResponse> {
+    const req: GetConfigYAMLRequest = create(GetConfigYAMLRequestSchema, {})
+    return providersClient.getConfigYAML(req)
+}
+
+/**
+ * Saves YAML config and syncs to database
+ */
+export async function saveConfigYAML(yamlContent: string): Promise<SaveConfigYAMLResponse> {
+    const req: SaveConfigYAMLRequest = create(SaveConfigYAMLRequestSchema, { yamlContent })
+    return providersClient.saveConfigYAML(req)
+}
+
+/**
+ * Reloads config from YAML to database and triggers gateway reload
+ */
+export async function reloadConfig(): Promise<ReloadConfigResponse> {
+    const req: ReloadConfigRequest = create(ReloadConfigRequestSchema, {})
+    return providersClient.reloadConfig(req)
 }
 
 // Re-export types for convenience

@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	"github.com/everstacklabs/everstack/internal/events"
 	providerEvents "github.com/everstacklabs/everstack/internal/events/provider"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
 // Handler handles provider-related commands
@@ -47,15 +48,43 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 		return nil, fmt.Errorf("failed to get existing configuration: %w", err)
 	}
 
-	// Determine API key to use
-	var encryptedKey string
+	// Determine API key to use (stored as plaintext)
+	var apiKey string
 	if cmd.APIKey != "" {
-		// TODO: Encrypt API key before storing
-		encryptedKey = cmd.APIKey
+		apiKey = cmd.APIKey
 	} else if existingConfig != nil {
-		encryptedKey = existingConfig.APIKeyEncrypted
+		apiKey = existingConfig.APIKeyEncrypted
 	} else {
 		return nil, fmt.Errorf("api_key is required for initial configuration")
+	}
+
+	// Auto-set as default if this is the first/only provider
+	if cmd.CustomSettings == nil || cmd.CustomSettings["default"] != "true" {
+		// Check if there are any other configured providers
+		allConfigs, err := h.repo.List(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check existing providers: %w", err)
+		}
+
+		// Count configured providers (excluding current one if it's an update)
+		configuredCount := 0
+		for _, cfg := range allConfigs {
+			if cfg.ProviderName != cmd.ProviderName && len(cfg.EnabledModels) > 0 {
+				configuredCount++
+			}
+		}
+
+		// If this is the first/only provider, auto-set as default
+		if configuredCount == 0 {
+			if cmd.CustomSettings == nil {
+				cmd.CustomSettings = make(map[string]string)
+			}
+			cmd.CustomSettings["default"] = "true"
+			// Unset other defaults (shouldn't be any, but be safe)
+			if err := h.unsetAllDefaultProviders(ctx); err != nil {
+				return nil, fmt.Errorf("failed to unset other default providers: %w", err)
+			}
+		}
 	}
 
 	// If this provider is being set as default, unset all other defaults
@@ -68,7 +97,7 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 	// Create or update configuration
 	config := &provider_config.Configuration{
 		ProviderName:    cmd.ProviderName,
-		APIKeyEncrypted: encryptedKey,
+		APIKeyEncrypted: apiKey, // Actually plaintext (field name is legacy)
 		EnabledModels:   cmd.EnabledModels,
 		CustomBaseURL:   cmd.CustomBaseURL,
 		CustomSettings:  cmd.CustomSettings,
@@ -123,15 +152,12 @@ func (h *Handler) HandleAddProviderAPIKey(ctx context.Context, cmd provider.AddP
 		return nil, fmt.Errorf("weight must be greater than 0")
 	}
 
-	// TODO: Encrypt API key before storing
-	encryptedKey := cmd.APIKey
-
-	// Create new API key
+	// Create new API key (stored as plaintext)
 	newKey := &provider_api_keys.ProviderAPIKey{
 		ID:               uuid.New().String(),
 		ProviderConfigID: cmd.ProviderConfigID,
 		KeyName:          cmd.KeyName,
-		KeyEncrypted:     encryptedKey,
+		KeyEncrypted:     cmd.APIKey, // Actually plaintext (field name is legacy)
 		Weight:           cmd.Weight,
 		IsActive:         true,
 		RateLimitData:    make(map[string]interface{}),
@@ -259,9 +285,15 @@ func (h *Handler) HandleToggleAPIKey(ctx context.Context, cmd provider.ToggleAPI
 	}
 
 	if h.eventBus != nil {
+		fmt.Printf("[DEBUG] Publishing ProviderAPIKeyToggledEvent: keyID=%s, isActive=%v, eventType=%s\n",
+			existingKey.ID, cmd.IsActive, event.Event())
 		if err := h.eventBus.Publish(ctx, event); err != nil {
 			fmt.Printf("failed to publish ProviderAPIKeyToggledEvent: %v\n", err)
+		} else {
+			fmt.Printf("[DEBUG] ProviderAPIKeyToggledEvent published successfully\n")
 		}
+	} else {
+		fmt.Printf("[WARNING] eventBus is nil, cannot publish ProviderAPIKeyToggledEvent\n")
 	}
 
 	return existingKey, nil
@@ -328,9 +360,20 @@ func (h *Handler) HandleDeleteProvider(ctx context.Context, cmd provider.DeleteP
 		return fmt.Errorf("failed to get provider configuration: %w", err)
 	}
 
+	// Check if this was the default provider
+	wasDefault := existingConfig.CustomSettings != nil && existingConfig.CustomSettings["default"] == "true"
+
 	// Delete configuration
 	if err := h.repo.Delete(ctx, cmd.ProviderName); err != nil {
 		return fmt.Errorf("failed to delete provider configuration: %w", err)
+	}
+
+	// If the deleted provider was the default, promote another provider to default
+	if wasDefault {
+		if err := h.promoteNewDefaultProvider(ctx); err != nil {
+			// Log error but don't fail deletion
+			logger.Warnf("failed to promote new default provider: %v", err)
+		}
 	}
 
 	// Emit event
@@ -383,5 +426,42 @@ func (h *Handler) unsetAllDefaultProviders(ctx context.Context) error {
 		}
 	}
 
+	return nil
+}
+
+// promoteNewDefaultProvider sets the first available provider as default
+// This is called after deleting the default provider to ensure there's always a default
+func (h *Handler) promoteNewDefaultProvider(ctx context.Context) error {
+	// Get all remaining configurations
+	configs, err := h.repo.List(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to list configurations: %w", err)
+	}
+
+	// Filter for active providers with models
+	var candidates []*provider_config.Configuration
+	for _, config := range configs {
+		if config.IsActive && len(config.EnabledModels) > 0 {
+			candidates = append(candidates, config)
+		}
+	}
+
+	// If no candidates, nothing to promote
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	// Promote the first candidate to default
+	newDefault := candidates[0]
+	if newDefault.CustomSettings == nil {
+		newDefault.CustomSettings = make(map[string]string)
+	}
+	newDefault.CustomSettings["default"] = "true"
+
+	if err := h.repo.Upsert(ctx, newDefault); err != nil {
+		return fmt.Errorf("failed to promote %s to default: %w", newDefault.ProviderName, err)
+	}
+
+	logger.Infof("promoted provider '%s' to default after deletion", newDefault.ProviderName)
 	return nil
 }

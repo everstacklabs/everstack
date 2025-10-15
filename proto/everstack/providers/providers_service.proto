@@ -130,4 +130,51 @@ service ProvidersService {
     };
     option (google.api.http) = {get: "/v1/providers/api-keys/{provider_config_id}"};
   }
+
+  // GetSyncStatus checks if YAML and DB are in sync
+  rpc GetSyncStatus(GetSyncStatusRequest) returns (GetSyncStatusResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Sync status information"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/providers/sync-status"};
+  }
+
+  // GetConfigYAML gets the current YAML config content
+  rpc GetConfigYAML(GetConfigYAMLRequest) returns (GetConfigYAMLResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "YAML config content"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/providers/config-yaml"};
+  }
+
+  // SaveConfigYAML saves YAML config and syncs to database
+  rpc SaveConfigYAML(SaveConfigYAMLRequest) returns (SaveConfigYAMLResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Config saved successfully"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/providers/config-yaml"
+      body: "*"
+    };
+  }
+
+  // ReloadConfig syncs YAML to DB and triggers gateway reload
+  rpc ReloadConfig(ReloadConfigRequest) returns (ReloadConfigResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Config reloaded successfully"}
+      }
+    };
+    option (google.api.http) = {post: "/v1/providers/reload"};
+  }
 }

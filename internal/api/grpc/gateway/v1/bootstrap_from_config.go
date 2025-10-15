@@ -1,13 +1,21 @@
 package v1
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"strings"
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 
-	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
+	"github.com/everstacklabs/everstack/internal/domain/provider_config"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/providers/factory"
+	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
+	"github.com/everstacklabs/everstack/internal/services/config_sync"
 )
 
 // bootstrapFromConfig builds providers and router from gateway.yaml config.
@@ -16,19 +24,11 @@ func (s *Server) bootstrapFromConfig() {
 	modelMap := map[string]string{}
 	modelRoutes := map[string]gw.ModelRoute{}
 
-	// Load whitelisted models from defaults and build provider->allowed set
-	defaults, err := validator.LoadDefaultConfigs()
+	// Load whitelisted models from catalog service
 	var allowed map[string]map[string]struct{}
-	if err == nil {
-		if wl, e := validator.ParseModelsDefaults(defaults.Models); e == nil {
-			allowed = make(map[string]map[string]struct{}, len(wl.Providers))
-			for prov, pc := range wl.Providers {
-				set := make(map[string]struct{}, len(pc.Models))
-				for _, m := range pc.Models {
-					set[strings.ToLower(m.Name)] = struct{}{}
-				}
-				allowed[strings.ToLower(prov)] = set
-			}
+	if catalogSvcAny := s.ctx.Value(contextkeys.CatalogService); catalogSvcAny != nil {
+		if catalogSvc, ok := catalogSvcAny.(*catalogsvc.Service); ok {
+			allowed = catalogSvc.GetModelWhitelist()
 		}
 	}
 
@@ -76,7 +76,7 @@ func (s *Server) bootstrapFromConfig() {
 					agg.APIKeys[i] = factory.APIKeyInput{
 						ID:           provider + "-key-" + strings.ToLower(yamlKey.Name), // Generate temp ID
 						KeyName:      yamlKey.Name,
-						KeyEncrypted: key,
+						KeyEncrypted: key, // Plaintext key (field name is legacy)
 						Weight:       yamlKey.Weight,
 						IsActive:     true,
 					}
@@ -85,10 +85,11 @@ func (s *Server) bootstrapFromConfig() {
 				// Fallback to legacy single key
 				if agg.APIKey == "" && mc.APIKey != "" {
 					key := mc.APIKey
+					// Expand env vars if needed
 					if strings.Contains(key, "${") {
 						key = os.ExpandEnv(key)
 					}
-					agg.APIKey = key
+					agg.APIKey = key // Plaintext key (no encryption)
 				}
 			}
 
@@ -136,4 +137,394 @@ func (s *Server) samplingForModel(model string) gw.SamplingParams {
 		}
 	}
 	return out
+}
+
+// bootstrapFromDatabase builds providers and router from database configurations
+// This is called after initial YAML sync to ensure DB is the runtime source of truth
+func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provider_config.Repository, apiKeyRepo provider_api_keys.Repository) error {
+	// Get all active provider configurations from database
+	configs, err := providerRepo.List(ctx)
+	if err != nil {
+		return err
+	}
+
+	reg := gw.NewRegistry()
+	modelMap := map[string]string{}
+	modelRoutes := map[string]gw.ModelRoute{}
+	aggregated := make(map[string]*factory.AggregatedInput)
+
+	// Load whitelisted models from catalog service for validation
+	var allowed map[string]map[string]struct{}
+	if catalogSvcAny := ctx.Value(contextkeys.CatalogService); catalogSvcAny != nil {
+		if catalogSvc, ok := catalogSvcAny.(*catalogsvc.Service); ok {
+			allowed = catalogSvc.GetModelWhitelist()
+		}
+	}
+
+	// Build aggregated inputs from database configs
+	for _, config := range configs {
+		if !config.IsActive || len(config.EnabledModels) == 0 {
+			continue
+		}
+
+		provider := strings.ToLower(config.ProviderName)
+
+		// Filter models using whitelist if available
+		var filtered []string
+		for _, model := range config.EnabledModels {
+			if allowed == nil {
+				filtered = append(filtered, model)
+				continue
+			}
+			if set, ok := allowed[provider]; ok {
+				if _, ok := set[strings.ToLower(model)]; ok {
+					filtered = append(filtered, model)
+				}
+			}
+		}
+
+		if len(filtered) == 0 {
+			continue
+		}
+
+		// Add to model maps
+		for _, model := range filtered {
+			alias := strings.ToLower(model)
+			modelMap[alias] = provider
+			modelRoutes[alias] = gw.ModelRoute{ProviderName: provider, ModelName: model}
+		}
+
+		// Create or get aggregated input
+		agg := aggregated[provider]
+		if agg == nil {
+			agg = &factory.AggregatedInput{Provider: provider}
+			aggregated[provider] = agg
+		}
+
+		// Set custom base URL if provided
+		if config.CustomBaseURL != nil && *config.CustomBaseURL != "" {
+			agg.BaseURL = *config.CustomBaseURL
+		}
+
+		// Add models
+		agg.Models = append(agg.Models, filtered...)
+
+		// Fetch API keys for this provider from provider_api_keys table
+		apiKeys, err := apiKeyRepo.ListByProviderConfig(ctx, config.ID)
+		if err != nil {
+			logger.Warnf("gateway: failed to load API keys for provider %s: %v", config.ProviderName, err)
+			continue
+		}
+
+		logger.Debugf("gateway: provider %s has %d API keys in database", config.ProviderName, len(apiKeys))
+
+		// Load API keys (stored as plaintext, no decryption needed)
+		if len(apiKeys) > 0 {
+			agg.APIKeys = make([]factory.APIKeyInput, 0, len(apiKeys))
+			for _, key := range apiKeys {
+				if !key.IsActive {
+					logger.Debugf("gateway: skipping inactive key %s for provider %s", key.KeyName, config.ProviderName)
+					continue
+				}
+
+				logger.Debugf("gateway: adding active key %s for provider %s", key.KeyName, config.ProviderName)
+				agg.APIKeys = append(agg.APIKeys, factory.APIKeyInput{
+					ID:           key.ID,
+					KeyName:      key.KeyName,
+					KeyEncrypted: key.KeyEncrypted, // Actually plaintext (field name is legacy)
+					Weight:       key.Weight,
+					IsActive:     key.IsActive,
+				})
+			}
+		}
+
+		// Fallback: If no API keys found in provider_api_keys table, use the one from provider_config (legacy)
+		if len(agg.APIKeys) == 0 && config.APIKeyEncrypted != "" {
+			logger.Debugf("gateway: using legacy API key for provider %s", config.ProviderName)
+			agg.APIKey = config.APIKeyEncrypted // Actually plaintext (field name is legacy)
+		}
+
+		// Skip provider if no active keys available
+		if len(agg.APIKeys) == 0 && agg.APIKey == "" {
+			logger.Warnf("gateway: skipping provider %s - no active API keys available", config.ProviderName)
+			delete(aggregated, provider)
+			continue
+		}
+
+		logger.Debugf("gateway: provider %s will be loaded with %d active keys", config.ProviderName, len(agg.APIKeys))
+	}
+
+	// Extract sticky key from context for consistent API key selection
+	stickyKey := s.hashKeyFromContext(ctx)
+
+	// Build providers from aggregated inputs
+	for prov, in := range aggregated {
+		in.StickyKey = stickyKey
+		if f, ok := factory.Default.Get(prov); ok {
+			if p, err := f(*in); err == nil && p != nil {
+				reg.Register(p)
+			} else if err != nil {
+				logger.Warnf("gateway: failed to create provider %s: %v", prov, err)
+			}
+		}
+	}
+
+	// Update server state
+	s.reg = reg
+	s.router = gw.NewRouter(reg, modelMap)
+	s.router.SetModelRoutes(modelRoutes)
+
+	// Clear default model cache since provider configs changed
+	s.invalidateDefaultModelCache()
+
+	// Debug: Log which providers were actually loaded
+	providerNames := make([]string, 0, len(aggregated))
+	for provName := range aggregated {
+		providerNames = append(providerNames, provName)
+	}
+	logger.Infof("gateway: loaded %d providers from database: %v", len(aggregated), providerNames)
+
+	// Debug: Log model mappings
+	for model, prov := range modelMap {
+		logger.Debugf("gateway: model '%s' mapped to provider '%s'", model, prov)
+	}
+
+	return nil
+}
+
+// RefreshProviders reloads providers from the database (for hot-reload)
+func (s *Server) RefreshProviders(ctx context.Context, providerRepo *provider_config.Repository, apiKeyRepo provider_api_keys.Repository) error {
+	logger.Info("gateway: refreshing providers from database")
+	err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo)
+	if err == nil {
+		// Clear default model cache after refresh
+		s.invalidateDefaultModelCache()
+	}
+	return err
+}
+
+// seedDatabaseFromYAML loads provider configs from YAML and saves to database (one-time seeding)
+func (s *Server) seedDatabaseFromYAML(ctx context.Context, providerRepo *provider_config.Repository, apiKeyRepo provider_api_keys.Repository) error {
+	if s.cfg == nil || len(s.cfg.Models) == 0 {
+		return fmt.Errorf("no models in YAML config to seed")
+	}
+
+	// Use existing config_sync logic to load and save
+	yamlConfigs, err := config_sync.LoadFromGatewayConfig(s.cfg)
+	if err != nil {
+		return fmt.Errorf("failed to load from YAML: %w", err)
+	}
+
+	logger.Infof("gateway: seeding %d provider configurations to database", len(yamlConfigs))
+
+	for _, config := range yamlConfigs {
+		if err := providerRepo.Upsert(ctx, config); err != nil {
+			logger.Errorf("gateway: failed to seed provider %s: %v", config.ProviderName, err)
+			continue
+		}
+
+		// Seed API key if present
+		if config.APIKeyEncrypted != "" {
+			apiKey := &provider_api_keys.ProviderAPIKey{
+				ProviderConfigID: config.ID,
+				KeyName:          "Config API Key",
+				KeyEncrypted:     config.APIKeyEncrypted,
+				Weight:           1,
+				IsActive:         true,
+				Source:           "config",
+			}
+			if err := apiKeyRepo.UpsertConfigKey(ctx, apiKey); err != nil {
+				logger.Errorf("gateway: failed to seed API key for %s: %v", config.ProviderName, err)
+			}
+		}
+	}
+
+	return nil
+}
+
+// markFailedKey marks an API key as temporarily failed (due to auth error)
+func (s *Server) markFailedKey(keyID string) {
+	s.failedKeyMutex.Lock()
+	defer s.failedKeyMutex.Unlock()
+	s.failedKeys[keyID] = true
+	logger.Debugf("gateway: marked key %s as failed", keyID)
+}
+
+// clearFailedKey removes the failed marker from an API key (after successful use)
+func (s *Server) clearFailedKey(keyID string) {
+	s.failedKeyMutex.Lock()
+	defer s.failedKeyMutex.Unlock()
+	delete(s.failedKeys, keyID)
+}
+
+// isKeyFailed checks if an API key is marked as failed
+func (s *Server) isKeyFailed(keyID string) bool {
+	s.failedKeyMutex.RLock()
+	defer s.failedKeyMutex.RUnlock()
+	return s.failedKeys[keyID]
+}
+
+// attemptKeyRotation tries to re-instantiate a provider with a different API key
+// Returns true if rotation succeeded, false if no more keys available
+func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rotated bool, currentKeyID string) {
+	// Get repositories from context
+	providerRepoAny := s.ctx.Value(contextkeys.ProviderRepo)
+	apiKeyRepoAny := s.ctx.Value(contextkeys.APIKeyRepo)
+	if providerRepoAny == nil || apiKeyRepoAny == nil {
+		logger.Debug("gateway: key rotation not available (no repos in context)")
+		return false, ""
+	}
+
+	providerRepo := providerRepoAny.(*provider_config.Repository)
+	apiKeyRepo := apiKeyRepoAny.(provider_api_keys.Repository)
+
+	// Find which provider supports this model
+	s.mu.RLock()
+	if s.router == nil {
+		s.mu.RUnlock()
+		return false, ""
+	}
+	provider, route, err := s.router.ResolveWithContext(ctx, modelAlias)
+	s.mu.RUnlock()
+
+	if err != nil || provider == nil {
+		logger.Debugf("gateway: could not find provider for model %s", modelAlias)
+		return false, ""
+	}
+
+	// Get provider name from route
+	providerName := route.ProviderName
+
+	// Get all provider configs to find matching one
+	configs, err := providerRepo.List(ctx)
+	if err != nil {
+		logger.Warnf("gateway: failed to get provider configs for key rotation: %v", err)
+		return false, ""
+	}
+
+	var matchingConfig *provider_config.Configuration
+	for _, cfg := range configs {
+		if strings.EqualFold(cfg.ProviderName, providerName) {
+			matchingConfig = cfg
+			break
+		}
+	}
+
+	if matchingConfig == nil {
+		logger.Debugf("gateway: no provider config found for provider %s (model: %s)", providerName, modelAlias)
+		return false, ""
+	}
+
+	// Get all API keys for this provider
+	allKeys, err := apiKeyRepo.ListByProviderConfig(ctx, matchingConfig.ID)
+	if err != nil {
+		logger.Warnf("gateway: failed to get API keys for key rotation: %v", err)
+		return false, ""
+	}
+
+	// Filter to active keys that haven't failed
+	var availableKeys []*provider_api_keys.ProviderAPIKey
+	for _, key := range allKeys {
+		if key.IsActive && !s.isKeyFailed(key.ID) {
+			availableKeys = append(availableKeys, key)
+		}
+	}
+
+	if len(availableKeys) == 0 {
+		logger.Infof("gateway: no more API keys available for provider %s", matchingConfig.ProviderName)
+		return false, ""
+	}
+
+	logger.Infof("gateway: attempting key rotation for provider %s (model: %s), %d keys available",
+		matchingConfig.ProviderName, modelAlias, len(availableKeys))
+
+	// Build API keys input
+	apiKeys := make([]factory.APIKeyInput, 0, len(availableKeys))
+	for _, k := range availableKeys {
+		apiKeys = append(apiKeys, factory.APIKeyInput{
+			ID:           k.ID,
+			KeyName:      k.KeyName,
+			KeyEncrypted: k.KeyEncrypted, // Plaintext now
+			Weight:       k.Weight,
+			IsActive:     k.IsActive,
+		})
+	}
+
+	stickyKey := s.hashKeyFromContext(ctx)
+	if stickyKey == "" {
+		stickyKey = correlation.GetCorrelationID(ctx)
+	}
+
+	baseURL := ""
+	if matchingConfig.CustomBaseURL != nil {
+		baseURL = *matchingConfig.CustomBaseURL
+	}
+
+	aggInput := factory.AggregatedInput{
+		Provider:  matchingConfig.ProviderName,
+		Models:    matchingConfig.EnabledModels,
+		BaseURL:   baseURL,
+		APIKey:    "", // Not used with multi-key path
+		APIKeys:   apiKeys,
+		StickyKey: stickyKey,
+	}
+
+	// Re-initialize this provider
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// Get factory for this provider
+	factoryFn, ok := factory.Default.Get(matchingConfig.ProviderName)
+	if !ok {
+		logger.Warnf("gateway: no factory found for provider %s", matchingConfig.ProviderName)
+		return false, ""
+	}
+
+	// Create new provider instance
+	newProvider, err := factoryFn(aggInput)
+	if err != nil {
+		logger.Warnf("gateway: failed to re-create provider %s: %v", matchingConfig.ProviderName, err)
+		return false, ""
+	}
+
+	// Build new registry with all existing providers except the one being rotated
+	newReg := gw.NewRegistry()
+	if s.reg != nil {
+		for name, prov := range s.reg.All() {
+			if !strings.EqualFold(name, matchingConfig.ProviderName) {
+				newReg.Register(prov)
+			}
+		}
+	}
+
+	// Add the rotated provider
+	newReg.Register(newProvider)
+
+	// Build model-to-provider map for router
+	modelToProvider := make(map[string]string)
+	for _, model := range matchingConfig.EnabledModels {
+		modelToProvider[strings.ToLower(model)] = matchingConfig.ProviderName
+	}
+
+	// Re-create router with new registry
+	newRouter := gw.NewRouter(newReg, modelToProvider)
+
+	// Copy existing model routes and fallbacks if they exist
+	if s.router != nil {
+		// Note: We can't easily copy routes/fallbacks from old router
+		// They would need to be reconstructed from config
+		// For now, the new provider's models will be accessible through the registry
+	}
+
+	// Replace registry and router
+	s.reg = newReg
+	s.router = newRouter
+
+	logger.Infof("gateway: successfully rotated keys for provider %s", matchingConfig.ProviderName)
+
+	// Return the first available key ID so it can be marked as failed if it also fails
+	if len(availableKeys) > 0 {
+		return true, availableKeys[0].ID
+	}
+	return true, ""
 }

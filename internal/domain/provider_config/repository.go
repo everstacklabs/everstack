@@ -25,7 +25,8 @@ type Configuration struct {
 	ID              string            `db:"id"`
 	ProviderName    string            `db:"provider_name"`
 	APIKeyEncrypted string            `db:"api_key_encrypted"`
-	EnabledModels   []string          `db:"-"` // Handled separately as JSONB
+	APIKeySource    string            `db:"api_key_source"` // "yaml" or "ui"
+	EnabledModels   []string          `db:"-"`              // Handled separately as JSONB
 	CustomBaseURL   *string           `db:"custom_base_url"`
 	CustomSettings  map[string]string `db:"-"` // Handled separately as JSONB
 	IsActive        bool              `db:"is_active"`
@@ -67,8 +68,8 @@ func (r *Repository) GetDB() *sqlx.DB {
 // List returns all provider configurations
 func (r *Repository) List(ctx context.Context) ([]*Configuration, error) {
 	query := `
-		SELECT id, provider_name, api_key_encrypted, enabled_models, custom_base_url,
-		       custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
+		SELECT id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source, 
+		       enabled_models, custom_base_url, custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
 		       COALESCE(catalog_status, '') as catalog_status, 
 		       COALESCE(is_from_catalog, false) as is_from_catalog,
 		       catalog_synced_at, deprecated_at,
@@ -99,8 +100,8 @@ func (r *Repository) List(ctx context.Context) ([]*Configuration, error) {
 // Get returns a provider configuration by provider name
 func (r *Repository) Get(ctx context.Context, providerName string) (*Configuration, error) {
 	query := `
-		SELECT id, provider_name, api_key_encrypted, enabled_models, custom_base_url,
-		       custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
+		SELECT id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source,
+		       enabled_models, custom_base_url, custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
 		       COALESCE(catalog_status, '') as catalog_status, 
 		       COALESCE(is_from_catalog, false) as is_from_catalog,
 		       catalog_synced_at, deprecated_at,
@@ -157,12 +158,13 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 
 	query := `
 		INSERT INTO everstack.provider_configurations 
-		(id, provider_name, api_key_encrypted, enabled_models, custom_base_url, 
+		(id, provider_name, api_key_encrypted, api_key_source, enabled_models, custom_base_url, 
 		 custom_settings, is_active, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (provider_name) 
 		DO UPDATE SET
 			api_key_encrypted = EXCLUDED.api_key_encrypted,
+			api_key_source = EXCLUDED.api_key_source,
 			enabled_models = EXCLUDED.enabled_models,
 			custom_base_url = EXCLUDED.custom_base_url,
 			custom_settings = EXCLUDED.custom_settings,
@@ -187,6 +189,7 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 		config.ID,
 		config.ProviderName,
 		config.APIKeyEncrypted,
+		config.APIKeySource,
 		config.EnabledModelsJSON,
 		config.CustomBaseURL,
 		config.CustomSettingsJSON,

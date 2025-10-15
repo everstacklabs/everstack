@@ -41,8 +41,7 @@ export function ProviderIcon({ providerName, isActive }: ProviderIconProps) {
         <Iconify.Icon
             icon={asset.value}
             className={cn(
-                'size-6',
-                isActive ? 'text-brand-secondary-500' : 'text-white/70'
+                'size-6'
             )}
         />
     )
@@ -69,7 +68,6 @@ export function ProviderImage({ providerName, isActive }: ProviderImageProps) {
                 alt={`${providerName} logo`}
                 className={cn(
                     'size-6 object-contain',
-                    isActive ? 'opacity-100' : 'opacity-70'
                 )}
                 onError={(e) => {
                     // Hide image and show fallback icon

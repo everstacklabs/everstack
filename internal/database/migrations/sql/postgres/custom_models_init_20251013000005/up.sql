@@ -1,9 +1,7 @@
 -- Create custom_models table for storing user-configured models from meta-providers
 
--- Note: model_source enum should already exist in the everstack schema
--- It was created in a previous migration or will be created here
--- Skip if already exists to avoid errors
--- CREATE TYPE everstack.model_source AS ENUM ('manual', 'discovered');
+-- Create model_source enum type
+CREATE TYPE everstack.model_source AS ENUM ('manual', 'discovered');
 
 CREATE TABLE IF NOT EXISTS everstack.custom_models (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

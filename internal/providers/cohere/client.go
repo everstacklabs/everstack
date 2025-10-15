@@ -53,8 +53,8 @@ type cohereChatReq struct {
 type cohereChatResp struct {
 	ID      string `json:"id"`
 	Message struct {
-		Role    string `json:"role"`
-		Content string `json:"content"`
+		Role    string      `json:"role"`
+		Content interface{} `json:"content"` // Can be string or array
 	} `json:"message"`
 	Usage struct {
 		InputTokens  int `json:"input_tokens"`
@@ -74,8 +74,23 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 				break
 			}
 		}
+		// Map gateway roles to Cohere roles
+		var cohereRole string
+		switch m.Role {
+		case gw.RoleSystem:
+			cohereRole = "system"
+		case gw.RoleUser:
+			cohereRole = "user"
+		case gw.RoleAssistant:
+			cohereRole = "assistant"
+		case gw.RoleFunction, gw.RoleTool:
+			cohereRole = "tool"
+		default:
+			cohereRole = "user"
+		}
+
 		messages = append(messages, cohereMessage{
-			Role:    string(m.Role),
+			Role:    cohereRole,
 			Content: textContent,
 		})
 	}
@@ -111,6 +126,11 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
+		logger.WithFields(
+			"provider", "cohere",
+			"error", err.Error(),
+			"correlation_id", cid,
+		).Error("cohere request failed")
 		return gw.ChatCompletionResponse{}, err
 	}
 	defer resp.Body.Close()
@@ -120,7 +140,14 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	if resp.StatusCode >= 400 {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, fmt.Errorf("cohere error: %s", string(bodyBytes))
+		errorMsg := fmt.Sprintf("cohere error: %s", string(bodyBytes))
+		logger.WithFields(
+			"provider", "cohere",
+			"status_code", resp.StatusCode,
+			"error_body", string(bodyBytes),
+			"correlation_id", cid,
+		).Error("cohere API error")
+		return gw.ChatCompletionResponse{}, fmt.Errorf(errorMsg)
 	}
 
 	var cohereResp cohereChatResp
@@ -128,9 +155,52 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		return gw.ChatCompletionResponse{}, err
 	}
 
+	// Debug: Log the raw response
+	logger.WithFields(
+		"provider", "cohere",
+		"response_id", cohereResp.ID,
+		"message_role", cohereResp.Message.Role,
+		"content_type", fmt.Sprintf("%T", cohereResp.Message.Content),
+		"content_value", cohereResp.Message.Content,
+		"usage", cohereResp.Usage,
+		"correlation_id", cid,
+	).Info("cohere response debug")
+
+	// Handle content that can be string or array or object
+	var contentText string
+	switch content := cohereResp.Message.Content.(type) {
+	case string:
+		contentText = content
+	case []interface{}:
+		// If content is an array, process each item
+		var parts []string
+		for _, item := range content {
+			switch itemTyped := item.(type) {
+			case string:
+				parts = append(parts, itemTyped)
+			case map[string]interface{}:
+				if text, ok := itemTyped["text"].(string); ok {
+					parts = append(parts, text)
+				}
+			default:
+				parts = append(parts, fmt.Sprintf("%v", item))
+			}
+		}
+		contentText = strings.Join(parts, "")
+	case map[string]interface{}:
+		// If content is an object, extract text field
+		if text, ok := content["text"].(string); ok {
+			contentText = text
+		} else {
+			contentText = fmt.Sprintf("%v", content)
+		}
+	default:
+		contentText = fmt.Sprintf("%v", content)
+	}
+
 	choice := gw.Choice{
 		Index:   0,
-		Message: gw.NewMessage(gw.RoleAssistant, gw.Text(cohereResp.Message.Content)),
+		Message: gw.NewMessage(gw.RoleAssistant, gw.Text(contentText)),
 	}
 
 	usage := gw.Usage{

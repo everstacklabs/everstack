@@ -28,8 +28,8 @@ export function CatalogSyncSettings() {
         }
     }
 
-    const lastSyncTime = status?.lastSync ? new Date(status.lastSync) : null
-    const lastCheckTime = status?.lastCheck ? new Date(status.lastCheck) : null
+    const lastSyncTime = status?.lastSync && status.lastSync !== '' ? new Date(status.lastSync) : null
+    const lastCheckTime = status?.lastCheck && status.lastCheck !== '' ? new Date(status.lastCheck) : null
 
     return (
         <Sheet open={open} onOpenChange={setOpen}>

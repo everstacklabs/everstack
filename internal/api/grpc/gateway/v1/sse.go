@@ -24,8 +24,13 @@ func (s *Server) SSEChatHandler() (string, http.Handler) {
 		if msg == "" {
 			msg = "Hello"
 		}
+		model := s.defaultModel()
+		if model == "" {
+			http.Error(w, "no default model configured - please configure a default provider", http.StatusPreconditionFailed)
+			return
+		}
 		sender := gw.NewSSEStreamSender(w)
-		req := gw.ChatCompletionRequest{Model: s.defaultModel(), Messages: []gw.Message{gw.NewMessage(gw.RoleUser, gw.Text(msg))}, Stream: true}
+		req := gw.ChatCompletionRequest{Model: model, Messages: []gw.Message{gw.NewMessage(gw.RoleUser, gw.Text(msg))}, Stream: true}
 		_ = gw.HandleChatStream(r.Context(), s.router, req, func(c gw.ChatResponseChunk) error { return sender.Send(&c) })
 	})
 	return path, h

@@ -13,8 +13,14 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/common"
+	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
+	"github.com/everstacklabs/everstack/internal/domain/provider_config"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	_ "github.com/everstacklabs/everstack/internal/providers/anthropic"
 	_ "github.com/everstacklabs/everstack/internal/providers/cohere"
 	_ "github.com/everstacklabs/everstack/internal/providers/google"
@@ -37,11 +43,17 @@ var _ gatewayconnect.GatewayServiceHandler = (*Server)(nil)
 var _ gatewaypb.GatewayServiceServer = (*GrpcServer)(nil)
 
 type Server struct {
-	cfg    *validator.GatewayConfig
-	feat   *validator.FeaturesConfig
-	reg    *gw.Registry
-	router *gw.Router
-	ctx    context.Context // Context containing CQRS system
+	cfg            *validator.GatewayConfig
+	feat           *validator.FeaturesConfig
+	reg            *gw.Registry
+	router         *gw.Router
+	ctx            context.Context // Context containing CQRS system
+	failedKeys     map[string]bool // Track temporarily failed API keys (keyID -> failed)
+	failedKeyMutex sync.RWMutex    // Mutex for failedKeys map
+
+	// Cache for default model to avoid DB queries on every request
+	defaultModelCache      string
+	defaultModelCacheMutex sync.RWMutex
 
 	mu sync.RWMutex
 }
@@ -59,14 +71,59 @@ type GrpcServer struct {
 
 // CreateServer builds the Connect handler server
 func CreateServer(cfg *validator.GatewayConfig, features *validator.FeaturesConfig) *Server {
-	s := &Server{cfg: cfg, feat: features}
+	s := &Server{
+		cfg:        cfg,
+		feat:       features,
+		failedKeys: make(map[string]bool),
+	}
 	s.bootstrapFromConfig()
 	return s
 }
 
 // CreateServerWithContext builds the Connect handler server with context
 func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, features *validator.FeaturesConfig) *Server {
-	s := &Server{cfg: cfg, feat: features, ctx: ctx}
+	s := &Server{
+		cfg:        cfg,
+		feat:       features,
+		ctx:        ctx,
+		failedKeys: make(map[string]bool),
+	}
+
+	// Try to load providers from database first (if repos available in context)
+	if providerRepoAny := ctx.Value(contextkeys.ProviderRepo); providerRepoAny != nil {
+		if apiKeyRepoAny := ctx.Value(contextkeys.APIKeyRepo); apiKeyRepoAny != nil {
+			providerRepo := providerRepoAny.(*provider_config.Repository)
+			apiKeyRepo := apiKeyRepoAny.(provider_api_keys.Repository)
+
+			// Check if DB has any configurations
+			configs, err := providerRepo.List(ctx)
+			if err == nil && len(configs) == 0 {
+				// DB is empty - seed from YAML
+				logger.Info("gateway: database is empty, seeding from YAML")
+				if err := s.seedDatabaseFromYAML(ctx, providerRepo, apiKeyRepo); err != nil {
+					logger.Warnf("gateway: failed to seed from YAML: %v", err)
+				}
+			}
+
+			// Load from database (either existing or just seeded)
+			if err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo); err != nil {
+				logger.Errorf("gateway: failed to load from database: %v", err)
+				return s // Return with error, don't fall back to config
+			}
+			logger.Info("gateway: successfully loaded providers from database")
+
+			// Subscribe to provider events for auto-refresh
+			logger.Debug("gateway: attempting to subscribe to provider events")
+			if err := s.subscribeToProviderEvents(); err != nil {
+				logger.Warnf("gateway: failed to subscribe to provider events: %v", err)
+			}
+
+			return s
+		}
+	}
+
+	// No DB available - log warning and use config as emergency fallback
+	logger.Warn("gateway: no database available, using YAML config (not recommended for production)")
 	s.bootstrapFromConfig()
 	return s
 }
@@ -90,26 +147,207 @@ func (s *Server) RegisterGateway(ctx context.Context, mux *runtime.ServeMux, end
 }
 
 func (s *Server) defaultModel() string {
-	// Prefer configured default alias or default flag; fallback to first model entry
-	if s.cfg != nil {
-		// Prefer explicit default_alias
-		for _, mc := range s.cfg.Models {
-			if mc.DefaultAlias != "" {
-				return mc.DefaultAlias
+	// Check cache first (fast path)
+	s.defaultModelCacheMutex.RLock()
+	if s.defaultModelCache != "" {
+		cached := s.defaultModelCache
+		s.defaultModelCacheMutex.RUnlock()
+		return cached
+	}
+	s.defaultModelCacheMutex.RUnlock()
+
+	// Cache miss - query database
+	var resolvedModel string
+	if s.ctx != nil {
+		if providerRepoAny := s.ctx.Value(contextkeys.ProviderRepo); providerRepoAny != nil {
+			providerRepo := providerRepoAny.(*provider_config.Repository)
+			configs, err := providerRepo.List(s.ctx)
+			if err == nil {
+				logger.Debugf("gateway: checking %d providers for default model", len(configs))
+				// Find provider marked as default
+				for _, config := range configs {
+					if !config.IsActive {
+						logger.Debugf("gateway: skipping inactive provider: %s", config.ProviderName)
+						continue
+					}
+					logger.Debugf("gateway: checking provider %s, custom_settings: %v", config.ProviderName, config.CustomSettings)
+					if defaultVal, ok := config.CustomSettings["default"]; ok && defaultVal == "true" {
+						logger.Debugf("gateway: found default provider: %s", config.ProviderName)
+
+						// Determine which model to check
+						var testModel string
+						if alias, ok := config.CustomSettings["default_alias"]; ok && alias != "" {
+							testModel = alias
+						} else if len(config.EnabledModels) > 0 {
+							testModel = config.EnabledModels[0]
+						}
+
+						// Check if this model can actually be routed (verifies provider is loaded)
+						if testModel != "" && s.router != nil {
+							_, _, err := s.router.ResolveWithContext(s.ctx, testModel)
+							if err != nil {
+								logger.Warnf("gateway: default provider %s model %s cannot be routed (likely provider not loaded): %v, trying next provider", config.ProviderName, testModel, err)
+								continue
+							}
+						}
+
+						// Model is routable - use it
+						resolvedModel = testModel
+						logger.Debugf("gateway: resolved default model: %s", resolvedModel)
+						break
+					}
+				}
+				// No default found - use first active provider's first model that's actually loaded
+				if resolvedModel == "" {
+					logger.Warn("gateway: no loaded provider with default=true found, using first loaded provider")
+					for _, config := range configs {
+						if !config.IsActive || len(config.EnabledModels) == 0 {
+							continue
+						}
+
+						testModel := config.EnabledModels[0]
+
+						// Check if model can be routed (verifies provider is loaded)
+						if s.router != nil {
+							_, _, err := s.router.ResolveWithContext(s.ctx, testModel)
+							if err != nil {
+								logger.Debugf("gateway: provider %s model %s cannot be routed, skipping", config.ProviderName, testModel)
+								continue
+							}
+						}
+
+						resolvedModel = testModel
+						logger.Debugf("gateway: selected first loaded provider %s, model: %s", config.ProviderName, resolvedModel)
+						break
+					}
+				}
 			}
-		}
-		// Then any entry marked default
-		for _, mc := range s.cfg.Models {
-			if mc.Default && len(mc.Model) > 0 {
-				return mc.Model[0]
-			}
-		}
-		// Fallback: first configured
-		if len(s.cfg.Models) > 0 && len(s.cfg.Models[0].Model) > 0 {
-			return s.cfg.Models[0].Model[0]
 		}
 	}
-	return "gpt-4o-mini"
+
+	// No hardcoded fallback - user must configure at least one provider
+	if resolvedModel == "" {
+		logger.Error("gateway: no default model configured - please configure at least one active provider with default=true")
+		return "" // Return empty string - caller should handle this error condition
+	}
+
+	logger.Debugf("gateway: resolved default model from DB: %s", resolvedModel)
+
+	// Update cache
+	s.defaultModelCacheMutex.Lock()
+	s.defaultModelCache = resolvedModel
+	s.defaultModelCacheMutex.Unlock()
+
+	return resolvedModel
+}
+
+// invalidateDefaultModelCache clears the cached default model
+// Call this when provider configurations change (add/update/delete)
+func (s *Server) invalidateDefaultModelCache() {
+	s.defaultModelCacheMutex.Lock()
+	s.defaultModelCache = ""
+	s.defaultModelCacheMutex.Unlock()
+	logger.Debug("gateway: default model cache invalidated")
+}
+
+// getCQRSSystem retrieves the CQRS system from context
+func (s *Server) getCQRSSystem() (*cqrs.System, error) {
+	return cqrs.GetSystemFromContext(s.ctx)
+}
+
+// subscribeToProviderEvents subscribes to provider configuration and API key events
+// to automatically refresh providers when changes occur
+func (s *Server) subscribeToProviderEvents() error {
+	if s.ctx == nil {
+		return nil // No context, skip subscription
+	}
+
+	// Get CQRS system from context
+	sys, err := s.getCQRSSystem()
+	if err != nil {
+		logger.Warnf("gateway: CQRS system not available, auto-refresh disabled: %v", err)
+		return nil
+	}
+
+	if sys.EventBus == nil {
+		logger.Warn("gateway: event bus not available in CQRS system, auto-refresh disabled")
+		return nil
+	}
+
+	// Get repositories from context for refresh
+	providerRepoAny := s.ctx.Value(contextkeys.ProviderRepo)
+	apiKeyRepoAny := s.ctx.Value(contextkeys.APIKeyRepo)
+	if providerRepoAny == nil || apiKeyRepoAny == nil {
+		logger.Warn("gateway: repositories not available, auto-refresh disabled")
+		return nil
+	}
+
+	providerRepo := providerRepoAny.(*provider_config.Repository)
+	apiKeyRepo := apiKeyRepoAny.(provider_api_keys.Repository)
+
+	// Handler function that refreshes providers
+	refreshHandler := func(ctx context.Context, event database.Event) error {
+		logger.WithFields("event_type", event.Type, "event_id", event.ID).Info("gateway: provider event received, refreshing providers")
+
+		// Invalidate cache first
+		s.invalidateDefaultModelCache()
+		logger.Debug("gateway: cache invalidated, reloading from database")
+
+		if err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo); err != nil {
+			logger.Errorf("gateway: failed to refresh providers after event: %v", err)
+			return err
+		}
+
+		logger.Info("gateway: providers refreshed successfully after event")
+		return nil
+	}
+
+	// Subscribe to provider configuration events
+	if err := sys.EventBus.Subscribe("gateway-provider-configured", "provider.configured", "providers", refreshHandler); err != nil {
+		logger.Errorf("gateway: failed to subscribe to provider.configured: %v", err)
+		return err
+	}
+	logger.Debug("gateway: subscribed to provider.configured events")
+
+	// Subscribe to API key events
+	if err := sys.EventBus.Subscribe("gateway-api-key-added", "provider.api_key.added", "providers", refreshHandler); err != nil {
+		logger.Errorf("gateway: failed to subscribe to provider.api_key.added: %v", err)
+		return err
+	}
+	logger.Debug("gateway: subscribed to provider.api_key.added events")
+
+	if err := sys.EventBus.Subscribe("gateway-api-key-toggled", "provider.api_key.toggled", "providers", refreshHandler); err != nil {
+		logger.Errorf("gateway: failed to subscribe to provider.api_key.toggled: %v", err)
+		return err
+	}
+	logger.Debug("gateway: subscribed to provider.api_key.toggled events")
+
+	if err := sys.EventBus.Subscribe("gateway-api-key-weight-updated", "provider.api_key.weight_updated", "providers", refreshHandler); err != nil {
+		logger.Errorf("gateway: failed to subscribe to provider.api_key.weight_updated: %v", err)
+		return err
+	}
+	logger.Debug("gateway: subscribed to provider.api_key.weight_updated events")
+
+	if err := sys.EventBus.Subscribe("gateway-api-key-deleted", "provider.api_key.deleted", "providers", refreshHandler); err != nil {
+		logger.Errorf("gateway: failed to subscribe to provider.api_key.deleted: %v", err)
+		return err
+	}
+	logger.Debug("gateway: subscribed to provider.api_key.deleted events")
+
+	if err := sys.EventBus.Subscribe("gateway-provider-deleted", "provider.deleted", "providers", refreshHandler); err != nil {
+		logger.Errorf("gateway: failed to subscribe to provider.deleted: %v", err)
+		return err
+	}
+	logger.Debug("gateway: subscribed to provider.deleted events")
+
+	if err := sys.EventBus.Subscribe("gateway-config-reloaded", "provider.config.reloaded", "providers", refreshHandler); err != nil {
+		logger.Errorf("gateway: failed to subscribe to provider.config.reloaded: %v", err)
+		return err
+	}
+	logger.Debug("gateway: subscribed to provider.config.reloaded events")
+
+	logger.Info("gateway: subscribed to 7 provider events for auto-refresh")
+	return nil
 }
 
 // FallbackStep represents a single fallback attempt step.
@@ -259,21 +497,48 @@ func (s *Server) withKeySourceFromMetadata(ctx context.Context, md metadata.MD) 
 // selectOmittedModel chooses a model alias when the request omits it.
 // Stateless: derives choice from config and a stable hash (sticky key) per request.
 func (s *Server) selectOmittedModel(ctx context.Context) string {
+	// Load balancer disabled or no config - use default
 	if s.cfg == nil || !s.cfg.LoadBalancer.Enabled {
 		return s.defaultModel()
 	}
-	// Strategy switch
+
+	// Get providers from database instead of config
+	var configs []*provider_config.Configuration
+	if s.ctx != nil {
+		if providerRepoAny := s.ctx.Value(contextkeys.ProviderRepo); providerRepoAny != nil {
+			providerRepo := providerRepoAny.(*provider_config.Repository)
+			var err error
+			configs, err = providerRepo.List(s.ctx)
+			if err != nil || len(configs) == 0 {
+				return s.defaultModel()
+			}
+		}
+	}
+
+	if len(configs) == 0 {
+		return s.defaultModel()
+	}
+
 	strategy := strings.ToLower(s.cfg.LoadBalancer.Strategy)
 
-	// Build provider -> aliases from config and a flat alias list
+	// priority: always use default
+	if strategy == "priority" {
+		return s.defaultModel()
+	}
+
+	// Build provider->aliases map from DB configs
 	provToAliases := make(map[string][]string)
 	providerList := make([]string, 0)
 	seenProv := make(map[string]struct{})
 	aliasList := make([]string, 0)
-	for _, mc := range s.cfg.Models {
-		prov := strings.ToLower(mc.Provider)
-		for _, m := range mc.Model {
-			al := strings.ToLower(m)
+
+	for _, config := range configs {
+		if !config.IsActive {
+			continue
+		}
+		prov := strings.ToLower(config.ProviderName)
+		for _, model := range config.EnabledModels {
+			al := strings.ToLower(model)
 			provToAliases[prov] = append(provToAliases[prov], al)
 			aliasList = append(aliasList, al)
 		}
@@ -282,28 +547,24 @@ func (s *Server) selectOmittedModel(ctx context.Context) string {
 			seenProv[prov] = struct{}{}
 		}
 	}
+
 	if len(providerList) == 0 {
 		return s.defaultModel()
 	}
 
-	// priority: always choose default model
-	if strategy == "priority" {
-		return s.defaultModel()
-	}
-
-	// round_robin: rotate deterministically across all aliases using sticky key
+	// round_robin: rotate across all models
 	if strategy == "round_robin" && len(aliasList) > 0 {
 		key := s.hashKeyFromContext(ctx)
 		if key == "" {
 			key = time.Now().UTC().Format(time.RFC3339Nano)
 		}
 		h := fnv.New32a()
-		_, _ = h.Write([]byte(key))
+		h.Write([]byte(key))
 		idx := int(h.Sum32() % uint32(len(aliasList)))
 		return aliasList[idx]
 	}
 
-	// Build cumulative weights
+	// weighted: use provider weights from config
 	weights := s.cfg.LoadBalancer.Weights
 	cum := make([]int, 0, len(providerList))
 	provs := make([]string, 0, len(providerList))
@@ -319,15 +580,13 @@ func (s *Server) selectOmittedModel(ctx context.Context) string {
 		provs = append(provs, prov)
 	}
 
-	// Sticky key from configured source, fallback to correlation/time
 	key := s.hashKeyFromContext(ctx)
 	if key == "" {
 		key = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(key))
+	h.Write([]byte(key))
 	r := int(h.Sum32() % uint32(total))
-	// pick index
 	idx := sort.SearchInts(cum, r+1)
 	if idx < 0 || idx >= len(provs) {
 		return s.defaultModel()

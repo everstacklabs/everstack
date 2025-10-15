@@ -38,7 +38,7 @@ func New(server chan<- *Server, embeddedDefaults *EmbeddedDefaults) *cobra.Comma
 			// if err != nil {
 			// 	return err
 			// }
-			return startGatewayServer(cmd.Context(), config, cfgPath, server)
+			return startGatewayServer(cmd.Context(), config, cfgPath, embeddedDefaults, server)
 		},
 	}
 
