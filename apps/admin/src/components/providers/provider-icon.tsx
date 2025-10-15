@@ -29,7 +29,7 @@ interface ProviderIconProps {
     isActive: boolean
 }
 
-export function ProviderIcon({ providerName, isActive }: ProviderIconProps) {
+export function ProviderIcon({ providerName }: ProviderIconProps) {
     const asset = getProviderAsset(providerName)
 
     // Only render if it's an icon type

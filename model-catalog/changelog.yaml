@@ -22,7 +22,7 @@ versions:
     date: "2024-01-15"
     description: "Added mistral models"
     changes:
-      new_models: [
+      new_models: 
         - provider: mistral
           model: magistral-small-2509
           display_name: "Magistral Small 1.2"
@@ -30,10 +30,8 @@ versions:
           model: voxtral-small-2507
           display_name: "Voxtral Small"   # capabilities: ["chat", "function_calling", "vision"]
         - provider: cohere
-          model: command-a-reasoning-08-2025
-          display_name: "command-a-reasoning-08-2025"
-      ]
-      new_providers: [
+          model: command-a-reasoning-08-2025ay_name: "command-a-reasoning-08-2025"
+      new_providers: 
         - name: mistral
           base_url: https://api.mistral.ai/v1
           models:
@@ -43,7 +41,6 @@ versions:
               display_name: "Voxtral Small"
             - name: command-a-reasoning-08-2025
               display_name: "command-a-reasoning-08-2025"
-      ]
       updated_models: []
       deprecated_models: []
       pricing_changes: []

@@ -94,7 +94,7 @@ function ConfigTab() {
                                 onClick={handleReset}
                                 disabled={isSaving}
                             >
-                                <Iconify icon='mdi:refresh' className='h-4 w-4 mr-2' />
+                                <Iconify.Icon icon='mdi:refresh' className='h-4 w-4 mr-2' />
                                 Reset
                             </Button>
                         )}
@@ -105,12 +105,12 @@ function ConfigTab() {
                         >
                             {isSaving ? (
                                 <>
-                                    <Iconify icon='mdi:loading' className='h-4 w-4 mr-2 animate-spin' />
+                                    <Iconify.Icon icon='mdi:loading' className='h-4 w-4 mr-2 animate-spin' />
                                     Saving...
                                 </>
                             ) : (
                                 <>
-                                    <Iconify icon='mdi:content-save' className='h-4 w-4 mr-2' />
+                                    <Iconify.Icon icon='mdi:content-save' className='h-4 w-4 mr-2' />
                                     Save Config
                                 </>
                             )}
@@ -121,7 +121,7 @@ function ConfigTab() {
                 {/* Warning */}
                 <div className='bg-blue-500/10 border border-blue-500/20 rounded-lg p-4'>
                     <div className='flex items-start gap-3'>
-                        <Iconify icon='mdi:information' className='h-5 w-5 text-blue-400 mt-0.5' />
+                        <Iconify.Icon icon='mdi:information' className='h-5 w-5 text-blue-400 mt-0.5' />
                         <div className='flex-1'>
                             <h3 className='text-sm font-medium text-blue-400'>Configuration Editor</h3>
                             <p className='text-sm text-blue-300/80 mt-1'>
@@ -136,7 +136,7 @@ function ConfigTab() {
                 <div className='bg-gray-900/50 border border-gray-700 rounded-lg overflow-hidden'>
                     <div className='bg-gray-800/50 px-4 py-2 border-b border-gray-700'>
                         <div className='flex items-center gap-2'>
-                            <Iconify icon='mdi:file-code' className='h-4 w-4 text-gray-400' />
+                            <Iconify.Icon icon='mdi:file-code' className='h-4 w-4 text-gray-400' />
                             <span className='text-sm text-gray-300'>gateway.yaml</span>
                             {hasChanges && (
                                 <span className='text-xs text-yellow-400 bg-yellow-400/10 px-2 py-1 rounded'>
