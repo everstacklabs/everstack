@@ -111,5 +111,9 @@ func (r *Router) ResolveWithContext(ctx context.Context, requestedModel string) 
 		}
 	}
 
-	return nil, ModelRoute{}, errors.New("no provider found for model: " + requestedModel)
+	// Model not found - return non-retriable error that should NOT trigger fallback
+	return nil, ModelRoute{}, &ErrModelNotFound{
+		RequestedModel: requestedModel,
+		Message:        "no provider found for model (model may not be activated or configured)",
+	}
 }

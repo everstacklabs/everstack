@@ -117,13 +117,22 @@ func (cb *DefaultCommandBus) Dispatch(ctx context.Context, cmd Command) error {
 		}
 	}
 
-	logger.WithFields(
-		"command_type", cmd.CommandType(),
-		"aggregate_id", cmd.AggregateID(),
-		"correlation_id", correlationID,
-		"event_count", len(events),
-		"elapsed_ms", time.Since(start).Milliseconds(),
-	).Info("command processed successfully")
+	// Build structured payload for command completion
+	payload := logger.NewPayload().
+		WithCommand(cmd.AggregateID(), cmd.CommandType(), "completed", time.Since(start).Milliseconds()).
+		WithCorrelation(correlationID).
+		Build()
+	
+	logger.WithCategory(logger.CategoryOperational).
+		WithLogEvent(logger.EventCommandCompleted).
+		WithPayload(payload).
+		SetFields(
+			"command_type", cmd.CommandType(),
+			"aggregate_id", cmd.AggregateID(),
+			"correlation_id", correlationID,
+			"event_count", len(events),
+			"elapsed_ms", time.Since(start).Milliseconds(),
+		).Info("command processed successfully")
 
 	return nil
 }

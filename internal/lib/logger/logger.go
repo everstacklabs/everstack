@@ -8,6 +8,26 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+// Log category constants for OTEL filtering
+const (
+	CategoryOperational = "operational" // Customer-facing operational logs (forwarded to OTEL)
+	CategorySystem      = "system"      // Internal system/startup logs (stdout only, not forwarded to OTEL)
+)
+
+// Log event constants for fast indexed filtering in ClickHouse
+const (
+	EventGatewayRequestReceived   = "gateway.request.received"
+	EventGatewayRequestCompleted  = "gateway.request.completed"
+	EventProviderRequestIssued    = "provider.request.issued"
+	EventProviderResponseReceived = "provider.response.received"
+	EventProviderError            = "provider.error"
+	EventCommandStarted           = "command.started"
+	EventCommandCompleted         = "command.completed"
+	EventRateLimitUpdated         = "rate_limit.updated"
+	EventFallbackTriggered        = "fallback.triggered"
+	EventKeyRotationAttempted     = "key_rotation.attempted"
+)
+
 type Entry struct {
 	*logrus.Entry
 	isOnError bool
@@ -52,6 +72,34 @@ func WithError(err error) *Entry {
 // WithFields creates a new entry without an id and the given fields
 func WithFields(fields ...interface{}) *Entry {
 	return New().SetFields(fields...)
+}
+
+// WithCategory adds a log category field for OTEL filtering
+// Use CategoryOperational for customer-facing logs, CategorySystem for internal logs
+func WithCategory(category string) *Entry {
+	return New().WithField("log_category", category)
+}
+
+// WithCategory adds a log category field for OTEL filtering
+func (e *Entry) WithCategory(category string) *Entry {
+	return e.WithField("log_category", category)
+}
+
+// WithLogEvent sets the log event type for fast indexed filtering
+// Use the Event* constants for consistency
+func WithLogEvent(event string) *Entry {
+	return New().WithField("log_event", event)
+}
+
+// WithLogEvent sets the log event type for fast indexed filtering
+func (e *Entry) WithLogEvent(event string) *Entry {
+	return e.WithField("log_event", event)
+}
+
+// WithPayload attaches a structured payload to the log
+// Use NewPayload() builder to construct the payload
+func (e *Entry) WithPayload(payload string) *Entry {
+	return e.WithField("log_payload", payload)
 }
 
 // OnError sets the error. The log will only be printed if err is not nil
@@ -337,13 +385,13 @@ func (e *Entry) Logln(level logrus.Level, args ...interface{}) {
 	e.log(func() { e.Entry.Logln(level, args...) })
 }
 
-func (e *Entry) log(log func()) {
+func (e *Entry) log(logFn func()) {
 	e = e.checkOnError()
 	if e == nil {
 		return
 	}
 	addCaller(e)
-	log()
+	logFn()
 }
 
 func (e *Entry) checkOnError() *Entry {

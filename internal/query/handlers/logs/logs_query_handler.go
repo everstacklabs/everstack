@@ -1,0 +1,427 @@
+package logs
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/jmoiron/sqlx"
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
+)
+
+// LogsQueryHandler handles gateway request logs queries
+type LogsQueryHandler struct {
+	clickhouse *sqlx.DB
+	catalog    *provider_catalog.Service
+}
+
+// NewLogsQueryHandler creates a new logs query handler
+func NewLogsQueryHandler(clickhouse *sqlx.DB, catalog *provider_catalog.Service) *LogsQueryHandler {
+	return &LogsQueryHandler{
+		clickhouse: clickhouse,
+		catalog:    catalog,
+	}
+}
+
+// QueryType returns the query type this handler processes
+func (h *LogsQueryHandler) QueryType() string {
+	return "ListLogs"
+}
+
+// Handle processes a ListLogsQuery and returns request logs
+func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	logsQuery, ok := q.(*ListLogsQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected ListLogsQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+
+	logger.WithFields(
+		"query_type", logsQuery.QueryType(),
+		"correlation_id", correlationID,
+	).Debug("executing list logs query")
+
+	// Default to last 24 hours if no from time specified
+	from := logsQuery.From
+	if from.IsZero() {
+		from = logsQuery.Timestamp.Add(-24 * time.Hour)
+	}
+
+	// Handle 'to' parameter for historical queries
+	to := logsQuery.To
+	hasTo := !to.IsZero()
+
+	// Build WHERE clause based on whether 'to' is provided
+	whereClause := "WHERE Timestamp >= parseDateTimeBestEffort(?)"
+	if hasTo {
+		whereClause += " AND Timestamp <= parseDateTimeBestEffort(?)"
+	}
+
+	// ClickHouse query: group by correlation_id to get one log entry per request
+	querySQL := `
+	SELECT 
+		LogAttributes['correlation_id'] as correlation_id,
+		max(Timestamp) as last_timestamp,
+		min(Timestamp) as first_timestamp,
+		anyIf(LogAttributes['command_type'], LogAttributes['command_type'] != '') as command_type,
+		anyIf(LogAttributes['provider'], LogAttributes['provider'] != '') as provider,
+		anyIf(LogAttributes['model'], LogAttributes['model'] != '') as model,
+		-- Prefer provider latency_ms (from provider.response.received or provider.error), fallback to command elapsed_ms
+		COALESCE(
+			maxIf(toInt64OrZero(LogAttributes['latency_ms']), LogAttributes['event'] IN ('provider.response.received', 'provider.error')),
+			max(toInt64OrZero(LogAttributes['elapsed_ms']))
+		) as latency_ms,
+		argMax(LogAttributes['event'], Timestamp) as log_event,
+		argMax(LogAttributes['payload'], Timestamp) as payload,
+		argMin(LogAttributes['payload'], Timestamp) as first_payload,
+		anyIf(LogAttributes['payload'], LogAttributes['event'] = 'provider.request.issued') as provider_request_payload,
+		-- Extract stream flag: check if any log in the group has stream='true'
+		countIf(LogAttributes['stream'] = 'true') > 0 as stream,
+		any(TraceId) as trace_id,
+		any(SpanId) as span_id,
+		argMax(SeverityText, Timestamp) as severity,
+		any(ResourceAttributes['tenant.id']) as tenant_id,
+		any(ResourceAttributes['tenant.type']) as tenant_type
+	FROM everstack.otel_logs
+	` + whereClause + `
+	  AND LogAttributes['correlation_id'] != ''
+	  AND LogAttributes['log_category'] = 'operational'
+	  AND (
+	    LogAttributes['event'] IN ('gateway.request.received', 'provider.request.issued', 'provider.response.received', 'command.completed', 'provider.error', 'gateway.error')
+	    OR SeverityText IN ('ERROR', 'FATAL')
+	  )
+	GROUP BY correlation_id
+	HAVING (
+	    -- Show completed/errored requests, OR processing requests if they're recent (within last 60 seconds)
+	    argMax(LogAttributes['event'], Timestamp) IN ('provider.response.received', 'command.completed', 'provider.error', 'gateway.error')
+	    OR argMax(SeverityText, Timestamp) IN ('ERROR', 'FATAL')
+	    OR (
+	        argMax(LogAttributes['event'], Timestamp) = 'provider.request.issued'
+	        AND max(Timestamp) >= now() - INTERVAL 60 SECOND
+	    )
+	  )
+	  AND (
+	    -- Exclude catalog/config management operations
+	    anyIf(LogAttributes['command_type'], LogAttributes['command_type'] != '') NOT IN ('UpsertModelFromCatalog', 'UpsertProviderFromCatalog', 'SyncCatalog', 'DeleteProvider', 'DeleteModel', 'UpdateProviderConfig')
+	    OR anyIf(LogAttributes['command_type'], LogAttributes['command_type'] != '') = ''
+	  )
+	ORDER BY last_timestamp DESC
+	LIMIT ?
+	`
+
+	limit := logsQuery.Limit
+	if limit <= 0 || limit > 1000 {
+		limit = 100
+	}
+
+	// Build query args based on whether 'to' is provided
+	var rows *sqlx.Rows
+	var err error
+	if hasTo {
+		rows, err = h.clickhouse.QueryxContext(ctx, querySQL,
+			from.UTC().Format("2006-01-02 15:04:05"),
+			to.UTC().Format("2006-01-02 15:04:05"),
+			limit)
+	} else {
+		rows, err = h.clickhouse.QueryxContext(ctx, querySQL,
+			from.UTC().Format("2006-01-02 15:04:05"),
+			limit)
+	}
+	if err != nil {
+		// Context canceled is expected when client disconnects (e.g., historical mode or mode switch)
+		if ctx.Err() != nil {
+			logger.WithFields(
+				"query_type", logsQuery.QueryType(),
+				"correlation_id", correlationID,
+			).Debug("query canceled by client (expected in historical mode)")
+			return nil, ctx.Err()
+		}
+
+		logger.WithFields(
+			"query_type", logsQuery.QueryType(),
+			"error", err.Error(),
+			"correlation_id", correlationID,
+		).Error("failed to execute list logs query")
+		return nil, fmt.Errorf("failed to execute query: %w", err)
+	}
+	defer rows.Close()
+
+	logs := make([]query.RequestLogReadModel, 0)
+	for rows.Next() {
+		var log query.RequestLogReadModel
+		var payload, firstPayload, providerRequestPayload string
+		var streamInt uint8 // ClickHouse returns 0 or 1 as UInt8
+
+		if err := rows.Scan(
+			&log.CorrelationID,
+			&log.Timestamp,
+			&log.FirstTimestamp,
+			&log.CommandType,
+			&log.Provider,
+			&log.Model,
+			&log.LatencyMs,
+			&log.LogEvent,
+			&payload,
+			&firstPayload,
+			&providerRequestPayload,
+			&streamInt,
+			&log.TraceID,
+			&log.SpanID,
+			&log.Severity,
+			&log.TenantID,
+			&log.TenantType,
+		); err != nil {
+			continue
+		}
+
+		// Convert uint8 to bool
+		log.Stream = streamInt != 0
+
+		// Default values
+		var promptTokens, completionTokens int64
+		var inputText, responseText string
+
+		// Extract user input from provider request payload (provider.request.issued) - PRIMARY SOURCE
+		if providerRequestPayload != "" {
+			var providerReqData map[string]interface{}
+			if err := json.Unmarshal([]byte(providerRequestPayload), &providerReqData); err == nil {
+				if requestRaw, ok := providerReqData["request"]; ok {
+					if requestMap, ok := requestRaw.(map[string]interface{}); ok {
+						if input, ok := requestMap["user_input"].(string); ok {
+							inputText = input
+						}
+					}
+				}
+			}
+		}
+
+		// Fallback: Extract user input from first payload (gateway.request.received)
+		if inputText == "" && firstPayload != "" {
+			var firstData map[string]interface{}
+			if err := json.Unmarshal([]byte(firstPayload), &firstData); err == nil {
+				if requestRaw, ok := firstData["request"]; ok {
+					if requestMap, ok := requestRaw.(map[string]interface{}); ok {
+						if input, ok := requestMap["user_input"].(string); ok {
+							inputText = input
+						}
+					}
+				}
+			}
+		}
+
+		if payload != "" {
+			var data map[string]interface{}
+			if err := json.Unmarshal([]byte(payload), &data); err == nil {
+				// Extract model and command_type from error payload if not available
+				if log.Model == "" {
+					if errorRaw, ok := data["error"]; ok {
+						if errorMap, ok := errorRaw.(map[string]interface{}); ok {
+							if model, ok := errorMap["gateway.error.model"].(string); ok {
+								log.Model = model
+							}
+						}
+					}
+				}
+
+				// Extract command_type from payload if not in LogAttributes
+				if log.CommandType == "" {
+					if cmdType, ok := data["command_type"].(string); ok {
+						log.CommandType = cmdType
+					}
+				}
+
+				// Extract gateway.procedure.type from error payloads (e.g., model not found)
+				if log.CommandType == "" {
+					if gatewayRaw, ok := data["gateway"]; ok {
+						if gatewayMap, ok := gatewayRaw.(map[string]interface{}); ok {
+							if procType, ok := gatewayMap["gateway.procedure.type"].(string); ok {
+								log.CommandType = procType
+							}
+						}
+					}
+				}
+
+				// Extract usage/tokens
+				if usageRaw, ok := data["usage"]; ok {
+					if usageMap, ok := usageRaw.(map[string]interface{}); ok {
+						// Try new format first
+						if input, ok := usageMap["input_tokens"].(float64); ok {
+							promptTokens = int64(input)
+						}
+						if output, ok := usageMap["output_tokens"].(float64); ok {
+							completionTokens = int64(output)
+						}
+						// Fallback to old format
+						if promptTokens == 0 {
+							if p, ok := usageMap["prompt"].(float64); ok {
+								promptTokens = int64(p)
+							}
+						}
+						if completionTokens == 0 {
+							if c, ok := usageMap["completion"].(float64); ok {
+								completionTokens = int64(c)
+							}
+						}
+					}
+				}
+
+				// Extract response text (provider response) or error message
+				if responseRaw, ok := data["response"]; ok {
+					if responseMap, ok := responseRaw.(map[string]interface{}); ok {
+						if resp, ok := responseMap["response_text"].(string); ok {
+							responseText = resp
+						} else if resp, ok := responseMap["chatbot_output"].(string); ok {
+							responseText = resp
+						}
+					}
+				}
+
+				// If no response, check for error message
+				if responseText == "" {
+					if errorRaw, ok := data["error"]; ok {
+						if errorMap, ok := errorRaw.(map[string]interface{}); ok {
+							// Try new format first
+							if errMsg, ok := errorMap["message"].(string); ok {
+								responseText = errMsg
+							} else if errMsg, ok := errorMap["gateway.error.message"].(string); ok {
+								responseText = errMsg
+							}
+						}
+					}
+				}
+
+				// Extract input text
+				if requestRaw, ok := data["request"]; ok {
+					if requestMap, ok := requestRaw.(map[string]interface{}); ok {
+						if input, ok := requestMap["user_input"].(string); ok {
+							inputText = input
+						}
+					}
+				}
+
+				// Fallback: estimate tokens if usage not available
+				const avgTokenLength = 4
+				if promptTokens == 0 && inputText != "" {
+					promptTokens = int64(len(inputText) / avgTokenLength)
+					if promptTokens == 0 {
+						promptTokens = 1
+					}
+				}
+				if completionTokens == 0 && responseText != "" {
+					completionTokens = int64(len(responseText) / avgTokenLength)
+					if completionTokens == 0 {
+						completionTokens = 1
+					}
+				}
+
+				// Extract model if missing
+				if log.Model == "" {
+					if provider, ok := data["provider"].(map[string]interface{}); ok {
+						if model, ok := provider["gateway.provider.model"].(string); ok && model != "" {
+							log.Model = model
+						}
+					}
+				}
+
+				// Extract command type if missing
+				if log.CommandType == "" {
+					if command, ok := data["command"].(map[string]interface{}); ok {
+						if cmdType, ok := command["gateway.command.type"].(string); ok && cmdType != "" {
+							log.CommandType = cmdType
+						}
+					}
+					if log.CommandType == "" {
+						if requestMap, ok := data["request"].(map[string]interface{}); ok {
+							if endpoint, ok := requestMap["gateway.request.endpoint"].(string); ok && endpoint != "" {
+								switch endpoint {
+								case "ChatCompletion":
+									log.CommandType = "ProcessChat"
+								case "Embeddings":
+									log.CommandType = "ProcessEmbedding"
+								default:
+									log.CommandType = endpoint
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
+		log.PromptTokens = promptTokens
+		log.CompletionTokens = completionTokens
+		log.TotalTokens = promptTokens + completionTokens
+		log.Cost = h.computeCost(log.Provider, log.Model, promptTokens, completionTokens)
+		log.Status = mapEventToStatus(log.LogEvent)
+		log.RequestText = inputText
+		log.ResponseText = responseText
+		log.Payload = payload
+		logs = append(logs, log)
+	}
+
+	logger.WithFields(
+		"query_type", logsQuery.QueryType(),
+		"result_count", len(logs),
+		"correlation_id", correlationID,
+	).Debug("list logs query executed successfully")
+
+	return logs, nil
+}
+
+// computeCost calculates the cost based on provider catalog rates
+func (h *LogsQueryHandler) computeCost(provider, model string, promptTokens, completionTokens int64) float64 {
+	if h.catalog == nil {
+		return 0.0
+	}
+
+	catalogEntry, exists := h.catalog.GetProvider(provider)
+	if !exists || catalogEntry == nil {
+		return 0.0
+	}
+
+	for _, m := range catalogEntry.Models {
+		if m.Name == model {
+			inputCost := (float64(promptTokens) / 1000.0) * m.InputCostPer1K
+			outputCost := (float64(completionTokens) / 1000.0) * m.OutputCostPer1K
+			return inputCost + outputCost
+		}
+	}
+
+	return 0.0
+}
+
+// mapEventToStatus maps log events to UI status
+func mapEventToStatus(event string) string {
+	switch event {
+	case "gateway.request.completed", "command.completed", "provider.response.received":
+		return "success"
+	case "provider.error", "gateway.error":
+		return "error"
+	case "provider.request.issued":
+		return "processing"
+	default:
+		return "pending"
+	}
+}
+
+// ListLogs helper executes a list logs query
+func ListLogs(ctx context.Context, queryBus query.QueryBus, from, to time.Time, apiKey, userID string) ([]query.RequestLogReadModel, error) {
+	q := NewListLogsQuery(from, to, apiKey, userID)
+	result, err := queryBus.Execute(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
+	if response, ok := result.(*query.Response); ok {
+		if logs, ok := response.Data.([]query.RequestLogReadModel); ok {
+			return logs, nil
+		}
+	}
+
+	return nil, fmt.Errorf("unexpected result type from list logs query")
+}

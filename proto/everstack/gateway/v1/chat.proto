@@ -83,10 +83,30 @@ message ChatCompletionRequest {
   google.protobuf.Struct metadata = 6;
 }
 
+message FallbackInfo {
+  // Whether this response was served via fallback (requested model failed/unavailable)
+  bool fallback_used = 1;
+  
+  // The model that was originally requested
+  string requested_model = 2;
+  
+  // The model that actually served the response (may differ if fallback_used = true)
+  string actual_model = 3;
+  
+  // Reason for fallback (e.g., "model_unavailable", "rate_limit", "timeout")
+  string fallback_reason = 4;
+  
+  // Number of fallback attempts before success
+  int32 fallback_attempts = 5;
+}
+
 message ChatCompletionResponse {
   string id = 1;
   int64 created = 2; // epoch seconds
   string model = 3;
   repeated Choice choices = 4;
   Usage usage = 5;
+  
+  // Information about fallback routing (if applicable)
+  FallbackInfo fallback_info = 6;
 }

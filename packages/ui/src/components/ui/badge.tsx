@@ -5,14 +5,22 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "../../lib/utils.js"
 
 const badgeVariants = cva(
-  "inline-flex items-center justify-center rounded-xs border px-2 py-0 text-xs font-medium w-fit whitespace-nowrap shrink-0 [&>svg]:size-3 gap-1 [&>svg]:pointer-events-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive transition-[color,box-shadow] overflow-hidden",
+  "flex items-center justify-center rounded border px-2 text-xs font-medium w-fit whitespace-nowrap shrink-0 [&>svg]:size-3 py-0.5 [&>svg]:pointer-events-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive transition-[color,box-shadow] overflow-hidden",
   {
     variants: {
       variant: {
         default:
-          "border-transparent bg-primary text-primary-foreground [a&]:hover:bg-primary/90",
+          "border-transparent bg-brand-secondary-700/50 border-brand-secondary-700 text-white [a&]:hover:bg-brand-secondary-400/90",
         secondary:
           "border-transparent bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90",
+        chatType:
+          "border-transparent w-fit font-semibold bg-blue-500/50 text-white [a&]:hover:bg-blue-500/90 border-blue-500",
+        success:
+          "border-transparent bg-emerald-900 text-white border-emerald-500",
+        warning:
+          "border-transparent bg-yellow-700/50 text-white [a&]:hover:bg-yellow-500/90 border-yellow-700",
+        error:
+          "border-transparent bg-rose-900 text-white border-rose-500",
         active:
           "border-transparent bg-brand-secondary-700/50 text-white [a&]:hover:bg-brand-secondary-700/90",
         destructive:

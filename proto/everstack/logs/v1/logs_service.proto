@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package everstack.logs.v1;
+
+import "google/protobuf/timestamp.proto";
+import "everstack/logs/v1/logs.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1;logs";
+
+
+// LogsService provides real-time streaming of gateway request logs
+service LogsService {
+    // ListLogs streams request logs from ClickHouse OTEL logs
+    // Server-streaming: initial backfill + real-time tail
+    rpc ListLogs(ListLogsRequest) returns (stream ListLogsResponse);
+}
+

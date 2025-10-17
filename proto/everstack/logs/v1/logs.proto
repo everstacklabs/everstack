@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package everstack.logs.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1;logs";
+
+// RequestLog represents a log entry for a single request (grouped by correlation_id)
+message RequestLog {
+    string correlation_id = 1;
+    google.protobuf.Timestamp timestamp = 2;
+    string first_timestamp = 3;
+    string command_type = 4;
+    string provider = 5;
+    string model = 6;
+    int64 latency_ms = 7;
+    int64 prompt_tokens = 8;
+    int64 completion_tokens = 9;
+    int64 total_tokens = 10;
+    double cost = 11;
+    string status = 12;  // "success", "error", "pending"
+    string severity = 13;
+    string log_event = 14;
+    string payload = 15;  // JSON string from LogAttributes['payload']
+    string trace_id = 16;
+    string span_id = 17;
+    string tenant_id = 18;
+    string tenant_type = 19;
+    string request_text = 20;   // Extracted user input/request text
+    string response_text = 21;  // Extracted chatbot response text
+    bool stream = 22;           // Whether this was a streaming request
+}
+
+message ListLogsRequest {
+    string from = 1;  // RFC3339 timestamp
+    string to = 2;
+    int32 page_size = 3;
+}
+
+message ListLogsResponse {
+    repeated RequestLog logs = 1;
+}
+

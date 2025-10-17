@@ -27,7 +27,7 @@ const InputWithIcon = React.forwardRef<HTMLDivElement, InputWithIconProps>(
             <div
                 ref={ref}
                 className={cn(
-                    "flex items-center border-brand-main-600 text-white placeholder:text-white/50 focus:border-brand-main-400 border-[1px] rounded-md focus-within:border-brand-secondary-500 transition-colors px-2",
+                    "flex items-center border-brand-main-600 text-white placeholder:text-white/50 focus:border-brand-main-400 border-[1px] rounded-md w-full focus-within:border-brand-secondary-500 transition-colors px-2",
                     iconPosition === "left" ? "pl-3" : "pr-3",
                     containerClassName
                 )}

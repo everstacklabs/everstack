@@ -1,0 +1,207 @@
+package v1
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/query"
+	logshandler "github.com/everstacklabs/everstack/internal/query/handlers/logs"
+	logspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1"
+	logsconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1/logsconnect"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// Server implements the LogsService gRPC server
+type Server struct {
+	ctx context.Context
+}
+
+// CreateServerWithContext creates a new logs gRPC server with context
+func CreateServerWithContext(ctx context.Context) *Server {
+	return &Server{ctx: ctx}
+}
+
+// FileDescriptor returns the file descriptor for this service
+func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
+	return logspb.File_everstack_logs_v1_logs_service_proto
+}
+
+// AppName returns the service name
+func (s *Server) AppName() string {
+	return logsconnect.LogsServiceName
+}
+
+// MethodPrefix returns the method prefix
+func (s *Server) MethodPrefix() string {
+	return logsconnect.LogsServiceName
+}
+
+// ListLogs streams request logs from ClickHouse OTEL logs
+// Server-streaming: initial backfill + real-time tail
+func (s *Server) ListLogs(
+	ctx context.Context,
+	req *connect.Request[logspb.ListLogsRequest],
+	stream *connect.ServerStream[logspb.ListLogsResponse],
+) error {
+	// Get CQRS system from context
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+
+	// Initial backfill
+	from := time.Now().Add(-24 * time.Hour)
+	if req.Msg.GetFrom() != "" {
+		if t, err := time.Parse(time.RFC3339, req.Msg.GetFrom()); err == nil {
+			from = t
+		}
+	}
+
+	// Handle 'to' parameter for historical queries
+	to := time.Time{}
+	if req.Msg.GetTo() != "" {
+		if t, err := time.Parse(time.RFC3339, req.Msg.GetTo()); err == nil {
+			to = t
+		}
+	}
+
+	sent := make(map[string]struct{}, 1024)
+	lastFrom := from
+
+	// Send initial batch
+	logs, err := logshandler.ListLogs(ctx, sys.QueryBus, from, to, "", "")
+	if err == nil {
+		logger.WithFields("log_count", len(logs)).Debug("sending initial logs batch to client")
+		for _, log := range logs {
+			if log.CorrelationID == "" {
+				continue
+			}
+			pbLog := toProtoLog(&log)
+			logger.WithFields(
+				"correlation_id", log.CorrelationID,
+				"timestamp", log.Timestamp,
+				"has_proto_timestamp", pbLog.Timestamp != nil,
+			).Debug("sending log to client")
+			if err := stream.Send(&logspb.ListLogsResponse{Logs: []*logspb.RequestLog{pbLog}}); err != nil {
+				logger.WithError(err).Error("failed to send log to client")
+				return err
+			}
+			sent[log.CorrelationID] = struct{}{}
+
+			// Update lastFrom to the latest timestamp
+			if t, err := time.Parse(time.RFC3339, log.Timestamp); err == nil && t.After(lastFrom) {
+				lastFrom = t
+			}
+		}
+		logger.WithFields("sent_count", len(sent)).Debug("initial logs batch sent successfully")
+	} else {
+		// Context canceled is expected when client disconnects (e.g., historical mode)
+		if ctx.Err() != nil {
+			logger.Debug("initial logs fetch canceled by client (expected in historical mode)")
+			return nil
+		}
+		logger.WithError(err).Error("failed to fetch initial logs")
+	}
+
+	// Tail loop: poll every 2s for new logs (max 500 buffer like events)
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			// Keep buffer size manageable (max 500 like events page)
+			if len(sent) > 500 {
+				// Clear half the oldest entries
+				count := 0
+				for k := range sent {
+					delete(sent, k)
+					count++
+					if count >= 250 {
+						break
+					}
+				}
+			}
+
+			// In tail loop, don't use 'to' parameter to get latest logs
+			logs, err := logshandler.ListLogs(ctx, sys.QueryBus, lastFrom, time.Time{}, "", "")
+			if err != nil {
+				continue
+			}
+
+			for _, log := range logs {
+				if log.CorrelationID == "" {
+					continue
+				}
+				if _, ok := sent[log.CorrelationID]; ok {
+					continue // de-dup
+				}
+				pbLog := toProtoLog(&log)
+				if err := stream.Send(&logspb.ListLogsResponse{Logs: []*logspb.RequestLog{pbLog}}); err != nil {
+					return err
+				}
+				sent[log.CorrelationID] = struct{}{}
+
+				// Update lastFrom
+				if t, err := time.Parse(time.RFC3339, log.Timestamp); err == nil && t.After(lastFrom) {
+					lastFrom = t
+				}
+			}
+		}
+	}
+}
+
+func toProtoLog(log *query.RequestLogReadModel) *logspb.RequestLog {
+	pbLog := &logspb.RequestLog{
+		CorrelationId:    log.CorrelationID,
+		FirstTimestamp:   log.FirstTimestamp,
+		CommandType:      log.CommandType,
+		Provider:         log.Provider,
+		Model:            log.Model,
+		LatencyMs:        log.LatencyMs,
+		PromptTokens:     log.PromptTokens,
+		CompletionTokens: log.CompletionTokens,
+		TotalTokens:      log.TotalTokens,
+		Cost:             log.Cost,
+		Status:           log.Status,
+		Severity:         log.Severity,
+		LogEvent:         log.LogEvent,
+		Stream:           log.Stream,
+		Payload:          log.Payload,
+		RequestText:      log.RequestText,
+		ResponseText:     log.ResponseText,
+		TraceId:          log.TraceID,
+		SpanId:           log.SpanID,
+		TenantId:         log.TenantID,
+		TenantType:       log.TenantType,
+	}
+
+	// Parse timestamp - try multiple formats
+	if log.Timestamp != "" {
+		formats := []string{
+			time.RFC3339,
+			time.RFC3339Nano,
+			"2006-01-02 15:04:05",           // ClickHouse DateTime format
+			"2006-01-02T15:04:05",           // ISO 8601 without timezone
+			"2006-01-02 15:04:05.999999999", // ClickHouse DateTime64 format
+		}
+		for _, format := range formats {
+			if t, err := time.Parse(format, log.Timestamp); err == nil {
+				pbLog.Timestamp = timestamppb.New(t)
+				break
+			}
+		}
+	}
+
+	return pbLog
+}

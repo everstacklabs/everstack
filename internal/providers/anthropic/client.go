@@ -207,6 +207,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	reader := bufio.NewReader(resp.Body)
 	var id, model string
+	var inputTokens, outputTokens int
+
+	// Track initial input tokens from message_start
 	for {
 		line, err := reader.ReadString('\n')
 		if len(line) > 0 {
@@ -241,6 +244,12 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					if v, ok := msg["model"].(string); ok {
 						model = v
 					}
+					// Extract input tokens from message_start
+					if usage, ok := msg["usage"].(map[string]any); ok {
+						if v, ok := usage["input_tokens"].(float64); ok {
+							inputTokens = int(v)
+						}
+					}
 				}
 			case "content_block_delta":
 				if delta, ok := m["delta"].(map[string]any); ok {
@@ -254,7 +263,31 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					}
 				}
 			case "message_delta":
-				// could read cumulative usage; optional
+				// Extract usage from message_delta (includes output_tokens)
+				if usage, ok := m["usage"].(map[string]any); ok {
+					if v, ok := usage["output_tokens"].(float64); ok {
+						outputTokens = int(v)
+					}
+				}
+
+				// Send a final chunk with usage data if available
+				if inputTokens > 0 || outputTokens > 0 {
+					usage := &gw.Usage{
+						PromptTokens:     inputTokens,
+						CompletionTokens: outputTokens,
+						TotalTokens:      inputTokens + outputTokens,
+					}
+					finalChunk := gw.ChatResponseChunk{
+						ID:      id,
+						Created: time.Now(),
+						Model:   firstNonEmpty(model, req.Model),
+						Choices: []gw.ChoiceDelta{},
+						Usage:   usage,
+					}
+					if err := onChunk(finalChunk); err != nil {
+						return err
+					}
+				}
 			case "message_stop":
 				return nil
 			case "error":

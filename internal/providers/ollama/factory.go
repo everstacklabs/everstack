@@ -5,6 +5,7 @@ import (
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/providers/factory"
+	"github.com/everstacklabs/everstack/internal/providers/logging"
 )
 
 func init() {
@@ -17,10 +18,16 @@ func init() {
 			baseURL = "http://localhost:11434"
 		}
 
-		return NewProvider(Config{
+		baseProvider := NewProvider(Config{
 			BaseURL:         baseURL,
 			SupportedModels: normalizeModels(in.Models),
-		}), nil
+		})
+
+		// Wrap with logging middleware
+		return logging.NewMiddleware(
+			baseProvider,
+			logging.SelectExtractor(baseProvider.Name()),
+		), nil
 	})
 }
 

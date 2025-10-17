@@ -146,10 +146,19 @@ func (bus *InMemoryEventBus) Publish(ctx context.Context, events ...Event) error
 		}
 	}
 
-	logger.WithFields(
-		"event_count", len(events),
-		"correlation_id", correlationID,
-	).Info("events published to bus")
+	// Build structured payload for event publication
+	payload := logger.NewPayload().
+		WithCorrelation(correlationID).
+		WithLogging("operational", "event_publication", "info", "event_bus", "events published to bus").
+		Build()
+
+	logger.WithCategory(logger.CategoryOperational).
+		WithLogEvent("event.bus.published").
+		WithPayload(payload).
+		SetFields(
+			"event_count", len(events),
+			"correlation_id", correlationID,
+		).Info("events published to bus")
 
 	return nil
 }

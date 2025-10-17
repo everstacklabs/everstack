@@ -3,6 +3,11 @@ import { cn } from "@everstack/utils/functions/cn"
 
 // Unified mapping for provider assets - returns either image path or icon name
 export function getProviderAsset(providerName: string): { type: 'image' | 'icon', value: string } {
+    // Handle empty, null, undefined, or "N/A" cases
+    if (!providerName || providerName.toLowerCase() === 'N/A') {
+        return { type: 'icon', value: 'hugeicons:ai-cloud' }
+    }
+
     const assetMap: Record<string, { type: 'image' | 'icon', value: string }> = {
         // Providers with images
         google: { type: 'image', value: '/providers/gemini.png' },
@@ -20,7 +25,7 @@ export function getProviderAsset(providerName: string): { type: 'image' | 'icon'
         deepseek: { type: 'icon', value: 'ri:deepseek-fill' },
     }
 
-    return assetMap[providerName.toLowerCase()] || { type: 'icon', value: 'hugeicons:ai-cloud-01' }
+    return assetMap[providerName.toLowerCase()] || { type: 'icon', value: 'hugeicons:ai-cloud' }
 }
 
 // Component for provider icons

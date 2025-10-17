@@ -41,7 +41,7 @@ func (s *Service) LoadCatalog() error {
 	if modelsErr == nil && providersErr == nil {
 		// Running from source - use filesystem
 		s.source = "filesystem"
-		logger.Infof("catalog: loaded from filesystem (local development mode)")
+		logger.Debugf("catalog: loaded from filesystem (local development mode)")
 
 		// Load version if available
 		if versionData, err := os.ReadFile(versionPath); err == nil {
@@ -54,7 +54,7 @@ func (s *Service) LoadCatalog() error {
 	// Fallback to embedded catalog (production binary)
 	if s.embeddedFiles["models.yaml"] != nil && s.embeddedFiles["providers.yaml"] != nil {
 		s.source = "embedded"
-		logger.Infof("catalog: loaded from embedded binary (production mode)")
+		logger.Debugf("catalog: loaded from embedded binary (production mode)")
 
 		return s.cache.Load(s.embeddedFiles["models.yaml"], s.embeddedFiles["providers.yaml"])
 	}
@@ -182,7 +182,7 @@ func (s *Service) LoadCatalogFromPath(catalogDir string) error {
 	}
 
 	s.source = "filesystem"
-	logger.Infof("catalog: loaded from directory: %s", catalogDir)
+	logger.Debugf("catalog: loaded from directory: %s", catalogDir)
 
 	return s.cache.Load(modelsData, providersData)
 }

@@ -18,6 +18,7 @@ import (
 	events "github.com/everstacklabs/everstack/internal/api/grpc/events/v1"
 	everstackv1 "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
 	gateway "github.com/everstacklabs/everstack/internal/api/grpc/gateway/v1"
+	logs "github.com/everstacklabs/everstack/internal/api/grpc/logs/v1"
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
@@ -37,12 +38,19 @@ import (
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
+	"github.com/everstacklabs/everstack/internal/telemetry"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
 
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
+)
+
+// Package-level shutdown functions for OTEL cleanup
+var (
+	globalOTELShutdown      func()
+	globalCollectorShutdown func() error
 )
 
 // dbHealth implements the API health check by delegating to a provided function.
@@ -94,6 +102,73 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	initRes, err := database.InitializeFromConfig(ctx, config)
 	if err != nil {
 		return nil, err
+	}
+
+	// Initialize OpenTelemetry if enabled
+	var collectorMgr *telemetry.CollectorManager
+
+	if config.Server.Telemetry.OTEL.Enabled {
+		// Start embedded collector sidecar if in embedded mode
+		if config.Server.Telemetry.OTEL.Mode == "embedded" && config.Server.Telemetry.OTEL.DirectExport.Enabled {
+			mgr, err := telemetry.StartEmbeddedCollector(telemetry.DirectExportConfig{
+				Enabled:        config.Server.Telemetry.OTEL.DirectExport.Enabled,
+				ClickHouseHost: config.Server.Telemetry.OTEL.DirectExport.ClickHouseHost,
+				Database:       config.Server.Telemetry.OTEL.DirectExport.Database,
+				Username:       config.Server.Telemetry.OTEL.DirectExport.Username,
+				Password:       config.Server.Telemetry.OTEL.DirectExport.Password,
+			})
+			if err != nil {
+				logger.WithFields("error", err.Error()).Warn("Failed to start embedded OTEL collector - logs will not be exported")
+			}
+			if mgr != nil {
+				collectorMgr = mgr
+			}
+		}
+
+		otelCfg := telemetry.Config{
+			ServiceName:    config.Server.Telemetry.OTEL.ServiceName,
+			ServiceVersion: "1.0.0",
+			Mode:           config.Server.Telemetry.OTEL.Mode,
+			CollectorURL:   config.Server.Telemetry.OTEL.CollectorURL,
+			TenantID:       "", // Dynamically populated from license context
+			TenantType:     config.Server.Telemetry.OTEL.TenantType,
+			InstanceOwner:  config.Server.Telemetry.OTEL.InstanceOwner,
+			EnableTraces:   config.Server.Telemetry.OTEL.EnableTraces,
+			DirectExport: telemetry.DirectExportConfig{
+				Enabled:        config.Server.Telemetry.OTEL.DirectExport.Enabled,
+				ClickHouseHost: config.Server.Telemetry.OTEL.DirectExport.ClickHouseHost,
+				Database:       config.Server.Telemetry.OTEL.DirectExport.Database,
+				Username:       config.Server.Telemetry.OTEL.DirectExport.Username,
+				Password:       config.Server.Telemetry.OTEL.DirectExport.Password,
+			},
+		}
+
+		tel, shutdown, err := telemetry.InitOTEL(otelCfg)
+		if err != nil {
+			logger.WithFields("error", err.Error()).Warn("Failed to initialize OpenTelemetry - continuing without OTEL")
+		} else {
+			globalOTELShutdown = shutdown // Store for graceful shutdown
+			ctx = telemetry.WithLoggerProvider(ctx, tel.LoggerProvider)
+
+			// Set the OTEL provider in the logger package (to avoid import cycles)
+			logger.SetOTELProvider(tel.LoggerProvider)
+
+			// Enable automatic forwarding of logrus logs to OTEL
+			logger.EnableOTELForwarding()
+
+			logger.WithFields(
+				"service_name", otelCfg.ServiceName,
+				"mode", otelCfg.Mode,
+				"collector_url", otelCfg.CollectorURL,
+				"tenant_type", otelCfg.TenantType,
+				"traces_enabled", otelCfg.EnableTraces,
+			).Info("OpenTelemetry initialized")
+		}
+	}
+
+	// Store collector manager for graceful shutdown
+	if collectorMgr != nil {
+		globalCollectorShutdown = collectorMgr.Shutdown
 	}
 
 	// Initialize CQRS system and inject into context for downstream services/middleware
@@ -167,8 +242,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if err := catalogSvc.LoadCatalog(); err != nil {
 		return nil, fmt.Errorf("failed to load catalog: %w", err)
 	}
-	logger.Infof("catalog: version %s loaded from %s", catalogSvc.GetVersion(), catalogSvc.GetSource())
+	logger.Debugf("catalog: version %s loaded from %s", catalogSvc.GetVersion(), catalogSvc.GetSource())
 	ctx = context.WithValue(ctx, contextkeys.CatalogService, catalogSvc)
+
+	// Initialize provider mapper for OTEL telemetry
+	// This builds a fast lookup cache for model->provider mapping
+	providerMapper := telemetry.NewProviderMapper(catalogSvc)
+	telemetry.SetGlobalProviderMapper(providerMapper)
 
 	catalogSvc.StartBackgroundSync(ctx, "24h", remoteSyncSvc)
 
@@ -280,6 +360,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Register Events gRPC service (Connect)
 	eventsServer := events.CreateServerWithContext(ctx)
 	if err := apis.RegisterService(ctx, eventsServer); err != nil {
+		return nil, err
+	}
+
+	// Register Logs gRPC service (Connect)
+	logsServer := logs.CreateServerWithContext(ctx)
+	if err := apis.RegisterService(ctx, logsServer); err != nil {
 		return nil, err
 	}
 
@@ -455,6 +541,18 @@ func listenAndServe(ctx context.Context, router *mux.Router, port uint16, extern
 }
 
 func shutdownServer(ctx context.Context, server *http.Server) error {
+	// Shutdown OTEL and collector first
+	if globalOTELShutdown != nil {
+		fmt.Printf("[Shutdown] Shutting down OpenTelemetry...\n")
+		globalOTELShutdown()
+	}
+	if globalCollectorShutdown != nil {
+		fmt.Printf("[Shutdown] Shutting down embedded collector...\n")
+		if err := globalCollectorShutdown(); err != nil {
+			logger.WithFields("error", err.Error()).Warn("Error shutting down collector")
+		}
+	}
+
 	err := server.Shutdown(ctx)
 	if err != nil {
 		return fmt.Errorf("could not shutdown gracefully: %w", err)

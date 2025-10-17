@@ -111,7 +111,17 @@ func (m *Monitor) Update(info RateLimitInfo) {
 	if info.KeyID != "" {
 		logFields["key_id"] = info.KeyID
 	}
-	logger.WithFields(logFields).Info("rate limit status updated")
+
+	// Build structured payload for rate limit update
+	payload := logger.NewPayload().
+		WithRateLimit(int64(info.RequestRemaining), int64(info.TokenRemaining), info.IsRateLimited).
+		WithProvider(info.Provider, info.Model, "", 0, 0).
+		Build()
+
+	logger.WithCategory(logger.CategoryOperational).
+		WithLogEvent(logger.EventRateLimitUpdated).
+		WithPayload(payload).
+		WithFields(logFields).Info("rate limit status updated")
 
 	// Notify subscribers
 	for _, callback := range subscribers {

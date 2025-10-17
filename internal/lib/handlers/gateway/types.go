@@ -85,6 +85,7 @@ type ChatResponseChunk struct {
 	Created time.Time     `json:"created"`
 	Model   string        `json:"model"`
 	Choices []ChoiceDelta `json:"choices"`
+	Usage   *Usage        `json:"usage,omitempty"` // Some providers send usage in the final chunk
 }
 
 // EmbeddingsRequest represents a single embedding generation request.

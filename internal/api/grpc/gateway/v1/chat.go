@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/activity"
+	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
@@ -32,11 +33,49 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 
 	// Add correlation ID to response headers if present in context
 	correlationID := correlation.GetCorrelationID(ctx)
-	logger.WithFields(
-		"correlation_id", correlationID,
-		"procedure", "ChatCompletion",
-		"has_correlation_id", correlationID != "",
-	).Info("ChatCompletion correlation ID check")
+
+	// Extract user input from first user message
+	userInput := ""
+	if req.Msg != nil && len(req.Msg.Messages) > 0 {
+		for _, msg := range req.Msg.Messages {
+			if msg.Role == gatewaypb.Role_ROLE_USER && len(msg.Content) > 0 {
+				// Concatenate all text content
+				var textParts []string
+				for _, content := range msg.Content {
+					if content.Type == "text" {
+						if textContent := content.GetText(); textContent != "" {
+							textParts = append(textParts, textContent)
+						}
+					}
+				}
+				if len(textParts) > 0 {
+					userInput = strings.Join(textParts, " ")
+					break
+				}
+			}
+		}
+	}
+
+	// Build structured payload for gateway request received
+	payload := logger.NewPayload().
+		WithRequest(correlationID, "ChatCompletion", "gRPC", 0).
+		WithCorrelation(correlationID)
+
+	// Add user input to request section if available
+	if userInput != "" {
+		payload = payload.WithRequestInput(userInput)
+	}
+
+	reqPayload := payload.Build()
+
+	logger.WithCategory(logger.CategoryOperational).
+		WithLogEvent(logger.EventGatewayRequestReceived).
+		WithPayload(reqPayload).
+		SetFields(
+			"correlation_id", correlationID,
+			"procedure", "ChatCompletion",
+			"has_correlation_id", correlationID != "",
+		).Info("ChatCompletion correlation ID check")
 
 	if correlationID != "" {
 		stream.ResponseHeader().Set(correlation.CorrelationIDHeader, correlationID)
@@ -79,24 +118,43 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 		return stream.Send(resp)
 	}
 
-	// Execute CQRS command for chat completion with resolved model
-	if err := s.executeChatCommandWithModel(ctx, req.Msg, resolvedModel, correlationID); err != nil {
-		logger.WithFields("correlation_id", correlationID, "error", err.Error()).Warn("failed to execute CQRS chat command")
-	}
+	// NOTE: CQRS command dispatch happens INSIDE processChatCompletion
+	// after model validation succeeds, to avoid creating session.started
+	// events for requests that fail early (e.g., model not found)
 
-	retErr = processChatCompletion(ctx, s, req.Msg, func(r *gatewaypb.ChatCompletionResponse) error { return stream.Send(r) })
+	// Wrap send callback to add fallback headers if present
+	retErr = processChatCompletion(ctx, s, req.Msg, func(r *gatewaypb.ChatCompletionResponse) error {
+		// Add fallback headers if fallback was used
+		if r.FallbackInfo != nil && r.FallbackInfo.FallbackUsed {
+			stream.ResponseHeader().Set(common.EverstackFallbackUsed, "true")
+			stream.ResponseHeader().Set(common.EverstackRequestedModel, r.FallbackInfo.RequestedModel)
+			stream.ResponseHeader().Set(common.EverstackActualModel, r.FallbackInfo.ActualModel)
+			stream.ResponseHeader().Set(common.EverstackFallbackReason, r.FallbackInfo.FallbackReason)
+			stream.ResponseHeader().Set(common.EverstackFallbackAttempt, fmt.Sprintf("%d", r.FallbackInfo.FallbackAttempts))
+			logger.WithFields(
+				"requested_model", r.FallbackInfo.RequestedModel,
+				"actual_model", r.FallbackInfo.ActualModel,
+				"fallback_reason", r.FallbackInfo.FallbackReason,
+			).Warn("Response served via fallback routing")
+		}
+		return stream.Send(r)
+	})
 	return retErr
 }
 
 // Classic gRPC ChatCompletion
 func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv gatewaypb.GatewayService_ChatCompletionServer) error {
+	// Prepare metadata for headers (correlation ID + fallback info)
+	headerMD := metadata.New(map[string]string{})
+
 	// Add correlation ID to response headers if present in context
 	if correlationID := correlation.GetCorrelationID(srv.Context()); correlationID != "" {
-		// For classic gRPC, we need to add metadata to the response
-		md := metadata.New(map[string]string{
-			correlation.CorrelationIDHeader: correlationID,
-		})
-		srv.SetHeader(md)
+		headerMD.Set(correlation.CorrelationIDHeader, correlationID)
+	}
+
+	// Set initial headers (will be updated if fallback occurs)
+	if len(headerMD) > 0 {
+		srv.SetHeader(headerMD)
 	}
 
 	// MOCK PATH for grpc-gateway calls: respect X-MF-Mock header forwarded into metadata
@@ -138,36 +196,56 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 		}
 		ctx := g.base.withKeySourceFromHeaders(srv.Context(), hdr)
 
-		// Execute CQRS command for chat completion with resolved model
-		correlationID := correlation.GetCorrelationID(ctx)
-		resolvedModel := req.Model
-		if resolvedModel == "" {
-			resolvedModel = g.base.selectOmittedModel(ctx)
-			if resolvedModel == "" {
-				return fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider")
+		// NOTE: CQRS command dispatch happens INSIDE processChatCompletion
+		// after model validation succeeds, to avoid creating session.started
+		// events for requests that fail early (e.g., model not found)
+
+		// Wrap send callback to add fallback headers if present
+		return processChatCompletion(ctx, g.base, req, func(r *gatewaypb.ChatCompletionResponse) error {
+			// Add fallback headers if fallback was used
+			if r.FallbackInfo != nil && r.FallbackInfo.FallbackUsed {
+				fallbackMD := metadata.New(map[string]string{
+					"x-mf-fallback-used":     "true",
+					"x-mf-requested-model":   r.FallbackInfo.RequestedModel,
+					"x-mf-actual-model":      r.FallbackInfo.ActualModel,
+					"x-mf-fallback-reason":   r.FallbackInfo.FallbackReason,
+					"x-mf-fallback-attempts": fmt.Sprintf("%d", r.FallbackInfo.FallbackAttempts),
+				})
+				srv.SetHeader(fallbackMD)
+				logger.WithFields(
+					"requested_model", r.FallbackInfo.RequestedModel,
+					"actual_model", r.FallbackInfo.ActualModel,
+					"fallback_reason", r.FallbackInfo.FallbackReason,
+				).Warn("Response served via fallback routing (gRPC)")
 			}
-		}
-		if err := g.base.executeChatCommandWithModel(ctx, req, resolvedModel, correlationID); err != nil {
-			logger.WithFields("correlation_id", correlationID, "error", err.Error()).Warn("failed to execute CQRS chat command")
-		}
-
-		return processChatCompletion(ctx, g.base, req, func(r *gatewaypb.ChatCompletionResponse) error { return srv.Send(r) })
+			return srv.Send(r)
+		})
 	}
 
-	// Execute CQRS command for chat completion (fallback case)
-	correlationID := correlation.GetCorrelationID(srv.Context())
-	resolvedModel := req.Model
-	if resolvedModel == "" {
-		resolvedModel = g.base.selectOmittedModel(srv.Context())
-		if resolvedModel == "" {
-			return fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider")
-		}
-	}
-	if err := g.base.executeChatCommandWithModel(srv.Context(), req, resolvedModel, correlationID); err != nil {
-		logger.WithFields("correlation_id", correlationID, "error", err.Error()).Warn("failed to execute CQRS chat command")
-	}
+	// NOTE: CQRS command dispatch happens INSIDE processChatCompletion
+	// after model validation succeeds, to avoid creating session.started
+	// events for requests that fail early (e.g., model not found)
 
-	return processChatCompletion(srv.Context(), g.base, req, func(r *gatewaypb.ChatCompletionResponse) error { return srv.Send(r) })
+	// Wrap send callback to add fallback headers if present
+	return processChatCompletion(srv.Context(), g.base, req, func(r *gatewaypb.ChatCompletionResponse) error {
+		// Add fallback headers if fallback was used
+		if r.FallbackInfo != nil && r.FallbackInfo.FallbackUsed {
+			fallbackMD := metadata.New(map[string]string{
+				"x-mf-fallback-used":     "true",
+				"x-mf-requested-model":   r.FallbackInfo.RequestedModel,
+				"x-mf-actual-model":      r.FallbackInfo.ActualModel,
+				"x-mf-fallback-reason":   r.FallbackInfo.FallbackReason,
+				"x-mf-fallback-attempts": fmt.Sprintf("%d", r.FallbackInfo.FallbackAttempts),
+			})
+			srv.SetHeader(fallbackMD)
+			logger.WithFields(
+				"requested_model", r.FallbackInfo.RequestedModel,
+				"actual_model", r.FallbackInfo.ActualModel,
+				"fallback_reason", r.FallbackInfo.FallbackReason,
+			).Warn("Response served via fallback routing (gRPC)")
+		}
+		return srv.Send(r)
+	})
 }
 
 // executeChatCommandWithModel creates and dispatches a CQRS command for chat completion.
@@ -232,7 +310,7 @@ func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb
 	// Get provider for the resolved model
 	provider := s.getProviderForModel(resolvedModel)
 
-	chatCmd := gateway.NewProcessChatCommand(
+	chatCmd := gateway.NewChatCompletionCommand(
 		resolvedModel,
 		provider,
 		messages,

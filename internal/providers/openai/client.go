@@ -61,15 +61,20 @@ type oaContentPart struct {
 }
 
 type oaChatRequest struct {
-	Model       string                 `json:"model"`
-	Messages    []oaChatMessage        `json:"messages"`
-	Temperature float64                `json:"temperature,omitempty"`
-	TopP        float64                `json:"top_p,omitempty"`
-	MaxTokens   int                    `json:"max_tokens,omitempty"`
-	Stop        []string               `json:"stop,omitempty"`
-	Stream      bool                   `json:"stream,omitempty"`
-	Store       bool                   `json:"store,omitempty"`
-	Metadata    map[string]interface{} `json:"metadata,omitempty"`
+	Model         string                 `json:"model"`
+	Messages      []oaChatMessage        `json:"messages"`
+	Temperature   float64                `json:"temperature,omitempty"`
+	TopP          float64                `json:"top_p,omitempty"`
+	MaxTokens     int                    `json:"max_tokens,omitempty"`
+	Stop          []string               `json:"stop,omitempty"`
+	Stream        bool                   `json:"stream,omitempty"`
+	StreamOptions *oaStreamOptions       `json:"stream_options,omitempty"`
+	Store         bool                   `json:"store,omitempty"`
+	Metadata      map[string]interface{} `json:"metadata,omitempty"`
+}
+
+type oaStreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }
 
 type oaChatChoice struct {
@@ -183,6 +188,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	}
 	payload := toOAChatRequest(req)
 	payload.Stream = true
+	payload.StreamOptions = &oaStreamOptions{IncludeUsage: true}
 	buf, _ := json.Marshal(payload)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
 	if err != nil {
@@ -222,11 +228,26 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				} `json:"delta"`
 				FinishReason string `json:"finish_reason"`
 			} `json:"choices"`
+			Usage *struct {
+				PromptTokens     int `json:"prompt_tokens"`
+				CompletionTokens int `json:"completion_tokens"`
+				TotalTokens      int `json:"total_tokens"`
+			} `json:"usage,omitempty"`
 		}
 		if err := json.Unmarshal([]byte(data), &partial); err != nil {
 			return err
 		}
 		chunk := gw.ChatResponseChunk{ID: partial.ID, Created: time.Unix(partial.Created, 0).UTC(), Model: partial.Model}
+
+		// Extract usage if present (typically in final chunk)
+		if partial.Usage != nil {
+			chunk.Usage = &gw.Usage{
+				PromptTokens:     partial.Usage.PromptTokens,
+				CompletionTokens: partial.Usage.CompletionTokens,
+				TotalTokens:      partial.Usage.TotalTokens,
+			}
+		}
+
 		for _, ch := range partial.Choices {
 			var parts []gw.ContentPart
 			switch v := ch.Delta.Content.(type) {

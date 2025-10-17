@@ -1,4 +1,4 @@
-import { ui } from '@everstack/ui';
+import { Loader2, ui } from '@everstack/ui';
 import type { ReactNode } from 'react';
 
 const { Table, TableHeader, TableHead, TableRow, TableCell, TableBody } = ui;
@@ -15,7 +15,8 @@ interface ResponsiveTableProps<T = any> {
     columns: ColumnConfig[];
     data: T[];
     onRowClick?: (row: T) => void;
-    emptyMessage?: string;
+    isLoading?: boolean;
+    emptyMessage?: string | ReactNode;
     minTableWidth?: string;
     rowClassName?: string;
     renderRow?: (row: T, columns: ColumnConfig[]) => ReactNode;
@@ -25,6 +26,7 @@ export function ResponsiveTable<T = any>({
     columns,
     data,
     onRowClick,
+    isLoading = false,
     emptyMessage = 'No data found.',
     minTableWidth = '800px',
     rowClassName = '',
@@ -61,17 +63,26 @@ export function ResponsiveTable<T = any>({
                 <div className='flex-1 overflow-y-auto scrollbar-macos'>
                     <Table className='w-full'>
                         <TableBody className='w-full'>
+                            {
+                                isLoading && (
+                                    <TableRow className='w-full flex items-center h-full justify-center border-b border-brand-main-500'>
+                                        <TableCell colSpan={columns.length} className='h-full flex items-center justify-center text-center text-white/70'>
+                                            <Loader2 className='w-4 h-4 animate-spin text-white/70' />
+                                        </TableCell>
+                                    </TableRow>
+                                )
+                            }
                             {data.length === 0 ? (
                                 <TableRow className='w-full border-b border-brand-main-500'>
-                                    <TableCell colSpan={columns.length} className='h-[400px] text-center text-white/70'>
-                                        {emptyMessage}
+                                    <TableCell colSpan={columns.length} className='h-full text-center text-white/70'>
+                                        {typeof emptyMessage === 'string' ? <span className='text-white/70'>{emptyMessage}</span> : emptyMessage}
                                     </TableCell>
                                 </TableRow>
                             ) : (
                                 data.map((row, rowIdx) => (
                                     <TableRow
                                         key={rowIdx}
-                                        className={`w-full border-b border-white/5 py-1 grid ${rowClassName} ${onRowClick ? 'cursor-pointer hover:bg-white/5' : ''
+                                        className={`w-full border-b border-white/5 py-0 grid ${rowClassName} ${onRowClick ? 'cursor-pointer hover:bg-brand-main-500/30' : ''
                                             }`}
                                         style={{ gridTemplateColumns: gridTemplate }}
                                         onClick={() => onRowClick?.(row)}

@@ -25,14 +25,14 @@ func NewChatCommandHandler() *ChatCommandHandler {
 
 // CommandType returns the command type this handler processes.
 func (h *ChatCommandHandler) CommandType() string {
-	return "ProcessChat"
+	return "ChatCompletion"
 }
 
-// Handle processes a ProcessChatCommand and produces events.
+// Handle processes a ChatCompletionCommand and produces events.
 func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) ([]database.Event, error) {
-	chatCmd, ok := cmd.(*gateway.ProcessChatCommand)
+	chatCmd, ok := cmd.(*gateway.ChatCompletionCommand)
 	if !ok {
-		return nil, fmt.Errorf("invalid command type, expected ProcessChatCommand")
+		return nil, fmt.Errorf("invalid command type, expected ChatCompletionCommand")
 	}
 
 	correlationID := correlation.GetCorrelationID(ctx)
@@ -133,9 +133,131 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 		"command_id", chatCmd.ID,
 		"event_count", len(events),
 		"correlation_id", correlationID,
-	).Info("chat command processed, events generated")
+	).WithCategory(logger.CategoryOperational).Info("chat command processed, events generated")
 
 	return events, nil
+}
+
+// EmitModelNotFoundEvent creates an event when a requested model is not found/activated.
+// This should be called from the gateway processor when a model resolution fails.
+func EmitModelNotFoundEvent(ctx context.Context, requestedModel, userID, apiKeyHash, correlationID string) database.Event {
+	now := time.Now()
+	payload := map[string]interface{}{
+		"requested_model": requestedModel,
+		"user_id":         userID,
+		"api_key_hash":    apiKeyHash,
+		"correlation_id":  correlationID,
+		"timestamp":       now.Format(time.RFC3339),
+		"error_type":      "model_not_found",
+	}
+
+	payloadData, _ := json.Marshal(payload)
+	return database.Event{
+		ID:        uuid.New().String(),
+		Type:      "model.not_found",
+		Stream:    "model-errors",
+		Payload:   payloadData,
+		CreatedAt: now.Unix(),
+	}
+}
+
+// EmitFallbackTriggeredEvent creates an event when fallback routing is initiated.
+func EmitFallbackTriggeredEvent(ctx context.Context, requestedModel, reason, userID, apiKeyHash, correlationID string) database.Event {
+	now := time.Now()
+	payload := map[string]interface{}{
+		"requested_model": requestedModel,
+		"fallback_reason": reason,
+		"user_id":         userID,
+		"api_key_hash":    apiKeyHash,
+		"correlation_id":  correlationID,
+		"timestamp":       now.Format(time.RFC3339),
+	}
+
+	payloadData, _ := json.Marshal(payload)
+	return database.Event{
+		ID:        uuid.New().String(),
+		Type:      "fallback.triggered",
+		Stream:    "fallback-routing",
+		Payload:   payloadData,
+		CreatedAt: now.Unix(),
+	}
+}
+
+// EmitFallbackSucceededEvent creates an event when fallback routing succeeds.
+func EmitFallbackSucceededEvent(ctx context.Context, requestedModel, actualModel, reason string, attempts int32, userID, apiKeyHash, correlationID string, durationMs int64) database.Event {
+	now := time.Now()
+	payload := map[string]interface{}{
+		"requested_model":   requestedModel,
+		"actual_model":      actualModel,
+		"fallback_reason":   reason,
+		"fallback_attempts": attempts,
+		"duration_ms":       durationMs,
+		"user_id":           userID,
+		"api_key_hash":      apiKeyHash,
+		"correlation_id":    correlationID,
+		"timestamp":         now.Format(time.RFC3339),
+		"success":           true,
+	}
+
+	payloadData, _ := json.Marshal(payload)
+	return database.Event{
+		ID:        uuid.New().String(),
+		Type:      "fallback.succeeded",
+		Stream:    "fallback-routing",
+		Payload:   payloadData,
+		CreatedAt: now.Unix(),
+	}
+}
+
+// EmitFallbackFailedEvent creates an event when all fallback attempts are exhausted.
+func EmitFallbackFailedEvent(ctx context.Context, requestedModel, reason string, attempts int32, userID, apiKeyHash, correlationID string, lastError string) database.Event {
+	now := time.Now()
+	payload := map[string]interface{}{
+		"requested_model":   requestedModel,
+		"fallback_reason":   reason,
+		"fallback_attempts": attempts,
+		"last_error":        lastError,
+		"user_id":           userID,
+		"api_key_hash":      apiKeyHash,
+		"correlation_id":    correlationID,
+		"timestamp":         now.Format(time.RFC3339),
+		"success":           false,
+	}
+
+	payloadData, _ := json.Marshal(payload)
+	return database.Event{
+		ID:        uuid.New().String(),
+		Type:      "fallback.failed",
+		Stream:    "fallback-routing",
+		Payload:   payloadData,
+		CreatedAt: now.Unix(),
+	}
+}
+
+// EmitSessionErrorEvent creates an event when a chat session fails before processing starts.
+// This tracks early failures like model not found, validation errors, etc.
+func EmitSessionErrorEvent(ctx context.Context, sessionID, requestedModel, errorType, errorMessage, userID, apiKeyHash, correlationID string) database.Event {
+	now := time.Now()
+	payload := map[string]interface{}{
+		"session_id":      sessionID,
+		"requested_model": requestedModel,
+		"error_type":      errorType,
+		"error_message":   errorMessage,
+		"user_id":         userID,
+		"api_key_hash":    apiKeyHash,
+		"correlation_id":  correlationID,
+		"timestamp":       now.Format(time.RFC3339),
+		"failed_at":       now.Format(time.RFC3339),
+	}
+
+	payloadData, _ := json.Marshal(payload)
+	return database.Event{
+		ID:        uuid.New().String(),
+		Type:      "chat.session.error",
+		Stream:    "chat-sessions",
+		Payload:   payloadData,
+		CreatedAt: now.Unix(),
+	}
 }
 
 // hashAPIKey creates a consistent hash of the API key for privacy.

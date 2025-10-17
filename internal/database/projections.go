@@ -61,6 +61,16 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 
+	// Chat session error handler
+	if err := pm.bus.Subscribe(
+		"chat-session-error-projection",
+		"chat.session.error",
+		"chat-sessions",
+		pm.handleChatSessionErrorEvent,
+	); err != nil {
+		return err
+	}
+
 	// Model usage projection handler
 	if err := pm.bus.Subscribe(
 		"model-usage-projection",
@@ -95,6 +105,43 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		"api.key.revoked",
 		"api-keys",
 		pm.handleApiKeyRevoked,
+	); err != nil {
+		return err
+	}
+
+	// Fallback routing event handlers
+	if err := pm.bus.Subscribe(
+		"model-not-found-projection",
+		"model.not_found",
+		"model-errors",
+		pm.handleModelNotFoundEvent,
+	); err != nil {
+		return err
+	}
+
+	if err := pm.bus.Subscribe(
+		"fallback-triggered-projection",
+		"fallback.triggered",
+		"fallback-routing",
+		pm.handleFallbackTriggeredEvent,
+	); err != nil {
+		return err
+	}
+
+	if err := pm.bus.Subscribe(
+		"fallback-succeeded-projection",
+		"fallback.succeeded",
+		"fallback-routing",
+		pm.handleFallbackSucceededEvent,
+	); err != nil {
+		return err
+	}
+
+	if err := pm.bus.Subscribe(
+		"fallback-failed-projection",
+		"fallback.failed",
+		"fallback-routing",
+		pm.handleFallbackFailedEvent,
 	); err != nil {
 		return err
 	}
@@ -137,6 +184,34 @@ func (pm *ProjectionManager) handleChatCompletionEvent(ctx context.Context, even
 
 	// Update completion status, duration, token usage, etc.
 	// This could involve updating a materialized table for better performance
+
+	return nil
+}
+
+// handleChatSessionErrorEvent processes chat session error events.
+// These events track failed requests before processing starts.
+func (pm *ProjectionManager) handleChatSessionErrorEvent(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal chat.session.error event: %w", err)
+	}
+
+	logger.WithFields(
+		"event_id", event.ID,
+		"event_type", event.Type,
+		"session_id", payload["session_id"],
+		"requested_model", payload["requested_model"],
+		"error_type", payload["error_type"],
+		"error_message", payload["error_message"],
+		"user_id", payload["user_id"],
+		"api_key_hash", payload["api_key_hash"],
+		"correlation_id", payload["correlation_id"],
+	).Warn("chat session failed before processing")
+
+	// TODO: Track session failure patterns for analytics:
+	// - Count failures by error type
+	// - Identify problematic models/configurations
+	// - Alert on spike in error rates
 
 	return nil
 }
@@ -207,4 +282,121 @@ func (pm *ProjectionManager) handleApiKeyRevoked(ctx context.Context, event Even
 		UPDATE everstack.api_keys SET revoked=TRUE, revoked_at=$2::timestamptz, updated_at=$2::timestamptz WHERE id=$1
 	`, payload["id"], payload["revoked_at"])
 	return err
+}
+
+// handleModelNotFoundEvent processes model.not_found events.
+// This tracks configuration issues where requested models are not activated.
+// Events are automatically persisted to ClickHouse/Postgres via Writer.
+func (pm *ProjectionManager) handleModelNotFoundEvent(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal model.not_found event: %w", err)
+	}
+
+	logger.WithFields(
+		"event_id", event.ID,
+		"event_type", event.Type,
+		"requested_model", payload["requested_model"],
+		"user_id", payload["user_id"],
+		"api_key_hash", payload["api_key_hash"],
+		"correlation_id", payload["correlation_id"],
+		"error_type", payload["error_type"],
+	).Warn("model not found - configuration issue detected")
+
+	// TODO: Create analytics views/queries to:
+	// - Identify frequently requested but unavailable models
+	// - Alert on repeated configuration issues
+	// - Track by user/API key to identify patterns
+
+	return nil
+}
+
+// handleFallbackTriggeredEvent processes fallback.triggered events.
+// This tracks when fallback routing is initiated.
+// Events are automatically persisted to ClickHouse/Postgres via Writer.
+func (pm *ProjectionManager) handleFallbackTriggeredEvent(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal fallback.triggered event: %w", err)
+	}
+
+	logger.WithFields(
+		"event_id", event.ID,
+		"event_type", event.Type,
+		"requested_model", payload["requested_model"],
+		"fallback_reason", payload["fallback_reason"],
+		"user_id", payload["user_id"],
+		"api_key_hash", payload["api_key_hash"],
+		"correlation_id", payload["correlation_id"],
+	).Info("fallback routing triggered")
+
+	// TODO: Create analytics views/queries to:
+	// - Monitor fallback frequency by model and reason
+	// - Alert when fallback rate exceeds threshold
+	// - Track patterns to identify provider issues
+
+	return nil
+}
+
+// handleFallbackSucceededEvent processes fallback.succeeded events.
+// This tracks successful fallback operations and their performance.
+// Events are automatically persisted to ClickHouse/Postgres via Writer.
+func (pm *ProjectionManager) handleFallbackSucceededEvent(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal fallback.succeeded event: %w", err)
+	}
+
+	logger.WithFields(
+		"event_id", event.ID,
+		"event_type", event.Type,
+		"requested_model", payload["requested_model"],
+		"actual_model", payload["actual_model"],
+		"fallback_reason", payload["fallback_reason"],
+		"fallback_attempts", payload["fallback_attempts"],
+		"duration_ms", payload["duration_ms"],
+		"user_id", payload["user_id"],
+		"api_key_hash", payload["api_key_hash"],
+		"correlation_id", payload["correlation_id"],
+		"success", payload["success"],
+	).Info("fallback routing succeeded")
+
+	// TODO: Create analytics views/queries to:
+	// - Calculate cost differences between requested and actual models
+	// - Track fallback performance (attempts, duration)
+	// - Identify most effective fallback paths
+	// - Monitor SLA impact of fallback routing
+
+	return nil
+}
+
+// handleFallbackFailedEvent processes fallback.failed events.
+// This tracks when all fallback attempts are exhausted.
+// Events are automatically persisted to ClickHouse/Postgres via Writer.
+func (pm *ProjectionManager) handleFallbackFailedEvent(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal fallback.failed event: %w", err)
+	}
+
+	logger.WithFields(
+		"event_id", event.ID,
+		"event_type", event.Type,
+		"requested_model", payload["requested_model"],
+		"fallback_reason", payload["fallback_reason"],
+		"fallback_attempts", payload["fallback_attempts"],
+		"last_error", payload["last_error"],
+		"user_id", payload["user_id"],
+		"api_key_hash", payload["api_key_hash"],
+		"correlation_id", payload["correlation_id"],
+		"success", payload["success"],
+	).Error("fallback routing failed - all attempts exhausted")
+
+	// TODO: Build alerting/monitoring on top of persisted events:
+	// - Alert immediately on fallback failures (high priority)
+	// - Track failure patterns to identify systemic issues
+	// - Monitor impact on user experience
+	// - Trigger automatic incident creation for repeated failures
+
+	return nil
 }

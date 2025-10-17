@@ -44,6 +44,11 @@ const (
 	SameOrigin     = "same-origin"
 
 	// Everstack specific headers
-	EverstackApiKey = "x-mf-api-key"
-	EverstackOrgId  = "x-mf-org-id"
+	EverstackApiKey          = "x-mf-api-key"
+	EverstackOrgId           = "x-mf-org-id"
+	EverstackFallbackUsed    = "x-mf-fallback-used"
+	EverstackRequestedModel  = "x-mf-requested-model"
+	EverstackActualModel     = "x-mf-actual-model"
+	EverstackFallbackReason  = "x-mf-fallback-reason"
+	EverstackFallbackAttempt = "x-mf-fallback-attempt"
 )

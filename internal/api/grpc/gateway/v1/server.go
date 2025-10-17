@@ -2,17 +2,18 @@ package v1
 
 import (
 	"context"
+	"encoding/json"
 	"hash/fnv"
 	"net/http"
 	"sort"
 	"strings"
-	"time"
-
 	"sync"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/common"
+	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
@@ -29,9 +30,12 @@ import (
 	_ "github.com/everstacklabs/everstack/internal/providers/ollama"
 	_ "github.com/everstacklabs/everstack/internal/providers/openai"
 	_ "github.com/everstacklabs/everstack/internal/providers/openrouter"
+	"github.com/everstacklabs/everstack/internal/telemetry"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	gatewayconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"go.opentelemetry.io/otel/log"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -55,6 +59,15 @@ type Server struct {
 	defaultModelCache      string
 	defaultModelCacheMutex sync.RWMutex
 
+	// Provider sampling configs from database (provider_name -> sampling params)
+	dbSamplingConfigs      map[string]gw.SamplingParams
+	dbSamplingConfigsMutex sync.RWMutex
+
+	// OpenTelemetry logger provider (nil if OTEL is disabled)
+	otelProvider *sdklog.LoggerProvider
+	// Cached OTEL logger (created once, reused for all requests)
+	otelLogger log.Logger
+
 	mu sync.RWMutex
 }
 
@@ -72,9 +85,10 @@ type GrpcServer struct {
 // CreateServer builds the Connect handler server
 func CreateServer(cfg *validator.GatewayConfig, features *validator.FeaturesConfig) *Server {
 	s := &Server{
-		cfg:        cfg,
-		feat:       features,
-		failedKeys: make(map[string]bool),
+		cfg:               cfg,
+		feat:              features,
+		failedKeys:        make(map[string]bool),
+		dbSamplingConfigs: make(map[string]gw.SamplingParams),
 	}
 	s.bootstrapFromConfig()
 	return s
@@ -82,11 +96,20 @@ func CreateServer(cfg *validator.GatewayConfig, features *validator.FeaturesConf
 
 // CreateServerWithContext builds the Connect handler server with context
 func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, features *validator.FeaturesConfig) *Server {
+	otelProvider := telemetry.GetLoggerProvider(ctx) // Extract OTEL provider from context (nil if not enabled)
+	var otelLogger log.Logger
+	if otelProvider != nil {
+		otelLogger = otelProvider.Logger("everstack-gateway")
+	}
+
 	s := &Server{
-		cfg:        cfg,
-		feat:       features,
-		ctx:        ctx,
-		failedKeys: make(map[string]bool),
+		cfg:               cfg,
+		feat:              features,
+		ctx:               ctx,
+		failedKeys:        make(map[string]bool),
+		dbSamplingConfigs: make(map[string]gw.SamplingParams),
+		otelProvider:      otelProvider,
+		otelLogger:        otelLogger,
 	}
 
 	// Try to load providers from database first (if repos available in context)
@@ -255,6 +278,223 @@ func (s *Server) getCQRSSystem() (*cqrs.System, error) {
 	return cqrs.GetSystemFromContext(s.ctx)
 }
 
+// emitModelNotFoundEvent emits an event when a requested model is not found/activated
+func (s *Server) emitModelNotFoundEvent(ctx context.Context, requestedModel, userID, apiKeyHash, correlationID string) {
+	sys, err := s.getCQRSSystem()
+	if err != nil || sys == nil {
+		return // CQRS is optional, silently skip
+	}
+
+	event := chat.EmitModelNotFoundEvent(ctx, requestedModel, userID, apiKeyHash, correlationID)
+
+	// Persist event to database (ClickHouse/Postgres)
+	if sys.Writer != nil {
+		if err := sys.Writer.Append(ctx, event); err != nil {
+			logger.WithFields("event_type", event.Type, "error", err.Error()).Warn("failed to persist model.not_found event")
+		}
+	}
+
+	// Publish to event bus for in-memory handlers
+	if sys.EventBus != nil {
+		if err := sys.EventBus.Publish(ctx, event); err != nil {
+			logger.WithFields("event_type", event.Type, "error", err.Error()).Warn("failed to publish model.not_found event")
+		} else {
+			logger.WithFields("requested_model", requestedModel, "correlation_id", correlationID).Debug("emitted model.not_found event")
+		}
+	}
+
+	// Operational logging (bridges to OTEL automatically via logger)
+	logger.WithFields(
+		"event_type", "model.not_found",
+		"requested_model", requestedModel,
+		"user_id", userID,
+		"api_key_hash", apiKeyHash,
+		"correlation_id", correlationID,
+		"error_type", "model_not_found",
+	).Warn("model not found - configuration issue")
+}
+
+// emitFallbackTriggeredEvent emits an event when fallback routing is initiated
+func (s *Server) emitFallbackTriggeredEvent(ctx context.Context, requestedModel, reason, userID, apiKeyHash, correlationID string) {
+	sys, err := s.getCQRSSystem()
+	if err != nil || sys == nil {
+		return
+	}
+
+	event := chat.EmitFallbackTriggeredEvent(ctx, requestedModel, reason, userID, apiKeyHash, correlationID)
+
+	// Persist event to database (ClickHouse/Postgres)
+	if sys.Writer != nil {
+		if err := sys.Writer.Append(ctx, event); err != nil {
+			logger.WithFields("event_type", event.Type, "error", err.Error()).Warn("failed to persist fallback.triggered event")
+		}
+	}
+
+	// Publish to event bus for in-memory handlers
+	if sys.EventBus != nil {
+		if err := sys.EventBus.Publish(ctx, event); err != nil {
+			logger.WithFields("event_type", event.Type, "error", err.Error()).Warn("failed to publish fallback.triggered event")
+		} else {
+			logger.WithFields("requested_model", requestedModel, "reason", reason, "correlation_id", correlationID).Debug("emitted fallback.triggered event")
+		}
+	}
+
+	// Operational logging (bridges to OTEL automatically via logger)
+	logger.WithFields(
+		"event_type", "fallback.triggered",
+		"requested_model", requestedModel,
+		"reason", reason,
+		"user_id", userID,
+		"api_key_hash", apiKeyHash,
+		"correlation_id", correlationID,
+	).Info("fallback routing triggered")
+}
+
+// emitFallbackSucceededEvent emits an event when fallback routing succeeds
+func (s *Server) emitFallbackSucceededEvent(ctx context.Context, requestedModel, actualModel, reason string, attempts int32, userID, apiKeyHash, correlationID string, durationMs int64) {
+	sys, err := s.getCQRSSystem()
+	if err != nil || sys == nil {
+		return
+	}
+
+	event := chat.EmitFallbackSucceededEvent(ctx, requestedModel, actualModel, reason, attempts, userID, apiKeyHash, correlationID, durationMs)
+
+	// Persist event to database (ClickHouse/Postgres)
+	if sys.Writer != nil {
+		if err := sys.Writer.Append(ctx, event); err != nil {
+			logger.WithFields("event_type", event.Type, "error", err.Error()).Warn("failed to persist fallback.succeeded event")
+		}
+	}
+
+	// Publish to event bus for in-memory handlers
+	if sys.EventBus != nil {
+		if err := sys.EventBus.Publish(ctx, event); err != nil {
+			logger.WithFields("event_type", event.Type, "error", err.Error()).Warn("failed to publish fallback.succeeded event")
+		} else {
+			logger.WithFields(
+				"requested_model", requestedModel,
+				"actual_model", actualModel,
+				"attempts", attempts,
+				"correlation_id", correlationID,
+			).Info("emitted fallback.succeeded event")
+		}
+	}
+
+	// Operational logging (bridges to OTEL automatically via logger)
+	logger.WithFields(
+		"event_type", "fallback.succeeded",
+		"requested_model", requestedModel,
+		"actual_model", actualModel,
+		"reason", reason,
+		"attempts", attempts,
+		"duration_ms", durationMs,
+		"user_id", userID,
+		"api_key_hash", apiKeyHash,
+		"correlation_id", correlationID,
+	).Info("fallback routing succeeded")
+}
+
+// emitFallbackFailedEvent emits an event when all fallback attempts are exhausted
+func (s *Server) emitFallbackFailedEvent(ctx context.Context, requestedModel, reason string, attempts int32, userID, apiKeyHash, correlationID string, lastError string) {
+	sys, err := s.getCQRSSystem()
+	if err != nil || sys == nil {
+		return
+	}
+
+	event := chat.EmitFallbackFailedEvent(ctx, requestedModel, reason, attempts, userID, apiKeyHash, correlationID, lastError)
+
+	// Persist event to database (ClickHouse/Postgres)
+	if sys.Writer != nil {
+		if err := sys.Writer.Append(ctx, event); err != nil {
+			logger.WithFields("event_type", event.Type, "error", err.Error()).Warn("failed to persist fallback.failed event")
+		}
+	}
+
+	// Publish to event bus for in-memory handlers
+	if sys.EventBus != nil {
+		if err := sys.EventBus.Publish(ctx, event); err != nil {
+			logger.WithFields("event_type", event.Type, "error", err.Error()).Warn("failed to publish fallback.failed event")
+		} else {
+			logger.WithFields(
+				"requested_model", requestedModel,
+				"attempts", attempts,
+				"last_error", lastError,
+				"correlation_id", correlationID,
+			).Error("emitted fallback.failed event")
+		}
+	}
+
+	// Operational logging (bridges to OTEL automatically via logger)
+	logger.WithFields(
+		"event_type", "fallback.failed",
+		"requested_model", requestedModel,
+		"reason", reason,
+		"attempts", attempts,
+		"last_error", lastError,
+		"user_id", userID,
+		"api_key_hash", apiKeyHash,
+		"correlation_id", correlationID,
+	).Error("all fallback attempts exhausted")
+}
+
+// emitSessionErrorEvent emits an event when a chat session fails before processing starts
+func (s *Server) emitSessionErrorEvent(ctx context.Context, sessionID, requestedModel, errorType, errorMessage, userID, apiKeyHash, correlationID, procedureType string) {
+	sys, err := s.getCQRSSystem()
+	if err != nil || sys == nil {
+		return
+	}
+
+	event := chat.EmitSessionErrorEvent(ctx, sessionID, requestedModel, errorType, errorMessage, userID, apiKeyHash, correlationID)
+
+	// Persist event to database (ClickHouse/Postgres)
+	if sys.Writer != nil {
+		if err := sys.Writer.Append(ctx, event); err != nil {
+			logger.WithFields("event_type", event.Type, "error", err.Error()).Warn("failed to persist chat.session.error event")
+		}
+	}
+
+	// Publish to event bus for in-memory handlers
+	if sys.EventBus != nil {
+		if err := sys.EventBus.Publish(ctx, event); err != nil {
+			logger.WithFields("event_type", event.Type, "error", err.Error()).Warn("failed to publish chat.session.error event")
+		} else {
+			logger.WithFields(
+				"session_id", sessionID,
+				"requested_model", requestedModel,
+				"error_type", errorType,
+				"error_message", errorMessage,
+				"correlation_id", correlationID,
+			).Warn("emitted chat.session.error event")
+		}
+	}
+
+	// Operational logging with structured payload for logs dashboard
+	payloadData := map[string]interface{}{
+		"error": map[string]interface{}{
+			"gateway.error.type":    errorType,
+			"gateway.error.message": errorMessage,
+			"gateway.error.model":   requestedModel,
+		},
+		"session": map[string]interface{}{
+			"gateway.session.id": sessionID,
+		},
+		"correlation": map[string]interface{}{
+			"correlation.id": correlationID,
+		},
+		"gateway": map[string]interface{}{
+			"gateway.procedure.type": procedureType,
+		},
+	}
+	payloadJSON, _ := json.Marshal(payloadData)
+
+	logger.WithCategory(logger.CategoryOperational).SetFields(
+		"event", "gateway.error",
+		"command_type", procedureType,
+		"correlation_id", correlationID,
+		"payload", string(payloadJSON),
+	).Error("gateway error - model not found")
+}
+
 // subscribeToProviderEvents subscribes to provider configuration and API key events
 // to automatically refresh providers when changes occur
 func (s *Server) subscribeToProviderEvents() error {
@@ -357,6 +597,7 @@ type FallbackStep struct {
 	TimeoutMs   int      // per-step timeout (ms)
 	BackoffMs   int      // per-attempt backoff (ms)
 	MaxAttempts int      // attempts per alias
+	Name        string   // reason for fallback (e.g., "model_unavailable", "rate_limit")
 }
 
 // fallbackPlan builds an ordered plan of fallback steps based on config factors.
@@ -367,7 +608,11 @@ func (s *Server) fallbackPlan(ctx context.Context) []FallbackStep {
 	steps := make([]FallbackStep, 0)
 	// Default block first if enabled
 	if s.cfg.LoadBalancer.Fallback.Default.Enabled && s.cfg.LoadBalancer.Fallback.Default.Model != "" {
-		steps = append(steps, FallbackStep{Aliases: []string{strings.ToLower(s.cfg.LoadBalancer.Fallback.Default.Model)}, Strategy: "priority"})
+		steps = append(steps, FallbackStep{
+			Aliases:  []string{strings.ToLower(s.cfg.LoadBalancer.Fallback.Default.Model)},
+			Strategy: "priority",
+			Name:     "default_fallback",
+		})
 	}
 	// Factors ordered by priority asc
 	factors := append([]validator.FallbackFactorConfig(nil), s.cfg.LoadBalancer.Fallback.Factors...)
@@ -384,7 +629,14 @@ func (s *Server) fallbackPlan(ctx context.Context) []FallbackStep {
 		}
 		switch strings.ToLower(f.Strategy) {
 		case "parallel":
-			steps = append(steps, FallbackStep{Aliases: aliases, Strategy: "parallel", TimeoutMs: f.TimeoutMs, BackoffMs: f.BackoffMs, MaxAttempts: f.MaxAttempts})
+			steps = append(steps, FallbackStep{
+				Aliases:     aliases,
+				Strategy:    "parallel",
+				TimeoutMs:   f.TimeoutMs,
+				BackoffMs:   f.BackoffMs,
+				MaxAttempts: f.MaxAttempts,
+				Name:        f.Name,
+			})
 		case "round_robin":
 			// rotate per request using correlation ID
 			rot := 0
@@ -398,12 +650,26 @@ func (s *Server) fallbackPlan(ctx context.Context) []FallbackStep {
 			rotAliases := append(aliases[rot:], aliases[:rot]...)
 			// enqueue sequentially after rotation
 			for _, a := range rotAliases {
-				steps = append(steps, FallbackStep{Aliases: []string{a}, Strategy: "priority", TimeoutMs: f.TimeoutMs, BackoffMs: f.BackoffMs, MaxAttempts: f.MaxAttempts})
+				steps = append(steps, FallbackStep{
+					Aliases:     []string{a},
+					Strategy:    "priority",
+					TimeoutMs:   f.TimeoutMs,
+					BackoffMs:   f.BackoffMs,
+					MaxAttempts: f.MaxAttempts,
+					Name:        f.Name,
+				})
 			}
 		default:
 			// priority: enqueue sequential one-by-one
 			for _, a := range aliases {
-				steps = append(steps, FallbackStep{Aliases: []string{a}, Strategy: "priority", TimeoutMs: f.TimeoutMs, BackoffMs: f.BackoffMs, MaxAttempts: f.MaxAttempts})
+				steps = append(steps, FallbackStep{
+					Aliases:     []string{a},
+					Strategy:    "priority",
+					TimeoutMs:   f.TimeoutMs,
+					BackoffMs:   f.BackoffMs,
+					MaxAttempts: f.MaxAttempts,
+					Name:        f.Name,
+				})
 			}
 		}
 	}

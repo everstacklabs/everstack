@@ -9,11 +9,16 @@ import (
 	"sync/atomic"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/retrypolicy"
+	"github.com/everstacklabs/everstack/internal/telemetry"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -46,6 +51,18 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	}
 	// Ensure a server-side correlation ID exists for this request
 	ctx, _ = correlation.EnsureCorrelationID(ctx)
+
+	// Extract correlation ID for consistent use across all events
+	correlationID := correlation.GetCorrelationID(ctx)
+
+	// Start distributed trace span for gateway request
+	ctx, span := telemetry.StartGatewaySpan(ctx, "gateway.chat.completion",
+		telemetry.WithRequestID(correlationID),
+	)
+	defer span.End()
+
+	startTime := time.Now()
+
 	// Inject sticky key from gRPC metadata if configured
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
 		ctx = base.withKeySourceFromMetadata(ctx, md)
@@ -55,13 +72,36 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	if model == "" {
 		model = base.selectOmittedModel(ctx)
 		if model == "" {
-			return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider"))
+			err := connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider"))
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "no default model configured")
+			return err
 		}
 	}
+
+	// Add model to span
+	span.SetAttributes(
+		attribute.String("model.requested", model),
+	)
+
 	// build normalized request
 	norm := toGatewayRequest(req)
 	norm.Model = model
-	norm.Sampling = base.samplingForModel(norm.Model)
+
+	// Apply sampling params: database/config settings always take precedence if set
+	configSampling := base.samplingForModel(norm.Model)
+	if configSampling.Temperature != 0 {
+		norm.Sampling.Temperature = configSampling.Temperature
+	}
+	if configSampling.TopP != 0 {
+		norm.Sampling.TopP = configSampling.TopP
+	}
+	if configSampling.MaxTokens != 0 {
+		norm.Sampling.MaxTokens = configSampling.MaxTokens
+	}
+	if len(configSampling.Stop) > 0 {
+		norm.Sampling.Stop = configSampling.Stop
+	}
 	// Presence-based defaulting: request overrides; else default to features
 	defaultStream := false
 	if base.feat != nil {
@@ -83,6 +123,45 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	if len(norm.Messages) == 0 {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("messages must contain at least 1 message"))
 	}
+
+	// Validate model exists BEFORE dispatching command
+	// This prevents session.started events for model-not-found errors
+	if base.router != nil {
+		_, _, err := base.router.ResolveWithContext(ctx, model)
+		if err != nil {
+			// Model not found - emit session.error AND model.not_found events
+			userID := base.extractUserID(ctx)
+			apiKeyHash := chat.HashAPIKey(base.extractAPIKey(ctx))
+			sessionID := correlationID // Use correlation ID as session ID for failed requests
+
+			// Emit session.error event for complete audit trail
+			base.emitSessionErrorEvent(ctx, sessionID, model, "model_not_found", err.Error(), userID, apiKeyHash, correlationID, "ChatCompletion")
+
+			// Also emit model.not_found event for specific model tracking
+			base.emitModelNotFoundEvent(ctx, model, userID, apiKeyHash, correlationID)
+
+			return connect.NewError(connect.CodeNotFound, err)
+		}
+	}
+
+	// Execute CQRS command for chat completion NOW (after validation, before processing)
+	// This ensures session.started events only fire for valid requests that will be processed
+	if err := base.executeChatCommandWithModel(ctx, req, model, correlationID); err != nil {
+		logger.WithCategory(logger.CategoryOperational).SetFields("correlation_id", correlationID, "error", err.Error()).Warn("failed to execute CQRS chat command")
+	}
+
+	// Operational logging (bridges to OTEL automatically via logger)
+	userID := base.extractUserID(ctx)
+	apiKeyHash := chat.HashAPIKey(base.extractAPIKey(ctx))
+	logger.WithFields(
+		"correlation_id", correlationID,
+		"model", model,
+		"user_id", userID,
+		"api_key_hash", apiKeyHash,
+		"stream", norm.Stream,
+		"message_count", len(norm.Messages),
+	).Info("chat completion request processing")
+
 	if norm.Stream {
 		// Streaming: mid-stream fallback with per-step timeout/backoff/attempts
 		steps := base.fallbackPlan(ctx)
@@ -130,7 +209,13 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							"alias", alias,
 							"attempt", a,
 							"elapsed_ms", elapsed.Milliseconds(),
-						).Info("metric: stream success")
+							"correlation_id", correlationID,
+							"requested_model", model,
+							"actual_model", alias,
+							"user_id", userID,
+							"api_key_hash", apiKeyHash,
+						).Info("chat completion succeeded")
+
 						return nil
 					}
 					lastErr = err
@@ -143,7 +228,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 					// If auth error on first attempt, try key rotation before giving up on this alias
 					if a == 1 && retrypolicy.IsAuthenticationError(err) {
-						logger.WithFields("alias", alias, "error", err.Error()).Info("gateway: stream auth error, attempting key rotation")
+						logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "error", err.Error()).Info("gateway: stream auth error, attempting key rotation")
 						maxKeyRotations := 10
 						for keyRotation := 0; keyRotation < maxKeyRotations; keyRotation++ {
 							rotated, currentKeyID := base.attemptKeyRotation(ctx, alias)
@@ -155,7 +240,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							}
 
 							// Retry with rotated key
-							logger.WithFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream retrying with rotated key")
+							logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream retrying with rotated key")
 							tx2 := ctx
 							var cancel2 context.CancelFunc = func() {}
 							if step.TimeoutMs > 0 {
@@ -172,14 +257,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 								if currentKeyID != "" {
 									base.clearFailedKey(currentKeyID)
 								}
-								logger.WithFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream success after key rotation")
+								logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream success after key rotation")
 								return nil
 							}
 
 							if !retrypolicy.IsAuthenticationError(err) {
 								break // Different error, stop rotating
 							}
-							logger.WithFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream key rotation failed")
+							logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream key rotation failed")
 						}
 						// After all rotations, update lastErr and break to next alias
 						lastErr = err
@@ -207,21 +292,69 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		"lb_key_source", base.cfg.LoadBalancer.KeySource,
 		"fallback_chain", base.fallbackAliasOrder(ctx),
 	).Debug("gateway: primary selection")
+
+	requestedModel := model // Store for fallback tracking
 	resp, err := gw.HandleChat(ctx, base.router, norm)
 	if err == nil {
+		// Success - record metrics on span
+		latencyMs := time.Since(startTime).Milliseconds()
+		span.SetAttributes(
+			attribute.String("model.served", resp.Model),
+			attribute.String("provider", telemetry.GetProviderForModel(resp.Model)),
+			attribute.Int64("latency_ms", latencyMs),
+			attribute.Bool("fallback.triggered", false),
+		)
+
+		// Record token usage if available
+		if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
+			telemetry.RecordLLMMetrics(span,
+				int64(resp.Usage.PromptTokens),
+				int64(resp.Usage.CompletionTokens),
+				0.0, // Cost calculation not implemented yet
+				latencyMs,
+			)
+		}
+
+		span.SetStatus(codes.Ok, "success")
 		return send(toProtoResponse(resp))
+	}
+
+	// Check if this is a model not found error - these should NOT trigger fallback
+	// Model not found means configuration issue, not a transient error
+	// NOTE: With early validation (line 95), this should rarely be reached for model-not-found
+	// but serves as a safety net for edge cases
+	if gw.IsNonRetriableError(err) {
+		logger.WithFields(
+			"model", model,
+			"error", err.Error(),
+			"correlation_id", correlationID,
+		).Error("gateway: non-retriable error - failing fast without fallback")
+
+		// Only emit model.not_found event if it's actually a model-not-found error
+		// (not other non-retriable errors like malformed requests)
+		if gw.IsModelNotFoundError(err) {
+			userID := base.extractUserID(ctx)
+			apiKeyHash := chat.HashAPIKey(base.extractAPIKey(ctx))
+			base.emitModelNotFoundEvent(ctx, model, userID, apiKeyHash, correlationID)
+		}
+
+		// Record error on span
+		telemetry.RecordError(span, err)
+		span.SetStatus(codes.Error, "non-retriable error")
+
+		return connect.NewError(connect.CodeNotFound, err)
 	}
 
 	// If auth error, attempt key rotation before provider fallback
 	if retrypolicy.IsAuthenticationError(err) {
-		logger.WithFields("model", model, "error", err.Error()).Info("gateway: authentication error detected, attempting key rotation")
+		logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "error", err.Error()).Info("gateway: authentication error detected, attempting key rotation")
 
 		// Try rotating through all available keys for this provider
 		maxKeyRotations := 10 // Prevent infinite loop
 		for keyRotation := 0; keyRotation < maxKeyRotations; keyRotation++ {
 			rotated, currentKeyID := base.attemptKeyRotation(ctx, model)
 			if !rotated {
-				logger.Info("gateway: no more keys available for rotation, proceeding to provider fallback")
+				logger.WithCategory(logger.CategoryOperational).Info("gateway: no more keys available for rotation, proceeding to provider fallback")
 				break
 			}
 
@@ -231,7 +364,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			}
 
 			// Retry with rotated provider
-			logger.WithFields("model", model, "rotation_attempt", keyRotation+1).Info("gateway: retrying with rotated key")
+			logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "rotation_attempt", keyRotation+1).Info("gateway: retrying with rotated key")
 			resp, err = gw.HandleChat(ctx, base.router, norm)
 			if err == nil {
 				// Success! Clear the failed key marker for next request
@@ -243,16 +376,25 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 			// Check if still auth error
 			if !retrypolicy.IsAuthenticationError(err) {
-				logger.WithFields("model", model, "error", err.Error()).Info("gateway: non-auth error after key rotation")
+				logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "error", err.Error()).Info("gateway: non-auth error after key rotation")
 				break // Different error type, proceed to fallback
 			}
 
-			logger.WithFields("model", model, "rotation_attempt", keyRotation+1, "error", err.Error()).Info("gateway: key rotation attempt failed")
+			logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "rotation_attempt", keyRotation+1, "error", err.Error()).Info("gateway: key rotation attempt failed")
 		}
 	}
 
 	// Build fallback plan (supports priority, round_robin, parallel)
 	plan := base.fallbackPlan(ctx)
+	fallbackAttempts := int32(0)
+	fallbackStartTime := time.Now()
+
+	// Mark that fallback was triggered
+	span.SetAttributes(attribute.Bool("fallback.triggered", true))
+	span.AddEvent("fallback.started", trace.WithAttributes(attribute.String("reason", "primary model failed")))
+
+	// User info already extracted earlier for OTEL logging
+
 	for _, step := range plan {
 		if len(step.Aliases) == 0 {
 			continue
@@ -287,7 +429,29 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			select {
 			case rr := <-resCh:
 				cancel()
-				return send(toProtoResponse(rr))
+				fallbackAttempts++
+				durationMs := time.Since(fallbackStartTime).Milliseconds()
+				logger.WithFields(
+					"requested_model", requestedModel,
+					"fallback_model", rr.Model,
+					"fallback_reason", step.Name,
+					"attempts", fallbackAttempts,
+					"correlation_id", correlationID,
+				).Warn("gateway: fallback succeeded (parallel strategy)")
+
+				// Emit fallback succeeded event
+				base.emitFallbackSucceededEvent(ctx, requestedModel, rr.Model, step.Name, fallbackAttempts, userID, apiKeyHash, correlationID, durationMs)
+
+				// Record fallback success on span
+				telemetry.AddFallbackEvent(span, int(fallbackAttempts), telemetry.GetProviderForModel(rr.Model), "parallel strategy succeeded")
+				span.SetAttributes(
+					attribute.String("model.served", rr.Model),
+					attribute.String("provider", telemetry.GetProviderForModel(rr.Model)),
+					attribute.Int("fallback.attempts", int(fallbackAttempts)),
+				)
+				span.SetStatus(codes.Ok, "fallback succeeded")
+
+				return send(attachFallbackInfo(toProtoResponse(rr), requestedModel, rr.Model, step.Name, fallbackAttempts))
 			case <-tx.Done():
 				// timeout/cancel without success; proceed to next step
 				cancel()
@@ -318,13 +482,33 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						cancel()
 					}
 					elapsed := time.Since(start)
+					fallbackAttempts++
+					durationMs := time.Since(fallbackStartTime).Milliseconds()
 					logger.WithFields(
 						"metric", "gateway_unary_success_latency_ms",
+						"requested_model", requestedModel,
+						"fallback_model", alias,
+						"fallback_reason", step.Name,
 						"alias", alias,
 						"attempt", a,
 						"elapsed_ms", elapsed.Milliseconds(),
-					).Info("metric: unary success")
-					return send(toProtoResponse(rr))
+						"correlation_id", correlationID,
+					).Warn("gateway: fallback succeeded (priority/round_robin strategy)")
+
+					// Emit fallback succeeded event
+					base.emitFallbackSucceededEvent(ctx, requestedModel, rr.Model, step.Name, fallbackAttempts, userID, apiKeyHash, correlationID, durationMs)
+
+					// Record fallback success on span
+					telemetry.AddFallbackEvent(span, int(fallbackAttempts), telemetry.GetProviderForModel(rr.Model), step.Name+" strategy succeeded")
+					span.SetAttributes(
+						attribute.String("model.served", rr.Model),
+						attribute.String("provider", telemetry.GetProviderForModel(rr.Model)),
+						attribute.Int("fallback.attempts", int(fallbackAttempts)),
+						attribute.Int64("latency_ms", elapsed.Milliseconds()),
+					)
+					span.SetStatus(codes.Ok, "fallback succeeded")
+
+					return send(attachFallbackInfo(toProtoResponse(rr), requestedModel, rr.Model, step.Name, fallbackAttempts))
 				} else {
 					last = e
 					if cancel != nil {
@@ -350,6 +534,31 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			}
 		}
 	}
+	// All fallback attempts exhausted - emit failure event
+	if fallbackAttempts > 0 {
+		lastError := "all fallback models exhausted"
+		if err != nil {
+			lastError = err.Error()
+		}
+		base.emitFallbackFailedEvent(ctx, requestedModel, "fallback_exhausted", fallbackAttempts, userID, apiKeyHash, correlationID, lastError)
+		logger.WithFields(
+			"requested_model", requestedModel,
+			"attempts", fallbackAttempts,
+			"correlation_id", correlationID,
+		).Error("gateway: all fallback attempts failed")
+
+		// Record fallback failure on span
+		span.SetAttributes(
+			attribute.Int("fallback.attempts", int(fallbackAttempts)),
+		)
+	}
+
+	// Record final error on span
+	if err != nil {
+		telemetry.RecordError(span, err)
+		span.SetStatus(codes.Error, "request failed")
+	}
+
 	// return original error if all failed
 	return err
 }

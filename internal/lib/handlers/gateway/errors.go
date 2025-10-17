@@ -1,6 +1,9 @@
 package gateway
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // ErrNotImplemented is returned when a provider capability isn't implemented.
 type ErrNotImplemented string
@@ -15,3 +18,29 @@ type RouterError struct {
 }
 
 func (e RouterError) Error() string { return e.Message }
+
+// ErrModelNotFound is returned when the requested model is not available or not activated.
+// This is a non-retriable error that should NOT trigger fallback to other models.
+type ErrModelNotFound struct {
+	RequestedModel string
+	Message        string
+}
+
+func (e *ErrModelNotFound) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("model not found: %s (%s)", e.RequestedModel, e.Message)
+	}
+	return fmt.Sprintf("model not found or not activated: %s", e.RequestedModel)
+}
+
+// IsModelNotFoundError checks if an error is a model not found error.
+func IsModelNotFoundError(err error) bool {
+	var modelNotFoundErr *ErrModelNotFound
+	return errors.As(err, &modelNotFoundErr)
+}
+
+// IsNonRetriableError checks if an error should NOT trigger fallback.
+// Model not found errors are configuration issues and should fail fast.
+func IsNonRetriableError(err error) bool {
+	return IsModelNotFoundError(err)
+}

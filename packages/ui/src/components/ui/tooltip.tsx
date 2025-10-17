@@ -60,7 +60,7 @@ export function Tooltip({
           sideOffset={8}
           side={side}
           className={cn(
-            "data-[state=delayed-open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=delayed-open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=delayed-open]:zoom-in-95 pointer-events-auto z-[99] items-center overflow-hidden rounded-xl border border-brand-main-500 bg-brand-main-600 shadow-sm",
+            "data-[state=delayed-open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=delayed-open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=delayed-open]:zoom-in-95 pointer-events-auto z-[99] items-center overflow-hidden rounded border border-white/5 bg-brand-main-600 shadow-sm",
             contentClassName
           )}
           collisionPadding={8}
@@ -69,7 +69,7 @@ export function Tooltip({
           {typeof content === "string" ? (
             <span
               className={cn(
-                "block max-w-xs text-pretty px-4 py-2 text-center text-sm text-white"
+                "block max-w-xs text-pretty px-2 py-1 text-center text-xs text-white"
               )}
             >
               {content}

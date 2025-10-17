@@ -67,6 +67,15 @@ server:
       max_size: 100
       interval: "10s"
 
+    # OpenTelemetry logging configuration (logs to OTLP collector -> ClickHouse)
+    otel:
+      enabled: false # Disabled by default for self-hosted
+      collector_url: "localhost:4317" # OTLP collector gRPC endpoint
+      service_name: "everstack-gateway"
+      tenant_id: "" # Will be set per deployment
+      tenant_type: "self_hosted" # self_hosted or cloud
+      instance_owner: "user" # user or everstack
+
   # TLS configuration
   tls:
     enabled: false

@@ -135,3 +135,29 @@ type RealTimeMetricsReadModel struct {
 	LoadBalancerStatus  LoadBalancerSnapshot   `json:"load_balancer_status"`
 	ProviderHealthCheck []ProviderHealthStatus `json:"provider_health_check"`
 }
+
+// RequestLogReadModel represents a single gateway request log (grouped by correlation_id)
+type RequestLogReadModel struct {
+	CorrelationID    string  `json:"correlation_id" db:"correlation_id"`
+	Timestamp        string  `json:"timestamp" db:"timestamp"`
+	FirstTimestamp   string  `json:"first_timestamp" db:"first_timestamp"`
+	CommandType      string  `json:"command_type" db:"command_type"`
+	Provider         string  `json:"provider" db:"provider"`
+	Model            string  `json:"model" db:"model"`
+	LatencyMs        int64   `json:"latency_ms" db:"latency_ms"`
+	PromptTokens     int64   `json:"prompt_tokens" db:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens" db:"completion_tokens"`
+	TotalTokens      int64   `json:"total_tokens" db:"total_tokens"`
+	Cost             float64 `json:"cost" db:"cost"`
+	Status           string  `json:"status" db:"status"` // "success", "error", "pending"
+	Severity         string  `json:"severity" db:"severity"`
+	LogEvent         string  `json:"log_event" db:"log_event"`
+	Stream           bool    `json:"stream" db:"stream"`      // Whether this was a streaming request
+	Payload          string  `json:"payload" db:"payload"`    // JSON string
+	RequestText      string  `json:"request_text,omitempty"`  // Extracted request text
+	ResponseText     string  `json:"response_text,omitempty"` // Extracted response text
+	TraceID          string  `json:"trace_id" db:"trace_id"`
+	SpanID           string  `json:"span_id" db:"span_id"`
+	TenantID         string  `json:"tenant_id" db:"tenant_id"`
+	TenantType       string  `json:"tenant_type" db:"tenant_type"`
+}

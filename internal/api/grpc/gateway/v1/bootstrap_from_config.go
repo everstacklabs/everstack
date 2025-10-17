@@ -122,6 +122,25 @@ func (s *Server) bootstrapFromConfig() {
 
 func (s *Server) samplingForModel(model string) gw.SamplingParams {
 	var out gw.SamplingParams
+
+	// First, check if we have DB sampling configs for this model's provider
+	if s.router != nil {
+		_, route, err := s.router.Resolve(model)
+		if err == nil {
+			s.dbSamplingConfigsMutex.RLock()
+			if dbConfig, ok := s.dbSamplingConfigs[route.ProviderName]; ok {
+				s.dbSamplingConfigsMutex.RUnlock()
+				// Use DB config values
+				out = dbConfig
+				logger.Debugf("gateway: using DB sampling config for model %s (provider %s): max_tokens=%d",
+					model, route.ProviderName, out.MaxTokens)
+				return out
+			}
+			s.dbSamplingConfigsMutex.RUnlock()
+		}
+	}
+
+	// Fallback to YAML config if no DB config found
 	if s.cfg == nil {
 		return out
 	}
@@ -132,6 +151,8 @@ func (s *Server) samplingForModel(model string) gw.SamplingParams {
 				out.TopP = mc.TopP
 				out.MaxTokens = mc.MaxTokens
 				out.Stop = mc.Stop
+				logger.Debugf("gateway: using YAML sampling config for model %s: max_tokens=%d",
+					model, out.MaxTokens)
 				return out
 			}
 		}
@@ -152,6 +173,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	modelMap := map[string]string{}
 	modelRoutes := map[string]gw.ModelRoute{}
 	aggregated := make(map[string]*factory.AggregatedInput)
+	dbSamplingConfigs := make(map[string]gw.SamplingParams)
 
 	// Load whitelisted models from catalog service for validation
 	var allowed map[string]map[string]struct{}
@@ -208,6 +230,42 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 
 		// Add models
 		agg.Models = append(agg.Models, filtered...)
+
+		// Parse sampling configs from custom_settings
+		if len(config.CustomSettings) > 0 {
+			var samplingParams gw.SamplingParams
+
+			// Parse max_tokens
+			if maxTokensStr, ok := config.CustomSettings["max_tokens"]; ok {
+				var maxTokens int
+				if _, err := fmt.Sscanf(maxTokensStr, "%d", &maxTokens); err == nil && maxTokens > 0 {
+					samplingParams.MaxTokens = maxTokens
+				}
+			}
+
+			// Parse temperature
+			if tempStr, ok := config.CustomSettings["temperature"]; ok {
+				var temperature float64
+				if _, err := fmt.Sscanf(tempStr, "%f", &temperature); err == nil {
+					samplingParams.Temperature = temperature
+				}
+			}
+
+			// Parse top_p
+			if topPStr, ok := config.CustomSettings["top_p"]; ok {
+				var topP float64
+				if _, err := fmt.Sscanf(topPStr, "%f", &topP); err == nil {
+					samplingParams.TopP = topP
+				}
+			}
+
+			// Store sampling config if any params were set
+			if samplingParams.MaxTokens > 0 || samplingParams.Temperature > 0 || samplingParams.TopP > 0 {
+				dbSamplingConfigs[provider] = samplingParams
+				logger.Debugf("gateway: loaded sampling config for provider %s: max_tokens=%d, temperature=%.2f, top_p=%.2f",
+					provider, samplingParams.MaxTokens, samplingParams.Temperature, samplingParams.TopP)
+			}
+		}
 
 		// Fetch API keys for this provider from provider_api_keys table
 		apiKeys, err := apiKeyRepo.ListByProviderConfig(ctx, config.ID)
@@ -273,6 +331,11 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	s.reg = reg
 	s.router = gw.NewRouter(reg, modelMap)
 	s.router.SetModelRoutes(modelRoutes)
+
+	// Store DB sampling configs
+	s.dbSamplingConfigsMutex.Lock()
+	s.dbSamplingConfigs = dbSamplingConfigs
+	s.dbSamplingConfigsMutex.Unlock()
 
 	// Clear default model cache since provider configs changed
 	s.invalidateDefaultModelCache()

@@ -10,9 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
-	"github.com/everstacklabs/everstack/internal/lib/logger"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
@@ -57,8 +55,10 @@ type cohereChatResp struct {
 		Content interface{} `json:"content"` // Can be string or array
 	} `json:"message"`
 	Usage struct {
-		InputTokens  int `json:"input_tokens"`
-		OutputTokens int `json:"output_tokens"`
+		Tokens struct {
+			InputTokens  int `json:"input_tokens"`
+			OutputTokens int `json:"output_tokens"`
+		} `json:"tokens"`
 	} `json:"usage"`
 }
 
@@ -115,22 +115,8 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	httpReq.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	cid := correlation.GetCorrelationID(ctx)
-	logger.WithFields(
-		"provider", "cohere",
-		"endpoint", p.cfg.BaseURL+"/v2/chat",
-		"model", req.Model,
-		"stream", false,
-		"correlation_id", cid,
-	).Info("provider request issued")
-
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
-		logger.WithFields(
-			"provider", "cohere",
-			"error", err.Error(),
-			"correlation_id", cid,
-		).Error("cohere request failed")
 		return gw.ChatCompletionResponse{}, err
 	}
 	defer resp.Body.Close()
@@ -140,31 +126,14 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	if resp.StatusCode >= 400 {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		errorMsg := fmt.Sprintf("cohere error: %s", string(bodyBytes))
-		logger.WithFields(
-			"provider", "cohere",
-			"status_code", resp.StatusCode,
-			"error_body", string(bodyBytes),
-			"correlation_id", cid,
-		).Error("cohere API error")
-		return gw.ChatCompletionResponse{}, fmt.Errorf(errorMsg)
+		errorMsg := "cohere error: " + string(bodyBytes)
+		return gw.ChatCompletionResponse{}, fmt.Errorf("%s", errorMsg)
 	}
 
 	var cohereResp cohereChatResp
 	if err := json.NewDecoder(resp.Body).Decode(&cohereResp); err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
-
-	// Debug: Log the raw response
-	logger.WithFields(
-		"provider", "cohere",
-		"response_id", cohereResp.ID,
-		"message_role", cohereResp.Message.Role,
-		"content_type", fmt.Sprintf("%T", cohereResp.Message.Content),
-		"content_value", cohereResp.Message.Content,
-		"usage", cohereResp.Usage,
-		"correlation_id", cid,
-	).Info("cohere response debug")
 
 	// Handle content that can be string or array or object
 	var contentText string
@@ -204,9 +173,9 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 
 	usage := gw.Usage{
-		PromptTokens:     cohereResp.Usage.InputTokens,
-		CompletionTokens: cohereResp.Usage.OutputTokens,
-		TotalTokens:      cohereResp.Usage.InputTokens + cohereResp.Usage.OutputTokens,
+		PromptTokens:     cohereResp.Usage.Tokens.InputTokens,
+		CompletionTokens: cohereResp.Usage.Tokens.OutputTokens,
+		TotalTokens:      cohereResp.Usage.Tokens.InputTokens + cohereResp.Usage.Tokens.OutputTokens,
 	}
 
 	return gw.NewChatResponse(cohereResp.ID, req.Model, []gw.Choice{choice}, usage), nil

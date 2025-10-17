@@ -18,9 +18,11 @@ import (
 	apiKeyQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
 	lbStatsHandler "github.com/everstacklabs/everstack/internal/query/handlers/gateway/load_balancer"
 	modelConfigHandler "github.com/everstacklabs/everstack/internal/query/handlers/gateway/models"
+	logsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/logs"
 	analyticsHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/analytics"
 	errorRatesHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/error_rates"
 	realTimeHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/real_time"
+	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -179,6 +181,17 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 		s.QueryBus.RegisterHandler(lbStatsHandler.NewLoadBalancerStatsQueryHandler(db))
 		s.QueryBus.RegisterHandler(errorRatesHandler.NewErrorRatesQueryHandler(analyticsDB, analyticsDialect))
 		s.QueryBus.RegisterHandler(realTimeHandler.NewRealTimeMetricsQueryHandler(db))
+
+		// Logs query handler (requires ClickHouse analytics DB)
+		if analyticsDB != nil {
+			// Initialize provider catalog for cost calculation
+			catalog, err := provider_catalog.New()
+			if err != nil {
+				logger.WithError(err).Warn("failed to initialize provider catalog for logs handler")
+			} else {
+				s.QueryBus.RegisterHandler(logsQueryHandler.NewLogsQueryHandler(analyticsDB, catalog))
+			}
+		}
 
 		// API key queries are transactional; only on Postgres/memory
 		if s.ConnType == database.TypePostgres || s.ConnType == database.TypeMemory {

@@ -1,6 +1,6 @@
 import { type RouteActions } from '../types'
 import { vaultApiKeysActions } from './vault'
-import { observabilityEventsActions } from './observability'
+import { observabilityEventsActions, observabilityLogsActions } from './observability'
 import { vaultLlmProvidersActions } from './vault/llm-providers'
 
 export const routeActions: RouteActions = {
@@ -9,6 +9,7 @@ export const routeActions: RouteActions = {
         "/llm-providers": vaultLlmProvidersActions,
     },
     '/observability': {
+        "/logs": observabilityLogsActions,
         "/events": observabilityEventsActions,
     }
 }

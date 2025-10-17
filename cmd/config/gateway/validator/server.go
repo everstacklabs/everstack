@@ -76,12 +76,36 @@ type TelemetryConfig struct {
 	Endpoint string      `mapstructure:"endpoint"`
 	Types    []string    `mapstructure:"types"`
 	Batch    BatchConfig `mapstructure:"batch"`
+	// OTEL-specific configuration for OpenTelemetry logging
+	OTEL OTELConfig `mapstructure:"otel"`
 }
 
 type BatchConfig struct {
 	Enabled  bool   `mapstructure:"enabled"`
 	MaxSize  int    `mapstructure:"max_size"`
 	Interval string `mapstructure:"interval"`
+}
+
+// OTELConfig configures OpenTelemetry logging and tracing with OTLP exporter
+type OTELConfig struct {
+	Enabled      bool   `mapstructure:"enabled"`
+	Mode         string `mapstructure:"mode"`          // "embedded" or "external" (default: external)
+	CollectorURL string `mapstructure:"collector_url"` // OTLP endpoint for external mode (e.g., "otel-collector:4317")
+	ServiceName  string `mapstructure:"service_name"`
+	// TenantID is dynamically fetched from license service/context (not configured)
+	TenantType    string                 `mapstructure:"tenant_type"`    // "self_hosted" or "cloud"
+	InstanceOwner string                 `mapstructure:"instance_owner"` // "user" or "everstack"
+	EnableTraces  bool                   `mapstructure:"enable_traces"`  // Enable distributed tracing (default: false for embedded, true for external)
+	DirectExport  OTELDirectExportConfig `mapstructure:"direct_export"`  // For embedded mode (self-hosted)
+}
+
+// OTELDirectExportConfig configures local collector sidecar for embedded mode
+type OTELDirectExportConfig struct {
+	Enabled        bool   `mapstructure:"enabled"`
+	ClickHouseHost string `mapstructure:"clickhouse_host"` // Just hostname (e.g., "100.64.0.1"), port 9000 assumed
+	Database       string `mapstructure:"database"`        // e.g., "everstack"
+	Username       string `mapstructure:"username"`
+	Password       string `mapstructure:"password"`
 }
 
 type CORSConfig struct {

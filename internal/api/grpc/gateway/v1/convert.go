@@ -86,6 +86,18 @@ func toProtoResponse(resp gw.ChatCompletionResponse) *gatewaypb.ChatCompletionRe
 	return out
 }
 
+// attachFallbackInfo adds fallback metadata to a response
+func attachFallbackInfo(resp *gatewaypb.ChatCompletionResponse, requestedModel, actualModel, reason string, attempts int32) *gatewaypb.ChatCompletionResponse {
+	resp.FallbackInfo = &gatewaypb.FallbackInfo{
+		FallbackUsed:     true,
+		RequestedModel:   requestedModel,
+		ActualModel:      actualModel,
+		FallbackReason:   reason,
+		FallbackAttempts: attempts,
+	}
+	return resp
+}
+
 func toProtoChunk(chunk gw.ChatResponseChunk) *gatewaypb.ChatResponseChunk {
 	out := &gatewaypb.ChatResponseChunk{
 		Id:      chunk.ID,

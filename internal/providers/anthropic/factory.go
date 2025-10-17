@@ -8,6 +8,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/providers/factory"
+	"github.com/everstacklabs/everstack/internal/providers/logging"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/services/api_key_selector"
 )
@@ -30,17 +31,17 @@ func init() {
 				}
 			}
 
-		selector := api_key_selector.New(ratelimit.GlobalMonitor)
-		selectedKey, err := selector.SelectAPIKey(
-			context.Background(),
-			domainKeys,
-			in.StickyKey,
-			"anthropic",
-		)
-		if err != nil {
-			// All keys rate-limited or unavailable, trigger provider fallback
-			return nil, fmt.Errorf("no available Anthropic API keys: %w", err)
-		}
+			selector := api_key_selector.New(ratelimit.GlobalMonitor)
+			selectedKey, err := selector.SelectAPIKey(
+				context.Background(),
+				domainKeys,
+				in.StickyKey,
+				"anthropic",
+			)
+			if err != nil {
+				// All keys rate-limited or unavailable, trigger provider fallback
+				return nil, fmt.Errorf("no available Anthropic API keys: %w", err)
+			}
 			apiKey = selectedKey.KeyEncrypted
 		} else {
 			// Legacy path: Use single key
@@ -52,7 +53,14 @@ func init() {
 			BaseURL: in.BaseURL,
 			Models:  normalizeModels(in.Models),
 		}
-		return NewProvider(cfg), nil
+
+		baseProvider := NewProvider(cfg)
+
+		// Wrap with logging middleware
+		return logging.NewMiddleware(
+			baseProvider,
+			logging.SelectExtractor(baseProvider.Name()),
+		), nil
 	})
 }
 

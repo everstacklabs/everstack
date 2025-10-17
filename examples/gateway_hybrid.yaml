@@ -2,7 +2,7 @@ server:
     config:
         port: 8089 # MF_SERVER_PORT
         external_port: 8089 # MF_SERVER_EXTERNAL_PORT
-        external_domain: "100.64.0.1" # MF_SERVER_EXTERNAL_DOMAIN
+        external_domain: localhost # MF_SERVER_EXTERNAL_DOMAIN
     log:
         level: trace # MF_LOG_LEVEL
         include_levels: ["info", "trace", "warn", "error", "fatal", "panic"]
@@ -44,24 +44,55 @@ server:
                 client_cert: "" # MF_TRACING_OTEL_TLS_CLIENT_CERT
                 client_key: "" # MF_TRACING_OTEL_TLS_CLIENT_KEY
                 insecure_skip_verify: false # MF_TRACING_OTEL_TLS_INSECURE_SKIP_VERIFY
-    # General telemetry configuration (metrics, logs, etc.)
     telemetry:
-        # The endpoint to send telemetry data to (e.g., Prometheus, DataDog, etc.)
-        endpoint: "http://localhost:4317" # MF_TELEMETRY_ENDPOINT
-        # Examples:
-        # - "http://localhost:9090/api/v1/write" (Prometheus remote write)
-        # - "https://api.datadoghq.com/api/v1/series" (DataDog)
+        otel:
+            enabled: true
+            mode: embedded # Use embedded mode with local collector sidecar
+            service_name: "everstack-gateway"
+            tenant_type: "self_hosted"
+            instance_owner: "user"
+            enable_traces: false # Low latency mode - traces disabled
+            # Direct export configuration (local collector exports to customer's ClickHouse)
+            direct_export:
+                enabled: true
+                clickhouse_host: "100.64.0.1" # Just hostname, port 9000 assumed
+                database: "everstack"
+                username: "clickhouse"
+                password: "YOUR_VALUE"
+    # General telemetry configuration (metrics, logs, etc.)
+    #   telemetry:
+    #     # The endpoint to send telemetry data to (e.g., Prometheus, DataDog, etc.)
+    #     endpoint: "http://100.64.0.1:4317" # MF_TELEMETRY_ENDPOINT
+    #     # Examples:
+    #     # - "http://localhost:9090/api/v1/write" (Prometheus remote write)
+    #     # - "https://api.datadoghq.com/api/v1/series" (DataDog)
 
-        # Telemetry types to send
-        types:
-            - metrics # MF_TELEMETRY_TYPES (metrics, logs, events)
-            - logs
-            - events
-        # Batch configuration
-        batch:
-            enabled: true # MF_TELEMETRY_BATCH_ENABLED
-            max_size: 100 # MF_TELEMETRY_BATCH_MAX_SIZE
-            interval: 10s # MF_TELEMETRY_BATCH_INTERVAL
+    #     # Telemetry types to send
+    #     types:
+    #       - metrics # MF_TELEMETRY_TYPES (metrics, logs, events)
+    #       - logs
+    #       - events
+    #     otel:
+    #       enabled: true # MF_TELEMETRY_OTEL_ENABLED
+    #       mode: "external" # MF_TELEMETRY_OTEL_MODE (embedded or external)
+    #       # For external mode (cloud deployments):
+    #       collector_url: "100.64.0.1:4317" # MF_TELEMETRY_OTEL_COLLECTOR_URL
+    #       service_name: "everstack-gateway" # MF_TELEMETRY_OTEL_SERVICE_NAME
+    #       # tenant_id is dynamically fetched from license context (not configured)
+    #       tenant_type: "self_hosted" # MF_TELEMETRY_OTEL_TENANT_TYPE (self_hosted or cloud)
+    #       instance_owner: "user" # MF_TELEMETRY_OTEL_INSTANCE_OWNER (user or everstack)
+    #       # For embedded mode (self-hosted, direct ClickHouse export):
+    #       direct_export:
+    #         enabled: false # MF_TELEMETRY_OTEL_DIRECT_EXPORT_ENABLED
+    #         clickhouse_url: "localhost:9000" # MF_TELEMETRY_OTEL_DIRECT_EXPORT_CLICKHOUSE_URL
+    #         database: "everstack" # MF_TELEMETRY_OTEL_DIRECT_EXPORT_DATABASE
+    #         username: "clickhouse" # MF_TELEMETRY_OTEL_DIRECT_EXPORT_USERNAME
+    #         password: "clickhouse" # MF_TELEMETRY_OTEL_DIRECT_EXPORT_PASSWORD
+    #     # Batch configuration
+    #     batch:
+    #       enabled: true # MF_TELEMETRY_BATCH_ENABLED
+    #       max_size: 100 # MF_TELEMETRY_BATCH_MAX_SIZE
+    #       interval: 10s # MF_TELEMETRY_BATCH_INTERVAL
     tls:
         # If enabled, the server will use TLS to encrypt the connection.
         enabled: false # MF_TLS_ENABLED
@@ -235,9 +266,9 @@ gateway:
     models:
         - provider: anthropic
           model:
-            - claude-sonnet-4-20250514
             - claude-3-5-haiku-20241022
             - claude-3-5-sonnet-20241022
+            - claude-3-opus-20240229
           api_key: ""
           base_url: https://api.anthropic.com/v1
           max_tokens: 4096
@@ -248,14 +279,14 @@ gateway:
           api_key: ""
           base_url: https://api.cohere.com
           max_tokens: 4096
+          default: true
         - provider: openai
           model:
             - gpt-4o
             - gpt-4o-mini
           api_key: ""
           base_url: https://api.openai.com/v1
-          max_tokens: 200000
-          default: true
+          max_tokens: 8000
           default_alias: gpt-4o-mini
     # Gateway-level rate limiting (safety net)
     rate_limit: # MF_MODELS_CONFIG

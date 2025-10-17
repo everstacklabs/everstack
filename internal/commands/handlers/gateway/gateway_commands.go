@@ -11,8 +11,8 @@ import (
 
 // Gateway-specific commands for LLM operations
 
-// ProcessChatCommand represents a chat completion request.
-type ProcessChatCommand struct {
+// ChatCompletionCommand represents a chat completion request.
+type ChatCompletionCommand struct {
 	commands.BaseCommand
 	Model           string                 `json:"model"`
 	Provider        string                 `json:"provider"`
@@ -38,8 +38,8 @@ type MessageContent struct {
 	URL  string `json:"url,omitempty"`
 }
 
-func NewProcessChatCommand(model, provider string, messages []ChatMessage, stream bool, userID, apiKey, traceID string) *ProcessChatCommand {
-	return &ProcessChatCommand{
+func NewChatCompletionCommand(model, provider string, messages []ChatMessage, stream bool, userID, apiKey, traceID string) *ChatCompletionCommand {
+	return &ChatCompletionCommand{
 		BaseCommand: commands.BaseCommand{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
@@ -54,10 +54,10 @@ func NewProcessChatCommand(model, provider string, messages []ChatMessage, strea
 	}
 }
 
-func (c ProcessChatCommand) AggregateID() string { return c.ID }
-func (c ProcessChatCommand) CommandType() string { return "ProcessChat" }
+func (c ChatCompletionCommand) AggregateID() string { return c.ID }
+func (c ChatCompletionCommand) CommandType() string { return "ChatCompletion" }
 
-func (c ProcessChatCommand) Validate() error {
+func (c ChatCompletionCommand) Validate() error {
 	if len(c.Messages) == 0 {
 		return fmt.Errorf("messages cannot be empty")
 	}
@@ -92,7 +92,7 @@ func NewProcessEmbeddingCommand(model string, input []string, userID, apiKey, tr
 }
 
 func (c ProcessEmbeddingCommand) AggregateID() string { return c.ID }
-func (c ProcessEmbeddingCommand) CommandType() string { return "ProcessEmbedding" }
+func (c ProcessEmbeddingCommand) CommandType() string { return "Embeddings" }
 
 func (c ProcessEmbeddingCommand) Validate() error {
 	if len(c.Input) == 0 {
@@ -205,13 +205,13 @@ func ToJSON(cmd commands.Command) ([]byte, error) {
 // FromJSON deserializes a command from JSON based on command type.
 func FromJSON(commandType string, data []byte) (commands.Command, error) {
 	switch commandType {
-	case "ProcessChat":
-		var cmd ProcessChatCommand
+	case "ChatCompletion":
+		var cmd ChatCompletionCommand
 		if err := json.Unmarshal(data, &cmd); err != nil {
 			return nil, err
 		}
 		return cmd, nil
-	case "ProcessEmbedding":
+	case "Embeddings":
 		var cmd ProcessEmbeddingCommand
 		if err := json.Unmarshal(data, &cmd); err != nil {
 			return nil, err
