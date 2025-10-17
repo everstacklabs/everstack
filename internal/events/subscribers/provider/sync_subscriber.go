@@ -26,6 +26,7 @@ func NewSyncSubscriber(syncWorker *config_sync.Worker) *SyncSubscriber {
 func (s *SyncSubscriber) Subscribe(bus events.Bus) {
 	// Subscribe to provider configuration events
 	bus.Subscribe("provider.configured", s.handleProviderConfigured)
+	bus.Subscribe("provider.toggled", s.handleProviderToggled)
 	bus.Subscribe("provider.deleted", s.handleProviderDeleted)
 
 	// Subscribe to API key events
@@ -55,6 +56,15 @@ func (s *SyncSubscriber) handleProviderConfigured(ctx context.Context, event int
 	// REMOVED: Automatic YAML sync
 	// Users will manually sync from config tab
 
+	return nil
+}
+
+// handleProviderToggled handles the provider toggled event
+func (s *SyncSubscriber) handleProviderToggled(ctx context.Context, event interface{}) error {
+	_, ok := event.(providerEvents.ProviderToggledEvent)
+	if !ok {
+		return fmt.Errorf("invalid event type for provider.toggled")
+	}
 	return nil
 }
 

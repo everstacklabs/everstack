@@ -272,22 +272,14 @@ gateway:
           api_key: ""
           base_url: https://api.anthropic.com/v1
           max_tokens: 4096
+          default: true
           default_alias: claude-3-5-haiku-20241022
         - provider: cohere
           model:
             - command-a-03-2025
-          api_key: ""
           base_url: https://api.cohere.com
           max_tokens: 4096
-        - provider: openai
-          model:
-            - gpt-4o
-            - gpt-4o-mini
-          api_key: ""
-          base_url: https://api.openai.com/v1
-          max_tokens: 8000
-          default: true
-          default_alias: gpt-4o-mini
+          default_alias: command-a-03-2025
     # Gateway-level rate limiting (safety net)
     rate_limit: # MF_MODELS_CONFIG
         enabled: true # MF_RATE_LIMIT_ENABLED
@@ -296,80 +288,42 @@ gateway:
         key_source: "correlation" # or "ip" or "user_id" or "api_key" or "correlation" # MF_RATE_LIMIT_KEY_SOURCE
     # Load balancing and routing
     load_balancer:
-        enabled: true # MF_LOAD_BALANCER_ENABLED
-        strategy: priority # MF_LOAD_BALANCER_STRATEGY (priority respects default setting, round_robin rotates)
-        key_source: "correlation" # or "ip" or "user_id" or "api_key" or "correlation" # MF_LOAD_BALANCER_KEY_SOURCE
-        weights: {}
-        fallback: # MF_FALLBACK_CONFIG
-            enabled: true # MF_FALLBACK_ENABLED
+        enabled: false
+        strategy: priority # or priority, round_robin
+        key_source: header # sticky sessions
+        fallback:
+            enabled: false
+            # Default fallback disabled (optional - use only if needed)
             default:
                 enabled: false
                 provider: cohere
                 model: command-a-03-2025
-                max_tokens: 500
-                temperature: 0.5
+            # SINGLE unified fallback chain - no duplicate models
             factors:
-                - name: "model_unavailable" # MF_FALLBACK_MODEL_UNAVAILABLE_NAME
-                  priority: 1 # MF_FALLBACK_MODEL_UNAVAILABLE_PRIORITY
-                  criteria: # MF_FALLBACK_MODEL_UNAVAILABLE_CRITERIA
-                    - error_codes: [503, 504] # server unavailable, timeout
-                    - health_check_failed: true
-                  timeout_ms: 1200 # MF_FALLBACK_MODEL_UNAVAILABLE_TIMEOUT_MS
-                  backoff_ms: 50 # MF_FALLBACK_MODEL_UNAVAILABLE_BACKOFF_MS
-                  max_attempts: 1 # MF_FALLBACK_MODEL_UNAVAILABLE_MAX_ATTEMPTS
-                  strategy: priority # try fallbacks in order # MF_FALLBACK_MODEL_UNAVAILABLE_STRATEGY
-                  models: # MF_FALLBACK_MODEL_UNAVAILABLE_MODELS
-                    - provider: anthropic # MF_FALLBACK_MODEL_UNAVAILABLE_MODEL_PROVIDER
-                      model: claude-3-5-haiku-20241022 # MF_FALLBACK_MODEL_UNAVAILABLE_MODEL_MODEL
-                      max_tokens: 400 # MF_FALLBACK_MODEL_UNAVAILABLE_MODEL_MAX_TOKENS
-                      temperature: 0.7 # MF_FALLBACK_MODEL_UNAVAILABLE_MODEL_TEMPERATURE
-                - name: "rate_limit_exceeded" # MF_FALLBACK_RATE_LIMIT_EXCEEDED_NAME
-                  priority: 2 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_PRIORITY
-                  criteria: # MF_FALLBACK_RATE_LIMIT_EXCEEDED_CRITERIA
+                - name: "unified_fallback"
+                  priority: 1
+                  # Criteria: any error triggers fallback
+                  criteria:
+                    - error_codes: [429, 500, 502, 503, 504] # Rate limits, server errors
                     - rate_limit_hit: true
-                  strategy: round_robin # MF_FALLBACK_RATE_LIMIT_EXCEEDED_STRATEGY
-                  timeout_ms: 600 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_TIMEOUT_MS
-                  backoff_ms: 50 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_BACKOFF_MS
-                  max_attempts: 1 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MAX_ATTEMPTS
-                  models: # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODELS
-                    # - provider: openai # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_PROVIDER
-                    #   model: gpt-3.5-turbo # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_MODEL
-                    #   max_tokens: 300 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_MAX_TOKENS
-                    #   temperature: 0.7 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_TEMPERATURE
-                    - provider: anthropic # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_PROVIDER
-                      model: claude-3-5-haiku-20241022 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_MODEL
-                      max_tokens: 300 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_MAX_TOKENS
-                      temperature: 0.6 # MF_FALLBACK_RATE_LIMIT_EXCEEDED_MODEL_TEMPERATURE
-                - name: "latency_threshold_exceeded" # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_NAME
-                  priority: 3 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_PRIORITY
-                  criteria: # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_CRITERIA
-                    - latency_ms: ">1000"
-                  strategy: parallel # call multiple fallbacks concurrently and pick fastest # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_STRATEGY
-                  timeout_ms: 1500 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_TIMEOUT_MS
-                  backoff_ms: 100 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_BACKOFF_MS
-                  max_attempts: 1 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MAX_ATTEMPTS
-                  models: # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODELS
-                    # - provider: openai # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_PROVIDER
-                    #   model: gpt-4o-mini # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_MODEL
-                    #   max_tokens: 400 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_MAX_TOKENS
-                    #   temperature: 0.5 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_TEMPERATURE
-                    - provider: anthropic # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_PROVIDER
-                      model: claude-3-5-sonnet-20241022 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_MODEL
-                      max_tokens: 400 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_MAX_TOKENS
-                      temperature: 0.6 # MF_FALLBACK_LATENCY_THRESHOLD_EXCEEDED_MODEL_TEMPERATURE
-                - name: "cost_limit_exceeded" # MF_FALLBACK_COST_LIMIT_EXCEEDED_NAME
-                  priority: 4 # MF_FALLBACK_COST_LIMIT_EXCEEDED_PRIORITY
-                  criteria: # MF_FALLBACK_COST_LIMIT_EXCEEDED_CRITERIA
-                    - cost_limit_hit: true
-                  strategy: priority # MF_FALLBACK_COST_LIMIT_EXCEEDED_STRATEGY
-                  timeout_ms: 10000 # MF_FALLBACK_COST_LIMIT_EXCEEDED_TIMEOUT_MS
-                  backoff_ms: 1000 # MF_FALLBACK_COST_LIMIT_EXCEEDED_BACKOFF_MS
-                  max_attempts: 3 # MF_FALLBACK_COST_LIMIT_EXCEEDED_MAX_ATTEMPTS
-                  models: # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODELS
-                    - provider: anthropic # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODEL_PROVIDER
-                      model: claude-3-5-haiku-20241022 # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODEL_MODEL
-                      max_tokens: 200 # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODEL_MAX_TOKENS
-                      temperature: 0.5 # MF_FALLBACK_COST_LIMIT_EXCEEDED_MODEL_TEMPERATURE
+                    - health_check_failed: true
+                  # Strategy: priority = try in order (not round_robin which causes extra attempts)
+                  strategy: priority
+                  # Timeout and backoff
+                  timeout_ms: 5000 # 5 second timeout per attempt
+                  backoff_ms: 100 # 100ms between attempts
+                  # max_attempts: 1 = no retries of same model
+                  max_attempts: 1
+                  # Models in priority order: cheap → expensive
+                  models:
+                    - provider: anthropic
+                      model: claude-3-5-haiku-20241022 # Fast & cheap first
+                      max_tokens: 4096
+                      temperature: 0.7
+                    - provider: anthropic
+                      model: claude-3-5-sonnet-20241022 # Expensive fallback only if haiku fails
+                      max_tokens: 4096
+                      temperature: 0.7
         # Memory store configuration for conversation history and context
         memory:
             enabled: true # MF_MEMORY_ENABLED

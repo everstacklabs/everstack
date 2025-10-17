@@ -244,6 +244,24 @@ func (s *Service) ConfigureProvider(ctx context.Context, req ConfigureProviderRe
 }
 
 // DeleteConfiguration removes a provider configuration
+func (s *Service) ToggleProvider(ctx context.Context, providerName string, isActive bool) (*provider_config.Configuration, error) {
+	// Get existing configuration
+	config, err := s.repo.Get(ctx, providerName)
+	if err != nil {
+		return nil, err
+	}
+
+	// Update is_active field
+	config.IsActive = isActive
+
+	// Save updated configuration
+	if err := s.repo.Upsert(ctx, config); err != nil {
+		return nil, fmt.Errorf("failed to toggle provider: %w", err)
+	}
+
+	return config, nil
+}
+
 func (s *Service) DeleteConfiguration(ctx context.Context, providerName string) error {
 	return s.repo.Delete(ctx, providerName)
 }

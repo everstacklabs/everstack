@@ -344,6 +344,68 @@ func (h *Handler) HandleDeleteProviderAPIKey(ctx context.Context, cmd provider.D
 	return nil
 }
 
+// HandleToggleProvider handles the toggle provider command
+func (h *Handler) HandleToggleProvider(ctx context.Context, cmd provider.ToggleProviderCommand) (*provider_config.Configuration, error) {
+	// Validate command
+	if cmd.ProviderName == "" {
+		return nil, fmt.Errorf("provider_name is required")
+	}
+
+	// Get existing config
+	existingConfig, err := h.repo.Get(ctx, cmd.ProviderName)
+	if err != nil {
+		if isNotFoundError(err) {
+			return nil, fmt.Errorf("provider configuration not found")
+		}
+		return nil, fmt.Errorf("failed to get provider configuration: %w", err)
+	}
+
+	// Check if this is the default provider before updating
+	isDefault := existingConfig.CustomSettings != nil && existingConfig.CustomSettings["default"] == "true"
+
+	// Update is_active field
+	existingConfig.IsActive = cmd.IsActive
+
+	// If deactivating the default provider, remove its default status
+	if !cmd.IsActive && isDefault {
+		if existingConfig.CustomSettings == nil {
+			existingConfig.CustomSettings = make(map[string]string)
+		}
+		existingConfig.CustomSettings["default"] = "false"
+	}
+
+	// Save updated configuration
+	if err := h.repo.Upsert(ctx, existingConfig); err != nil {
+		return nil, fmt.Errorf("failed to update provider configuration: %w", err)
+	}
+
+	// If we deactivated the default provider, promote another active provider to default
+	if !cmd.IsActive && isDefault {
+		if err := h.promoteNewDefaultProvider(ctx); err != nil {
+			// Log error but don't fail toggle
+			logger.Warnf("failed to promote new default provider: %v", err)
+		}
+	}
+
+	// Emit event
+	event := providerEvents.ProviderToggledEvent{
+		ProviderName: cmd.ProviderName,
+		ConfigID:     existingConfig.ID,
+		IsActive:     cmd.IsActive,
+		UserID:       cmd.UserID,
+		TraceID:      cmd.TraceID,
+		Timestamp:    time.Now(),
+	}
+
+	if h.eventBus != nil {
+		if err := h.eventBus.Publish(ctx, event); err != nil {
+			fmt.Printf("failed to publish ProviderToggledEvent: %v\n", err)
+		}
+	}
+
+	return existingConfig, nil
+}
+
 // HandleDeleteProvider handles the delete provider command
 func (h *Handler) HandleDeleteProvider(ctx context.Context, cmd provider.DeleteProviderCommand) error {
 	// Validate command

@@ -12,12 +12,13 @@ const { Card, CardContent, CardHeader, CardTitle, Badge } = ui
 interface ProviderCardProps {
     provider: ProviderStatus
     onConfigure: (providerName: string) => void
+    onToggle: (providerName: string, isActive: boolean) => void
     onDelete: (providerName: string) => void
     onToggleDefault: (providerName: string, setAsDefault: boolean) => void
     useImage?: boolean // Optional prop to enable/disable image usage
 }
 
-export function ProviderCard({ provider, onConfigure, onDelete, onToggleDefault, useImage = true }: ProviderCardProps) {
+export function ProviderCard({ provider, onConfigure, onToggle, onDelete, onToggleDefault, useImage = true }: ProviderCardProps) {
     const isConfigured = provider.isConfigured
     const isActive = provider.isActive
     const catalog = provider.catalog
@@ -114,18 +115,43 @@ export function ProviderCard({ provider, onConfigure, onDelete, onToggleDefault,
                             {isConfigured ? 'Configure' : 'Set Up'}
                         </Button>
 
+                        {/* Enable/Disable toggle for configured providers */}
+                        {isConfigured && (
+                            <Button
+                                variant="ghost"
+                                onClick={() => onToggle(catalog?.name || '', !isActive)}
+                                className={cn(
+                                    "px-3 py-2 rounded-md text-sm font-medium transition-colors",
+                                    isActive
+                                        ? "bg-green-600/20 hover:bg-green-600/30 text-green-400"
+                                        : "bg-gray-600/20 hover:bg-gray-600/30 text-gray-400"
+                                )}
+                                title={isActive ? "Disable provider" : "Enable provider"}
+                            >
+                                <Iconify.Icon icon={isActive ? "heroicons:eye" : "heroicons:eye-slash"} className="size-4" />
+                            </Button>
+                        )}
+
                         {/* Default toggle button for configured providers */}
                         {isConfigured && (
                             <Button
                                 variant="ghost"
                                 onClick={() => onToggleDefault(catalog?.name || '', !isDefault)}
+                                disabled={!isActive && !isDefault}
                                 className={cn(
                                     "px-3 py-2 rounded-md text-sm font-medium transition-colors",
                                     isDefault
                                         ? "bg-blue-600/20 hover:bg-blue-600/30 text-blue-400"
-                                        : "bg-brand-main-700 hover:bg-brand-main-600 text-white/60"
+                                        : "bg-brand-main-700 hover:bg-brand-main-600 text-white/60",
+                                    !isActive && !isDefault && "opacity-50 cursor-not-allowed"
                                 )}
-                                title={isDefault ? "Unset as default" : "Set as default"}
+                                title={
+                                    !isActive && !isDefault
+                                        ? "Enable provider first to set as default"
+                                        : isDefault
+                                            ? "Unset as default"
+                                            : "Set as default"
+                                }
                             >
                                 <Iconify.Icon icon={isDefault ? "heroicons:star-solid" : "heroicons:star"} className="size-4" />
                             </Button>

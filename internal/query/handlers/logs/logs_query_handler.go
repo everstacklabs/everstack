@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -72,7 +73,7 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		argMinIf(LogAttributes['command_type'], Timestamp, LogAttributes['command_type'] != '') as command_type,
 		-- Get provider from first provider event (provider.request.issued is first)
 		argMinIf(LogAttributes['provider'], Timestamp, LogAttributes['provider'] != '' AND LogAttributes['event'] LIKE 'provider.%') as provider,
-		-- Get model from first provider event where it exists
+		-- Get model from first provider event where it exists (KEPT FOR BACKWARD COMPATIBILITY)
 		argMinIf(LogAttributes['model'], Timestamp, LogAttributes['model'] != '' AND LogAttributes['event'] LIKE 'provider.%') as model,
 		-- Prefer provider latency_ms (from provider.response.received or provider.error), fallback to command elapsed_ms
 		COALESCE(
@@ -89,7 +90,18 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		any(SpanId) as span_id,
 		argMax(SeverityText, Timestamp) as severity,
 		any(ResourceAttributes['tenant.id']) as tenant_id,
-		any(ResourceAttributes['tenant.type']) as tenant_type
+		any(ResourceAttributes['tenant.type']) as tenant_type,
+		-- Multi-model fallback tracking
+		-- Requested model: first model from provider.request.issued event
+		argMinIf(LogAttributes['model'], Timestamp, LogAttributes['model'] != '' AND LogAttributes['event'] = 'provider.request.issued') as requested_model,
+		-- Served model: last model from provider.response.received or provider.error event
+		argMaxIf(LogAttributes['model'], Timestamp, LogAttributes['model'] != '' AND LogAttributes['event'] IN ('provider.request.issued', 'provider.response.received', 'provider.error')) as served_model,
+		-- All attempted models in chronological order (convert array to JSON string)
+		toString(groupArrayIf(LogAttributes['model'], LogAttributes['model'] != '' AND LogAttributes['event'] = 'provider.request.issued')) as all_attempted_models,
+		-- Fallback occurred: more than one DISTINCT model attempted (not just retries of same model)
+		toUInt8(if(length(arrayDistinct(groupArrayIf(LogAttributes['model'], LogAttributes['model'] != '' AND LogAttributes['event'] = 'provider.request.issued'))) > 1, 1, 0)) as fallback_occurred,
+		-- Attempt count: number of provider.request.issued events (includes retries)
+		toUInt32(countIf(LogAttributes['event'] = 'provider.request.issued')) as attempt_count
 	FROM everstack.otel_logs
 	` + whereClause + `
 	  AND LogAttributes['correlation_id'] != ''
@@ -158,7 +170,9 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	for rows.Next() {
 		var log query.RequestLogReadModel
 		var payload, firstPayload, providerRequestPayload string
-		var streamInt uint8 // ClickHouse returns 0 or 1 as UInt8
+		var streamInt uint8            // ClickHouse returns 0 or 1 as UInt8
+		var fallbackInt uint8          // ClickHouse returns 0 or 1 as UInt8
+		var attemptedModelsJSON string // ClickHouse array as JSON string
 
 		if err := rows.Scan(
 			&log.CorrelationID,
@@ -178,12 +192,46 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 			&log.Severity,
 			&log.TenantID,
 			&log.TenantType,
+			&log.RequestedModel,
+			&log.ServedModel,
+			&attemptedModelsJSON,
+			&fallbackInt,
+			&log.AttemptCount,
 		); err != nil {
 			continue
 		}
 
 		// Convert uint8 to bool
 		log.Stream = streamInt != 0
+		log.FallbackOccurred = fallbackInt != 0
+
+		// Parse attempted models array from ClickHouse
+		if attemptedModelsJSON != "" && attemptedModelsJSON != "[]" && attemptedModelsJSON != "['']" {
+			// ClickHouse toString(groupArray) returns string like "['model1','model2']"
+			// Convert to JSON format by replacing single quotes with double quotes
+			jsonStr := strings.ReplaceAll(attemptedModelsJSON, "'", "\"")
+
+			var models []string
+			if err := json.Unmarshal([]byte(jsonStr), &models); err == nil {
+				// Filter out empty strings
+				filteredModels := make([]string, 0, len(models))
+				for _, m := range models {
+					if m != "" {
+						filteredModels = append(filteredModels, m)
+					}
+				}
+				log.AllAttemptedModels = filteredModels
+			}
+		}
+
+		// Ensure Model field is set for backward compatibility (use ServedModel)
+		if log.Model == "" && log.ServedModel != "" {
+			log.Model = log.ServedModel
+		}
+		// Ensure ServedModel is set if Model exists but ServedModel doesn't
+		if log.ServedModel == "" && log.Model != "" {
+			log.ServedModel = log.Model
+		}
 
 		// Default values
 		var promptTokens, completionTokens int64

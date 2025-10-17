@@ -169,7 +169,7 @@ func toProtoLog(log *query.RequestLogReadModel) *logspb.RequestLog {
 		FirstTimestamp:   log.FirstTimestamp,
 		CommandType:      log.CommandType,
 		Provider:         log.Provider,
-		Model:            log.Model,
+		Model:            log.Model, // Kept for backward compatibility
 		LatencyMs:        log.LatencyMs,
 		PromptTokens:     log.PromptTokens,
 		CompletionTokens: log.CompletionTokens,
@@ -186,6 +186,12 @@ func toProtoLog(log *query.RequestLogReadModel) *logspb.RequestLog {
 		SpanId:           log.SpanID,
 		TenantId:         log.TenantID,
 		TenantType:       log.TenantType,
+		// Multi-model fallback tracking
+		RequestedModel:   log.RequestedModel,
+		ServedModel:      log.ServedModel,
+		AttemptedModels:  log.AllAttemptedModels,
+		FallbackOccurred: log.FallbackOccurred,
+		AttemptCount:     int32(log.AttemptCount),
 	}
 
 	// Parse timestamp - try multiple formats

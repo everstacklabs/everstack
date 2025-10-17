@@ -55,6 +55,16 @@ type ProviderAPIKeyDeletedEvent struct {
 	Timestamp        time.Time
 }
 
+// ProviderToggledEvent is emitted when a provider is activated/deactivated
+type ProviderToggledEvent struct {
+	ProviderName string
+	ConfigID     string
+	IsActive     bool
+	UserID       string
+	TraceID      string
+	Timestamp    time.Time
+}
+
 // ProviderDeletedEvent is emitted when a provider configuration is deleted
 type ProviderDeletedEvent struct {
 	ProviderName string
@@ -91,6 +101,7 @@ func (e ProviderAPIKeyAddedEvent) Event() string         { return "provider.api_
 func (e ProviderAPIKeyWeightUpdatedEvent) Event() string { return "provider.api_key.weight_updated" }
 func (e ProviderAPIKeyToggledEvent) Event() string       { return "provider.api_key.toggled" }
 func (e ProviderAPIKeyDeletedEvent) Event() string       { return "provider.api_key.deleted" }
+func (e ProviderToggledEvent) Event() string             { return "provider.toggled" }
 func (e ProviderDeletedEvent) Event() string             { return "provider.deleted" }
 func (e ProviderConfigAPIKeySyncedEvent) Event() string  { return "provider.config_api_key.synced" }
 func (e ConfigReloadedEvent) Event() string              { return "provider.config.reloaded" }

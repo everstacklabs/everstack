@@ -13,7 +13,7 @@ message RequestLog {
     string first_timestamp = 3;
     string command_type = 4;
     string provider = 5;
-    string model = 6;
+    string model = 6;  // Kept for backward compatibility - same as served_model
     int64 latency_ms = 7;
     int64 prompt_tokens = 8;
     int64 completion_tokens = 9;
@@ -30,6 +30,13 @@ message RequestLog {
     string request_text = 20;   // Extracted user input/request text
     string response_text = 21;  // Extracted chatbot response text
     bool stream = 22;           // Whether this was a streaming request
+    
+    // Multi-model fallback tracking
+    string requested_model = 23;        // Originally requested model by user
+    string served_model = 24;           // Model that actually responded/errored (same as model)
+    repeated string attempted_models = 25; // All models attempted in chronological order
+    bool fallback_occurred = 26;        // Whether fallback routing was used
+    int32 attempt_count = 27;           // Number of provider attempts made
 }
 
 message ListLogsRequest {

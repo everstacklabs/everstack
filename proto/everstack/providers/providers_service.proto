@@ -56,6 +56,9 @@ service ProvidersService {
     };
   }
 
+  // ToggleProvider activates or deactivates a provider
+  rpc ToggleProvider(ToggleProviderRequest) returns (ToggleProviderResponse) {}
+
   // DeleteProviderConfiguration removes a provider configuration
   rpc DeleteProviderConfiguration(DeleteProviderConfigurationRequest) returns (DeleteProviderConfigurationResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {

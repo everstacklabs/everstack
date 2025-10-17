@@ -28,14 +28,14 @@ function Logs() {
         [isLiveMode, from, to]
     )
 
-    const { data: logs = [], isLoading, isFetching } = useQuery<RequestLog[]>({
+    const { data: logs = [], isLoading, isFetching, refetch } = useQuery<RequestLog[]>({
         queryKey,
         queryFn: async ({ signal }) => {
             const acc: RequestLog[] = []
             const seen = new Set<string>()
 
             // In historical mode, set a timeout to close the stream after initial batch
-            // The backend sends all initial logs quickly, then waits 2s before tailing
+            // The backend sends all initial logs quickly, then waits before tailing
             // We'll close after 1 second of inactivity to get all initial logs
             let inactivityTimeout: NodeJS.Timeout | null = null
             const streamController = new AbortController()
@@ -52,9 +52,8 @@ function Logs() {
             }
 
             try {
-                // In historical mode, connect abort signals
+                // In historical mode, connect stream controller for inactivity-based abort
                 if (!isLiveMode) {
-                    signal?.addEventListener('abort', () => streamController.abort())
                     streamController.signal.addEventListener('abort', () => {
                         if (inactivityTimeout) clearTimeout(inactivityTimeout)
                     })
@@ -129,16 +128,33 @@ function Logs() {
         }
     }
 
-    // Client-side sorting + incrementally reveal more ("Show more")
+    // Client-side sorting + time filtering
+    // Filter logs to only show those within the current time range (handles keepPreviousData stale data)
     // const [visibleCount, setVisibleCount] = useState(25)
     // const incrementBy = 100
     const sortedLogs = useMemo(() => {
-        return [...logs].sort((a, b) => {
-            const aTime = a.timestamp?.seconds ? Number(a.timestamp.seconds) * 1000 : 0
-            const bTime = b.timestamp?.seconds ? Number(b.timestamp.seconds) * 1000 : 0
-            return bTime - aTime
-        })
-    }, [logs])
+        // Parse from/to as timestamps for filtering
+        const fromTime = new Date(from).getTime()
+        const toTime = new Date(to).getTime()
+
+        return [...logs]
+            .filter(log => {
+                if (!log.timestamp?.seconds) return false
+                const logTime = Number(log.timestamp.seconds) * 1000
+                // In live mode, only filter by 'from' to allow new logs to appear
+                // In paused mode, filter by both 'from' and 'to' to prevent stale data
+                if (isLiveMode) {
+                    return logTime >= fromTime
+                } else {
+                    return logTime >= fromTime && logTime <= toTime
+                }
+            })
+            .sort((a, b) => {
+                const aTime = a.timestamp?.seconds ? Number(a.timestamp.seconds) * 1000 : 0
+                const bTime = b.timestamp?.seconds ? Number(b.timestamp.seconds) * 1000 : 0
+                return bTime - aTime
+            })
+    }, [logs, from, to, isLiveMode])
     // const total = sortedLogs.length
     // const pageLogs = sortedLogs.slice(0, visibleCount)
     // const hasMore = visibleCount < total
@@ -147,11 +163,11 @@ function Logs() {
         <div className="flex flex-col h-full w-full gap-">
             {/* Mode Controls */}
             <LogsControls isLoading={isLoading || isFetching} onRefresh={() => {
-                qc.invalidateQueries({ queryKey: ['logs'] })
+                refetch({ cancelRefetch: false })
             }} />
 
             <div className="flex-1 min-h-0 h-full rounded-md border border-brand-main-600 overflow-hidden flex flex-col">
-                <LogsTable pageLogs={sortedLogs} isLiveMode={isLiveMode} />
+                <LogsTable pageLogs={sortedLogs} isLiveMode={isLiveMode} isLoading={(isLoading || isFetching) && !isLiveMode} />
             </div>
         </div>
     )

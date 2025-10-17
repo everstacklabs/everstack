@@ -4,7 +4,6 @@ import { Iconify, ui } from '@everstack/ui'
 import { InputWithIcon } from '@everstack/ui/components'
 import { Play, RefreshCcw, Search } from 'lucide-react'
 import { useSearch } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
 import { cn } from '@/lib/utils'
 
 const { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip, TooltipProvider } = ui
@@ -16,7 +15,6 @@ interface LogsControlsProps {
 
 export function LogsControls({ isLoading, onRefresh }: LogsControlsProps) {
     const { isLiveMode, timeRange, setLiveMode, setTimeRange } = useLogsStore()
-    const queryClient = useQueryClient()
     const search = useSearch({ strict: false })
     const timeRangeOptions: TimeRangePreset[] = [
         '15m',
@@ -93,7 +91,6 @@ export function LogsControls({ isLoading, onRefresh }: LogsControlsProps) {
                         <Tooltip content="Refresh Logs">
                             <Button variant="outline" size="sm" onClick={() => {
                                 onRefresh?.()
-                                queryClient.invalidateQueries({ queryKey: ['logs'] })
                             }} className={cn("py-4 cursor-pointer flex items-center justify-center")}>
                                 <RefreshCcw className={cn("size-4", isLoading && "animate-spin")} />
                             </Button>

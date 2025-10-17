@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -105,13 +106,14 @@ func CreateServerWithContext(ctx context.Context, configPath string) (*Server, e
 	// Initialize config service
 	configService := provider_config_svc.New(catalog, repo)
 
-	// Get CQRS event bus from context (shared with gateway)
+	// Get CQRS event bus and writer from context (shared with gateway)
 	var eventBus events.Bus
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err == nil && sys != nil && sys.EventBus != nil {
 		// Wrap database.InMemoryEventBus to match events.Bus interface
-		eventBus = &eventBusAdapter{bus: sys.EventBus}
-		logger.Debug("providers: using CQRS event bus for provider events")
+		// Include Writer so events are persisted to the database
+		eventBus = &eventBusAdapter{bus: sys.EventBus, writer: sys.Writer}
+		logger.Debug("providers: using CQRS event bus and writer for provider events")
 	} else {
 		// Fallback to local event bus (for testing/development)
 		eventBus = events.NewInMemoryBus()
@@ -468,14 +470,26 @@ func maskAPIKey(key string) string {
 }
 
 // eventBusAdapter adapts database.InMemoryEventBus to events.Bus interface
+// and persists events to the database via the Writer
 type eventBusAdapter struct {
-	bus *database.InMemoryEventBus
+	bus    *database.InMemoryEventBus
+	writer database.Writer
 }
 
 func (a *eventBusAdapter) Publish(ctx context.Context, event interface{}) error {
-	// Convert to database.Event
+	// Convert to database.Event with payload
 	var dbEvent database.Event
 	now := time.Now().Unix()
+
+	// Helper to serialize event to JSON payload
+	toPayload := func(e interface{}) []byte {
+		payload, err := json.Marshal(e)
+		if err != nil {
+			logger.WithFields("error", err.Error()).Warn("failed to serialize event payload")
+			return []byte("{}")
+		}
+		return payload
+	}
 
 	switch e := event.(type) {
 	case providerEvents.ProviderConfiguredEvent:
@@ -483,6 +497,7 @@ func (a *eventBusAdapter) Publish(ctx context.Context, event interface{}) error 
 			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
 			Type:      e.Event(),
 			Stream:    "providers",
+			Payload:   toPayload(e),
 			CreatedAt: now,
 		}
 	case providerEvents.ProviderAPIKeyAddedEvent:
@@ -490,6 +505,7 @@ func (a *eventBusAdapter) Publish(ctx context.Context, event interface{}) error 
 			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
 			Type:      e.Event(),
 			Stream:    "providers",
+			Payload:   toPayload(e),
 			CreatedAt: now,
 		}
 	case providerEvents.ProviderAPIKeyToggledEvent:
@@ -497,6 +513,7 @@ func (a *eventBusAdapter) Publish(ctx context.Context, event interface{}) error 
 			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
 			Type:      e.Event(),
 			Stream:    "providers",
+			Payload:   toPayload(e),
 			CreatedAt: now,
 		}
 	case providerEvents.ProviderAPIKeyWeightUpdatedEvent:
@@ -504,6 +521,7 @@ func (a *eventBusAdapter) Publish(ctx context.Context, event interface{}) error 
 			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
 			Type:      e.Event(),
 			Stream:    "providers",
+			Payload:   toPayload(e),
 			CreatedAt: now,
 		}
 	case providerEvents.ProviderAPIKeyDeletedEvent:
@@ -511,6 +529,15 @@ func (a *eventBusAdapter) Publish(ctx context.Context, event interface{}) error 
 			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
 			Type:      e.Event(),
 			Stream:    "providers",
+			Payload:   toPayload(e),
+			CreatedAt: now,
+		}
+	case providerEvents.ProviderToggledEvent:
+		dbEvent = database.Event{
+			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
+			Type:      e.Event(),
+			Stream:    "providers",
+			Payload:   toPayload(e),
 			CreatedAt: now,
 		}
 	case providerEvents.ProviderDeletedEvent:
@@ -518,6 +545,7 @@ func (a *eventBusAdapter) Publish(ctx context.Context, event interface{}) error 
 			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
 			Type:      e.Event(),
 			Stream:    "providers",
+			Payload:   toPayload(e),
 			CreatedAt: now,
 		}
 	case providerEvents.ConfigReloadedEvent:
@@ -525,12 +553,22 @@ func (a *eventBusAdapter) Publish(ctx context.Context, event interface{}) error 
 			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
 			Type:      e.Event(),
 			Stream:    "providers",
+			Payload:   toPayload(e),
 			CreatedAt: now,
 		}
 	default:
 		return fmt.Errorf("unknown event type: %T", event)
 	}
 
+	// Step 1: Persist to database (if writer is available)
+	if a.writer != nil {
+		if err := a.writer.Append(ctx, dbEvent); err != nil {
+			logger.WithFields("error", err.Error(), "event_type", dbEvent.Type).Error("failed to persist event to database")
+			return fmt.Errorf("failed to persist event: %w", err)
+		}
+	}
+
+	// Step 2: Publish to in-memory event bus (for subscribers)
 	return a.bus.Publish(ctx, dbEvent)
 }
 

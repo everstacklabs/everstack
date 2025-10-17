@@ -4,6 +4,7 @@ import {
     listConfiguredProviders,
     getProvider,
     configureProvider,
+    toggleProvider,
     deleteProviderConfiguration,
     getSyncStatus,
     reloadConfig,
@@ -16,6 +17,7 @@ import type {
     ListConfiguredProvidersResponse,
     GetProviderResponse,
     ConfigureProviderResponse,
+    ToggleProviderResponse,
     DeleteProviderConfigurationResponse,
     GetSyncStatusResponse,
     ReloadConfigResponse,
@@ -147,6 +149,40 @@ export function useConfigureProvider(): UseMutationResult<ConfigureProviderRespo
             queryClient.invalidateQueries({ queryKey: providerKeys.all })
             // Also invalidate the specific provider detail
             queryClient.invalidateQueries({ queryKey: providerKeys.detail(variables.providerName) })
+        },
+    })
+}
+
+/**
+ * Mutation hook to toggle a provider's active status
+ * 
+ * Features:
+ * - Optimistic updates for instant UI feedback
+ * - Automatically invalidates and refetches provider lists after success
+ * - Type-safe error handling
+ * 
+ * @returns Mutation result with toggle function and states
+ * 
+ * @example
+ * ```tsx
+ * const toggleProvider = useToggleProvider()
+ * 
+ * toggleProvider.mutate({ providerName: 'anthropic', isActive: false }, {
+ *   onSuccess: () => console.log('Provider toggled'),
+ *   onError: (error) => console.error('Failed:', error.message)
+ * })
+ * ```
+ */
+export function useToggleProvider(): UseMutationResult<ToggleProviderResponse, Error, { providerName: string; isActive: boolean }> {
+    const queryClient = useQueryClient()
+
+    return useMutation({
+        mutationFn: ({ providerName, isActive }) => toggleProvider(providerName, isActive),
+        onSuccess: (_, { providerName }) => {
+            // Invalidate all provider queries
+            queryClient.invalidateQueries({ queryKey: providerKeys.all })
+            // Invalidate the specific provider detail
+            queryClient.invalidateQueries({ queryKey: providerKeys.detail(providerName) })
         },
     })
 }

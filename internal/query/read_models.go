@@ -143,7 +143,7 @@ type RequestLogReadModel struct {
 	FirstTimestamp   string  `json:"first_timestamp" db:"first_timestamp"`
 	CommandType      string  `json:"command_type" db:"command_type"`
 	Provider         string  `json:"provider" db:"provider"`
-	Model            string  `json:"model" db:"model"`
+	Model            string  `json:"model" db:"model"` // Kept for backward compatibility - same as ServedModel
 	LatencyMs        int64   `json:"latency_ms" db:"latency_ms"`
 	PromptTokens     int64   `json:"prompt_tokens" db:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens" db:"completion_tokens"`
@@ -160,4 +160,11 @@ type RequestLogReadModel struct {
 	SpanID           string  `json:"span_id" db:"span_id"`
 	TenantID         string  `json:"tenant_id" db:"tenant_id"`
 	TenantType       string  `json:"tenant_type" db:"tenant_type"`
+
+	// Multi-model fallback tracking
+	RequestedModel     string   `json:"requested_model" db:"requested_model"`           // What user asked for
+	ServedModel        string   `json:"served_model" db:"served_model"`                 // What actually responded/errored
+	AllAttemptedModels []string `json:"all_attempted_models" db:"all_attempted_models"` // All models tried (chronological)
+	FallbackOccurred   bool     `json:"fallback_occurred" db:"fallback_occurred"`       // Did fallback happen?
+	AttemptCount       int      `json:"attempt_count" db:"attempt_count"`               // Number of attempts
 }

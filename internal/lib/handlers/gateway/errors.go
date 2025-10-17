@@ -40,7 +40,17 @@ func IsModelNotFoundError(err error) bool {
 }
 
 // IsNonRetriableError checks if an error should NOT trigger fallback.
-// Model not found errors are configuration issues and should fail fast.
+// Model not found errors and not implemented errors are configuration/capability issues and should fail fast.
 func IsNonRetriableError(err error) bool {
-	return IsModelNotFoundError(err)
+	if IsModelNotFoundError(err) {
+		return true
+	}
+
+	// Check if error is ErrNotImplemented (e.g., streaming not supported)
+	var notImplErr ErrNotImplemented
+	if errors.As(err, &notImplErr) {
+		return true
+	}
+
+	return false
 }

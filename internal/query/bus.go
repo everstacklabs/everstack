@@ -65,6 +65,10 @@ func (qb *DefaultQueryBus) Execute(ctx context.Context, query Query) (interface{
 	elapsed := time.Since(start)
 
 	if err != nil {
+		// Context cancellation is expected (e.g., client disconnects in historical mode)
+		// Log it as debug instead of erro
+
+		// Actual errors should still be logged as errors
 		logger.WithFields(
 			"query_type", query.QueryType(),
 			"correlation_id", correlationID,

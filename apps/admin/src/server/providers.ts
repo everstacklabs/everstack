@@ -11,6 +11,8 @@ import type {
     GetProviderResponse,
     ConfigureProviderRequest,
     ConfigureProviderResponse,
+    ToggleProviderRequest,
+    ToggleProviderResponse,
     DeleteProviderConfigurationRequest,
     DeleteProviderConfigurationResponse,
     GetSyncStatusRequest,
@@ -29,6 +31,7 @@ import {
     ListConfiguredProvidersRequestSchema,
     GetProviderRequestSchema,
     ConfigureProviderRequestSchema,
+    ToggleProviderRequestSchema,
     DeleteProviderConfigurationRequestSchema,
     GetSyncStatusRequestSchema,
     GetConfigYAMLRequestSchema,
@@ -97,6 +100,17 @@ export async function configureProvider(params: ConfigureProviderParams): Promis
         customSettings: customSettings ?? {},
     })
     return providersClient.configureProvider(req)
+}
+
+/**
+ * Toggles a provider's active status
+ */
+export async function toggleProvider(providerName: string, isActive: boolean): Promise<ToggleProviderResponse> {
+    const req: ToggleProviderRequest = create(ToggleProviderRequestSchema, {
+        providerName,
+        isActive
+    })
+    return providersClient.toggleProvider(req)
 }
 
 /**

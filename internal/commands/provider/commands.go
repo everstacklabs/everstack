@@ -51,6 +51,15 @@ type DeleteProviderAPIKeyCommand struct {
 	Timestamp time.Time
 }
 
+// ToggleProviderCommand represents a command to activate/deactivate a provider
+type ToggleProviderCommand struct {
+	ProviderName string
+	IsActive     bool
+	UserID       string
+	TraceID      string
+	Timestamp    time.Time
+}
+
 // DeleteProviderCommand represents a command to delete a provider configuration
 type DeleteProviderCommand struct {
 	ProviderName string

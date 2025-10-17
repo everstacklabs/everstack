@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { useConfiguredProviders, useDeleteProvider, useSyncStatus, useReloadConfig, providerKeys } from '@/hooks/vault/use-providers'
+import { useConfiguredProviders, useToggleProvider, useDeleteProvider, useSyncStatus, useReloadConfig, providerKeys } from '@/hooks/vault/use-providers'
 import { ProviderCard, ConfigureProviderDialog } from '@/components/providers'
 import { CatalogUpdateBanner } from '@/components/catalog'
 import { Iconify } from '@everstack/ui/icons'
@@ -25,11 +25,24 @@ function LLMProvidersPage() {
     const [selectedProviderName, setSelectedProviderName] = useState<string | null>(null)
     const [deleteConfirmProvider, setDeleteConfirmProvider] = useState<string | null>(null)
     const deleteProviderMutation = useDeleteProvider()
+    const toggleProviderMutation = useToggleProvider()
     const queryClient = useQueryClient()
 
     const handleConfigure = (providerName: string) => {
         setSelectedProviderName(providerName)
         setConfigureDialogOpen(true)
+    }
+
+    const handleToggle = async (providerName: string, isActive: boolean) => {
+        const provider = providers.find(p => p.catalog?.name === providerName)
+        if (!provider) return
+
+        try {
+            await toggleProviderMutation.mutateAsync({ providerName, isActive })
+            toast.success(`${provider.catalog?.displayName || providerName} ${isActive ? 'enabled' : 'disabled'}`)
+        } catch (error) {
+            toast.error(`Failed to toggle provider: ${error instanceof Error ? error.message : 'Unknown error'}`)
+        }
     }
 
     const handleToggleDefault = async (providerName: string, setAsDefault: boolean) => {
@@ -41,6 +54,12 @@ function LLMProvidersPage() {
 
             if (!config) {
                 toast.error('Provider not configured')
+                return
+            }
+
+            // Prevent setting inactive provider as default
+            if (setAsDefault && !provider.isActive) {
+                toast.error('Cannot set inactive provider as default. Please enable the provider first.')
                 return
             }
 
@@ -165,6 +184,7 @@ function LLMProvidersPage() {
                                         key={provider.catalog?.name}
                                         provider={provider}
                                         onConfigure={handleConfigure}
+                                        onToggle={handleToggle}
                                         onDelete={(name) => setDeleteConfirmProvider(name)}
                                         onToggleDefault={handleToggleDefault}
                                     />
@@ -190,6 +210,7 @@ function LLMProvidersPage() {
                                         key={provider.catalog?.name}
                                         provider={provider}
                                         onConfigure={handleConfigure}
+                                        onToggle={handleToggle}
                                         onDelete={(name) => setDeleteConfirmProvider(name)}
                                         onToggleDefault={handleToggleDefault}
                                     />

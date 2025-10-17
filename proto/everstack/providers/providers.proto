@@ -133,6 +133,17 @@ message ConfigureProviderResponse {
   bool sync_triggered = 2; // Whether YAML sync was triggered
 }
 
+// ToggleProviderRequest - request to activate/deactivate a provider
+message ToggleProviderRequest {
+  string provider_name = 1;
+  bool is_active = 2;
+}
+
+// ToggleProviderResponse - response after toggling provider
+message ToggleProviderResponse {
+  ProviderStatus provider = 1;
+}
+
 // DeleteProviderConfigurationRequest - request to delete provider config
 message DeleteProviderConfigurationRequest {
   string provider_name = 1;
