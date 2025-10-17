@@ -279,7 +279,6 @@ gateway:
           api_key: ""
           base_url: https://api.cohere.com
           max_tokens: 4096
-          default: true
         - provider: openai
           model:
             - gpt-4o
@@ -287,6 +286,7 @@ gateway:
           api_key: ""
           base_url: https://api.openai.com/v1
           max_tokens: 8000
+          default: true
           default_alias: gpt-4o-mini
     # Gateway-level rate limiting (safety net)
     rate_limit: # MF_MODELS_CONFIG

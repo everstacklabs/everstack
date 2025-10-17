@@ -73,8 +73,7 @@ func (s *Server) ListLogs(
 		}
 	}
 
-	sent := make(map[string]struct{}, 1024)
-	lastFrom := from
+	sent := make(map[string]string, 1024) // Track correlation_id -> status
 
 	// Send initial batch
 	logs, err := logshandler.ListLogs(ctx, sys.QueryBus, from, to, "", "")
@@ -94,12 +93,7 @@ func (s *Server) ListLogs(
 				logger.WithError(err).Error("failed to send log to client")
 				return err
 			}
-			sent[log.CorrelationID] = struct{}{}
-
-			// Update lastFrom to the latest timestamp
-			if t, err := time.Parse(time.RFC3339, log.Timestamp); err == nil && t.After(lastFrom) {
-				lastFrom = t
-			}
+			sent[log.CorrelationID] = log.Status
 		}
 		logger.WithFields("sent_count", len(sent)).Debug("initial logs batch sent successfully")
 	} else {
@@ -111,8 +105,8 @@ func (s *Server) ListLogs(
 		logger.WithError(err).Error("failed to fetch initial logs")
 	}
 
-	// Tail loop: poll every 2s for new logs (max 500 buffer like events)
-	ticker := time.NewTicker(2 * time.Second)
+	// Tail loop: poll every 500ms for new logs and status updates (max 500 buffer like events)
+	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
@@ -134,7 +128,8 @@ func (s *Server) ListLogs(
 			}
 
 			// In tail loop, don't use 'to' parameter to get latest logs
-			logs, err := logshandler.ListLogs(ctx, sys.QueryBus, lastFrom, time.Time{}, "", "")
+			lookbackFrom := time.Now().Add(-60 * time.Second)
+			logs, err := logshandler.ListLogs(ctx, sys.QueryBus, lookbackFrom, time.Time{}, "", "")
 			if err != nil {
 				continue
 			}
@@ -143,19 +138,26 @@ func (s *Server) ListLogs(
 				if log.CorrelationID == "" {
 					continue
 				}
-				if _, ok := sent[log.CorrelationID]; ok {
-					continue // de-dup
+
+				// Check if we've sent this log before
+				if prevStatus, ok := sent[log.CorrelationID]; ok {
+					// Re-send if status changed (e.g., processing → success/error)
+					if prevStatus == log.Status {
+						continue // Same status, skip
+					}
+					// Status changed, send update
+					logger.WithFields(
+						"correlation_id", log.CorrelationID,
+						"old_status", prevStatus,
+						"new_status", log.Status,
+					).Debug("log status changed, sending update")
 				}
+
 				pbLog := toProtoLog(&log)
 				if err := stream.Send(&logspb.ListLogsResponse{Logs: []*logspb.RequestLog{pbLog}}); err != nil {
 					return err
 				}
-				sent[log.CorrelationID] = struct{}{}
-
-				// Update lastFrom
-				if t, err := time.Parse(time.RFC3339, log.Timestamp); err == nil && t.After(lastFrom) {
-					lastFrom = t
-				}
+				sent[log.CorrelationID] = log.Status
 			}
 		}
 	}

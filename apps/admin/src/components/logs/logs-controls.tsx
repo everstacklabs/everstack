@@ -2,7 +2,7 @@ import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
 import { useLogsStore, type TimeRangePreset } from '@/stores/logs-store'
 import { Iconify, ui } from '@everstack/ui'
 import { InputWithIcon } from '@everstack/ui/components'
-import { Calendar1, Loader2, Play, RefreshCcw, Search } from 'lucide-react'
+import { Play, RefreshCcw, Search } from 'lucide-react'
 import { useSearch } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { cn } from '@/lib/utils'
@@ -56,8 +56,6 @@ export function LogsControls({ isLoading, onRefresh }: LogsControlsProps) {
                 )}
             </Button>
 
-            <div className="h-6 w-px bg-white/10" />
-
             <InputWithIcon
                 icon={<Search className="size-4 text-white/50" />}
                 placeholder="Search Logs..."
@@ -67,7 +65,7 @@ export function LogsControls({ isLoading, onRefresh }: LogsControlsProps) {
                 }}
                 className="w-full flex-1"
             />
-            <div className="h-6 w-px bg-white/10" />
+
             {/* Time Range Selector - Always Visible */}
             <div className="flex items-center gap-2">
                 <Select
@@ -89,7 +87,6 @@ export function LogsControls({ isLoading, onRefresh }: LogsControlsProps) {
                     </SelectContent>
                 </Select>
             </div>
-            {!isLiveMode && <div className="h-6 w-px bg-white/10" />}
             {
                 !isLiveMode && (
                     <TooltipProvider>
@@ -97,19 +94,13 @@ export function LogsControls({ isLoading, onRefresh }: LogsControlsProps) {
                             <Button variant="outline" size="sm" onClick={() => {
                                 onRefresh?.()
                                 queryClient.invalidateQueries({ queryKey: ['logs'] })
-                            }} className={cn("p-2 cursor-pointer flex items-center justify-center")}>
+                            }} className={cn("py-4 cursor-pointer flex items-center justify-center")}>
                                 <RefreshCcw className={cn("size-4", isLoading && "animate-spin")} />
                             </Button>
                         </Tooltip>
                     </TooltipProvider>
                 )
             }
-
-            {/* {isLoading && (
-                <div className="ml-auto mr-2 flex items-center gap-2 text-white/60">
-                    <Loader2 className="size-4 text-brand-secondary-500 animate-spin" />
-                </div>
-            )} */}
         </div>
     )
 }

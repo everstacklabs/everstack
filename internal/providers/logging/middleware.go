@@ -57,6 +57,7 @@ func (m *LoggingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			"endpoint", endpoint,
 			"model", req.Model,
 			"stream", false,
+			"command_type", "ChatCompletion",
 			"correlation_id", cid,
 		).Info("provider request issued")
 
@@ -93,6 +94,7 @@ func (m *LoggingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 		SetFields(
 			"provider", providerName,
 			"correlation_id", cid,
+			"command_type", "ChatCompletion",
 			"latency_ms", latencyMs,
 			"prompt_tokens", metadata.PromptTokens,
 			"completion_tokens", metadata.CompletionTokens,
@@ -124,6 +126,7 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			"endpoint", endpoint,
 			"model", req.Model,
 			"stream", true,
+			"command_type", "ChatCompletion",
 			"correlation_id", cid,
 		).Info("provider stream request issued")
 
@@ -195,6 +198,7 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 		SetFields(
 			"provider", providerName,
 			"correlation_id", cid,
+			"command_type", "ChatCompletion",
 			"latency_ms", latencyMs,
 			"chunks_received", chunkCount,
 			"stream", true,

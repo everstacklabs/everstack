@@ -68,9 +68,12 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		LogAttributes['correlation_id'] as correlation_id,
 		max(Timestamp) as last_timestamp,
 		min(Timestamp) as first_timestamp,
-		anyIf(LogAttributes['command_type'], LogAttributes['command_type'] != '') as command_type,
-		anyIf(LogAttributes['provider'], LogAttributes['provider'] != '') as provider,
-		anyIf(LogAttributes['model'], LogAttributes['model'] != '') as model,
+		-- Get command_type from earliest event where it exists (gateway.request.received is first)
+		argMinIf(LogAttributes['command_type'], Timestamp, LogAttributes['command_type'] != '') as command_type,
+		-- Get provider from first provider event (provider.request.issued is first)
+		argMinIf(LogAttributes['provider'], Timestamp, LogAttributes['provider'] != '' AND LogAttributes['event'] LIKE 'provider.%') as provider,
+		-- Get model from first provider event where it exists
+		argMinIf(LogAttributes['model'], Timestamp, LogAttributes['model'] != '' AND LogAttributes['event'] LIKE 'provider.%') as model,
 		-- Prefer provider latency_ms (from provider.response.received or provider.error), fallback to command elapsed_ms
 		COALESCE(
 			maxIf(toInt64OrZero(LogAttributes['latency_ms']), LogAttributes['event'] IN ('provider.response.received', 'provider.error')),
@@ -190,12 +193,37 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		if providerRequestPayload != "" {
 			var providerReqData map[string]interface{}
 			if err := json.Unmarshal([]byte(providerRequestPayload), &providerReqData); err == nil {
+				// Extract provider name if not already set
+				if log.Provider == "" {
+					if providerRaw, ok := providerReqData["provider"]; ok {
+						if providerMap, ok := providerRaw.(map[string]interface{}); ok {
+							if providerName, ok := providerMap["gateway.provider.name"].(string); ok {
+								log.Provider = providerName
+							}
+						}
+					}
+				}
+
 				if requestRaw, ok := providerReqData["request"]; ok {
 					if requestMap, ok := requestRaw.(map[string]interface{}); ok {
 						if input, ok := requestMap["user_input"].(string); ok {
 							inputText = input
 						}
+						// Extract model from request if not already set
+						if log.Model == "" {
+							if model, ok := requestMap["model"].(string); ok {
+								log.Model = model
+							}
+						}
 					}
+				}
+			}
+		} else {
+			// If provider_request_payload is empty, log what first_payload looks like
+			if firstPayload != "" {
+				preview := firstPayload
+				if len(preview) > 200 {
+					preview = preview[:200] + "..."
 				}
 			}
 		}
@@ -204,9 +232,25 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		if inputText == "" && firstPayload != "" {
 			var firstData map[string]interface{}
 			if err := json.Unmarshal([]byte(firstPayload), &firstData); err == nil {
+				// Extract command_type from first payload if not already set
+				if log.CommandType == "" {
+					if gatewayRaw, ok := firstData["gateway"]; ok {
+						if gatewayMap, ok := gatewayRaw.(map[string]interface{}); ok {
+							if procType, ok := gatewayMap["gateway.procedure.type"].(string); ok {
+								log.CommandType = procType
+							}
+						}
+					}
+				}
+
+				// Try multiple paths for user input
 				if requestRaw, ok := firstData["request"]; ok {
 					if requestMap, ok := requestRaw.(map[string]interface{}); ok {
+						// Try user_input field
 						if input, ok := requestMap["user_input"].(string); ok {
+							inputText = input
+						} else if input, ok := requestMap["gateway.request.input"].(string); ok {
+							// Fallback to gateway.request.input
 							inputText = input
 						}
 					}
@@ -217,6 +261,17 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		if payload != "" {
 			var data map[string]interface{}
 			if err := json.Unmarshal([]byte(payload), &data); err == nil {
+				// Last resort: Try to extract user input from last payload if still empty
+				if inputText == "" {
+					if requestRaw, ok := data["request"]; ok {
+						if requestMap, ok := requestRaw.(map[string]interface{}); ok {
+							if input, ok := requestMap["user_input"].(string); ok {
+								inputText = input
+							}
+						}
+					}
+				}
+
 				// Extract model and command_type from error payload if not available
 				if log.Model == "" {
 					if errorRaw, ok := data["error"]; ok {
@@ -270,6 +325,17 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 					}
 				}
 
+				// Extract provider name from payload if not already set
+				if log.Provider == "" {
+					if providerRaw, ok := data["provider"]; ok {
+						if providerMap, ok := providerRaw.(map[string]interface{}); ok {
+							if providerName, ok := providerMap["gateway.provider.name"].(string); ok {
+								log.Provider = providerName
+							}
+						}
+					}
+				}
+
 				// Extract response text (provider response) or error message
 				if responseRaw, ok := data["response"]; ok {
 					if responseMap, ok := responseRaw.(map[string]interface{}); ok {
@@ -277,6 +343,13 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 							responseText = resp
 						} else if resp, ok := responseMap["chatbot_output"].(string); ok {
 							responseText = resp
+						}
+
+						// Extract model from response if not already set
+						if log.Model == "" {
+							if model, ok := responseMap["model"].(string); ok {
+								log.Model = model
+							}
 						}
 					}
 				}
@@ -361,6 +434,7 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		log.RequestText = inputText
 		log.ResponseText = responseText
 		log.Payload = payload
+
 		logs = append(logs, log)
 	}
 
@@ -385,6 +459,7 @@ func (h *LogsQueryHandler) computeCost(provider, model string, promptTokens, com
 	}
 
 	for _, m := range catalogEntry.Models {
+		// Exact match first
 		if m.Name == model {
 			inputCost := (float64(promptTokens) / 1000.0) * m.InputCostPer1K
 			outputCost := (float64(completionTokens) / 1000.0) * m.OutputCostPer1K
@@ -392,10 +467,22 @@ func (h *LogsQueryHandler) computeCost(provider, model string, promptTokens, com
 		}
 	}
 
+	// Fallback: Try prefix match for versioned models (e.g., gpt-4o-mini-2024-07-18 → gpt-4o-mini)
+	for _, m := range catalogEntry.Models {
+		if len(model) > len(m.Name) && model[:len(m.Name)] == m.Name {
+			// Check if the remaining part looks like a version (starts with -)
+			remaining := model[len(m.Name):]
+			if len(remaining) > 0 && remaining[0] == '-' {
+				inputCost := (float64(promptTokens) / 1000.0) * m.InputCostPer1K
+				outputCost := (float64(completionTokens) / 1000.0) * m.OutputCostPer1K
+				return inputCost + outputCost
+			}
+		}
+	}
+
 	return 0.0
 }
 
-// mapEventToStatus maps log events to UI status
 func mapEventToStatus(event string) string {
 	switch event {
 	case "gateway.request.completed", "command.completed", "provider.response.received":

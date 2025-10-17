@@ -40,7 +40,7 @@ function formatCost(cost: number): string {
     return `$${cost.toFixed(4)}`
 }
 
-export const LogsTable = ({ pageLogs, isLoading = false }: { pageLogs: RequestLog[], isLoading?: boolean }) => {
+export const LogsTable = ({ pageLogs, isLoading, isLiveMode }: { pageLogs: RequestLog[], isLoading?: boolean, isLiveMode?: boolean }) => {
     const [isExpanded, setIsExpanded] = useState(false)
     const [currentLog, setCurrentLog] = useState<RequestLog | null>(null)
 
@@ -136,7 +136,7 @@ export const LogsTable = ({ pageLogs, isLoading = false }: { pageLogs: RequestLo
                 onRowClick={handleRowClick}
                 emptyMessage={
                     <div className='flex items-center justify-center h-full'>
-                        {isLoading ? <div className='flex items-center justify-center h-full space-x-2'>
+                        {isLiveMode ? <div className='flex items-center justify-center h-full space-x-2'>
                             <Loader2 className='w-4 h-4 animate-spin text-white/70' />
                             <span className='text-white/70'>Waiting for logs...</span>
                         </div> : <div className='flex items-center justify-center h-full space-x-2'>
@@ -179,11 +179,11 @@ export const LogsTable = ({ pageLogs, isLoading = false }: { pageLogs: RequestLo
                                         <Badge className='ml-2' variant={currentLog.status === 'success' ? 'success' : currentLog.status === 'error' ? 'error' : 'warning'}>
                                             {currentLog.status.toUpperCase()}
                                         </Badge>
-                                        {currentLog.stream && (
+                                        {/* {currentLog.stream && (
                                             <Badge className='ml-2' variant='default'>
                                                 STREAM
                                             </Badge>
-                                        )}
+                                        )} */}
                                     </div>
                                 </div>
                                 <div className='flex items-center justify-start gap-2'>

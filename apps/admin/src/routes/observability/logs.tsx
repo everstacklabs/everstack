@@ -65,10 +65,19 @@ function Logs() {
                     from,
                     to,
                 }, { signal: isLiveMode ? signal : streamController.signal })) {
-                    if (log.correlationId && seen.has(log.correlationId)) continue
-                    if (log.correlationId) seen.add(log.correlationId)
-                    acc.unshift(log)
-                    if (acc.length > 500) acc.pop()
+                    if (!log.correlationId) continue
+
+                    // Check if this log already exists (status update)
+                    const existingIndex = acc.findIndex(l => l.correlationId === log.correlationId)
+                    if (existingIndex >= 0) {
+                        // Update existing log
+                        acc[existingIndex] = log
+                    } else {
+                        // New log
+                        seen.add(log.correlationId)
+                        acc.unshift(log)
+                        if (acc.length > 500) acc.pop()
+                    }
                     qc.setQueryData(queryKey, acc.slice())
 
                     // Reset inactivity timeout after each log in historical mode
@@ -87,7 +96,6 @@ function Logs() {
         },
         refetchOnWindowFocus: false, // Don't refetch on focus to avoid interruptions
         refetchOnMount: true,
-        // refetchInterval: isLiveMode ? 2000 : false, // Poll every 2s in live mode
         staleTime: isLiveMode ? 0 : Infinity, // Always fresh in live mode, never stale in paused
         placeholderData: isLiveMode ? keepPreviousData : undefined, // Only keep previous data in live mode for smooth transitions
     })
@@ -143,7 +151,7 @@ function Logs() {
             }} />
 
             <div className="flex-1 min-h-0 h-full rounded-md border border-brand-main-600 overflow-hidden flex flex-col">
-                <LogsTable pageLogs={sortedLogs} />
+                <LogsTable pageLogs={sortedLogs} isLiveMode={isLiveMode} />
             </div>
         </div>
     )

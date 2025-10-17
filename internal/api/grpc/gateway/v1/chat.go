@@ -73,6 +73,7 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 		WithPayload(reqPayload).
 		SetFields(
 			"correlation_id", correlationID,
+			"command_type", "ChatCompletion",
 			"procedure", "ChatCompletion",
 			"has_correlation_id", correlationID != "",
 		).Info("ChatCompletion correlation ID check")
