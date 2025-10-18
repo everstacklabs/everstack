@@ -18,8 +18,9 @@ interface ResponsiveTableProps<T = any> {
     isLoading?: boolean;
     emptyMessage?: string | ReactNode;
     minTableWidth?: string;
-    rowClassName?: string;
+    rowClassName?: string | ((row: T) => string);
     renderRow?: (row: T, columns: ColumnConfig[]) => ReactNode;
+    rowKey?: (row: T) => string | number;
 }
 
 export function ResponsiveTable<T = any>({
@@ -31,6 +32,7 @@ export function ResponsiveTable<T = any>({
     minTableWidth = '800px',
     rowClassName = '',
     renderRow,
+    rowKey,
 }: ResponsiveTableProps<T>) {
     // Generate grid template from column configs
     const gridTemplate = columns.map(col => col.width).join(' ');
@@ -81,9 +83,9 @@ export function ResponsiveTable<T = any>({
                             ) : (
                                 data.map((row, rowIdx) => (
                                     <TableRow
-                                        key={rowIdx}
-                                        className={`w-full border-b border-white/5 py-0 grid ${rowClassName} ${onRowClick ? 'cursor-pointer hover:bg-brand-main-500/30' : ''
-                                            }`}
+                                        key={rowKey ? rowKey(row) : rowIdx}
+                                        className={`w-full border-b border-white/5 py-0 grid ${typeof rowClassName === 'function' ? rowClassName(row) : (rowClassName || '')
+                                            } ${onRowClick ? 'cursor-pointer hover:bg-brand-main-500/30' : ''}`}
                                         style={{ gridTemplateColumns: gridTemplate }}
                                         onClick={() => onRowClick?.(row)}
                                     >

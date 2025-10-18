@@ -2,10 +2,9 @@ package correlation
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"net/http"
 
+	typeid "github.com/sumup/typeid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -32,14 +31,21 @@ func GetCorrelationID(ctx context.Context) string {
 	return correlationID
 }
 
-// GenerateCorrelationID generates a random correlation ID
-func GenerateCorrelationID() string {
-	b := make([]byte, 8)
-	_, err := rand.Read(b)
+type CorrelationPrefix struct{}
+
+func (CorrelationPrefix) Prefix() string {
+	return "corr"
+}
+
+type CorrelationID = typeid.Sortable[CorrelationPrefix]
+
+// GenerateCorrelationID generates a random correlation ID using nanoid
+func GenerateCorrelationID() CorrelationID {
+	id, err := typeid.New[CorrelationID]()
 	if err != nil {
-		return "fallback-correlation-id"
+		return CorrelationID{}
 	}
-	return hex.EncodeToString(b)
+	return id
 }
 
 // WithCorrelationIDTransport is an http.RoundTripper that adds the correlation ID
@@ -89,7 +95,7 @@ func NewHTTPClientWithCorrelationID() *http.Client {
 func EnsureCorrelationID(ctx context.Context) (context.Context, string) {
 	correlationID := GetCorrelationID(ctx)
 	if correlationID == "" {
-		correlationID = GenerateCorrelationID()
+		correlationID = GenerateCorrelationID().String()
 		ctx = WithCorrelationID(ctx, correlationID)
 		// Add correlation ID to the current span
 		span := trace.SpanFromContext(ctx)

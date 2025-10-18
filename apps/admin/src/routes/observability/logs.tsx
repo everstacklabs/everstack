@@ -5,16 +5,38 @@ import { streamLogs } from '@/server/logs'
 import type { RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { LogsTable } from '@/components/logs/logs-table'
 import { LogsControls } from '@/components/logs/logs-controls'
-import { useLogsStore } from '@/stores/logs-store'
-import { calculateTimeRange } from '@/lib/time-ranges'
+import { TIME_RANGE_LABELS, calculateTimeRange } from '@/lib/time-ranges'
+import { z } from 'zod'
+import type { TimeRangePreset } from '@/stores/logs-store'
+
+// URL search params schema
+const logsSearchSchema = z.object({
+    live: z.string().optional().default('true'),
+    range: z.enum(Object.keys(TIME_RANGE_LABELS) as [TimeRangePreset, ...TimeRangePreset[]]).optional().default('15m'),
+    from: z.string().optional(),
+    to: z.string().optional(),
+    query: z.string().optional(),
+    log: z.string().optional(), // Selected log correlation ID
+})
 
 export const Route = createFileRoute('/observability/logs')({
     component: Logs,
+    validateSearch: logsSearchSchema,
 })
 
 function Logs() {
     const qc = useQueryClient()
-    const { isLiveMode, timeRange, customRange } = useLogsStore()
+    const search = Route.useSearch()
+
+    // Parse URL params
+    const isLiveMode = search.live === 'true'
+    const timeRange = search.range as TimeRangePreset
+
+    // Handle custom time range from URL params
+    const customRange = search.from && search.to ? {
+        start: new Date(search.from),
+        end: new Date(search.to)
+    } : null
 
     // Calculate time range - always used as lookback window
     // In live mode: stream logs within this time window
@@ -155,9 +177,6 @@ function Logs() {
                 return bTime - aTime
             })
     }, [logs, from, to, isLiveMode])
-    // const total = sortedLogs.length
-    // const pageLogs = sortedLogs.slice(0, visibleCount)
-    // const hasMore = visibleCount < total
 
     return (
         <div className="flex flex-col h-full w-full gap-">
@@ -167,7 +186,12 @@ function Logs() {
             }} />
 
             <div className="flex-1 min-h-0 h-full rounded-md border border-brand-main-600 overflow-hidden flex flex-col">
-                <LogsTable pageLogs={sortedLogs} isLiveMode={isLiveMode} isLoading={(isLoading || isFetching) && !isLiveMode} />
+                <LogsTable
+                    pageLogs={sortedLogs}
+                    isLiveMode={isLiveMode}
+                    isLoading={(isLoading || isFetching) && !isLiveMode}
+                    selectedLogId={search.log}
+                />
             </div>
         </div>
     )

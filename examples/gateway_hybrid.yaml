@@ -272,13 +272,13 @@ gateway:
           api_key: ""
           base_url: https://api.anthropic.com/v1
           max_tokens: 4096
-          default: true
           default_alias: claude-3-5-haiku-20241022
         - provider: cohere
           model:
             - command-a-03-2025
           base_url: https://api.cohere.com
           max_tokens: 4096
+          default: true
           default_alias: command-a-03-2025
     # Gateway-level rate limiting (safety net)
     rate_limit: # MF_MODELS_CONFIG

@@ -1,7 +1,7 @@
 import { ChatType, getChatTypeLabel } from '@/lib/chat-type'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { type RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
-import { Copy, Loader2, ui } from '@everstack/ui'
+import { Copy, Iconify, Loader2, ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import dayjs from 'dayjs'
@@ -9,10 +9,13 @@ import relativeTime from 'dayjs/plugin/relativeTime'
 import { useState } from 'react'
 import { ProviderDisplay } from '../providers/provider-icon'
 import { cn } from '@everstack/utils/functions/cn'
+import { ChevronDown, ChevronUp, Check } from 'lucide-react'
+import { Route } from '@/routes/observability/logs'
+import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
 
 dayjs.extend(relativeTime)
 
-const { Sheet, SheetContent, SheetTitle, TableCell, Badge } = ui
+const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle, TableCell, Badge, Button, Tooltip, TooltipProvider } = ui
 
 // Format timestamp to relative time
 function formatTimestamp(timestamp: any): string {
@@ -40,29 +43,97 @@ function formatCost(cost: number): string {
     return `$${cost.toFixed(4)}`
 }
 
-export const LogsTable = ({ pageLogs, isLoading, isLiveMode }: { pageLogs: RequestLog[], isLoading?: boolean, isLiveMode?: boolean }) => {
-    const [isExpanded, setIsExpanded] = useState(false)
-    const [selectedLogId, setSelectedLogId] = useState<string | null>(null)
+export const LogsTable = ({
+    pageLogs,
+    isLoading,
+    isLiveMode,
+    selectedLogId: selectedLogIdProp
+}: {
+    pageLogs: RequestLog[],
+    isLoading?: boolean,
+    isLiveMode?: boolean,
+    selectedLogId?: string
+}) => {
+    const navigate = Route.useNavigate()
+    const selectedLogId = selectedLogIdProp || null
+    const isExpanded = !!selectedLogId
+    const [isCopied, setIsCopied] = useState(false)
 
     // Find the current log from pageLogs (always gets latest data)
     const currentLog = selectedLogId
         ? pageLogs.find(log => log.correlationId === selectedLogId) ?? null
         : null
 
+    // Navigation helpers
+    const currentIndex = selectedLogId
+        ? pageLogs.findIndex(log => log.correlationId === selectedLogId)
+        : -1
+
+    const canGoPrevious = currentIndex > 0
+    const canGoNext = currentIndex >= 0 && currentIndex < pageLogs.length - 1
+
+    const handlePrevious = () => {
+        if (canGoPrevious) {
+            navigate({
+                search: (prev) => ({
+                    ...prev,
+                    log: pageLogs[currentIndex - 1].correlationId
+                })
+            })
+        }
+    }
+
+    const handleNext = () => {
+        if (canGoNext) {
+            navigate({
+                search: (prev) => ({
+                    ...prev,
+                    log: pageLogs[currentIndex + 1].correlationId
+                })
+            })
+        }
+    }
+
     const handleSheetClose = () => {
-        setIsExpanded(false)
-        setSelectedLogId(null)
+        navigate({
+            search: (prev) => ({
+                ...prev,
+                log: undefined
+            })
+        })
     }
 
     const handleRowClick = (log: RequestLog) => {
-        setSelectedLogId(log.correlationId)
-        setIsExpanded(true)
+        navigate({
+            search: (prev) => ({
+                ...prev,
+                log: log.correlationId
+            })
+        })
     }
 
     const handleCopy = async (text: string) => {
         await copyToClipboard(text)
-        toast.success(`${text} copied to clipboard`)
+        toast.success(`Log ID copied to clipboard`)
+        setIsCopied(true)
+        setTimeout(() => setIsCopied(false), 2000)
     }
+
+    // Keyboard navigation
+    useKeyboardKeys(
+        ['ArrowUp', 'ArrowDown'],
+        (key) => {
+            if (key === 'ArrowUp') {
+                handlePrevious()
+            } else if (key === 'ArrowDown') {
+                handleNext()
+            }
+        },
+        {
+            enabled: isExpanded,
+            preventDefault: true
+        }
+    )
 
     const columns: ColumnConfig[] = [
         {
@@ -146,6 +217,8 @@ export const LogsTable = ({ pageLogs, isLoading, isLiveMode }: { pageLogs: Reque
                 data={pageLogs}
                 isLoading={isLoading}
                 onRowClick={handleRowClick}
+                rowKey={(log) => log.correlationId}
+                rowClassName={(log) => log.correlationId === selectedLogId ? 'bg-brand-secondary-500/20' : ''}
                 emptyMessage={
                     <div className='flex items-center justify-center h-full'>
                         {isLiveMode && !isLoading && pageLogs.length === 0 ? <div className='flex items-center justify-center h-full space-x-2'>
@@ -170,226 +243,264 @@ export const LogsTable = ({ pageLogs, isLoading, isLiveMode }: { pageLogs: Reque
                 )}
             />
             <Sheet open={isExpanded} onOpenChange={handleSheetClose}>
-                <SheetContent side='right' className='min-w-[600px] max-h-[100vh] overflow-y-auto scrollbar-macos'>
-                    <SheetTitle>
+                <SheetContent side='right' className='min-w-1/2 max-h-[100vh] overflow-y-auto scrollbar-macos'>
+                    <SheetHeader className='w-full'>
+                        <div className='flex items-center justify-between w-full'>
+                            <SheetTitle>
+                                {currentLog && (
+                                    <>
+                                        <div className='flex items-center justify-start gap-2 py-2.5 text-sm text-white font-semibold'>
+                                            <div className='flex items-center border border-white/10 rounded-sm px-2 py-0.5 gap-2'>
+                                                <Iconify.Icon icon="tabler:logs" className='size-4 text-white/90' />
+                                                <span className='text-white/90 text-sm'>Log</span>
+                                            </div>
+                                            {currentLog && <div className='text-white/90 text-sm'>
+                                                {currentLog.correlationId}
+                                            </div>}
+                                            {/* copy correlation id and show check icon if copied */}
+                                            <div>
+                                                {isCopied ? <Check className='size-3 text-green-500' /> : <Copy className='size-3 text-white/90 cursor-pointer' onClick={() => handleCopy(currentLog?.correlationId || '')} />}
+                                            </div>
+                                        </div>
+                                    </>
+                                )}
+                            </SheetTitle>
+                        </div>
+                        <TooltipProvider>
+                            <div className='flex items-center gap-2 mr-2'>
+                                <Tooltip content={
+                                    <div className='flex items-center gap-2 px-2 py-1'>
+                                        <span className='text-white/90 text-xs'>Previous log</span>
+                                        <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 border border-white/20 rounded'>↑</kbd>
+                                    </div>
+                                }>
+                                    <Button
+                                        variant='secondary'
+                                        size='sm'
+                                        disabled={!canGoPrevious}
+                                        onClick={handlePrevious}
+                                    >
+                                        <ChevronUp className='size-4' />
+                                    </Button>
+                                </Tooltip>
+                                <Tooltip content={
+                                    <div className='flex items-center gap-2 px-2 py-1'>
+                                        <span className='text-white/90 text-xs'>Next log</span>
+                                        <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 border border-white/20 rounded'>↓</kbd>
+                                    </div>
+                                }>
+                                    <Button
+                                        variant='secondary'
+                                        size='sm'
+                                        disabled={!canGoNext}
+                                        onClick={handleNext}
+                                    >
+                                        <ChevronDown className='size-4' />
+                                    </Button>
+                                </Tooltip>
+                            </div>
+                        </TooltipProvider>
+                    </SheetHeader>
+                    <SheetBody>
                         {currentLog && (
-                            <>
-                                <div className='flex items-center justify-start gap-2 text-lg text-white font-semibold -mt-2'>
-                                    <div className='text-white/90 flex items-center gap-2 -ml-0.5'>
-                                        <div className='border border-white/10 rounded-sm px-2 py-1 flex items-center gap-2'>
-                                            <div className='size-4 flex items-center justify-center'>
-                                                <ProviderDisplay isActive={currentLog.status === 'success'} providerName={currentLog.provider || 'UNKNOWN'} />
-                                            </div>
-                                            <div className='text-white/90 text-xs'>
-                                                {currentLog.provider.toUpperCase() || 'UNKNOWN'}
-                                            </div>
-                                        </div>
-                                        <div className='text-white/40 text-xs before:content-["|"] before:mb-0.5 before:text-white/40 before:mr-1.5 after:content-["|"] after:mb-0.5 after:text-white/40 after:ml-2'>
-                                            {currentLog.servedModel || currentLog.model || 'N/A'}
-                                            {currentLog.fallbackOccurred && (
-                                                <span className='text-yellow-400'> (fallback)</span>
-                                            )}
-                                        </div>
-                                        <span className='text-sm text-white/90'>
-                                            {formatCost(currentLog.cost)}
-                                        </span>
-                                        <Badge className='ml-2' variant={currentLog.status === 'success' ? 'success' : currentLog.status === 'error' ? 'error' : 'warning'}>
-                                            {currentLog.status.toUpperCase()}
-                                        </Badge>
-                                        {/* {currentLog.stream && (
-                                            <Badge className='ml-2' variant='default'>
-                                                STREAM
-                                            </Badge>
-                                        )} */}
-                                    </div>
-                                </div>
-                                <div className='flex items-center justify-start gap-2'>
-                                    <div className='text-xs text-white/70 mt-1'>
-                                        {formatTimestamp(currentLog.timestamp)}
-                                    </div>
-                                </div>
-                            </>
-                        )}
-                    </SheetTitle>
-                    {currentLog && (
-                        <div className='space-y-4 mt-4'>
-                            {/* Status Section */}
-                            <div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-                                <h3 className='text-sm font-semibold text-white/80'>Request Details</h3>
-                                <div className='grid grid-cols-3 gap-3 text-sm'>
-                                    <div className='space-y-1'>
-                                        <div className='text-white/50 text-xs'>Type</div>
-                                        <Badge variant='chatType'>
-                                            {(() => {
-                                                // If stream is true and it's a chat completion, show ChatStreaming
-                                                if (currentLog.stream && currentLog.commandType === 'ChatCompletion') {
-                                                    return getChatTypeLabel(ChatType.CHAT_STREAMING).label
-                                                }
-                                                // Otherwise show the regular type
-                                                return getChatTypeLabel(currentLog.commandType as ChatType).label
-                                            })()}
-                                        </Badge>
-                                    </div>
-                                    <div className='space-y-1'>
-                                        <div className='text-white/50 text-xs'>Correlation ID</div>
-                                        <div className='text-white/90 flex items-center gap-2'>
-                                            {currentLog.correlationId || 'N/A'}
-                                            <Copy
-                                                className='text-white/90 size-4 cursor-pointer'
-                                                onClick={() => handleCopy(currentLog.correlationId)}
-                                            />
-                                        </div>
-                                    </div>
-                                    <div className='space-y-1'>
-                                        <div className='text-white/50 text-xs'>Severity</div>
-                                        <div className={cn(currentLog.severity === 'error' ? 'text-red-400' : currentLog.severity === 'warn' ? 'text-yellow-400' : 'text-white/90')}>
-                                            {currentLog.severity || 'N/A'}
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Timings Section */}
-                            <div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-                                <h3 className='text-sm font-semibold text-white/80'>Timings</h3>
-                                <div className='grid grid-cols-3 gap-3 text-sm'>
-                                    <div className='space-y-1'>
-                                        <div className='text-white/50 text-xs'>Start</div>
-                                        <div className='text-white/90 font-mono text-xs'>
-                                            {dayjs(currentLog.firstTimestamp).format('YYYY-MM-DD HH:mm:ss') || 'N/A'}
-                                        </div>
-                                    </div>
-                                    <div className='space-y-1'>
-                                        <div className='text-white/50 text-xs'>End</div>
-                                        <div className='text-white/90 font-mono text-xs'>
-                                            {currentLog.timestamp ?
-                                                dayjs(new Date(Number(currentLog.timestamp.seconds) * 1000).toISOString()).format('YYYY-MM-DD HH:mm:ss')
-                                                : 'N/A'}
-                                        </div>
-                                    </div>
-                                    <div className='space-y-1'>
-                                        <div className='text-white/50 text-xs'>Latency</div>
-                                        <div className='text-white/90 font-mono'>{formatLatency(currentLog.latencyMs)}</div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Token Usage Section */}
-                            {currentLog.totalTokens > 0 && (
+                            <div className='space-y-4 mt-4'>
+                                {/* Status Section */}
                                 <div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-                                    <h3 className='text-sm font-semibold text-white/80'>Token Usage</h3>
+                                    <h3 className='text-sm font-semibold text-white/80'>Request Details</h3>
                                     <div className='grid grid-cols-3 gap-3 text-sm'>
-                                        <div>
-                                            <div className='text-white/50 text-xs'>Input</div>
-                                            <div className='text-white/90 font-mono'>{formatTokens(currentLog.promptTokens)}</div>
-                                        </div>
-                                        <div>
-                                            <div className='text-white/50 text-xs'>Output</div>
-                                            <div className='text-white/90 font-mono'>{formatTokens(currentLog.completionTokens)}</div>
+                                        <div className='space-y-1'>
+                                            <div className='text-white/50 text-xs'>Provider</div>
+                                            <div className='border border-white/10 rounded-sm px-2 py-1 flex items-center gap-2 w-fit'>
+                                                <div className='size-4 flex items-center justify-center'>
+                                                    <ProviderDisplay isActive={currentLog.status === 'success'} providerName={currentLog.provider || 'UNKNOWN'} />
+                                                </div>
+                                                <div className='text-white/90 text-xs'>
+                                                    {currentLog.provider.toUpperCase() || 'UNKNOWN'}
+                                                </div>
+                                            </div>
                                         </div>
                                         <div className='space-y-1'>
-                                            <div className='text-white/50 text-xs'>Total Tokens</div>
-                                            <div className='text-white/90 font-mono'>
-                                                {currentLog.totalTokens > 0 ? formatTokens(currentLog.totalTokens) : 'N/A'}
+                                            <div className='text-white/50 text-xs'>Model</div>
+                                            <div className='text-white/90 text-xs'>
+                                                {currentLog.model || 'UNKNOWN'}
+                                            </div>
+                                        </div>
+                                        <div className='space-y-1'>
+                                            <div className='text-white/50 text-xs'>Type</div>
+                                            <Badge variant='chatType'>
+                                                {(() => {
+                                                    // If stream is true and it's a chat completion, show ChatStreaming
+                                                    if (currentLog.stream && currentLog.commandType === 'ChatCompletion') {
+                                                        return getChatTypeLabel(ChatType.CHAT_STREAMING).label
+                                                    }
+                                                    // Otherwise show the regular type
+                                                    return getChatTypeLabel(currentLog.commandType as ChatType).label
+                                                })()}
+                                            </Badge>
+                                        </div>
+                                        <div className='space-y-1'>
+                                            <div className='text-white/50 text-xs'>Status</div>
+                                            <Badge variant={currentLog.status === 'success' ? 'success' : currentLog.status === 'error' ? 'error' : 'warning'}>
+                                                {currentLog.status.toUpperCase()}
+                                            </Badge>
+                                        </div>
+                                        <div className='space-y-1'>
+                                            <div className='text-white/50 text-xs'>Cost</div>
+                                            <div className='text-white/90 font-mono text-sm font-bold'>
+                                                {formatCost(currentLog.cost)}
+                                            </div>
+                                        </div>
+                                        <div className='space-y-1'>
+                                            <div className='text-white/50 text-xs'>Severity</div>
+                                            <div className={cn(currentLog.severity === 'error' ? 'text-red-400' : currentLog.severity === 'warn' ? 'text-yellow-400' : 'text-white/90')}>
+                                                {currentLog.severity || 'N/A'}
                                             </div>
                                         </div>
                                     </div>
                                 </div>
-                            )}
 
-                            {/* Request Journey - Multi-Model Fallback Tracking */}
-                            {currentLog.attemptedModels && currentLog.attemptedModels.length > 0 && (
+                                {/* Timings Section */}
                                 <div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-                                    <h3 className='text-sm font-semibold text-white/80'>Request Journey</h3>
-                                    <div className='space-y-2'>
-
-                                        <div className='space-y-1.5'>
-                                            <div className='flex items-center gap-2 text-xs'>
-                                                <span className='text-white/50 min-w-[80px]'>Models Tried:</span>
-                                                <span className='text-white/90'>
-                                                    {new Set(currentLog.attemptedModels).size} unique model{new Set(currentLog.attemptedModels).size !== 1 ? 's' : ''}
-                                                </span>
-                                            </div>
-                                            <div className='flex items-center gap-2 text-xs'>
-                                                <span className='text-white/50 min-w-[80px]'>Total Attempts:</span>
-                                                <span className='text-white/90'>{currentLog.attemptCount || 0} (includes retries)</span>
+                                    <h3 className='text-sm font-semibold text-white/80'>Timings</h3>
+                                    <div className='grid grid-cols-3 gap-3 text-sm'>
+                                        <div className='space-y-1'>
+                                            <div className='text-white/50 text-xs'>Start</div>
+                                            <div className='text-white/90 font-mono text-xs'>
+                                                {dayjs(currentLog.firstTimestamp).format('YYYY-MM-DD HH:mm:ss') || 'N/A'}
                                             </div>
                                         </div>
-                                        <div className='space-y-2'>
-                                            <div className='text-xs text-white/50 mb-1.5'>Model Attempts (chronological):</div>
-                                            {currentLog.attemptedModels.map((model, idx) => (
-                                                <div key={idx} className='flex items-center gap-2 text-xs bg-white/5 p-2 rounded border border-white/10'>
-                                                    <Badge variant='default' className='text-[10px] px-1.5 py-0 min-w-[35px] text-center'>
-                                                        #{idx + 1}
-                                                    </Badge>
-                                                    <span className='text-white/90 font-mono flex-1'>{model}</span>
-                                                    {idx === currentLog.attemptedModels.length - 1 && (
-                                                        <Badge
-                                                            variant={currentLog.status === 'success' ? 'success' : currentLog.status === 'error' ? 'error' : 'warning'}
-                                                            className='text-[10px] px-1.5 py-0'
-                                                        >
-                                                            {currentLog.status === 'success' ? 'SERVED' : currentLog.status === 'error' ? 'FAILED' : 'PENDING'}
-                                                        </Badge>
-                                                    )}
-                                                    {idx < currentLog.attemptedModels.length - 1 && (
-                                                        <Badge variant='warning' className='text-[10px] px-1.5 py-0'>
-                                                            PENDING
-                                                        </Badge>
-                                                    )}
-                                                </div>
-                                            ))}
+                                        <div className='space-y-1'>
+                                            <div className='text-white/50 text-xs'>End</div>
+                                            <div className='text-white/90 font-mono text-xs'>
+                                                {currentLog.timestamp ?
+                                                    dayjs(new Date(Number(currentLog.timestamp.seconds) * 1000).toISOString()).format('YYYY-MM-DD HH:mm:ss')
+                                                    : 'N/A'}
+                                            </div>
+                                        </div>
+                                        <div className='space-y-1'>
+                                            <div className='text-white/50 text-xs'>Latency</div>
+                                            <div className='text-white/90 font-mono'>{formatLatency(currentLog.latencyMs)}</div>
                                         </div>
                                     </div>
                                 </div>
-                            )}
 
-                            {/* Trace Information */}
-                            {currentLog.traceId && (
-                                <div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-                                    <h3 className='text-sm font-semibold text-white/80'>Trace Information</h3>
-                                    <div className='space-y-2 text-sm'>
-                                        <div>
-                                            <div className='text-white/50 text-xs'>Trace ID</div>
-                                            <div className='text-white/90 font-mono text-xs break-all'>{currentLog.traceId}</div>
-                                        </div>
-                                        {currentLog.spanId && (
+                                {/* Token Usage Section */}
+                                {currentLog.totalTokens > 0 && (
+                                    <div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
+                                        <h3 className='text-sm font-semibold text-white/80'>Token Usage</h3>
+                                        <div className='grid grid-cols-3 gap-3 text-sm'>
                                             <div>
-                                                <div className='text-white/50 text-xs'>Span ID</div>
-                                                <div className='text-white/90 font-mono text-xs break-all'>{currentLog.spanId}</div>
+                                                <div className='text-white/50 text-xs'>Input</div>
+                                                <div className='text-white/90 font-mono'>{formatTokens(currentLog.promptTokens)}</div>
                                             </div>
-                                        )}
+                                            <div>
+                                                <div className='text-white/50 text-xs'>Output</div>
+                                                <div className='text-white/90 font-mono'>{formatTokens(currentLog.completionTokens)}</div>
+                                            </div>
+                                            <div className='space-y-1'>
+                                                <div className='text-white/50 text-xs'>Total Tokens</div>
+                                                <div className='text-white/90 font-mono'>
+                                                    {currentLog.totalTokens > 0 ? formatTokens(currentLog.totalTokens) : 'N/A'}
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
-                                </div>
-                            )}
+                                )}
 
-                            {/* Request Input */}
-                            {currentLog.requestText && (
-                                <div className='space-y-2'>
-                                    <h3 className='text-sm font-semibold text-white/80'>User Message</h3>
-                                    <div className='text-sm text-white/90 bg-white/5 p-3 rounded border border-white/10 whitespace-pre-wrap'>
-                                        {currentLog.requestText}
-                                    </div>
-                                </div>
-                            )}
+                                {/* Request Journey - Multi-Model Fallback Tracking */}
+                                {currentLog.attemptedModels && currentLog.attemptedModels.length > 0 && (
+                                    <div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
+                                        <h3 className='text-sm font-semibold text-white/80'>Request Journey</h3>
+                                        <div className='space-y-2'>
 
-                            {/* Response / Error */}
-                            {currentLog.responseText && (
-                                <div className='space-y-2'>
-                                    <h3 className='text-sm font-semibold text-white/80'>
-                                        {currentLog.status === 'error' ? 'Error' : 'Chat Response'}
-                                    </h3>
-                                    <div className={`text-sm prose whitespace-pre-wrap p-3 max-h-[200px] overflow-y-auto scrollbar-macos rounded border ${currentLog.status === 'error'
-                                        ? 'text-red-400 bg-red-500/10 border-red-500/20'
-                                        : 'text-white/90 bg-white/5 border-white/10'
-                                        }`}>
-                                        {currentLog.responseText}
+                                            <div className='space-y-1.5'>
+                                                <div className='flex items-center gap-2 text-xs'>
+                                                    <span className='text-white/50 min-w-[80px]'>Models Tried:</span>
+                                                    <span className='text-white/90'>
+                                                        {new Set(currentLog.attemptedModels).size} unique model{new Set(currentLog.attemptedModels).size !== 1 ? 's' : ''}
+                                                    </span>
+                                                </div>
+                                                <div className='flex items-center gap-2 text-xs'>
+                                                    <span className='text-white/50 min-w-[80px]'>Total Attempts:</span>
+                                                    <span className='text-white/90'>{currentLog.attemptCount || 0} (includes retries)</span>
+                                                </div>
+                                            </div>
+                                            <div className='space-y-2'>
+                                                <div className='text-xs text-white/50 mb-1.5'>Model Attempts (chronological):</div>
+                                                {currentLog.attemptedModels.map((model, idx) => (
+                                                    <div key={idx} className='flex items-center gap-2 text-xs bg-white/5 p-2 rounded border border-white/10'>
+                                                        <Badge variant='default' className='text-[10px] px-1.5 py-0 min-w-[35px] text-center'>
+                                                            #{idx + 1}
+                                                        </Badge>
+                                                        <span className='text-white/90 font-mono flex-1'>{model}</span>
+                                                        {idx === currentLog.attemptedModels.length - 1 && (
+                                                            <Badge
+                                                                variant={currentLog.status === 'success' ? 'success' : currentLog.status === 'error' ? 'error' : 'warning'}
+                                                                className='text-[10px] px-1.5 py-0'
+                                                            >
+                                                                {currentLog.status === 'success' ? 'SERVED' : currentLog.status === 'error' ? 'FAILED' : 'PENDING'}
+                                                            </Badge>
+                                                        )}
+                                                        {idx < currentLog.attemptedModels.length - 1 && (
+                                                            <Badge variant='warning' className='text-[10px] px-1.5 py-0'>
+                                                                PENDING
+                                                            </Badge>
+                                                        )}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
                                     </div>
-                                </div>
-                            )}
-                        </div>
-                    )}
+                                )}
+
+                                {/* Trace Information */}
+                                {currentLog.traceId && (
+                                    <div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
+                                        <h3 className='text-sm font-semibold text-white/80'>Trace Information</h3>
+                                        <div className='space-y-2 text-sm'>
+                                            <div>
+                                                <div className='text-white/50 text-xs'>Trace ID</div>
+                                                <div className='text-white/90 font-mono text-xs break-all'>{currentLog.traceId}</div>
+                                            </div>
+                                            {currentLog.spanId && (
+                                                <div>
+                                                    <div className='text-white/50 text-xs'>Span ID</div>
+                                                    <div className='text-white/90 font-mono text-xs break-all'>{currentLog.spanId}</div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Request Input */}
+                                {currentLog.requestText && (
+                                    <div className='space-y-2'>
+                                        <h3 className='text-sm font-semibold text-white/80'>User Message</h3>
+                                        <div className='text-sm text-white/90 bg-white/5 p-3 rounded border border-white/10 whitespace-pre-wrap'>
+                                            {currentLog.requestText}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Response / Error */}
+                                {currentLog.responseText && (
+                                    <div className='space-y-2'>
+                                        <h3 className='text-sm font-semibold text-white/80'>
+                                            {currentLog.status === 'error' ? 'Error' : 'Chat Response'}
+                                        </h3>
+                                        <div className={`text-sm prose whitespace-pre-wrap p-3 max-h-[200px] overflow-y-auto scrollbar-macos rounded border ${currentLog.status === 'error'
+                                            ? 'text-red-400 bg-red-500/10 border-red-500/20'
+                                            : 'text-white/90 bg-white/5 border-white/10'
+                                            }`}>
+                                            {currentLog.responseText}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </SheetBody>
                 </SheetContent>
-            </Sheet>
+            </Sheet >
         </>
     )
 }

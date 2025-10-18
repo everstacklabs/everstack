@@ -1,10 +1,10 @@
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
-import { useLogsStore, type TimeRangePreset } from '@/stores/logs-store'
-import { Iconify, ui } from '@everstack/ui'
+import type { TimeRangePreset } from '@/stores/logs-store'
+import { ui } from '@everstack/ui'
 import { InputWithIcon } from '@everstack/ui/components'
 import { Play, RefreshCcw, Search } from 'lucide-react'
-import { useSearch } from '@tanstack/react-router'
 import { cn } from '@/lib/utils'
+import { Route } from '@/routes/observability/logs'
 
 const { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip, TooltipProvider } = ui
 
@@ -14,25 +14,24 @@ interface LogsControlsProps {
 }
 
 export function LogsControls({ isLoading, onRefresh }: LogsControlsProps) {
-    const { isLiveMode, timeRange, setLiveMode, setTimeRange } = useLogsStore()
-    const search = useSearch({ strict: false })
-    const timeRangeOptions: TimeRangePreset[] = [
-        '15m',
-        '1h',
-        '24h',
-        '3d',
-        '7d',
-        '14d',
-        '30d',
-        '90d',
-    ]
+    const search = Route.useSearch()
+    const navigate = Route.useNavigate()
+
+    // Parse URL params
+    const isLiveMode = search.live === 'true'
+    const timeRange = search.range as TimeRangePreset
 
     return (
         <div className="flex items-center gap-3 rounded bg-brand-main-950 border border-brand-main-600/50 p-1.5 mb-1 h-12 w-full">
             {/* Live/Pause Toggle */}
             <Button
                 variant={isLiveMode ? 'muted' : 'outline'}
-                onClick={() => setLiveMode(!isLiveMode)}
+                onClick={() => navigate({
+                    search: {
+                        ...search,
+                        live: !isLiveMode ? 'true' : 'false'
+                    }
+                })}
                 className="gap-2 rounded-sm"
             >
                 {isLiveMode ? (
@@ -57,9 +56,14 @@ export function LogsControls({ isLoading, onRefresh }: LogsControlsProps) {
             <InputWithIcon
                 icon={<Search className="size-4 text-white/50" />}
                 placeholder="Search Logs..."
-                value={(search as any).query as string}
+                value={search.query || ''}
                 onChange={(e) => {
-                    (search as any).query = e.target.value
+                    navigate({
+                        search: {
+                            ...search,
+                            query: e.target.value || undefined
+                        }
+                    })
                 }}
                 className="w-full flex-1"
             />
@@ -68,18 +72,29 @@ export function LogsControls({ isLoading, onRefresh }: LogsControlsProps) {
             <div className="flex items-center gap-2">
                 <Select
                     value={timeRange}
-                    onValueChange={(value) => setTimeRange(value as TimeRangePreset)}
+                    onValueChange={(value) => navigate({
+                        search: {
+                            ...search,
+                            range: value as TimeRangePreset,
+                            // Clear custom range when selecting preset
+                            from: undefined,
+                            to: undefined
+                        }
+                    })}
                 >
-                    <SelectTrigger className="w-[160px] h-8 text-xs  border-brand-main-600">
+                    <SelectTrigger className="w-[200px] h-8 text-xs border-brand-main-600 space-x-3">
                         <div className="flex items-center gap-2">
-                            <Iconify.Icon icon="basil:calendar-outline" className="size-4 text-white" />
+                            <div className="bg-brand-main-600 rounded px-2 py-0.5 text-xs text-white">
+                                {/* selected time range label key */}
+                                {Object.keys(TIME_RANGE_LABELS).find(key => key === timeRange)}
+                            </div>
                             <SelectValue />
                         </div>
                     </SelectTrigger>
                     <SelectContent>
-                        {timeRangeOptions.map((option) => (
-                            <SelectItem key={option} value={option}>
-                                {TIME_RANGE_LABELS[option]}
+                        {Object.keys(TIME_RANGE_LABELS).map((option) => (
+                            <SelectItem key={option} value={option as TimeRangePreset}>
+                                {TIME_RANGE_LABELS[option as TimeRangePreset]}
                             </SelectItem>
                         ))}
                     </SelectContent>
