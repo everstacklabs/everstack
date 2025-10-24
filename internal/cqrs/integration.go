@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/commands"
 	apiKeyHandler "github.com/everstacklabs/everstack/internal/commands/handlers/api_key"
 	chatHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
@@ -22,6 +23,7 @@ import (
 	analyticsHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/analytics"
 	errorRatesHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/error_rates"
 	realTimeHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/real_time"
+	tracesQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
 	"github.com/jmoiron/sqlx"
 )
@@ -193,6 +195,11 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			}
 		}
 
+		// Traces query handlers (requires ClickHouse native connection)
+		// Note: Trace handlers are registered separately when the native ClickHouse connection is available
+		// This happens in the API server startup where we have access to the DSN
+		// See cmd/serve/start_api.go for trace handler registration
+
 		// API key queries are transactional; only on Postgres/memory
 		if s.ConnType == database.TypePostgres || s.ConnType == database.TypeMemory {
 			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyQueryHandler(db))
@@ -208,6 +215,22 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			}
 			return 0
 		}())
+	return nil
+}
+
+// RegisterTraceHandlers registers trace query handlers with a native ClickHouse connection
+// This must be called separately after system initialization if trace support is needed
+func (s *System) RegisterTraceHandlers(conn clickhouse.Conn) error {
+	if conn == nil {
+		return fmt.Errorf("nil ClickHouse connection")
+	}
+
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewListTracesHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewTraceByIDHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewTraceTreeHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewTraceStatsHandler(conn))
+
+	logger.Debug("Trace query handlers registered with native ClickHouse connection")
 	return nil
 }
 

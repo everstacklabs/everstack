@@ -209,9 +209,52 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	return nil
 }
 
-// Embed wraps the provider's Embed method (minimal logging for now)
+// Embed wraps the provider's Embed method with structured logging
 func (m *LoggingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
-	return m.provider.Embed(ctx, req)
+	start := time.Now()
+	cid := correlation.GetCorrelationID(ctx)
+	providerName := m.provider.Name()
+
+	// Log embedding request issued
+	logger.WithCategory(logger.CategoryOperational).
+		WithLogEvent(logger.EventProviderRequestIssued).
+		SetFields(
+			"provider", providerName,
+			"model", req.Model,
+			"input_count", len(req.Input),
+			"command_type", "Embeddings",
+			"correlation_id", cid,
+		).Info("provider embedding request issued")
+
+	// Call the actual provider
+	resp, err := m.provider.Embed(ctx, req)
+	latencyMs := time.Since(start).Milliseconds()
+
+	if err != nil {
+		logger.WithCategory(logger.CategoryOperational).
+			WithLogEvent(logger.EventProviderError).
+			SetFields(
+				"provider", providerName,
+				"error", err.Error(),
+				"correlation_id", cid,
+				"latency_ms", latencyMs,
+			).Error("provider embedding request failed")
+
+		return gw.EmbeddingsResponse{}, err
+	}
+
+	// Log embedding response received
+	logger.WithCategory(logger.CategoryOperational).
+		WithLogEvent(logger.EventProviderResponseReceived).
+		SetFields(
+			"provider", providerName,
+			"correlation_id", cid,
+			"command_type", "Embeddings",
+			"latency_ms", latencyMs,
+			"dimension", len(resp.Embedding),
+		).Info("provider embedding response received")
+
+	return resp, nil
 }
 
 // extractUserInput extracts the user's input text from the request

@@ -122,8 +122,9 @@ func (cb *DefaultCommandBus) Dispatch(ctx context.Context, cmd Command) error {
 		WithCommand(cmd.AggregateID(), cmd.CommandType(), "completed", time.Since(start).Milliseconds()).
 		WithCorrelation(correlationID).
 		Build()
-	
-	logger.WithCategory(logger.CategoryOperational).
+
+	// Internal gateway log - not forwarded to OTEL (CategorySystem)
+	logger.WithCategory(logger.CategorySystem).
 		WithLogEvent(logger.EventCommandCompleted).
 		WithPayload(payload).
 		SetFields(

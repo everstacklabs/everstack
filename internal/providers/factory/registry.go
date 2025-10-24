@@ -5,18 +5,20 @@ import (
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/services/catalog"
 )
 
 // AggregatedInput is the combined configuration for a provider derived from
 // gateway.yaml entries. The factory should fill in defaults as needed and
 // return a configured gw.Provider.
 type AggregatedInput struct {
-	Provider  string
-	APIKey    string        // Legacy: single key
-	APIKeys   []APIKeyInput // New: multiple keys from DB or YAML
-	BaseURL   string
-	Models    []string
-	StickyKey string // For sticky-hash key selection
+	Provider     string
+	APIKey       string        // Legacy: single key
+	APIKeys      []APIKeyInput // New: multiple keys from DB or YAML
+	BaseURL      string
+	Models       []string
+	StickyKey    string         // For sticky-hash key selection
+	CatalogCache *catalog.Cache // Model catalog for cost calculation
 	// Original model blocks for advanced use (optional)
 	Raw []validator.ModelConfig
 }

@@ -21,6 +21,7 @@ import (
 	logs "github.com/everstacklabs/everstack/internal/api/grpc/logs/v1"
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
+	traces "github.com/everstacklabs/everstack/internal/api/grpc/traces/v1"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
@@ -45,6 +46,8 @@ import (
 
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
 // Package-level shutdown functions for OTEL cleanup
@@ -76,6 +79,47 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 func stdLogger() *log.Logger {
 	l := log.New(os.Stderr, "proxy ", log.LstdFlags)
 	return l
+}
+
+// convertTracingConfig converts validator.OTELTracingConfig to telemetry.TracingConfig
+func convertTracingConfig(cfg *validator.OTELTracingConfig) *telemetry.TracingConfig {
+	if cfg == nil {
+		logger.Debug("convertTracingConfig: no tracing config provided (cfg is nil)")
+		return nil
+	}
+
+	logger.WithFields(
+		"sampling_rate", cfg.SamplingRate,
+		"granularity", cfg.Granularity,
+		"trace_provider_calls", cfg.TraceProviderCalls,
+		"trace_stream_chunks", cfg.TraceStreamChunks,
+		"trace_fallbacks", cfg.TraceFallbacks,
+		"trace_key_rotation", cfg.TraceKeyRotation,
+	).Debug("convertTracingConfig: loaded tracing config from YAML")
+
+	// Create tracing config with values from YAML
+	tc := &telemetry.TracingConfig{
+		SamplingRate:       cfg.SamplingRate,
+		Granularity:        cfg.Granularity,
+		TraceProviderCalls: cfg.TraceProviderCalls,
+		TraceStreamChunks:  cfg.TraceStreamChunks,
+		TraceFallbacks:     cfg.TraceFallbacks,
+		TraceKeyRotation:   cfg.TraceKeyRotation,
+	}
+
+	// Apply granularity-based defaults if granularity is set
+	if tc.Granularity != "" {
+		tc.ApplyGranularity()
+		logger.WithFields(
+			"granularity", tc.Granularity,
+			"trace_provider_calls", tc.TraceProviderCalls,
+			"trace_stream_chunks", tc.TraceStreamChunks,
+			"trace_fallbacks", tc.TraceFallbacks,
+			"trace_key_rotation", tc.TraceKeyRotation,
+		).Debug("convertTracingConfig: applied granularity-based defaults")
+	}
+
+	return tc
 }
 
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, error) {
@@ -133,7 +177,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			TenantID:       "", // Dynamically populated from license context
 			TenantType:     config.Server.Telemetry.OTEL.TenantType,
 			InstanceOwner:  config.Server.Telemetry.OTEL.InstanceOwner,
-			EnableTraces:   config.Server.Telemetry.OTEL.EnableTraces,
+			TracingConfig:  convertTracingConfig(config.Server.Telemetry.OTEL.Tracing),
 			DirectExport: telemetry.DirectExportConfig{
 				Enabled:        config.Server.Telemetry.OTEL.DirectExport.Enabled,
 				ClickHouseHost: config.Server.Telemetry.OTEL.DirectExport.ClickHouseHost,
@@ -156,12 +200,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// Enable automatic forwarding of logrus logs to OTEL
 			logger.EnableOTELForwarding()
 
+			tracesEnabled := false
+			if otelCfg.TracingConfig != nil {
+				tracesEnabled = otelCfg.TracingConfig.IsEnabled()
+			}
+
 			logger.WithFields(
 				"service_name", otelCfg.ServiceName,
 				"mode", otelCfg.Mode,
 				"collector_url", otelCfg.CollectorURL,
 				"tenant_type", otelCfg.TenantType,
-				"traces_enabled", otelCfg.EnableTraces,
+				"traces_enabled", tracesEnabled,
+				"tracing_config_present", otelCfg.TracingConfig != nil,
 			).Info("OpenTelemetry initialized")
 		}
 	}
@@ -187,6 +237,32 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				return nil, e
 			}
 		}
+
+		// Register trace handlers if ClickHouse is available (hybrid mode or ClickHouse-only mode)
+		if strings.ToLower(initRes.Mode) == "hybrid" && config != nil && config.Database != nil && config.Database.ClickHouse.DSN != "" {
+			// Parse ClickHouse DSN to extract connection parameters
+			// Format: clickhouse://user:password@host:port/database
+			dsn := config.Database.ClickHouse.DSN
+
+			// Use clickhouse.ParseDSN to properly parse the DSN
+			opts, err := clickhouse.ParseDSN(dsn)
+			if err != nil {
+				logger.WithError(err).Warn("Failed to parse ClickHouse DSN for traces")
+			} else {
+				// Create native ClickHouse connection for trace handlers
+				chConn, err := clickhouse.Open(opts)
+				if err != nil {
+					logger.WithError(err).Warn("Failed to create native ClickHouse connection for traces")
+				} else {
+					if err := sys.RegisterTraceHandlers(chConn); err != nil {
+						logger.WithError(err).Warn("Failed to register trace handlers")
+					} else {
+						logger.Info("Trace handlers registered successfully")
+					}
+				}
+			}
+		}
+
 		ctx = cqrs.WithSystem(ctx, sys)
 		if initRes.Primary.RW != nil {
 			ctx = context.WithValue(ctx, contextkeys.PrimaryDB, initRes.Primary.RW)
@@ -205,6 +281,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		sharedLE.Start(ctx.Done())
+
 	}
 
 	var instanceMgr *instance.Manager
@@ -366,6 +443,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Register Logs gRPC service (Connect)
 	logsServer := logs.CreateServerWithContext(ctx)
 	if err := apis.RegisterService(ctx, logsServer); err != nil {
+		return nil, err
+	}
+
+	// Register Traces gRPC service (Connect)
+	tracesServer := traces.CreateServerWithContext(ctx)
+	if err := apis.RegisterService(ctx, tracesServer); err != nil {
 		return nil, err
 	}
 

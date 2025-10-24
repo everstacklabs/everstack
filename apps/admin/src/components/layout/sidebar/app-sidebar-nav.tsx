@@ -62,6 +62,9 @@ const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
 
 const NAV_GROUPS_BOTTOM: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
     {
+        icon: 'lucide:shield-check',
+    },
+    {
         name: 'Settings',
         icon: 'ph:gear-bold',
         href: '/settings',
@@ -178,6 +181,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         ],
     }),
 
+
     settings: ({ showNews }) => ({
         title: 'Settings',
         showNews,
@@ -240,17 +244,6 @@ export const AppSidebarNav = ({
     }
 
     const currentArea = useMemo(() => {
-        return pathname === '/' ? null : pathname.startsWith('/gateway')
-            ? 'gateway'
-            : pathname.startsWith('/prompts')
-                ? 'prompts'
-                : pathname.startsWith('/vault')
-                    ? 'vault'
-                    : pathname.startsWith('/observability')
-                        ? 'observability'
-                        : pathname.startsWith('/settings')
-                            ? 'settings'
-                            : 'observability'
     }, [pathname])
 
     return (

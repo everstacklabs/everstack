@@ -106,7 +106,6 @@ server:
 
   # Catalog sync configuration
   catalog:
-    source: "remote" # "remote" or "local"
     local_path: "model-catalog" # Used when source is "local"
     enable_auto_sync: true
 

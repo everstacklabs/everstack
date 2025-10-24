@@ -212,27 +212,33 @@ func isViteDevServerPath(path string) bool {
 // isSameOriginRequest returns true when the HTTP request originates from the same origin
 // (scheme + host[:port]) as the server handling the request. This allows skipping API key
 // validation for first-party browser calls to the embedded admin UI.
+//
+// IMPORTANT: This function requires explicit browser headers (Origin, Referer, or Sec-Fetch-Site)
+// to prevent bypassing API key validation via curl/programmatic requests to localhost.
 func isSameOriginRequest(r *http.Request) bool {
 	dc := http_util.DomainContext(r.Context())
 	serverOrigin := dc.Origin()
 
-	// 1) Explicit Origin header match
+	// 1) Explicit Origin header match (sent by browsers for CORS requests)
 	if o := r.Header.Get(common.Origin); o != "" && o == serverOrigin {
 		return true
 	}
-	// 2) Referer matches server origin
+	// 2) Referer matches server origin (sent by browsers for navigation)
 	if ref := r.Header.Get("Referer"); ref != "" && strings.HasPrefix(ref, serverOrigin+"/") {
 		return true
 	}
-	// 3) Same host handling (no Origin header for some same-origin requests)
-	// Compare requested host with instance/public host
-	if h := r.Host; h != "" && (h == dc.RequestedHost()) {
+	// 3) Sec-Fetch-Site hint header sent by modern browsers for same-origin navigations
+	// This is a security header that cannot be spoofed by curl/scripts
+	if sfs := r.Header.Get("Sec-Fetch-Site"); strings.EqualFold(sfs, "same-origin") || strings.EqualFold(sfs, "none") {
+		// "same-origin" = same origin request
+		// "none" = user navigation (typing URL, bookmark, etc.)
 		return true
 	}
-	// 4) Hint header sent by modern browsers for same-origin navigations
-	if sfs := r.Header.Get("Sec-Fetch-Site"); strings.EqualFold(sfs, "same-origin") {
-		return true
-	}
+
+	// NOTE: We do NOT check r.Host alone because curl requests to localhost
+	// would bypass API key validation. Same-origin detection MUST rely on
+	// browser-specific headers that cannot be easily spoofed.
+
 	return false
 }
 

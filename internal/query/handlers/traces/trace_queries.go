@@ -1,0 +1,157 @@
+package traces
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/everstacklabs/everstack/internal/query"
+)
+
+// GetTraceByIDQuery retrieves all spans for a specific trace
+type GetTraceByIDQuery struct {
+	query.BaseQuery
+	TraceID string `json:"trace_id"`
+}
+
+func NewGetTraceByIDQuery(traceID, userID, traceIDForTracking string) *GetTraceByIDQuery {
+	return &GetTraceByIDQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceIDForTracking,
+		},
+		TraceID: traceID,
+	}
+}
+
+func (q GetTraceByIDQuery) QueryType() string { return "GetTraceByID" }
+
+func (q GetTraceByIDQuery) Validate() error {
+	if q.TraceID == "" {
+		return fmt.Errorf("trace_id cannot be empty")
+	}
+	return nil
+}
+
+// ListTracesQuery searches traces with filtering
+type ListTracesQuery struct {
+	query.BaseQuery
+	TenantID   string    `json:"tenant_id,omitempty"`
+	StartTime  time.Time `json:"start_time,omitempty"`
+	EndTime    time.Time `json:"end_time,omitempty"`
+	Model      string    `json:"model,omitempty"`
+	Provider   string    `json:"provider,omitempty"`
+	StatusCode string    `json:"status_code,omitempty"` // "OK", "ERROR"
+}
+
+func NewListTracesQuery(tenantID string, startTime, endTime time.Time, model, provider, statusCode, userID, traceID string) *ListTracesQuery {
+	return &ListTracesQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceID,
+			Limit:     100, // Default limit
+		},
+		TenantID:   tenantID,
+		StartTime:  startTime,
+		EndTime:    endTime,
+		Model:      model,
+		Provider:   provider,
+		StatusCode: statusCode,
+	}
+}
+
+func (q ListTracesQuery) QueryType() string { return "ListTraces" }
+
+func (q ListTracesQuery) Validate() error {
+	if !q.StartTime.IsZero() && !q.EndTime.IsZero() && q.StartTime.After(q.EndTime) {
+		return fmt.Errorf("start_time cannot be after end_time")
+	}
+	if q.Limit < 0 || q.Limit > 1000 {
+		return fmt.Errorf("limit must be between 0 and 1000")
+	}
+	validStatusCodes := map[string]bool{
+		"":      true,
+		"OK":    true,
+		"ERROR": true,
+		"UNSET": true,
+	}
+	if !validStatusCodes[q.StatusCode] {
+		return fmt.Errorf("invalid status_code: %s", q.StatusCode)
+	}
+	return nil
+}
+
+// GetTraceTreeQuery retrieves trace in hierarchical structure
+type GetTraceTreeQuery struct {
+	query.BaseQuery
+	TraceID string `json:"trace_id"`
+}
+
+func NewGetTraceTreeQuery(traceID, userID, traceIDForTracking string) *GetTraceTreeQuery {
+	return &GetTraceTreeQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceIDForTracking,
+		},
+		TraceID: traceID,
+	}
+}
+
+func (q GetTraceTreeQuery) QueryType() string { return "GetTraceTree" }
+
+func (q GetTraceTreeQuery) Validate() error {
+	if q.TraceID == "" {
+		return fmt.Errorf("trace_id cannot be empty")
+	}
+	return nil
+}
+
+// GetTraceStatsQuery retrieves aggregate trace statistics
+type GetTraceStatsQuery struct {
+	query.BaseQuery
+	TenantID  string    `json:"tenant_id,omitempty"`
+	StartTime time.Time `json:"start_time,omitempty"`
+	EndTime   time.Time `json:"end_time,omitempty"`
+	GroupBy   string    `json:"group_by,omitempty"` // "hour", "day"
+}
+
+func NewGetTraceStatsQuery(tenantID string, startTime, endTime time.Time, groupBy, userID, traceID string) *GetTraceStatsQuery {
+	return &GetTraceStatsQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceID,
+			Limit:     100,
+		},
+		TenantID:  tenantID,
+		StartTime: startTime,
+		EndTime:   endTime,
+		GroupBy:   groupBy,
+	}
+}
+
+func (q GetTraceStatsQuery) QueryType() string { return "GetTraceStats" }
+
+func (q GetTraceStatsQuery) Validate() error {
+	if !q.StartTime.IsZero() && !q.EndTime.IsZero() && q.StartTime.After(q.EndTime) {
+		return fmt.Errorf("start_time cannot be after end_time")
+	}
+
+	validGroupBy := map[string]bool{
+		"":     true,
+		"hour": true,
+		"day":  true,
+	}
+	if !validGroupBy[q.GroupBy] {
+		return fmt.Errorf("invalid group_by: %s", q.GroupBy)
+	}
+
+	return nil
+}

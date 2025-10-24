@@ -106,6 +106,12 @@ func (s *Server) ListLogs(
 	}
 
 	// Tail loop: poll every 500ms for new logs and status updates (max 500 buffer like events)
+	// Skip tail loop if 'to' is provided (historical/paused mode)
+	if !to.IsZero() {
+		logger.Debug("historical mode detected (to parameter provided), skipping tail loop")
+		return nil
+	}
+
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 

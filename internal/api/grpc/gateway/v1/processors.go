@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"sync/atomic"
@@ -61,6 +62,30 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	)
 	defer span.End()
 
+	// Enrich trace context with metadata
+	traceCtx := telemetry.GetTraceContext(ctx)
+	traceCtx.TraceName = "Chat Completion"
+
+	// Extract userId, sessionId from context
+	if userID := base.extractUserID(ctx); userID != "" {
+		traceCtx.UserID = userID
+	}
+	if apiKey := base.extractAPIKey(ctx); apiKey != "" {
+		// Use correlation ID as session ID (can be customized)
+		traceCtx.SessionID = correlationID
+	}
+
+	// Set environment and release from environment variables or defaults
+	traceCtx.Environment = "development"
+	if env := os.Getenv("DEPLOYMENT_ENV"); env != "" {
+		traceCtx.Environment = env
+	}
+	if release := os.Getenv("APP_VERSION"); release != "" {
+		traceCtx.Release = release
+	}
+
+	ctx = telemetry.WithTraceContext(ctx, traceCtx)
+
 	startTime := time.Now()
 
 	// Inject sticky key from gRPC metadata if configured
@@ -84,7 +109,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		attribute.String("model.requested", model),
 	)
 
-	// build normalized request
+	// Build normalized request with tracing
+	ctx, normSpan := telemetry.StartRequestNormalizationSpan(ctx)
 	norm := toGatewayRequest(req)
 	norm.Model = model
 
@@ -113,22 +139,68 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		wantStream = req.GetStream()
 	}
 	if wantStream && base.feat != nil && !base.feat.Gateway.EnableStreaming {
+		normSpan.End()
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("streaming is disabled by server policy"))
 	}
 	norm.Stream = wantStream
 	// Server-side gate: if streaming requested but disabled by policy, reject
 	if norm.Stream && base.feat != nil && !base.feat.Gateway.EnableStreaming {
+		normSpan.End()
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("streaming is disabled by server policy"))
 	}
 	if len(norm.Messages) == 0 {
+		normSpan.End()
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("messages must contain at least 1 message"))
 	}
 
-	// Validate model exists BEFORE dispatching command
+	// Add normalization details to span
+	normSpan.SetAttributes(
+		attribute.Bool("request.stream", norm.Stream),
+		attribute.Int("request.message_count", len(norm.Messages)),
+		attribute.Float64("request.temperature", norm.Sampling.Temperature),
+		attribute.Float64("request.top_p", norm.Sampling.TopP),
+		attribute.Int("request.max_tokens", norm.Sampling.MaxTokens),
+	)
+
+	// Add model parameters as JSON for better querying
+	paramsJSON := telemetry.SerializeToJSON(map[string]interface{}{
+		"temperature": norm.Sampling.Temperature,
+		"top_p":       norm.Sampling.TopP,
+		"max_tokens":  norm.Sampling.MaxTokens,
+		"stop":        norm.Sampling.Stop,
+	})
+	if paramsJSON != "" {
+		normSpan.SetAttributes(attribute.String("llm.request.model_parameters", paramsJSON))
+	}
+
+	// Capture input at trace level (root span)
+	inputJSON := telemetry.SerializeAndTruncate(norm.Messages, 10*1024)
+	if inputJSON != "" {
+		span.SetAttributes(attribute.String("trace.input", inputJSON))
+	}
+
+	// Update trace context with model parameters
+	traceCtx = telemetry.GetTraceContext(ctx)
+	traceCtx.ModelParameters = map[string]interface{}{
+		"temperature": norm.Sampling.Temperature,
+		"top_p":       norm.Sampling.TopP,
+		"max_tokens":  norm.Sampling.MaxTokens,
+		"stop":        norm.Sampling.Stop,
+	}
+	ctx = telemetry.WithTraceContext(ctx, traceCtx)
+
+	normSpan.End()
+
+	// Validate model exists BEFORE dispatching command with tracing
 	// This prevents session.started events for model-not-found errors
 	if base.router != nil {
-		_, _, err := base.router.ResolveWithContext(ctx, model)
+		ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
+		provider, actualModel, err := base.router.ResolveWithContext(ctx, model)
 		if err != nil {
+			resolveSpan.RecordError(err)
+			resolveSpan.SetStatus(codes.Error, "model not found")
+			resolveSpan.End()
+
 			// Model not found - emit session.error AND model.not_found events
 			userID := base.extractUserID(ctx)
 			apiKeyHash := chat.HashAPIKey(base.extractAPIKey(ctx))
@@ -142,6 +214,12 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 			return connect.NewError(connect.CodeNotFound, err)
 		}
+		resolveSpan.SetAttributes(
+			attribute.String("model.provider", provider.Name()),
+			attribute.String("model.resolved", actualModel.ModelName),
+		)
+		resolveSpan.SetStatus(codes.Ok, "model resolved")
+		resolveSpan.End()
 	}
 
 	// Execute CQRS command for chat completion NOW (after validation, before processing)
@@ -296,7 +374,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	requestedModel := model // Store for fallback tracking
 	resp, err := gw.HandleChat(ctx, base.router, norm)
 	if err == nil {
-		// Success - record metrics on span
+		// Success - process response with tracing
+		_, respSpan := telemetry.StartResponseProcessingSpan(ctx)
+
 		latencyMs := time.Since(startTime).Milliseconds()
 		span.SetAttributes(
 			attribute.String("model.served", resp.Model),
@@ -313,6 +393,27 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				0.0, // Cost calculation not implemented yet
 				latencyMs,
 			)
+
+			// Also record on response processing span
+			respSpan.SetAttributes(
+				attribute.Int64("response.prompt_tokens", int64(resp.Usage.PromptTokens)),
+				attribute.Int64("response.completion_tokens", int64(resp.Usage.CompletionTokens)),
+				attribute.Int64("response.total_tokens", int64(resp.Usage.TotalTokens)),
+			)
+		}
+
+		respSpan.SetAttributes(
+			attribute.String("response.model", resp.Model),
+			attribute.String("response.id", resp.ID),
+			attribute.Int("response.choice_count", len(resp.Choices)),
+		)
+		respSpan.SetStatus(codes.Ok, "response processed")
+		respSpan.End()
+
+		// Capture output at trace level (root span)
+		outputJSON := telemetry.SerializeAndTruncate(resp.Choices, 10*1024)
+		if outputJSON != "" {
+			span.SetAttributes(attribute.String("trace.output", outputJSON))
 		}
 
 		span.SetStatus(codes.Ok, "success")
@@ -411,20 +512,39 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			defer cancel()
 			resCh := make(chan gw.ChatCompletionResponse, 1)
 			errCh := make(chan error, len(step.Aliases))
-			for _, alias := range step.Aliases {
+			cfg := telemetry.GetGlobalTracingConfig()
+			for i, alias := range step.Aliases {
 				al := alias
-				go func() {
+				attemptNum := int(fallbackAttempts) + i + 1
+				go func(attemptIdx int) {
 					r := norm
 					r.Model = al
-					if rr, e := gw.HandleChat(tx, base.router, r); e == nil {
+
+					// Create fallback span for this parallel attempt if tracing is enabled
+					var fallbackCtx context.Context = tx
+					var fallbackSpan trace.Span
+					if cfg != nil && cfg.TraceFallbacks {
+						fallbackCtx, fallbackSpan = telemetry.StartFallbackSpan(tx, attemptIdx, step.Name+" (parallel)",
+							telemetry.WithRequestID(correlationID),
+							telemetry.WithModel(al))
+						defer fallbackSpan.End()
+					}
+
+					if rr, e := gw.HandleChat(fallbackCtx, base.router, r); e == nil {
+						if fallbackSpan != nil {
+							fallbackSpan.SetStatus(codes.Ok, "parallel fallback succeeded")
+						}
 						select {
 						case resCh <- rr:
 						default:
 						}
 					} else {
+						if fallbackSpan != nil {
+							telemetry.RecordError(fallbackSpan, e)
+						}
 						errCh <- e
 					}
-				}()
+				}(attemptNum)
 			}
 			select {
 			case rr := <-resCh:
@@ -442,8 +562,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				// Emit fallback succeeded event
 				base.emitFallbackSucceededEvent(ctx, requestedModel, rr.Model, step.Name, fallbackAttempts, userID, apiKeyHash, correlationID, durationMs)
 
-				// Record fallback success on span
-				telemetry.AddFallbackEvent(span, int(fallbackAttempts), telemetry.GetProviderForModel(rr.Model), "parallel strategy succeeded")
+				// Record fallback success on main span
 				span.SetAttributes(
 					attribute.String("model.served", rr.Model),
 					attribute.String("provider", telemetry.GetProviderForModel(rr.Model)),
@@ -477,6 +596,17 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				start := time.Now()
 				r := norm
 				r.Model = alias
+
+				// Create fallback span if tracing is enabled
+				cfg := telemetry.GetGlobalTracingConfig()
+				var fallbackSpan trace.Span
+				if cfg != nil && cfg.TraceFallbacks {
+					tx, fallbackSpan = telemetry.StartFallbackSpan(tx, int(fallbackAttempts)+1, step.Name,
+						telemetry.WithRequestID(correlationID),
+						telemetry.WithModel(alias))
+					defer fallbackSpan.End()
+				}
+
 				if rr, e := gw.HandleChat(tx, base.router, r); e == nil {
 					if cancel != nil {
 						cancel()
@@ -498,8 +628,12 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					// Emit fallback succeeded event
 					base.emitFallbackSucceededEvent(ctx, requestedModel, rr.Model, step.Name, fallbackAttempts, userID, apiKeyHash, correlationID, durationMs)
 
-					// Record fallback success on span
-					telemetry.AddFallbackEvent(span, int(fallbackAttempts), telemetry.GetProviderForModel(rr.Model), step.Name+" strategy succeeded")
+					// Record fallback success on fallback span if it exists
+					if fallbackSpan != nil {
+						fallbackSpan.SetStatus(codes.Ok, "fallback succeeded")
+					}
+
+					// Record fallback success on main span
 					span.SetAttributes(
 						attribute.String("model.served", rr.Model),
 						attribute.String("provider", telemetry.GetProviderForModel(rr.Model)),
@@ -515,6 +649,12 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						cancel()
 					}
 					elapsed := time.Since(start)
+
+					// Record error on fallback span if it exists
+					if fallbackSpan != nil {
+						telemetry.RecordError(fallbackSpan, e)
+					}
+
 					logger.WithFields(
 						"alias", alias,
 						"attempt", a,
@@ -570,23 +710,53 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	}
 	// Ensure a server-side correlation ID exists for this request
 	ctx, _ = correlation.EnsureCorrelationID(ctx)
+
+	// Extract correlation ID
+	correlationID := correlation.GetCorrelationID(ctx)
+
+	// Start distributed trace span for embedding request
+	ctx, span := telemetry.StartEmbeddingSpan(ctx, req.GetModel(), len(req.GetInput()),
+		telemetry.WithRequestID(correlationID),
+	)
+	defer span.End()
+
+	startTime := time.Now()
+
 	model := req.GetModel()
 	if model == "" {
 		model = base.selectOmittedModel(ctx)
 		if model == "" {
-			return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider"))
+			err := connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider"))
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "no default model configured")
+			return err
 		}
 	}
+
+	// Add model to span
+	span.SetAttributes(
+		attribute.String("llm.request.model", model),
+	)
+
 	// Primary
 	norm := gw.EmbeddingsRequest{Model: model, Input: req.GetInput()}
 	resp, err := gw.HandleEmbeddings(ctx, base.router, norm)
 	if err == nil {
+		// Record success metrics
+		latencyMs := time.Since(startTime).Milliseconds()
+		span.SetAttributes(
+			attribute.Int("llm.embeddings.dimension", len(resp.Embedding)),
+			attribute.Int64("latency_ms", latencyMs),
+		)
+		span.SetStatus(codes.Ok, "success")
+
 		emb := make([]float32, len(resp.Embedding))
 		for i, v := range resp.Embedding {
 			emb[i] = float32(v)
 		}
 		return send(&gatewaypb.EmbeddingsResponse{Embedding: emb})
 	}
+
 	// Fallbacks
 	plan := base.fallbackPlan(ctx)
 	for _, step := range plan {
@@ -613,6 +783,16 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			select {
 			case rr := <-resCh:
 				cancel()
+
+				// Record fallback success
+				latencyMs := time.Since(startTime).Milliseconds()
+				span.SetAttributes(
+					attribute.Bool("fallback.triggered", true),
+					attribute.Int("llm.embeddings.dimension", len(rr.Embedding)),
+					attribute.Int64("latency_ms", latencyMs),
+				)
+				span.SetStatus(codes.Ok, "fallback succeeded")
+
 				emb := make([]float32, len(rr.Embedding))
 				for i, v := range rr.Embedding {
 					emb[i] = float32(v)
@@ -628,6 +808,16 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 				continue
 			}
 			if rr, e := gw.HandleEmbeddings(ctx, base.router, gw.EmbeddingsRequest{Model: alias, Input: req.GetInput()}); e == nil {
+				// Record fallback success
+				latencyMs := time.Since(startTime).Milliseconds()
+				span.SetAttributes(
+					attribute.Bool("fallback.triggered", true),
+					attribute.String("fallback.model", alias),
+					attribute.Int("llm.embeddings.dimension", len(rr.Embedding)),
+					attribute.Int64("latency_ms", latencyMs),
+				)
+				span.SetStatus(codes.Ok, "fallback succeeded")
+
 				emb := make([]float32, len(rr.Embedding))
 				for i, v := range rr.Embedding {
 					emb[i] = float32(v)
@@ -636,5 +826,9 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			}
 		}
 	}
+
+	// Record final error (err is guaranteed to be non-nil here)
+	telemetry.RecordError(span, err)
+
 	return err
 }

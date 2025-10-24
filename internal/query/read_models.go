@@ -168,3 +168,57 @@ type RequestLogReadModel struct {
 	FallbackOccurred   bool     `json:"fallback_occurred" db:"fallback_occurred"`       // Did fallback happen?
 	AttemptCount       int      `json:"attempt_count" db:"attempt_count"`               // Number of attempts
 }
+
+// TraceReadModel represents a trace summary for analytics
+type TraceReadModel struct {
+	TraceID        string    `json:"trace_id" db:"TraceId"`
+	StartTime      time.Time `json:"start_time" db:"StartTime"`
+	EndTime        time.Time `json:"end_time" db:"EndTime"`
+	TotalDuration  int64     `json:"total_duration" db:"TotalDuration"`
+	ErrorCount     uint64    `json:"error_count" db:"ErrorCount"`
+	RequestedModel string    `json:"requested_model" db:"RequestedModel"`
+	ServedModel    string    `json:"served_model" db:"ServedModel"`
+	LLMModel       string    `json:"llm_model" db:"LLMModel"`
+	TenantID       string    `json:"tenant_id" db:"TenantID"`
+	SpanCount      uint64    `json:"span_count" db:"SpanCount"`
+	// Rich trace fields
+	TraceInput      string  `json:"trace_input,omitempty" db:"TraceInput"`
+	TraceOutput     string  `json:"trace_output,omitempty" db:"TraceOutput"`
+	UserID          string  `json:"user_id,omitempty" db:"UserId"`
+	SessionID       string  `json:"session_id,omitempty" db:"SessionId"`
+	TotalCost       float64 `json:"total_cost" db:"TotalCost"`
+	ModelParameters string  `json:"model_parameters,omitempty" db:"ModelParameters"`
+}
+
+// SpanReadModel represents a single span in a trace
+type SpanReadModel struct {
+	TraceID            string            `json:"trace_id" db:"TraceId"`
+	SpanID             string            `json:"span_id" db:"SpanId"`
+	ParentSpanID       string            `json:"parent_span_id" db:"ParentSpanId"`
+	SpanName           string            `json:"span_name" db:"SpanName"`
+	SpanKind           string            `json:"span_kind" db:"SpanKind"`
+	Timestamp          time.Time         `json:"timestamp" db:"Timestamp"`
+	Duration           int64             `json:"duration" db:"Duration"`
+	StatusCode         string            `json:"status_code" db:"StatusCode"`
+	StatusMessage      string            `json:"status_message" db:"StatusMessage"`
+	SpanAttributes     map[string]string `json:"span_attributes" db:"SpanAttributes"`
+	ResourceAttributes map[string]string `json:"resource_attributes" db:"ResourceAttributes"`
+}
+
+// SpanTreeNode represents hierarchical span structure for tree visualization
+type SpanTreeNode struct {
+	Span     SpanReadModel   `json:"span"`
+	Children []*SpanTreeNode `json:"children"`
+}
+
+// TraceStatsReadModel represents aggregated trace statistics
+type TraceStatsReadModel struct {
+	Period           time.Time `json:"period" db:"period"`
+	TenantID         string    `json:"tenant_id" db:"tenant_id"`
+	TraceCount       int64     `json:"trace_count" db:"trace_count"`
+	AvgDuration      float64   `json:"avg_duration" db:"avg_duration"`
+	ErrorCount       int64     `json:"error_count" db:"error_count"`
+	ErrorRate        float64   `json:"error_rate" db:"error_rate"`
+	TotalSpans       int64     `json:"total_spans" db:"total_spans"`
+	AvgSpansPerTrace float64   `json:"avg_spans_per_trace" db:"avg_spans_per_trace"`
+}

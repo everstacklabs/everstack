@@ -39,8 +39,11 @@ export function calculateTimeRange(
         }
     }
 
+    // If preset is 'custom' but no custom range provided, fall back to default
+    const safePreset = (preset === 'custom' ? '15m' : preset) as Exclude<TimeRangePreset, 'custom'>
+
     const now = new Date()
-    const ms = TIME_RANGE_MS[preset as Exclude<TimeRangePreset, 'custom'>]
+    const ms = TIME_RANGE_MS[safePreset]
     const from = new Date(now.getTime() - ms)
 
     return {

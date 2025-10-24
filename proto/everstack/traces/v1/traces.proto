@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package everstack.traces.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1;traces";
+
+// Span represents a single span in a distributed trace
+message Span {
+  string trace_id = 1;
+  string span_id = 2;
+  string parent_span_id = 3;
+  string span_name = 4;
+  string span_kind = 5;
+  google.protobuf.Timestamp timestamp = 6;
+  int64 duration = 7;
+  string status_code = 8;
+  string status_message = 9;
+  map<string, string> span_attributes = 10;
+  map<string, string> resource_attributes = 11;
+  string service_name = 12;
+}
+
+// Trace represents a trace summary with aggregated data
+message Trace {
+  string trace_id = 1;
+  google.protobuf.Timestamp start_time = 2;
+  google.protobuf.Timestamp end_time = 3;
+  int64 total_duration = 4;
+  int32 error_count = 5;
+  string requested_model = 6;
+  string served_model = 7;
+  string llm_model = 8;
+  string tenant_id = 9;
+  int32 span_count = 10;
+  string provider = 11;
+  string status = 12; // "success" or "error"
+  
+  // Rich trace fields
+  string trace_input = 13;
+  string trace_output = 14;
+  string user_id = 15;
+  string session_id = 16;
+  double total_cost = 17;
+  string model_parameters = 18; // JSON string of model parameters
+}
+
+// SpanTreeNode represents a span with its children in a hierarchical tree
+message SpanTreeNode {
+  Span span = 1;
+  repeated SpanTreeNode children = 2;
+}
+

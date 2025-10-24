@@ -29,4 +29,6 @@ const (
 	APIKeyRepo
 	// CatalogService stores the model catalog service for validation and lookups.
 	CatalogService
+	// LicenseMonitor stores the license monitor for usage tracking and feature gates.
+	LicenseMonitor
 )

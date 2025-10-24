@@ -149,10 +149,11 @@ func (bus *InMemoryEventBus) Publish(ctx context.Context, events ...Event) error
 	// Build structured payload for event publication
 	payload := logger.NewPayload().
 		WithCorrelation(correlationID).
-		WithLogging("operational", "event_publication", "info", "event_bus", "events published to bus").
+		WithLogging("system", "event_publication", "info", "event_bus", "events published to bus").
 		Build()
 
-	logger.WithCategory(logger.CategoryOperational).
+	// Internal gateway log - not forwarded to OTEL (CategorySystem)
+	logger.WithCategory(logger.CategorySystem).
 		WithLogEvent("event.bus.published").
 		WithPayload(payload).
 		SetFields(

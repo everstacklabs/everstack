@@ -1,0 +1,58 @@
+import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
+import { getApiBaseUrl } from '@/lib/api-url'
+import { TracesService } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
+import type {
+    Span,
+    SpanTreeNode,
+    Trace,
+} from '@everstack/proto/everstack/traces/v1/traces_pb'
+import type {
+    ListTracesRequest,
+    GetTraceByIDRequest,
+    GetTraceTreeRequest,
+} from '@everstack/proto/everstack/traces/v1/traces_service_pb'
+import {
+    ListTracesRequestSchema,
+    GetTraceByIDRequestSchema,
+    GetTraceTreeRequestSchema,
+} from '@everstack/proto/everstack/traces/v1/traces_service_pb'
+
+const env = (
+    (typeof import.meta !== 'undefined'
+        ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+        : undefined) ?? {}
+) as Record<string, string | undefined>
+
+const baseUrl = getApiBaseUrl()
+const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
+
+const transport = createServerTransport(undefined, {
+    baseUrl: `${baseUrl}${connectBase}`,
+    interceptors: [],
+})
+const tracesClient = createClientFor(TracesService)(transport)
+
+// Stream traces from the server-streaming ListTraces RPC.
+export async function* streamTraces(
+    req: ListTracesRequest,
+    opts?: { signal?: AbortSignal },
+): AsyncGenerator<Trace, void, unknown> {
+    const stream = tracesClient.listTraces(req, { signal: opts?.signal })
+    for await (const trace of stream) {
+        yield trace
+    }
+}
+
+export async function getTraceByID(traceId: string, opts?: { signal?: AbortSignal }): Promise<Span[]> {
+    const req = create(GetTraceByIDRequestSchema, { traceId })
+    const response = await tracesClient.getTraceByID(req, { signal: opts?.signal })
+    return response.spans
+}
+
+export async function getTraceTree(traceId: string, opts?: { signal?: AbortSignal }): Promise<SpanTreeNode | null> {
+    const req = create(GetTraceTreeRequestSchema, { traceId })
+    const response = await tracesClient.getTraceTree(req, { signal: opts?.signal })
+    return response.root || null
+}
+

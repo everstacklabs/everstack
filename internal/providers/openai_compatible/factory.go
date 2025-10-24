@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/providers/factory"
 	"github.com/everstacklabs/everstack/internal/providers/logging"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	"github.com/everstacklabs/everstack/internal/providers/tracing"
 	"github.com/everstacklabs/everstack/internal/services/api_key_selector"
 )
 
@@ -72,9 +73,17 @@ func CreateOpenAICompatibleFactory(
 			SupportedModels: normalizeModels(in.Models),
 		})
 
-		// Wrap with logging middleware
+		// Wrap with tracing middleware (innermost) - with cost calculation if catalog available
+		var tracedProvider gw.Provider
+		if in.CatalogCache != nil {
+			tracedProvider = tracing.NewMiddlewareWithCatalog(baseProvider, in.CatalogCache)
+		} else {
+			tracedProvider = tracing.NewMiddleware(baseProvider)
+		}
+
+		// Wrap with logging middleware (outermost)
 		return logging.NewMiddleware(
-			baseProvider,
+			tracedProvider,
 			logging.SelectExtractor(baseProvider.Name()),
 		), nil
 	}

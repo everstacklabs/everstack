@@ -31,6 +31,7 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
 
     const columns: ColumnConfig[] = [
         {
+            id: 'type',
             header: 'Type',
             width: 'minmax(150px, 1fr)',
             render: (row: typeof userEvents[0]) => (
@@ -38,6 +39,7 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
             )
         },
         {
+            id: 'details',
             header: 'Details',
             width: 'minmax(250px, 2.5fr)',
             render: (row: typeof userEvents[0]) => (
@@ -67,6 +69,7 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
             )
         },
         {
+            id: 'createdAt',
             header: 'Created At',
             width: 'minmax(140px, 1fr)',
             render: (row: typeof userEvents[0]) => (
@@ -74,6 +77,7 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
             )
         },
         {
+            id: 'payloadSize',
             header: 'Payload Size',
             width: 'minmax(100px, 0.6fr)',
             render: (row: typeof userEvents[0]) => row.original.payloadSizeBytes
@@ -92,7 +96,7 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
                         {columns.map((column, colIdx) => (
                             <TableCell
                                 key={colIdx}
-                                className={`px-4 flex items-center text-white/90 min-w-0 ${column.className || ''}`}
+                                className={`px-4 flex text-sm items-center text-white/90 min-w-0 ${column.className || ''}`}
                             >
                                 {column.render ? column.render(row) : null}
                             </TableCell>

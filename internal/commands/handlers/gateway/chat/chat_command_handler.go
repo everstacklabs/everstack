@@ -129,11 +129,12 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 		CreatedAt: now.Unix(),
 	})
 
+	// Internal gateway log - not forwarded to OTEL (CategorySystem)
 	logger.WithFields(
 		"command_id", chatCmd.ID,
 		"event_count", len(events),
 		"correlation_id", correlationID,
-	).WithCategory(logger.CategoryOperational).Info("chat command processed, events generated")
+	).WithCategory(logger.CategorySystem).Info("chat command processed, events generated")
 
 	return events, nil
 }

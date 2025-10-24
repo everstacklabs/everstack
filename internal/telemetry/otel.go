@@ -27,8 +27,8 @@ type Config struct {
 	TenantID       string // Gateway owner ID (dynamically fetched from license context)
 	TenantType     string // "self_hosted" or "cloud"
 	InstanceOwner  string // "user" or "everstack"
-	EnableTraces   bool   // Enable distributed tracing
 	DirectExport   DirectExportConfig
+	TracingConfig  *TracingConfig // Optional tracing configuration
 }
 
 // DirectExportConfig holds configuration for direct ClickHouse export via collector sidecar
@@ -92,9 +92,17 @@ func initExternalOTEL(cfg Config) (*Telemetry, func(), error) {
 		sdklog.WithProcessor(logProcessor),
 	)
 
-	// Create trace provider if enabled
+	// Create trace provider if tracing config exists or EnableTraces is set
+	// TracingConfig presence automatically enables tracing
 	var traceProvider trace.TracerProvider
-	if cfg.EnableTraces {
+	tracingEnabled := cfg.TracingConfig != nil
+
+	if tracingEnabled {
+		// Set global tracing config if provided
+		if cfg.TracingConfig != nil {
+			SetGlobalTracingConfig(cfg.TracingConfig)
+		}
+
 		traceExporter, err := otlptracegrpc.New(ctx,
 			otlptracegrpc.WithEndpoint(collectorEndpoint),
 			otlptracegrpc.WithInsecure(),
@@ -141,7 +149,7 @@ func initExternalOTEL(cfg Config) (*Telemetry, func(), error) {
 }
 
 // initEmbeddedOTEL initializes OTEL with local collector sidecar (self-hosted deployments)
-// Optimized for low latency - logs via local collector, no tracing
+// Optimized for low latency - logs via local collector, optional tracing
 func initEmbeddedOTEL(cfg Config) (*Telemetry, func(), error) {
 	ctx := context.Background()
 
@@ -151,10 +159,16 @@ func initEmbeddedOTEL(cfg Config) (*Telemetry, func(), error) {
 		return nil, nil, fmt.Errorf("failed to create resource: %w", err)
 	}
 
+	// Determine collector endpoint (default to localhost for embedded mode)
+	collectorEndpoint := "localhost:4317"
+	if cfg.CollectorURL != "" {
+		collectorEndpoint = normalizeCollectorURL(cfg.CollectorURL)
+	}
+
 	// Create OTLP log exporter to local collector sidecar
 	// The collector handles ClickHouse insertion with official exporter
 	logExporter, err := otlploggrpc.New(ctx,
-		otlploggrpc.WithEndpoint("localhost:4317"),
+		otlploggrpc.WithEndpoint(collectorEndpoint),
 		otlploggrpc.WithInsecure(),
 		otlploggrpc.WithTimeout(5*time.Second),
 	)
@@ -179,8 +193,44 @@ func initEmbeddedOTEL(cfg Config) (*Telemetry, func(), error) {
 		sdklog.WithProcessor(logProcessor),
 	)
 
-	// Traces: No-op for low latency (self-hosted priority ~11μs like Bifrost)
-	traceProvider := trace.NewNoopTracerProvider()
+	// Create trace provider if tracing config exists
+	var traceProvider trace.TracerProvider
+	tracingEnabled := cfg.TracingConfig != nil
+
+	if tracingEnabled {
+		// Set global tracing config if provided
+		if cfg.TracingConfig != nil {
+			SetGlobalTracingConfig(cfg.TracingConfig)
+		}
+
+		logger.WithFields(
+			"endpoint", collectorEndpoint,
+			"sampling_rate", cfg.TracingConfig.SamplingRate,
+			"granularity", cfg.TracingConfig.Granularity,
+		).Info("Creating OTLP trace exporter for embedded mode")
+
+		traceExporter, err := otlptracegrpc.New(ctx,
+			otlptracegrpc.WithEndpoint(collectorEndpoint),
+			otlptracegrpc.WithInsecure(),
+			otlptracegrpc.WithDialOption(grpc.WithBlock()),
+			otlptracegrpc.WithTimeout(10*time.Second),
+		)
+		if err != nil {
+			logger.WithFields("error", err.Error()).Error("Failed to create OTLP trace exporter for embedded mode - traces will not be exported")
+			traceProvider = trace.NewNoopTracerProvider()
+		} else {
+			traceProcessor := sdktrace.NewBatchSpanProcessor(traceExporter)
+			traceProvider = sdktrace.NewTracerProvider(
+				sdktrace.WithResource(res),
+				sdktrace.WithSpanProcessor(traceProcessor),
+			)
+			logger.Info("OTLP trace exporter created successfully - traces will be exported to collector")
+		}
+	} else {
+		logger.Debug("No tracing config provided - using no-op tracer for low latency")
+		// No tracing config - use no-op for low latency (self-hosted priority ~11μs like Bifrost)
+		traceProvider = trace.NewNoopTracerProvider()
+	}
 
 	// Set global providers
 	SetGlobalLoggerProvider(loggerProvider)
@@ -193,6 +243,15 @@ func initEmbeddedOTEL(cfg Config) (*Telemetry, func(), error) {
 
 		if err := loggerProvider.Shutdown(shutdownCtx); err != nil {
 			logger.WithFields("error", err.Error()).Warn("failed to shutdown logger provider")
+		}
+
+		// Shutdown trace provider if it's not a no-op
+		if tracingEnabled {
+			if tp, ok := traceProvider.(*sdktrace.TracerProvider); ok {
+				if err := tp.Shutdown(shutdownCtx); err != nil {
+					logger.WithFields("error", err.Error()).Warn("failed to shutdown tracer provider")
+				}
+			}
 		}
 	}
 

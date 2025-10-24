@@ -1,0 +1,447 @@
+package traces
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/query"
+)
+
+// TraceByIDHandler retrieves all spans for a specific trace
+type TraceByIDHandler struct {
+	conn clickhouse.Conn
+}
+
+func NewTraceByIDHandler(conn clickhouse.Conn) *TraceByIDHandler {
+	return &TraceByIDHandler{
+		conn: conn,
+	}
+}
+
+func (h *TraceByIDHandler) QueryType() string {
+	return "GetTraceByID"
+}
+
+func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	traceQuery, ok := q.(*GetTraceByIDQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type for TraceByIDHandler")
+	}
+
+	sqlQuery := `
+		SELECT 
+			TraceId,
+			SpanId,
+			ParentSpanId,
+			SpanName,
+			SpanKind,
+			Timestamp,
+			Duration,
+			StatusCode,
+			StatusMessage,
+			SpanAttributes,
+			ResourceAttributes
+		FROM everstack.otel_traces
+		WHERE TraceId = ?
+		ORDER BY Timestamp ASC
+	`
+
+	rows, err := h.conn.Query(ctx, sqlQuery, traceQuery.TraceID)
+	if err != nil {
+		logger.WithFields(
+			"trace_id", traceQuery.TraceID,
+			"error", err.Error(),
+		).Error("failed to query trace by ID")
+		return nil, fmt.Errorf("failed to query trace: %w", err)
+	}
+	defer rows.Close()
+
+	var spans []query.SpanReadModel
+	for rows.Next() {
+		var span query.SpanReadModel
+		if err := rows.Scan(
+			&span.TraceID,
+			&span.SpanID,
+			&span.ParentSpanID,
+			&span.SpanName,
+			&span.SpanKind,
+			&span.Timestamp,
+			&span.Duration,
+			&span.StatusCode,
+			&span.StatusMessage,
+			&span.SpanAttributes,
+			&span.ResourceAttributes,
+		); err != nil {
+			logger.WithFields("error", err.Error()).Error("failed to scan span row")
+			return nil, fmt.Errorf("failed to scan span: %w", err)
+		}
+		spans = append(spans, span)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating spans: %w", err)
+	}
+
+	return spans, nil
+}
+
+// ListTracesHandler searches traces with filtering and pagination
+type ListTracesHandler struct {
+	conn clickhouse.Conn
+}
+
+func NewListTracesHandler(conn clickhouse.Conn) *ListTracesHandler {
+	return &ListTracesHandler{
+		conn: conn,
+	}
+}
+
+func (h *ListTracesHandler) QueryType() string {
+	return "ListTraces"
+}
+
+func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	listQuery, ok := q.(*ListTracesQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type for ListTracesHandler")
+	}
+
+	// Build dynamic WHERE clause
+	whereConditions := []string{"ParentSpanId = ''"} // Root spans only
+	args := []interface{}{}
+
+	if listQuery.TenantID != "" {
+		whereConditions = append(whereConditions, "ResourceAttributes['tenant.id'] = ?")
+		args = append(args, listQuery.TenantID)
+	}
+
+	if !listQuery.StartTime.IsZero() {
+		whereConditions = append(whereConditions, "Timestamp >= ?")
+		args = append(args, listQuery.StartTime)
+	}
+
+	if !listQuery.EndTime.IsZero() {
+		whereConditions = append(whereConditions, "Timestamp <= ?")
+		args = append(args, listQuery.EndTime)
+	}
+
+	if listQuery.Model != "" {
+		whereConditions = append(whereConditions, "(SpanAttributes['model.requested'] = ? OR SpanAttributes['model.served'] = ? OR SpanAttributes['llm.model'] = ?)")
+		args = append(args, listQuery.Model, listQuery.Model, listQuery.Model)
+	}
+
+	if listQuery.Provider != "" {
+		whereConditions = append(whereConditions, "SpanAttributes['provider'] = ?")
+		args = append(args, listQuery.Provider)
+	}
+
+	// Build final query from otel_traces directly with aggregation (includes rich trace fields)
+	// Note: Rich fields (input/output/params) extracted only from root spans to minimize overhead
+	sqlQuery := fmt.Sprintf(`
+		SELECT 
+			TraceId,
+			min(Timestamp) as start_time,
+			max(Timestamp) as end_time,
+			maxIf(Duration, ParentSpanId = '') as total_duration,
+			countIf(StatusCode = 'ERROR') as error_count,
+			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
+			anyIf(SpanAttributes['model.served'], SpanAttributes['model.served'] != '') as served_model,
+			anyIf(SpanAttributes['llm.model'], SpanAttributes['llm.model'] != '') as llm_model,
+			any(ResourceAttributes['tenant.id']) as tenant_id,
+			count(*) as span_count,
+			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') as trace_input,
+			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') as trace_output,
+			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
+			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
+			toFloat64OrZero(maxIf(SpanAttributes['llm.cost.total'], ParentSpanId = '')) as total_cost,
+			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
+		FROM everstack.otel_traces
+		WHERE %s
+		GROUP BY TraceId
+		ORDER BY start_time DESC
+		LIMIT ?
+		OFFSET ?`, joinConditions(whereConditions))
+
+	limit := listQuery.Limit
+	if limit == 0 {
+		limit = 100
+	}
+	args = append(args, limit, listQuery.Offset)
+
+	rows, err := h.conn.Query(ctx, sqlQuery, args...)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Error("failed to list traces")
+		return nil, fmt.Errorf("failed to list traces: %w", err)
+	}
+	defer rows.Close()
+
+	var traces []query.TraceReadModel
+	for rows.Next() {
+		var trace query.TraceReadModel
+		if err := rows.Scan(
+			&trace.TraceID,
+			&trace.StartTime,
+			&trace.EndTime,
+			&trace.TotalDuration,
+			&trace.ErrorCount,
+			&trace.RequestedModel,
+			&trace.ServedModel,
+			&trace.LLMModel,
+			&trace.TenantID,
+			&trace.SpanCount,
+			&trace.TraceInput,
+			&trace.TraceOutput,
+			&trace.UserID,
+			&trace.SessionID,
+			&trace.TotalCost,
+			&trace.ModelParameters,
+		); err != nil {
+			logger.WithFields("error", err.Error()).Error("failed to scan trace row")
+			return nil, fmt.Errorf("failed to scan trace: %w", err)
+		}
+		traces = append(traces, trace)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating traces: %w", err)
+	}
+
+	return traces, nil
+}
+
+// TraceTreeHandler builds hierarchical tree structure for a trace
+type TraceTreeHandler struct {
+	conn clickhouse.Conn
+}
+
+func NewTraceTreeHandler(conn clickhouse.Conn) *TraceTreeHandler {
+	return &TraceTreeHandler{
+		conn: conn,
+	}
+}
+
+func (h *TraceTreeHandler) QueryType() string {
+	return "GetTraceTree"
+}
+
+func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	treeQuery, ok := q.(*GetTraceTreeQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type for TraceTreeHandler")
+	}
+
+	// First, get all spans for the trace
+	sqlQuery := `
+		SELECT 
+			TraceId,
+			SpanId,
+			ParentSpanId,
+			SpanName,
+			SpanKind,
+			Timestamp,
+			Duration,
+			StatusCode,
+			StatusMessage,
+			SpanAttributes,
+			ResourceAttributes
+		FROM everstack.span_hierarchy
+		WHERE TraceId = ?
+		ORDER BY Timestamp ASC
+	`
+
+	rows, err := h.conn.Query(ctx, sqlQuery, treeQuery.TraceID)
+	if err != nil {
+		logger.WithFields(
+			"trace_id", treeQuery.TraceID,
+			"error", err.Error(),
+		).Error("failed to query trace tree")
+		return nil, fmt.Errorf("failed to query trace tree: %w", err)
+	}
+	defer rows.Close()
+
+	var spans []query.SpanReadModel
+	spanMap := make(map[string]*query.SpanTreeNode)
+
+	for rows.Next() {
+		var span query.SpanReadModel
+		if err := rows.Scan(
+			&span.TraceID,
+			&span.SpanID,
+			&span.ParentSpanID,
+			&span.SpanName,
+			&span.SpanKind,
+			&span.Timestamp,
+			&span.Duration,
+			&span.StatusCode,
+			&span.StatusMessage,
+			&span.SpanAttributes,
+			&span.ResourceAttributes,
+		); err != nil {
+			logger.WithFields("error", err.Error()).Error("failed to scan span row")
+			return nil, fmt.Errorf("failed to scan span: %w", err)
+		}
+		spans = append(spans, span)
+
+		// Create tree node
+		node := &query.SpanTreeNode{
+			Span:     span,
+			Children: []*query.SpanTreeNode{},
+		}
+		spanMap[span.SpanID] = node
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating spans: %w", err)
+	}
+
+	// Build tree structure
+	var rootNodes []*query.SpanTreeNode
+	for _, span := range spans {
+		node := spanMap[span.SpanID]
+		if span.ParentSpanID == "" {
+			// Root span
+			rootNodes = append(rootNodes, node)
+		} else {
+			// Child span - attach to parent
+			if parent, exists := spanMap[span.ParentSpanID]; exists {
+				parent.Children = append(parent.Children, node)
+			} else {
+				// Parent not found - treat as root
+				logger.WithFields(
+					"span_id", span.SpanID,
+					"parent_span_id", span.ParentSpanID,
+				).Warn("parent span not found, treating as root")
+				rootNodes = append(rootNodes, node)
+			}
+		}
+	}
+
+	if len(rootNodes) == 0 {
+		return nil, sql.ErrNoRows
+	}
+
+	// Return the first root (should only be one in a well-formed trace)
+	return rootNodes[0], nil
+}
+
+// TraceStatsHandler retrieves aggregate trace statistics
+type TraceStatsHandler struct {
+	conn clickhouse.Conn
+}
+
+func NewTraceStatsHandler(conn clickhouse.Conn) *TraceStatsHandler {
+	return &TraceStatsHandler{
+		conn: conn,
+	}
+}
+
+func (h *TraceStatsHandler) QueryType() string {
+	return "GetTraceStats"
+}
+
+func (h *TraceStatsHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	statsQuery, ok := q.(*GetTraceStatsQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type for TraceStatsHandler")
+	}
+
+	// Determine time grouping
+	var timeGroup string
+	switch statsQuery.GroupBy {
+	case "hour":
+		timeGroup = "toStartOfHour(StartTime)"
+	case "day":
+		timeGroup = "toStartOfDay(StartTime)"
+	default:
+		timeGroup = "toStartOfDay(StartTime)" // Default to day
+	}
+
+	// Build WHERE clause
+	whereConditions := []string{"1=1"}
+	args := []interface{}{}
+
+	if statsQuery.TenantID != "" {
+		whereConditions = append(whereConditions, "TenantID = ?")
+		args = append(args, statsQuery.TenantID)
+	}
+
+	if !statsQuery.StartTime.IsZero() {
+		whereConditions = append(whereConditions, "StartTime >= ?")
+		args = append(args, statsQuery.StartTime)
+	}
+
+	if !statsQuery.EndTime.IsZero() {
+		whereConditions = append(whereConditions, "EndTime <= ?")
+		args = append(args, statsQuery.EndTime)
+	}
+
+	sqlQuery := fmt.Sprintf(`
+		SELECT 
+			%s as period,
+			TenantID,
+			count(DISTINCT TraceId) as trace_count,
+			avg(TotalDuration) as avg_duration,
+			sum(ErrorCount) as error_count,
+			sum(ErrorCount) / count(DISTINCT TraceId) as error_rate,
+			sum(SpanCount) as total_spans,
+			sum(SpanCount) / count(DISTINCT TraceId) as avg_spans_per_trace
+		FROM everstack.trace_summary
+		WHERE %s
+		GROUP BY period, TenantID
+		ORDER BY period DESC
+		LIMIT ?
+	`, timeGroup, joinConditions(whereConditions))
+
+	limit := statsQuery.Limit
+	if limit == 0 {
+		limit = 100
+	}
+	args = append(args, limit)
+
+	rows, err := h.conn.Query(ctx, sqlQuery, args...)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Error("failed to query trace stats")
+		return nil, fmt.Errorf("failed to query trace stats: %w", err)
+	}
+	defer rows.Close()
+
+	var stats []query.TraceStatsReadModel
+	for rows.Next() {
+		var stat query.TraceStatsReadModel
+		if err := rows.Scan(
+			&stat.Period,
+			&stat.TenantID,
+			&stat.TraceCount,
+			&stat.AvgDuration,
+			&stat.ErrorCount,
+			&stat.ErrorRate,
+			&stat.TotalSpans,
+			&stat.AvgSpansPerTrace,
+		); err != nil {
+			logger.WithFields("error", err.Error()).Error("failed to scan stats row")
+			return nil, fmt.Errorf("failed to scan stats: %w", err)
+		}
+		stats = append(stats, stat)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating stats: %w", err)
+	}
+
+	return stats, nil
+}
+
+// Helper function to join WHERE conditions
+func joinConditions(conditions []string) string {
+	result := ""
+	for i, cond := range conditions {
+		if i > 0 {
+			result += " AND "
+		}
+		result += cond
+	}
+	return result
+}

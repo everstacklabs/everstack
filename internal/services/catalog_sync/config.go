@@ -54,9 +54,10 @@ func DefaultConfig() *Config {
 	}
 
 	// Check if catalog sync is disabled via environment variable
-	enableAutoSync := true
-	if os.Getenv("MF_CATALOG_SYNC_DISABLED") == "true" {
-		enableAutoSync = false
+	// Default to disabled since remote catalog URL may not be accessible
+	enableAutoSync := false
+	if os.Getenv("MF_CATALOG_SYNC_ENABLED") == "true" {
+		enableAutoSync = true
 	}
 
 	return &Config{

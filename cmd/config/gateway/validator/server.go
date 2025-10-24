@@ -97,6 +97,7 @@ type OTELConfig struct {
 	InstanceOwner string                 `mapstructure:"instance_owner"` // "user" or "everstack"
 	EnableTraces  bool                   `mapstructure:"enable_traces"`  // Enable distributed tracing (default: false for embedded, true for external)
 	DirectExport  OTELDirectExportConfig `mapstructure:"direct_export"`  // For embedded mode (self-hosted)
+	Tracing       *OTELTracingConfig     `mapstructure:"tracing"`        // Optional distributed tracing configuration
 }
 
 // OTELDirectExportConfig configures local collector sidecar for embedded mode
@@ -106,6 +107,16 @@ type OTELDirectExportConfig struct {
 	Database       string `mapstructure:"database"`        // e.g., "everstack"
 	Username       string `mapstructure:"username"`
 	Password       string `mapstructure:"password"`
+}
+
+// OTELTracingConfig configures distributed tracing behavior
+type OTELTracingConfig struct {
+	SamplingRate       float64 `mapstructure:"sampling_rate"`        // 0.0 to 1.0 (1.0 = trace 100% of requests)
+	Granularity        string  `mapstructure:"granularity"`          // "minimal", "standard", "detailed"
+	TraceProviderCalls bool    `mapstructure:"trace_provider_calls"` // Trace individual provider HTTP requests
+	TraceStreamChunks  bool    `mapstructure:"trace_stream_chunks"`  // Trace individual streaming chunks
+	TraceFallbacks     bool    `mapstructure:"trace_fallbacks"`      // Create child spans for fallback attempts
+	TraceKeyRotation   bool    `mapstructure:"trace_key_rotation"`   // Trace key rotation attempts
 }
 
 type CORSConfig struct {

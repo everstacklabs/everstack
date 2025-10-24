@@ -41,7 +41,7 @@ processors:
 
   # Batch processor for traces and metrics
   batch:
-    timeout: 5s
+    timeout: 1s
     send_batch_size: 512
     send_batch_max_size: 1024
 
@@ -54,12 +54,15 @@ exporters:
     password: "YOUR_VALUE"
     logs_table_name: otel_logs
     traces_table_name: otel_traces
-    create_schema: true
     timeout: 10s
+    ttl: 72h # Data retention period
+    sending_queue: # Queue configuration for batching
+      queue_size: 10000
     retry_on_failure:
       enabled: true
       initial_interval: 5s
       max_interval: 30s
+      max_elapsed_time: 300s # Maximum time to retry
 
 service:
   pipelines:
@@ -76,11 +79,11 @@ service:
       exporters: [clickhouse]
 
     # Metrics pipeline (future)
-    metrics:
-      receivers: [otlp]
-      processors: [memory_limiter, attributes, resource, batch]
-      exporters: [clickhouse]
+    # metrics:
+    #   receivers: [otlp]
+    #   processors: [memory_limiter, attributes, resource, batch]
+    #   exporters: [clickhouse]
 
   telemetry:
     logs:
-      level: info
+      level: debug

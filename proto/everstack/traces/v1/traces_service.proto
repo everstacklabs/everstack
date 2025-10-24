@@ -1,0 +1,131 @@
+syntax = "proto3";
+
+package everstack.traces.v1;
+
+import "google/protobuf/timestamp.proto";
+import "everstack/traces/v1/traces.proto";
+
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1;traces";
+
+// TracesService provides access to distributed trace data
+service TracesService {
+  // ListTraces streams traces matching the filter criteria
+  rpc ListTraces(ListTracesRequest) returns (stream Trace);
+  
+  // GetTraceByID retrieves all spans for a specific trace
+  rpc GetTraceByID(GetTraceByIDRequest) returns (GetTraceByIDResponse);
+  
+  // GetTraceTree retrieves a trace in hierarchical tree structure
+  rpc GetTraceTree(GetTraceTreeRequest) returns (GetTraceTreeResponse);
+  
+  // GetRichTrace retrieves a Langfuse-compatible trace with full details
+  rpc GetRichTrace(GetRichTraceRequest) returns (GetRichTraceResponse);
+  
+  // ListRichTraces retrieves Langfuse-compatible traces with filtering
+  rpc ListRichTraces(ListRichTracesRequest) returns (ListRichTracesResponse);
+}
+
+// ListTracesRequest filters traces by various criteria
+message ListTracesRequest {
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+  string tenant_id = 3;
+  string model = 4;
+  string provider = 5;
+  string status_code = 6; // "OK", "ERROR", "UNSET"
+  int32 limit = 7;
+  int32 offset = 8;
+}
+
+// GetTraceByIDRequest requests all spans for a specific trace
+message GetTraceByIDRequest {
+  string trace_id = 1;
+}
+
+// GetTraceByIDResponse returns all spans for a trace
+message GetTraceByIDResponse {
+  repeated Span spans = 1;
+}
+
+// GetTraceTreeRequest requests a hierarchical tree structure
+message GetTraceTreeRequest {
+  string trace_id = 1;
+}
+
+// GetTraceTreeResponse returns the root of the span tree
+message GetTraceTreeResponse {
+  SpanTreeNode root = 1;
+}
+
+// GetRichTraceRequest requests a Langfuse-compatible trace
+message GetRichTraceRequest {
+  string trace_id = 1;
+}
+
+// GetRichTraceResponse returns a Langfuse-compatible trace
+message GetRichTraceResponse {
+  RichTrace trace = 1;
+}
+
+// ListRichTracesRequest filters rich traces
+message ListRichTracesRequest {
+  repeated string trace_ids = 1;
+  optional string session_id = 2;
+  optional string user_id = 3;
+  optional string environment = 4;
+  repeated string tags = 5;
+  optional google.protobuf.Timestamp from_time = 6;
+  optional google.protobuf.Timestamp to_time = 7;
+  optional string model = 8;
+  optional string provider = 9;
+  int32 limit = 10;
+  int32 offset = 11;
+}
+
+// ListRichTracesResponse returns paginated rich traces
+message ListRichTracesResponse {
+  repeated RichTrace traces = 1;
+  int32 total_count = 2;
+}
+
+// RichTrace represents a Langfuse-compatible trace
+message RichTrace {
+  string id = 1;
+  google.protobuf.Timestamp timestamp = 2;
+  optional string name = 3;
+  optional string session_id = 4;
+  optional string user_id = 5;
+  optional string release = 6;
+  optional string environment = 7;
+  repeated string tags = 8;
+  double latency = 9;        // in seconds
+  double total_cost = 10;    // in USD
+  repeated RichObservation observations = 11;
+}
+
+// RichObservation represents a Langfuse-compatible observation (span)
+message RichObservation {
+  string id = 1;
+  string trace_id = 2;
+  string type = 3;  // SPAN, GENERATION, EVENT
+  optional string name = 4;
+  google.protobuf.Timestamp start_time = 5;
+  optional google.protobuf.Timestamp end_time = 6;
+  optional string model = 7;
+  optional string level = 8;  // DEBUG, DEFAULT, WARNING, ERROR
+  optional string status_message = 9;
+  optional string parent_observation_id = 10;
+  optional double latency = 11;  // in seconds
+  
+  // Token usage
+  optional int64 input_tokens = 12;
+  optional int64 output_tokens = 13;
+  optional int64 total_tokens = 14;
+  
+  // Costs
+  optional double input_cost = 15;
+  optional double output_cost = 16;
+  optional double total_cost = 17;
+}
+

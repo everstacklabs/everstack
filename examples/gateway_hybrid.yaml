@@ -27,7 +27,27 @@ server:
             # - "http://localhost:9411/api/v2/spans" (Zipkin)
             # - "http://localhost:4317" (OTLP HTTP)
             # - "grpc://localhost:4317" (OTLP gRPC)
-
+            sampling_rate: 1.0
+            # Granularity level controls span detail
+            # - minimal: Gateway-level spans only (lowest overhead)
+            # - standard: Gateway + provider + embeddings (recommended)
+            # - detailed: Everything including stream chunks (highest detail)
+            granularity: standard
+            # Fine-grained controls (optional, defaults based on granularity)
+            # These override granularity-based defaults
+            # Trace individual provider HTTP requests
+            # Creates child spans for each provider API call
+            trace_provider_calls: true
+            # Trace individual streaming chunks
+            # WARNING: Can be very noisy for long responses
+            # Only recommended for debugging specific issues
+            trace_stream_chunks: false
+            # Trace fallback attempts
+            # Creates child spans for each fallback attempt
+            trace_fallbacks: true
+            # Trace key rotation attempts
+            # Creates spans when rotating through provider API keys
+            trace_key_rotation: false
             # Service information
             service_name: "everstack-gateway" # MF_TRACING_OTEL_SERVICE_NAME
             service_version: "1.0.0" # MF_TRACING_OTEL_SERVICE_VERSION
@@ -48,10 +68,10 @@ server:
         otel:
             enabled: true
             mode: embedded # Use embedded mode with local collector sidecar
+            collector_url: "100.64.0.1:4317" # OTEL collector endpoint
             service_name: "everstack-gateway"
             tenant_type: "self_hosted"
             instance_owner: "user"
-            enable_traces: false # Low latency mode - traces disabled
             # Direct export configuration (local collector exports to customer's ClickHouse)
             direct_export:
                 enabled: true
@@ -59,6 +79,32 @@ server:
                 database: "everstack"
                 username: "clickhouse"
                 password: "YOUR_VALUE"
+            # Distributed tracing configuration (nested under otel)
+            tracing:
+                # Sampling rate: 1.0 = trace 100% of requests
+                # For high-volume production, consider 0.1 (10%) or lower
+                sampling_rate: 1.0
+                # Granularity level controls span detail
+                # - minimal: Gateway-level spans only (lowest overhead)
+                # - standard: Gateway + provider + embeddings (recommended)
+                # - detailed: Everything including stream chunks (highest detail)
+                granularity: standard
+                # Fine-grained controls (optional, defaults based on granularity)
+                # These override granularity-based defaults
+
+                # Trace individual provider HTTP requests
+                # Creates child spans for each provider API call
+                trace_provider_calls: true
+                # Trace individual streaming chunks
+                # WARNING: Can be very noisy for long responses
+                # Only recommended for debugging specific issues
+                trace_stream_chunks: false
+                # Trace fallback attempts
+                # Creates child spans for each fallback attempt
+                trace_fallbacks: true
+                # Trace key rotation attempts
+                # Creates spans when rotating through provider API keys
+                trace_key_rotation: false
     # General telemetry configuration (metrics, logs, etc.)
     #   telemetry:
     #     # The endpoint to send telemetry data to (e.g., Prometheus, DataDog, etc.)
@@ -272,13 +318,13 @@ gateway:
           api_key: ""
           base_url: https://api.anthropic.com/v1
           max_tokens: 4096
+          default: true
           default_alias: claude-3-5-haiku-20241022
         - provider: cohere
           model:
             - command-a-03-2025
           base_url: https://api.cohere.com
           max_tokens: 4096
-          default: true
           default_alias: command-a-03-2025
     # Gateway-level rate limiting (safety net)
     rate_limit: # MF_MODELS_CONFIG

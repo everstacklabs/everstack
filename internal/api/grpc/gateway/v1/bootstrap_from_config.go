@@ -26,9 +26,11 @@ func (s *Server) bootstrapFromConfig() {
 
 	// Load whitelisted models from catalog service
 	var allowed map[string]map[string]struct{}
+	var catalogCache *catalogsvc.Cache
 	if catalogSvcAny := s.ctx.Value(contextkeys.CatalogService); catalogSvcAny != nil {
 		if catalogSvc, ok := catalogSvcAny.(*catalogsvc.Service); ok {
 			allowed = catalogSvc.GetModelWhitelist()
+			catalogCache = catalogSvc.GetCache()
 		}
 	}
 
@@ -105,7 +107,8 @@ func (s *Server) bootstrapFromConfig() {
 		stickyKey := s.hashKeyFromContext(ctx)
 
 		for prov, in := range aggregated {
-			in.StickyKey = stickyKey // Set sticky key for each provider
+			in.StickyKey = stickyKey       // Set sticky key for each provider
+			in.CatalogCache = catalogCache // Pass catalog for cost calculation
 			if f, ok := factory.Default.Get(prov); ok {
 				if p, err := f(*in); err == nil && p != nil {
 					reg.Register(p)
@@ -177,9 +180,11 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 
 	// Load whitelisted models from catalog service for validation
 	var allowed map[string]map[string]struct{}
+	var catalogCache *catalogsvc.Cache
 	if catalogSvcAny := ctx.Value(contextkeys.CatalogService); catalogSvcAny != nil {
 		if catalogSvc, ok := catalogSvcAny.(*catalogsvc.Service); ok {
 			allowed = catalogSvc.GetModelWhitelist()
+			catalogCache = catalogSvc.GetCache()
 		}
 	}
 
@@ -318,6 +323,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	// Build providers from aggregated inputs
 	for prov, in := range aggregated {
 		in.StickyKey = stickyKey
+		in.CatalogCache = catalogCache // Pass catalog for cost calculation
 		if f, ok := factory.Default.Get(prov); ok {
 			if p, err := f(*in); err == nil && p != nil {
 				reg.Register(p)

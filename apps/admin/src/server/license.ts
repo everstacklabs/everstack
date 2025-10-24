@@ -35,3 +35,9 @@ export async function getGatewayStatus(): Promise<GetGatewayInstanceStatusRespon
     return gatewayClient.getGatewayInstanceStatus(req)
 }
 
+
+
+/**
+ * Force a refresh of the license state from the license service
+ */
+

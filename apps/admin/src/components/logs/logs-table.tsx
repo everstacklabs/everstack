@@ -6,7 +6,7 @@ import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { ProviderDisplay } from '../providers/provider-icon'
 import { cn } from '@everstack/utils/functions/cn'
 import { ChevronDown, ChevronUp, Check } from 'lucide-react'
@@ -15,7 +15,7 @@ import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
 
 dayjs.extend(relativeTime)
 
-const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle, TableCell, Badge, Button, Tooltip, TooltipProvider } = ui
+const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle, Badge, Button, Tooltip, TooltipProvider } = ui
 
 // Format timestamp to relative time
 function formatTimestamp(timestamp: any): string {
@@ -46,11 +46,13 @@ function formatCost(cost: number): string {
 export const LogsTable = ({
     pageLogs,
     isLoading,
+    isFetching,
     isLiveMode,
     selectedLogId: selectedLogIdProp
 }: {
     pageLogs: RequestLog[],
     isLoading?: boolean,
+    isFetching?: boolean,
     isLiveMode?: boolean,
     selectedLogId?: string
 }) => {
@@ -58,6 +60,9 @@ export const LogsTable = ({
     const selectedLogId = selectedLogIdProp || null
     const isExpanded = !!selectedLogId
     const [isCopied, setIsCopied] = useState(false)
+
+    // Refs for scrolling to selected row
+    const rowRefs = useRef<Map<string | number, HTMLTableRowElement | null>>(new Map())
 
     // Find the current log from pageLogs (always gets latest data)
     const currentLog = selectedLogId
@@ -135,8 +140,22 @@ export const LogsTable = ({
         }
     )
 
+    // Scroll selected log into view when it changes
+    useEffect(() => {
+        if (selectedLogId && rowRefs.current.has(selectedLogId)) {
+            const rowElement = rowRefs.current.get(selectedLogId)
+            if (rowElement) {
+                rowElement.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'nearest',
+                })
+            }
+        }
+    }, [selectedLogId])
+
     const columns: ColumnConfig[] = [
         {
+            id: 'time',
             header: 'Time',
             width: 'minmax(120px, 0.8fr)',
             render: (log: RequestLog) => (
@@ -147,6 +166,7 @@ export const LogsTable = ({
         },
 
         {
+            id: 'provider',
             header: 'Provider',
             width: 'minmax(100px, 0.7fr)',
             render: (log: RequestLog) => (
@@ -161,6 +181,7 @@ export const LogsTable = ({
             ),
         },
         {
+            id: 'model',
             header: 'Model',
             width: 'minmax(150px, 1fr)',
             render: (log: RequestLog) => (
@@ -175,6 +196,7 @@ export const LogsTable = ({
             ),
         },
         {
+            id: 'latency',
             header: 'Latency',
             width: 'minmax(80px, 0.5fr)',
             render: (log: RequestLog) => (
@@ -182,6 +204,7 @@ export const LogsTable = ({
             ),
         },
         {
+            id: 'tokens',
             header: 'Tokens',
             width: 'minmax(80px, 0.6fr)',
             render: (log: RequestLog) => (
@@ -191,6 +214,7 @@ export const LogsTable = ({
             ),
         },
         {
+            id: 'cost',
             header: 'Cost',
             width: 'minmax(80px, 0.6fr)',
             render: (log: RequestLog) => (
@@ -200,6 +224,7 @@ export const LogsTable = ({
             ),
         },
         {
+            id: 'status',
             header: 'Status',
             width: 'minmax(80px, 0.5fr)',
             render: (log: RequestLog) => (
@@ -216,11 +241,13 @@ export const LogsTable = ({
                 columns={columns}
                 data={pageLogs}
                 isLoading={isLoading}
+                isFetching={isFetching}
                 onRowClick={handleRowClick}
                 rowKey={(log) => log.correlationId}
                 rowClassName={(log) => log.correlationId === selectedLogId ? 'bg-brand-secondary-500/20' : ''}
+                rowRefs={rowRefs}
                 emptyMessage={
-                    <div className='flex items-center justify-center h-full'>
+                    <div className='flex text-sm items-center justify-center h-full'>
                         {isLiveMode && !isLoading && pageLogs.length === 0 ? <div className='flex items-center justify-center h-full space-x-2'>
                             <Loader2 className='w-4 h-4 animate-spin text-white/70' />
                             <span className='text-white/70'>Waiting for logs...</span>
@@ -232,12 +259,12 @@ export const LogsTable = ({
                 renderRow={(log, columns) => (
                     <>
                         {columns.map((column, colIdx) => (
-                            <TableCell
+                            <div
                                 key={colIdx}
-                                className={`px-4 flex items-center text-white/90 min-w-0 ${column.className || ''}`}
+                                className={`px-4 py-1 flex items-center text-white/90 min-w-0 ${column.className || ''}`}
                             >
                                 {column.render ? column.render(log) : null}
-                            </TableCell>
+                            </div>
                         ))}
                     </>
                 )}
@@ -265,41 +292,45 @@ export const LogsTable = ({
                                     </>
                                 )}
                             </SheetTitle>
-                        </div>
-                        <TooltipProvider>
                             <div className='flex items-center gap-2 mr-2'>
-                                <Tooltip content={
-                                    <div className='flex items-center gap-2 px-2 py-1'>
-                                        <span className='text-white/90 text-xs'>Previous log</span>
-                                        <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 border border-white/20 rounded'>↑</kbd>
-                                    </div>
-                                }>
-                                    <Button
-                                        variant='secondary'
-                                        size='sm'
-                                        disabled={!canGoPrevious}
-                                        onClick={handlePrevious}
-                                    >
-                                        <ChevronUp className='size-4' />
-                                    </Button>
-                                </Tooltip>
-                                <Tooltip content={
-                                    <div className='flex items-center gap-2 px-2 py-1'>
-                                        <span className='text-white/90 text-xs'>Next log</span>
-                                        <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 border border-white/20 rounded'>↓</kbd>
-                                    </div>
-                                }>
-                                    <Button
-                                        variant='secondary'
-                                        size='sm'
-                                        disabled={!canGoNext}
-                                        onClick={handleNext}
-                                    >
-                                        <ChevronDown className='size-4' />
-                                    </Button>
-                                </Tooltip>
+                                <TooltipProvider>
+                                    <Tooltip content={
+                                        <div className='flex items-center gap-2 px-2 py-1'>
+                                            <span className='text-white/90 text-xs'>Previous log</span>
+                                            <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 border border-white/20 rounded'>↑</kbd>
+                                        </div>
+                                    }>
+                                        <Button
+                                            variant='secondary'
+                                            size='sm'
+                                            disabled={!canGoPrevious}
+                                            onClick={handlePrevious}
+                                            tabIndex={-1}
+                                        >
+                                            <ChevronUp className='size-4' />
+                                        </Button>
+                                    </Tooltip>
+                                </TooltipProvider>
+                                <TooltipProvider>
+                                    <Tooltip content={
+                                        <div className='flex items-center gap-2 px-2 py-1'>
+                                            <span className='text-white/90 text-xs'>Next log</span>
+                                            <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 border border-white/20 rounded'>↓</kbd>
+                                        </div>
+                                    }>
+                                        <Button
+                                            variant='secondary'
+                                            size='sm'
+                                            disabled={!canGoNext}
+                                            onClick={handleNext}
+                                            tabIndex={-1}
+                                        >
+                                            <ChevronDown className='size-4' />
+                                        </Button>
+                                    </Tooltip>
+                                </TooltipProvider>
                             </div>
-                        </TooltipProvider>
+                        </div>
                     </SheetHeader>
                     <SheetBody>
                         {currentLog && (
