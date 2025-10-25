@@ -9,11 +9,8 @@ import type {
 } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import type {
     ListTracesRequest,
-    GetTraceByIDRequest,
-    GetTraceTreeRequest,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import {
-    ListTracesRequestSchema,
     GetTraceByIDRequestSchema,
     GetTraceTreeRequestSchema,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'

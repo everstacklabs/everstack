@@ -67,21 +67,6 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
         return filtered
     }, [apiKeys, search, filters])
 
-    // const handleCopy = async (text: string, id: string) => {
-    //     try {
-    //         await copyToClipboard(text);
-    //         setCopiedId(id);
-    //         toast.success('Copied to clipboard!');
-
-    //         // Reset the copied state after 3 seconds
-    //         setTimeout(() => {
-    //             setCopiedId(null);
-    //         }, 3000);
-    //     } catch (err) {
-    //         console.error('Copy failed:', err);
-    //         toast.error('Failed to copy');
-    //     }
-    // };
 
     const handleRegenerate = async () => {
         try {

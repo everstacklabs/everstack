@@ -1,4 +1,4 @@
-import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, GripVertical, ui, Loader2 } from '@everstack/ui';
+import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, GripVertical, ui } from '@everstack/ui';
 import type { ReactNode } from 'react';
 import { useState, useRef, useEffect, useCallback } from 'react';
 

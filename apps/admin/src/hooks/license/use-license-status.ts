@@ -1,3 +1,4 @@
+import { getLicenseStatus, refreshLicenseStatus } from '@/server/license'
 
 /**
  * Query key factory for license-related queries

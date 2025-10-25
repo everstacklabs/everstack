@@ -72,7 +72,7 @@ interface TimelineSpanBarProps {
     onClick?: () => void
 }
 
-function TimelineSpanBar({ span, startTime, endTime, depth, maxDepth, onClick }: TimelineSpanBarProps) {
+function TimelineSpanBar({ span, startTime, endTime, depth, onClick }: TimelineSpanBarProps) {
     const [isHovered, setIsHovered] = useState(false)
 
     // Calculate position and width as percentages

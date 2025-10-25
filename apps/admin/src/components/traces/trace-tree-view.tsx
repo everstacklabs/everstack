@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { getTraceTree } from '@/server/traces'
-import type { SpanTreeNode, Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import type { SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { ui } from '@everstack/ui'
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
 import { useState } from 'react'

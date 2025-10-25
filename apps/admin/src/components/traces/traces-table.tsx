@@ -13,7 +13,7 @@ import { TraceSheet } from './trace-sheet'
 
 dayjs.extend(relativeTime)
 
-const { Sheet, SheetHeader, SheetContent, SheetTitle, TableCell, Badge, Button, Tooltip, TooltipProvider } = ui
+const { Sheet, SheetHeader, SheetContent, SheetTitle, Badge, Button, Tooltip, TooltipProvider } = ui
 
 // Format timestamp to relative time
 function formatTimestamp(timestamp: any): string {
