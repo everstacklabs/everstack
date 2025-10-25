@@ -52,3 +52,37 @@ export function calculateTimeRange(
     }
 }
 
+/**
+ * Determines if a given time range should be in live mode or paused mode.
+ * 
+ * @param preset - The time range preset (e.g., '15m', '1h', 'custom')
+ * @param custom - Optional custom time range with start and end dates
+ * @returns true if the range should be in live mode, false if it should be paused
+ * 
+ * Logic:
+ * - Preset ranges (15m, 1h, etc.) are always live since they're relative to "now"
+ * - Custom ranges are live only if the end time is at or after the current time
+ * - Custom ranges with end time in the past should be paused (historical data)
+ */
+export function shouldBeLiveMode(
+    preset: TimeRangePreset,
+    custom?: CustomTimeRange | null
+): boolean {
+    // Preset ranges are always live (they're relative to "now")
+    if (preset !== 'custom') {
+        return true
+    }
+
+    // Custom range without valid dates defaults to live
+    if (!custom?.start || !custom?.end) {
+        return true
+    }
+
+    // If custom range end is before current time, it's historical data (paused mode)
+    const now = new Date()
+    const endTime = new Date(custom.end)
+
+    // Add a small buffer (1 second) to handle edge cases where end time is very close to now
+    return endTime.getTime() >= (now.getTime() - 1000)
+}
+

@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
+import { TIME_RANGE_LABELS, shouldBeLiveMode } from '@/lib/time-ranges'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { ui } from '@everstack/ui'
 import { InputWithIcon } from '@everstack/ui/components'
@@ -73,12 +73,16 @@ export function ObservabilityControls({
     }, [search.from, search.to])
 
     const handleDateRangeChange = (range: { start: Date; end: Date }) => {
+        // Determine if this custom range should be in live or paused mode
+        const shouldBeLive = shouldBeLiveMode('custom', range)
+
         onDateRangeChange?.(range) || navigate({
             search: {
                 ...search,
                 range: 'custom',
                 from: range.start.toISOString(),
-                to: range.end.toISOString()
+                to: range.end.toISOString(),
+                live: shouldBeLive ? 'true' : 'false'
             }
         })
         setOpen(false)
@@ -104,12 +108,28 @@ export function ObservabilityControls({
                 {showLiveToggle && (
                     <Button
                         variant="outline"
-                        onClick={onLiveToggle || (() => navigate({
-                            search: {
-                                ...search,
-                                live: !isLiveMode ? 'true' : 'false'
+                        onClick={onLiveToggle || (() => {
+                            if (isLiveMode) {
+                                // If live, clicking pauses at current time range (keep current range)
+                                navigate({
+                                    search: {
+                                        ...search,
+                                        live: 'false'
+                                    }
+                                })
+                            } else {
+                                // If paused, clicking goes to live mode with 15m preset
+                                navigate({
+                                    search: {
+                                        ...search,
+                                        live: 'true',
+                                        range: '15m',
+                                        from: undefined,
+                                        to: undefined
+                                    }
+                                })
                             }
-                        }))}
+                        })}
                         className="gap-2 rounded-sm"
                     >
                         {isLiveMode ? (
@@ -159,12 +179,17 @@ export function ObservabilityControls({
                             } else {
                                 setOpen(false)
                             }
+
+                            // Preset ranges should always be in live mode
+                            const shouldBeLive = value !== 'custom'
+
                             navigate({
                                 search: {
                                     ...search,
                                     range: value as TimeRangePreset,
                                     from: undefined,
-                                    to: undefined
+                                    to: undefined,
+                                    live: shouldBeLive ? 'true' : search.live
                                 }
                             })
                         }}

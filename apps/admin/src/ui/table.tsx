@@ -47,6 +47,7 @@ interface ResponsiveTableProps<T = any> {
     onSortChange?: (columnId: string, direction: SortDirection) => void;
     rowActions?: RowAction<T>[];
     loadingState?: ReactNode;
+    enableResizing?: boolean;
 }
 
 
@@ -61,7 +62,6 @@ export function ResponsiveTable<T = any>({
     data,
     onRowClick,
     isLoading = false,
-    isFetching = false,
     emptyMessage = 'No data found.',
     minTableWidth = '1600px',
     rowClassName = '',
@@ -75,6 +75,7 @@ export function ResponsiveTable<T = any>({
     sortDirection,
     onSortChange,
     rowActions,
+    enableResizing = true,
     // loadingState,
 }: ResponsiveTableProps<T>) {
     // Sort state

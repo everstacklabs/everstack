@@ -130,6 +130,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
 
     const columns: ColumnConfig[] = [
         {
+            id: 'name',
             header: 'Name',
             width: 'minmax(150px, 1fr)',
             render: (apiKey: ApiKey) => (
@@ -137,6 +138,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
             )
         },
         {
+            id: 'type',
             header: 'Type',
             width: 'minmax(120px, 1fr)',
             render: (apiKey: ApiKey) => (
@@ -146,6 +148,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
             )
         },
         {
+            id: 'apiKey',
             header: 'API Key',
             width: 'minmax(250px, 1fr)',
             render: (apiKey: ApiKey) => (
@@ -175,6 +178,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
             )
         },
         {
+            id: 'createdAt',
             header: 'Created At',
             width: 'minmax(140px, 0.9fr)',
             render: (apiKey: ApiKey) => (
@@ -182,6 +186,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
             )
         },
         {
+            id: 'createdBy',
             header: 'Created By',
             width: 'minmax(120px, 0.8fr)',
             render: (apiKey: ApiKey) => (
@@ -189,6 +194,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
             )
         },
         {
+            id: 'actions',
             header: '',
             width: '100px',
             render: (apiKey: ApiKey) => (
@@ -215,12 +221,12 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
     ];
 
     return (
-        <>
+        <div className="flex-1 min-h-0 w-full h-full rounded-md border border-brand-main-600 overflow-hidden flex flex-col">
             <ResponsiveTable
                 columns={columns}
                 data={filteredApiKeys}
+                enableResizing={false}
                 emptyMessage={apiKeys.length === 0 ? 'No API keys found.' : 'No API keys match your filters.'}
-                minTableWidth='900px'
                 renderRow={(apiKey, columns) => (
                     <>
                         {columns.map((column, colIdx) => (
@@ -261,6 +267,6 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
                     </div>
                 </DialogContent>
             </Dialog>
-        </>
+        </div>
     )
 }

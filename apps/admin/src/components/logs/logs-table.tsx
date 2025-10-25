@@ -46,15 +46,16 @@ function formatCost(cost: number): string {
 export const LogsTable = ({
     pageLogs,
     isLoading,
-    isFetching,
     isLiveMode,
-    selectedLogId: selectedLogIdProp
+    selectedLogId: selectedLogIdProp,
+    hasInstanceData
 }: {
     pageLogs: RequestLog[],
     isLoading?: boolean,
     isFetching?: boolean,
     isLiveMode?: boolean,
-    selectedLogId?: string
+    selectedLogId?: string,
+    hasInstanceData?: boolean
 }) => {
     const navigate = Route.useNavigate()
     const selectedLogId = selectedLogIdProp || null
@@ -241,19 +242,32 @@ export const LogsTable = ({
                 columns={columns}
                 data={pageLogs}
                 isLoading={isLoading}
-                isFetching={isFetching}
                 onRowClick={handleRowClick}
                 rowKey={(log) => log.correlationId}
                 rowClassName={(log) => log.correlationId === selectedLogId ? 'bg-brand-secondary-500/20' : ''}
                 rowRefs={rowRefs}
                 emptyMessage={
                     <div className='flex text-sm items-center justify-center h-full'>
-                        {isLiveMode && !isLoading && pageLogs.length === 0 ? <div className='flex items-center justify-center h-full space-x-2'>
-                            <Loader2 className='w-4 h-4 animate-spin text-white/70' />
-                            <span className='text-white/70'>Waiting for logs...</span>
-                        </div> : pageLogs.length === 0 && !isLoading && <div className='flex items-center justify-center h-full space-x-2'>
-                            <span className='text-white/70'>No logs found.</span>
-                        </div>}
+                        {hasInstanceData === false && pageLogs.length === 0 && !isLoading ? (
+                            <div className='flex flex-col items-center justify-center h-full space-y-3 text-center px-4'>
+                                <Iconify.Icon icon="tabler:database-off" className='size-12 text-white/30' />
+                                <div className='space-y-1'>
+                                    <div className='text-white/90 font-semibold'>Welcome to Everstack Logs</div>
+                                    <div className='text-white/50 text-xs max-w-md'>
+                                        Start sending requests through your gateway to see logs appear here in real-time.
+                                    </div>
+                                </div>
+                            </div>
+                        ) : isLiveMode && !isLoading && pageLogs.length === 0 ? (
+                            <div className='flex items-center justify-center h-full space-x-2'>
+                                <Loader2 className='w-4 h-4 animate-spin text-white/70' />
+                                <span className='text-white/70'>Waiting for logs...</span>
+                            </div>
+                        ) : pageLogs.length === 0 && !isLoading ? (
+                            <div className='flex items-center justify-center h-full space-x-2'>
+                                <span className='text-white/70'>No logs found for this time range.</span>
+                            </div>
+                        ) : null}
                     </div>}
                 minTableWidth='900px'
                 renderRow={(log, columns) => (

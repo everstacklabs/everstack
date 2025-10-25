@@ -1,15 +1,16 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo } from 'react'
+import { useMemo, useEffect, useRef } from 'react'
 import { streamTraces } from '@/server/traces'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { TracesControls } from '@/components/traces/traces-controls'
 import { TracesTable } from '@/components/traces/traces-table'
-import { TIME_RANGE_LABELS, calculateTimeRange } from '@/lib/time-ranges'
+import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { timestampFromDate, create } from '@everstack/client'
 import { ListTracesRequestSchema } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import { useStreamingQuery } from '@/hooks/use-streaming-query'
+import { useInstanceHasData } from '@/hooks/use-instance-has-data'
 
 // URL search params schema
 const tracesSearchSchema = z.object({
@@ -28,22 +29,78 @@ export const Route = createFileRoute('/observability/traces')({
 
 function Traces() {
     const search = Route.useSearch()
+    const navigate = Route.useNavigate()
 
     const isLiveMode = search.live === 'true'
+    const timeRange = (search.range || '15m') as TimeRangePreset
 
-    // Calculate time range
-    const { from, to } = useMemo(() => {
+    // Calculate custom range
+    const customRange = useMemo(() => {
         if (search.from && search.to) {
             return {
-                from: search.from,
-                to: search.to,
+                start: new Date(search.from),
+                end: new Date(search.to)
             }
         }
-        return calculateTimeRange(search.range || '15m')
-    }, [search.from, search.to, search.range])
+        return null
+    }, [search.from, search.to])
+
+    // Auto-switch between live and paused mode based on time range
+    // Only auto-switch when time range changes, not when user manually toggles
+    const prevTimeRangeRef = useRef(timeRange)
+    const prevCustomRangeRef = useRef(customRange)
+
+    useEffect(() => {
+        // Check if time range actually changed (not just mode toggle)
+        const timeRangeChanged = prevTimeRangeRef.current !== timeRange
+        const customRangeChanged = JSON.stringify(prevCustomRangeRef.current) !== JSON.stringify(customRange)
+
+        if (timeRangeChanged || customRangeChanged) {
+            const shouldBeLive = shouldBeLiveMode(timeRange, customRange)
+
+            // Only navigate if there's a mismatch
+            if (isLiveMode !== shouldBeLive) {
+                navigate({
+                    search: (prev) => ({
+                        ...prev,
+                        live: shouldBeLive ? 'true' : 'false'
+                    }),
+                    replace: true, // Use replace to avoid cluttering history
+                })
+            }
+
+            // Update refs
+            prevTimeRangeRef.current = timeRange
+            prevCustomRangeRef.current = customRange
+        }
+    }, [timeRange, customRange, isLiveMode, navigate])
+
+    // Calculate time range - for presets, round to nearest minute to ensure cache stability
+    const { from, to } = useMemo(() => {
+        if (customRange) {
+            // Custom range: use exact timestamps from URL
+            return {
+                from: customRange.start.toISOString(),
+                to: customRange.end.toISOString()
+            }
+        }
+
+        // Preset range: round to nearest minute for cache stability across route switches
+        const now = new Date()
+        now.setSeconds(0, 0) // Round to minute
+        const result = calculateTimeRange(timeRange, null)
+
+        return {
+            from: result.from,
+            to: now.toISOString() // Use rounded 'now' for consistent cache key
+        }
+    }, [timeRange, customRange])
+
+    // Check if instance has any historical data (for empty state messaging)
+    const { hasInstanceData } = useInstanceHasData('traces')
 
     // Use streaming query hook
-    const { data: traces = [], isLoading, isFetching, refetch, debouncedFrom, debouncedTo } = useStreamingQuery<Trace>({
+    const { data: traces = [], isLoading, isFetching, refetch } = useStreamingQuery<Trace>({
         queryKeyPrefix: 'traces',
         from,
         to,
@@ -76,8 +133,8 @@ function Traces() {
 
     // Client-side sorting + time filtering
     const sortedTraces = useMemo(() => {
-        const fromTime = new Date(debouncedFrom).getTime()
-        const toTime = new Date(debouncedTo).getTime()
+        const fromTime = new Date(from).getTime()
+        const toTime = new Date(to).getTime()
 
         // Helper to convert Timestamp to milliseconds
         const timestampToMs = (ts: any): number => {
@@ -105,12 +162,15 @@ function Traces() {
                 const bTime = timestampToMs(b.startTime)
                 return bTime - aTime
             })
-    }, [traces, debouncedFrom, debouncedTo, isLiveMode])
+    }, [traces, from, to, isLiveMode])
+
+    // Only show loading if we're fetching AND don't have any data (prevents flash with cached data)
+    const showLoading = !isLiveMode && (isLoading || isFetching) && traces.length === 0
 
     return (
-        <div className="flex flex-col h-full w-full gap-">
+        <div className="flex flex-col h-full w-full gap-2">
             {/* Mode Controls */}
-            <TracesControls isLoading={isLoading || isFetching} onRefresh={() => {
+            <TracesControls isLoading={showLoading} onRefresh={() => {
                 refetch({ cancelRefetch: false })
             }} />
 
@@ -118,11 +178,13 @@ function Traces() {
                 <TracesTable
                     pageTraces={sortedTraces}
                     isLiveMode={isLiveMode}
-                    isLoading={(isLoading || isFetching) && !isLiveMode}
+                    isLoading={showLoading}
                     selectedTraceId={search.trace}
+                    hasInstanceData={hasInstanceData}
                 />
             </div>
         </div>
     )
 }
+
 

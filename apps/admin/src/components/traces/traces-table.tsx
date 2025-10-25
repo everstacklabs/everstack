@@ -110,13 +110,13 @@ function formatCost(cost: number): string {
 export const TracesTable = ({
     pageTraces,
     isLoading,
-
-    selectedTraceId: selectedTraceIdProp
+    selectedTraceId: selectedTraceIdProp,
 }: {
     pageTraces: Trace[],
     isLoading?: boolean,
     isLiveMode?: boolean,
-    selectedTraceId?: string
+    selectedTraceId?: string,
+    hasInstanceData?: boolean
 }) => {
     const navigate = Route.useNavigate()
     const selectedTraceId = selectedTraceIdProp || null
@@ -365,12 +365,6 @@ export const TracesTable = ({
                         )}
                     </div>
                 }
-                // loadingState={
-                //     <div className='w-full flex-1 flex items-start justify-start space-x-2'>
-                //         <Loader2 className='w-4 h-4 animate-spin text-white/70' />
-                //         <span className='text-white/70'>Loading...</span>
-                //     </div>
-                // }
                 minTableWidth='1400px'
                 renderRow={(trace, columns) => (
                     <>

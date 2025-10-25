@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 
 export interface UseStreamingQueryOptions<T> {
@@ -38,11 +38,6 @@ export interface UseStreamingQueryOptions<T> {
     getItemTimestamp: (item: T) => number
 
     /**
-     * Debounce delay in milliseconds (default: 500)
-     */
-    debounceMs?: number
-
-    /**
      * Additional query options
      */
     queryOptions?: {
@@ -59,28 +54,15 @@ export function useStreamingQuery<T>({
     streamFn,
     getItemId,
     getItemTimestamp,
-    debounceMs = 500,
     queryOptions = {},
 }: UseStreamingQueryOptions<T>) {
     const qc = useQueryClient()
 
-    // Debounce the time range to prevent rapid query cancellations
-    const [debouncedFrom, setDebouncedFrom] = useState(from)
-    const [debouncedTo, setDebouncedTo] = useState(to)
-
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            setDebouncedFrom(from)
-            setDebouncedTo(to)
-        }, debounceMs)
-
-        return () => clearTimeout(timer)
-    }, [from, to, debounceMs])
-
-    // Build query key with debounced values
+    // Build query key directly from props (no debouncing to avoid cache misses)
+    // Include isLiveMode to prevent cache reuse when switching between live/paused modes
     const queryKey = useMemo(
-        () => [queryKeyPrefix, { from: debouncedFrom, to: debouncedTo }],
-        [queryKeyPrefix, debouncedFrom, debouncedTo]
+        () => [queryKeyPrefix, { from, to, live: isLiveMode }],
+        [queryKeyPrefix, from, to, isLiveMode]
     )
 
     // Streaming query
@@ -89,7 +71,7 @@ export function useStreamingQuery<T>({
         queryFn: async ({ signal }) => {
             const acc: T[] = []
             const seen = new Set<string>()
-            const toTime = new Date(debouncedTo).getTime()
+            const toTime = new Date(to).getTime()
 
             try {
                 for await (const item of streamFn(signal)) {
@@ -131,17 +113,17 @@ export function useStreamingQuery<T>({
             return acc
         },
         refetchOnWindowFocus: false,
-        refetchOnMount: false,
+        refetchOnMount: false, // Don't refetch on mount - rely on cache
         enabled: true,
-        staleTime: queryOptions.staleTime ?? 0,
-        gcTime: queryOptions.gcTime ?? (isLiveMode ? 0 : 5 * 60 * 1000),
+        // Data never goes stale - only refetch on manual refresh or query key change
+        // This prevents expensive re-queries when switching routes
+        staleTime: queryOptions.staleTime ?? Infinity,
+        // Keep cache for 5 minutes to persist data across route switches
+        gcTime: queryOptions.gcTime ?? 5 * 60 * 1000,
+        // Always keep previous data to prevent flashing during route switches
         placeholderData: keepPreviousData,
     })
 
-    return {
-        ...query,
-        debouncedFrom,
-        debouncedTo,
-    }
+    return query
 }
 

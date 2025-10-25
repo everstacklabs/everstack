@@ -4,10 +4,11 @@ import { streamLogs } from '@/server/logs'
 import type { RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { LogsTable } from '@/components/logs/logs-table'
 import { LogsControls } from '@/components/logs/logs-controls'
-import { TIME_RANGE_LABELS, calculateTimeRange } from '@/lib/time-ranges'
+import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { useStreamingQuery } from '@/hooks/use-streaming-query'
+import { useInstanceHasData } from '@/hooks/use-instance-has-data'
 
 // URL search params schema
 const logsSearchSchema = z.object({
@@ -26,6 +27,7 @@ export const Route = createFileRoute('/observability/logs')({
 
 function Logs() {
     const search = Route.useSearch()
+    const navigate = Route.useNavigate()
 
     const isLiveMode = search.live === 'true'
     const timeRange = (search.range || '15m') as TimeRangePreset
@@ -40,34 +42,62 @@ function Logs() {
         return null
     }, [search.from, search.to])
 
-    const timeRangeRef = useRef<{ key: string; from: string; to: string } | null>(null)
+    // Auto-switch between live and paused mode based on time range
+    // Only auto-switch when time range changes, not when user manually toggles
+    const prevTimeRangeRef = useRef(timeRange)
+    const prevCustomRangeRef = useRef(customRange)
 
+    useEffect(() => {
+        // Check if time range actually changed (not just mode toggle)
+        const timeRangeChanged = prevTimeRangeRef.current !== timeRange
+        const customRangeChanged = JSON.stringify(prevCustomRangeRef.current) !== JSON.stringify(customRange)
+
+        if (timeRangeChanged || customRangeChanged) {
+            const shouldBeLive = shouldBeLiveMode(timeRange, customRange)
+
+            // Only navigate if there's a mismatch
+            if (isLiveMode !== shouldBeLive) {
+                navigate({
+                    search: (prev) => ({
+                        ...prev,
+                        live: shouldBeLive ? 'true' : 'false'
+                    }),
+                    replace: true, // Use replace to avoid cluttering history
+                })
+            }
+
+            // Update refs
+            prevTimeRangeRef.current = timeRange
+            prevCustomRangeRef.current = customRange
+        }
+    }, [timeRange, customRange, isLiveMode, navigate])
+
+    // Calculate time range - for presets, round to nearest minute to ensure cache stability
     const { stableFrom, stableTo } = useMemo(() => {
-        // Create a cache key from the inputs
-        const cacheKey = customRange
-            ? `custom-${customRange.start.getTime()}-${customRange.end.getTime()}`
-            : `preset-${timeRange}`
-
-        // If cache key matches, reuse cached values
-        if (timeRangeRef.current && timeRangeRef.current.key === cacheKey) {
+        if (customRange) {
+            // Custom range: use exact timestamps from URL
             return {
-                stableFrom: timeRangeRef.current.from,
-                stableTo: timeRangeRef.current.to
+                stableFrom: customRange.start.toISOString(),
+                stableTo: customRange.end.toISOString()
             }
         }
 
-        // Calculate new range and cache it
-        const result = calculateTimeRange(timeRange, customRange)
-        timeRangeRef.current = { key: cacheKey, from: result.from, to: result.to }
+        // Preset range: round to nearest minute for cache stability across route switches
+        const now = new Date()
+        now.setSeconds(0, 0) // Round to minute
+        const result = calculateTimeRange(timeRange, null)
 
         return {
             stableFrom: result.from,
-            stableTo: result.to
+            stableTo: now.toISOString() // Use rounded 'now' for consistent cache key
         }
     }, [timeRange, customRange])
 
+    // Check if instance has any historical data (for empty state messaging)
+    const { hasInstanceData } = useInstanceHasData('logs')
+
     // Use streaming query hook
-    const { data: logs = [], isLoading, isFetching, refetch, debouncedFrom, debouncedTo } = useStreamingQuery<RequestLog>({
+    const { data: logs = [], isLoading, isFetching, refetch } = useStreamingQuery<RequestLog>({
         queryKeyPrefix: 'logs',
         from: stableFrom,
         to: stableTo,
@@ -75,7 +105,7 @@ function Logs() {
         streamFn: (signal) => streamLogs({
             pageSize: 100,
             from: stableFrom,
-            to: stableTo,
+            to: isLiveMode ? undefined : stableTo, // Don't send 'to' in live mode to enable tail loop
         }, { signal }),
         getItemId: (log) => log.correlationId,
         getItemTimestamp: (log) => log.timestamp?.seconds ? Number(log.timestamp.seconds) * 1000 : 0,
@@ -92,7 +122,7 @@ function Logs() {
         initializedRef.current = false
         seenRef.current.clear()
         addedAtRef.current.clear()
-    }, [debouncedFrom, debouncedTo, isLiveMode])
+    }, [stableFrom, stableTo, isLiveMode])
 
     if (logs.length > 0) {
         if (!initializedRef.current) {
@@ -111,8 +141,8 @@ function Logs() {
     }
 
     const sortedLogs = useMemo(() => {
-        const fromTime = new Date(debouncedFrom).getTime()
-        const toTime = new Date(debouncedTo).getTime()
+        const fromTime = new Date(stableFrom).getTime()
+        const toTime = new Date(stableTo).getTime()
 
         return [...logs]
             .filter(log => {
@@ -129,20 +159,23 @@ function Logs() {
                 const bTime = b.timestamp?.seconds ? Number(b.timestamp.seconds) * 1000 : 0
                 return bTime - aTime
             })
-    }, [logs, debouncedFrom, debouncedTo, isLiveMode])
+    }, [logs, stableFrom, stableTo, isLiveMode])
+
+    // Only show loading if we're fetching AND don't have any data (prevents flash with cached data)
+    const showLoading = !isLiveMode && (isLoading || isFetching) && logs.length === 0
 
     return (
         <div className="flex flex-col h-full w-full gap-">
-            <LogsControls isLoading={isLoading || isFetching} onRefresh={() => {
+            <LogsControls isLoading={showLoading} onRefresh={() => {
                 refetch({ cancelRefetch: false })
             }} />
             <div className="flex-1 min-h-0 h-full rounded-md border border-brand-main-600 overflow-hidden flex flex-col">
                 <LogsTable
                     pageLogs={sortedLogs}
-                    isFetching={!isLiveMode && isFetching}
                     isLiveMode={isLiveMode}
-                    isLoading={(isLoading || isFetching) && !isLiveMode}
+                    isLoading={showLoading}
                     selectedLogId={search.log}
+                    hasInstanceData={hasInstanceData}
                 />
             </div>
         </div>
