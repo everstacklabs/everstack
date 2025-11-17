@@ -2,7 +2,7 @@ import { Plus } from '@everstack/ui/icons'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { getApiKeyTypeOptions } from '@/lib/api-key-utils'
 
-export const vaultApiKeysActions: ActionGroup[] = [
+export const VaultApiKeysActions: ActionGroup[] = [
     {
         title: 'API Keys',
         actions: [

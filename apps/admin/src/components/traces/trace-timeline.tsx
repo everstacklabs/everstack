@@ -2,14 +2,17 @@ import { useQuery } from '@tanstack/react-query'
 import { getTraceByID } from '@/server/traces'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { ui } from '@everstack/ui'
-import { Loader2 } from 'lucide-react'
-import { useState } from 'react'
+import { Loader2, ChevronDown, ChevronRight, Maximize2 } from 'lucide-react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { cn } from '@everstack/utils/functions/cn'
+import { Route } from '@/routes/observability/traces'
 
-const { Tooltip, TooltipProvider } = ui
+const { Tooltip, TooltipProvider, Button } = ui
 
 interface TraceTimelineProps {
     traceId: string
+    onSpanHover?: (spanId: string | undefined) => void
+    selectedSpanId?: string
 }
 
 // Format duration from nanoseconds
@@ -29,7 +32,19 @@ function getStatusColor(statusCode: string): string {
             return '#ef4444' // red
         case 'UNSET':
         default:
-            return '#6b7280' // gray
+            return 'oklch(0.768 0.118 288.85)' // gray
+    }
+}
+
+function getStatusBorderColor(statusCode: string): string {
+    switch (statusCode) {
+        case 'OK':
+            return '#10b981' // green
+        case 'ERROR':
+            return '#ef4444' // red
+        case 'UNSET':
+        default:
+            return 'oklch(0.545 0.239 284.39)' // gray
     }
 }
 
@@ -48,18 +63,19 @@ function buildSpanHierarchy(spans: Span[]): Map<string, Span[]> {
     return hierarchy
 }
 
-// Calculate span depth for Y positioning
-function calculateSpanDepth(
+// Calculate span row index for Y positioning (each span gets its own row)
+function calculateSpanRows(
     span: Span,
     hierarchy: Map<string, Span[]>,
-    depths: Map<string, number>,
-    currentDepth: number = 0
+    rows: Map<string, number>,
+    currentRow: { value: number }
 ): void {
-    depths.set(span.spanId, currentDepth)
+    rows.set(span.spanId, currentRow.value)
+    currentRow.value++
 
     const children = hierarchy.get(span.spanId) || []
     children.forEach(child => {
-        calculateSpanDepth(child, hierarchy, depths, currentDepth + 1)
+        calculateSpanRows(child, hierarchy, rows, currentRow)
     })
 }
 
@@ -67,13 +83,22 @@ interface TimelineSpanBarProps {
     span: Span
     startTime: bigint
     endTime: bigint
-    depth: number
-    maxDepth: number
+    rowIndex: number
+    hierarchyDepth: number
+    hasChildren: boolean
+    isLast: boolean
+    isExpanded: boolean
+    onToggleExpand: () => void
     onClick?: () => void
+    onSpanHover?: (spanId: string | undefined) => void
+    selectedSpanId?: string
+    zoomRange: { start: number; end: number }
 }
 
-function TimelineSpanBar({ span, startTime, endTime, depth, onClick }: TimelineSpanBarProps) {
+function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, hasChildren, isLast, isExpanded, onToggleExpand, onClick, onSpanHover, selectedSpanId, zoomRange }: TimelineSpanBarProps) {
     const [isHovered, setIsHovered] = useState(false)
+    const isSelected = selectedSpanId === span.spanId
+    const navigate = Route.useNavigate()
 
     // Calculate position and width as percentages
     const totalDuration = Number(endTime - startTime)
@@ -82,60 +107,311 @@ function TimelineSpanBar({ span, startTime, endTime, depth, onClick }: TimelineS
     const spanDuration = typeof span.duration === 'bigint' ? span.duration : BigInt(span.duration || 0)
     const spanWidth = Number(spanDuration) / totalDuration
 
-    const leftPercent = relativeStart * 100
-    const widthPercent = spanWidth * 100
+    // Apply zoom range to convert to zoomed coordinates
+    const zoomStart = zoomRange.start / 100
+    const zoomEnd = zoomRange.end / 100
+    const zoomWidth = zoomEnd - zoomStart
 
-    // Calculate Y position based on depth
-    const rowHeight = 40
-    const topPosition = depth * rowHeight
+    // Convert span position to zoomed view
+    const zoomedLeft = (relativeStart - zoomStart) / zoomWidth
+    const zoomedWidth = spanWidth / zoomWidth
+
+    // Clamp to 0-100% to prevent overflow
+    const leftPercent = Math.max(0, Math.min(100, zoomedLeft * 100))
+    const widthPercent = Math.max(0, Math.min(100 - leftPercent, zoomedWidth * 100))
+
+    // Check if span is visible in the current zoom range
+    const spanEnd = relativeStart + spanWidth
+    const isVisible = spanEnd > zoomStart && relativeStart < zoomEnd
+
+    // If not visible, don't render
+    if (!isVisible) return null
+
+    // Calculate Y position based on row index (each span gets its own row)
+    const rowHeight = 36
+    const headerHeight = 32 // Height of duration header bar (8 * 4 = 32px)
+    const topPosition = rowIndex * rowHeight + headerHeight
 
     const color = getStatusColor(span.statusCode)
+    const borderColor = getStatusBorderColor(span.statusCode)
+
+    // Extract enhanced observability data
+    const stepNumber = span.spanAttributes?.['span.step']
+    const nodeName = span.spanAttributes?.['span.node']
+    const observationType = span.spanAttributes?.['observation.type']
 
     return (
-        <TooltipProvider>
-            <Tooltip content={
-                <div className="p-2 space-y-1">
-                    <div className="font-semibold text-sm">{span.spanName}</div>
-                    <div className="text-xs text-white/70">Duration: {formatDuration(span.duration)}</div>
-                    <div className="text-xs text-white/70">Status: {span.statusCode}</div>
-                    <div className="text-xs text-white/70">Kind: {span.spanKind}</div>
-                </div>
-            }>
+        <>
+            {/* Row background with hover effect */}
+            <div
+                className={cn(
+                    "absolute left-0 right-0 border-b border-white/5 transition-all cursor-pointer",
+                    "hover:bg-white/5",
+                    rowIndex === 0 && "border-t border-white/10",
+                    isSelected && "bg-brand-secondary-600/30 border-brand-secondary-500/30",
+                    isHovered && !isSelected && "bg-white/[0.03]"
+                )}
+                style={{
+                    top: `${topPosition}px`,
+                    height: `${rowHeight}px`,
+                }}
+                onMouseEnter={() => {
+                    setIsHovered(true)
+                    onSpanHover?.(span.spanId)
+                }}
+                onMouseLeave={() => {
+                    setIsHovered(false)
+                    onSpanHover?.(undefined)
+                }}
+                onClick={onClick}
+            />
+
+            {/* Span label on the left with tree structure */}
+            <div
+                className="absolute left-0 z-10 pointer-events-auto"
+                style={{
+                    top: `${topPosition}px`,
+                    height: `${rowHeight}px`,
+                    width: '280px',
+                }}
+            >
+                {/* Tree hierarchy lines */}
+                {hierarchyDepth > 0 && (
+                    <>
+                        {/* Vertical line from parent */}
+                        <div
+                            className="absolute bottom-0 border-l border-brand-main-400"
+                            style={{
+                                left: `${(hierarchyDepth - 1) * 24 + 14}px`,
+                                top: 0
+                            }}
+                        />
+
+                        {/* Horizontal line to node */}
+                        <div
+                            className={"absolute border-t border-brand-main-400"}
+                            style={{
+                                left: `${(hierarchyDepth - 1) * 24 + 14}px`,
+                                top: `${rowHeight / 2}px`,
+                                width: '16px',
+                            }}
+                        />
+
+                        {/* Hide vertical line below if this is the last child */}
+                        {isLast && (
+                            <div
+                                className={cn("absolute bg-brand-main-700", isSelected && "bg-brand-main-700/5")}
+                                style={{
+                                    left: `${(hierarchyDepth - 1) * 24 + 14}px`,
+                                    top: `${rowHeight / 2 + 1}px`,
+                                    bottom: 0,
+                                    width: "1px",
+                                }}
+                            />
+                        )}
+                    </>
+                )}
+
+                {/* Clickable span row */}
                 <div
-                    className={cn(
-                        "absolute rounded cursor-pointer transition-all",
-                        isHovered && "ring-2 ring-white/50"
-                    )}
+                    className="flex items-center gap-2 text-xs px-3 h-full cursor-pointer"
                     style={{
-                        left: `${leftPercent}%`,
-                        width: `${Math.max(widthPercent, 0.5)}%`, // Minimum width for visibility
-                        top: `${topPosition + 8}px`,
-                        height: '24px',
-                        backgroundColor: color,
-                        opacity: isHovered ? 1 : 0.8,
+                        paddingLeft: `${hierarchyDepth * 24 + 6}px`
                     }}
-                    onMouseEnter={() => setIsHovered(true)}
-                    onMouseLeave={() => setIsHovered(false)}
-                    onClick={onClick}
+                    onClick={() => {
+                        navigate({
+                            search: (prev) => ({
+                                ...prev,
+                                span: span.spanId || undefined,
+                            })
+                        })
+                    }}
                 >
-                    {/* Span label (only if wide enough) */}
-                    {widthPercent > 5 && (
-                        <div className="px-2 text-xs text-white truncate leading-6">
-                            {span.spanName}
+                    {/* Expand/collapse chevron */}
+                    {hasChildren ? (
+                        <div
+                            className="flex-shrink-0 flex items-center justify-center w-4 h-4 rounded bg-brand-secondary-600/30 hover:bg-brand-secondary-600/50 transition"
+                            onClick={(e) => {
+                                e.stopPropagation()
+                                onToggleExpand()
+                            }}
+                        >
+                            {isExpanded ? (
+                                <ChevronDown className="w-3 h-3 text-white/40" />
+                            ) : (
+                                <ChevronRight className="w-3 h-3 text-white/40" />
+                            )}
                         </div>
+                    ) : (
+                        <div className="w-4" /> // Spacer for alignment
                     )}
+
+                    {/* Step badge */}
+                    {stepNumber && (
+                        <span className="inline-flex items-center justify-center min-w-[24px] h-5 px-1.5 rounded bg-brand-main-500/50 text-brand-main-300 font-semibold text-[10px]">
+                            #{stepNumber}
+                        </span>
+                    )}
+
+                    {/* Span name */}
+                    <span className="truncate text-white/80 font-medium">{span.spanName}</span>
                 </div>
-            </Tooltip>
-        </TooltipProvider>
+            </div>
+
+            {/* Span bar container - positioned in timeline column */}
+            <div
+                className="absolute z-20 pointer-events-none"
+                style={{
+                    left: '280px', // 280px + 12px padding
+                    right: '100px', // 100px + 12px padding
+                    top: `${topPosition}px`,
+                    height: `${rowHeight}px`,
+                }}
+            >
+                <TooltipProvider>
+                    <Tooltip content={
+                        <div className="p-2 space-y-1">
+                            {stepNumber && (
+                                <div className="text-xs font-semibold text-brand-main-300">Step #{stepNumber}</div>
+                            )}
+                            <div className="font-semibold text-sm">{span.spanName}</div>
+                            {nodeName && (
+                                <div className="text-xs text-purple-300">Node: {nodeName}</div>
+                            )}
+                            {observationType && (
+                                <div className="text-xs text-blue-300">Type: {observationType}</div>
+                            )}
+                            <div className="text-xs text-white/70">Duration: {formatDuration(span.duration)}</div>
+                            <div className="text-xs text-white/70">Status: {span.statusCode}</div>
+                            <div className="text-xs text-white/70">Kind: {span.spanKind}</div>
+                        </div>
+                    }>
+                        <div
+                            className={cn(
+                                "absolute rounded transition-all text-brand-secondary-500 cursor-pointer pointer-events-auto",
+                                isSelected && "ring-2 ring-brand-secondary-500 ring-offset-1 ring-offset-brand-main-700",
+                                isHovered && !isSelected && "ring-1 ring-white/30"
+                            )}
+                            style={{
+                                left: `${leftPercent}%`,
+                                width: `${Math.max(widthPercent, 0.5)}%`,
+                                top: '6px',
+                                height: '24px',
+                                backgroundColor: color,
+                                border: isSelected ? `1px solid ${borderColor}` : '1px solid transparent',
+                                boxShadow: isSelected ? `0 0 12px ${color}40` : isHovered ? `0 0 8px ${color}30` : 'none',
+                            }}
+                            onMouseEnter={() => {
+                                setIsHovered(true)
+                                onSpanHover?.(span.spanId)
+                            }}
+                            onMouseLeave={() => {
+                                setIsHovered(false)
+                                onSpanHover?.(undefined)
+                            }}
+                            onClick={onClick}
+                        >
+                            {/* Duration label inside bar */}
+                            {widthPercent > 5 && (
+                                <div className="px-2 text-[10px] text-brand-secondary-700 font-mono font-semibold truncate leading-6 flex items-center h-full">
+                                    {formatDuration(span.duration)}
+                                </div>
+                            )}
+                        </div>
+                    </Tooltip>
+                </TooltipProvider>
+            </div>
+
+            {/* Duration on the right */}
+            <div
+                className="absolute right-0 flex items-center justify-end px-3 pointer-events-none z-10"
+                style={{
+                    top: `${topPosition}px`,
+                    height: `${rowHeight}px`,
+                    width: '100px',
+                }}
+            >
+                <span className="text-[11px] text-white/50 font-mono">
+                    {formatDuration(span.duration)}
+                </span>
+            </div>
+        </>
     )
 }
 
-export function TraceTimeline({ traceId }: TraceTimelineProps) {
+export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTimelineProps) {
+    const [expandedMap, setExpandedMap] = useState<Map<string, boolean>>(new Map())
+    const [zoomRange, setZoomRange] = useState({ start: 0, end: 100 })
+    const [isDragging, setIsDragging] = useState(false)
+    const [dragStart, setDragStart] = useState<number | null>(null)
+    const [dragEnd, setDragEnd] = useState<number | null>(null)
+    const timelineRef = useRef<HTMLDivElement>(null)
+
     const { data: spans, isLoading, error } = useQuery({
         queryKey: ['trace-spans', traceId],
         queryFn: () => getTraceByID(traceId),
         enabled: !!traceId,
     })
+
+    const toggleExpanded = (spanId: string) => {
+        setExpandedMap(prev => {
+            const newMap = new Map(prev)
+            newMap.set(spanId, !prev.get(spanId))
+            return newMap
+        })
+    }
+
+    const handleTimelineMouseMove = useCallback((e: MouseEvent) => {
+        if (!timelineRef.current) return
+        const rect = timelineRef.current.getBoundingClientRect()
+        const percent = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100))
+        setDragEnd(percent)
+    }, [])
+
+    const handleTimelineMouseUp = useCallback(() => {
+        setIsDragging(false)
+
+        setDragStart(prev => {
+            setDragEnd(endPrev => {
+                if (prev === null || endPrev === null) return null
+
+                const start = Math.min(prev, endPrev)
+                const end = Math.max(prev, endPrev)
+
+                // Only apply zoom if selection is at least 2% wide
+                if (end - start > 2) {
+                    setZoomRange({ start, end })
+                }
+
+                return null
+            })
+            return null
+        })
+    }, [])
+
+    const handleTimelineMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+        if (!timelineRef.current) return
+        const rect = timelineRef.current.getBoundingClientRect()
+        const percent = ((e.clientX - rect.left) / rect.width) * 100
+        setIsDragging(true)
+        setDragStart(percent)
+        setDragEnd(percent)
+    }
+
+    const handleResetZoom = () => {
+        setZoomRange({ start: 0, end: 100 })
+    }
+
+    useEffect(() => {
+        if (isDragging) {
+            window.addEventListener('mousemove', handleTimelineMouseMove)
+            window.addEventListener('mouseup', handleTimelineMouseUp)
+            return () => {
+                window.removeEventListener('mousemove', handleTimelineMouseMove)
+                window.removeEventListener('mouseup', handleTimelineMouseUp)
+            }
+        }
+    }, [isDragging, handleTimelineMouseMove, handleTimelineMouseUp])
 
     if (isLoading) {
         return (
@@ -174,91 +450,230 @@ export function TraceTimeline({ traceId }: TraceTimelineProps) {
     })
     const endTime = endTimes.length > 0 ? endTimes.reduce((max, t) => t > max ? t : max) : BigInt(0)
 
-    // Build hierarchy and calculate depths
+    // Build hierarchy and calculate row positions
     const hierarchy = buildSpanHierarchy(spans)
-    const depths = new Map<string, number>()
+    const rows = new Map<string, number>()
+    const hierarchyDepths = new Map<string, number>()
+
+    // Helper to calculate hierarchy depth
+    function setHierarchyDepth(span: Span, depth: number) {
+        hierarchyDepths.set(span.spanId, depth)
+        const children = hierarchy.get(span.spanId) || []
+        children.forEach(child => setHierarchyDepth(child, depth + 1))
+    }
 
     // Find root spans (no parent or parent not in list)
     const rootSpans = spans.filter(s => !s.parentSpanId || !spans.find(parent => parent.spanId === s.parentSpanId))
+
+    // Calculate row positions and hierarchy depths
+    const currentRow = { value: 0 }
     rootSpans.forEach(root => {
-        calculateSpanDepth(root, hierarchy, depths, 0)
+        setHierarchyDepth(root, 0)
+        calculateSpanRows(root, hierarchy, rows, currentRow)
     })
 
-    const maxDepth = Math.max(...Array.from(depths.values()), 0)
-    const timelineHeight = (maxDepth + 1) * 40 + 40 // rows + padding
+    // Helper to check if a span should be visible (all ancestors must be expanded)
+    const isSpanVisible = (span: Span): boolean => {
+        let current: string | undefined = span.parentSpanId
+        while (current) {
+            const isParentExpanded = expandedMap.get(current) ?? true
+            if (!isParentExpanded) return false
+
+            // Find parent span to continue up the tree
+            const parentSpan = spans.find(s => s.spanId === current)
+            current = parentSpan?.parentSpanId
+        }
+        return true
+    }
+
+    // Filter visible spans
+    const visibleSpans = spans.filter(isSpanVisible)
+
+    const totalRows = currentRow.value
+    const rowHeight = 36
+    const headerHeight = 32
+    const timelineHeight = totalRows * rowHeight + headerHeight + 8 // rows + header + padding
 
     const totalDuration = endTime - startTime
     const totalMs = Number(totalDuration) / 1_000_000
 
     return (
-        <div className="space-y-4 pb-4">
+        <div className="space-y-3 pb-4">
             {/* Timeline Header */}
-            <div className="flex items-center justify-between px-4 py-2 bg-white/5 rounded">
-                <div className="text-sm text-white/70">
-                    Total Duration: <span className="text-white font-mono">{formatDuration(totalDuration)}</span>
+            <div className="flex items-center justify-between px-4 py-2.5 bg-brand-main-500/50 rounded-md border border-brand-main-500/20">
+                <div className="flex items-center gap-4">
+                    <div className="text-xs text-white/60">
+                        Total Duration: <span className="text-white font-mono font-semibold ml-1">{formatDuration(totalDuration)}</span>
+                    </div>
+                    <div className="w-px h-4 bg-white/20" />
+                    <div className="text-xs text-white/60">
+                        Spans: <span className="text-white font-mono font-semibold ml-1">{spans.length}</span>
+                    </div>
                 </div>
-                <div className="text-sm text-white/70">
-                    Spans: <span className="text-white font-mono">{spans.length}</span>
+
+                {/* Legend */}
+                <div className="flex items-center gap-3 text-[10px]">
+                    <div className="flex items-center gap-1.5">
+                        <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: getStatusColor('OK') }} />
+                        <span className="text-white/60">Success</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                        <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: getStatusColor('ERROR') }} />
+                        <span className="text-white/60">Error</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                        <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: getStatusColor('UNSET') }} />
+                        <span className="text-white/60">Unset</span>
+                    </div>
                 </div>
             </div>
 
             {/* Timeline Canvas */}
-            <div className="relative w-full overflow-x-auto">
+            <div className="relative w-full border border-white/10 rounded-lg overflow-hidden">
+                {/* Column Headers */}
+                <div className="sticky top-0 z-30 flex items-center gap-3 px-3 py-2 bg-brand-main-700/50 border-b border-white/10 backdrop-blur-sm">
+                    <div className="flex-shrink-0 text-[10px] font-semibold text-white/50 uppercase tracking-wider" style={{ width: '280px' }}>
+                        Span Name
+                    </div>
+                    <div className="flex-1 text-[10px] font-semibold text-white/50 uppercase tracking-wider">
+                        Timeline
+                    </div>
+                    <div className="flex-shrink-0 w-[100px] text-right text-[10px] font-semibold text-white/50 uppercase tracking-wider">
+                        Duration
+                    </div>
+                </div>
+
                 <div
-                    className="relative w-full border border-white/10 rounded bg-black/20"
+                    className="relative w-full"
                     style={{ minHeight: `${timelineHeight}px` }}
                 >
-                    {/* Time markers */}
-                    <div className="absolute top-0 left-0 right-0 h-6 border-b border-white/10 flex items-center px-2">
+                    {/* Duration header bar - positioned in timeline column */}
+                    <div
+                        ref={timelineRef}
+                        className={cn(
+                            "absolute top-0 h-8 flex items-center bg-brand-main-700/30 z-10",
+                            isDragging ? "cursor-col-resize" : "cursor-crosshair"
+                        )}
+                        style={{ left: '280px', right: '100px', paddingLeft: '12px', paddingRight: '12px' }}
+                        onMouseDown={handleTimelineMouseDown}
+                    >
+                        {/* Zoom range indicator (when zoomed) */}
+                        {(zoomRange.start > 0 || zoomRange.end < 100) && (
+                            <>
+                                <div
+                                    className="absolute select-none inset-y-0 bg-brand-secondary-500/10 border-l-2 border-r-2 border-brand-secondary-500/50"
+                                    style={{
+                                        left: `${zoomRange.start}%`,
+                                        width: `${zoomRange.end - zoomRange.start}%`,
+                                    }}
+                                />
+                                {/* Reset zoom button */}
+                                <Tooltip content="Reset Zoom (Double Click)">
+                                    <div
+                                        className="absolute top-1 z-20 -right-24"
+                                        onDoubleClick={(e) => {
+                                            e.stopPropagation()
+                                            handleResetZoom()
+                                        }}
+                                    >
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={(e) => {
+                                                e.stopPropagation()
+                                                handleResetZoom()
+                                            }}
+                                            className="h-6 w-6 p-0"
+                                        >
+                                            <Maximize2 className="w-3 h-3" />
+                                        </Button>
+                                    </div>
+                                </Tooltip>
+                            </>
+                        )}
+
+                        {/* Active selection during drag */}
+                        {isDragging && dragStart !== null && dragEnd !== null && (
+                            <div
+                                className="absolute inset-y-0 bg-brand-main-400/30 border-l-2 border-r-2 border-brand-main-400 pointer-events-none"
+                                style={{
+                                    left: `${Math.min(dragStart, dragEnd)}%`,
+                                    width: `${Math.abs(dragEnd - dragStart)}%`,
+                                }}
+                            />
+                        )}
+
+                        {/* Duration scale markers - adjusted for zoom */}
+                        {[0, 25, 50, 75, 100].map(percent => {
+                            // Calculate actual time based on zoom range
+                            const zoomStart = zoomRange.start / 100
+                            const zoomEnd = zoomRange.end / 100
+                            const zoomWidth = zoomEnd - zoomStart
+                            const actualTimePercent = zoomStart + (percent / 100) * zoomWidth
+                            const displayMs = totalMs * actualTimePercent
+
+                            return (
+                                <div
+                                    key={percent}
+                                    className="absolute flex flex-col select-none items-center pointer-events-none"
+                                    style={{ left: `${percent}%`, transform: 'translateX(-50%)' }}
+                                >
+                                    <div className="text-[10px] text-white/50 font-mono font-semibold">
+                                        {displayMs.toFixed(0)}ms
+                                    </div>
+                                </div>
+                            )
+                        })}
+                    </div>
+
+                    {/* Grid lines - positioned in timeline column */}
+                    <div
+                        className="absolute top-8 bottom-0 z-0"
+                        style={{ left: '280px', right: '100px', paddingLeft: '12px', paddingRight: '12px' }}
+                    >
                         {[0, 25, 50, 75, 100].map(percent => (
                             <div
                                 key={percent}
-                                className="absolute text-xs text-white/50 font-mono"
-                                style={{ left: `${percent}%`, transform: 'translateX(-50%)' }}
-                            >
-                                {((totalMs * percent) / 100).toFixed(0)}ms
-                            </div>
-                        ))}
-                    </div>
-
-                    {/* Grid lines */}
-                    {[25, 50, 75].map(percent => (
-                        <div
-                            key={percent}
-                            className="absolute top-6 bottom-0 border-l border-white/5"
-                            style={{ left: `${percent}%` }}
-                        />
-                    ))}
-
-                    {/* Span bars */}
-                    <div className="relative pt-6">
-                        {spans.map(span => (
-                            <TimelineSpanBar
-                                key={span.spanId}
-                                span={span}
-                                startTime={startTime}
-                                endTime={endTime}
-                                depth={depths.get(span.spanId) || 0}
-                                maxDepth={maxDepth}
+                                className="absolute top-0 bottom-0 border-l"
+                                style={{
+                                    left: `${percent}%`,
+                                    borderColor: percent === 0 || percent === 100 ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.1)'
+                                }}
                             />
                         ))}
                     </div>
-                </div>
-            </div>
 
-            {/* Legend */}
-            <div className="flex items-center gap-4 px-4 text-xs">
-                <div className="flex items-center gap-2">
-                    <div className="w-4 h-4 rounded" style={{ backgroundColor: getStatusColor('OK') }} />
-                    <span className="text-white/70">Success</span>
-                </div>
-                <div className="flex items-center gap-2">
-                    <div className="w-4 h-4 rounded" style={{ backgroundColor: getStatusColor('ERROR') }} />
-                    <span className="text-white/70">Error</span>
-                </div>
-                <div className="flex items-center gap-2">
-                    <div className="w-4 h-4 rounded" style={{ backgroundColor: getStatusColor('UNSET') }} />
-                    <span className="text-white/70">Unset</span>
+                    {/* Span bars */}
+                    <div className="relative pt-8">
+                        {visibleSpans.map((span) => {
+                            const children = hierarchy.get(span.spanId) || []
+                            const hasChildren = children.length > 0
+                            const isExpanded = expandedMap.get(span.spanId) ?? true
+
+                            // Determine if this is the last child of its parent
+                            const parent = span.parentSpanId
+                            const siblings = parent ? (hierarchy.get(parent) || []) : rootSpans
+                            const isLast = siblings[siblings.length - 1]?.spanId === span.spanId
+
+                            return (
+                                <TimelineSpanBar
+                                    key={span.spanId}
+                                    span={span}
+                                    startTime={startTime}
+                                    endTime={endTime}
+                                    rowIndex={rows.get(span.spanId) || 0}
+                                    hierarchyDepth={hierarchyDepths.get(span.spanId) || 0}
+                                    hasChildren={hasChildren}
+                                    isLast={isLast}
+                                    isExpanded={isExpanded}
+                                    onToggleExpand={() => toggleExpanded(span.spanId)}
+                                    onSpanHover={onSpanHover}
+                                    selectedSpanId={selectedSpanId}
+                                    zoomRange={zoomRange}
+                                />
+                            )
+                        })}
+                    </div>
                 </div>
             </div>
         </div>

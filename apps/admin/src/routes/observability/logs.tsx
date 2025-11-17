@@ -165,11 +165,11 @@ function Logs() {
     const showLoading = !isLiveMode && (isLoading || isFetching) && logs.length === 0
 
     return (
-        <div className="flex flex-col h-full w-full gap-">
+        <div className="flex flex-col h-full w-full">
             <LogsControls isLoading={showLoading} onRefresh={() => {
                 refetch({ cancelRefetch: false })
             }} />
-            <div className="flex-1 min-h-0 h-full rounded-md border border-brand-main-600 overflow-hidden flex flex-col">
+            <div className="flex-1 min-h-0 h-full  overflow-hidden flex flex-col">
                 <LogsTable
                     pageLogs={sortedLogs}
                     isLiveMode={isLiveMode}

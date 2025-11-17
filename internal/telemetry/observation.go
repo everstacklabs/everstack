@@ -75,3 +75,22 @@ func DetermineObservationLevel(hasError bool, spanName string) ObservationLevel 
 	return ObservationLevelDefault
 }
 
+// WithStepNumber adds step number to span options for execution ordering
+func WithStepNumber(step uint32) trace.SpanStartOption {
+	return trace.WithAttributes(attribute.Int("span.step", int(step)))
+}
+
+// WithNodeName adds workflow node name to span options
+func WithNodeName(node string) trace.SpanStartOption {
+	return trace.WithAttributes(attribute.String("span.node", node))
+}
+
+// SetStepNumber sets the step number on an existing span
+func SetStepNumber(span trace.Span, step uint32) {
+	span.SetAttributes(attribute.Int("span.step", int(step)))
+}
+
+// SetNodeName sets the node name on an existing span
+func SetNodeName(span trace.Span, node string) {
+	span.SetAttributes(attribute.String("span.node", node))
+}

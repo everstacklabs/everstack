@@ -211,10 +211,10 @@ function ModelSection({ trace }: { trace: Trace }) {
 
 export function TraceOverview({ trace }: TraceOverviewProps) {
     return (
-        <div className="h-full overflow-y-auto scrollbar-macos space-y-4">
-            <div className="h-full flex flex-col justify-start">
+        <div className="h-full px-2">
+            <div className="h-full flex flex-col justify-start space-y-4">
                 {/* Metadata Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                     <MetricsSection trace={trace} />
                     <MetadataSection trace={trace} />
                 </div>
@@ -230,7 +230,7 @@ export function TraceOverview({ trace }: TraceOverviewProps) {
                 )}
 
                 {/* Input/Output */}
-                <Card className="bg-white/5 border-white/10 p-4">
+                <Card className="bg-white/5 border-white/10 px-4">
                     <JsonViewer data={trace.traceInput} title="Input" />
                 </Card>
 

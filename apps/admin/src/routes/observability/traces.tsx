@@ -1,16 +1,21 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useEffect, useRef } from 'react'
+import { useMemo, useEffect, useRef, useState } from 'react'
 import { streamTraces } from '@/server/traces'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { TracesControls } from '@/components/traces/traces-controls'
 import { TracesTable } from '@/components/traces/traces-table'
+import { TracesChart } from '@/components/traces/traces-chart'
 import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
+import { ui } from '@everstack/ui'
+
+const { Accordion, AccordionItem, AccordionTrigger, AccordionContent } = ui
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { timestampFromDate, create } from '@everstack/client'
 import { ListTracesRequestSchema } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import { useStreamingQuery } from '@/hooks/use-streaming-query'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
+import { cn } from '@everstack/utils/functions/cn'
 
 // URL search params schema
 const tracesSearchSchema = z.object({
@@ -20,6 +25,11 @@ const tracesSearchSchema = z.object({
     to: z.string().optional(),
     query: z.string().optional(),
     trace: z.string().optional(), // Selected trace ID
+    span: z.string().optional(), // Selected span ID
+    correlationId: z.string().optional(), // Filter by correlation_id
+    panelCollapsed: z.string().optional(), // Left panel collapsed state
+    treeExpanded: z.string().optional(), // Tree fully expanded state
+    timeline: z.string().optional(), // Show timeline view
 })
 
 export const Route = createFileRoute('/observability/traces')({
@@ -75,13 +85,17 @@ function Traces() {
         }
     }, [timeRange, customRange, isLiveMode, navigate])
 
-    // Calculate time range - for presets, round to nearest minute to ensure cache stability
-    const { from, to } = useMemo(() => {
+    // Real-time current time state for live mode (only for client-side filtering/display)
+    const [currentTime, setCurrentTime] = useState(() => new Date())
+
+    // Calculate stable time range for query key - for presets, round to nearest minute to ensure cache stability
+    // This should NOT change in live mode to prevent query key changes and cancellations
+    const { stableFrom, stableTo } = useMemo(() => {
         if (customRange) {
             // Custom range: use exact timestamps from URL
             return {
-                from: customRange.start.toISOString(),
-                to: customRange.end.toISOString()
+                stableFrom: customRange.start.toISOString(),
+                stableTo: customRange.end.toISOString()
             }
         }
 
@@ -91,23 +105,54 @@ function Traces() {
         const result = calculateTimeRange(timeRange, null)
 
         return {
-            from: result.from,
-            to: now.toISOString() // Use rounded 'now' for consistent cache key
+            stableFrom: result.from,
+            stableTo: now.toISOString() // Use rounded 'now' for consistent cache key
         }
     }, [timeRange, customRange])
+
+    // Calculate dynamic time range for client-side filtering (uses currentTime in live mode)
+    const { from, to } = useMemo(() => {
+        if (customRange) {
+            // Custom range: use exact timestamps from URL, or current time if live mode
+            if (isLiveMode) {
+                return {
+                    from: customRange.start.toISOString(),
+                    to: currentTime.toISOString()
+                }
+            }
+            return {
+                from: customRange.start.toISOString(),
+                to: customRange.end.toISOString()
+            }
+        }
+
+        // Preset range: use current time if live mode, otherwise calculate
+        const now = isLiveMode ? currentTime : new Date()
+        now.setSeconds(0, 0) // Round to minute
+        const result = calculateTimeRange(timeRange, null)
+
+        return {
+            from: result.from,
+            to: now.toISOString()
+        }
+    }, [timeRange, customRange, isLiveMode, currentTime])
 
     // Check if instance has any historical data (for empty state messaging)
     const { hasInstanceData } = useInstanceHasData('traces')
 
     // Use streaming query hook
+    // Use stableFrom/stableTo for query key to prevent cancellations in live mode
     const { data: traces = [], isLoading, isFetching, refetch } = useStreamingQuery<Trace>({
         queryKeyPrefix: 'traces',
-        from,
-        to,
+        from: stableFrom,
+        to: stableTo,
         isLiveMode,
         streamFn: async function* (signal) {
-            const fromTime = timestampFromDate(new Date(from))
-            const toTimestamp = isLiveMode ? undefined : timestampFromDate(new Date(to))
+            // Always respect the specified time range
+            // Don't pass correlationId to backend - we'll filter client-side to show all traces in range
+            // For direct trace links, the TracesTable component uses getTrace() fallback
+            const fromTime = timestampFromDate(new Date(stableFrom))
+            const toTimestamp = isLiveMode ? undefined : timestampFromDate(new Date(stableTo))
 
             const request = create(ListTracesRequestSchema, {
                 from: fromTime,
@@ -118,18 +163,35 @@ function Traces() {
                 model: '',
                 provider: '',
                 statusCode: '',
+                correlationId: '', // Don't filter by correlationId - fetch all traces in range
             })
 
             for await (const trace of streamTraces(request, { signal })) {
-                yield trace
+                if (trace) {
+                    yield trace
+                }
             }
         },
         getItemId: (trace) => trace.traceId,
-        getItemTimestamp: (trace) => trace.startTime?.seconds ? Number(trace.startTime.seconds) * 1000 : 0,
+        getItemTimestamp: (trace) => {
+            if (!trace.startTime) return 0;
+            // Convert protobuf timestamp to milliseconds
+            const seconds = Number(trace.startTime.seconds || 0);
+            const nanos = Number(trace.startTime.nanos || 0);
+            return seconds * 1000 + Math.floor(nanos / 1000000);
+        },
         queryOptions: {
             staleTime: isLiveMode ? 0 : 30000,
         }
     })
+
+    // Update current time only when new traces arrive in live mode
+    useEffect(() => {
+        if (!isLiveMode || traces.length === 0) return
+
+        // Update to current time only once per new trace batch
+        setCurrentTime(new Date())
+    }, [traces.length, isLiveMode])
 
     // Client-side sorting + time filtering
     const sortedTraces = useMemo(() => {
@@ -140,7 +202,12 @@ function Traces() {
         const timestampToMs = (ts: any): number => {
             if (!ts) return 0
             if (typeof ts.toDate === 'function') return ts.toDate().getTime()
-            if (ts.seconds) return Number(ts.seconds) * 1000
+            if (ts.seconds !== undefined) {
+                // Protobuf timestamp with seconds and nanos
+                const seconds = Number(ts.seconds || 0);
+                const nanos = Number(ts.nanos || 0);
+                return seconds * 1000 + Math.floor(nanos / 1000000);
+            }
             return new Date(ts).getTime()
         }
 
@@ -164,17 +231,76 @@ function Traces() {
             })
     }, [traces, from, to, isLiveMode])
 
+    // Auto-select matching trace when correlationId is provided
+    // We need to fetch the trace separately since we don't filter by correlationId in the main query
+    useEffect(() => {
+        if (search.correlationId && !search.trace && !isLoading) {
+            // Make a separate request to find the trace by correlationId
+            const findTraceByCorrelationId = async () => {
+                try {
+                    const fromTime = timestampFromDate(new Date(stableFrom))
+                    const request = create(ListTracesRequestSchema, {
+                        from: fromTime,
+                        to: undefined,
+                        limit: 1,
+                        offset: 0,
+                        tenantId: '',
+                        model: '',
+                        provider: '',
+                        statusCode: '',
+                        correlationId: search.correlationId || '',
+                    })
+
+                    // Get just the first trace that matches
+                    for await (const trace of streamTraces(request)) {
+                        if (trace?.traceId) {
+                            navigate({
+                                search: (prev) => ({
+                                    ...prev,
+                                    trace: trace.traceId,
+                                    correlationId: undefined, // Clear correlationId to prevent re-fetching
+                                }),
+                                replace: true,
+                            })
+                            break
+                        }
+                    }
+                } catch (error) {
+                    console.error('Error finding trace by correlationId:', error)
+                }
+            }
+
+            findTraceByCorrelationId()
+        }
+    }, [search.correlationId, search.trace, isLoading, navigate, stableFrom])
+
     // Only show loading if we're fetching AND don't have any data (prevents flash with cached data)
+    // Also ensure we don't show loading if we have cached data or if we're in live mode
     const showLoading = !isLiveMode && (isLoading || isFetching) && traces.length === 0
 
+    const [activeChart, setActiveChart] = useState<'total' | 'success' | 'error'>('total')
+
+    const totals = useMemo(() => {
+        return {
+            total: sortedTraces.length,
+            success: sortedTraces.filter(t => !(t as any).errorCount && t.status !== 'error').length,
+            error: sortedTraces.filter(t => (t as any).errorCount > 0 || t.status === 'error').length,
+        }
+    }, [sortedTraces])
+
+    const chartConfig = {
+        total: { label: 'Total' },
+        success: { label: 'Success' },
+        error: { label: 'Error' },
+    }
+
     return (
-        <div className="flex flex-col h-full w-full gap-2">
-            {/* Mode Controls */}
+        <div className="flex flex-col h-full w-full">
             <TracesControls isLoading={showLoading} onRefresh={() => {
                 refetch({ cancelRefetch: false })
             }} />
-
-            <div className="flex-1 min-h-0 h-full rounded-md border border-brand-main-600 overflow-hidden flex flex-col">
+            {/* Traces chart accordion */}
+            <div className="flex-1 min-h-0 h-full  overflow-hidden flex flex-col">
                 <TracesTable
                     pageTraces={sortedTraces}
                     isLiveMode={isLiveMode}
@@ -182,6 +308,45 @@ function Traces() {
                     selectedTraceId={search.trace}
                     hasInstanceData={hasInstanceData}
                 />
+                <Accordion type="single" collapsible className='focus-within:outline-none focus-visible:ring-0'>
+                    <AccordionItem value="chart" className="border-y border-brand-main-600  bg-brand-main-950">
+                        <AccordionTrigger direction="up" className="px-4 py-2 hover:no-underline focus-within:outline-none focus-visible:ring-0">
+                            <div className="flex items-center justify-between w-full pr-2">
+                                <span className="text-sm font-semibold text-white">Trace Activity</span>
+                                <div className="flex items-center gap-0">
+                                    {(['total', 'success', 'error'] as const).map((key) => {
+                                        const chart = key as keyof typeof chartConfig
+                                        return (
+                                            <div className={cn("flex items-center gap-2 after:content-['|'] after:w-1 after:mr-2 after:opacity-50 last:after:hidden after:ml-1", activeChart === chart ? "text-brand-secondary-500 after:text-white/50 after:opacity-50" : "text-white/50 after:opacity-50")}
+                                                onClick={(e) => {
+                                                    e.stopPropagation()
+                                                    setActiveChart(chart)
+                                                }}
+                                            >
+                                                <span className="text-xs ">
+                                                    {chartConfig[chart].label}
+                                                </span>
+                                                <span className="text-xs leading-none font-semibold">
+                                                    {totals[chart].toLocaleString()}
+                                                </span>
+                                            </div>
+                                        )
+                                    })}
+                                </div>
+                            </div>
+                        </AccordionTrigger>
+                        <AccordionContent className="px-0 py-0">
+                            <TracesChart
+                                traces={sortedTraces}
+                                from={from}
+                                to={to}
+                                activeChart={activeChart}
+                                onChartChange={setActiveChart}
+                                totals={totals}
+                            />
+                        </AccordionContent>
+                    </AccordionItem>
+                </Accordion>
             </div>
         </div>
     )

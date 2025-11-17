@@ -5,7 +5,7 @@ import { streamEvents } from '@/server/events'
 import type { Event } from '@everstack/proto/everstack/events/v1/events_service_pb'
 import { EventsTable } from '@/components/events/events-table'
 
-export const Route = createFileRoute('/observability/events')({
+export const Route = createFileRoute('/settings/events')({
     component: Events,
 })
 
@@ -78,7 +78,7 @@ function Events() {
                     </button>
                 )}
             </div>
-            <div className="flex-1 min-h-0 h-full rounded-md border border-brand-main-600 overflow-hidden flex flex-col">
+            <div className="flex-1 min-h-0 h-full overflow-hidden flex flex-col">
                 <EventsTable pageEvents={pageEvents} />
             </div>
         </div >

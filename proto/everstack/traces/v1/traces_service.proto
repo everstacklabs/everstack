@@ -16,6 +16,9 @@ service TracesService {
   // GetTraceByID retrieves all spans for a specific trace
   rpc GetTraceByID(GetTraceByIDRequest) returns (GetTraceByIDResponse);
   
+  // GetTrace retrieves a single aggregated Trace by ID
+  rpc GetTrace(GetTraceRequest) returns (GetTraceResponse);
+  
   // GetTraceTree retrieves a trace in hierarchical tree structure
   rpc GetTraceTree(GetTraceTreeRequest) returns (GetTraceTreeResponse);
   
@@ -24,6 +27,31 @@ service TracesService {
   
   // ListRichTraces retrieves Langfuse-compatible traces with filtering
   rpc ListRichTraces(ListRichTracesRequest) returns (ListRichTracesResponse);
+  
+  // Enhanced Observability RPCs
+  
+  // StreamEnhancedObservations streams observations with workflow and performance data
+  rpc StreamEnhancedObservations(StreamEnhancedObservationsRequest) returns (stream EnhancedObservation);
+  
+  // GetWorkflowMetrics retrieves aggregated workflow performance metrics
+  rpc GetWorkflowMetrics(GetWorkflowMetricsRequest) returns (GetWorkflowMetricsResponse);
+  
+  // ListObservationsByStep retrieves observations ordered by execution step
+  rpc ListObservationsByStep(ListObservationsByStepRequest) returns (ListObservationsByStepResponse);
+  
+  // GetObservationIO retrieves input/output data for specific observations
+  rpc GetObservationIO(GetObservationIORequest) returns (GetObservationIOResponse);
+  
+  // Batch Analytics RPCs
+  
+  // GetTraceAnalytics retrieves pre-aggregated trace statistics
+  rpc GetTraceAnalytics(GetTraceAnalyticsRequest) returns (GetTraceAnalyticsResponse);
+  
+  // GetPerformanceBreakdown retrieves detailed performance analysis
+  rpc GetPerformanceBreakdown(GetPerformanceBreakdownRequest) returns (GetPerformanceBreakdownResponse);
+  
+  // GetResourceUtilization retrieves resource usage over time
+  rpc GetResourceUtilization(GetResourceUtilizationRequest) returns (GetResourceUtilizationResponse);
 }
 
 // ListTracesRequest filters traces by various criteria
@@ -34,6 +62,7 @@ message ListTracesRequest {
   string model = 4;
   string provider = 5;
   string status_code = 6; // "OK", "ERROR", "UNSET"
+  string correlation_id = 9; // Filter by correlation_id from SpanAttributes
   int32 limit = 7;
   int32 offset = 8;
 }
@@ -48,6 +77,16 @@ message GetTraceByIDResponse {
   repeated Span spans = 1;
 }
 
+// GetTraceRequest requests a single aggregated Trace by ID
+message GetTraceRequest {
+  string trace_id = 1;
+}
+
+// GetTraceResponse returns a single aggregated Trace
+message GetTraceResponse {
+  Trace trace = 1;
+}
+
 // GetTraceTreeRequest requests a hierarchical tree structure
 message GetTraceTreeRequest {
   string trace_id = 1;
@@ -58,12 +97,10 @@ message GetTraceTreeResponse {
   SpanTreeNode root = 1;
 }
 
-// GetRichTraceRequest requests a Langfuse-compatible trace
 message GetRichTraceRequest {
   string trace_id = 1;
 }
 
-// GetRichTraceResponse returns a Langfuse-compatible trace
 message GetRichTraceResponse {
   RichTrace trace = 1;
 }
@@ -89,7 +126,6 @@ message ListRichTracesResponse {
   int32 total_count = 2;
 }
 
-// RichTrace represents a Langfuse-compatible trace
 message RichTrace {
   string id = 1;
   google.protobuf.Timestamp timestamp = 2;
@@ -104,7 +140,6 @@ message RichTrace {
   repeated RichObservation observations = 11;
 }
 
-// RichObservation represents a Langfuse-compatible observation (span)
 message RichObservation {
   string id = 1;
   string trace_id = 2;
@@ -127,5 +162,116 @@ message RichObservation {
   optional double input_cost = 15;
   optional double output_cost = 16;
   optional double total_cost = 17;
+  
+  // Enhanced fields
+  optional uint32 step = 18;
+  optional string node = 19;
+}
+
+// Enhanced Observability Request/Response Messages
+
+message StreamEnhancedObservationsRequest {
+  string trace_id = 1;
+  optional string workflow_id = 2;
+  repeated string observation_types = 3; // Filter by types: SPAN, GENERATION, CHAIN, TOOL
+  repeated string nodes = 4; // Filter by node names
+  optional uint32 min_step = 5;
+  optional uint32 max_step = 6;
+  optional google.protobuf.Timestamp from_time = 7;
+  optional google.protobuf.Timestamp to_time = 8;
+  optional bool include_io = 9; // Include input/output data
+  optional bool include_performance = 10; // Include performance metrics
+  optional bool include_resources = 11; // Include resource metrics
+}
+
+message GetWorkflowMetricsRequest {
+  optional string workflow_id = 1;
+  optional string workflow_type = 2;
+  optional string trace_id = 3;
+  optional google.protobuf.Timestamp from_time = 4;
+  optional google.protobuf.Timestamp to_time = 5;
+}
+
+message GetWorkflowMetricsResponse {
+  repeated WorkflowPerformance workflows = 1;
+  int32 total_count = 2;
+}
+
+message ListObservationsByStepRequest {
+  string trace_id = 1;
+  optional uint32 start_step = 2;
+  optional uint32 end_step = 3;
+  optional bool ascending = 4; // Default true
+  int32 limit = 5;
+  int32 offset = 6;
+}
+
+message ListObservationsByStepResponse {
+  repeated EnhancedObservation observations = 1;
+  int32 total_count = 2;
+}
+
+message GetObservationIORequest {
+  repeated string observation_ids = 1;
+  optional bool include_tokens = 2;
+}
+
+message GetObservationIOResponse {
+  map<string, ObservationIO> observation_io = 1; // Key: observation_id
+}
+
+// Batch Analytics Request/Response Messages
+
+message GetTraceAnalyticsRequest {
+  repeated string trace_ids = 1;
+  optional google.protobuf.Timestamp from_time = 2;
+  optional google.protobuf.Timestamp to_time = 3;
+  optional string tenant_id = 4;
+  int32 limit = 5;
+  int32 offset = 6;
+}
+
+message GetTraceAnalyticsResponse {
+  repeated TraceAnalytics analytics = 1;
+  int32 total_count = 2;
+}
+
+message GetPerformanceBreakdownRequest {
+  string trace_id = 1;
+  optional string observation_id = 2; // If specified, breakdown for single observation
+  optional bool group_by_node = 3;
+  optional bool group_by_type = 4;
+}
+
+message GetPerformanceBreakdownResponse {
+  repeated PerformanceBreakdownEntry entries = 1;
+  PerformanceMetrics total_metrics = 2;
+}
+
+message PerformanceBreakdownEntry {
+  optional string node = 1;
+  optional string observation_type = 2;
+  optional string observation_id = 3;
+  PerformanceMetrics metrics = 4;
+  double percentage_of_total = 5;
+}
+
+message GetResourceUtilizationRequest {
+  string trace_id = 1;
+  optional google.protobuf.Timestamp from_time = 2;
+  optional google.protobuf.Timestamp to_time = 3;
+  optional int32 granularity_ms = 4; // Time bucket size in milliseconds
+}
+
+message GetResourceUtilizationResponse {
+  repeated ResourceUtilizationPoint points = 1;
+  ResourceMetrics peak_utilization = 2;
+  ResourceMetrics average_utilization = 3;
+}
+
+message ResourceUtilizationPoint {
+  google.protobuf.Timestamp timestamp = 1;
+  ResourceMetrics metrics = 2;
+  repeated string active_observations = 3; // IDs of observations active at this time
 }
 

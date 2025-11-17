@@ -61,6 +61,16 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
 
+	// Add step number from trace context
+	traceCtx := telemetry.GetTraceContext(ctx)
+	if traceCtx != nil {
+		stepNum := traceCtx.NextStep()
+		telemetry.SetStepNumber(span, stepNum)
+	}
+
+	// Add node name (provider name for now, will be workflow node later)
+	telemetry.SetNodeName(span, m.provider.Name())
+
 	// Capture request details with payload
 	span.SetAttributes(
 		attribute.String("llm.request.model", req.Model),
@@ -163,6 +173,14 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
 
+	// Add step number and node name
+	traceCtx := telemetry.GetTraceContext(ctx)
+	if traceCtx != nil {
+		stepNum := traceCtx.NextStep()
+		telemetry.SetStepNumber(span, stepNum)
+	}
+	telemetry.SetNodeName(span, m.provider.Name())
+
 	// Add request attributes
 	span.SetAttributes(
 		attribute.String("llm.request.model", req.Model),
@@ -225,6 +243,14 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	// Start child span for provider embedding call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+
+	// Add step number and node name
+	traceCtx := telemetry.GetTraceContext(ctx)
+	if traceCtx != nil {
+		stepNum := traceCtx.NextStep()
+		telemetry.SetStepNumber(span, stepNum)
+	}
+	telemetry.SetNodeName(span, m.provider.Name())
 
 	// Add request attributes
 	span.SetAttributes(

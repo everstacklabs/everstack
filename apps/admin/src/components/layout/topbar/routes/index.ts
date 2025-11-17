@@ -1,18 +1,24 @@
 import { type RouteActions } from '../types'
-import { vaultApiKeysActions } from './vault'
-import { observabilityEventsActions, observabilityLogsActions } from './observability'
-import { vaultLlmProvidersActions } from './vault/llm-providers'
-import { observabilityTracesActions } from './observability/traces'
+import { VaultApiKeysActions, VaultLlmProvidersActions } from './vault'
+import { SettingsEventsActions } from './settings'
+import { ObservabilityLogsActions, ObservabilityTracesActions, ObservabilityMetricsActions, ObservabilityReportsActions, ObservabilitySessionsActions, ObservabilityUsersActions, ObservabilityAlertsActions } from './observability'
 
 export const routeActions: RouteActions = {
     '/vault': {
-        "/api-keys": vaultApiKeysActions,
-        "/llm-providers": vaultLlmProvidersActions,
+        "/api-keys": VaultApiKeysActions,
+        "/llm-providers": VaultLlmProvidersActions,
     },
     '/observability': {
-        "/logs": observabilityLogsActions,
-        "/traces": observabilityTracesActions,
-        "/events": observabilityEventsActions,
+        "/logs": ObservabilityLogsActions,
+        "/traces": ObservabilityTracesActions,
+        "/metrics": ObservabilityMetricsActions,
+        "/reports": ObservabilityReportsActions,
+        "/alerts": ObservabilityAlertsActions,
+        "/sessions": ObservabilitySessionsActions,
+        "/users": ObservabilityUsersActions,
+    },
+    '/settings': {
+        "/events": SettingsEventsActions,
     }
 }
 

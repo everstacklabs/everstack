@@ -45,7 +45,7 @@ export type TopbarAction = ButtonAction | SearchAction | FilterAction | CustomAc
 // Action group for smart grouping
 export interface ActionGroup {
     title?: string
-    actions: TopbarAction[]
+    actions?: TopbarAction[] | null
 }
 
 // Route configuration with grouped actions

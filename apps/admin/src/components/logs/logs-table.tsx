@@ -1,29 +1,22 @@
 import { ChatType, getChatTypeLabel } from '@/lib/chat-type'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { type RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
-import { Copy, Iconify, Loader2, ui } from '@everstack/ui'
+import { Iconify, Loader2, ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
+import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import dayjs from 'dayjs'
-import relativeTime from 'dayjs/plugin/relativeTime'
 import { useState, useRef, useEffect } from 'react'
 import { ProviderDisplay } from '../providers/provider-icon'
 import { cn } from '@everstack/utils/functions/cn'
-import { ChevronDown, ChevronUp, Check } from 'lucide-react'
+import { Check } from 'lucide-react'
+import { NavigationButtons } from '../common/navigation-buttons'
 import { Route } from '@/routes/observability/logs'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
-
-dayjs.extend(relativeTime)
+import { useNavigate } from '@tanstack/react-router'
+import { ExternalLink } from 'lucide-react'
 
 const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle, Badge, Button, Tooltip, TooltipProvider } = ui
-
-// Format timestamp to relative time
-function formatTimestamp(timestamp: any): string {
-    if (!timestamp) return 'N/A'
-    // Handle protobuf Timestamp type (has .seconds property)
-    const date = timestamp.seconds ? new Date(Number(timestamp.seconds) * 1000) : new Date(timestamp)
-    return dayjs(date).fromNow()
-}
 
 // Format milliseconds to human-readable
 function formatLatency(ms: number | bigint): string {
@@ -58,6 +51,8 @@ export const LogsTable = ({
     hasInstanceData?: boolean
 }) => {
     const navigate = Route.useNavigate()
+    const search = Route.useSearch()
+    const navigateToTraces = useNavigate()
     const selectedLogId = selectedLogIdProp || null
     const isExpanded = !!selectedLogId
     const [isCopied, setIsCopied] = useState(false)
@@ -125,6 +120,26 @@ export const LogsTable = ({
         setTimeout(() => setIsCopied(false), 2000)
     }
 
+    const handleViewTrace = () => {
+        if (currentLog?.correlationId) {
+            // Preserve current search params (live and range) when navigating to traces
+            const searchParams = {
+                live: search.live || 'true',
+                range: search.range || '15m'
+            }
+
+            // Always navigate with correlationId to fetch all traces in the range
+            // The traces page will auto-select the matching trace
+            navigateToTraces({
+                to: '/observability/traces',
+                search: {
+                    ...searchParams,
+                    correlationId: currentLog.correlationId
+                }
+            })
+        }
+    }
+
     // Keyboard navigation
     useKeyboardKeys(
         ['ArrowUp', 'ArrowDown'],
@@ -161,7 +176,7 @@ export const LogsTable = ({
             width: 'minmax(120px, 0.8fr)',
             render: (log: RequestLog) => (
                 <span className='text-sm text-white/70'>
-                    {formatTimestamp(log.timestamp)}
+                    {formatRelativeTime(log.timestamp)}
                 </span>
             ),
         },
@@ -261,7 +276,7 @@ export const LogsTable = ({
                         ) : isLiveMode && !isLoading && pageLogs.length === 0 ? (
                             <div className='flex items-center justify-center h-full space-x-2'>
                                 <Loader2 className='w-4 h-4 animate-spin text-white/70' />
-                                <span className='text-white/70'>Waiting for logs...</span>
+                                <span className='text-white/70'>Listening for logs...</span>
                             </div>
                         ) : pageLogs.length === 0 && !isLoading ? (
                             <div className='flex items-center justify-center h-full space-x-2'>
@@ -287,63 +302,60 @@ export const LogsTable = ({
                 <SheetContent side='right' className='min-w-1/2 max-h-[100vh] overflow-y-auto scrollbar-macos'>
                     <SheetHeader className='w-full'>
                         <div className='flex items-center justify-between w-full'>
-                            <SheetTitle>
-                                {currentLog && (
-                                    <>
-                                        <div className='flex items-center justify-start gap-2 py-2.5 text-sm text-white font-semibold'>
-                                            <div className='flex items-center border border-white/10 rounded-sm px-2 py-0.5 gap-2'>
-                                                <Iconify.Icon icon="tabler:logs" className='size-4 text-white/90' />
-                                                <span className='text-white/90 text-sm'>Log</span>
+                            <SheetTitle className='w-full'>
+                                <TooltipProvider>
+                                    {currentLog && (
+                                        <div className='flex items-center justify-between w-full'>
+                                            <div className='flex items-center justify-start py-2.5 text-sm text-white font-semibold'>
+                                                <div className='flex items-center gap-2 mr-2'>
+                                                    <NavigationButtons
+                                                        canGoPrevious={canGoPrevious}
+                                                        canGoNext={canGoNext}
+                                                        onPrevious={handlePrevious}
+                                                        onNext={handleNext}
+                                                        previousLabel='Previous Log'
+                                                        nextLabel='Next Log'
+                                                        iconClassName='size-3'
+                                                    />
+                                                </div>
+                                                {currentLog?.correlationId && (
+                                                    <Tooltip content={
+                                                        <div className='flex items-center gap-2 px-2 py-1'>
+                                                            <span className='text-white/90 text-xs'>Copy Log ID</span>
+                                                        </div>
+                                                    }>
+                                                        <div className='flex items-center gap-2'>
+                                                            <Badge variant='secondary' className='text-xs rounded-sm py-1.5 cursor-pointer' onClick={() => handleCopy(currentLog.correlationId)}>
+                                                                <span className='text-white/90 text-xs'>{currentLog.correlationId}</span>
+                                                            </Badge>
+                                                            {isCopied && (
+                                                                <Check className='size-3 text-green-500' />
+                                                            )}
+                                                        </div>
+                                                    </Tooltip>
+                                                )}
                                             </div>
-                                            {currentLog && <div className='text-white/90 text-sm'>
-                                                {currentLog.correlationId}
-                                            </div>}
-                                            {/* copy correlation id and show check icon if copied */}
-                                            <div>
-                                                {isCopied ? <Check className='size-3 text-green-500' /> : <Copy className='size-3 text-white/90 cursor-pointer' onClick={() => handleCopy(currentLog?.correlationId || '')} />}
-                                            </div>
+                                            <Tooltip content={
+                                                <div className='flex items-center gap-2 px-2 py-1'>
+                                                    <span className='text-white/90 text-xs'>View Full Trace</span>
+                                                </div>
+                                            }>
+                                                {currentLog?.correlationId && (
+                                                    <Button
+                                                        variant='secondary'
+                                                        size='sm'
+                                                        onClick={handleViewTrace}
+                                                        className='flex items-center gap-2 mr-2'
+                                                    >
+                                                        <ExternalLink className='size-3' />
+                                                    </Button>
+                                                )}
+                                            </Tooltip>
                                         </div>
-                                    </>
-                                )}
+                                    )}
+                                </TooltipProvider>
+
                             </SheetTitle>
-                            <div className='flex items-center gap-2 mr-2'>
-                                <TooltipProvider>
-                                    <Tooltip content={
-                                        <div className='flex items-center gap-2 px-2 py-1'>
-                                            <span className='text-white/90 text-xs'>Previous log</span>
-                                            <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 border border-white/20 rounded'>↑</kbd>
-                                        </div>
-                                    }>
-                                        <Button
-                                            variant='secondary'
-                                            size='sm'
-                                            disabled={!canGoPrevious}
-                                            onClick={handlePrevious}
-                                            tabIndex={-1}
-                                        >
-                                            <ChevronUp className='size-4' />
-                                        </Button>
-                                    </Tooltip>
-                                </TooltipProvider>
-                                <TooltipProvider>
-                                    <Tooltip content={
-                                        <div className='flex items-center gap-2 px-2 py-1'>
-                                            <span className='text-white/90 text-xs'>Next log</span>
-                                            <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 border border-white/20 rounded'>↓</kbd>
-                                        </div>
-                                    }>
-                                        <Button
-                                            variant='secondary'
-                                            size='sm'
-                                            disabled={!canGoNext}
-                                            onClick={handleNext}
-                                            tabIndex={-1}
-                                        >
-                                            <ChevronDown className='size-4' />
-                                        </Button>
-                                    </Tooltip>
-                                </TooltipProvider>
-                            </div>
                         </div>
                     </SheetHeader>
                     <SheetBody>
@@ -499,18 +511,29 @@ export const LogsTable = ({
                                 )}
 
                                 {/* Trace Information */}
-                                {currentLog.traceId && (
+                                {(currentLog.traceId || currentLog.correlationId) && (
                                     <div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-                                        <h3 className='text-sm font-semibold text-white/80'>Trace Information</h3>
+                                        <div className='flex items-center justify-between'>
+                                            <h3 className='text-sm font-semibold text-white/80'>Trace Information</h3>
+
+                                        </div>
                                         <div className='space-y-2 text-sm'>
-                                            <div>
-                                                <div className='text-white/50 text-xs'>Trace ID</div>
-                                                <div className='text-white/90 font-mono text-xs break-all'>{currentLog.traceId}</div>
-                                            </div>
+                                            {currentLog.traceId && (
+                                                <div>
+                                                    <div className='text-white/50 text-xs'>Trace ID</div>
+                                                    <div className='text-white/90 font-mono text-xs break-all'>{currentLog.traceId}</div>
+                                                </div>
+                                            )}
                                             {currentLog.spanId && (
                                                 <div>
                                                     <div className='text-white/50 text-xs'>Span ID</div>
                                                     <div className='text-white/90 font-mono text-xs break-all'>{currentLog.spanId}</div>
+                                                </div>
+                                            )}
+                                            {currentLog.correlationId && (
+                                                <div>
+                                                    <div className='text-white/50 text-xs'>Correlation ID</div>
+                                                    <div className='text-white/90 font-mono text-xs break-all'>{currentLog.correlationId}</div>
                                                 </div>
                                             )}
                                         </div>

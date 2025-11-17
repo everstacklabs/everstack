@@ -1,5 +1,6 @@
 import { Route } from '@/routes/observability/traces'
 import { ObservabilityControls } from '@/components/common/observability-controls'
+import type { TimeRangePreset } from '@/stores/logs-store'
 
 interface TracesControlsProps {
     isLoading?: boolean
@@ -12,7 +13,7 @@ export function TracesControls({ isLoading, onRefresh }: TracesControlsProps) {
 
     // Parse URL params
     const isLiveMode = search.live === 'true'
-    const timeRange = search.range as any
+    const timeRange = search.range as TimeRangePreset
 
     return (
         <ObservabilityControls

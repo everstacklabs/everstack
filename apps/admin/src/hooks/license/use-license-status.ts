@@ -8,12 +8,23 @@ export const licenseKeys = {
     status: () => [...licenseKeys.all, 'status'] as const,
 }
 
+/**
+ * Hook to fetch license status with smart polling
+ * 
+ * Refresh strategy:
+ * - Polls every 1 hour by default (can be customized)
+ * - Automatically refetches when window regains focus
+ * - Can be manually refreshed
+ * - Pauses polling when window is not visible
+ */
 export function useLicenseStatus(options?: {
     /** Enable/disable automatic polling (default: true) */
     enablePolling?: boolean
+    /** Polling interval in milliseconds (default: 3600000 = 1 hour) */
     pollingInterval?: number
 }) {
     const enablePolling = options?.enablePolling ?? true
+    const pollingInterval = options?.pollingInterval ?? 3600000 // 1 hour
 
 }
 

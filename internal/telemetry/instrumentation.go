@@ -4,10 +4,19 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 )
+
+// addCorrelationIDToSpan extracts correlation_id from context and adds it to the span
+// if present. This enables log-to-trace linking via correlation_id.
+func addCorrelationIDToSpan(ctx context.Context, span trace.Span) {
+	if correlationID := correlation.GetCorrelationID(ctx); correlationID != "" {
+		span.SetAttributes(attribute.String("correlation_id", correlationID))
+	}
+}
 
 // StartGatewaySpan starts a new trace span for gateway operations
 // Follows Portkey/Bifrost pattern for LLM gateway tracing
@@ -27,6 +36,9 @@ func StartGatewaySpan(ctx context.Context, name string, opts ...trace.SpanStartO
 	// Apply trace context if available
 	traceCtx := GetTraceContext(ctx)
 	traceCtx.ApplyToSpan(span)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
 
 	return ctx, span
 }
@@ -50,7 +62,12 @@ func StartProviderSpan(ctx context.Context, provider, model string, opts ...trac
 	allOpts = append(allOpts, opts...)
 
 	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
-	return tracer.Start(ctx, spanName, allOpts...)
+	ctx, span := tracer.Start(ctx, spanName, allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
 }
 
 // StartEmbeddingSpan starts a span for embedding operations
@@ -66,7 +83,12 @@ func StartEmbeddingSpan(ctx context.Context, model string, inputCount int, opts 
 	allOpts = append(allOpts, opts...)
 
 	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
-	return tracer.Start(ctx, "gateway.embeddings", allOpts...)
+	ctx, span := tracer.Start(ctx, "gateway.embeddings", allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
 }
 
 // StartStreamChunkSpan starts a span for individual streaming chunks
@@ -74,7 +96,7 @@ func StartEmbeddingSpan(ctx context.Context, model string, inputCount int, opts 
 // Stream chunks are marked as EVENT type
 func StartStreamChunkSpan(ctx context.Context, chunkIndex int) (context.Context, trace.Span) {
 	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
-	return tracer.Start(ctx, "stream.chunk",
+	ctx, span := tracer.Start(ctx, "stream.chunk",
 		trace.WithSpanKind(trace.SpanKindInternal),
 		WithObservationType(ObservationTypeEvent),
 		WithObservationLevel(ObservationLevelDebug),
@@ -82,6 +104,11 @@ func StartStreamChunkSpan(ctx context.Context, chunkIndex int) (context.Context,
 			attribute.Int("llm.stream.chunk_index", chunkIndex),
 		),
 	)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
 }
 
 // StartFallbackSpan starts a child span for fallback attempts
@@ -99,24 +126,34 @@ func StartFallbackSpan(ctx context.Context, attempt int, reason string, opts ...
 	allOpts = append(allOpts, opts...)
 
 	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
-	return tracer.Start(ctx, spanName, allOpts...)
+	ctx, span := tracer.Start(ctx, spanName, allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
 }
 
 // StartKeyRotationSpan starts a span for key rotation attempts
 func StartKeyRotationSpan(ctx context.Context, provider string) (context.Context, trace.Span) {
 	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
-	return tracer.Start(ctx, "key.rotation",
+	ctx, span := tracer.Start(ctx, "key.rotation",
 		trace.WithSpanKind(trace.SpanKindInternal),
 		trace.WithAttributes(
 			attribute.String("llm.provider", provider),
 		),
 	)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
 }
 
 // StartModelResolutionSpan starts a span for model routing/resolution
 func StartModelResolutionSpan(ctx context.Context, requestedModel string) (context.Context, trace.Span) {
 	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
-	return tracer.Start(ctx, "gateway.model.resolution",
+	ctx, span := tracer.Start(ctx, "gateway.model.resolution",
 		trace.WithSpanKind(trace.SpanKindInternal),
 		WithObservationType(ObservationTypeSpan),
 		WithObservationLevel(ObservationLevelDefault),
@@ -124,26 +161,41 @@ func StartModelResolutionSpan(ctx context.Context, requestedModel string) (conte
 			attribute.String("model.requested", requestedModel),
 		),
 	)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
 }
 
 // StartRequestNormalizationSpan starts a span for request normalization and validation
 func StartRequestNormalizationSpan(ctx context.Context) (context.Context, trace.Span) {
 	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
-	return tracer.Start(ctx, "gateway.request.normalize",
+	ctx, span := tracer.Start(ctx, "gateway.request.normalize",
 		trace.WithSpanKind(trace.SpanKindInternal),
 		WithObservationType(ObservationTypeSpan),
 		WithObservationLevel(ObservationLevelDefault),
 	)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
 }
 
 // StartResponseProcessingSpan starts a span for response processing
 func StartResponseProcessingSpan(ctx context.Context) (context.Context, trace.Span) {
 	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
-	return tracer.Start(ctx, "gateway.response.process",
+	ctx, span := tracer.Start(ctx, "gateway.response.process",
 		trace.WithSpanKind(trace.SpanKindInternal),
 		WithObservationType(ObservationTypeSpan),
 		WithObservationLevel(ObservationLevelDefault),
 	)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
 }
 
 // Convenience wrappers for common attributes

@@ -318,7 +318,6 @@ gateway:
           api_key: ""
           base_url: https://api.anthropic.com/v1
           max_tokens: 4096
-          default: true
           default_alias: claude-3-5-haiku-20241022
         - provider: cohere
           model:
@@ -326,6 +325,13 @@ gateway:
           base_url: https://api.cohere.com
           max_tokens: 4096
           default_alias: command-a-03-2025
+        - provider: openai
+          model:
+            - gpt-4o
+          api_key: ${OPENAI_API_KEY}
+          base_url: https://api.openai.com/v1
+          max_tokens: 4096
+          default: true
     # Gateway-level rate limiting (safety net)
     rate_limit: # MF_MODELS_CONFIG
         enabled: true # MF_RATE_LIMIT_ENABLED

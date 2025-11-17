@@ -12,6 +12,7 @@ import type {
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import {
     GetTraceByIDRequestSchema,
+    GetTraceRequestSchema,
     GetTraceTreeRequestSchema,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
@@ -37,7 +38,9 @@ export async function* streamTraces(
 ): AsyncGenerator<Trace, void, unknown> {
     const stream = tracesClient.listTraces(req, { signal: opts?.signal })
     for await (const trace of stream) {
-        yield trace
+        if (trace) {
+            yield trace
+        }
     }
 }
 
@@ -45,6 +48,12 @@ export async function getTraceByID(traceId: string, opts?: { signal?: AbortSigna
     const req = create(GetTraceByIDRequestSchema, { traceId })
     const response = await tracesClient.getTraceByID(req, { signal: opts?.signal })
     return response.spans
+}
+
+export async function getTrace(traceId: string, opts?: { signal?: AbortSignal }): Promise<Trace | null> {
+    const req = create(GetTraceRequestSchema, { traceId })
+    const response = await tracesClient.getTrace(req, { signal: opts?.signal })
+    return response.trace || null
 }
 
 export async function getTraceTree(traceId: string, opts?: { signal?: AbortSignal }): Promise<SpanTreeNode | null> {

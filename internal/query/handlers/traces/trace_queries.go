@@ -38,15 +38,16 @@ func (q GetTraceByIDQuery) Validate() error {
 // ListTracesQuery searches traces with filtering
 type ListTracesQuery struct {
 	query.BaseQuery
-	TenantID   string    `json:"tenant_id,omitempty"`
-	StartTime  time.Time `json:"start_time,omitempty"`
-	EndTime    time.Time `json:"end_time,omitempty"`
-	Model      string    `json:"model,omitempty"`
-	Provider   string    `json:"provider,omitempty"`
-	StatusCode string    `json:"status_code,omitempty"` // "OK", "ERROR"
+	TenantID      string    `json:"tenant_id,omitempty"`
+	StartTime     time.Time `json:"start_time,omitempty"`
+	EndTime       time.Time `json:"end_time,omitempty"`
+	Model         string    `json:"model,omitempty"`
+	Provider      string    `json:"provider,omitempty"`
+	StatusCode    string    `json:"status_code,omitempty"`    // "OK", "ERROR"
+	CorrelationID string    `json:"correlation_id,omitempty"` // Filter by correlation_id from SpanAttributes
 }
 
-func NewListTracesQuery(tenantID string, startTime, endTime time.Time, model, provider, statusCode, userID, traceID string) *ListTracesQuery {
+func NewListTracesQuery(tenantID string, startTime, endTime time.Time, model, provider, statusCode, correlationID, userID, traceID string) *ListTracesQuery {
 	return &ListTracesQuery{
 		BaseQuery: query.BaseQuery{
 			ID:        uuid.New().String(),
@@ -55,12 +56,13 @@ func NewListTracesQuery(tenantID string, startTime, endTime time.Time, model, pr
 			TraceID:   traceID,
 			Limit:     100, // Default limit
 		},
-		TenantID:   tenantID,
-		StartTime:  startTime,
-		EndTime:    endTime,
-		Model:      model,
-		Provider:   provider,
-		StatusCode: statusCode,
+		TenantID:      tenantID,
+		StartTime:     startTime,
+		EndTime:       endTime,
+		Model:         model,
+		Provider:      provider,
+		StatusCode:    statusCode,
+		CorrelationID: correlationID,
 	}
 }
 
@@ -106,6 +108,33 @@ func NewGetTraceTreeQuery(traceID, userID, traceIDForTracking string) *GetTraceT
 func (q GetTraceTreeQuery) QueryType() string { return "GetTraceTree" }
 
 func (q GetTraceTreeQuery) Validate() error {
+	if q.TraceID == "" {
+		return fmt.Errorf("trace_id cannot be empty")
+	}
+	return nil
+}
+
+// GetTraceQuery retrieves a single aggregated Trace by ID
+type GetTraceQuery struct {
+	query.BaseQuery
+	TraceID string `json:"trace_id"`
+}
+
+func NewGetTraceQuery(traceID, userID, traceIDForTracking string) *GetTraceQuery {
+	return &GetTraceQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceIDForTracking,
+		},
+		TraceID: traceID,
+	}
+}
+
+func (q GetTraceQuery) QueryType() string { return "GetTrace" }
+
+func (q GetTraceQuery) Validate() error {
 	if q.TraceID == "" {
 		return fmt.Errorf("trace_id cannot be empty")
 	}

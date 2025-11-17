@@ -16,7 +16,7 @@ function Vault() {
     return (
         <div className='flex flex-col h-full w-full'>
             {/* Table */}
-            <div className='min-h-0 rounded-md h-full justify-center items-center overflow-hidden flex flex-col'>
+            <div className='min-h-0 h-full justify-center items-center overflow-hidden flex flex-col'>
                 {isLoading ? (
                     <div className='flex-1 flex items-center justify-center text-white/70'>
                         <Loader loaderText='Loading API keys...' />

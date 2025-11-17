@@ -112,14 +112,13 @@ export function useStreamingQuery<T>({
 
             return acc
         },
-        refetchOnWindowFocus: false,
         refetchOnMount: false, // Don't refetch on mount - rely on cache
         enabled: true,
         // Data never goes stale - only refetch on manual refresh or query key change
         // This prevents expensive re-queries when switching routes
         staleTime: queryOptions.staleTime ?? Infinity,
-        // Keep cache for 5 minutes to persist data across route switches
-        gcTime: queryOptions.gcTime ?? 5 * 60 * 1000,
+        // Use global gcTime (30 minutes) to persist data across route switches
+        gcTime: queryOptions.gcTime ?? 30 * 60 * 1000,
         // Always keep previous data to prevent flashing during route switches
         placeholderData: keepPreviousData,
     })

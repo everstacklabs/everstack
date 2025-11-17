@@ -24,6 +24,7 @@ import (
 	errorRatesHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/error_rates"
 	realTimeHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/real_time"
 	tracesQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
+	enhancedHandler "github.com/everstacklabs/everstack/internal/query/handlers/traces/enhanced"
 	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
 	"github.com/jmoiron/sqlx"
 )
@@ -227,8 +228,12 @@ func (s *System) RegisterTraceHandlers(conn clickhouse.Conn) error {
 
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewListTracesHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewTraceByIDHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewGetTraceHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewTraceTreeHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewTraceStatsHandler(conn))
+
+	// Register enhanced observability handlers
+	s.QueryBus.RegisterHandler(enhancedHandler.NewEnhancedObservationHandler(conn))
 
 	logger.Debug("Trace query handlers registered with native ClickHouse connection")
 	return nil

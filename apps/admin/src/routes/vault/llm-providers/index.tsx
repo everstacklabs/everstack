@@ -124,7 +124,7 @@ function LLMProvidersPage() {
         .sort((a, b) => (a.catalog?.displayName || '').localeCompare(b.catalog?.displayName || ''))
 
     return (
-        <div className='flex flex-col w-full px-2'>
+        <div className='flex flex-col w-full px-6 py-4'>
             {/* Loading State */}
             {isLoading && (
                 <div className='flex-1 flex items-center justify-center'>

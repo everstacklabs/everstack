@@ -181,7 +181,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
         {
             id: 'actions',
             header: '',
-            width: '100px',
+            width: '30px',
             render: (apiKey: ApiKey) => (
                 <div className='flex items-center gap-2 justify-center'>
                     <button
@@ -206,7 +206,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
     ];
 
     return (
-        <div className="flex-1 min-h-0 w-full h-full rounded-md border border-brand-main-600 overflow-hidden flex flex-col">
+        <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
             <ResponsiveTable
                 columns={columns}
                 data={filteredApiKeys}

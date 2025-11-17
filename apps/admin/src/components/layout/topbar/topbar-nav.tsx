@@ -13,10 +13,10 @@ export function TopbarNav() {
 
     return (
         <header className={cn(
-            'w-full border-b-[1px] backdrop-blur-2xl border-brand-main-500 rounded-t-lg min-h-12 flex items-center justify-between',
-            'sticky top-0 z-10 py-1',
+            'w-full border-b backdrop-blur-2xl border-brand-main-600 min-h-14 flex items-center justify-between',
+            'sticky top-0 z-10 py-0.5',
         )}>
-            <div className="mx-auto px-3 py-1.5 w-full">
+            <div className={cn("mx-auto pl-1 pr-2 py-1.5 w-full")}>
                 <div className="flex justify-between items-center">
                     <div className="flex items-center">
                         <button

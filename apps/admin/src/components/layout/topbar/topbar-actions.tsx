@@ -5,6 +5,7 @@ import { type TopbarAction } from './types'
 import { SearchAction, FilterAction, ButtonAction, CustomAction } from './action-components'
 import { routeActions } from './routes'
 import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
+import { cn } from '@everstack/utils/functions/cn'
 
 export function TopbarActions() {
     const { pathname } = useLocation()
@@ -13,7 +14,7 @@ export function TopbarActions() {
     // Get action groups for current route
     const currentGroups = useMemo(() => {
         // Split pathname into parts (e.g., '/vault/api-keys' => ['/vault', '/api-keys'])
-        const pathParts = pathname.split('/').filter(Boolean)
+        const pathParts = pathname.split('/')?.filter(Boolean)
 
         if (pathParts.length === 0) return []
 
@@ -55,12 +56,12 @@ export function TopbarActions() {
         if (currentGroups.length === 0) return null
 
         return (
-            <div className="flex items-center gap-4 pr-2 w-full">
+            <div className={cn("flex items-center gap-4 pr-2 w-full")}>
                 {/* Title and Search/Filters section */}
                 <div className="flex items-center justify-between gap-4 flex-1">
                     {/* Page title */}
                     {currentGroups[0]?.title && (
-                        <div className="flex items-center ml-2 text-lg font-semibold text-white">
+                        <div className="flex items-center ml-2 pt-0.5 text-lg font-semibold text-white">
                             {currentGroups[0].title}
                         </div>
                     )}
@@ -68,25 +69,25 @@ export function TopbarActions() {
                     {/* Search and Filter actions */}
                     <div className="flex items-center gap-3">
                         {currentGroups.flatMap(group =>
-                            group.actions.filter(action =>
+                            group && group.actions && group?.actions?.filter(action =>
                                 action.type === 'search' || action.type === 'filter'
                             )
-                        ).map(renderAction)}
+                        ).map(action => action && renderAction(action))}
                     </div>
                 </div>
 
                 {/* Button actions */}
                 <div className="flex items-center gap-2">
                     {currentGroups.flatMap(group =>
-                        group.actions.filter(action => action.type === 'button')
-                    ).map(renderAction)}
+                        group && group.actions && group?.actions?.filter(action => action.type === 'button')
+                    ).map(action => action && renderAction(action))}
                 </div>
             </div>
         )
     }, [currentGroups, renderAction])
 
     return (
-        <div className='flex items-center justify-end w-full'>
+        <div className={cn('flex items-center justify-end w-full')}>
             {renderActionGroups}
 
             {/* Global dialogs */}

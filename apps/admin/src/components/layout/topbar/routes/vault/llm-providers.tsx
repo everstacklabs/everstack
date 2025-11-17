@@ -1,7 +1,7 @@
 import { Iconify } from '@everstack/ui/icons'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 
-export const vaultLlmProvidersActions: ActionGroup[] = [
+export const VaultLlmProvidersActions: ActionGroup[] = [
     {
         title: 'LLM Providers',
         actions: [

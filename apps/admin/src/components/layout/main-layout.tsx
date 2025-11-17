@@ -7,7 +7,7 @@ type MainLayoutProps = PropsWithChildren<{}>
 export function MainLayout({ children }: MainLayoutProps) {
     return (
         <MainNav sidebar={AppSidebarNav}>
-            <main className="flex-1 min-h-0 flex flex-col p-4 overflow-y-auto scrollbar-macos">
+            <main className="flex-1 min-h-0 flex flex-col overflow-y-auto scrollbar-macos">
                 {children}
             </main>
         </MainNav>

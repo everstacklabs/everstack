@@ -5,7 +5,7 @@ import { cn } from "../../lib/utils"
 
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-sm text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-brand-secondary-500/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-brand-secondary-500/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
   {
     variants: {
       variant: {
@@ -15,7 +15,7 @@ const buttonVariants = cva(
         outline:
           "border bg-brand-main-950/10 shadow-xs hover:bg-brand-main-700 hover:text-white dark:bg-brand-main-950/30 dark:border-brand-main-600 dark:hover:border-brand-main-600",
         secondary:
-          "bg-brand-main-500 font-medium text-brand-main-50 hover:text-brand-main-500 hover:bg-brand-secondary-400/90",
+          "bg-brand-main-500 font-medium text-brand-main-50 hover:text-brand-main-500 hover:bg-brand-secondary-500",
         muted:
           "hover:bg-accent hover:text-accent-foreground text-white border border-transparent bg-brand-main-700 hover:border-brand-secondary-500/10",
         ghost:

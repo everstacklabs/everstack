@@ -23,6 +23,24 @@ const router = createRouter({
   scrollRestoration: true,
   defaultStructuralSharing: true,
   defaultPreloadStaleTime: 0,
+  stringifySearch: (search) => {
+    const params = new URLSearchParams()
+    Object.entries(search as Record<string, unknown>).forEach(([key, value]) => {
+      if (value === undefined || value === null) return
+      // Avoid JSON stringifying primitives; use plain strings instead
+      params.set(key, String(value))
+    })
+    const qs = params.toString()
+    return qs ? `?${qs}` : ''
+  },
+  parseSearch: (search) => {
+    const params = new URLSearchParams(search as string)
+    const obj: Record<string, string> = {}
+    params.forEach((value, key) => {
+      obj[key] = value
+    })
+    return obj
+  },
 })
 
 // Handle trailing slash redirects on the client side

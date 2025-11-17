@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -66,7 +67,15 @@ func (qb *DefaultQueryBus) Execute(ctx context.Context, query Query) (interface{
 
 	if err != nil {
 		// Context cancellation is expected (e.g., client disconnects in historical mode)
-		// Log it as debug instead of erro
+		// Log it as debug instead of error
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			logger.WithFields(
+				"query_type", query.QueryType(),
+				"correlation_id", correlationID,
+				"elapsed_ms", elapsed.Milliseconds(),
+			).Debug("query canceled by client (expected)")
+			return nil, err
+		}
 
 		// Actual errors should still be logged as errors
 		logger.WithFields(

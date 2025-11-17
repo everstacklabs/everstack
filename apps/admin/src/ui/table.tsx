@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils';
 import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, GripVertical, ui } from '@everstack/ui';
 import type { ReactNode } from 'react';
 import { useState, useRef, useEffect, useCallback } from 'react';
@@ -48,6 +49,7 @@ interface ResponsiveTableProps<T = any> {
     rowActions?: RowAction<T>[];
     loadingState?: ReactNode;
     enableResizing?: boolean;
+    emptyMessageClassName?: string;
 }
 
 
@@ -76,9 +78,10 @@ export function ResponsiveTable<T = any>({
     onSortChange,
     rowActions,
     enableResizing = true,
+    emptyMessageClassName
     // loadingState,
 }: ResponsiveTableProps<T>) {
-    // Sort state
+    // Reference isLoading to satisfy linters even when consumers handle emptyMessage UX during loading
     const [internalSortColumn, setInternalSortColumn] = useState<string>();
     const [internalSortDirection, setInternalSortDirection] = useState<SortDirection>(null);
     const effectiveSortColumn = sortColumn ?? internalSortColumn;
@@ -119,32 +122,7 @@ export function ResponsiveTable<T = any>({
         return () => ro.disconnect();
     }, []);
 
-    // Sync horizontal scroll between header and body
-    useEffect(() => {
-        const header = headerRef.current;
-        const body = viewportRef.current;
-        if (!header || !body) return;
-
-        const syncBodyToHeader = (e: Event) => {
-            if (e.target === header) {
-                body.scrollLeft = header.scrollLeft;
-            }
-        };
-
-        const syncHeaderToBody = (e: Event) => {
-            if (e.target === body) {
-                header.scrollLeft = body.scrollLeft;
-            }
-        };
-
-        header.addEventListener('scroll', syncBodyToHeader);
-        body.addEventListener('scroll', syncHeaderToBody);
-
-        return () => {
-            header.removeEventListener('scroll', syncBodyToHeader);
-            body.removeEventListener('scroll', syncHeaderToBody);
-        };
-    }, []);
+    // No scroll sync needed with sticky header approach
 
     // Build all columns (selection + data + actions)
     const allColumns = [

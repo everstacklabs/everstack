@@ -103,7 +103,7 @@ export function ObservabilityControls({
 
     return (
         <Popover open={open} onOpenChange={setOpen}>
-            <div className={cn("flex items-center gap-3 rounded bg-brand-main-950 border border-brand-main-600/50 p-1.5 mb-1 h-12 w-full", className)}>
+            <div className={cn("flex items-center gap-2 bg-brand-main-950 border-b border-brand-main-600 px-2 py-1.5 h-12 w-full", className)}>
                 {/* Live/Pause Toggle */}
                 {showLiveToggle && (
                     <Button

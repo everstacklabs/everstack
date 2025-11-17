@@ -1,7 +1,7 @@
 import { Download } from '@everstack/ui/icons'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 
-export const observabilityTracesActions: ActionGroup[] = [
+export const ObservabilityTracesActions: ActionGroup[] = [
     {
         title: 'Traces',
         actions: [

@@ -43,12 +43,20 @@ const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
         active: pathname.startsWith('/gateway'),
     },
     {
-        name: 'Prompts Manager',
-        icon: 'ph:chat-bold',
-        description: 'Prompts Manager',
-        learnMoreHref: 'https://everstack.ai/docs/prompts',
-        href: '/prompts',
-        active: pathname.startsWith('/prompts'),
+        name: 'Evaluations',
+        icon: 'lucide:flask-conical',
+        description: 'Evaluations',
+        learnMoreHref: 'https://everstack.ai/docs/evaluations-and-experiments',
+        href: '/evaluations',
+        active: pathname.startsWith('/evaluations'),
+    },
+    {
+        name: 'Deployments',
+        icon: 'ant-design:deployment-unit-outlined',
+        description: 'Deployments',
+        learnMoreHref: 'https://everstack.ai/docs/Deployments',
+        href: '/deployments',
+        active: pathname.startsWith('/deployments'),
     },
     {
         name: 'Vault',
@@ -77,6 +85,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         title: 'Gateway',
         showNews,
         direction: 'left',
+        // backHref: '/',
         content: [
             {
                 name: 'Configs',
@@ -88,23 +97,73 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                     },
                 ],
             },
+            {
+                name: 'Registries',
+                items: [
+                    {
+                        name: 'MCP Gateway',
+                        href: '/gateway/mcp',
+                        icon: 'solar:code-outline',
+                    },
+                    {
+                        name: 'Agents',
+                        href: '/gateway/agents',
+                        icon: 'lucide:user-plus',
+                    },
+                    {
+                        name: 'Guardrails',
+                        href: '/gateway/guardrails',
+                        icon: 'hugeicons:shield-02',
+                    }
+                ],
+            }
         ],
     }),
 
-    prompts: ({ showNews }) => ({
-        title: 'Prompts Manager',
+    evaluations: ({ showNews }) => ({
+        title: 'Evaluations',
         showNews,
         direction: 'left',
         content: [
             {
-                name: 'Prompts',
+                name: 'Evaluations',
                 items: [
                     {
-                        name: 'Prompts',
-                        href: '/prompts',
-                        icon: 'ph:chat-bold',
+                        name: 'Datasets',
+                        href: '/evaluations/datasets',
+                        icon: 'lucide:database',
                     },
-                ],
+                    {
+                        name: 'Annotation Queues',
+                        href: '/evaluations/annotation-queues',
+                        icon: 'hugeicons:queue-02',
+                    },
+                    {
+                        name: 'Feedback',
+                        href: '/evaluations/feedback',
+                        icon: 'hugeicons:message-02',
+                    }
+                ]
+            },
+            {
+                name: 'Prompts Manager',
+                items: [
+                    {
+                        name: 'Prompts Library',
+                        href: '/evaluations/prompts-library',
+                        icon: 'solar:library-line-duotone',
+                    },
+                    {
+                        name: 'Playground',
+                        href: '/evaluations/playground',
+                        icon: 'fluent:play-28-regular',
+                    },
+                    {
+                        name: 'Prompt Partials',
+                        href: '/evaluations/prompt-partials',
+                        icon: 'material-symbols:radio-button-partial',
+                    }
+                ]
             },
         ],
     }),
@@ -115,18 +174,13 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         direction: 'left',
         content: [
             {
-                name: 'API Keys',
+                name: 'Keys & Providers',
                 items: [
                     {
                         name: 'API Keys',
                         href: '/vault/api-keys',
                         icon: 'ph:key-bold',
                     },
-                ],
-            },
-            {
-                name: 'LLM Providers',
-                items: [
                     {
                         name: 'LLM Providers',
                         href: '/vault/llm-providers',
@@ -137,6 +191,38 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         ],
     }),
 
+    deployments: ({ showNews }) => ({
+        title: 'Deployments',
+        showNews,
+        direction: 'left',
+        content: [
+            {
+                items: [
+                    {
+                        name: 'Studio',
+                        href: '/deployments/studio',
+                        icon: 'solar:atom-broken',
+                    },
+                    {
+                        name: 'Models',
+                        href: '/deployments/models',
+                        icon: 'lucide:rocket',
+                    },
+                    {
+                        name: 'Agent Builder',
+                        href: '/deployments/agent-builder',
+                        icon: 'tabler:atom-2',
+                    },
+                    {
+                        name: 'Functions',
+                        href: '/deployments/functions',
+                        icon: 'hugeicons:function-square',
+                    }
+                ]
+            }
+        ],
+    }),
+
     observability: ({ showNews }) => ({
         title: 'Observability',
         showNews,
@@ -144,22 +230,12 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         // backHref: '/',
         content: [
             {
-                name: 'Logs',
+                name: "Monitoring",
                 items: [
                     {
                         name: 'Logs',
                         href: '/observability/logs',
                         icon: 'tabler:logs',
-                    },
-                ],
-            },
-            {
-                name: 'Metrics',
-                items: [
-                    {
-                        name: 'Metrics',
-                        href: '/observability/metrics',
-                        icon: 'solar:chart-square-broken',
                     },
                     {
                         name: 'Traces',
@@ -169,15 +245,40 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                 ],
             },
             {
-                name: 'Events',
+                name: 'Analytics',
                 items: [
                     {
-                        name: 'Events',
-                        href: '/observability/events',
-                        icon: 'solar:list-outline',
+                        name: 'Metrics',
+                        href: '/observability/metrics',
+                        icon: 'solar:chart-square-broken',
+                    },
+                    {
+                        name: 'Reports',
+                        href: '/observability/reports',
+                        icon: 'lucide:file-text',
+                    },
+                    {
+                        name: 'Alerts',
+                        href: '/observability/alerts',
+                        icon: 'solar:bell-linear',
+                    }
+                ]
+            },
+            {
+                name: "Segments",
+                items: [
+                    {
+                        name: 'Sessions',
+                        href: '/observability/sessions',
+                        icon: 'lucide:user-plus',
+                    },
+                    {
+                        name: 'Users',
+                        href: '/observability/users',
+                        icon: 'lucide:user-plus',
                     },
                 ],
-            },
+            }
         ],
     }),
 
@@ -203,6 +304,11 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         icon: 'ph:globe',
                     },
                     {
+                        name: 'Members',
+                        href: '/settings/members',
+                        icon: 'ph:users-bold'
+                    },
+                    {
                         name: 'Integrations',
                         href: '/settings/integrations',
                         icon: 'ri:apps-line',
@@ -221,6 +327,16 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         name: 'Catalog',
                         href: '/settings/catalog',
                         icon: 'hugeicons:catalogue',
+                    },
+                ],
+            },
+            {
+                name: "System Events",
+                items: [
+                    {
+                        name: 'Events',
+                        href: '/settings/events',
+                        icon: 'solar:list-outline',
                     },
                 ],
             }

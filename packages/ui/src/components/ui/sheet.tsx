@@ -84,7 +84,7 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
         className={cn("flex", className)}
         {...props}
       />
-      <SheetPrimitive.Close className="hover:bg-white/10 rounded-sm p-1 opacity-70 transition-opacity hover:opacity-100 focus:ring-0 focus:ring-white/20 focus:ring-offset-0 focus:outline-hidden disabled:pointer-events-none z-10">
+      <SheetPrimitive.Close className="hover:bg-white/10 rounded-sm p-1.5 opacity-70 transition-opacity hover:opacity-100 focus:ring-0 focus:ring-white/20 focus:ring-offset-0 focus:outline-hidden disabled:pointer-events-none z-10">
         <XIcon className="size-4" />
         <span className="sr-only">Close</span>
       </SheetPrimitive.Close>

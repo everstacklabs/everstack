@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
+	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -25,6 +26,10 @@ type TraceContext struct {
 
 	// Model parameters (for LLM requests)
 	ModelParameters map[string]interface{}
+
+	// Step tracking for execution ordering
+	currentStep uint32
+	mu          sync.Mutex // Protect step counter
 }
 
 // traceContextKeyType is a private type for trace context keys
@@ -168,4 +173,25 @@ func BuildTraceContextFromRequest(
 		Metadata:        metadata,
 		ModelParameters: make(map[string]interface{}),
 	}
+}
+
+// NextStep atomically increments and returns the next step number
+func (tc *TraceContext) NextStep() uint32 {
+	if tc == nil {
+		return 0
+	}
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	tc.currentStep++
+	return tc.currentStep
+}
+
+// GetCurrentStep returns the current step number without incrementing
+func (tc *TraceContext) GetCurrentStep() uint32 {
+	if tc == nil {
+		return 0
+	}
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	return tc.currentStep
 }

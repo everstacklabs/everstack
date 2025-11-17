@@ -76,7 +76,7 @@ export function ProviderCard({ provider, onConfigure, onToggle, onDelete, onTogg
                         </Badge>
                     )}
                     {!isConfigured && (
-                        <Badge variant="outline" className="rounded-sm px-1 py-0.5 text-xs border-brand-main-400">
+                        <Badge variant="outline" className="rounded-sm px-1 py-0.5 text-xs border-brand-main-400 text-white/60">
                             Not Configured
                         </Badge>
                     )}

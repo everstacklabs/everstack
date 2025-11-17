@@ -3,6 +3,7 @@ package traces
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -85,6 +86,11 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 		return nil, fmt.Errorf("error iterating spans: %w", err)
 	}
 
+	// Ensure we return a non-nil slice even if empty
+	if spans == nil {
+		spans = []query.SpanReadModel{}
+	}
+
 	return spans, nil
 }
 
@@ -138,6 +144,11 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		args = append(args, listQuery.Provider)
 	}
 
+	if listQuery.CorrelationID != "" {
+		whereConditions = append(whereConditions, "SpanAttributes['correlation_id'] = ?")
+		args = append(args, listQuery.CorrelationID)
+	}
+
 	// Build final query from otel_traces directly with aggregation (includes rich trace fields)
 	// Note: Rich fields (input/output/params) extracted only from root spans to minimize overhead
 	sqlQuery := fmt.Sprintf(`
@@ -173,6 +184,14 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 
 	rows, err := h.conn.Query(ctx, sqlQuery, args...)
 	if err != nil {
+		// Context canceled is expected when client disconnects (e.g., historical mode or mode switch)
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			logger.WithFields("query_type", listQuery.QueryType()).Debug("query canceled by client (expected)")
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, err
+		}
 		logger.WithFields("error", err.Error()).Error("failed to list traces")
 		return nil, fmt.Errorf("failed to list traces: %w", err)
 	}
@@ -180,6 +199,12 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 
 	var traces []query.TraceReadModel
 	for rows.Next() {
+		// Check for context cancellation during iteration
+		if ctx.Err() != nil {
+			logger.WithFields("query_type", listQuery.QueryType()).Debug("query canceled by client during iteration (expected)")
+			return nil, ctx.Err()
+		}
+
 		var trace query.TraceReadModel
 		if err := rows.Scan(
 			&trace.TraceID,
@@ -199,6 +224,14 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			&trace.TotalCost,
 			&trace.ModelParameters,
 		); err != nil {
+			// Check if error is due to context cancellation
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				logger.WithFields("query_type", listQuery.QueryType()).Debug("query canceled by client during scan (expected)")
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				return nil, err
+			}
 			logger.WithFields("error", err.Error()).Error("failed to scan trace row")
 			return nil, fmt.Errorf("failed to scan trace: %w", err)
 		}
@@ -206,10 +239,112 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	}
 
 	if err := rows.Err(); err != nil {
+		// Context canceled is expected when client disconnects
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			logger.WithFields("query_type", listQuery.QueryType()).Debug("query canceled by client (expected during iteration)")
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, err
+		}
 		return nil, fmt.Errorf("error iterating traces: %w", err)
 	}
 
+	// Ensure we return a non-nil slice even if empty
+	if traces == nil {
+		traces = []query.TraceReadModel{}
+	}
+
 	return traces, nil
+}
+
+// GetTraceHandler retrieves a single aggregated Trace by ID
+type GetTraceHandler struct {
+	conn clickhouse.Conn
+}
+
+func NewGetTraceHandler(conn clickhouse.Conn) *GetTraceHandler {
+	return &GetTraceHandler{
+		conn: conn,
+	}
+}
+
+func (h *GetTraceHandler) QueryType() string {
+	return "GetTrace"
+}
+
+func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	getTraceQuery, ok := q.(*GetTraceQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type for GetTraceHandler")
+	}
+
+	// Use the same aggregation logic as ListTracesHandler but for a single trace
+	sqlQuery := `
+		SELECT 
+			TraceId,
+			min(Timestamp) as start_time,
+			max(Timestamp) as end_time,
+			maxIf(Duration, ParentSpanId = '') as total_duration,
+			countIf(StatusCode = 'ERROR') as error_count,
+			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
+			anyIf(SpanAttributes['model.served'], SpanAttributes['model.served'] != '') as served_model,
+			anyIf(SpanAttributes['llm.model'], SpanAttributes['llm.model'] != '') as llm_model,
+			any(ResourceAttributes['tenant.id']) as tenant_id,
+			count(*) as span_count,
+			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') as trace_input,
+			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') as trace_output,
+			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
+			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
+			toFloat64OrZero(maxIf(SpanAttributes['llm.cost.total'], ParentSpanId = '')) as total_cost,
+			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
+		FROM everstack.otel_traces
+		WHERE TraceId = ?
+		GROUP BY TraceId
+	`
+
+	rows, err := h.conn.Query(ctx, sqlQuery, getTraceQuery.TraceID)
+	if err != nil {
+		logger.WithFields(
+			"trace_id", getTraceQuery.TraceID,
+			"error", err.Error(),
+		).Error("failed to get trace")
+		return nil, fmt.Errorf("failed to get trace: %w", err)
+	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		return nil, sql.ErrNoRows
+	}
+
+	var trace query.TraceReadModel
+	if err := rows.Scan(
+		&trace.TraceID,
+		&trace.StartTime,
+		&trace.EndTime,
+		&trace.TotalDuration,
+		&trace.ErrorCount,
+		&trace.RequestedModel,
+		&trace.ServedModel,
+		&trace.LLMModel,
+		&trace.TenantID,
+		&trace.SpanCount,
+		&trace.TraceInput,
+		&trace.TraceOutput,
+		&trace.UserID,
+		&trace.SessionID,
+		&trace.TotalCost,
+		&trace.ModelParameters,
+	); err != nil {
+		logger.WithFields("error", err.Error()).Error("failed to scan trace row")
+		return nil, fmt.Errorf("failed to scan trace: %w", err)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating trace: %w", err)
+	}
+
+	return trace, nil
 }
 
 // TraceTreeHandler builds hierarchical tree structure for a trace
