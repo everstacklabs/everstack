@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/retrypolicy"
 	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -110,23 +111,29 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	)
 
 	// Build normalized request with tracing
+	normStart := time.Now()
 	ctx, normSpan := telemetry.StartRequestNormalizationSpan(ctx)
 	norm := toGatewayRequest(req)
 	norm.Model = model
 
 	// Apply sampling params: database/config settings always take precedence if set
 	configSampling := base.samplingForModel(norm.Model)
+	configApplied := false
 	if configSampling.Temperature != 0 {
 		norm.Sampling.Temperature = configSampling.Temperature
+		configApplied = true
 	}
 	if configSampling.TopP != 0 {
 		norm.Sampling.TopP = configSampling.TopP
+		configApplied = true
 	}
 	if configSampling.MaxTokens != 0 {
 		norm.Sampling.MaxTokens = configSampling.MaxTokens
+		configApplied = true
 	}
 	if len(configSampling.Stop) > 0 {
 		norm.Sampling.Stop = configSampling.Stop
+		configApplied = true
 	}
 	// Presence-based defaulting: request overrides; else default to features
 	defaultStream := false
@@ -153,31 +160,28 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("messages must contain at least 1 message"))
 	}
 
-	// Add normalization details to span
-	normSpan.SetAttributes(
-		attribute.Bool("request.stream", norm.Stream),
-		attribute.Int("request.message_count", len(norm.Messages)),
-		attribute.Float64("request.temperature", norm.Sampling.Temperature),
-		attribute.Float64("request.top_p", norm.Sampling.TopP),
-		attribute.Int("request.max_tokens", norm.Sampling.MaxTokens),
-	)
+	// Use centralized attribute setters
+	// Analyze messages for rich metadata
+	msgMetadata := attrs.AnalyzeMessages(norm.Messages)
 
-	// Add model parameters as JSON for better querying
-	paramsJSON := telemetry.SerializeToJSON(map[string]interface{}{
-		"temperature": norm.Sampling.Temperature,
-		"top_p":       norm.Sampling.TopP,
-		"max_tokens":  norm.Sampling.MaxTokens,
-		"stop":        norm.Sampling.Stop,
-	})
-	if paramsJSON != "" {
-		normSpan.SetAttributes(attribute.String("llm.request.model_parameters", paramsJSON))
-	}
+	// Set request metadata
+	attrs.SetRequestMetadata(normSpan, len(norm.Messages), norm.Stream, norm.Sampling)
+
+	// Set message structure metadata
+	attrs.SetMessageStructure(normSpan, msgMetadata)
+
+	// Set business context
+	userID := base.extractUserID(ctx)
+	apiKeyHash := chat.HashAPIKey(base.extractAPIKey(ctx))
+	tenantID := "" // TODO: Extract tenant ID if available
+	attrs.SetBusinessContext(normSpan, userID, apiKeyHash, tenantID)
+
+	// Set normalization metadata
+	normDuration := time.Since(normStart).Milliseconds()
+	attrs.SetNormalizationMetadata(normSpan, normDuration, configApplied)
 
 	// Capture input at trace level (root span)
-	inputJSON := telemetry.SerializeAndTruncate(norm.Messages, 10*1024)
-	if inputJSON != "" {
-		span.SetAttributes(attribute.String("trace.input", inputJSON))
-	}
+	attrs.SetTraceInput(span, norm.Messages)
 
 	// Update trace context with model parameters
 	traceCtx = telemetry.GetTraceContext(ctx)
@@ -194,8 +198,11 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	// Validate model exists BEFORE dispatching command with tracing
 	// This prevents session.started events for model-not-found errors
 	if base.router != nil {
+		resolveStart := time.Now()
 		ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
 		provider, actualModel, err := base.router.ResolveWithContext(ctx, model)
+		resolveDuration := time.Since(resolveStart).Milliseconds()
+
 		if err != nil {
 			resolveSpan.RecordError(err)
 			resolveSpan.SetStatus(codes.Error, "model not found")
@@ -214,10 +221,20 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 			return connect.NewError(connect.CodeNotFound, err)
 		}
-		resolveSpan.SetAttributes(
-			attribute.String("model.provider", provider.Name()),
-			attribute.String("model.resolved", actualModel.ModelName),
+
+		// Use centralized setter for model resolution
+		fallbackSteps := base.fallbackPlan(ctx)
+		attrs.SetModelResolution(
+			resolveSpan,
+			model,                  // requested
+			provider.Name(),        // provider
+			actualModel.ModelName,  // resolved
+			"direct",               // strategy
+			resolveDuration,        // durationMs
+			true,                   // routerEnabled
+			len(fallbackSteps) > 0, // fallbackAvailable
 		)
+
 		resolveSpan.SetStatus(codes.Ok, "model resolved")
 		resolveSpan.End()
 	}
@@ -229,8 +246,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	}
 
 	// Operational logging (bridges to OTEL automatically via logger)
-	userID := base.extractUserID(ctx)
-	apiKeyHash := chat.HashAPIKey(base.extractAPIKey(ctx))
+	// userID and apiKeyHash already extracted earlier for span attributes
 	logger.WithFields(
 		"correlation_id", correlationID,
 		"model", model,
@@ -375,6 +391,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	resp, err := gw.HandleChat(ctx, base.router, norm)
 	if err == nil {
 		// Success - process response with tracing
+		respStart := time.Now()
 		_, respSpan := telemetry.StartResponseProcessingSpan(ctx)
 
 		latencyMs := time.Since(startTime).Milliseconds()
@@ -387,34 +404,24 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 		// Record token usage if available
 		if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
-			telemetry.RecordLLMMetrics(span,
+			// Record token usage on response processing span
+			attrs.SetLLMTokens(respSpan,
 				int64(resp.Usage.PromptTokens),
 				int64(resp.Usage.CompletionTokens),
-				0.0, // Cost calculation not implemented yet
-				latencyMs,
-			)
-
-			// Also record on response processing span
-			respSpan.SetAttributes(
-				attribute.Int64("response.prompt_tokens", int64(resp.Usage.PromptTokens)),
-				attribute.Int64("response.completion_tokens", int64(resp.Usage.CompletionTokens)),
-				attribute.Int64("response.total_tokens", int64(resp.Usage.TotalTokens)),
+				int64(resp.Usage.TotalTokens),
 			)
 		}
 
-		respSpan.SetAttributes(
-			attribute.String("response.model", resp.Model),
-			attribute.String("response.id", resp.ID),
-			attribute.Int("response.choice_count", len(resp.Choices)),
-		)
+		// Use centralized setter for response processing
+		respMetadata := attrs.AnalyzeResponse(resp)
+		respDuration := time.Since(respStart).Milliseconds()
+		attrs.SetResponseProcessing(respSpan, resp.Model, resp.ID, respMetadata, respDuration)
+
 		respSpan.SetStatus(codes.Ok, "response processed")
 		respSpan.End()
 
 		// Capture output at trace level (root span)
-		outputJSON := telemetry.SerializeAndTruncate(resp.Choices, 10*1024)
-		if outputJSON != "" {
-			span.SetAttributes(attribute.String("trace.output", outputJSON))
-		}
+		attrs.SetTraceOutput(span, resp.Choices)
 
 		span.SetStatus(codes.Ok, "success")
 		return send(toProtoResponse(resp))

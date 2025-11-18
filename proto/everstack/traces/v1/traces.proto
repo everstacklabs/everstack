@@ -50,6 +50,7 @@ message Trace {
   string session_id = 16;
   double total_cost = 17;
   string model_parameters = 18; // JSON string of model parameters
+  map<string, string> metadata = 19; // Additional metadata
 }
 
 // SpanTreeNode represents a span with its children in a hierarchical tree

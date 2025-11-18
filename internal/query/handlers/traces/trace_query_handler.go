@@ -116,7 +116,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	}
 
 	// Build dynamic WHERE clause
-	whereConditions := []string{"ParentSpanId = ''"} // Root spans only
+	whereConditions := []string{} // Aggregate all spans per trace
 	args := []interface{}{}
 
 	if listQuery.TenantID != "" {
@@ -159,15 +159,15 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			maxIf(Duration, ParentSpanId = '') as total_duration,
 			countIf(StatusCode = 'ERROR') as error_count,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
-			anyIf(SpanAttributes['model.served'], SpanAttributes['model.served'] != '') as served_model,
-			anyIf(SpanAttributes['llm.model'], SpanAttributes['llm.model'] != '') as llm_model,
+			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
+			anyIf(SpanAttributes['llm.request.model'], SpanAttributes['llm.request.model'] != '') as llm_model,
 			any(ResourceAttributes['tenant.id']) as tenant_id,
 			count(*) as span_count,
 			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') as trace_input,
 			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') as trace_output,
 			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
 			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
-			toFloat64OrZero(maxIf(SpanAttributes['llm.cost.total'], ParentSpanId = '')) as total_cost,
+			sum(toFloat64OrZero(SpanAttributes['llm.cost.total'])) as total_cost,
 			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
 		FROM everstack.otel_traces
 		WHERE %s
@@ -288,15 +288,15 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			maxIf(Duration, ParentSpanId = '') as total_duration,
 			countIf(StatusCode = 'ERROR') as error_count,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
-			anyIf(SpanAttributes['model.served'], SpanAttributes['model.served'] != '') as served_model,
-			anyIf(SpanAttributes['llm.model'], SpanAttributes['llm.model'] != '') as llm_model,
+			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
+			anyIf(SpanAttributes['llm.request.model'], SpanAttributes['llm.request.model'] != '') as llm_model,
 			any(ResourceAttributes['tenant.id']) as tenant_id,
 			count(*) as span_count,
 			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') as trace_input,
 			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') as trace_output,
 			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
 			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
-			toFloat64OrZero(maxIf(SpanAttributes['llm.cost.total'], ParentSpanId = '')) as total_cost,
+			sum(toFloat64OrZero(SpanAttributes['llm.cost.total'])) as total_cost,
 			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
 		FROM everstack.otel_traces
 		WHERE TraceId = ?

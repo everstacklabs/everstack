@@ -17,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 )
 
 type Provider struct {
@@ -46,7 +47,15 @@ func NewProvider(cfg Config) *Provider {
 	for _, v := range cfg.Models {
 		m[strings.ToLower(v)] = struct{}{}
 	}
-	return &Provider{baseURL: base, apiKey: cfg.APIKey, version: ver, client: clientx.Default(), models: m}
+
+	// Create HTTP client with instrumented transport for automatic tracing
+	cli := clientx.Default()
+	if cli.Transport == nil {
+		cli.Transport = http.DefaultTransport
+	}
+	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, "anthropic")
+
+	return &Provider{baseURL: base, apiKey: cfg.APIKey, version: ver, client: cli, models: m}
 }
 
 func (p *Provider) Name() string { return "anthropic" }

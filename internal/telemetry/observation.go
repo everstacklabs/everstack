@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -26,22 +27,22 @@ const (
 
 // WithObservationType adds observation type to span options
 func WithObservationType(obsType ObservationType) trace.SpanStartOption {
-	return trace.WithAttributes(attribute.String("observation.type", string(obsType)))
+	return trace.WithAttributes(attribute.String(attrs.ObservationType, string(obsType)))
 }
 
 // WithObservationLevel adds observation level to span options
 func WithObservationLevel(level ObservationLevel) trace.SpanStartOption {
-	return trace.WithAttributes(attribute.String("observation.level", string(level)))
+	return trace.WithAttributes(attribute.String(attrs.ObservationLevel, string(level)))
 }
 
 // SetObservationType sets the observation type on an existing span
 func SetObservationType(span trace.Span, obsType ObservationType) {
-	span.SetAttributes(attribute.String("observation.type", string(obsType)))
+	span.SetAttributes(attribute.String(attrs.ObservationType, string(obsType)))
 }
 
 // SetObservationLevel sets the observation level on an existing span
 func SetObservationLevel(span trace.Span, level ObservationLevel) {
-	span.SetAttributes(attribute.String("observation.level", string(level)))
+	span.SetAttributes(attribute.String(attrs.ObservationLevel, string(level)))
 }
 
 // DetermineObservationTypeFromSpanName infers observation type from span name
@@ -77,20 +78,20 @@ func DetermineObservationLevel(hasError bool, spanName string) ObservationLevel 
 
 // WithStepNumber adds step number to span options for execution ordering
 func WithStepNumber(step uint32) trace.SpanStartOption {
-	return trace.WithAttributes(attribute.Int("span.step", int(step)))
+	return trace.WithAttributes(attribute.Int(attrs.StepNumber, int(step)))
 }
 
 // WithNodeName adds workflow node name to span options
 func WithNodeName(node string) trace.SpanStartOption {
-	return trace.WithAttributes(attribute.String("span.node", node))
+	return trace.WithAttributes(attribute.String(attrs.NodeName, node))
 }
 
 // SetStepNumber sets the step number on an existing span
 func SetStepNumber(span trace.Span, step uint32) {
-	span.SetAttributes(attribute.Int("span.step", int(step)))
+	span.SetAttributes(attribute.Int(attrs.StepNumber, int(step)))
 }
 
 // SetNodeName sets the node name on an existing span
 func SetNodeName(span trace.Span, node string) {
-	span.SetAttributes(attribute.String("span.node", node))
+	span.SetAttributes(attribute.String(attrs.NodeName, node))
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"sync"
 
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -56,79 +57,66 @@ func GetTraceContext(ctx context.Context) *TraceContext {
 }
 
 // ApplyToSpan applies the trace context attributes to a span
+// Now uses centralized attribute constants from the registry
 func (tc *TraceContext) ApplyToSpan(span trace.Span) {
 	if tc == nil {
 		return
 	}
 
 	if tc.SessionID != "" {
-		span.SetAttributes(attribute.String("trace.session_id", tc.SessionID))
+		span.SetAttributes(attribute.String(attrs.TraceSessionID, tc.SessionID))
 	}
 
 	if tc.UserID != "" {
-		span.SetAttributes(attribute.String("trace.user_id", tc.UserID))
+		span.SetAttributes(attribute.String(attrs.TraceUserID, tc.UserID))
 	}
 
 	if tc.TraceName != "" {
-		span.SetAttributes(attribute.String("trace.name", tc.TraceName))
+		span.SetAttributes(attribute.String(attrs.TraceName, tc.TraceName))
 	}
 
 	if len(tc.Tags) > 0 {
 		// Store as JSON array string for ClickHouse compatibility
 		if tagsJSON, err := json.Marshal(tc.Tags); err == nil {
-			span.SetAttributes(attribute.String("trace.tags", string(tagsJSON)))
+			span.SetAttributes(attribute.String(attrs.TraceTags, string(tagsJSON)))
 		}
 	}
 
 	if len(tc.Metadata) > 0 {
 		if metadataJSON, err := json.Marshal(tc.Metadata); err == nil {
-			span.SetAttributes(attribute.String("trace.metadata", string(metadataJSON)))
+			span.SetAttributes(attribute.String(attrs.TraceMetadata, string(metadataJSON)))
 		}
 	}
 
 	if len(tc.ModelParameters) > 0 {
 		if paramsJSON, err := json.Marshal(tc.ModelParameters); err == nil {
-			span.SetAttributes(attribute.String("llm.request.model_parameters", string(paramsJSON)))
+			span.SetAttributes(attribute.String(attrs.LLMRequestModelParameters, string(paramsJSON)))
 		}
 	}
 }
 
 // SerializeToJSON serializes an object to JSON string, handling errors gracefully
+// Deprecated: Use attrs.SerializeToJSON() from internal/telemetry/attributes instead
 func SerializeToJSON(v interface{}) string {
-	if v == nil {
-		return ""
-	}
-
-	data, err := json.Marshal(v)
-	if err != nil {
-		return ""
-	}
-
-	return string(data)
+	return attrs.SerializeToJSON(v)
 }
 
 // TruncateString truncates a string to maxLen with an indicator if truncated
+// Deprecated: Use attrs.TruncateString() from internal/telemetry/attributes instead
 func TruncateString(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-
-	const suffix = "...[truncated]"
-	if maxLen <= len(suffix) {
-		return suffix[:maxLen]
-	}
-
-	return s[:maxLen-len(suffix)] + suffix
+	return attrs.TruncateString(s, maxLen)
 }
 
 // SerializeAndTruncate serializes to JSON and truncates if needed (default 10KB)
+// Deprecated: Use attrs.SerializeAndTruncate() from internal/telemetry/attributes instead
+// The new version supports span-aware truncation limits via SpanType
 func SerializeAndTruncate(v interface{}, maxBytes int) string {
 	if maxBytes <= 0 {
 		maxBytes = 10 * 1024 // 10KB default
 	}
-
-	jsonStr := SerializeToJSON(v)
-	return TruncateString(jsonStr, maxBytes)
+	// Backward compatibility: use raw truncation instead of SpanType
+	jsonStr := attrs.SerializeToJSON(v)
+	return attrs.TruncateString(jsonStr, maxBytes)
 }
 
 // ExtractModelParameters extracts common model parameters into a map

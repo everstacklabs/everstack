@@ -7,6 +7,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/cost"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -71,31 +72,10 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	// Add node name (provider name for now, will be workflow node later)
 	telemetry.SetNodeName(span, m.provider.Name())
 
-	// Capture request details with payload
-	span.SetAttributes(
-		attribute.String("llm.request.model", req.Model),
-		attribute.Int("llm.request.message_count", len(req.Messages)),
-		attribute.Bool("llm.request.stream", req.Stream),
-	)
-
-	// Serialize and store request messages (truncate if too large)
-	messagesJSON := telemetry.SerializeAndTruncate(req.Messages, 10*1024)
-	if messagesJSON != "" {
-		span.SetAttributes(attribute.String("llm.request.messages", messagesJSON))
-	}
-
-	// Capture model parameters from request
-	if req.Sampling.Temperature != 0 || req.Sampling.TopP != 0 || req.Sampling.MaxTokens != 0 {
-		paramsJSON := telemetry.SerializeToJSON(map[string]interface{}{
-			"temperature": req.Sampling.Temperature,
-			"top_p":       req.Sampling.TopP,
-			"max_tokens":  req.Sampling.MaxTokens,
-			"stop":        req.Sampling.Stop,
-		})
-		if paramsJSON != "" {
-			span.SetAttributes(attribute.String("llm.request.model_parameters", paramsJSON))
-		}
-	}
+	// Use centralized setters for request attributes
+	msgMetadata := attrs.AnalyzeMessages(req.Messages)
+	attrs.SetLLMRequest(span, req.Model, msgMetadata, req.Sampling)
+	attrs.SetLLMRequestPayload(span, req.Messages)
 
 	// Call actual provider
 	start := time.Now()
@@ -109,25 +89,19 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 		return gw.ChatCompletionResponse{}, err
 	}
 
-	// Record success metrics
-	span.SetAttributes(
-		attribute.String("llm.response.model", resp.Model),
-		attribute.String("llm.response.id", resp.ID),
-	)
-
-	// Serialize and store response choices
-	choicesJSON := telemetry.SerializeAndTruncate(resp.Choices, 10*1024)
-	if choicesJSON != "" {
-		span.SetAttributes(attribute.String("llm.response.choices", choicesJSON))
-	}
-
-	// Capture finish reason from first choice
-	if len(resp.Choices) > 0 {
-		span.SetAttributes(attribute.String("llm.response.finish_reason", resp.Choices[0].FinishReason))
-	}
+	// Use centralized setters for response attributes
+	respMetadata := attrs.AnalyzeResponse(resp)
+	attrs.SetLLMResponse(span, resp.Model, resp.ID, respMetadata)
+	attrs.SetLLMResponsePayload(span, resp.Choices)
 
 	// Record token usage and costs
 	if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
+		attrs.SetLLMTokens(span,
+			int64(resp.Usage.PromptTokens),
+			int64(resp.Usage.CompletionTokens),
+			int64(resp.Usage.TotalTokens),
+		)
+
 		// Calculate costs if calculator is available
 		if m.costCalculator != nil {
 			breakdown := m.costCalculator.Calculate(
@@ -137,14 +111,27 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 				int64(resp.Usage.CompletionTokens),
 			)
 
-			telemetry.RecordLLMMetricsWithCost(span,
-				int64(resp.Usage.PromptTokens),
-				int64(resp.Usage.CompletionTokens),
-				breakdown.InputCost,
-				breakdown.OutputCost,
-				breakdown.TotalCost,
+			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.TotalCost)
+
+			// Also set usage_details JSON for consistency with cost_details
+			usageDetailsJSON := attrs.SerializeToJSON(map[string]int64{
+				"input":  int64(resp.Usage.PromptTokens),
+				"output": int64(resp.Usage.CompletionTokens),
+				"total":  int64(resp.Usage.TotalTokens),
+			})
+			if usageDetailsJSON != "" {
+				span.SetAttributes(attribute.String("llm.usage_details", usageDetailsJSON))
+			}
+
+			// Calculate and record token efficiency metrics
+			attrs.SetTokenEfficiency(span,
+				int64(resp.Usage.TotalTokens),
 				latencyMs,
+				breakdown.TotalCost,
 			)
+
+			// Also record latency
+			span.SetAttributes(attribute.Int64("latency_ms", latencyMs))
 		} else {
 			// Fallback to old method without cost breakdown
 			telemetry.RecordLLMMetrics(span,
@@ -181,16 +168,15 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	}
 	telemetry.SetNodeName(span, m.provider.Name())
 
-	// Add request attributes
-	span.SetAttributes(
-		attribute.String("llm.request.model", req.Model),
-		attribute.Int("llm.request.message_count", len(req.Messages)),
-		attribute.Bool("llm.request.stream", true),
-	)
+	// Use centralized setters for request attributes
+	msgMetadata := attrs.AnalyzeMessages(req.Messages)
+	attrs.SetLLMRequest(span, req.Model, msgMetadata, req.Sampling)
+	span.SetAttributes(attribute.Bool(attrs.LLMRequestStream, true))
 
 	// Track streaming metrics
 	start := time.Now()
 	chunkCount := 0
+	totalContentLength := 0
 	var firstChunkTime time.Time
 
 	// Wrap callback to track chunks
@@ -199,6 +185,15 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			firstChunkTime = time.Now()
 		}
 		chunkCount++
+
+		// Track content length
+		for _, choice := range chunk.Choices {
+			for _, part := range choice.Delta.Content {
+				if part.Text != nil {
+					totalContentLength += len(*part.Text)
+				}
+			}
+		}
 
 		// Optionally trace individual chunks if detailed mode
 		if config.TraceStreamChunks {
@@ -216,10 +211,10 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	err := m.provider.ChatStream(ctx, req, wrappedCallback)
 	totalLatencyMs := time.Since(start).Milliseconds()
 
-	// Record streaming metrics
+	// Record streaming metrics using centralized setter
 	if chunkCount > 0 {
 		firstChunkLatencyMs := firstChunkTime.Sub(start).Milliseconds()
-		telemetry.RecordStreamingMetrics(span, chunkCount, firstChunkLatencyMs, totalLatencyMs)
+		attrs.SetLLMStreamMetrics(span, chunkCount, firstChunkLatencyMs, totalLatencyMs, totalContentLength)
 	}
 
 	if err != nil {

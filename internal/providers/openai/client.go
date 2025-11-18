@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 )
 
 // Provider implements gw.Provider for OpenAI models.
@@ -29,6 +30,13 @@ func NewProvider(cfg Config) *Provider {
 	if cli == nil {
 		cli = clientx.Default()
 	}
+
+	// Wrap the HTTP client with instrumented transport for automatic tracing
+	if cli.Transport == nil {
+		cli.Transport = http.DefaultTransport
+	}
+	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, "openai")
+
 	// BaseURL should be provided by bootstrap via provider catalog; do not hardcode here.
 	return &Provider{cfg: cfg, client: cli}
 }

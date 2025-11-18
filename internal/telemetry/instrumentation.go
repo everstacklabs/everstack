@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -14,7 +15,7 @@ import (
 // if present. This enables log-to-trace linking via correlation_id.
 func addCorrelationIDToSpan(ctx context.Context, span trace.Span) {
 	if correlationID := correlation.GetCorrelationID(ctx); correlationID != "" {
-		span.SetAttributes(attribute.String("correlation_id", correlationID))
+		span.SetAttributes(attribute.String(attrs.CorrelationID, correlationID))
 	}
 }
 
@@ -55,8 +56,8 @@ func StartProviderSpan(ctx context.Context, provider, model string, opts ...trac
 		WithObservationType(ObservationTypeGeneration), // Provider calls are generations
 		WithObservationLevel(ObservationLevelDefault),
 		trace.WithAttributes(
-			attribute.String("llm.provider", provider),
-			attribute.String("llm.model", model),
+			attribute.String(attrs.Provider, provider),
+			attribute.String(attrs.LLMRequestModel, model),
 		),
 	}
 	allOpts = append(allOpts, opts...)
@@ -75,8 +76,8 @@ func StartEmbeddingSpan(ctx context.Context, model string, inputCount int, opts 
 	allOpts := []trace.SpanStartOption{
 		trace.WithSpanKind(trace.SpanKindInternal),
 		trace.WithAttributes(
-			attribute.String("llm.operation", "embeddings"),
-			attribute.String("llm.model", model),
+			attribute.String(attrs.LLMOperation, "embeddings"),
+			attribute.String(attrs.LLMRequestModel, model),
 			attribute.Int("llm.embeddings.input_count", inputCount),
 		),
 	}
@@ -101,7 +102,7 @@ func StartStreamChunkSpan(ctx context.Context, chunkIndex int) (context.Context,
 		WithObservationType(ObservationTypeEvent),
 		WithObservationLevel(ObservationLevelDebug),
 		trace.WithAttributes(
-			attribute.Int("llm.stream.chunk_index", chunkIndex),
+			attribute.Int(attrs.LLMStreamChunkIndex, chunkIndex),
 		),
 	)
 
@@ -119,8 +120,8 @@ func StartFallbackSpan(ctx context.Context, attempt int, reason string, opts ...
 	allOpts := []trace.SpanStartOption{
 		trace.WithSpanKind(trace.SpanKindInternal),
 		trace.WithAttributes(
-			attribute.Int("fallback.attempt", attempt),
-			attribute.String("fallback.reason", reason),
+			attribute.Int(attrs.FallbackAttempt, attempt),
+			attribute.String(attrs.FallbackReason, reason),
 		),
 	}
 	allOpts = append(allOpts, opts...)
@@ -140,7 +141,7 @@ func StartKeyRotationSpan(ctx context.Context, provider string) (context.Context
 	ctx, span := tracer.Start(ctx, "key.rotation",
 		trace.WithSpanKind(trace.SpanKindInternal),
 		trace.WithAttributes(
-			attribute.String("llm.provider", provider),
+			attribute.String(attrs.Provider, provider),
 		),
 	)
 
@@ -158,7 +159,7 @@ func StartModelResolutionSpan(ctx context.Context, requestedModel string) (conte
 		WithObservationType(ObservationTypeSpan),
 		WithObservationLevel(ObservationLevelDefault),
 		trace.WithAttributes(
-			attribute.String("model.requested", requestedModel),
+			attribute.String(attrs.ModelRequested, requestedModel),
 		),
 	)
 
@@ -202,17 +203,17 @@ func StartResponseProcessingSpan(ctx context.Context) (context.Context, trace.Sp
 
 // WithModel adds model attribute to span
 func WithModel(model string) trace.SpanStartOption {
-	return trace.WithAttributes(attribute.String("model", model))
+	return trace.WithAttributes(attribute.String(attrs.LLMRequestModel, model))
 }
 
 // WithProvider adds provider attribute to span
 func WithProvider(provider string) trace.SpanStartOption {
-	return trace.WithAttributes(attribute.String("provider", provider))
+	return trace.WithAttributes(attribute.String(attrs.Provider, provider))
 }
 
 // WithTenantID adds tenant.id attribute to span
 func WithTenantID(tenantID string) trace.SpanStartOption {
-	return trace.WithAttributes(attribute.String("tenant.id", tenantID))
+	return trace.WithAttributes(attribute.String(attrs.TenantID, tenantID))
 }
 
 // WithRequestID adds request ID attribute to span
@@ -226,41 +227,41 @@ func WithSpanKind(kind trace.SpanKind) trace.SpanStartOption {
 }
 
 // WithHTTPAttributes adds HTTP-specific attributes to a span
+// Deprecated: Use attrs.SetHTTPRequest() / attrs.SetHTTPResponse() from internal/telemetry/attributes instead
+// For new code, prefer using InstrumentedTransport which automatically captures HTTP attributes
 func WithHTTPAttributes(method, url string, statusCode int) trace.SpanStartOption {
 	return trace.WithAttributes(
-		attribute.String("http.method", method),
-		attribute.String("http.url", url),
-		attribute.Int("http.status_code", statusCode),
+		attribute.String(attrs.HTTPMethod, method),
+		attribute.String(attrs.HTTPURL, url),
+		attribute.Int(attrs.HTTPStatusCode, statusCode),
 	)
 }
 
 // RecordLLMMetrics records LLM-specific metrics on a span
-// Captures token usage, cost, and latency for LLM requests
+// Deprecated: Use attrs.SetLLMTokens() from internal/telemetry/attributes instead
+// This function is kept for backward compatibility and delegates to the new implementation
 func RecordLLMMetrics(span trace.Span, inputTokens, outputTokens int64, cost float64, latencyMs int64) {
+	attrs.SetLLMTokens(span, inputTokens, outputTokens, inputTokens+outputTokens)
 	span.SetAttributes(
-		attribute.Int64("llm.tokens.input", inputTokens),
-		attribute.Int64("llm.tokens.output", outputTokens),
-		attribute.Int64("llm.tokens.total", inputTokens+outputTokens),
 		attribute.Float64("llm.cost", cost),
-		attribute.Int64("latency_ms", latencyMs),
+		attribute.Int64(attrs.LatencyMs, latencyMs),
 	)
 }
 
 // RecordLLMMetricsWithCost records LLM metrics with detailed cost breakdown
+// Deprecated: Use attrs.SetLLMTokens() + attrs.SetLLMCost() from internal/telemetry/attributes instead
+// This function is kept for backward compatibility and delegates to the new implementation
 func RecordLLMMetricsWithCost(span trace.Span, inputTokens, outputTokens int64, inputCost, outputCost, totalCost float64, latencyMs int64) {
+	// Use centralized setters
+	attrs.SetLLMTokens(span, inputTokens, outputTokens, inputTokens+outputTokens)
+	attrs.SetLLMCost(span, inputCost, outputCost, totalCost)
 	span.SetAttributes(
-		attribute.Int64("llm.tokens.input", inputTokens),
-		attribute.Int64("llm.tokens.output", outputTokens),
-		attribute.Int64("llm.tokens.total", inputTokens+outputTokens),
-		attribute.Float64("llm.cost.input", inputCost),
-		attribute.Float64("llm.cost.output", outputCost),
-		attribute.Float64("llm.cost.total", totalCost),
 		attribute.Float64("llm.cost", totalCost), // Backward compatibility
-		attribute.Int64("latency_ms", latencyMs),
+		attribute.Int64(attrs.LatencyMs, latencyMs),
 	)
 
 	// Add usage and cost details as JSON for Langfuse compatibility
-	usageDetailsJSON := SerializeToJSON(map[string]int64{
+	usageDetailsJSON := attrs.SerializeToJSON(map[string]int64{
 		"input":  inputTokens,
 		"output": outputTokens,
 		"total":  inputTokens + outputTokens,
@@ -269,7 +270,7 @@ func RecordLLMMetricsWithCost(span trace.Span, inputTokens, outputTokens int64, 
 		span.SetAttributes(attribute.String("llm.usage_details", usageDetailsJSON))
 	}
 
-	costDetailsJSON := SerializeToJSON(map[string]float64{
+	costDetailsJSON := attrs.SerializeToJSON(map[string]float64{
 		"input":  inputCost,
 		"output": outputCost,
 		"total":  totalCost,
@@ -280,20 +281,22 @@ func RecordLLMMetricsWithCost(span trace.Span, inputTokens, outputTokens int64, 
 }
 
 // RecordStreamingMetrics records streaming-specific metrics on a span
+// Deprecated: Use attrs.SetLLMStreamMetrics() from internal/telemetry/attributes instead
+// This function is kept for backward compatibility and delegates to the new implementation
 func RecordStreamingMetrics(span trace.Span, chunkCount int, firstChunkLatencyMs, totalLatencyMs int64) {
-	span.SetAttributes(
-		attribute.Int("llm.stream.chunk_count", chunkCount),
-		attribute.Int64("llm.stream.first_chunk_latency_ms", firstChunkLatencyMs),
-		attribute.Int64("llm.stream.total_latency_ms", totalLatencyMs),
-	)
+	attrs.SetLLMStreamMetrics(span, chunkCount, firstChunkLatencyMs, totalLatencyMs, 0)
 }
 
-// RecordError records an error on a span with proper status
+// RecordError records an error on a span with proper status and classification
 func RecordError(span trace.Span, err error) {
 	if err != nil {
 		span.RecordError(err)
 		span.SetAttributes(attribute.Bool("error", true))
 		span.SetStatus(codes.Error, err.Error())
+
+		// Classify error and add structured metadata
+		errorType, retryable := attrs.ClassifyError(err)
+		attrs.SetErrorDetails(span, errorType, retryable, "")
 	}
 }
 
@@ -301,8 +304,8 @@ func RecordError(span trace.Span, err error) {
 // Deprecated: Use StartFallbackSpan for hierarchical tracing
 func AddFallbackEvent(span trace.Span, attempt int, provider string, reason string) {
 	span.AddEvent("fallback.attempt", trace.WithAttributes(
-		attribute.Int("attempt", attempt),
-		attribute.String("provider", provider),
-		attribute.String("reason", reason),
+		attribute.Int(attrs.FallbackAttempt, attempt),
+		attribute.String(attrs.Provider, provider),
+		attribute.String(attrs.FallbackReason, reason),
 	))
 }

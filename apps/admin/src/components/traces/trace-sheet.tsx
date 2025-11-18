@@ -10,6 +10,8 @@ import { Route } from '@/routes/observability/traces'
 import { cn } from '@everstack/utils/functions/cn'
 import { useTracesStore } from '@/stores/traces-store'
 import { motion, AnimatePresence } from 'framer-motion'
+import { useQuery } from '@tanstack/react-query'
+import { getTraceByID } from '@/server/traces'
 
 const { ResizablePanel, ResizablePanelGroup, ResizableHandle, Switch, Label, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider, Button } = ui
 
@@ -42,6 +44,16 @@ export function TraceSheet({ trace }: TraceSheetProps) {
     const treeViewRef = useRef<TraceTreeViewRef>(null)
     const [hoveredSpanId, setHoveredSpanId] = useState<string | undefined>(undefined)
     const [layoutVersion, setLayoutVersion] = useState(0)
+
+    // Fetch spans to get selected span details
+    const { data: spans } = useQuery({
+        queryKey: ['trace-spans', trace.traceId],
+        queryFn: () => getTraceByID(trace.traceId),
+        enabled: !!trace.traceId,
+    })
+
+    // Find the selected span
+    const selectedSpan = selectedSpanId ? spans?.find(s => s.spanId === selectedSpanId) : undefined
 
     useEffect(() => {
         if (!leftPanelRef.current) return
@@ -263,7 +275,7 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                                 <TraceTimeline traceId={trace.traceId} onSpanHover={setHoveredSpanId} selectedSpanId={selectedSpanId} />
                             </div>
                         )}
-                        <TraceOverview trace={trace} />
+                        <TraceOverview trace={trace} selectedSpan={selectedSpan} allSpans={spans} />
                     </div>
                 </ResizablePanel>
             </ResizablePanelGroup>
