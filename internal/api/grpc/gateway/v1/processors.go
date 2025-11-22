@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -51,6 +52,13 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	if base.router == nil {
 		base.bootstrapFromConfig()
 	}
+	// Inject repository from server context into request context
+	if base.ctx != nil {
+		if repo := base.ctx.Value(contextkeys.ProviderRepo); repo != nil {
+			ctx = context.WithValue(ctx, contextkeys.ProviderRepo, repo)
+		}
+	}
+
 	// Ensure a server-side correlation ID exists for this request
 	ctx, _ = correlation.EnsureCorrelationID(ctx)
 
@@ -131,6 +139,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		norm.Sampling.MaxTokens = configSampling.MaxTokens
 		configApplied = true
 	}
+	if configSampling.MaxCompletionTokens != 0 {
+		norm.Sampling.MaxCompletionTokens = int(configSampling.MaxCompletionTokens)
+		configApplied = true
+	}
 	if len(configSampling.Stop) > 0 {
 		norm.Sampling.Stop = configSampling.Stop
 		configApplied = true
@@ -186,10 +198,11 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	// Update trace context with model parameters
 	traceCtx = telemetry.GetTraceContext(ctx)
 	traceCtx.ModelParameters = map[string]interface{}{
-		"temperature": norm.Sampling.Temperature,
-		"top_p":       norm.Sampling.TopP,
-		"max_tokens":  norm.Sampling.MaxTokens,
-		"stop":        norm.Sampling.Stop,
+		"temperature":           norm.Sampling.Temperature,
+		"top_p":                 norm.Sampling.TopP,
+		"max_tokens":            norm.Sampling.MaxTokens,
+		"max_completion_tokens": norm.Sampling.MaxCompletionTokens,
+		"stop":                  norm.Sampling.Stop,
 	}
 	ctx = telemetry.WithTraceContext(ctx, traceCtx)
 

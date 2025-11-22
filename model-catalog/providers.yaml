@@ -98,6 +98,11 @@ providers:
 
     # Model families
     model_families:
+      claude-3-opus: 
+        description: "Claude 3 Opus family models"
+        capabilities: ["chat", "function_calling", "vision"]
+        max_tokens: 200000
+        
       claude-3:
         description: "Claude 3 family models"
         capabilities: ["chat", "function_calling", "vision"]

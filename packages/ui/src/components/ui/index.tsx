@@ -27,4 +27,5 @@ export * from "./switch.js"
 export * from "./accordion.js"
 export * from "./kbd.js"
 export * from "./scroll-area.js"
+export * from "./slider.js"
 export * as TanstackTable from "@tanstack/react-table";

@@ -327,11 +327,13 @@ gateway:
           default_alias: command-a-03-2025
         - provider: openai
           model:
+            - gpt-5.1
             - gpt-4o
           api_key: ${OPENAI_API_KEY}
           base_url: https://api.openai.com/v1
           max_tokens: 4096
           default: true
+          default_alias: gpt-5.1
     # Gateway-level rate limiting (safety net)
     rate_limit: # MF_MODELS_CONFIG
         enabled: true # MF_RATE_LIMIT_ENABLED

@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useConfiguredProviders, useToggleProvider, useDeleteProvider, useSyncStatus, useReloadConfig, providerKeys } from '@/hooks/vault/use-providers'
-import { ProviderCard, ConfigureProviderDialog } from '@/components/providers'
+import { ConfigureProviderSheet, ProvidersTable } from '@/components/providers'
 import { CatalogUpdateBanner } from '@/components/catalog'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader } from '@everstack/ui/components'
@@ -124,7 +124,7 @@ function LLMProvidersPage() {
         .sort((a, b) => (a.catalog?.displayName || '').localeCompare(b.catalog?.displayName || ''))
 
     return (
-        <div className='flex flex-col w-full px-6 py-4'>
+        <div className='flex flex-col w-full py-4'>
             {/* Loading State */}
             {isLoading && (
                 <div className='flex-1 flex items-center justify-center'>
@@ -147,7 +147,7 @@ function LLMProvidersPage() {
 
                     {/* Sync Status Warning - Subtle */}
                     {syncStatus && !syncStatus.inSync && (
-                        <div className='flex items-center gap-2 text-xs text-yellow-100 bg-yellow-700/40 border border-yellow-700 rounded px-3 py-2'>
+                        <div className='flex items-center gap-2 text-xs text-yellow-100 bg-yellow-700/40 border border-yellow-700 rounded px-3'>
                             <Iconify.Icon icon='mdi:alert-circle' className='h-4 w-4' />
                             <span>Config out of sync</span>
                             <button
@@ -169,53 +169,45 @@ function LLMProvidersPage() {
 
                     {/* Configured Providers Section */}
                     {configuredProviders.length > 0 && (
-                        <div className='space-y-4'>
+                        <div className='space-y-1'>
                             <div className='flex items-center justify-between'>
-                                <h2 className='text-xl font-semibold text-white'>
+                                <h2 className='text-xl px-2.5 font-semibold text-white'>
                                     Configured Providers
                                 </h2>
-                                <span className='text-sm text-white/60'>
+                                <span className='text-sm px-2.5 text-white/60'>
                                     {configuredProviders.length} provider{configuredProviders.length !== 1 ? 's' : ''}
                                 </span>
                             </div>
-                            <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4'>
-                                {configuredProviders.map((provider) => (
-                                    <ProviderCard
-                                        key={provider.catalog?.name}
-                                        provider={provider}
-                                        onConfigure={handleConfigure}
-                                        onToggle={handleToggle}
-                                        onDelete={(name) => setDeleteConfirmProvider(name)}
-                                        onToggleDefault={handleToggleDefault}
-                                    />
-                                ))}
-                            </div>
+                            <ProvidersTable
+                                providers={configuredProviders}
+                                onConfigure={handleConfigure}
+                                onToggle={handleToggle}
+                                onDelete={(name: string) => setDeleteConfirmProvider(name)}
+                                onToggleDefault={handleToggleDefault}
+                                isConfiguredTable={true}
+                            />
                         </div>
                     )}
 
                     {/* Available Providers Section */}
                     {unconfiguredProviders.length > 0 && (
-                        <div className='space-y-4'>
+                        <div className='space-y-1'>
                             <div className='flex items-center justify-between'>
-                                <h2 className='text-xl font-semibold text-white'>
+                                <h2 className='text-xl px-2.5 font-semibold text-white'>
                                     Available Providers
                                 </h2>
-                                <span className='text-sm text-white/60'>
+                                <span className='text-sm px-2.5 text-white/60'>
                                     {unconfiguredProviders.length} provider{unconfiguredProviders.length !== 1 ? 's' : ''} available
                                 </span>
                             </div>
-                            <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4'>
-                                {unconfiguredProviders.map((provider) => (
-                                    <ProviderCard
-                                        key={provider.catalog?.name}
-                                        provider={provider}
-                                        onConfigure={handleConfigure}
-                                        onToggle={handleToggle}
-                                        onDelete={(name) => setDeleteConfirmProvider(name)}
-                                        onToggleDefault={handleToggleDefault}
-                                    />
-                                ))}
-                            </div>
+                            <ProvidersTable
+                                providers={unconfiguredProviders}
+                                onConfigure={handleConfigure}
+                                onToggle={handleToggle}
+                                onDelete={(name: string) => setDeleteConfirmProvider(name)}
+                                onToggleDefault={handleToggleDefault}
+                                isConfiguredTable={false}
+                            />
                         </div>
                     )}
 
@@ -236,8 +228,8 @@ function LLMProvidersPage() {
                 </div>
             )}
 
-            {/* Configure Provider Dialog */}
-            <ConfigureProviderDialog
+            {/* Configure Provider Sheet */}
+            <ConfigureProviderSheet
                 open={configureDialogOpen}
                 onOpenChange={(open) => {
                     setConfigureDialogOpen(open)

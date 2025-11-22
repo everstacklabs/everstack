@@ -6,7 +6,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 export type SortDirection = 'asc' | 'desc' | null;
 export type { ColumnDef, Row } from '@tanstack/react-table';
 
-const { Checkbox } = ui;
+
 export interface ColumnConfig<T = any> {
     id: string;
     header: string;
@@ -131,8 +131,10 @@ export function ResponsiveTable<T = any>({
         ...(rowActions?.length ? [{ id: '__actions', header: '', width: '50px', minWidth: 50, maxWidth: 50, resizable: false }] : []),
     ];
 
-    // Calculate total desired width
-    const totalDesired = allColumns.reduce((sum, col) => sum + getColumnWidthPx(col, columnWidths), 0);
+
+    const autoColumns = allColumns.filter(col => !manuallyResizedColumns.has(col.id));
+    const autoColumnsTotal = autoColumns.reduce((sum, col) => sum + getColumnWidthPx(col, columnWidths), 0);
+
     const shouldStretchToFill = totalDesired > 0 && containerWidth > 0 && totalDesired < containerWidth;
 
     // Generate grid template
@@ -148,9 +150,10 @@ export function ResponsiveTable<T = any>({
         }
 
         if (shouldStretchToFill) {
+            // Calculate fraction based only on auto-sized columns
             const desiredPx = getColumnWidthPx(col, columnWidths);
-            const fraction = desiredPx / Math.max(totalDesired, 1);
-            const frValue = (fraction * allColumns.length).toFixed(4).replace(/\.0+$/, '');
+            const fraction = autoColumnsTotal > 0 ? desiredPx / autoColumnsTotal : 1 / autoColumns.length;
+            const frValue = (fraction * autoColumns.length).toFixed(4).replace(/\.0+$/, '');
             return `minmax(${minPx}, ${frValue}fr)`;
         }
 
@@ -207,12 +210,18 @@ export function ResponsiveTable<T = any>({
         setResizingColumn(columnId);
         resizeStartX.current = e.clientX;
 
-        // Get the current width from state or calculate it
-        const currentWidth = columnWidths.get(columnId);
-        if (currentWidth && currentWidth.endsWith('px')) {
-            resizeStartWidth.current = parseInt(currentWidth.replace('px', ''), 10);
+        // Get the actual rendered width from the DOM element
+        const headerElement = (e.target as HTMLElement).closest('[data-column-id]') as HTMLElement;
+        if (headerElement) {
+            resizeStartWidth.current = headerElement.offsetWidth;
         } else {
-            resizeStartWidth.current = getColumnWidthPx(column, columnWidths);
+            // Fallback to calculated width
+            const currentWidth = columnWidths.get(columnId);
+            if (currentWidth && currentWidth.endsWith('px')) {
+                resizeStartWidth.current = parseInt(currentWidth.replace('px', ''), 10);
+            } else {
+                resizeStartWidth.current = getColumnWidthPx(column, columnWidths);
+            }
         }
     }, [columnWidths, allColumns]);
 
@@ -256,23 +265,5 @@ export function ResponsiveTable<T = any>({
 
 // Row actions dropdown menu component
 function RowActionsMenu<T>({ row, actions }: { row: T; actions: RowAction<T>[] }) {
-    const [isOpen, setIsOpen] = useState(false);
-    const menuRef = useRef<HTMLDivElement>(null);
-
-    useEffect(() => {
-        const handleClickOutside = (event: MouseEvent) => {
-            if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-                setIsOpen(false);
-            }
-        };
-
-        if (isOpen) {
-            document.addEventListener('mousedown', handleClickOutside);
-        }
-
-        return () => {
-            document.removeEventListener('mousedown', handleClickOutside);
-        };
-    }, [isOpen]);
 
 }

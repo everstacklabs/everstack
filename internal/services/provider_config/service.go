@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
@@ -25,6 +26,7 @@ type ProviderStatus struct {
 	AvailableModelsCount  int
 	CatalogStatus         string // "available", "configured", "active", "deprecated"
 	IsFromCatalog         bool   // True if synced from catalog
+	LastUsedAt            string // ISO timestamp
 }
 
 // New creates a new provider configuration service
@@ -70,6 +72,9 @@ func (s *Service) ListAll(ctx context.Context) ([]ProviderStatus, error) {
 			status.ConfiguredModelsCount = len(config.EnabledModels)
 			status.CatalogStatus = config.CatalogStatus
 			status.IsFromCatalog = config.IsFromCatalog
+			if config.LastUsedAt != nil {
+				status.LastUsedAt = config.LastUsedAt.Format(time.RFC3339)
+			}
 
 			// If catalog status is empty, infer it from configuration
 			if status.CatalogStatus == "" {
@@ -120,6 +125,9 @@ func (s *Service) GetProviderStatus(ctx context.Context, providerName string) (*
 		status.IsConfigured = len(config.EnabledModels) > 0
 		status.IsActive = config.IsActive && status.IsConfigured
 		status.ConfiguredModelsCount = len(config.EnabledModels)
+		if config.LastUsedAt != nil {
+			status.LastUsedAt = config.LastUsedAt.Format(time.RFC3339)
+		}
 	}
 
 	return status, nil
@@ -233,14 +241,20 @@ func (s *Service) ConfigureProvider(ctx context.Context, req ConfigureProviderRe
 	}
 
 	// Return the updated status
-	return &ProviderStatus{
+	status := &ProviderStatus{
 		Catalog:               catalogEntry,
 		Configuration:         config,
 		IsConfigured:          true,
 		IsActive:              true,
 		ConfiguredModelsCount: len(config.EnabledModels),
 		AvailableModelsCount:  len(catalogEntry.Models),
-	}, nil
+	}
+
+	if config.LastUsedAt != nil {
+		status.LastUsedAt = config.LastUsedAt.Format(time.RFC3339)
+	}
+
+	return status, nil
 }
 
 // DeleteConfiguration removes a provider configuration
@@ -318,6 +332,10 @@ func (s *Service) ListActiveProviders(ctx context.Context) ([]ProviderStatus, er
 			IsActive:              config.IsActive,
 			ConfiguredModelsCount: len(config.EnabledModels),
 			AvailableModelsCount:  len(catalogEntry.Models),
+		}
+
+		if config.LastUsedAt != nil {
+			status.LastUsedAt = config.LastUsedAt.Format(time.RFC3339)
 		}
 
 		statuses = append(statuses, status)

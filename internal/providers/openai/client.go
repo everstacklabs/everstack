@@ -69,16 +69,17 @@ type oaContentPart struct {
 }
 
 type oaChatRequest struct {
-	Model         string                 `json:"model"`
-	Messages      []oaChatMessage        `json:"messages"`
-	Temperature   float64                `json:"temperature,omitempty"`
-	TopP          float64                `json:"top_p,omitempty"`
-	MaxTokens     int                    `json:"max_tokens,omitempty"`
-	Stop          []string               `json:"stop,omitempty"`
-	Stream        bool                   `json:"stream,omitempty"`
-	StreamOptions *oaStreamOptions       `json:"stream_options,omitempty"`
-	Store         bool                   `json:"store,omitempty"`
-	Metadata      map[string]interface{} `json:"metadata,omitempty"`
+	Model               string                 `json:"model"`
+	Messages            []oaChatMessage        `json:"messages"`
+	Temperature         float64                `json:"temperature,omitempty"`
+	TopP                float64                `json:"top_p,omitempty"`
+	MaxTokens           int                    `json:"max_tokens,omitempty"`
+	MaxCompletionTokens int                    `json:"max_completion_tokens,omitempty"`
+	Stop                []string               `json:"stop,omitempty"`
+	Stream              bool                   `json:"stream,omitempty"`
+	StreamOptions       *oaStreamOptions       `json:"stream_options,omitempty"`
+	Store               bool                   `json:"store,omitempty"`
+	Metadata            map[string]interface{} `json:"metadata,omitempty"`
 }
 
 type oaStreamOptions struct {
@@ -127,16 +128,42 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 	// Set store=true if metadata is provided (required by OpenAI API)
 	store := len(req.Metadata) > 0
 
+	// Determine whether to use max_tokens or max_completion_tokens
+	maxTokens := req.Sampling.MaxTokens
+	maxCompletionTokens := req.Sampling.MaxCompletionTokens
+
+	// Models that require max_completion_tokens instead of max_tokens
+	// o1 models, o3-mini models, and gpt-5 models
+	requiresMaxCompletionTokens := strings.HasPrefix(req.Model, "o1") ||
+		strings.HasPrefix(req.Model, "o3-mini") ||
+		strings.HasPrefix(req.Model, "gpt-5")
+
+	if requiresMaxCompletionTokens {
+		// If max_completion_tokens is not set but max_tokens is, use max_tokens as max_completion_tokens
+		if maxCompletionTokens == 0 && maxTokens > 0 {
+			maxCompletionTokens = maxTokens
+		}
+		// Ensure max_tokens is not sent for these models
+		maxTokens = 0
+	} else {
+		// For other models, if max_completion_tokens is set, we can send it (some newer models support both)
+		// But to be safe and follow the error message "Use 'max_completion_tokens' instead",
+		// we should probably stick to max_tokens for older models unless explicitly requested.
+		// However, if the user explicitly set MaxCompletionTokens, we should probably send it.
+		// Let's send both if both are set, or just the one that is set.
+	}
+
 	return oaChatRequest{
-		Model:       req.Model,
-		Messages:    msgs,
-		Temperature: req.Sampling.Temperature,
-		TopP:        req.Sampling.TopP,
-		MaxTokens:   req.Sampling.MaxTokens,
-		Stop:        req.Sampling.Stop,
-		Stream:      req.Stream,
-		Store:       store,
-		Metadata:    req.Metadata,
+		Model:               req.Model,
+		Messages:            msgs,
+		Temperature:         req.Sampling.Temperature,
+		TopP:                req.Sampling.TopP,
+		MaxTokens:           maxTokens,
+		MaxCompletionTokens: maxCompletionTokens,
+		Stop:                req.Sampling.Stop,
+		Stream:              req.Stream,
+		Store:               store,
+		Metadata:            req.Metadata,
 	}
 }
 

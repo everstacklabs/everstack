@@ -32,12 +32,13 @@ type Message struct {
 
 // SamplingParams configures how models should sample tokens.
 type SamplingParams struct {
-	Temperature      float64  `json:"temperature,omitempty"`
-	TopP             float64  `json:"top_p,omitempty"`
-	MaxTokens        int      `json:"max_tokens,omitempty"`
-	Stop             []string `json:"stop,omitempty"`
-	FrequencyPenalty float64  `json:"frequency_penalty,omitempty"`
-	PresencePenalty  float64  `json:"presence_penalty,omitempty"`
+	Temperature         float64  `json:"temperature,omitempty"`
+	TopP                float64  `json:"top_p,omitempty"`
+	MaxTokens           int      `json:"max_tokens,omitempty"`
+	MaxCompletionTokens int      `json:"max_completion_tokens,omitempty"`
+	Stop                []string `json:"stop,omitempty"`
+	FrequencyPenalty    float64  `json:"frequency_penalty,omitempty"`
+	PresencePenalty     float64  `json:"presence_penalty,omitempty"`
 }
 
 // Usage describes token usage for a request.

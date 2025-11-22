@@ -98,6 +98,11 @@ providers:
 
     # Model families
     model_families:
+      claude-3-opus: 
+        description: "Claude 3 Opus family models"
+        capabilities: ["chat", "function_calling", "vision"]
+        max_tokens: 200000
+        
       claude-3:
         description: "Claude 3 family models"
         capabilities: ["chat", "function_calling", "vision"]
@@ -236,59 +241,59 @@ providers:
       "model_not_found": "model_unavailable"
       "invalid_api_key": "authentication_failed"
 
-  # mistral:
-  #   name: "Mistral AI"
-  #   display_name: "Mistral AI"
-  #   base_url: "https://api.mistral.ai/v1"
-  #   api_version: "2024-01-01"
+  mistral:
+    name: "Mistral AI"
+    display_name: "Mistral AI"
+    base_url: "https://api.mistral.ai/v1"
+    api_version: "2024-01-01"
 
-  #   # Authentication
-  #   auth:
-  #     type: "api_key"
-  #     header_name: "Authorization"
-  #     header_format: "Bearer {api_key}"
-  #     env_var: "MISTRAL_API_KEY"
+    # Authentication
+    auth:
+      type: "api_key"
+      header_name: "Authorization"
+      header_format: "Bearer {api_key}"
+      env_var: "MISTRAL_API_KEY"
 
-  #   # Rate limiting
-  #   rate_limits:
-  #     requests_per_minute: 800
-  #     tokens_per_minute: 40000
-  #     concurrent_requests: 15
+    # Rate limiting
+    rate_limits:
+      requests_per_minute: 800
+      tokens_per_minute: 40000
+      concurrent_requests: 15
 
-  #   # Supported features
-  #   capabilities:
-  #     chat: true
-  #     completions: false
-  #     embeddings: false
-  #     function_calling: true
-  #     vision: false
-  #     streaming: true
-  #     fine_tuning: false
-  #     assistants: false
+    # Supported features
+    capabilities:
+      chat: true
+      completions: false
+      embeddings: false
+      function_calling: true
+      vision: false
+      streaming: true
+      fine_tuning: false
+      assistants: false
 
-  #   # Model families
-  #   model_families:
-  #     mistral:
-  #       description: "Mistral family models"
-  #       capabilities: ["chat", "function_calling"]
-  #       max_tokens: 32768
+    # Model families
+    model_families:
+      mistral:
+        description: "Mistral family models"
+        capabilities: ["chat", "function_calling"]
+        max_tokens: 32768
 
-  #   # Default settings
-  #   defaults:
-  #     temperature: 0.7
-  #     max_tokens: 1000
-  #     top_p: 1.0
-  #     top_k: 40
-  #     timeout: 60s
-  #     retry_attempts: 3
-  #     retry_delay: 1s
+    # Default settings
+    defaults:
+      temperature: 0.7
+      max_tokens: 1000
+      top_p: 1.0
+      top_k: 40
+      timeout: 60s
+      retry_attempts: 3
+      retry_delay: 1s
 
-  #   # Error handling
-  #   error_mapping:
-  #     "rate_limit_exceeded": "rate_limit_exceeded"
-  #     "quota_exceeded": "payment_required"
-  #     "model_not_found": "model_unavailable"
-  #     "invalid_api_key": "authentication_failed"
+    # Error handling
+    error_mapping:
+      "rate_limit_exceeded": "rate_limit_exceeded"
+      "quota_exceeded": "payment_required"
+      "model_not_found": "model_unavailable"
+      "invalid_api_key": "authentication_failed"
 
   openrouter:
     name: "OpenRouter"

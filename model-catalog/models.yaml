@@ -7,6 +7,15 @@ providers:
     base_url: "https://api.openai.com/v1"
     models:
       # GPT-4 Models
+      - name: "gpt-5.1"
+        display_name: "GPT-5.1"
+        max_tokens: 128000
+        max_completion_tokens: 128000
+        input_cost_per_1k: 0.005
+        output_cost_per_1k: 0.015
+        capabilities: ["chat", "function_calling", "vision"]
+        status: "stable"
+
       - name: "gpt-4o"
         display_name: "GPT-4o"
         max_tokens: 128000
@@ -74,6 +83,14 @@ providers:
     name: "Anthropic"
     base_url: "https://api.anthropic.com/v1"
     models:
+      - name: "claude-3-opus-20240229"
+        display_name: "Claude 3 Opus"
+        max_tokens: 200000
+        input_cost_per_1k: 0.003
+        output_cost_per_1k: 0.015
+        capabilities: ["chat", "function_calling", "vision"]
+        status: "stable"
+
       - name: "claude-sonnet-4-20250514"
         display_name: "Claude Sonnet 4"
         max_tokens: 200000
@@ -326,11 +343,13 @@ providers:
 # Model categories for easy filtering
 categories:
   chat:
+    - "gpt-5.1"
     - "gpt-4o"
     - "gpt-4o-mini"
     - "gpt-4-turbo"
     - "gpt-4"
     - "gpt-3.5-turbo"
+    - "claude-3-opus-20240229"
     - "claude-3-5-sonnet-20241022"
     - "claude-3-5-haiku-20241022"
     - "claude-sonnet-4-20250514"

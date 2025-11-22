@@ -33,6 +33,7 @@ type Configuration struct {
 	CreatedAt       time.Time         `db:"created_at"`
 	UpdatedAt       time.Time         `db:"updated_at"`
 	SyncedToYAMLAt  *time.Time        `db:"synced_to_yaml_at"`
+	LastUsedAt      *time.Time        `db:"last_used_at"`
 
 	// Catalog sync fields
 	CatalogStatus   string     `db:"catalog_status"`    // "available", "configured", "active", "deprecated"
@@ -75,7 +76,8 @@ func (r *Repository) List(ctx context.Context) ([]*Configuration, error) {
 		       catalog_synced_at, deprecated_at,
 		       COALESCE(provider_type, 'static') as provider_type,
 		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
-		       discovery_api_endpoint
+		       discovery_api_endpoint,
+		       last_used_at
 		FROM everstack.provider_configurations
 		ORDER BY provider_name ASC
 	`
@@ -107,7 +109,8 @@ func (r *Repository) Get(ctx context.Context, providerName string) (*Configurati
 		       catalog_synced_at, deprecated_at,
 		       COALESCE(provider_type, 'static') as provider_type,
 		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
-		       discovery_api_endpoint
+		       discovery_api_endpoint,
+		       last_used_at
 		FROM everstack.provider_configurations
 		WHERE provider_name = $1
 	`
@@ -159,8 +162,8 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 	query := `
 		INSERT INTO everstack.provider_configurations 
 		(id, provider_name, api_key_encrypted, api_key_source, enabled_models, custom_base_url, 
-		 custom_settings, is_active, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		 custom_settings, is_active, created_at, updated_at, last_used_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (provider_name) 
 		DO UPDATE SET
 			api_key_encrypted = EXCLUDED.api_key_encrypted,
@@ -169,8 +172,9 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 			custom_base_url = EXCLUDED.custom_base_url,
 			custom_settings = EXCLUDED.custom_settings,
 			is_active = EXCLUDED.is_active,
-			updated_at = EXCLUDED.updated_at
-		RETURNING id, created_at, updated_at
+			updated_at = EXCLUDED.updated_at,
+			last_used_at = COALESCE(EXCLUDED.last_used_at, everstack.provider_configurations.last_used_at)
+		RETURNING id, created_at, updated_at, last_used_at
 	`
 
 	now := time.Now()
@@ -180,9 +184,10 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 	config.UpdatedAt = now
 
 	var returned struct {
-		ID        string    `db:"id"`
-		CreatedAt time.Time `db:"created_at"`
-		UpdatedAt time.Time `db:"updated_at"`
+		ID         string     `db:"id"`
+		CreatedAt  time.Time  `db:"created_at"`
+		UpdatedAt  time.Time  `db:"updated_at"`
+		LastUsedAt *time.Time `db:"last_used_at"`
 	}
 
 	err := r.db.GetContext(ctx, &returned, query,
@@ -196,6 +201,7 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 		config.IsActive,
 		config.CreatedAt,
 		config.UpdatedAt,
+		config.LastUsedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to upsert provider configuration: %w", err)
@@ -204,6 +210,7 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 	config.ID = returned.ID
 	config.CreatedAt = returned.CreatedAt
 	config.UpdatedAt = returned.UpdatedAt
+	config.LastUsedAt = returned.LastUsedAt
 
 	return nil
 }
@@ -274,7 +281,8 @@ func (r *Repository) ListActive(ctx context.Context) ([]*Configuration, error) {
 		       custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
 		       COALESCE(provider_type, 'static') as provider_type,
 		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
-		       discovery_api_endpoint
+		       discovery_api_endpoint,
+		       last_used_at
 		FROM everstack.provider_configurations
 		WHERE is_active = true
 		ORDER BY provider_name ASC
@@ -417,7 +425,8 @@ func (r *Repository) ListAllWithCatalogStatus(ctx context.Context) ([]*Configura
 		       catalog_synced_at, deprecated_at,
 		       COALESCE(provider_type, 'static') as provider_type,
 		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
-		       discovery_api_endpoint
+		       discovery_api_endpoint,
+		       last_used_at
 		FROM everstack.provider_configurations
 		ORDER BY 
 			CASE catalog_status
@@ -445,4 +454,30 @@ func (r *Repository) ListAllWithCatalogStatus(ctx context.Context) ([]*Configura
 	}
 
 	return configs, nil
+}
+
+// UpdateLastUsedAt updates the last_used_at timestamp for a provider
+func (r *Repository) UpdateLastUsedAt(ctx context.Context, providerName string) error {
+	query := `
+		UPDATE everstack.provider_configurations
+		SET last_used_at = $1
+		WHERE provider_name = $2
+	`
+
+	result, err := r.db.ExecContext(ctx, query, time.Now(), providerName)
+	if err != nil {
+		return fmt.Errorf("failed to update last used at: %w", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+
+	if rows == 0 {
+		// This is fine, might be a static provider or not configured yet
+		return nil
+	}
+
+	return nil
 }

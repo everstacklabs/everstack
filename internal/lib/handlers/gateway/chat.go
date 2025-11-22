@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
 
 // HandleChat executes a unary chat completion using the routed provider.
@@ -14,6 +16,16 @@ func HandleChat(ctx context.Context, router *Router, req ChatCompletionRequest) 
 	if route.ModelName != "" {
 		req.Model = route.ModelName
 	}
+	// Update last used at timestamp (fire and forget)
+	if repo, ok := ctx.Value(contextkeys.ProviderRepo).(interface {
+		UpdateLastUsedAt(context.Context, string) error
+	}); ok {
+		go func() {
+			// Use a detached context to ensure it completes even if request is canceled
+			_ = repo.UpdateLastUsedAt(context.Background(), route.ProviderName)
+		}()
+	}
+
 	return provider.Chat(ctx, req)
 }
 
@@ -26,6 +38,16 @@ func HandleChatStream(ctx context.Context, router *Router, req ChatCompletionReq
 	if route.ModelName != "" {
 		req.Model = route.ModelName
 	}
+	// Update last used at timestamp (fire and forget)
+	if repo, ok := ctx.Value(contextkeys.ProviderRepo).(interface {
+		UpdateLastUsedAt(context.Context, string) error
+	}); ok {
+		go func() {
+			// Use a detached context to ensure it completes even if request is canceled
+			_ = repo.UpdateLastUsedAt(context.Background(), route.ProviderName)
+		}()
+	}
+
 	return provider.ChatStream(ctx, req, onChunk)
 }
 

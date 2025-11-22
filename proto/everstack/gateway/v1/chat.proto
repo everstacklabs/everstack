@@ -36,6 +36,7 @@ message SamplingParams {
   float top_p = 2;
   int32 max_tokens = 3;
   repeated string stop = 4;
+  int32 max_completion_tokens = 5;
 }
 
 message Usage {

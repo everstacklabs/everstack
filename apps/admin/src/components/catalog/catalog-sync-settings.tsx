@@ -48,27 +48,24 @@ export function CatalogSyncSettings() {
             </SheetTrigger>
             <SheetContent className="bg-brand-main-800 border-brand-main-500 sm:max-w-lg">
                 <SheetHeader>
-                    <SheetTitle className="text-white flex items-center gap-2">
-                        <Iconify.Icon icon="material-symbols:sync" className="size-5" />
+                    <SheetTitle className="text-white text-sm flex items-center gap-2">
+                        <Iconify.Icon icon="ri:refresh-line" className="size-4" />
                         Catalog Sync Settings
                     </SheetTitle>
-                    <SheetDescription className="text-white/60">
-                        Manage automatic catalog updates for models and providers
-                    </SheetDescription>
                 </SheetHeader>
 
                 {isLoading ? (
-                    <div className="flex items-center justify-center py-8">
+                    <div className="flex items-center text-xs justify-center py-8">
                         <Iconify.Icon icon="eos-icons:loading" className="size-6 animate-spin text-white" />
                         <span className="ml-2 text-white">Loading catalog settings...</span>
                     </div>
                 ) : (
-                    <div className="space-y-6 mt-6">
+                    <div className="space-y-6 mt-6 px-3">
                         {/* Sync Status */}
                         <div className="space-y-4">
                             <div className="flex items-center justify-between p-4 rounded-lg bg-brand-main-700">
                                 <div className="space-y-1">
-                                    <p className="text-sm font-medium text-white">Automatic Sync</p>
+                                    <p className="text-xs font-medium text-white">Automatic Sync</p>
                                     <p className="text-xs text-white/60">
                                         Automatically check for catalog updates daily
                                     </p>

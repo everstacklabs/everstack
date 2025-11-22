@@ -96,6 +96,11 @@ func convertProviderStatus(status *provider_config.ProviderStatus) *providerspb.
 			syncedAt = status.Configuration.SyncedToYAMLAt.Format("2006-01-02T15:04:05Z07:00")
 		}
 
+		lastUsedAt := ""
+		if status.Configuration.LastUsedAt != nil {
+			lastUsedAt = status.Configuration.LastUsedAt.Format("2006-01-02T15:04:05Z07:00")
+		}
+
 		protoStatus.Configuration = &providerspb.ProviderConfiguration{
 			Id:             status.Configuration.ID,
 			ProviderName:   status.Configuration.ProviderName,
@@ -107,6 +112,7 @@ func convertProviderStatus(status *provider_config.ProviderStatus) *providerspb.
 			CreatedAt:      status.Configuration.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
 			UpdatedAt:      status.Configuration.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"),
 			SyncedToYamlAt: syncedAt,
+			LastUsedAt:     lastUsedAt,
 		}
 	}
 
