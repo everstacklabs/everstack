@@ -126,12 +126,17 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	    OR anyIf(LogAttributes['command_type'], LogAttributes['command_type'] != '') = ''
 	  )
 	ORDER BY last_timestamp DESC
-	LIMIT ?
+	LIMIT ? OFFSET ?
 	`
 
 	limit := logsQuery.Limit
 	if limit <= 0 || limit > 1000 {
 		limit = 100
+	}
+
+	offset := logsQuery.Offset
+	if offset < 0 {
+		offset = 0
 	}
 
 	// Build query args based on whether 'to' is provided
@@ -141,11 +146,13 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		rows, err = h.clickhouse.QueryxContext(ctx, querySQL,
 			from.UTC().Format("2006-01-02 15:04:05"),
 			to.UTC().Format("2006-01-02 15:04:05"),
-			limit)
+			limit,
+			offset)
 	} else {
 		rows, err = h.clickhouse.QueryxContext(ctx, querySQL,
 			from.UTC().Format("2006-01-02 15:04:05"),
-			limit)
+			limit,
+			offset)
 	}
 	if err != nil {
 		// Context canceled is expected when client disconnects (e.g., historical mode or mode switch)
@@ -545,8 +552,10 @@ func mapEventToStatus(event string) string {
 }
 
 // ListLogs helper executes a list logs query
-func ListLogs(ctx context.Context, queryBus query.QueryBus, from, to time.Time, apiKey, userID string) ([]query.RequestLogReadModel, error) {
+func ListLogs(ctx context.Context, queryBus query.QueryBus, from, to time.Time, apiKey, userID string, limit, offset int) ([]query.RequestLogReadModel, error) {
 	q := NewListLogsQuery(from, to, apiKey, userID)
+	q.Limit = limit
+	q.Offset = offset
 	result, err := queryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, err

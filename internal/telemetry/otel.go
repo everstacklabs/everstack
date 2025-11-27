@@ -75,7 +75,7 @@ func initExternalOTEL(cfg Config) (*Telemetry, func(), error) {
 	// Normalize collector URL to host:port
 	collectorEndpoint := normalizeCollectorURL(cfg.CollectorURL)
 
-	// Create OTLP log exporter (real-time with SimpleProcessor)
+	// Create OTLP log exporter (async with BatchProcessor for low latency)
 	logExporter, err := otlploggrpc.New(ctx,
 		otlploggrpc.WithEndpoint(collectorEndpoint),
 		otlploggrpc.WithInsecure(),
@@ -86,7 +86,14 @@ func initExternalOTEL(cfg Config) (*Telemetry, func(), error) {
 		return nil, nil, fmt.Errorf("failed to create OTLP log exporter: %w", err)
 	}
 
-	logProcessor := sdklog.NewSimpleProcessor(logExporter)
+	// Use BatchProcessor to avoid blocking the request path
+	// Logs are buffered and sent asynchronously in batches
+	logProcessor := sdklog.NewBatchProcessor(logExporter,
+		sdklog.WithExportInterval(100*time.Millisecond), // Export every 100ms
+		sdklog.WithExportMaxBatchSize(512),              // Max 512 logs per batch
+		sdklog.WithExportTimeout(5*time.Second),         // Timeout for export
+		sdklog.WithMaxQueueSize(2048),                   // Buffer up to 2048 logs
+	)
 	loggerProvider := sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
 		sdklog.WithProcessor(logProcessor),
@@ -186,8 +193,14 @@ func initEmbeddedOTEL(cfg Config) (*Telemetry, func(), error) {
 		}, func() {}, nil
 	}
 
-	// Use SimpleProcessor for real-time delivery to local collector
-	logProcessor := sdklog.NewSimpleProcessor(logExporter)
+	// Use BatchProcessor for async, low-latency delivery to local collector
+	// This prevents blocking the request path while still ensuring logs are delivered
+	logProcessor := sdklog.NewBatchProcessor(logExporter,
+		sdklog.WithExportInterval(100*time.Millisecond), // Export every 100ms
+		sdklog.WithExportMaxBatchSize(512),              // Max 512 logs per batch
+		sdklog.WithExportTimeout(5*time.Second),         // Timeout for export
+		sdklog.WithMaxQueueSize(2048),                   // Buffer up to 2048 logs
+	)
 	loggerProvider := sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
 		sdklog.WithProcessor(logProcessor),

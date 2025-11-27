@@ -117,7 +117,7 @@ export function extractTraceSummary(spans: Span[]): TraceSummary | null {
         'unknown'
 
     // Extract status
-    const status = primarySpan.statusCode || 'UNSET'
+    const status = (primarySpan.statusCode || 'UNSET').toUpperCase()
 
     // Extract output preview (truncate to ~200 chars)
     let output: string | undefined

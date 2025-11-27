@@ -95,8 +95,9 @@ export function ObservabilityControls({
         const startDate = dayjs(rangeToUse.start)
         const endDate = dayjs(rangeToUse.end)
 
-        const startFormatted = startDate.format('MMM DD')
-        const endFormatted = endDate.format('MMM DD')
+        // Always show timestamps for custom ranges
+        const startFormatted = startDate.format('MMM DD HH:mm')
+        const endFormatted = endDate.format('MMM DD HH:mm')
 
         return `${startFormatted} - ${endFormatted}`
     }
@@ -166,7 +167,7 @@ export function ObservabilityControls({
                                 }
                             })
                         }}
-                        className="w-full flex-1"
+                        className="w-4/5 flex-1"
                     />
                 )}
                 {/* Time Range Selector */}
@@ -197,7 +198,7 @@ export function ObservabilityControls({
                         {timeRange === 'custom' ? (
                             <PopoverTrigger asChild>
                                 <SelectTrigger
-                                    className="w-[200px] h-8 text-xs border-brand-main-600 space-x-3"
+                                    className="w-[280px] h-8 text-xs border-brand-main-600 space-x-3"
                                 >
                                     <div className="flex items-center gap-2">
                                         <div className="bg-brand-main-600 rounded px-2 py-0.5 text-xs text-white">
@@ -210,7 +211,7 @@ export function ObservabilityControls({
                                 </SelectTrigger>
                             </PopoverTrigger>
                         ) : (
-                            <SelectTrigger className="w-[200px] h-8 text-xs border-brand-main-600 space-x-3">
+                            <SelectTrigger className="w-[280px] h-8 text-xs border-brand-main-600 space-x-3">
                                 <div className="flex items-center gap-2">
                                     <div className="bg-brand-main-600 rounded px-2 py-0.5 text-xs text-white">
                                         {Object.keys(TIME_RANGE_LABELS).find(key => key === timeRange)}

@@ -42,7 +42,7 @@ function Traces() {
     const navigate = Route.useNavigate()
 
     const isLiveMode = search.live === 'true'
-    const timeRange = (search.range || '15m') as TimeRangePreset
+    const timeRange = (search.range || (search.from && search.to ? 'custom' : '15m')) as TimeRangePreset
 
     // Calculate custom range
     const customRange = useMemo(() => {
@@ -142,23 +142,29 @@ function Traces() {
 
     // Use streaming query hook
     // Use stableFrom/stableTo for query key to prevent cancellations in live mode
-    const { data: traces = [], isLoading, isFetching, refetch } = useStreamingQuery<Trace>({
+    const { data: traces = [], isLoading, isFetching, refetch, fetchNextPage, hasMore, isFetchingMore } = useStreamingQuery<Trace>({
         queryKeyPrefix: 'traces',
         from: stableFrom,
         to: stableTo,
         isLiveMode,
-        streamFn: async function* (signal) {
+        enableInfiniteScroll: true,
+        pageSize: 500,
+        streamFn: async function* (signal, offset = 0, limit = 500) {
             // Always respect the specified time range
             // Don't pass correlationId to backend - we'll filter client-side to show all traces in range
             // For direct trace links, the TracesTable component uses getTrace() fallback
-            const fromTime = timestampFromDate(new Date(stableFrom))
-            const toTimestamp = isLiveMode ? undefined : timestampFromDate(new Date(stableTo))
+            // Capture current values to avoid closure issues
+            const currentFrom = stableFrom
+            const currentTo = stableTo
+
+            const fromTime = timestampFromDate(new Date(currentFrom))
+            const toTimestamp = isLiveMode ? undefined : timestampFromDate(new Date(currentTo))
 
             const request = create(ListTracesRequestSchema, {
                 from: fromTime,
                 to: toTimestamp,
-                limit: 500,
-                offset: 0,
+                limit,
+                offset,
                 tenantId: '',
                 model: '',
                 provider: '',
@@ -307,6 +313,9 @@ function Traces() {
                     isLoading={showLoading}
                     selectedTraceId={search.trace}
                     hasInstanceData={hasInstanceData}
+                    fetchNextPage={fetchNextPage}
+                    hasMore={hasMore}
+                    isFetchingMore={isFetchingMore}
                 />
                 <Accordion type="single" collapsible className='focus-within:outline-none focus-visible:ring-0'>
                     <AccordionItem value="chart" className="border-y border-brand-main-600  bg-brand-main-950">
@@ -317,7 +326,9 @@ function Traces() {
                                     {(['total', 'success', 'error'] as const).map((key) => {
                                         const chart = key as keyof typeof chartConfig
                                         return (
-                                            <div className={cn("flex items-center gap-2 after:content-['|'] after:w-1 after:mr-2 after:opacity-50 last:after:hidden after:ml-1", activeChart === chart ? "text-brand-secondary-500 after:text-white/50 after:opacity-50" : "text-white/50 after:opacity-50")}
+                                            <div
+                                                key={chart}
+                                                className={cn("flex items-center gap-2 after:content-['|'] after:w-1 after:mr-2 after:opacity-50 last:after:hidden after:ml-1", activeChart === chart ? "text-brand-secondary-500 after:text-white/50 after:opacity-50" : "text-white/50 after:opacity-50")}
                                                 onClick={(e) => {
                                                     e.stopPropagation()
                                                     setActiveChart(chart)
@@ -343,6 +354,19 @@ function Traces() {
                                 activeChart={activeChart}
                                 onChartChange={setActiveChart}
                                 totals={totals}
+                                onZoom={(zoomFrom, zoomTo) => {
+                                    navigate({
+                                        search: (prev) => ({
+                                            ...prev,
+                                            from: zoomFrom,
+                                            to: zoomTo,
+                                            live: 'false',
+                                            range: 'custom',
+                                        }),
+                                        replace: true,
+                                    })
+                                }}
+                                isLiveMode={isLiveMode}
                             />
                         </AccordionContent>
                     </AccordionItem>

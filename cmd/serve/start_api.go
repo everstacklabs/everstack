@@ -315,7 +315,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Initialize catalog service BEFORE gateway creation for model/provider validation
-	catalogSvc := catalogsvc.NewService(embeddedDefaults.Models, embeddedDefaults.Providers)
+	// Create catalog repository if database is available
+	var catalogRepo *catalogsvc.Repository
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		catalogRepo = catalogsvc.NewRepository(initRes.Primary.RW)
+	}
+
+	catalogSvc := catalogsvc.NewService(catalogRepo, embeddedDefaults.Models, embeddedDefaults.Providers)
 	if err := catalogSvc.LoadCatalog(); err != nil {
 		return nil, fmt.Errorf("failed to load catalog: %w", err)
 	}

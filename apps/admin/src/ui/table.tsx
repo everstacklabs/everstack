@@ -2,6 +2,7 @@ import { cn } from '@/lib/utils';
 import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, GripVertical, ui } from '@everstack/ui';
 import type { ReactNode } from 'react';
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 
 export type SortDirection = 'asc' | 'desc' | null;
 export type { ColumnDef, Row } from '@tanstack/react-table';
@@ -50,6 +51,10 @@ interface ResponsiveTableProps<T = any> {
     loadingState?: ReactNode;
     enableResizing?: boolean;
     emptyMessageClassName?: string;
+    enableVirtualization?: boolean;
+    estimatedRowHeight?: number;
+    onScrollNearEnd?: () => void;
+    isLoadingMore?: boolean;
 }
 
 
@@ -78,7 +83,11 @@ export function ResponsiveTable<T = any>({
     onSortChange,
     rowActions,
     enableResizing = true,
-    emptyMessageClassName
+    emptyMessageClassName,
+    enableVirtualization = false,
+    estimatedRowHeight = 40,
+    onScrollNearEnd,
+    isLoadingMore = false,
     // loadingState,
 }: ResponsiveTableProps<T>) {
     // Reference isLoading to satisfy linters even when consumers handle emptyMessage UX during loading
@@ -102,6 +111,7 @@ export function ResponsiveTable<T = any>({
 
     // Container width tracking for auto-stretch
     const viewportRef = useRef<HTMLDivElement>(null);
+    const headerScrollRef = useRef<HTMLDivElement>(null);
     const headerRef = useRef<HTMLDivElement>(null);
     const [containerWidth, setContainerWidth] = useState(0);
 
@@ -122,7 +132,77 @@ export function ResponsiveTable<T = any>({
         return () => ro.disconnect();
     }, []);
 
-    // No scroll sync needed with sticky header approach
+    // Set up virtualizer for row virtualization
+    const rowVirtualizer = useVirtualizer({
+        count: enableVirtualization ? data.length : 0,
+        getScrollElement: () => viewportRef.current,
+        overscan: 5,
+        enabled: enableVirtualization,
+    });
+
+    // Scroll to selected row when it changes
+    useEffect(() => {
+        if (!enableVirtualization || !rowKey) return;
+
+        const selectedKey = Array.from(selectedRows)[0];
+        if (!selectedKey) return;
+
+        const selectedIndex = data.findIndex(row => {
+            const key = rowKey(row);
+            return key === selectedKey;
+        });
+
+        if (selectedIndex >= 0) {
+            rowVirtualizer.scrollToIndex(selectedIndex, {
+                align: 'auto',
+                behavior: 'smooth',
+            });
+        }
+    }, [selectedRows, data, enableVirtualization, rowKey, rowVirtualizer]);
+
+    // Detect when user scrolls near the end for infinite scroll
+    useEffect(() => {
+        if (!enableVirtualization || !onScrollNearEnd || data.length === 0) return;
+
+        const virtualItems = rowVirtualizer.getVirtualItems();
+        if (virtualItems.length === 0) return;
+
+        const lastVirtualItem = virtualItems[virtualItems.length - 1];
+        const threshold = 10; // Trigger when within last 10 items
+
+        // Check if we're near the end
+        if (lastVirtualItem && lastVirtualItem.index >= data.length - threshold) {
+            onScrollNearEnd();
+        }
+    }, [rowVirtualizer.getVirtualItems(), data.length, enableVirtualization, onScrollNearEnd]);
+
+    // Sync horizontal scroll between header and body
+    useEffect(() => {
+        const headerScroll = headerScrollRef.current;
+        const bodyScroll = viewportRef.current;
+
+        if (!headerScroll || !bodyScroll) return;
+
+        const syncHeaderScroll = () => {
+            if (headerScroll && bodyScroll) {
+                headerScroll.scrollLeft = bodyScroll.scrollLeft;
+            }
+        };
+
+        const syncBodyScroll = () => {
+            if (headerScroll && bodyScroll) {
+                bodyScroll.scrollLeft = headerScroll.scrollLeft;
+            }
+        };
+
+        bodyScroll.addEventListener('scroll', syncHeaderScroll);
+        headerScroll.addEventListener('scroll', syncBodyScroll);
+
+        return () => {
+            bodyScroll.removeEventListener('scroll', syncHeaderScroll);
+            headerScroll.removeEventListener('scroll', syncBodyScroll);
+        };
+    }, []);
 
     // Build all columns (selection + data + actions)
     const allColumns = [

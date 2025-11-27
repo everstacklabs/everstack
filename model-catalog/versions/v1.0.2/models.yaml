@@ -249,7 +249,7 @@ providers:
         status: "stable"
   huggingface:
     name: "Hugging Face"
-    base_url: "https://api.huggingface.co/v1"
+    base_url: "https://router.huggingface.co/v1"
     models:
       - name: "huggingface/gpt-4o"
         display_name: "GPT-4o"

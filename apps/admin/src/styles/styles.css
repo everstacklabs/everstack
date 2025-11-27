@@ -36,7 +36,7 @@ code {
   --border: oklch(0.92 0.004 286.32);
   --input: oklch(0.92 0.004 286.32);
   --ring: oklch(0.871 0.006 286.286);
-  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-1: oklch(61.829% 0.24148 30.908);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
@@ -136,8 +136,15 @@ code {
   body {
     @apply bg-brand-main-950 text-brand-main-50;
   }
+
   .scrollbar-hide {
-    @apply [&::-webkit-scrollbar]:h-0 [&::-webkit-scrollbar]:w-0 [&::-webkit-scrollbar]:rounded-none [&::-webkit-scrollbar-track]:rounded-none [&::-webkit-scrollbar-thumb]:rounded-none;
+    -ms-overflow-style: none; /* IE and Edge */
+    scrollbar-width: none; /* Firefox */
+    -webkit-overflow-scrolling: touch; /* iOS momentum scrolling */
+  }
+
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none; /* Chrome, Safari, and Opera */
   }
 
   /* macOS-style auto-hiding scrollbar */

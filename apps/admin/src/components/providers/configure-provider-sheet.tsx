@@ -548,8 +548,21 @@ export function ConfigureProviderSheet({ open, onOpenChange, providerName }: Con
                                                             </div>
                                                         </div>
                                                         <div className="flex-1 min-w-0 pointer-events-none">
-                                                            <div className="text-white font-medium text-sm truncate">
-                                                                {model.displayName}
+                                                            <div className="flex items-center gap-2">
+                                                                <div className="text-white font-medium text-sm truncate">
+                                                                    {model.displayName}
+                                                                </div>
+                                                                {model.status && model.status !== 'stable' && (
+                                                                    <span className={cn(
+                                                                        "text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-medium",
+                                                                        model.status === 'deprecated' ? "bg-red-500/20 text-red-400" :
+                                                                            model.status === 'beta' ? "bg-yellow-500/20 text-yellow-400" :
+                                                                                model.status === 'preview' ? "bg-blue-500/20 text-blue-400" :
+                                                                                    "bg-white/10 text-white/60"
+                                                                    )}>
+                                                                        {model.status}
+                                                                    </span>
+                                                                )}
                                                             </div>
                                                             <div className="flex items-center justify-between gap-2">
                                                                 <p className="text-xs text-white/40 truncate font-mono">

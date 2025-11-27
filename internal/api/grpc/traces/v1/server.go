@@ -78,6 +78,11 @@ func (s *Server) ListTraces(
 		limit = 100
 	}
 
+	offset := int(req.Msg.GetOffset())
+	if offset < 0 {
+		offset = 0
+	}
+
 	sent := make(map[string]bool, 1024) // Track trace_id
 
 	// Send initial batch
@@ -94,7 +99,7 @@ func (s *Server) ListTraces(
 		"", // traceID for tracking
 	)
 	listQuery.Limit = limit
-	listQuery.Offset = int(req.Msg.GetOffset())
+	listQuery.Offset = offset
 
 	result, err := sys.QueryBus.Execute(ctx, listQuery)
 	if err == nil {
@@ -128,9 +133,9 @@ func (s *Server) ListTraces(
 	}
 
 	// Tail loop: poll every 1s for new traces (matching batch timeout)
-	// Skip tail loop if 'to' is provided (historical/paused mode)
-	if !to.IsZero() {
-		logger.Debug("historical mode detected (to parameter provided), skipping tail loop")
+	// Skip tail loop if 'to' is provided (historical/paused mode) OR if offset > 0 (pagination request)
+	if !to.IsZero() || offset > 0 {
+		logger.WithFields("to_provided", !to.IsZero(), "offset", offset).Debug("skipping tail loop (historical mode or pagination)")
 		return nil
 	}
 

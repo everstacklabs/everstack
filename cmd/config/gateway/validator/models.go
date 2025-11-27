@@ -138,8 +138,9 @@ func LoadModelsConfig(userConfig *Config, defaults *DefaultConfigs) (*ModelsConf
 						}
 					}
 					if !modelFound {
-						return nil, fmt.Errorf("model '%s' is not in the whitelist for provider '%s'",
-							userModel.Name, providerName)
+						// Allow models not in the whitelist (e.g. discovered models, custom fine-tunes)
+						// They will have default values (0 cost, etc.)
+						continue
 					}
 				}
 			} else {
@@ -178,8 +179,8 @@ func validateModelAgainstDefaults(model ModelConfig, defaultModelsConfig ModelsC
 				}
 
 				if !modelFound {
-					errors = append(errors, fmt.Sprintf("model '%s' is not in the whitelist for provider '%s'",
-						modelName, model.Provider))
+					// Allow models not in the whitelist
+					continue
 				}
 			}
 			break

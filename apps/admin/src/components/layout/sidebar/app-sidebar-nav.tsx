@@ -60,7 +60,7 @@ const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
     },
     {
         name: 'Vault',
-        icon: 'ph:key-bold',
+        icon: 'stash:vault',
         description: 'Vault',
         learnMoreHref: 'https://everstack.ai/docs/vault',
         href: '/vault/api-keys',

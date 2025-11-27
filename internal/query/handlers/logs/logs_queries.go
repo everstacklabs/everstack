@@ -11,8 +11,9 @@ import (
 // ListLogsQuery retrieves gateway request logs from ClickHouse OTEL logs
 type ListLogsQuery struct {
 	query.BaseQuery
-	From time.Time `json:"from,omitempty"`
-	To   time.Time `json:"to,omitempty"`
+	From   time.Time `json:"from,omitempty"`
+	To     time.Time `json:"to,omitempty"`
+	Offset int       `json:"offset,omitempty"`
 }
 
 func NewListLogsQuery(from, to time.Time, userID, traceID string) *ListLogsQuery {
@@ -24,8 +25,9 @@ func NewListLogsQuery(from, to time.Time, userID, traceID string) *ListLogsQuery
 			TraceID:   traceID,
 			Limit:     100,
 		},
-		From: from,
-		To:   to,
+		From:   from,
+		To:     to,
+		Offset: 0,
 	}
 }
 

@@ -179,12 +179,6 @@ func (m *Merger) detectNewProviders(remote map[string]interface{}) []string {
 		remoteProvidersMap = providersKey
 	}
 
-	// Debug logging
-	fmt.Printf("DEBUG: Embedded providers count: %d\n", len(embeddedProvidersMap))
-	fmt.Printf("DEBUG: Remote providers count: %d\n", len(remoteProvidersMap))
-	fmt.Printf("DEBUG: Remote provider keys: %v\n", getKeys(remoteProvidersMap))
-	fmt.Printf("DEBUG: Embedded provider keys: %v\n", getKeys(embeddedProvidersMap))
-
 	// Create a map of embedded providers for quick lookup
 	embeddedProviders := make(map[string]bool)
 	for providerName := range embeddedProvidersMap {
@@ -195,7 +189,6 @@ func (m *Merger) detectNewProviders(remote map[string]interface{}) []string {
 	for providerName := range remoteProvidersMap {
 		if !embeddedProviders[strings.ToLower(providerName)] {
 			newProviders = append(newProviders, providerName)
-			fmt.Printf("DEBUG: New provider detected: %s\n", providerName)
 		}
 	}
 
@@ -203,10 +196,10 @@ func (m *Merger) detectNewProviders(remote map[string]interface{}) []string {
 }
 
 // Helper function to get keys from a map
-func getKeys(m map[string]interface{}) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	return keys
-}
+// func getKeys(m map[string]interface{}) []string {
+// 	keys := make([]string, 0, len(m))
+// 	for k := range m {
+// 		keys = append(keys, k)
+// 	}
+// 	return keys
+// }

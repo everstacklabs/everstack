@@ -2,6 +2,7 @@ import { type RouteActions } from '../types'
 import { VaultApiKeysActions, VaultLlmProvidersActions } from './vault'
 import { SettingsEventsActions } from './settings'
 import { ObservabilityLogsActions, ObservabilityTracesActions, ObservabilityMetricsActions, ObservabilityReportsActions, ObservabilitySessionsActions, ObservabilityUsersActions, ObservabilityAlertsActions } from './observability'
+import { LicenseStatusAndUsageActions } from './license'
 
 export const routeActions: RouteActions = {
     '/vault': {
@@ -19,6 +20,8 @@ export const routeActions: RouteActions = {
     },
     '/settings': {
         "/events": SettingsEventsActions,
+    },
+    '/license': {
     }
 }
 

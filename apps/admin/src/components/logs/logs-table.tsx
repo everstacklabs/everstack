@@ -39,16 +39,20 @@ function formatCost(cost: number): string {
 export const LogsTable = ({
     pageLogs,
     isLoading,
-    isLiveMode,
     selectedLogId: selectedLogIdProp,
-    hasInstanceData
+    hasInstanceData,
+    isLiveMode,
+    fetchNextPage,
+    isFetchingMore,
 }: {
     pageLogs: RequestLog[],
     isLoading?: boolean,
-    isFetching?: boolean,
     isLiveMode?: boolean,
     selectedLogId?: string,
-    hasInstanceData?: boolean
+    hasInstanceData?: boolean,
+    fetchNextPage?: () => void,
+    hasMore?: boolean,
+    isFetchingMore?: boolean,
 }) => {
     const navigate = Route.useNavigate()
     const search = Route.useSearch()
@@ -261,6 +265,8 @@ export const LogsTable = ({
                 rowKey={(log) => log.correlationId}
                 rowClassName={(log) => log.correlationId === selectedLogId ? 'bg-brand-secondary-500/20' : ''}
                 rowRefs={rowRefs}
+                enableVirtualization={true}
+                estimatedRowHeight={41}
                 emptyMessage={
                     <div className='flex text-sm items-center justify-center h-full'>
                         {hasInstanceData === false && pageLogs.length === 0 && !isLoading ? (
@@ -273,15 +279,31 @@ export const LogsTable = ({
                                     </div>
                                 </div>
                             </div>
-                        ) : isLiveMode && !isLoading && pageLogs.length === 0 ? (
-                            <div className='flex items-center justify-center h-full space-x-2'>
-                                <Loader2 className='w-4 h-4 animate-spin text-white/70' />
-                                <span className='text-white/70'>Listening for logs...</span>
-                            </div>
-                        ) : pageLogs.length === 0 && !isLoading ? (
-                            <div className='flex items-center justify-center h-full space-x-2'>
-                                <span className='text-white/70'>No logs found for this time range.</span>
-                            </div>
+                        ) : pageLogs.length === 0 ? (
+                            isLiveMode ? (
+                                !isLoading ? (
+                                    <div className='flex items-center justify-center h-full space-x-2'>
+                                        <Loader2 className='w-4 h-4 animate-spin text-white/70' />
+                                        <span className='text-white/70'>Listening for logs...</span>
+                                    </div>
+                                ) : (
+                                    <div className='flex items-center justify-center h-full space-x-2'>
+                                        <Loader2 className='w-4 h-4 animate-spin text-white/70' />
+                                        <span className='text-white/70'>Loading logs...</span>
+                                    </div>
+                                )
+                            ) : (
+                                isLoading ? (
+                                    <div className='flex items-center justify-center h-full space-x-2'>
+                                        <Loader2 className='w-4 h-4 animate-spin text-white/70' />
+                                        <span className='text-white/70'>Loading logs...</span>
+                                    </div>
+                                ) : (
+                                    <div className='flex items-center justify-center h-full space-x-2'>
+                                        <span className='text-white/70'>No logs found for this time range.</span>
+                                    </div>
+                                )
+                            )
                         ) : null}
                     </div>}
                 minTableWidth='900px'
@@ -297,6 +319,8 @@ export const LogsTable = ({
                         ))}
                     </>
                 )}
+                onScrollNearEnd={fetchNextPage}
+                isLoadingMore={isFetchingMore}
             />
             <Sheet open={isExpanded} onOpenChange={handleSheetClose}>
                 <SheetContent side='right' className='min-w-1/2 max-h-[100vh] overflow-y-auto scrollbar-macos'>

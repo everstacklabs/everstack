@@ -79,7 +79,7 @@ export function TopbarActions() {
                 {/* Button actions */}
                 <div className="flex items-center gap-2">
                     {currentGroups.flatMap(group =>
-                        group && group.actions && group?.actions?.filter(action => action.type === 'button')
+                        group && group.actions && group?.actions?.filter(action => action.type === 'button' || action.type === 'custom')
                     ).map(action => action && renderAction(action))}
                 </div>
             </div>

@@ -97,18 +97,34 @@ function Logs() {
     const { hasInstanceData } = useInstanceHasData('logs')
 
     // Use streaming query hook
-    const { data: logs = [], isLoading, isFetching, refetch } = useStreamingQuery<RequestLog>({
+    const { data: logs = [], isLoading, isFetching, refetch, fetchNextPage, hasMore, isFetchingMore } = useStreamingQuery<RequestLog>({
         queryKeyPrefix: 'logs',
         from: stableFrom,
         to: stableTo,
         isLiveMode,
-        streamFn: (signal) => streamLogs({
-            pageSize: 100,
-            from: stableFrom,
-            to: isLiveMode ? undefined : stableTo, // Don't send 'to' in live mode to enable tail loop
-        }, { signal }),
+        enableInfiniteScroll: true,
+        pageSize: 500,
+        streamFn: async function* (signal, offset = 0, limit = 500) {
+            // Capture current values to avoid closure issues
+            const currentFrom = stableFrom
+            const currentTo = stableTo
+
+            for await (const log of streamLogs({
+                pageSize: limit,
+                offset: offset,
+                from: currentFrom,
+                to: isLiveMode ? undefined : currentTo, // Don't send 'to' in live mode to enable tail loop
+            }, { signal })) {
+                if (log) {
+                    yield log
+                }
+            }
+        },
         getItemId: (log) => log.correlationId,
         getItemTimestamp: (log) => log.timestamp?.seconds ? Number(log.timestamp.seconds) * 1000 : 0,
+        queryOptions: {
+            staleTime: isLiveMode ? 0 : 30000, // In live mode, always refetch; in historical mode, cache for 30s
+        }
     })
 
     // Track newly arrived ids to highlight for a short time
@@ -176,6 +192,9 @@ function Logs() {
                     isLoading={showLoading}
                     selectedLogId={search.log}
                     hasInstanceData={hasInstanceData}
+                    fetchNextPage={fetchNextPage}
+                    hasMore={hasMore}
+                    isFetchingMore={isFetchingMore}
                 />
             </div>
         </div>

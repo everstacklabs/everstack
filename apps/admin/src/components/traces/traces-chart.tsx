@@ -1,9 +1,9 @@
 import { recharts } from '@everstack/ui'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import dayjs from 'dayjs'
 
-const { BarChart, Bar, XAxis, CartesianGrid, ResponsiveContainer, Tooltip } = recharts
+const { BarChart, Bar, XAxis, CartesianGrid, ResponsiveContainer, Tooltip, ReferenceArea } = recharts
 
 interface TracesChartProps {
     traces: Trace[]
@@ -12,6 +12,8 @@ interface TracesChartProps {
     activeChart?: 'total' | 'success' | 'error'
     onChartChange?: (chart: 'total' | 'success' | 'error') => void
     totals?: { total: number; success: number; error: number }
+    onZoom?: (from: string, to: string) => void
+    isLiveMode?: boolean
 }
 
 function getTimestampMs(trace: Trace): number {
@@ -24,10 +26,20 @@ function getTimestampMs(trace: Trace): number {
 function groupTracesByTimeInterval(
     traces: Trace[],
     from: string,
-    to: string
-): Array<{ date: string; timestamp: number; total: number; success: number; error: number }> {
+    to: string,
+    isLiveMode?: boolean
+): { data: Array<{ date: string; timestamp: number; total: number; success: number; error: number }>; intervalMs: number } {
     const fromDate = new Date(from)
-    const toDate = new Date(to)
+    let toDate = new Date(to)
+
+    // In live mode, ensure we include the latest trace even if it's slightly ahead of 'to'
+    if (isLiveMode && traces.length > 0) {
+        const maxTimestamp = Math.max(...traces.map(getTimestampMs))
+        if (maxTimestamp > toDate.getTime()) {
+            toDate = new Date(maxTimestamp)
+        }
+    }
+
     const duration = toDate.getTime() - fromDate.getTime()
 
     let intervalMs: number
@@ -70,19 +82,22 @@ function groupTracesByTimeInterval(
         hasError ? bucket.error++ : bucket.success++
     })
 
-    return Array.from(buckets.entries())
-        .map(([timestamp, { total, success, error }]) => ({
-            timestamp,
-            date: dayjs(timestamp).format(dateFormat),
-            total,
-            success,
-            error,
-        }))
-        .sort((a, b) => a.timestamp - b.timestamp)
+    return {
+        data: Array.from(buckets.entries())
+            .map(([timestamp, { total, success, error }]) => ({
+                timestamp,
+                date: dayjs(timestamp).format(dateFormat),
+                total,
+                success,
+                error,
+            }))
+            .sort((a, b) => a.timestamp - b.timestamp),
+        intervalMs
+    }
 }
 
-export function TracesChart({ traces, from, to, activeChart = 'total' }: TracesChartProps) {
-    const chartData = useMemo(() => groupTracesByTimeInterval(traces, from, to), [traces, from, to])
+export function TracesChart({ traces, from, to, activeChart = 'total', onZoom, isLiveMode }: TracesChartProps) {
+    const { data: chartData, intervalMs } = useMemo(() => groupTracesByTimeInterval(traces, from, to, isLiveMode), [traces, from, to, isLiveMode])
 
     const xTicks = useMemo(() => {
         if (chartData.length === 0) return []
@@ -123,6 +138,7 @@ export function TracesChart({ traces, from, to, activeChart = 'total' }: TracesC
         const toTime = new Date(to).getTime()
 
         // Extend domain to 'to' time to ensure recent bars are visible
+        // In live mode, we might have extended the data beyond 'to', so use the max of both
         const domainEnd = Math.max(endTime, toTime)
 
         return [startTime, domainEnd]
@@ -138,7 +154,7 @@ export function TracesChart({ traces, from, to, activeChart = 'total' }: TracesC
     const chartConfig = {
         total: { label: 'Total', color: 'var(--color-brand-secondary-600)' },
         success: { label: 'Success', color: 'var(--chart-2)' },
-        error: { label: 'Error', color: 'var(--chart-3)' },
+        error: { label: 'Error', color: 'var(--chart-1)' },
     }
 
     const CustomTooltip = ({ active, payload }: any) => {
@@ -150,15 +166,38 @@ export function TracesChart({ traces, from, to, activeChart = 'total' }: TracesC
                 <div className="rounded-md border border-brand-main-700 bg-brand-main-800 p-2 shadow-sm">
                     <div className="grid gap-1">
                         <div className="font-medium text-white">{displayDate}</div>
-                        <div className="flex items-center gap-2">
-                            <div
-                                className="h-2.5 w-2.5 rounded-full"
-                                style={{ backgroundColor: chartConfig[activeChart].color }}
-                            />
-                            <span className="text-sm text-white">
-                                {point[activeChart]} {chartConfig[activeChart].label.toLowerCase()}
-                            </span>
-                        </div>
+                        {activeChart === 'total' ? (
+                            <>
+                                <div className="flex items-center gap-2">
+                                    <div
+                                        className="h-2.5 w-2.5 rounded-full"
+                                        style={{ backgroundColor: chartConfig.success.color }}
+                                    />
+                                    <span className="text-sm text-white">
+                                        {point.success} success
+                                    </span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <div
+                                        className="h-2.5 w-2.5 rounded-full"
+                                        style={{ backgroundColor: chartConfig.error.color }}
+                                    />
+                                    <span className="text-sm text-white">
+                                        {point.error} errors
+                                    </span>
+                                </div>
+                            </>
+                        ) : (
+                            <div className="flex items-center gap-2">
+                                <div
+                                    className="h-2.5 w-2.5 rounded-full"
+                                    style={{ backgroundColor: chartConfig[activeChart].color }}
+                                />
+                                <span className="text-sm text-white">
+                                    {point[activeChart]} {chartConfig[activeChart].label.toLowerCase()}
+                                </span>
+                            </div>
+                        )}
                     </div>
                 </div>
             )
@@ -166,11 +205,64 @@ export function TracesChart({ traces, from, to, activeChart = 'total' }: TracesC
         return null
     }
 
+    const [refAreaLeft, setRefAreaLeft] = useState<number | null>(null)
+    const [refAreaRight, setRefAreaRight] = useState<number | null>(null)
+
+    const onMouseDown = (e: any) => {
+        if (!e || !e.activeLabel) return
+        setRefAreaLeft(e.activeLabel)
+    }
+
+    const onMouseMove = (e: any) => {
+        if (!refAreaLeft || !e || !e.activeLabel) return
+        setRefAreaRight(e.activeLabel)
+    }
+
+    const onMouseUp = () => {
+        if (refAreaLeft && refAreaRight) {
+            const [left, right] = [refAreaLeft, refAreaRight].sort((a, b) => a - b)
+            if (left !== right && onZoom) {
+                onZoom(new Date(left).toISOString(), new Date(right).toISOString())
+            }
+        }
+        setRefAreaLeft(null)
+        setRefAreaRight(null)
+    }
+
+    const CustomCursor = (props: any) => {
+        const { x, y, width, height } = props
+        const newWidth = 9
+        // Calculate center based on passed x and width, then offset for new width
+        const centerX = x + width / 2
+        const newX = centerX - newWidth / 2
+
+        return (
+            <rect
+                x={newX}
+                y={y}
+                width={newWidth}
+                height={height}
+                fill="oklch(0.25 0.138 281.71)"
+                opacity={0.5}
+            />
+        )
+    }
+
     return (
-        <div className="w-full bg-brand-main-950">
+        <div className="w-full bg-brand-main-950 select-none [&_svg]:cursor-crosshair">
             <div className="py-4 px-2">
                 <ResponsiveContainer width="100%" className="focus:outline-none focus-within:[&_svg]:outline-none" height={150}>
-                    <BarChart data={chartData} margin={{ top: 5, right: 5, left: 5, bottom: 5 }}>
+                    <BarChart
+                        data={chartData}
+                        margin={{ top: 5, right: 5, left: 5, bottom: 5 }}
+                        onMouseDown={onMouseDown}
+                        onMouseMove={onMouseMove}
+                        onMouseUp={onMouseUp}
+                        onMouseLeave={() => {
+                            setRefAreaLeft(null)
+                            setRefAreaRight(null)
+                        }}
+                    >
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--color-brand-main-600)" />
                         <XAxis
                             dataKey="timestamp"
@@ -189,13 +281,66 @@ export function TracesChart({ traces, from, to, activeChart = 'total' }: TracesC
                         <Tooltip
                             content={<CustomTooltip />}
                             wrapperStyle={{ outline: 'none' }}
-                            cursor={{ fill: 'oklch(0.25 0.138 281.71)', opacity: 0.5 }}
+                            cursor={<CustomCursor />}
                         />
-                        <Bar
-                            dataKey={activeChart}
-                            fill={chartConfig[activeChart].color}
-                            radius={[4, 4, 0, 0]}
-                        />
+                        {activeChart === 'total' ? (
+                            <>
+                                <Bar
+                                    dataKey="success"
+                                    stackId="total"
+                                    fill={chartConfig.success.color}
+                                    radius={[0, 0, 0, 0]}
+                                    barSize={8}
+                                    onClick={(data: any) => {
+                                        if (onZoom && data?.payload?.timestamp) {
+                                            const start = data.payload.timestamp
+                                            const end = start + intervalMs
+                                            onZoom(new Date(start).toISOString(), new Date(end).toISOString())
+                                        }
+                                    }}
+                                    className='cursor-pointer'
+                                />
+                                <Bar
+                                    dataKey="error"
+                                    stackId="total"
+                                    fill={chartConfig.error.color}
+                                    radius={[4, 4, 4, 4]}
+                                    barSize={8}
+                                    onClick={(data: any) => {
+                                        if (onZoom && data?.payload?.timestamp) {
+                                            const start = data.payload.timestamp
+                                            const end = start + intervalMs
+                                            onZoom(new Date(start).toISOString(), new Date(end).toISOString())
+                                        }
+                                    }}
+                                    className='cursor-pointer'
+                                />
+                            </>
+                        ) : (
+                            <Bar
+                                dataKey={activeChart}
+                                fill={chartConfig[activeChart].color}
+                                radius={[0, 0, 0, 0]}
+                                barSize={8}
+                                onClick={(data: any) => {
+                                    if (onZoom && data?.payload?.timestamp) {
+                                        const start = data.payload.timestamp
+                                        const end = start + intervalMs
+                                        onZoom(new Date(start).toISOString(), new Date(end).toISOString())
+                                    }
+                                }}
+                                className='cursor-pointer'
+                            />
+                        )}
+                        {refAreaLeft && refAreaRight ? (
+                            <ReferenceArea
+                                x1={refAreaLeft}
+                                x2={refAreaRight}
+                                strokeOpacity={0.3}
+                                fill="var(--color-brand-secondary-500)"
+                                fillOpacity={0.1}
+                            />
+                        ) : null}
                     </BarChart>
                 </ResponsiveContainer>
             </div>

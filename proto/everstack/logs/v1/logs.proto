@@ -43,6 +43,7 @@ message ListLogsRequest {
     string from = 1;  // RFC3339 timestamp
     string to = 2;
     int32 page_size = 3;
+    int32 offset = 4;  // Offset for pagination
 }
 
 message ListLogsResponse {

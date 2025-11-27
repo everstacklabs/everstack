@@ -310,30 +310,28 @@ cache:
 gateway:
     # Model configurations
     models:
-        - provider: anthropic
-          model:
-            - claude-3-5-haiku-20241022
-            - claude-3-5-sonnet-20241022
-            - claude-3-opus-20240229
-          api_key: ""
-          base_url: https://api.anthropic.com/v1
-          max_tokens: 4096
-          default_alias: claude-3-5-haiku-20241022
         - provider: cohere
           model:
             - command-a-03-2025
           base_url: https://api.cohere.com
           max_tokens: 4096
           default_alias: command-a-03-2025
+        - provider: huggingface
+          model:
+            - meta-llama/Llama-3.1-8B-Instruct
+            - moonshotai/Kimi-K2-Thinking
+          api_key: ""
+          base_url: https://router.huggingface.co/v1
+          max_tokens: 4096
+          default_alias: meta-llama/Llama-3.1-8B-Instruct
         - provider: openai
           model:
-            - gpt-5.1
             - gpt-4o
           api_key: ${OPENAI_API_KEY}
           base_url: https://api.openai.com/v1
           max_tokens: 4096
           default: true
-          default_alias: gpt-5.1
+          default_alias: gpt-4o
     # Gateway-level rate limiting (safety net)
     rate_limit: # MF_MODELS_CONFIG
         enabled: true # MF_RATE_LIMIT_ENABLED

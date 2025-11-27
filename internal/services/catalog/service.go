@@ -13,14 +13,16 @@ import (
 // Service provides model catalog operations
 type Service struct {
 	cache         *Cache
+	repo          *Repository       // Database repository for persistence
 	embeddedFiles map[string][]byte // embedded catalog files
-	source        string            // "filesystem" or "embedded"
+	source        string            // "filesystem", "github", "embedded", or "database"
 }
 
 // NewService creates a new catalog service
-func NewService(embeddedModels, embeddedProviders []byte) *Service {
+func NewService(repo *Repository, embeddedModels, embeddedProviders []byte) *Service {
 	return &Service{
 		cache: NewCache(),
+		repo:  repo,
 		embeddedFiles: map[string][]byte{
 			"models.yaml":    embeddedModels,
 			"providers.yaml": embeddedProviders,
@@ -28,9 +30,11 @@ func NewService(embeddedModels, embeddedProviders []byte) *Service {
 	}
 }
 
-// LoadCatalog auto-detects source (filesystem if dev, embedded if production) and loads catalog
+// LoadCatalog loads catalog with priority: Filesystem (Dev) → Database (Cache) → GitHub (Prod) → Embedded
 func (s *Service) LoadCatalog() error {
-	// Try filesystem first (for local development)
+	ctx := context.Background()
+
+	// 1. Try filesystem (dev mode) - ALWAYS check this first to pick up local changes
 	modelsPath := "model-catalog/models.yaml"
 	providersPath := "model-catalog/providers.yaml"
 	versionPath := "model-catalog/version.txt"
@@ -48,18 +52,61 @@ func (s *Service) LoadCatalog() error {
 			s.cache.SetVersion(strings.TrimSpace(string(versionData)))
 		}
 
-		return s.cache.Load(modelsData, providersData)
+		if err := s.cache.Load(modelsData, providersData); err != nil {
+			return fmt.Errorf("failed to load catalog from filesystem: %w", err)
+		}
+
+		// Sync to database for future use (and to keep DB in sync with local changes)
+		if s.repo != nil {
+			if err := s.syncToDatabase(ctx, modelsData, providersData); err != nil {
+				logger.Warnf("catalog: failed to sync filesystem catalog to database: %v", err)
+			} else {
+				logger.Debugf("catalog: synced filesystem changes to database")
+			}
+		}
+
+		return nil
 	}
 
-	// Fallback to embedded catalog (production binary)
+	// 2. Try loading from database (fastest - cached catalog for production)
+	if s.repo != nil {
+		if err := s.loadFromDatabase(ctx); err == nil {
+			s.source = "database"
+			logger.Debugf("catalog: loaded from database (cached)")
+			return nil
+		}
+		logger.Debugf("catalog: database load failed or empty, trying other sources")
+	}
+
+	// 3. Try GitHub remote (production mode - initial seed)
+	if err := s.loadFromGitHub(ctx); err == nil {
+		s.source = "github"
+		logger.Debugf("catalog: loaded from GitHub (production mode)")
+		return nil
+	}
+
+	// 4. Fallback to embedded catalog (production binary fallback)
 	if s.embeddedFiles["models.yaml"] != nil && s.embeddedFiles["providers.yaml"] != nil {
 		s.source = "embedded"
 		logger.Debugf("catalog: loaded from embedded binary (production mode)")
 
-		return s.cache.Load(s.embeddedFiles["models.yaml"], s.embeddedFiles["providers.yaml"])
+		if err := s.cache.Load(s.embeddedFiles["models.yaml"], s.embeddedFiles["providers.yaml"]); err != nil {
+			return fmt.Errorf("failed to load embedded catalog: %w", err)
+		}
+
+		// Sync to database for future use
+		if s.repo != nil {
+			if err := s.syncToDatabase(ctx, s.embeddedFiles["models.yaml"], s.embeddedFiles["providers.yaml"]); err != nil {
+				logger.Warnf("catalog: failed to sync embedded catalog to database: %v", err)
+			}
+		}
+
+		return nil
 	}
 
-	return fmt.Errorf("catalog: failed to load from filesystem or embedded sources")
+	// 5. Last resort: minimal hardcoded fallback
+	logger.Warnf("catalog: all sources failed, using minimal fallback")
+	return s.loadFallback()
 }
 
 // GetModels returns cached model definitions

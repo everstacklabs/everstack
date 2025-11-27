@@ -9,7 +9,7 @@ func init() {
 	factory.Default.Register("huggingface",
 		openai_compatible.CreateOpenAICompatibleFactory(
 			"huggingface",
-			"https://api.huggingface.co/v1",
+			"https://router.huggingface.co/v1",
 			"Authorization",
 			"Bearer {api_key}",
 		),

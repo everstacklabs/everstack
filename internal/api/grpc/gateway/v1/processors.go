@@ -252,11 +252,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		resolveSpan.End()
 	}
 
-	// Execute CQRS command for chat completion NOW (after validation, before processing)
+	// Execute CQRS command for chat completion asynchronously (after validation, before processing)
 	// This ensures session.started events only fire for valid requests that will be processed
-	if err := base.executeChatCommandWithModel(ctx, req, model, correlationID); err != nil {
-		logger.WithCategory(logger.CategoryOperational).SetFields("correlation_id", correlationID, "error", err.Error()).Warn("failed to execute CQRS chat command")
-	}
+	// Run in goroutine to avoid blocking the request path with database writes
+	go func() {
+		// Use background context to ensure command completes even if request is canceled
+		bgCtx := correlation.WithCorrelationID(context.Background(), correlationID)
+		if err := base.executeChatCommandWithModel(bgCtx, req, model, correlationID); err != nil {
+			logger.WithCategory(logger.CategoryOperational).SetFields("correlation_id", correlationID, "error", err.Error()).Warn("failed to execute CQRS chat command")
+		}
+	}()
 
 	// Operational logging (bridges to OTEL automatically via logger)
 	// userID and apiKeyHash already extracted earlier for span attributes

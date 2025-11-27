@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { streamLogs } from '@/server/logs'
 import { streamTraces } from '@/server/traces'
 import { timestampFromDate, create } from '@everstack/client'
+import type { Code, ConnectError } from '@everstack/client'
 import { ListTracesRequestSchema } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
 /**
@@ -57,7 +58,14 @@ export function useInstanceHasData(type: 'logs' | 'traces') {
                     return false
                 }
             } catch (err) {
-                // If query fails, assume instance has data (fail open)
+                // AbortError/canceled is expected when component unmounts or query is canceled
+                // @ts-expect-error - ConnectError is not typed
+                if (err instanceof ConnectError && err.code === Code.Canceled) {
+                    // Return undefined to indicate the check was canceled (not completed)
+                    return undefined
+                }
+
+                // For other errors, assume instance has data (fail open)
                 // This prevents showing onboarding state due to errors
                 console.error(`Error checking instance ${type} data:`, err)
                 return true

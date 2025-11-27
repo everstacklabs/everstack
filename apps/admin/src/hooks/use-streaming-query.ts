@@ -1,5 +1,5 @@
-import { useMemo } from 'react'
-import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
+import { useMemo, useState, useEffect, useCallback } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 export interface UseStreamingQueryOptions<T> {
     /**
@@ -25,7 +25,7 @@ export interface UseStreamingQueryOptions<T> {
     /**
      * Streaming function that yields items
      */
-    streamFn: (signal?: AbortSignal) => AsyncGenerator<T, void, unknown>
+    streamFn: (signal?: AbortSignal, offset?: number, limit?: number) => AsyncGenerator<T, void, unknown>
 
     /**
      * Function to extract unique ID from item
@@ -36,6 +36,16 @@ export interface UseStreamingQueryOptions<T> {
      * Function to extract timestamp from item (in milliseconds)
      */
     getItemTimestamp: (item: T) => number
+
+    /**
+     * Enable infinite scroll pagination
+     */
+    enableInfiniteScroll?: boolean
+
+    /**
+     * Page size for pagination (default: 500)
+     */
+    pageSize?: number
 
     /**
      * Additional query options
@@ -54,6 +64,8 @@ export function useStreamingQuery<T>({
     streamFn,
     getItemId,
     getItemTimestamp,
+    enableInfiniteScroll = false,
+    pageSize = 500,
     queryOptions = {},
 }: UseStreamingQueryOptions<T>) {
     const qc = useQueryClient()
@@ -65,6 +77,18 @@ export function useStreamingQuery<T>({
         [queryKeyPrefix, from, to, isLiveMode]
     )
 
+    // Track current offset for pagination
+    const [currentOffset, setCurrentOffset] = useState(0)
+    const [hasMore, setHasMore] = useState(true)
+    const [isFetchingMore, setIsFetchingMore] = useState(false)
+
+    // Reset offset and fetching state when query key changes
+    useEffect(() => {
+        setCurrentOffset(0)
+        setHasMore(true)
+        setIsFetchingMore(false) // Reset fetching state on query key change
+    }, [queryKeyPrefix, from, to, isLiveMode])
+
     // Streaming query
     const query = useQuery<T[]>({
         queryKey,
@@ -73,8 +97,11 @@ export function useStreamingQuery<T>({
             const seen = new Set<string>()
             const toTime = new Date(to).getTime()
 
+            // Determine limit based on infinite scroll setting
+            const limit = enableInfiniteScroll ? pageSize : undefined
+
             try {
-                for await (const item of streamFn(signal)) {
+                for await (const item of streamFn(signal, 0, limit)) {
                     const itemId = getItemId(item)
                     if (!itemId) continue
 
@@ -97,11 +124,19 @@ export function useStreamingQuery<T>({
                         // New item
                         seen.add(itemId)
                         acc.unshift(item)
-                        if (acc.length > 500) acc.pop()
+                        // Only limit if infinite scroll is disabled
+                        if (!enableInfiniteScroll && acc.length > 500) {
+                            acc.pop()
+                        }
                     }
 
                     // Update cache immediately for real-time UI
                     qc.setQueryData(queryKey, acc.slice())
+                }
+
+                // Check if we got less than requested - means no more data
+                if (enableInfiniteScroll && acc.length < pageSize) {
+                    setHasMore(false)
                 }
             } catch (err) {
                 // AbortError is expected when React Query cancels the request
@@ -119,10 +154,85 @@ export function useStreamingQuery<T>({
         staleTime: queryOptions.staleTime ?? Infinity,
         // Use global gcTime (30 minutes) to persist data across route switches
         gcTime: queryOptions.gcTime ?? 30 * 60 * 1000,
-        // Always keep previous data to prevent flashing during route switches
-        placeholderData: keepPreviousData,
+        // Don't keep previous data - show loading state when query key changes
+        // This ensures we see fresh data for the new time range
+        placeholderData: undefined,
     })
 
-    return query
+    // Reset isFetchingMore when main query is loading (prevents stuck state)
+    useEffect(() => {
+        if (query.isLoading || query.isFetching) {
+            setIsFetchingMore(false)
+        }
+    }, [query.isLoading, query.isFetching])
+
+    // Function to fetch next page
+    const fetchNextPage = useCallback(async () => {
+        if (!enableInfiniteScroll || !hasMore || isFetchingMore || !query.data) {
+            return
+        }
+
+        setIsFetchingMore(true)
+        const nextOffset = currentOffset + pageSize
+
+        try {
+            const acc: T[] = [...query.data]
+            const seen = new Set<string>(acc.map(getItemId))
+            const toTime = new Date(to).getTime()
+            let newItemsCount = 0
+
+            // Create a new AbortController for this fetch with timeout
+            const abortController = new AbortController()
+            const timeoutId = setTimeout(() => {
+                abortController.abort()
+            }, 30000) // 30 second timeout
+
+            try {
+                for await (const item of streamFn(abortController.signal, nextOffset, pageSize)) {
+                    const itemId = getItemId(item)
+                    if (!itemId) continue
+
+                    // In paused mode, stop when we've received items beyond the 'to' time
+                    if (!isLiveMode) {
+                        const itemTime = getItemTimestamp(item)
+                        if (itemTime > toTime) {
+                            break
+                        }
+                    }
+
+                    // Skip duplicates
+                    if (seen.has(itemId)) continue
+
+                    seen.add(itemId)
+                    acc.push(item) // Append to end since we're paginating
+                    newItemsCount++
+                }
+            } finally {
+                // Clear timeout and ensure we abort the stream when done
+                clearTimeout(timeoutId)
+                abortController.abort()
+            }
+
+            // Update cache with new data
+            qc.setQueryData(queryKey, acc)
+
+            // Update offset and check if there's more data
+            setCurrentOffset(nextOffset)
+            if (newItemsCount < pageSize) {
+                setHasMore(false)
+            }
+        } catch (err) {
+            console.error('Error fetching next page:', err)
+        } finally {
+            setIsFetchingMore(false)
+        }
+    }, [enableInfiniteScroll, hasMore, isFetchingMore, query.data, currentOffset, pageSize, streamFn, getItemId, getItemTimestamp, to, isLiveMode, qc, queryKey])
+
+    return {
+        ...query,
+        fetchNextPage,
+        hasMore,
+        isFetchingMore,
+    }
 }
 

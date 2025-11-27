@@ -73,10 +73,28 @@ func (s *Server) ListLogs(
 		}
 	}
 
+	logger.WithFields(
+		"from", from.Format(time.RFC3339),
+		"to", to.Format(time.RFC3339),
+		"has_to", !to.IsZero(),
+		"page_size", req.Msg.GetPageSize(),
+		"offset", req.Msg.GetOffset(),
+	).Debug("ListLogs request received")
+
 	sent := make(map[string]string, 1024) // Track correlation_id -> status
 
+	// Get pagination parameters
+	pageSize := int(req.Msg.GetPageSize())
+	if pageSize <= 0 || pageSize > 1000 {
+		pageSize = 100
+	}
+	offset := int(req.Msg.GetOffset())
+	if offset < 0 {
+		offset = 0
+	}
+
 	// Send initial batch
-	logs, err := logshandler.ListLogs(ctx, sys.QueryBus, from, to, "", "")
+	logs, err := logshandler.ListLogs(ctx, sys.QueryBus, from, to, "", "", pageSize, offset)
 	if err == nil {
 		logger.WithFields("log_count", len(logs)).Debug("sending initial logs batch to client")
 		for _, log := range logs {
@@ -106,9 +124,9 @@ func (s *Server) ListLogs(
 	}
 
 	// Tail loop: poll every 500ms for new logs and status updates (max 500 buffer like events)
-	// Skip tail loop if 'to' is provided (historical/paused mode)
-	if !to.IsZero() {
-		logger.Debug("historical mode detected (to parameter provided), skipping tail loop")
+	// Skip tail loop if 'to' is provided (historical/paused mode) OR if offset > 0 (pagination request)
+	if !to.IsZero() || offset > 0 {
+		logger.WithFields("to_provided", !to.IsZero(), "offset", offset).Debug("skipping tail loop (historical mode or pagination)")
 		return nil
 	}
 
@@ -134,8 +152,9 @@ func (s *Server) ListLogs(
 			}
 
 			// In tail loop, don't use 'to' parameter to get latest logs
+			// Use smaller page size for tail loop, no offset needed (always get latest)
 			lookbackFrom := time.Now().Add(-60 * time.Second)
-			logs, err := logshandler.ListLogs(ctx, sys.QueryBus, lookbackFrom, time.Time{}, "", "")
+			logs, err := logshandler.ListLogs(ctx, sys.QueryBus, lookbackFrom, time.Time{}, "", "", 100, 0)
 			if err != nil {
 				continue
 			}

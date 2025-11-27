@@ -159,7 +159,7 @@ func (bus *InMemoryEventBus) Publish(ctx context.Context, events ...Event) error
 		SetFields(
 			"event_count", len(events),
 			"correlation_id", correlationID,
-		).Info("events published to bus")
+		).Debug("events published to bus")
 
 	return nil
 }

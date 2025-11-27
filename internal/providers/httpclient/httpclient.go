@@ -27,7 +27,7 @@ func Default() *http.Client {
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   3 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,
-			ResponseHeaderTimeout: 8 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
 			DisableCompression:    false,
 		}
 		defaultClient = &http.Client{Transport: tr}

@@ -133,7 +133,7 @@ func (cb *DefaultCommandBus) Dispatch(ctx context.Context, cmd Command) error {
 			"correlation_id", correlationID,
 			"event_count", len(events),
 			"elapsed_ms", time.Since(start).Milliseconds(),
-		).Info("command processed successfully")
+		).Debug("command processed successfully")
 
 	return nil
 }

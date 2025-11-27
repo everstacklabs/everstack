@@ -5,7 +5,7 @@ import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { useState, useRef, useEffect } from 'react'
-import { Check } from 'lucide-react'
+import { Check, AlertCircle, CheckCircle2 } from 'lucide-react'
 import { Route } from '@/routes/observability/traces'
 import { NavigationButtons } from '../common/navigation-buttons'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
@@ -100,12 +100,18 @@ export const TracesTable = ({
     selectedTraceId: selectedTraceIdProp,
     hasInstanceData,
     isLiveMode,
+    fetchNextPage,
+    hasMore,
+    isFetchingMore,
 }: {
     pageTraces: Trace[],
     isLoading?: boolean,
     isLiveMode?: boolean,
     selectedTraceId?: string,
-    hasInstanceData?: boolean
+    hasInstanceData?: boolean,
+    fetchNextPage?: () => void,
+    hasMore?: boolean,
+    isFetchingMore?: boolean,
 }) => {
     const navigate = Route.useNavigate()
     const selectedTraceId = selectedTraceIdProp || null
@@ -114,13 +120,6 @@ export const TracesTable = ({
 
     // Selection state for checkboxes
     const [selectedRows, setSelectedRows] = useState<Set<string | number>>(new Set())
-
-    // Log selection changes (optional - for debugging)
-    useEffect(() => {
-        if (selectedRows.size > 0) {
-            console.log('Selected traces:', Array.from(selectedRows))
-        }
-    }, [selectedRows])
 
     // Refs for scrolling to selected row
     const rowRefs = useRef<Map<string | number, HTMLTableRowElement | null>>(new Map())
@@ -229,6 +228,23 @@ export const TracesTable = ({
 
     const columns: ColumnConfig[] = [
         {
+            id: 'status',
+            header: '',
+            width: '20px',
+            render: (trace: Trace) => {
+                const isError = (trace.status?.toUpperCase() === 'ERROR') || (trace.errorCount > 0)
+                return (
+                    <div className='flex items-center justify-center'>
+                        {isError ? (
+                            <AlertCircle className='w-4 h-4 text-rose-400' />
+                        ) : (
+                            <CheckCircle2 className='w-4 h-4 text-emerald-400/50' />
+                        )}
+                    </div>
+                )
+            },
+        },
+        {
             id: 'time',
             header: 'Time',
             width: 'minmax(120px, 0.8fr)',
@@ -257,7 +273,7 @@ export const TracesTable = ({
         {
             id: 'model',
             header: 'Model',
-            width: 'minmax(150px, 1fr)',
+            width: 'minmax(300px, 1fr)',
             render: (trace: Trace) => (
                 <div className='flex items-center gap-2 py-1'>
                     <span className='break-words text-sm'>
@@ -323,6 +339,8 @@ export const TracesTable = ({
                 rowRefs={rowRefs}
                 minTableWidth='1400px'
                 emptyMessageClassName='bg-brand-secondary-600/10 h-full flex items-start justify-start'
+                enableVirtualization={true}
+                estimatedRowHeight={41}
                 emptyMessage={
                     <div className='w-full h-full flex items-start justify-start'>
                         <div className='flex text-sm items-center justify-center'>
@@ -370,6 +388,8 @@ export const TracesTable = ({
                         ))}
                     </>
                 )}
+                onScrollNearEnd={fetchNextPage}
+                isLoadingMore={isFetchingMore}
             />
             <Sheet open={isExpanded} onOpenChange={handleSheetClose}>
                 <SheetContent side='right' className='min-w-2/3 overflow-y-auto scrollbar-macos'>
