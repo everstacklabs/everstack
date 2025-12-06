@@ -1,6 +1,5 @@
 import { type RouteActions } from '../types'
 import { VaultApiKeysActions, VaultLlmProvidersActions } from './vault'
-import { SettingsEventsActions } from './settings'
 import { ObservabilityLogsActions, ObservabilityTracesActions, ObservabilityMetricsActions, ObservabilityReportsActions, ObservabilitySessionsActions, ObservabilityUsersActions, ObservabilityAlertsActions } from './observability'
 import { LicenseStatusAndUsageActions } from './license'
 

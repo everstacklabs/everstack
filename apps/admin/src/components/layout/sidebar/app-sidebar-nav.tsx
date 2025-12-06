@@ -5,6 +5,7 @@ import {
     type SidebarNavAreas,
     type SidebarNavGroups,
 } from './sidebar-nav'
+import { GatewayLockedBanner } from './gateway-locked-banner'
 
 type SidebarNavData = {
     pathname: string
@@ -356,7 +357,7 @@ export const AppSidebarNav = ({
     const data = {
         pathname,
         queryString: '',
-        showNews: false,
+        showNews: isLocked,
     }
 
     const currentArea = useMemo(() => {
@@ -371,7 +372,7 @@ export const AppSidebarNav = ({
                 currentArea={currentArea}
                 data={data}
                 toolContent={toolContent}
-                newsContent={newsContent}
+                newsContent={isLocked ? <GatewayLockedBanner /> : newsContent}
             />
         </div>
     )

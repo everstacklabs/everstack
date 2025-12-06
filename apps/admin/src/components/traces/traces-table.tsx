@@ -325,7 +325,7 @@ export const TracesTable = ({
     ]
 
     return (
-        <>
+        <div className='flex-1 min-h-0 flex flex-col overflow-auto scrollbar-macos'>
             <ResponsiveTable
                 columns={columns}
                 data={pageTraces}
@@ -456,7 +456,7 @@ export const TracesTable = ({
                     </TooltipProvider>
                 </SheetContent>
             </Sheet>
-        </>
+        </div>
     )
 }
 

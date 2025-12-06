@@ -280,6 +280,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 	}
 
 	// Use the same aggregation logic as ListTracesHandler but for a single trace
+	// PREWHERE is used for better index utilization with bloom filter on TraceId
 	sqlQuery := `
 		SELECT 
 			TraceId,

@@ -58,6 +58,7 @@ message LicenseState {
 message ActivateInstanceRequest {
   string activation_token = 1; // JWT from portal (short-lived, single-use)
   string device_fingerprint_hash = 2; // optional: SHA256(MAC+CPU+Disk)
+  string instance_id = 3; // optional: for upgrading existing instance
 }
 
 // Activation response with instance binding and refresh token

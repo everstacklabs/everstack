@@ -102,11 +102,19 @@ message ValidateLicenseResponse {
   bool valid = 1;
 }
 
+// BillingPeriod represents the billing cycle for a plan
+enum BillingPeriod {
+  BILLING_PERIOD_UNSPECIFIED = 0;
+  BILLING_PERIOD_MONTHLY = 1;
+  BILLING_PERIOD_YEARLY = 2;
+}
+
 // GenerateActivationToken - Portal endpoint to generate activation tokens
 message GenerateActivationTokenRequest {
   string tenant_id = 1;  // Tenant ID from authenticated portal session
   string plan_tier = 2;  // free, basic, pro, enterprise
   int32 ttl_seconds = 3; // Token validity duration (default: 600 = 10 minutes)
+  BillingPeriod billing_period = 4; // Billing cycle (monthly or yearly)
 }
 
 message GenerateActivationTokenResponse {

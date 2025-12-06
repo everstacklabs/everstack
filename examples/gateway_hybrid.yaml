@@ -326,12 +326,11 @@ gateway:
           default_alias: meta-llama/Llama-3.1-8B-Instruct
         - provider: openai
           model:
-            - gpt-4o
+            - gpt-5.1
           api_key: ${OPENAI_API_KEY}
           base_url: https://api.openai.com/v1
           max_tokens: 4096
           default: true
-          default_alias: gpt-4o
     # Gateway-level rate limiting (safety net)
     rate_limit: # MF_MODELS_CONFIG
         enabled: true # MF_RATE_LIMIT_ENABLED

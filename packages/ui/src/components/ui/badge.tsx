@@ -12,7 +12,7 @@ const badgeVariants = cva(
         default:
           "border-transparent bg-brand-secondary-700/50 border-brand-secondary-700 text-white [a&]:hover:bg-brand-secondary-400/90",
         secondary:
-          "border-transparent bg-brand-main-500 cursor-pointer text-brand-main-50 hover:text-brand-main-500 hover:bg-brand-secondary-700/50",
+          "border-transparent bg-brand-main-500 cursor-pointer text-brand-main-50 hover:text-white hover:bg-brand-secondary-700/50",
         chatType:
           "border-transparent w-fit font-semibold bg-blue-500/50 text-white [a&]:hover:bg-blue-500/90 border-blue-500",
         success:

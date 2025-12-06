@@ -289,7 +289,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		actCfg := instance.Config{}
 		if svcCfg, err := servicescfg.Load(""); err == nil {
 			actCfg.PlatformURL = act.PlatformURL
-			actCfg.PlatformAPIKey = act.PlatformAPIKey
 			actCfg.InstanceSalt = act.InstanceSalt
 		}
 		instanceMgr = instance.NewManager(initRes.Primary.RW, actCfg)

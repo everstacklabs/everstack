@@ -256,7 +256,7 @@ export const LogsTable = ({
     ]
 
     return (
-        <>
+        <div className='flex-1 min-h-0 flex flex-col overflow-hidden'>
             <ResponsiveTable
                 columns={columns}
                 data={pageLogs}
@@ -593,7 +593,7 @@ export const LogsTable = ({
                     </SheetBody>
                 </SheetContent>
             </Sheet >
-        </>
+        </div>
     )
 }
 

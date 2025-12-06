@@ -37,6 +37,9 @@ message ActivateGatewayInstanceRequest {
 
   // Optional device fingerprint for additional security
   string device_fingerprint_hash = 2;
+
+  // Optional instance ID for upgrading existing instance
+  string instance_id = 3;
 }
 
 message ActivateGatewayInstanceResponse {
