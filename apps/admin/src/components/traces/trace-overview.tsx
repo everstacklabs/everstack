@@ -615,7 +615,7 @@ function SpanDetailView({ span, allSpans }: { span: Span; allSpans?: Span[] }) {
     )
 }
 
-export function TraceOverview({ trace, selectedSpan, allSpans }: TraceOverviewProps) {
+export function TraceOverview({ selectedSpan, allSpans }: TraceOverviewProps) {
     if (selectedSpan) {
         return (
             <div className="w-full px-6 py-4">

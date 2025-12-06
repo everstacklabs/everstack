@@ -101,7 +101,6 @@ export const TracesTable = ({
     hasInstanceData,
     isLiveMode,
     fetchNextPage,
-    hasMore,
     isFetchingMore,
 }: {
     pageTraces: Trace[],

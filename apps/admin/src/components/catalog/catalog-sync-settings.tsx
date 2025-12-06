@@ -8,7 +8,7 @@ import relativeTime from 'dayjs/plugin/relativeTime'
 
 dayjs.extend(relativeTime)
 
-const { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetTrigger, Button, Badge } = ui
+const { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger, Button, Badge } = ui
 
 export function CatalogSyncSettings() {
     const { data: status, isLoading } = useCatalogStatus()

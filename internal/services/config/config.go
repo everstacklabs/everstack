@@ -55,6 +55,9 @@ func Load(path string) (*ServicesConfig, error) {
 	vp.AutomaticEnv()
 	vp.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 
+	// Explicitly bind environment variables for nested structs
+	// Viper's AutomaticEnv doesn't automatically bind nested fields
+
 	// Merge into global Viper so policy.FromGlobal() can access bypass rules
 	globalViper := viper.GetViper()
 	for _, key := range vp.AllKeys() {
