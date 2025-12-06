@@ -1,8 +1,6 @@
 module github.com/everstacklabs/everstack
 
-go 1.23.7
-
-toolchain go1.23.11
+go 1.24.0
 
 require (
 	connectrpc.com/connect v1.18.1
