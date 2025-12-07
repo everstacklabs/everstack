@@ -12,9 +12,11 @@ type ModelsConfig struct {
 
 // ProviderConfig represents a provider configuration
 type ProviderConfig struct {
-	Name    string         `mapstructure:"name"`
-	BaseURL string         `mapstructure:"base_url"`
-	Models  []DefaultModel `mapstructure:"models"`
+	Name                   string         `mapstructure:"name"`
+	BaseURL                string         `mapstructure:"base_url"`
+	Models                 []DefaultModel `mapstructure:"models"`
+	ProviderType           string         `mapstructure:"provider_type"`            // "static" or "meta"
+	SupportsModelDiscovery bool           `mapstructure:"supports_model_discovery"` // Whether provider supports model discovery
 }
 
 // DefaultModel represents a model in the defaults
@@ -123,7 +125,14 @@ func LoadModelsConfig(userConfig *Config, defaults *DefaultConfigs) (*ModelsConf
 	if len(defaultModelsConfig.Providers) > 0 {
 		for providerName, userProvider := range userModelsConfig.Providers {
 			if defaultProvider, exists := defaultModelsConfig.Providers[providerName]; exists {
-				// Validate each model in the user provider
+				// For meta-providers, skip model whitelist validation
+				// These providers support dynamic model discovery
+				if defaultProvider.ProviderType == "meta" || defaultProvider.SupportsModelDiscovery {
+					// Skip detailed validation for meta-providers
+					continue
+				}
+
+				// For static providers, validate each model in the user provider
 				for _, userModel := range userProvider.Models {
 					modelFound := false
 					for _, defaultModel := range defaultProvider.Models {
@@ -138,9 +147,8 @@ func LoadModelsConfig(userConfig *Config, defaults *DefaultConfigs) (*ModelsConf
 						}
 					}
 					if !modelFound {
-						// Allow models not in the whitelist (e.g. discovered models, custom fine-tunes)
-						// They will have default values (0 cost, etc.)
-						continue
+						// For static providers, model must be in the whitelist
+						return nil, fmt.Errorf("model '%s' is not in the whitelist for provider '%s'", userModel.Name, providerName)
 					}
 				}
 			} else {
@@ -158,37 +166,57 @@ func validateModelAgainstDefaults(model ModelConfig, defaultModelsConfig ModelsC
 
 	// Check if provider exists in defaults
 	providerFound := false
-	for providerKey, defaultProvider := range defaultModelsConfig.Providers {
+	var defaultProvider ProviderConfig
+	for providerKey, provider := range defaultModelsConfig.Providers {
 		if providerKey == model.Provider {
 			providerFound = true
-
-			// Check each model in the array
-			for _, modelName := range model.Model {
-				modelFound := false
-				for _, defaultModel := range defaultProvider.Models {
-					if defaultModel.Name == modelName {
-						modelFound = true
-
-						// Validate max_tokens against default
-						if model.MaxTokens > defaultModel.MaxTokens {
-							errors = append(errors, fmt.Sprintf("max_tokens %d exceeds maximum allowed %d for model %s",
-								model.MaxTokens, defaultModel.MaxTokens, modelName))
-						}
-						break
-					}
-				}
-
-				if !modelFound {
-					// Allow models not in the whitelist
-					continue
-				}
-			}
+			defaultProvider = provider
 			break
 		}
 	}
 
 	if !providerFound {
 		errors = append(errors, fmt.Sprintf("provider '%s' is not in the whitelist", model.Provider))
+		if len(errors) > 0 {
+			return fmt.Errorf("model validation errors: %s", strings.Join(errors, "; "))
+		}
+		return nil
+	}
+
+	// For meta-providers (OpenRouter, HuggingFace, Ollama, etc.), skip model whitelist validation
+	// These providers support dynamic model discovery, so models are added via the UI
+	if defaultProvider.ProviderType == "meta" || defaultProvider.SupportsModelDiscovery {
+		// Skip whitelist validation for meta-providers - they can have any models
+		// Just validate max_tokens is positive
+		if model.MaxTokens <= 0 {
+			errors = append(errors, "max_tokens must be > 0")
+		}
+		if len(errors) > 0 {
+			return fmt.Errorf("model validation errors: %s", strings.Join(errors, "; "))
+		}
+		return nil
+	}
+
+	// For static providers, validate each model against the whitelist
+	for _, modelName := range model.Model {
+		modelFound := false
+		for _, defaultModel := range defaultProvider.Models {
+			if defaultModel.Name == modelName {
+				modelFound = true
+
+				// Validate max_tokens against default
+				if model.MaxTokens > defaultModel.MaxTokens {
+					errors = append(errors, fmt.Sprintf("max_tokens %d exceeds maximum allowed %d for model %s",
+						model.MaxTokens, defaultModel.MaxTokens, modelName))
+				}
+				break
+			}
+		}
+
+		if !modelFound {
+			// For static providers, model must be in the whitelist
+			errors = append(errors, fmt.Sprintf("model '%s' is not in the whitelist for provider '%s'", modelName, model.Provider))
+		}
 	}
 
 	if len(errors) > 0 {

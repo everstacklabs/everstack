@@ -5,6 +5,20 @@ import (
 	"strings"
 )
 
+// ProvidersMetadata represents provider metadata from providers.yaml
+type ProvidersMetadata struct {
+	Providers map[string]ProviderMetadata `mapstructure:"providers"`
+}
+
+// ProviderMetadata represents metadata for a single provider from providers.yaml
+type ProviderMetadata struct {
+	Name                   string `mapstructure:"name"`
+	DisplayName            string `mapstructure:"display_name"`
+	BaseURL                string `mapstructure:"base_url"`
+	ProviderType           string `mapstructure:"provider_type"`
+	SupportsModelDiscovery bool   `mapstructure:"supports_model_discovery"`
+}
+
 // GatewayConfig represents the gateway configuration
 type GatewayConfig struct {
 	Models         []ModelConfig        `mapstructure:"models"`
@@ -163,6 +177,23 @@ func LoadGatewayConfig(userConfig *Config, defaults *DefaultConfigs) (*GatewayCo
 	if len(defaults.Models) > 0 {
 		if err := loadYAMLIntoStruct(defaults.Models, &defaultModelsConfig); err != nil {
 			return nil, fmt.Errorf("failed to load models defaults for validation: %w", err)
+		}
+	}
+
+	// Load provider metadata from providers.yaml and merge into models config
+	if len(defaults.Providers) > 0 {
+		var providersMetadata ProvidersMetadata
+		if err := loadYAMLIntoStruct(defaults.Providers, &providersMetadata); err != nil {
+			return nil, fmt.Errorf("failed to load providers defaults for validation: %w", err)
+		}
+
+		// Merge provider metadata into models config
+		for providerName, providerMeta := range providersMetadata.Providers {
+			if providerConfig, exists := defaultModelsConfig.Providers[providerName]; exists {
+				providerConfig.ProviderType = providerMeta.ProviderType
+				providerConfig.SupportsModelDiscovery = providerMeta.SupportsModelDiscovery
+				defaultModelsConfig.Providers[providerName] = providerConfig
+			}
 		}
 	}
 
