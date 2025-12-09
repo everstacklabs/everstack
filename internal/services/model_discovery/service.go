@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
+	"strings"
 	"time"
 )
 
@@ -21,6 +21,12 @@ type DiscoveredModel struct {
 	Capabilities  []string          `json:"capabilities"`
 	ContextLength int64             `json:"context_length"`
 	PricingInfo   string            `json:"pricing_info"`
+}
+
+// OllamaModelsResult represents the result of listing Ollama models
+type OllamaModelsResult struct {
+	Models  []DiscoveredModel
+	Warning string // Optional warning message (e.g., local connection failed)
 }
 
 // Service provides model discovery functionality for meta-providers
@@ -123,92 +129,185 @@ func (s *Service) SearchOpenRouterModels(ctx context.Context, apiKey, query stri
 	return models, nil
 }
 
-// SearchHuggingFaceModels searches for models from Hugging Face
+// SearchHuggingFaceModels searches for models from Hugging Face Inference Providers
+// This fetches the list of models available through the inference router, then filters by query
 func (s *Service) SearchHuggingFaceModels(ctx context.Context, apiKey, query string, limit int) ([]DiscoveredModel, error) {
-	endpoint := "https://huggingface.co/api/models"
+	// Step 1: Get all available models from the inference router
+	endpoint := "https://router.huggingface.co/v1/models"
 
-	// Build URL with query parameters
-	u, err := url.Parse(endpoint)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse URL: %w", err)
-	}
-
-	q := u.Query()
-	if query != "" {
-		q.Set("search", query)
-	}
-	q.Set("filter", "text-generation")
-	if limit > 0 {
-		q.Set("limit", fmt.Sprintf("%d", limit))
-	}
-	u.RawQuery = q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	// Add authorization header if provided
+	// Add authorization header if API key is provided
+	// Note: The /v1/models endpoint may work without auth, but will show more models with auth
 	if apiKey != "" {
 		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", apiKey))
 	}
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch models: %w", err)
+		return nil, fmt.Errorf("failed to fetch models from HuggingFace Inference API: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("huggingface API returned status %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("huggingface inference API returned status %d: %s", resp.StatusCode, string(body))
 	}
 
-	var result []struct {
-		ID        string   `json:"id"`
-		ModelID   string   `json:"modelId"`
-		Tags      []string `json:"tags"`
-		Downloads int64    `json:"downloads"`
-		Likes     int64    `json:"likes"`
-		Private   bool     `json:"private"`
+	// OpenAI-compatible response format
+	var result struct {
+		Object string `json:"object"`
+		Data   []struct {
+			ID      string `json:"id"`
+			Object  string `json:"object"`
+			Created int64  `json:"created"`
+			OwnedBy string `json:"owned_by"`
+		} `json:"data"`
 	}
 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 
-	models := make([]DiscoveredModel, 0, len(result))
-	for _, model := range result {
-		if model.Private {
-			continue
+	// Step 2: Filter and format results
+	models := make([]DiscoveredModel, 0)
+	for _, model := range result.Data {
+		// Filter by query if provided (case-insensitive substring match)
+		if query != "" {
+			if !containsIgnoreCase(model.ID, query) && !containsIgnoreCase(model.OwnedBy, query) {
+				continue
+			}
 		}
 
 		discovered := DiscoveredModel{
-			ID:          model.ModelID,
-			Name:        model.ModelID,
-			DisplayName: model.ModelID,
+			ID:          model.ID,
+			Name:        model.ID,
+			DisplayName: model.ID,
 			Provider:    "huggingface",
-			Description: fmt.Sprintf("HuggingFace model with %d downloads", model.Downloads),
+			Description: fmt.Sprintf("Available via HuggingFace Inference Providers (owned by %s)", model.OwnedBy),
 			Metadata: map[string]string{
-				"downloads": fmt.Sprintf("%d", model.Downloads),
-				"likes":     fmt.Sprintf("%d", model.Likes),
-				"tags":      fmt.Sprintf("%v", model.Tags),
+				"owned_by": model.OwnedBy,
+				"object":   model.Object,
+				"source":   "inference_router",
 			},
 			Capabilities: []string{"chat", "completions"},
 		}
 
 		models = append(models, discovered)
+
+		// Apply limit if specified
+		if limit > 0 && len(models) >= limit {
+			break
+		}
 	}
 
 	return models, nil
 }
 
-// ListOllamaModels lists available models from a local Ollama instance
-func (s *Service) ListOllamaModels(ctx context.Context, baseURL string) ([]DiscoveredModel, error) {
+// ListOllamaModels lists available models from an Ollama instance
+//
+// For local Ollama, this fetches:
+// 1. Local models from the local instance
+// 2. Available cloud models from ollama.com (if API key provided)
+//
+// For direct cloud API (https://ollama.com), this fetches only cloud models
+func (s *Service) ListOllamaModels(ctx context.Context, baseURL string, apiKey string, query string) (*OllamaModelsResult, error) {
 	if baseURL == "" {
 		baseURL = "http://localhost:11434"
 	}
 
+	isDirectCloud := baseURL == "https://ollama.com" || baseURL == "https://ollama.com/"
+
+	// For direct cloud access, just list cloud models
+	if isDirectCloud {
+		models, err := s.listOllamaModelsFromEndpoint(ctx, baseURL, apiKey, true)
+		if err != nil {
+			return nil, err
+		}
+		return &OllamaModelsResult{
+			Models:  s.filterOllamaModels(models, query),
+			Warning: "",
+		}, nil
+	}
+
+	// For local Ollama, fetch both local and available cloud models
+	allModels := make([]DiscoveredModel, 0)
+	var warning string
+
+	// 1. Fetch local models (don't pass API key to local Ollama for listing)
+	localModels, localErr := s.listOllamaModelsFromEndpoint(ctx, baseURL, "", false)
+	if localErr == nil {
+		allModels = append(allModels, localModels...)
+	} else {
+		// Store the warning but continue to fetch cloud models
+		warning = localErr.Error()
+	}
+
+	// 2. Fetch available cloud models (if API key provided)
+	if apiKey != "" {
+		cloudModels, err := s.listOllamaModelsFromEndpoint(ctx, "https://ollama.com", apiKey, true)
+		if err != nil {
+			// Don't fail if cloud models can't be fetched - just log and continue
+			// This allows users to still see local models even if cloud API is down
+			// or API key is invalid
+		} else {
+			// Filter out cloud models that are already pulled locally
+			localModelNames := make(map[string]bool)
+			for _, m := range localModels {
+				localModelNames[m.Name] = true
+			}
+
+			for _, cloudModel := range cloudModels {
+				// Only add cloud models that aren't already available locally
+				if !localModelNames[cloudModel.Name] {
+					allModels = append(allModels, cloudModel)
+				}
+			}
+		}
+	}
+
+	// If we couldn't fetch any models (both local and cloud failed), return the local error
+	if len(allModels) == 0 {
+		if localErr != nil {
+			return nil, localErr
+		}
+		// If local succeeded but returned no models, and cloud failed/not configured
+		return &OllamaModelsResult{
+			Models:  []DiscoveredModel{},
+			Warning: warning,
+		}, nil
+	}
+
+	// Apply search filter if query provided
+	return &OllamaModelsResult{
+		Models:  s.filterOllamaModels(allModels, query),
+		Warning: warning,
+	}, nil
+}
+
+// filterOllamaModels filters Ollama models by query string
+func (s *Service) filterOllamaModels(models []DiscoveredModel, query string) []DiscoveredModel {
+	if query == "" {
+		return models
+	}
+
+	filtered := make([]DiscoveredModel, 0)
+	for _, model := range models {
+		// Case-insensitive search in model name and description
+		if containsIgnoreCase(model.Name, query) ||
+			containsIgnoreCase(model.DisplayName, query) ||
+			containsIgnoreCase(model.Description, query) {
+			filtered = append(filtered, model)
+		}
+	}
+	return filtered
+}
+
+// listOllamaModelsFromEndpoint fetches models from a specific Ollama endpoint
+func (s *Service) listOllamaModelsFromEndpoint(ctx context.Context, baseURL string, apiKey string, isCloudEndpoint bool) ([]DiscoveredModel, error) {
 	endpoint := fmt.Sprintf("%s/api/tags", baseURL)
 
 	// Create context with 10 second timeout
@@ -218,6 +317,13 @@ func (s *Service) ListOllamaModels(ctx context.Context, baseURL string) ([]Disco
 	req, err := http.NewRequestWithContext(timeoutCtx, "GET", endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	// Add authorization header if API key is provided
+	// For local Ollama: Optional (enables cloud model access)
+	// For direct cloud API: Required
+	if apiKey != "" {
+		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", apiKey))
 	}
 
 	resp, err := s.httpClient.Do(req)
@@ -260,20 +366,51 @@ func (s *Service) ListOllamaModels(ctx context.Context, baseURL string) ([]Disco
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 
+	// If no models found, return empty array (not an error)
+	if len(result.Models) == 0 {
+		return []DiscoveredModel{}, nil
+	}
+
 	models := make([]DiscoveredModel, 0, len(result.Models))
 	for _, model := range result.Models {
+		// Detect cloud models by the -cloud suffix
+		hasCloudSuffix := strings.HasSuffix(model.Name, "-cloud")
+
+		var description string
+		var source string
+		var badge string
+
+		if isCloudEndpoint {
+			// Models from ollama.com API - available cloud models
+			description = fmt.Sprintf("☁️ Cloud Model: %s (%s) - Available to pull", model.Details.Family, model.Details.ParameterSize)
+			source = "cloud-available"
+			badge = "☁️ Available"
+		} else if hasCloudSuffix {
+			// Cloud model that's already pulled locally
+			description = fmt.Sprintf("☁️ Cloud Model: %s (%s) - Pulled locally", model.Details.Family, model.Details.ParameterSize)
+			source = "cloud-local"
+			badge = "☁️ Local"
+		} else {
+			// Regular local model
+			description = fmt.Sprintf("💻 Local Model: %s (%s)", model.Details.Family, model.Details.ParameterSize)
+			source = "local"
+			badge = "💻 Local"
+		}
+
 		discovered := DiscoveredModel{
 			ID:          model.Name,
 			Name:        model.Name,
 			DisplayName: model.Name,
 			Provider:    "ollama",
-			Description: fmt.Sprintf("Ollama %s model (%s)", model.Details.Family, model.Details.ParameterSize),
+			Description: description,
 			Metadata: map[string]string{
 				"size":               fmt.Sprintf("%d", model.Size),
 				"family":             model.Details.Family,
 				"parameter_size":     model.Details.ParameterSize,
 				"quantization_level": model.Details.QuantizationLevel,
 				"format":             model.Details.Format,
+				"source":             source,
+				"badge":              badge,
 			},
 			Capabilities: []string{"chat", "completions"},
 		}
@@ -301,6 +438,28 @@ func findSubstring(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// containsIgnoreCase checks if a string contains a substring (case-insensitive)
+func containsIgnoreCase(s, substr string) bool {
+	// Simple case-insensitive check by converting to lowercase
+	sLower := toLower(s)
+	substrLower := toLower(substr)
+	return contains(sLower, substrLower)
+}
+
+// toLower converts a string to lowercase (simple ASCII implementation)
+func toLower(s string) string {
+	result := make([]byte, len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			result[i] = c + 32
+		} else {
+			result[i] = c
+		}
+	}
+	return string(result)
 }
 
 // isConnectionError checks if an error is a connection-related error

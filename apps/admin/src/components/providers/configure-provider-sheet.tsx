@@ -1,5 +1,6 @@
+import { useState, useEffect, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ui } from '@everstack/ui'
+import { ui, useCopyToClipboard } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { useConfigureProvider, useProvider, providerKeys } from '@/hooks/vault/use-providers'
 import type { ConfigureProviderParams } from '@/server/providers'
@@ -141,6 +142,12 @@ export function ConfigureProviderSheet({ open, onOpenChange, providerName }: Con
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, providerName, providerConfigId])
+
+    // Copy Handler
+    const handleCopy = useCallback((modelName: string) => {
+        copy(modelName)
+        toast.success(`Copied "${modelName}" to clipboard`)
+    }, [copy])
 
     // API Key Management Handlers
     const handleAddKey = async () => {
@@ -527,7 +534,7 @@ export function ConfigureProviderSheet({ open, onOpenChange, providerName }: Con
                                                         key={`catalog-${model.name}`}
                                                         onClick={() => toggleModel(model.name)}
                                                         className={cn(
-                                                            'w-full flex items-start gap-3 p-2 rounded-sm transition-all text-left cursor-pointer select-none',
+                                                            'group/model w-full flex items-start gap-3 p-2 rounded-sm transition-all text-left cursor-pointer select-none',
                                                             selectedModels?.has(model.name)
                                                                 ? 'bg-brand-secondary-500/10 border border-brand-secondary-500/30'
                                                                 : 'hover:bg-brand-main-700 border border-transparent'
@@ -548,10 +555,11 @@ export function ConfigureProviderSheet({ open, onOpenChange, providerName }: Con
                                                             </div>
                                                         </div>
                                                         <div className="flex-1 min-w-0 pointer-events-none">
-                                                            <div className="flex items-center gap-2">
+                                                            <div className="flex items-center gap-1.5">
                                                                 <div className="text-white font-medium text-sm truncate">
                                                                     {model.displayName}
                                                                 </div>
+
                                                                 {model.status && model.status !== 'stable' && (
                                                                     <span className={cn(
                                                                         "text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-medium",
@@ -563,6 +571,17 @@ export function ConfigureProviderSheet({ open, onOpenChange, providerName }: Con
                                                                         {model.status}
                                                                     </span>
                                                                 )}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation()
+                                                                        handleCopy(model.name)
+                                                                    }}
+                                                                    className="invisible group-hover/model:visible p-1 hover:bg-white/20 rounded flex-shrink-0 transition-all pointer-events-auto"
+                                                                    title="Copy model name"
+                                                                >
+                                                                    <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5 text-white/70 hover:text-white" />
+                                                                </button>
                                                             </div>
                                                             <div className="flex items-center justify-between gap-2">
                                                                 <p className="text-xs text-white/40 truncate font-mono">
@@ -584,7 +603,7 @@ export function ConfigureProviderSheet({ open, onOpenChange, providerName }: Con
                                                         key={`custom-${model.modelName}`}
                                                         onClick={() => toggleModel(model.modelName)}
                                                         className={cn(
-                                                            'w-full flex items-start gap-3 p-2 rounded-sm transition-all text-left cursor-pointer select-none',
+                                                            'group/model w-full flex items-start gap-3 p-2 rounded-sm transition-all text-left cursor-pointer select-none',
                                                             selectedModels?.has(model.modelName)
                                                                 ? 'bg-green-600/10 border border-green-500/30'
                                                                 : 'hover:bg-brand-main-700 border border-transparent'
@@ -605,9 +624,20 @@ export function ConfigureProviderSheet({ open, onOpenChange, providerName }: Con
                                                             </div>
                                                         </div>
                                                         <div className="flex-1 min-w-0 pointer-events-none">
-                                                            <div className="text-white font-medium text-sm truncate flex items-center gap-2">
+                                                            <div className="text-white font-medium text-sm flex items-center gap-1.5">
                                                                 {model.displayName}
                                                                 <span className="text-[9px] px-1 py-0 rounded bg-green-500/20 text-green-400 uppercase tracking-wider">Custom</span>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation()
+                                                                        handleCopy(model.modelName)
+                                                                    }}
+                                                                    className="invisible group-hover/model:visible p-1 hover:bg-white/20 rounded flex-shrink-0 transition-all pointer-events-auto"
+                                                                    title="Copy model name"
+                                                                >
+                                                                    <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5 text-white/70 hover:text-white" />
+                                                                </button>
                                                             </div>
                                                             <p className="text-xs text-white/40 truncate font-mono">
                                                                 {model.modelName}
@@ -906,6 +936,7 @@ export function ConfigureProviderSheet({ open, onOpenChange, providerName }: Con
                         providerName={providerName}
                         providerDisplayName={catalog?.displayName || providerName}
                         supportsDiscovery={supportsDiscovery}
+                        customBaseUrl={customBaseUrl}
                     />
                 )
             }

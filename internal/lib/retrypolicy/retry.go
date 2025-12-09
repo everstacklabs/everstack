@@ -53,13 +53,21 @@ func IsAuthenticationError(err error) bool {
 	}
 	// Fuzzy checks for common auth error patterns
 	msg := strings.ToLower(err.Error())
+
+	// Exclude model availability errors that look like auth errors
+	// HuggingFace returns "invalid_request_error" with "model_not_supported" code
+	if strings.Contains(msg, "model_not_supported") ||
+		strings.Contains(msg, "model not found") ||
+		strings.Contains(msg, "model") && strings.Contains(msg, "not supported") {
+		return false
+	}
+
 	return strings.Contains(msg, "invalid api token") ||
 		strings.Contains(msg, "invalid api key") ||
 		strings.Contains(msg, "authentication failed") ||
 		strings.Contains(msg, "unauthorized") ||
 		strings.Contains(msg, "unauthenticated") ||
 		strings.Contains(msg, "invalid_api_key") ||
-		strings.Contains(msg, "invalid_request_error") ||
 		strings.Contains(msg, "401") ||
 		strings.Contains(msg, "403") ||
 		strings.Contains(msg, "cohere error") // Catch Cohere API errors

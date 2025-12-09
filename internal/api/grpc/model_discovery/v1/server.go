@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/domain/custom_models"
+	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/services/model_discovery"
@@ -22,6 +23,7 @@ type Server struct {
 	discoveryService *model_discovery.Service
 	customModelsRepo *custom_models.Repository
 	providerRepo     *provider_config.Repository
+	apiKeyRepo       provider_api_keys.Repository
 }
 
 // NewServer creates a new model discovery gRPC server
@@ -29,11 +31,13 @@ func NewServer(
 	discoveryService *model_discovery.Service,
 	customModelsRepo *custom_models.Repository,
 	providerRepo *provider_config.Repository,
+	apiKeyRepo provider_api_keys.Repository,
 ) *Server {
 	return &Server{
 		discoveryService: discoveryService,
 		customModelsRepo: customModelsRepo,
 		providerRepo:     providerRepo,
+		apiKeyRepo:       apiKeyRepo,
 	}
 }
 
@@ -43,16 +47,33 @@ func (s *Server) SearchModels(ctx context.Context, req *connect.Request[provider
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("provider_name is required"))
 	}
 
-	// Get provider configuration to check if it supports discovery and get API key
+	// Get API key if requested
 	var apiKey string
 	if req.Msg.UseProviderApiKey {
+		// First try to get provider configuration
 		providerConfig, err := s.providerRepo.Get(ctx, req.Msg.ProviderName)
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get provider configuration: %w", err))
+		if err == nil {
+
+			// If no API key in config, try to get from API keys table
+			if apiKey == "" && s.apiKeyRepo != nil {
+				apiKeys, keyErr := s.apiKeyRepo.ListByProviderConfig(ctx, providerConfig.ID)
+				if keyErr == nil && len(apiKeys) > 0 {
+					// Use the first active API key
+					for _, key := range apiKeys {
+						if key.IsActive {
+							apiKey = key.KeyEncrypted
+							break
+						}
+					}
+				}
+			}
 		}
+		// If provider config doesn't exist, apiKey remains empty
+		// Some providers (like HuggingFace) will return an error if API key is required
 	}
 
 	var discoveredModels []model_discovery.DiscoveredModel
+	var warning string
 	var err error
 
 	switch req.Msg.ProviderName {
@@ -61,15 +82,31 @@ func (s *Server) SearchModels(ctx context.Context, req *connect.Request[provider
 	case "huggingface":
 		discoveredModels, err = s.discoveryService.SearchHuggingFaceModels(ctx, apiKey, req.Msg.Query, int(req.Msg.Limit))
 	case "ollama":
-		// For Ollama, we might need a custom base URL from provider config
+		// For Ollama, determine the base URL from multiple sources (priority order):
+		// 1. Custom base URL from request (highest priority - from UI form)
+		// 2. Custom base URL from saved provider config
+		// 3. Default localhost
 		baseURL := "http://localhost:11434"
-		if req.Msg.UseProviderApiKey {
-			providerConfig, _ := s.providerRepo.Get(ctx, req.Msg.ProviderName)
-			if providerConfig != nil && providerConfig.CustomBaseURL != nil {
+
+		// Check if custom base URL was provided in the request
+		if req.Msg.CustomBaseUrl != "" {
+			baseURL = req.Msg.CustomBaseUrl
+		} else {
+			// Fall back to saved provider configuration
+			providerConfig, configErr := s.providerRepo.Get(ctx, req.Msg.ProviderName)
+			if configErr == nil && providerConfig != nil && providerConfig.CustomBaseURL != nil {
 				baseURL = *providerConfig.CustomBaseURL
 			}
 		}
-		discoveredModels, err = s.discoveryService.ListOllamaModels(ctx, baseURL)
+
+		// For Ollama Cloud (https://ollama.com), API key is required
+		// For local Ollama, API key is optional and not used
+		result, ollamaErr := s.discoveryService.ListOllamaModels(ctx, baseURL, apiKey, req.Msg.Query)
+		if ollamaErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to search models: %w", ollamaErr))
+		}
+		discoveredModels = result.Models
+		warning = result.Warning
 	default:
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("provider %s does not support model discovery", req.Msg.ProviderName))
 	}
@@ -98,6 +135,7 @@ func (s *Server) SearchModels(ctx context.Context, req *connect.Request[provider
 		Models:       pbModels,
 		TotalCount:   int32(len(pbModels)),
 		ProviderName: req.Msg.ProviderName,
+		Warning:      warning,
 	}), nil
 }
 
@@ -285,11 +323,12 @@ func CreateServerWithContext(ctx context.Context) (*Server, error) {
 	// Initialize repositories
 	customModelsRepo := custom_models.NewRepository(db)
 	providerRepo := provider_config.NewRepository(db)
+	apiKeyRepo := provider_api_keys.NewPostgresRepository(db)
 
 	// Initialize model discovery service
 	discoveryService := model_discovery.NewService()
 
-	return NewServer(discoveryService, customModelsRepo, providerRepo), nil
+	return NewServer(discoveryService, customModelsRepo, providerRepo, apiKeyRepo), nil
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {

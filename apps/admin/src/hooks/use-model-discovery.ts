@@ -12,7 +12,8 @@ import { toast } from '@everstack/ui/components'
 // Query keys
 export const modelDiscoveryKeys = {
     all: ['model-discovery'] as const,
-    search: (provider: string, query: string) => [...modelDiscoveryKeys.all, 'search', provider, query] as const,
+    search: (provider: string, query: string, customBaseUrl?: string) =>
+        [...modelDiscoveryKeys.all, 'search', provider, query, customBaseUrl] as const,
     customModels: (provider?: string) => [...modelDiscoveryKeys.all, 'custom-models', provider] as const,
     customModel: (id: string) => [...modelDiscoveryKeys.all, 'custom-model', id] as const,
 }
@@ -42,10 +43,12 @@ export function useSearchModels(
         enabled?: boolean
         limit?: number
         useProviderApiKey?: boolean
+        customBaseUrl?: string
+        refetchInterval?: number
     }
 ) {
     return useQuery({
-        queryKey: modelDiscoveryKeys.search(providerName, query),
+        queryKey: modelDiscoveryKeys.search(providerName, query, options?.customBaseUrl),
         queryFn: async () => {
             try {
                 return await searchModels({
@@ -53,6 +56,7 @@ export function useSearchModels(
                     query,
                     limit: options?.limit,
                     useProviderApiKey: options?.useProviderApiKey,
+                    customBaseUrl: options?.customBaseUrl,
                 })
             } catch (error) {
                 // Clean up the error message
@@ -61,7 +65,8 @@ export function useSearchModels(
             }
         },
         enabled: options?.enabled !== false && providerName !== '',
-        staleTime: 5 * 60 * 1000, // 5 minutes
+        staleTime: options?.refetchInterval ? 0 : 5 * 60 * 1000, // No stale time if polling
+        refetchInterval: options?.refetchInterval, // Enable polling if specified
     })
 }
 

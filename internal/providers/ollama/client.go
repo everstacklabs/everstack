@@ -94,6 +94,11 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/api/chat", bytes.NewReader(body))
 	httpReq.Header.Set("Content-Type", "application/json")
 
+	// Add authorization header for Ollama Cloud
+	if p.cfg.APIKey != "" {
+		httpReq.Header.Set("Authorization", fmt.Sprintf("Bearer %s", p.cfg.APIKey))
+	}
+
 	cid := correlation.GetCorrelationID(ctx)
 	logger.WithFields(
 		"provider", "ollama",
@@ -148,6 +153,11 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 	body, _ := json.Marshal(ollamaReq)
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/api/embeddings", bytes.NewReader(body))
 	httpReq.Header.Set("Content-Type", "application/json")
+
+	// Add authorization header for Ollama Cloud
+	if p.cfg.APIKey != "" {
+		httpReq.Header.Set("Authorization", fmt.Sprintf("Bearer %s", p.cfg.APIKey))
+	}
 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {

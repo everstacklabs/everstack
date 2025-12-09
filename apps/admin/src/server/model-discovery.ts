@@ -46,18 +46,20 @@ export type SearchModelsParams = {
     query?: string
     limit?: number
     useProviderApiKey?: boolean
+    customBaseUrl?: string
 }
 
 /**
  * Search for available models from a meta-provider
  */
 export async function searchModels(params: SearchModelsParams): Promise<SearchModelsResponse> {
-    const { providerName, query, limit, useProviderApiKey } = params
+    const { providerName, query, limit, useProviderApiKey, customBaseUrl } = params
     const req: SearchModelsRequest = create(SearchModelsRequestSchema, {
         providerName,
         query: query ?? '',
         limit: limit ?? 50,
         useProviderApiKey: useProviderApiKey ?? true,
+        customBaseUrl: customBaseUrl ?? '',
     })
     return modelDiscoveryClient.searchModels(req)
 }

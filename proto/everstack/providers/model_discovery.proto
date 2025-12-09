@@ -57,6 +57,7 @@ message SearchModelsRequest {
   string query = 2; // Search query (optional for providers that list all)
   int32 limit = 3; // Maximum number of results (optional)
   bool use_provider_api_key = 4; // Whether to use stored API key for auth
+  string custom_base_url = 5; // Optional custom base URL (for Ollama, etc.)
 }
 
 // SearchModelsResponse returns discovered models
@@ -64,6 +65,7 @@ message SearchModelsResponse {
   repeated DiscoveredModel models = 1;
   int32 total_count = 2;
   string provider_name = 3;
+  string warning = 4; // Optional warning message (e.g., local connection failed but showing cloud models)
 }
 
 // AddCustomModelRequest adds a custom model

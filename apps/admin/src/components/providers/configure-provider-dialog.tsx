@@ -1,8 +1,10 @@
+import { useState, useEffect, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Iconify } from '@everstack/ui/icons'
+import { ui, useCopyToClipboard } from '@everstack/ui'
+import { Iconify, Copy } from '@everstack/ui/icons'
 import { useConfigureProvider, useProvider, providerKeys } from '@/hooks/vault/use-providers'
 import type { ConfigureProviderParams } from '@/server/providers'
-import { toast } from '@everstack/ui/components'
+import { CodeBlockCopyButton, toast } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
 import { ModelDiscoveryDialog } from './model-discovery-dialog'
 import { useCustomModels } from '@/hooks/use-model-discovery'
@@ -35,7 +37,6 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
     const [newKeyName, setNewKeyName] = useState('')
     const [newKeyValue, setNewKeyValue] = useState('')
     const [newKeyWeight, setNewKeyWeight] = useState(1)
-
     const { data: providerData, isLoading: isLoadingProvider } = useProvider(providerName ?? undefined)
     const configureProviderMutation = useConfigureProvider()
     const { data: customModelsData } = useCustomModels(providerName || undefined)
@@ -58,6 +59,12 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
     const isMetaProvider = catalog?.providerType === 'meta'
     const supportsDiscovery = catalog?.supportsModelDiscovery === true
     const customModels = customModelsData?.models || []
+
+    const handleCopy = useCallback((modelName: string) => {
+        copy(modelName)
+        toast.success(`Copied "${modelName}" to clipboard`)
+    }, [copy])
+
 
     // Reset form when provider changes or dialog opens
     useEffect(() => {
@@ -464,70 +471,98 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                 <div className="border border-brand-main-500 rounded-md p-3 space-y-2.5 max-h-60 overflow-y-auto bg-brand-main-900/50 scrollbar-macos">
                                     {/* Catalog Models */}
                                     {catalog?.models && catalog.models.length > 0 && catalog.models.map((model) => (
-                                        <button
-                                            key={model.name}
-                                            type="button"
-                                            onClick={() => toggleModel(model.name)}
-                                            className={cn(
-                                                'w-full flex items-start gap-3 p-3 rounded-sm transition-all text-left',
-                                                selectedModels.has(model.name)
-                                                    ? 'bg-blue-600/20 border border-blue-500/50 ring-1 ring-blue-500/30'
-                                                    : 'bg-brand-main-700 border border-brand-main-600 hover:bg-brand-main-600'
-                                            )}
-                                        >
-                                            <div className="flex items-center justify-center mt-0.5">
-                                                {selectedModels.has(model.name) ? (
-                                                    <Iconify.Icon icon="heroicons:check-circle-solid" className="size-5 text-blue-400" />
-                                                ) : (
-                                                    <div className="size-5 rounded-full border-2 border-brand-main-400" />
+                                        <div key={model.name} className="group/model">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    toggleModel(model.name)
+                                                }}
+                                                className={cn(
+                                                    'w-full flex items-start gap-3 p-3 rounded-sm transition-all text-left',
+                                                    selectedModels.has(model.name)
+                                                        ? 'bg-blue-600/20 border border-blue-500/50 ring-1 ring-blue-500/30'
+                                                        : 'bg-brand-main-700 border border-brand-main-600 hover:bg-brand-main-600'
                                                 )}
-                                            </div>
-                                            <div className="flex items-start justify-between w-full">
-                                                <div className="text-white font-medium text-sm">
-                                                    {model.displayName}
-                                                    <p className="text-xs text-white/50 truncate">
-                                                        {model.name}
-                                                    </p>
+                                            >
+                                                <div className="flex items-center justify-center mt-0.5">
+                                                    {selectedModels.has(model.name) ? (
+                                                        <Iconify.Icon icon="heroicons:check-circle-solid" className="size-5 text-blue-400" />
+                                                    ) : (
+                                                        <div className="size-5 rounded-full border-2 border-brand-main-400" />
+                                                    )}
                                                 </div>
-                                                {model.maxTokens && (
-                                                    <p className="text-xs text-white/40">
-                                                        Max tokens: {model.maxTokens.toString()}
-                                                    </p>
-                                                )}
-                                            </div>
-                                        </button>
+                                                <div className="flex items-start justify-between w-full">
+                                                    <div className="text-white font-medium text-sm flex-1">
+                                                        <div className="flex items-center gap-1.5">
+                                                            {model.displayName}
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation()
+                                                                    handleCopy(model.name)
+                                                                }}
+                                                                className="invisible group-hover/model:visible p-1 hover:bg-white/20 rounded flex-shrink-0 transition-all"
+                                                                title="Copy model name"
+                                                            >
+                                                                <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5 text-white/70 hover:text-white" />
+                                                            </button>
+                                                        </div>
+                                                        <p className="text-xs text-white/50 truncate mt-0.5">
+                                                            {model.name}
+                                                        </p>
+                                                    </div>
+                                                    {model.maxTokens && (
+                                                        <p className="text-xs text-white/40 ml-2">
+                                                            Max tokens: {model.maxTokens.toString()}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                            </button>
+                                        </div>
                                     ))}
 
                                     {/* Custom Models */}
                                     {customModels.length > 0 && customModels.map((model) => (
-                                        <button
-                                            key={model.modelName}
-                                            type="button"
-                                            onClick={() => toggleModel(model.modelName)}
-                                            className={cn(
-                                                'w-full flex items-start gap-3 p-3 rounded-sm transition-all text-left',
-                                                selectedModels.has(model.modelName)
-                                                    ? 'bg-green-600/20 border border-green-500/50 ring-1 ring-green-500/30'
-                                                    : 'bg-brand-main-700 border border-brand-main-600 hover:bg-brand-main-600'
-                                            )}
-                                        >
-                                            <div className="flex items-center justify-center mt-0.5">
-                                                {selectedModels.has(model.modelName) ? (
-                                                    <Iconify.Icon icon="heroicons:check-circle-solid" className="size-5 text-green-400" />
-                                                ) : (
-                                                    <div className="size-5 rounded-full border-2 border-brand-main-400" />
+                                        <div key={model.modelName} className="group/model">
+                                            <button
+                                                type="button"
+                                                onClick={() => toggleModel(model.modelName)}
+                                                className={cn(
+                                                    'w-full flex items-start gap-3 p-3 rounded-sm transition-all text-left',
+                                                    selectedModels.has(model.modelName)
+                                                        ? 'bg-green-600/20 border border-green-500/50 ring-1 ring-green-500/30'
+                                                        : 'bg-brand-main-700 border border-brand-main-600 hover:bg-brand-main-600'
                                                 )}
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <div className="text-white font-medium text-sm flex items-center gap-2">
-                                                    {model.displayName}
-                                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-500/20 text-green-400">Custom</span>
+                                            >
+                                                <div className="flex items-center justify-center mt-0.5">
+                                                    {selectedModels.has(model.modelName) ? (
+                                                        <Iconify.Icon icon="heroicons:check-circle-solid" className="size-5 text-green-400" />
+                                                    ) : (
+                                                        <div className="size-5 rounded-full border-2 border-brand-main-400" />
+                                                    )}
                                                 </div>
-                                                <p className="text-xs text-white/50 truncate">
-                                                    {model.modelName}
-                                                </p>
-                                            </div>
-                                        </button>
+                                                <div className="flex-1 min-w-0">
+                                                    <div className="text-white font-medium text-sm flex items-center gap-1.5">
+                                                        {model.displayName}
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation()
+                                                                handleCopy(model.modelName)
+                                                            }}
+                                                            className="invisible group-hover/model:visible p-1 hover:bg-white/20 rounded flex-shrink-0 transition-all"
+                                                            title="Copy model name"
+                                                        >
+                                                            <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5 text-white/70 hover:text-white" />
+                                                        </button>
+                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-500/20 text-green-400">Custom</span>
+                                                    </div>
+                                                    <p className="text-xs text-white/50 truncate mt-0.5">
+                                                        {model.modelName}
+                                                    </p>
+                                                </div>
+                                            </button>
+                                        </div>
                                     ))}
 
                                     {/* No Models Available */}
@@ -629,6 +664,7 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                     providerName={providerName}
                     providerDisplayName={catalog?.displayName || providerName}
                     supportsDiscovery={supportsDiscovery}
+                    customBaseUrl={customBaseUrl}
                 />
             )}
         </>

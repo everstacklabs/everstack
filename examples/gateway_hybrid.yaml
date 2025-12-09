@@ -320,17 +320,25 @@ gateway:
           model:
             - meta-llama/Llama-3.1-8B-Instruct
             - moonshotai/Kimi-K2-Thinking
+            - HuggingFaceTB/SmolLM3-3B
+            - dphn/Dolphin-Mistral-24B-Venice-Edition
           api_key: ""
           base_url: https://router.huggingface.co/v1
           max_tokens: 4096
-          default_alias: meta-llama/Llama-3.1-8B-Instruct
+        - provider: ollama
+          model:
+            - gemma3:12b
+          api_key: ""
+          base_url: http://localhost:11434
+          max_tokens: 4096
+          default: true
+          default_alias: gemma3:12b
         - provider: openai
           model:
             - gpt-5.1
           api_key: ${OPENAI_API_KEY}
           base_url: https://api.openai.com/v1
           max_tokens: 4096
-          default: true
     # Gateway-level rate limiting (safety net)
     rate_limit: # MF_MODELS_CONFIG
         enabled: true # MF_RATE_LIMIT_ENABLED
