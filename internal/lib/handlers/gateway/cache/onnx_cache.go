@@ -1,3 +1,6 @@
+//go:build cgo && onnx
+// +build cgo,onnx
+
 // Package cache provides caching implementations for the gateway.
 package cache
 
