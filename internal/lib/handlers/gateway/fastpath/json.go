@@ -1,7 +1,8 @@
-//go:build linux && amd64
+//go:build linux && amd64 && cgo && !purego
+// +build linux,amd64,cgo,!purego
 
 // Package fastpath provides high-performance request processing for the gateway.
-// This file uses bytedance/sonic for JIT-compiled JSON parsing on Linux/amd64.
+// This file uses bytedance/sonic for JIT-compiled JSON parsing on Linux/amd64 with CGO.
 package fastpath
 
 import "github.com/bytedance/sonic"
@@ -17,4 +18,3 @@ var ConfigDefault = sonic.ConfigDefault
 
 // JSONName identifies the JSON library in use.
 const JSONName = "sonic"
-
