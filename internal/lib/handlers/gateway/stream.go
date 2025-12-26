@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sync/atomic"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/streaming"
 )
 
 // StreamSender wraps Connect's stream to send ChatResponseChunk items.
@@ -56,6 +60,49 @@ func (s *SSEStreamSender) Send(chunk *ChatResponseChunk) error {
 		f.Flush()
 	}
 	return nil
+}
+
+// PooledSSEStreamSender implements StreamSender using pooled buffers for zero-allocation streaming.
+// This is the fast-path version of SSEStreamSender.
+type PooledSSEStreamSender struct {
+	writer *streaming.PooledSSEWriter
+	closed atomic.Bool
+}
+
+// NewPooledSSEStreamSender creates a new pooled SSE sender.
+// The caller must call Close() when done to return buffers to the pool.
+func NewPooledSSEStreamSender(w http.ResponseWriter) *PooledSSEStreamSender {
+	return &PooledSSEStreamSender{
+		writer: streaming.NewPooledSSEWriter(w),
+	}
+}
+
+// Send sends a chunk as an SSE event using pooled buffers.
+func (s *PooledSSEStreamSender) Send(chunk *ChatResponseChunk) error {
+	if s.closed.Load() {
+		return nil
+	}
+
+	// Use fast-path JSON marshaling if available
+	data, err := fastpath.Marshal(chunk)
+	if err != nil {
+		return err
+	}
+
+	return s.writer.WriteEvent(data)
+}
+
+// Close returns the pooled buffers. Always call this when done.
+func (s *PooledSSEStreamSender) Close() error {
+	if s.closed.Swap(true) {
+		return nil
+	}
+	return s.writer.Close()
+}
+
+// Stats returns the sender's statistics.
+func (s *PooledSSEStreamSender) Stats() (events, bytes, flushes uint64) {
+	return s.writer.Stats()
 }
 
 // ChatStreamGenerator exposes provider streaming as a channel-based generator.

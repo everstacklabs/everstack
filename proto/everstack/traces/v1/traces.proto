@@ -6,6 +6,13 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1;traces";
 
+// SpanEvent represents an event that occurred during a span's lifetime
+message SpanEvent {
+  google.protobuf.Timestamp timestamp = 1;
+  string name = 2;
+  map<string, string> attributes = 3;
+}
+
 // Span represents a single span in a distributed trace
 message Span {
   string trace_id = 1;
@@ -26,6 +33,9 @@ message Span {
   optional uint32 step = 14; // Execution step number for ordering
   optional string node = 15; // Workflow node name (e.g., "translator", "orchestrator")
   optional string observation_type = 16; // SPAN, GENERATION, EVENT, CHAIN, TOOL
+  
+  // Events that occurred during the span
+  repeated SpanEvent events = 17;
 }
 
 // Trace represents a trace summary with aggregated data

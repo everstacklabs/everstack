@@ -199,6 +199,218 @@ func StartResponseProcessingSpan(ctx context.Context) (context.Context, trace.Sp
 	return ctx, span
 }
 
+// StartCacheLookupSpan starts a span for cache lookup operations
+// cacheType should be "exact", "semantic", "onnx", "auth", or "router"
+func StartCacheLookupSpan(ctx context.Context, cacheType string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	spanName := fmt.Sprintf("cache.%s.lookup", cacheType)
+
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.CacheType, cacheType),
+			attribute.String(attrs.CacheOperation, "lookup"),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
+	ctx, span := tracer.Start(ctx, spanName, allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartCacheStoreSpan starts a span for cache store operations
+// cacheType should be "exact", "semantic", "onnx", "auth", or "router"
+func StartCacheStoreSpan(ctx context.Context, cacheType string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	spanName := fmt.Sprintf("cache.%s.store", cacheType)
+
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.CacheType, cacheType),
+			attribute.String(attrs.CacheOperation, "store"),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
+	ctx, span := tracer.Start(ctx, spanName, allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartEmbeddingLookupSpan starts a span for embedding generation
+// This is used when generating embeddings for semantic cache
+func StartEmbeddingLookupSpan(ctx context.Context, model string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.LLMOperation, "embeddings"),
+			attribute.String(attrs.SemanticEmbeddingModel, model),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
+	ctx, span := tracer.Start(ctx, "cache.embedding.generate", allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartVectorSearchSpan starts a span for vector similarity search
+// This is used for Redis vector search in semantic cache
+func StartVectorSearchSpan(ctx context.Context, indexName string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindClient),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.VectorSearchIndexName, indexName),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
+	ctx, span := tracer.Start(ctx, "cache.vector.search", allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartAuthCacheSpan starts a span for auth cache operations
+// operation should be "lookup", "store", or "warm"
+func StartAuthCacheSpan(ctx context.Context, operation string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	spanName := fmt.Sprintf("cache.auth.%s", operation)
+
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.CacheType, "auth"),
+			attribute.String(attrs.CacheOperation, operation),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
+	ctx, span := tracer.Start(ctx, spanName, allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartRouterCacheSpan starts a span for router cache operations
+// operation should be "lookup", "warm", or "resolve"
+func StartRouterCacheSpan(ctx context.Context, operation string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	spanName := fmt.Sprintf("cache.router.%s", operation)
+
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.CacheType, "router"),
+			attribute.String(attrs.CacheOperation, operation),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
+	ctx, span := tracer.Start(ctx, spanName, allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartUnifiedCacheLookupSpan starts a parent span for all cache lookups (exact + semantic)
+// This creates a unified view of cache operations in the trace
+func StartUnifiedCacheLookupSpan(ctx context.Context, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.CacheOperation, "lookup"),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
+	ctx, span := tracer.Start(ctx, "gateway.cache.lookup", allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartSemanticCacheEmbeddingSpan starts a child span for embedding generation in semantic cache
+// This should be nested under a cache.semantic.lookup span
+func StartSemanticCacheEmbeddingSpan(ctx context.Context, model string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindClient),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.LLMOperation, "embeddings"),
+			attribute.String(attrs.SemanticEmbeddingModel, model),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
+	ctx, span := tracer.Start(ctx, "cache.semantic.embedding", allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartSemanticCacheSearchSpan starts a child span for vector search in semantic cache
+// This should be nested under a cache.semantic.lookup span
+func StartSemanticCacheSearchSpan(ctx context.Context, backend string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindClient),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.SemanticSearchBackend, backend),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-gateway")
+	ctx, span := tracer.Start(ctx, "cache.semantic.search", allOpts...)
+
+	// Add correlation_id to span for log-to-trace linking
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
 // Convenience wrappers for common attributes
 
 // WithModel adds model attribute to span
@@ -308,4 +520,15 @@ func AddFallbackEvent(span trace.Span, attempt int, provider string, reason stri
 		attribute.String(attrs.Provider, provider),
 		attribute.String(attrs.FallbackReason, reason),
 	))
+}
+
+// AddSpanEvent adds a timestamped event to a span with optional attributes
+// Events are used to mark significant points in time during span execution
+// and appear in the trace timeline
+func AddSpanEvent(span trace.Span, name string, attributes ...attribute.KeyValue) {
+	if len(attributes) > 0 {
+		span.AddEvent(name, trace.WithAttributes(attributes...))
+	} else {
+		span.AddEvent(name)
+	}
 }

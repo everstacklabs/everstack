@@ -366,6 +366,16 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 }
 
 func toProtoSpan(span *query.SpanReadModel) *tracespb.Span {
+	// Convert events
+	var events []*tracespb.SpanEvent
+	for _, e := range span.Events {
+		events = append(events, &tracespb.SpanEvent{
+			Timestamp:  timestamppb.New(e.Timestamp),
+			Name:       e.Name,
+			Attributes: e.Attributes,
+		})
+	}
+
 	return &tracespb.Span{
 		TraceId:            span.TraceID,
 		SpanId:             span.SpanID,
@@ -378,6 +388,7 @@ func toProtoSpan(span *query.SpanReadModel) *tracespb.Span {
 		StatusMessage:      span.StatusMessage,
 		SpanAttributes:     span.SpanAttributes,
 		ResourceAttributes: span.ResourceAttributes,
+		Events:             events,
 	}
 }
 

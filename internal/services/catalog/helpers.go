@@ -119,27 +119,40 @@ func (s *Service) syncToDatabase(ctx context.Context, modelsYAML, providersYAML 
 }
 
 // loadFromGitHub loads catalog from GitHub repository
+// Uses manifest-based approach first, then falls back to legacy files
 func (s *Service) loadFromGitHub(ctx context.Context) error {
-	const githubBaseURL = "https://raw.githubusercontent.com/everstack/model-catalog/main/pkg/model-catalog"
+	// Points to the public model-catalog repository
+	const githubBaseURL = "https://raw.githubusercontent.com/everstacklabs/model-catalog/main"
 
 	client := &http.Client{Timeout: 30 * time.Second}
 
-	// Fetch models.yaml
-	modelsData, err := fetchFile(client, githubBaseURL+"/models.yaml")
+	// Create remote sync service and use it for manifest-based loading
+	syncService := NewRemoteSyncService(githubBaseURL)
+	modelsData, providersData, version, err := syncService.SyncFromRemote()
+
 	if err != nil {
-		return fmt.Errorf("failed to fetch models.yaml from GitHub: %w", err)
+		// Fall back to legacy direct file fetch
+		logger.Warnf("catalog: manifest-based GitHub sync failed, trying legacy: %v", err)
+
+		modelsData, err = fetchFile(client, githubBaseURL+"/models.yaml")
+		if err != nil {
+			return fmt.Errorf("failed to fetch models.yaml from GitHub: %w", err)
+		}
+
+		providersData, err = fetchFile(client, githubBaseURL+"/providers.yaml")
+		if err != nil {
+			return fmt.Errorf("failed to fetch providers.yaml from GitHub: %w", err)
+		}
+
+		// Fetch version.txt (optional)
+		versionData, vErr := fetchFile(client, githubBaseURL+"/version.txt")
+		if vErr == nil {
+			version = string(versionData)
+		}
 	}
 
-	// Fetch providers.yaml
-	providersData, err := fetchFile(client, githubBaseURL+"/providers.yaml")
-	if err != nil {
-		return fmt.Errorf("failed to fetch providers.yaml from GitHub: %w", err)
-	}
-
-	// Fetch version.txt (optional)
-	versionData, err := fetchFile(client, githubBaseURL+"/version.txt")
-	if err == nil {
-		s.cache.SetVersion(string(versionData))
+	if version != "" {
+		s.cache.SetVersion(version)
 	}
 
 	// Load into cache

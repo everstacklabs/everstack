@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"strings"
 	"time"
@@ -33,8 +34,11 @@ import (
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	domain "github.com/everstacklabs/everstack/internal/lib/domain"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/net"
+	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
@@ -415,6 +419,205 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	gwServer := gateway.CreateServerWithContext(ctx, config.Gateway, config.Features)
 	if err := apis.RegisterService(ctx, gwServer); err != nil {
 		return nil, err
+	}
+
+	// Initialize fast-path engine with cache manager if enabled
+	if config.Features.FastPath.Enabled {
+		logger.Info("Initializing fast-path engine with unified cache manager")
+
+		engineCfg := fastpath.EngineConfig{
+			Features: config.Features.FastPath,
+		}
+
+		// Get router from gateway server for embedding model resolution
+		gwRouter := gwServer.GetRouter()
+
+		// Create engine with cache manager (passes router for embedding resolution)
+		var engine *fastpath.Engine
+		var err error
+
+		// Debug logging
+		logger.WithFields(
+			"router_available", gwRouter != nil,
+			"cache_config_available", config.Cache != nil,
+		).Debug("Checking cache manager prerequisites")
+
+		if config.Cache != nil {
+			logger.WithFields(
+				"cache_enabled", config.Cache.Enabled,
+				"cache_type", config.Cache.Type,
+				"semantic_enabled", config.Cache.Semantic.Enabled,
+				"embedding_model", config.Cache.Semantic.Embedding.Model,
+			).Info("Cache configuration loaded")
+		}
+
+		if gwRouter != nil && config.Cache != nil {
+			// Adapt the gateway router to the cache router interface
+			cacheRouter := cache.NewRouterAdapter(gwRouter)
+			engine, err = fastpath.NewEngineWithCacheManager(engineCfg, *config.Cache, cacheRouter)
+			if err != nil {
+				logger.WithError(err).Error("Failed to initialize fast-path engine with cache manager, continuing without it")
+			}
+		} else {
+			logger.WithFields(
+				"router_nil", gwRouter == nil,
+				"cache_nil", config.Cache == nil,
+			).Warn("Skipping cache manager initialization - missing prerequisites")
+		}
+
+		// Fallback to legacy engine if cache manager initialization failed
+		if engine == nil {
+			if err := fastpath.InitGlobalEngine(engineCfg); err != nil {
+				logger.WithError(err).Error("Failed to initialize fast-path engine, continuing without it")
+			} else {
+				engine = fastpath.GetGlobalEngine()
+			}
+		}
+
+		if engine != nil {
+			// Set as global engine
+			fastpath.SetGlobalEngine(engine)
+
+			// Inject tracing hooks for proper span hierarchy in semantic cache
+			engine.SetSemanticCacheTracingHooks(gateway.NewCacheTracingHooks())
+
+			// Add engine to context for handlers
+			ctx = fastpath.WithEngine(ctx, engine)
+
+			// Start cleanup routine for caches (runs every 5 minutes)
+			go func() {
+				ticker := time.NewTicker(5 * time.Minute)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ticker.C:
+						engine.Cleanup()
+					case <-ctx.Done():
+						return
+					}
+				}
+			}()
+
+			// Log initialization details
+			logFields := map[string]interface{}{
+				"json_lib":         fastpath.JSONName,
+				"auth_cache_size":  config.Features.FastPath.Auth.BloomFilterSize,
+				"exact_cache_size": config.Features.FastPath.Cache.Exact.MaxEntries,
+			}
+
+			// Add semantic cache info if enabled
+			if config.Cache != nil && config.Cache.Semantic.Enabled {
+				logFields["semantic_cache_enabled"] = true
+				logFields["embedding_model"] = config.Cache.Semantic.Embedding.Model
+				logFields["similarity_threshold"] = config.Cache.Semantic.SimilarityThreshold
+				logFields["cache_backend"] = config.Cache.Semantic.Backend
+			}
+
+			logger.WithFields(logFields).Info("Fast-path engine with cache manager initialized successfully")
+		}
+	}
+
+	// Warm the fast-path router cache after gateway server is initialized
+	if config.Features.FastPath.Enabled {
+		if engine := fastpath.GetGlobalEngine(); engine != nil {
+			router := gwServer.GetRouter()
+			registry := gwServer.GetRegistry()
+
+			if router != nil && registry != nil {
+				// Create warming function that extracts routes from the gateway
+				warmFn := func() map[string]fastpath.RouteInfo {
+					routes := make(map[string]fastpath.RouteInfo)
+
+					// Get all providers from registry
+					for providerName, provider := range registry.All() {
+						// For each provider, we need to discover which models it supports
+						// This is done by checking the provider's catalog or configuration
+
+						// Add provider info
+						routes[providerName] = fastpath.RouteInfo{
+							ProviderName: providerName,
+							ModelName:    providerName, // Use provider name as fallback
+							IsCustom:     false,
+							Provider:     provider,
+						}
+					}
+
+					return routes
+				}
+
+				engine.WarmRouterCache(warmFn)
+				logger.WithFields(
+					"models_cached", engine.RouterCache().Size(),
+				).Info("Router cache warmed successfully")
+			}
+
+			// Pre-warm HTTP connections to providers if enabled
+			if config.Features.FastPath.ConnectionPool.PrewarmOnStartup && registry != nil {
+				endpoints := make([]httpclient.ProviderEndpoint, 0)
+
+				// Extract provider endpoints from registry
+				for providerName := range registry.All() {
+					// Map provider names to their base URLs
+					// This is a simplified mapping - in production you'd want to get these from config
+					var baseURL, healthPath string
+
+					switch providerName {
+					case "openai":
+						baseURL = "https://api.openai.com"
+						healthPath = "/v1/models"
+					case "anthropic":
+						baseURL = "https://api.anthropic.com"
+						healthPath = "/v1/messages"
+					case "google":
+						baseURL = "https://generativelanguage.googleapis.com"
+						healthPath = "/v1/models"
+					case "cohere":
+						baseURL = "https://api.cohere.ai"
+						healthPath = "/v1/models"
+					case "mistral":
+						baseURL = "https://api.mistral.ai"
+						healthPath = "/v1/models"
+					default:
+						// Skip unknown providers or those without known endpoints
+						continue
+					}
+
+					endpoints = append(endpoints, httpclient.ProviderEndpoint{
+						Name:       providerName,
+						BaseURL:    baseURL,
+						HealthPath: healthPath,
+					})
+				}
+
+				if len(endpoints) > 0 {
+					prewarmCfg := httpclient.PrewarmConfig{
+						ConnectionsPerProvider: config.Features.FastPath.ConnectionPool.PrewarmConnections,
+						Timeout:                5 * time.Second,
+						RetryInterval:          30 * time.Second,
+						MaxRetries:             3,
+					}
+
+					// Pre-warm connections synchronously to ensure they're ready
+					results := httpclient.PrewarmConnectionsSync(ctx, endpoints, prewarmCfg)
+
+					// Log results
+					for _, result := range results {
+						if result.SuccessCount > 0 {
+							logger.WithFields(
+								"provider", result.Provider,
+								"connections", result.ConnectionsWarmed,
+								"duration_ms", result.Duration.Milliseconds(),
+							).Info("Provider connections pre-warmed")
+						} else if result.LastError != nil {
+							logger.WithFields(
+								"provider", result.Provider,
+								"error", result.LastError,
+							).Warn("Failed to pre-warm provider connections")
+						}
+					}
+				}
+			}
+		}
 	}
 
 	// Register Config validation service (REST via grpc-gateway under /v1)

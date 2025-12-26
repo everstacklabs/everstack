@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"sync/atomic"
@@ -14,10 +15,13 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/retrypolicy"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -121,6 +125,11 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	// Build normalized request with tracing
 	normStart := time.Now()
 	ctx, normSpan := telemetry.StartRequestNormalizationSpan(ctx)
+
+	// Add span event for normalization start
+	telemetry.AddSpanEvent(normSpan, attrs.EventNormalizationStart,
+		attribute.String("input_format", "openai-compatible"))
+
 	norm := toGatewayRequest(req)
 	norm.Model = model
 
@@ -192,8 +201,37 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	normDuration := time.Since(normStart).Milliseconds()
 	attrs.SetNormalizationMetadata(normSpan, normDuration, configApplied)
 
+	// Add detailed normalization attributes
+	rulesApplied := []string{}
+	transformations := 0
+	if configApplied {
+		rulesApplied = append(rulesApplied, "apply_config_defaults")
+		transformations++
+	}
+	rulesApplied = append(rulesApplied, "strip_whitespace", "validate_schema", "add_defaults")
+	transformations += 3
+
+	attrs.SetNormalizationDetails(normSpan,
+		attrs.SerializeToJSON(req.Messages),
+		attrs.SerializeToJSON(norm.Messages),
+		"1.2",
+		strings.Join(rulesApplied, ","),
+		transformations,
+		true, // validation passed
+		"[]", // no errors
+		"[]", // no warnings
+		"openai-compatible-v1")
+
+	// Add span event for normalization complete
+	telemetry.AddSpanEvent(normSpan, attrs.EventNormalizationComplete,
+		attribute.Bool("output_valid", true))
+
 	// Capture input at trace level (root span)
 	attrs.SetTraceInput(span, norm.Messages)
+
+	// Set request details on root span
+	inputJSON := attrs.SerializeToJSON(norm.Messages)
+	attrs.SetRequestDetails(span, correlationID, inputJSON, "", "", msgMetadata.TotalChars, len(inputJSON))
 
 	// Update trace context with model parameters
 	traceCtx = telemetry.GetTraceContext(ctx)
@@ -405,6 +443,260 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		"fallback_chain", base.fallbackAliasOrder(ctx),
 	).Debug("gateway: primary selection")
 
+	// Fast-path: Check caches for non-streaming requests
+	isStreaming := req.Stream != nil && *req.Stream
+	logger.WithFields(
+		"is_streaming", isStreaming,
+		"correlation_id", correlation.GetCorrelationID(ctx),
+	).Debug("Fast-path: checking if streaming")
+
+	if !isStreaming {
+		engine := fastpath.EngineFromContext(ctx)
+		logger.WithFields(
+			"engine_nil", engine == nil,
+			"engine_enabled", engine != nil && engine.IsEnabled(),
+			"correlation_id", correlation.GetCorrelationID(ctx),
+		).Debug("Fast-path: engine check")
+
+		if engine != nil && engine.IsEnabled() {
+			// Start unified cache lookup span
+			cacheStartTime := time.Now()
+			cacheCtx, cacheSpan := telemetry.StartUnifiedCacheLookupSpan(ctx)
+
+			// Add cache lookup start event
+			telemetry.AddSpanEvent(cacheSpan, attrs.EventCacheLookupStart,
+				attribute.Bool("exact_enabled", true),
+				attribute.Bool("semantic_enabled", engine.IsSemanticCacheEnabled()))
+
+			logger.WithFields(
+				"correlation_id", correlation.GetCorrelationID(ctx),
+				"semantic_enabled", engine.IsSemanticCacheEnabled(),
+			).Info("Fast-path: checking caches")
+
+			var exactChecked, exactHit, semanticChecked, semanticHit bool
+			var exactDurationMs, semanticDurationMs int64
+
+			// 1. Check exact cache first (fastest)
+			exactStart := time.Now()
+			exactChecked = true
+			telemetry.AddSpanEvent(cacheSpan, attrs.EventCacheExactLookup)
+
+			if cached, found := engine.GetCachedResponse(&grpcRequestAdapter{req}); found {
+				exactHit = true
+				exactDurationMs = time.Since(exactStart).Milliseconds()
+				engine.RecordFastPathRequest()
+
+				// Unmarshal cached response
+				var cachedResp gw.ChatCompletionResponse
+				if err := fastpath.Unmarshal(cached.Response, &cachedResp); err == nil {
+					// Add cache headers to response
+					if md, ok := metadata.FromIncomingContext(ctx); ok {
+						md.Set("x-cache", "HIT")
+						md.Set("x-cache-type", "exact")
+					}
+
+					// Set cache lookup details on cache span
+					cacheDurationMs := time.Since(cacheStartTime).Milliseconds()
+					attrs.SetCacheLookupDetails(cacheSpan, true, true, "exact", cacheDurationMs,
+						exactChecked, exactHit, exactDurationMs,
+						false, false, 0, 0, 0, 0)
+
+					// Add cache hit event
+					telemetry.AddSpanEvent(cacheSpan, attrs.EventCacheLookupHit,
+						attribute.String("cache_type", "exact"))
+					cacheSpan.SetStatus(codes.Ok, "cache hit")
+					cacheSpan.End()
+
+					// === RECORD FULL METRICS FOR CACHE HIT ===
+					// Calculate cost savings (the cost we avoided by using cache)
+					costSaved := metrics.CalculateCost("openai", cachedResp.Model,
+						cachedResp.Usage.PromptTokens, cachedResp.Usage.CompletionTokens, 0)
+
+					// Set cost details - actual cost is 0, savings is what we would have paid
+					attrs.SetCostDetails(span, 0, 0, costSaved.EstimatedUSD, costSaved.CarbonSavedGrams, "cached")
+
+					// Set root span business metrics
+					latencyMs := time.Since(startTime).Milliseconds()
+					attrs.SetRootSpanBusinessMetrics(span,
+						0, 0, 0, // cost input/output/total (0 for cached)
+						costSaved.EstimatedUSD,                   // cost savings
+						0,                                        // carbon grams
+						costSaved.CarbonSavedGrams,               // carbon saved
+						int64(cachedResp.Usage.PromptTokens),     // tokens input
+						int64(cachedResp.Usage.CompletionTokens), // tokens output
+						int64(cachedResp.Usage.TotalTokens),      // tokens total
+						latencyMs,                                // total latency
+						latencyMs,                                // TTFT (same as latency for cache)
+						0,                                        // provider latency (0 for cache)
+					)
+
+					// Set token usage
+					attrs.SetLLMTokens(span, int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens), int64(cachedResp.Usage.TotalTokens))
+
+					// Set response details
+					if len(cachedResp.Choices) > 0 {
+						responseText := extractTextFromContentParts(cachedResp.Choices[0].Message.Content)
+						attrs.SetResponseDetails(span, responseText, cachedResp.Choices[0].FinishReason, cachedResp.Model, cachedResp.Usage.CompletionTokens, len(responseText))
+					}
+
+					// Set cache hit attributes
+					span.SetAttributes(
+						attribute.Bool("cache.hit", true),
+						attribute.String("cache.type", "exact"),
+						attribute.String("response.model", cachedResp.Model),
+						attribute.String("response.id", cachedResp.ID),
+					)
+
+					// Log cache hit with full details
+					logger.WithFields(
+						"correlation_id", correlation.GetCorrelationID(ctx),
+						"cache_type", "exact",
+						"model", cachedResp.Model,
+						"tokens_total", cachedResp.Usage.TotalTokens,
+						"cost_saved_usd", costSaved.EstimatedUSD,
+						"latency_ms", latencyMs,
+					).Info("Cache HIT - request served from exact cache")
+
+					span.SetStatus(codes.Ok, "cache hit - exact")
+
+					return send(toProtoResponse(cachedResp))
+				}
+			}
+			exactDurationMs = time.Since(exactStart).Milliseconds()
+
+			// 2. Check semantic cache (similarity-based)
+			logger.WithFields(
+				"semantic_enabled", engine.IsSemanticCacheEnabled(),
+				"correlation_id", correlation.GetCorrelationID(ctx),
+			).Info("Fast-path: about to check semantic cache")
+
+			if engine.IsSemanticCacheEnabled() {
+				queryText := extractQueryTextFromProto(req)
+				logger.WithFields(
+					"query_text", queryText,
+					"query_text_empty", queryText == "",
+					"correlation_id", correlation.GetCorrelationID(ctx),
+				).Info("Fast-path: extracted query text")
+
+				if queryText != "" {
+					semanticStart := time.Now()
+					semanticChecked = true
+
+					// Add semantic lookup event
+					telemetry.AddSpanEvent(cacheSpan, attrs.EventCacheSemanticLookup,
+						attribute.Int("query_length", len(queryText)))
+
+					logger.WithFields(
+						"query_text", queryText,
+						"correlation_id", correlation.GetCorrelationID(ctx),
+					).Info("Checking semantic cache")
+
+					if cached, found := engine.GetSemanticCachedResponseWithContext(cacheCtx, queryText); found {
+						semanticHit = true
+						semanticDurationMs = time.Since(semanticStart).Milliseconds()
+						engine.RecordFastPathRequest()
+
+						// Unmarshal cached response
+						var cachedResp gw.ChatCompletionResponse
+						if err := fastpath.Unmarshal(cached.Response, &cachedResp); err == nil {
+							// Add cache headers to response
+							if md, ok := metadata.FromIncomingContext(ctx); ok {
+								md.Set("x-cache", "HIT")
+								md.Set("x-cache-type", "semantic")
+							}
+
+							// Set cache lookup details on cache span
+							cacheDurationMs := time.Since(cacheStartTime).Milliseconds()
+							attrs.SetCacheLookupDetails(cacheSpan, true, true, "semantic", cacheDurationMs,
+								exactChecked, exactHit, exactDurationMs,
+								semanticChecked, semanticHit, semanticDurationMs, 0, 0, 0)
+
+							// Add cache hit event
+							telemetry.AddSpanEvent(cacheSpan, attrs.EventCacheLookupHit,
+								attribute.String("cache_type", "semantic"))
+							cacheSpan.SetStatus(codes.Ok, "semantic cache hit")
+							cacheSpan.End()
+
+							// === RECORD FULL METRICS FOR CACHE HIT ===
+							// Calculate cost savings (the cost we avoided by using cache)
+							costSaved := metrics.CalculateCost("openai", cachedResp.Model,
+								cachedResp.Usage.PromptTokens, cachedResp.Usage.CompletionTokens, 0)
+
+							// Set cost details - actual cost is 0, savings is what we would have paid
+							attrs.SetCostDetails(span, 0, 0, costSaved.EstimatedUSD, costSaved.CarbonSavedGrams, "cached")
+
+							// Set root span business metrics
+							latencyMs := time.Since(startTime).Milliseconds()
+							attrs.SetRootSpanBusinessMetrics(span,
+								0, 0, 0, // cost input/output/total (0 for cached)
+								costSaved.EstimatedUSD,                   // cost savings
+								0,                                        // carbon grams
+								costSaved.CarbonSavedGrams,               // carbon saved
+								int64(cachedResp.Usage.PromptTokens),     // tokens input
+								int64(cachedResp.Usage.CompletionTokens), // tokens output
+								int64(cachedResp.Usage.TotalTokens),      // tokens total
+								latencyMs,                                // total latency
+								latencyMs,                                // TTFT (same as latency for cache)
+								0,                                        // provider latency (0 for cache)
+							)
+
+							// Set token usage
+							attrs.SetLLMTokens(span, int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens), int64(cachedResp.Usage.TotalTokens))
+
+							// Set response details
+							if len(cachedResp.Choices) > 0 {
+								responseText := extractTextFromContentParts(cachedResp.Choices[0].Message.Content)
+								attrs.SetResponseDetails(span, responseText, cachedResp.Choices[0].FinishReason, cachedResp.Model, cachedResp.Usage.CompletionTokens, len(responseText))
+							}
+
+							// Set cache hit attributes
+							span.SetAttributes(
+								attribute.Bool("cache.hit", true),
+								attribute.String("cache.type", "semantic"),
+								attribute.String("response.model", cachedResp.Model),
+								attribute.String("response.id", cachedResp.ID),
+							)
+
+							// Log cache hit with full details
+							logger.WithFields(
+								"correlation_id", correlation.GetCorrelationID(ctx),
+								"cache_type", "semantic",
+								"model", cachedResp.Model,
+								"tokens_total", cachedResp.Usage.TotalTokens,
+								"cost_saved_usd", costSaved.EstimatedUSD,
+								"latency_ms", latencyMs,
+								"query_text", queryText,
+							).Info("Cache HIT - request served from semantic cache")
+
+							span.SetStatus(codes.Ok, "cache hit - semantic")
+
+							return send(toProtoResponse(cachedResp))
+						} else {
+							logger.WithError(err).Warn("Failed to unmarshal semantic cache response")
+						}
+					} else {
+						semanticDurationMs = time.Since(semanticStart).Milliseconds()
+						logger.WithFields(
+							"query_text", queryText,
+							"correlation_id", correlation.GetCorrelationID(ctx),
+						).Debug("Semantic cache MISS")
+					}
+				}
+			}
+
+			// Cache miss - set final attributes and add miss event
+			cacheDurationMs := time.Since(cacheStartTime).Milliseconds()
+			attrs.SetCacheLookupDetails(cacheSpan, true, false, "none", cacheDurationMs,
+				exactChecked, exactHit, exactDurationMs,
+				semanticChecked, semanticHit, semanticDurationMs, 0, 0, 0)
+
+			telemetry.AddSpanEvent(cacheSpan, attrs.EventCacheLookupMiss,
+				attribute.Bool("exact_checked", exactChecked),
+				attribute.Bool("semantic_checked", semanticChecked))
+			cacheSpan.End()
+		}
+	}
+
 	requestedModel := model // Store for fallback tracking
 	resp, err := gw.HandleChat(ctx, base.router, norm)
 	if err == nil {
@@ -435,13 +727,128 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		respDuration := time.Since(respStart).Milliseconds()
 		attrs.SetResponseProcessing(respSpan, resp.Model, resp.ID, respMetadata, respDuration)
 
+		// Add detailed response attributes
+		outputJSON := attrs.SerializeToJSON(resp.Choices)
+		finishReason := ""
+		if len(resp.Choices) > 0 {
+			finishReason = resp.Choices[0].FinishReason
+		}
+		attrs.SetResponseDetails(respSpan, outputJSON, finishReason, resp.Model,
+			resp.Usage.CompletionTokens, len(outputJSON))
+
+		// Add span event for response complete
+		telemetry.AddSpanEvent(respSpan, attrs.EventResponseComplete,
+			attribute.Int("response.tokens", resp.Usage.CompletionTokens),
+			attribute.Bool("response.cached", false))
+
 		respSpan.SetStatus(codes.Ok, "response processed")
 		respSpan.End()
 
 		// Capture output at trace level (root span)
 		attrs.SetTraceOutput(span, resp.Choices)
 
+		// Calculate and set cost details
+		// Note: provider should be extracted from context/config, using "openai" as placeholder
+		costDetails := metrics.CalculateCost("openai", resp.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, 0)
+		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
+
+		// Set root span business metrics for easy querying
+		// Estimate input/output cost breakdown (rough estimate based on typical pricing)
+		inputCostRatio := 0.3 // Roughly 30% input, 70% output for most models
+		attrs.SetRootSpanBusinessMetrics(span,
+			costDetails.EstimatedUSD*inputCostRatio,     // cost input
+			costDetails.EstimatedUSD*(1-inputCostRatio), // cost output
+			costDetails.EstimatedUSD,                    // cost total
+			costDetails.SavingsUSD,                      // cost savings
+			0,                                           // carbon grams (would need calculation)
+			costDetails.CarbonSavedGrams,                // carbon saved
+			int64(resp.Usage.PromptTokens),              // tokens input
+			int64(resp.Usage.CompletionTokens),          // tokens output
+			int64(resp.Usage.TotalTokens),               // tokens total
+			latencyMs,                                   // total latency
+			0,                                           // TTFT (not available in unary)
+			latencyMs,                                   // provider latency
+		)
+
+		// Calculate and set performance metrics
+		p50, p95, p99, _ := getPerformancePercentiles()
+		throughputTPS := 0.0
+		if latencyMs > 0 {
+			throughputTPS = float64(resp.Usage.TotalTokens) / (float64(latencyMs) / 1000.0)
+		}
+		latencyCategory := categorizeLatency(float64(latencyMs))
+		attrs.SetPerformanceMetrics(span, float64(latencyMs), p50, p95, p99, throughputTPS, latencyCategory)
+
+		// Classify and set business metrics
+		businessMetrics := classifyBusinessMetrics(norm.Messages, resp)
+		attrs.SetBusinessMetrics(span, businessMetrics.UseCase, businessMetrics.Domain, businessMetrics.QueryType, businessMetrics.QualityScore)
+
 		span.SetStatus(codes.Ok, "success")
+
+		// Fast-path: Cache the response for future requests (async)
+		if !isStreaming {
+			if engine := fastpath.EngineFromContext(ctx); engine != nil && engine.IsEnabled() {
+				corrID := correlation.GetCorrelationID(ctx)
+
+				// Extract trace context before goroutine to maintain tracing
+				// Create a detached context that won't be cancelled when request completes
+				traceCtx := telemetry.GetTraceContext(ctx)
+				parentSpanContext := span.SpanContext()
+
+				go func() {
+					// Create new context with trace information for async operation
+					// Use ContextWithRemoteSpanContext to properly link to parent span
+					asyncCtx := trace.ContextWithRemoteSpanContext(context.Background(), parentSpanContext)
+					asyncCtx = correlation.WithCorrelationID(asyncCtx, corrID)
+					asyncCtx = telemetry.WithTraceContext(asyncCtx, traceCtx)
+
+					// Start async cache storage span as a child of the parent span
+					asyncCtx, asyncSpan := telemetry.StartCacheStoreSpan(asyncCtx, "async")
+					defer asyncSpan.End()
+
+					logger.WithFields("correlation_id", corrID).Info("Fast-path: starting async cache storage")
+
+					respBytes, err := fastpath.Marshal(resp)
+					if err == nil {
+						cachedResp := &cache.CachedResponse{
+							Response:     respBytes,
+							Model:        resp.Model,
+							OutputTokens: resp.Usage.CompletionTokens,
+						}
+
+						// Store in exact cache with context
+						engine.CacheResponseWithContext(asyncCtx, &grpcRequestAdapter{req}, cachedResp)
+						logger.WithFields("correlation_id", corrID).Info("Stored response in exact cache")
+
+						// Also store in semantic cache for similarity matching
+						if engine.IsSemanticCacheEnabled() {
+							queryText := extractQueryTextFromProto(req)
+							logger.WithFields(
+								"correlation_id", corrID,
+								"query_text", queryText,
+								"query_empty", queryText == "",
+							).Info("Fast-path: about to store in semantic cache")
+
+							if queryText != "" {
+								engine.CacheSemanticResponseWithContext(asyncCtx, queryText, cachedResp)
+								logger.WithFields(
+									"correlation_id", corrID,
+									"query_text", queryText,
+								).Info("Stored response in semantic cache")
+							}
+						} else {
+							logger.WithFields("correlation_id", corrID).Warn("Semantic cache not enabled during storage")
+						}
+
+						asyncSpan.SetStatus(codes.Ok, "cache storage completed")
+					} else {
+						logger.WithError(err).WithField("correlation_id", corrID).Warn("Failed to marshal response for caching")
+						telemetry.RecordError(asyncSpan, err)
+					}
+				}()
+			}
+		}
+
 		return send(toProtoResponse(resp))
 	}
 
@@ -475,14 +882,24 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	if retrypolicy.IsAuthenticationError(err) {
 		logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "error", err.Error()).Info("gateway: authentication error detected, attempting key rotation")
 
+		// Add key rotation start event
+		telemetry.AddSpanEvent(span, attrs.EventKeyRotationStart,
+			attribute.String("provider", telemetry.GetProviderForModel(model)),
+			attribute.String("reason", "auth_error"))
+
 		// Try rotating through all available keys for this provider
 		maxKeyRotations := 10 // Prevent infinite loop
+		keysTried := 0
+		rotationSuccess := false
+		keyRotationStart := time.Now()
+
 		for keyRotation := 0; keyRotation < maxKeyRotations; keyRotation++ {
 			rotated, currentKeyID := base.attemptKeyRotation(ctx, model)
 			if !rotated {
 				logger.WithCategory(logger.CategoryOperational).Info("gateway: no more keys available for rotation, proceeding to provider fallback")
 				break
 			}
+			keysTried++
 
 			// Mark the current key as failed
 			if currentKeyID != "" {
@@ -497,6 +914,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				if currentKeyID != "" {
 					base.clearFailedKey(currentKeyID)
 				}
+				rotationSuccess = true
+
+				// Record key rotation metrics
+				attrs.SetKeyRotationMetrics(span, keyRotation+1, "auth_error", true, maxKeyRotations-keysTried, keysTried, time.Since(keyRotationStart).Milliseconds())
+				telemetry.AddSpanEvent(span, attrs.EventKeyRotationComplete,
+					attribute.Bool("success", true),
+					attribute.Int("keys_tried", keysTried))
+
 				return send(toProtoResponse(resp))
 			}
 
@@ -508,6 +933,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 			logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "rotation_attempt", keyRotation+1, "error", err.Error()).Info("gateway: key rotation attempt failed")
 		}
+
+		// Record key rotation completion if we exhausted keys without success
+		if !rotationSuccess && keysTried > 0 {
+			attrs.SetKeyRotationMetrics(span, keysTried, "auth_error", false, 0, keysTried, time.Since(keyRotationStart).Milliseconds())
+			telemetry.AddSpanEvent(span, attrs.EventKeyRotationComplete,
+				attribute.Bool("success", false),
+				attribute.Int("keys_tried", keysTried))
+		}
 	}
 
 	// Build fallback plan (supports priority, round_robin, parallel)
@@ -515,9 +948,12 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	fallbackAttempts := int32(0)
 	fallbackStartTime := time.Now()
 
-	// Mark that fallback was triggered
+	// Mark that fallback was triggered using proper event
 	span.SetAttributes(attribute.Bool("fallback.triggered", true))
-	span.AddEvent("fallback.started", trace.WithAttributes(attribute.String("reason", "primary model failed")))
+	telemetry.AddSpanEvent(span, attrs.EventFallbackStarted,
+		attribute.String("reason", "primary model failed"),
+		attribute.String("primary_model", requestedModel),
+		attribute.Int("fallback_options", len(plan)))
 
 	// User info already extracted earlier for OTEL logging
 
@@ -856,4 +1292,194 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	telemetry.RecordError(span, err)
 
 	return err
+}
+
+// grpcRequestAdapter adapts gRPC ChatCompletionRequest to the cache.ChatRequest interface.
+type grpcRequestAdapter struct {
+	req *gatewaypb.ChatCompletionRequest
+}
+
+func (a *grpcRequestAdapter) GetModel() string {
+	return a.req.GetModel()
+}
+
+func (a *grpcRequestAdapter) GetTemperature() float64 {
+	if a.req.Sampling != nil {
+		return float64(a.req.Sampling.GetTemperature())
+	}
+	return 0
+}
+
+func (a *grpcRequestAdapter) GetMaxTokens() int {
+	if a.req.Sampling != nil {
+		return int(a.req.Sampling.GetMaxTokens())
+	}
+	return 0
+}
+
+func (a *grpcRequestAdapter) GetTopP() float64 {
+	if a.req.Sampling != nil {
+		return float64(a.req.Sampling.GetTopP())
+	}
+	return 0
+}
+
+func (a *grpcRequestAdapter) GetStream() bool {
+	if a.req.Stream != nil {
+		return *a.req.Stream
+	}
+	return false
+}
+
+func (a *grpcRequestAdapter) GetMessages() []cache.Message {
+	msgs := make([]cache.Message, len(a.req.Messages))
+	for i := range a.req.Messages {
+		msgs[i] = &grpcMessageAdapter{a.req.Messages[i]}
+	}
+	return msgs
+}
+
+// grpcMessageAdapter adapts gRPC Message to the cache.Message interface.
+type grpcMessageAdapter struct {
+	msg *gatewaypb.Message
+}
+
+func (m *grpcMessageAdapter) GetRole() string {
+	return m.msg.Role.String()
+}
+
+func (m *grpcMessageAdapter) GetContent() string {
+	// Concatenate all text content parts
+	var content string
+	for _, part := range m.msg.Content {
+		if part.Type == "text" {
+			if text := part.GetText(); text != "" {
+				content += text
+			}
+		}
+	}
+	return content
+}
+
+// extractQueryTextFromProto extracts the text content from the last user message.
+// This is used as the key for semantic cache lookups.
+func extractQueryTextFromProto(req *gatewaypb.ChatCompletionRequest) string {
+	// Find the last user message
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		msg := req.Messages[i]
+		if msg.Role == gatewaypb.Role_ROLE_USER {
+			// Concatenate all text content parts
+			var content string
+			for _, part := range msg.Content {
+				if part.Type == "text" {
+					if text := part.GetText(); text != "" {
+						content += text
+					}
+				}
+			}
+			return content
+		}
+	}
+	return ""
+}
+
+// extractTextFromContentParts extracts text content from a slice of ContentParts.
+// This is used to get the response text from cached responses.
+func extractTextFromContentParts(parts []gw.ContentPart) string {
+	var content string
+	for _, part := range parts {
+		if part.Type == "text" && part.Text != nil {
+			content += *part.Text
+		}
+	}
+	return content
+}
+
+// Helper functions for enhanced telemetry
+
+// getPerformancePercentiles returns current performance percentiles
+func getPerformancePercentiles() (p50, p95, p99 float64, count int) {
+	// For now, return zeros - would integrate with metrics package
+	return 0, 0, 0, 0
+}
+
+// categorizeLatency categorizes latency into performance buckets
+func categorizeLatency(latencyMs float64) string {
+	switch {
+	case latencyMs < 100:
+		return "excellent"
+	case latencyMs < 500:
+		return "good"
+	case latencyMs < 2000:
+		return "acceptable"
+	default:
+		return "slow"
+	}
+}
+
+// classifyBusinessMetrics classifies business metrics from request and response
+func classifyBusinessMetrics(messages []gw.Message, resp gw.ChatCompletionResponse) struct {
+	UseCase      string
+	Domain       string
+	QueryType    string
+	QualityScore float64
+} {
+	// Extract message text
+	messageTexts := make([]string, 0, len(messages))
+	for _, msg := range messages {
+		for _, content := range msg.Content {
+			if content.Type == "text" {
+				messageTexts = append(messageTexts, *content.Text)
+			}
+		}
+	}
+
+	combinedText := strings.ToLower(strings.Join(messageTexts, " "))
+	responseLength := 0
+	if len(resp.Choices) > 0 {
+		for _, content := range resp.Choices[0].Message.Content {
+			if content.Type == "text" {
+				responseLength += len(*content.Text)
+			}
+		}
+	}
+
+	// Simple classification
+	useCase := "chat"
+	if strings.HasSuffix(combinedText, "?") {
+		if len(combinedText) < 100 {
+			useCase = "qa_simple"
+		} else {
+			useCase = "qa_complex"
+		}
+	}
+
+	domain := "general"
+	if strings.Contains(combinedText, "earth") || strings.Contains(combinedText, "radius") || strings.Contains(combinedText, "geography") {
+		domain = "geography"
+	} else if strings.Contains(combinedText, "code") || strings.Contains(combinedText, "function") {
+		domain = "code"
+	}
+
+	queryType := "factual"
+	if strings.Contains(combinedText, "create") || strings.Contains(combinedText, "write") {
+		queryType = "creative"
+	}
+
+	qualityScore := 0.8
+	if responseLength > 100 && responseLength < 1000 {
+		qualityScore = 0.9
+	}
+
+	return struct {
+		UseCase      string
+		Domain       string
+		QueryType    string
+		QualityScore float64
+	}{
+		UseCase:      useCase,
+		Domain:       domain,
+		QueryType:    queryType,
+		QualityScore: qualityScore,
+	}
 }

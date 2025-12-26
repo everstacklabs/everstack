@@ -20,6 +20,8 @@ func init() {
 	startInstanceFlagSet.Bool("validate-on-start", false, "Validate configuration before starting; log result")
 	startInstanceFlagSet.Bool("validate-strict", false, "With --validate-on-start, fail startup if invalid")
 	startInstanceFlagSet.Bool("info", false, "Show information about the Everstack instance")
+	// Profiling flag
+	startInstanceFlagSet.Bool("pprof", false, "Enable pprof profiling endpoints on /debug/pprof")
 }
 
 func StartFlags(cmd *cobra.Command) {

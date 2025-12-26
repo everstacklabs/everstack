@@ -1,10 +1,13 @@
 package validator
 
+import "time"
+
 // FeaturesConfig mirrors the `features` section of gateway.yaml for flagging
 // optional capabilities at runtime.
 type FeaturesConfig struct {
-	Server  ServerFeaturesConfig  `mapstructure:"server"`
-	Gateway GatewayFeaturesConfig `mapstructure:"gateway"`
+	Server   ServerFeaturesConfig   `mapstructure:"server"`
+	Gateway  GatewayFeaturesConfig  `mapstructure:"gateway"`
+	FastPath FastPathFeaturesConfig `mapstructure:"fastpath"`
 }
 
 // ServerFeaturesConfig captures server-level feature flags.
@@ -37,4 +40,130 @@ type GatewayFeaturesConfig struct {
 	// This is intentionally duplicated here to keep all gateway feature
 	// toggles under a single section in the YAML.
 	EnableSSE bool `mapstructure:"enable_sse"`
+
+	// Fast-path optimizations (HFT-inspired)
+	EnableFastPath      bool `mapstructure:"enable_fastpath"`
+	EnableExactCache    bool `mapstructure:"enable_exact_cache"`
+	EnableSemanticCache bool `mapstructure:"enable_semantic_cache"`
+	EnableBufferPooling bool `mapstructure:"enable_buffer_pooling"`
+}
+
+// FastPathFeaturesConfig captures configuration for the fast-path engine.
+// These settings control low-latency optimizations.
+type FastPathFeaturesConfig struct {
+	// Enabled enables/disables the fast-path engine globally
+	Enabled bool `mapstructure:"enabled"`
+
+	// Auth contains authentication cache configuration
+	Auth FastPathAuthConfig `mapstructure:"auth"`
+
+	// Cache contains response caching configuration
+	Cache FastPathCacheConfig `mapstructure:"cache"`
+
+	// Streaming contains streaming optimization configuration
+	Streaming FastPathStreamingConfig `mapstructure:"streaming"`
+
+	// ConnectionPool contains HTTP connection pool configuration
+	ConnectionPool FastPathConnectionPoolConfig `mapstructure:"connection_pool"`
+}
+
+// FastPathAuthConfig configures the authentication fast-path.
+type FastPathAuthConfig struct {
+	// BloomFilterSize is the expected number of API keys for Bloom filter sizing
+	BloomFilterSize uint `mapstructure:"bloom_filter_size"`
+	// BloomFalsePositiveRate is the target false positive rate (0.001 = 0.1%)
+	BloomFalsePositiveRate float64 `mapstructure:"bloom_false_positive_rate"`
+	// CacheTTL is how long validated keys remain cached
+	CacheTTL time.Duration `mapstructure:"cache_ttl"`
+}
+
+// FastPathCacheConfig configures response caching.
+type FastPathCacheConfig struct {
+	// Exact contains exact-match cache configuration
+	Exact FastPathExactCacheConfig `mapstructure:"exact"`
+	// Semantic contains semantic cache configuration
+	Semantic FastPathSemanticCacheConfig `mapstructure:"semantic"`
+}
+
+// FastPathExactCacheConfig configures the exact-match response cache.
+type FastPathExactCacheConfig struct {
+	// Enabled enables/disables exact-match caching
+	Enabled bool `mapstructure:"enabled"`
+	// MaxEntries is the maximum number of cached responses
+	MaxEntries int `mapstructure:"max_entries"`
+	// TTL is how long responses remain valid
+	TTL time.Duration `mapstructure:"ttl"`
+}
+
+// FastPathSemanticCacheConfig configures semantic similarity caching.
+type FastPathSemanticCacheConfig struct {
+	// Enabled enables/disables semantic caching
+	Enabled bool `mapstructure:"enabled"`
+	// MaxEntries is the maximum number of cached entries
+	MaxEntries int `mapstructure:"max_entries"`
+	// TTL is how long cached responses remain valid
+	TTL time.Duration `mapstructure:"ttl"`
+	// SimilarityThreshold is the minimum similarity score for cache hits (0.0-1.0)
+	SimilarityThreshold float64 `mapstructure:"similarity_threshold"`
+	// Algorithm is the similarity algorithm ("minhash" or "onnx")
+	Algorithm string `mapstructure:"algorithm"`
+	// NumHashes is the number of MinHash hash functions (more = more accurate, slower)
+	NumHashes int `mapstructure:"num_hashes"`
+	// ShingleSize is the n-gram size for MinHash (typically 2-4)
+	ShingleSize int `mapstructure:"shingle_size"`
+}
+
+// FastPathStreamingConfig configures streaming optimizations.
+type FastPathStreamingConfig struct {
+	// BufferSize is the size of pooled buffers in bytes (default: 32KB)
+	BufferSize int `mapstructure:"buffer_size"`
+	// PoolSize is the number of buffers to pre-allocate
+	PoolSize int `mapstructure:"pool_size"`
+}
+
+// FastPathConnectionPoolConfig configures HTTP connection pooling.
+type FastPathConnectionPoolConfig struct {
+	// MaxIdlePerHost is the maximum idle connections per provider
+	MaxIdlePerHost int `mapstructure:"max_idle_per_host"`
+	// PrewarmConnections is how many connections to pre-warm per provider
+	PrewarmConnections int `mapstructure:"prewarm_connections"`
+	// PrewarmOnStartup enables connection pre-warming at startup
+	PrewarmOnStartup bool `mapstructure:"prewarm_on_startup"`
+}
+
+// DefaultFastPathFeaturesConfig returns sensible defaults for fast-path configuration.
+func DefaultFastPathFeaturesConfig() FastPathFeaturesConfig {
+	return FastPathFeaturesConfig{
+		Enabled: true,
+		Auth: FastPathAuthConfig{
+			BloomFilterSize:        100000,
+			BloomFalsePositiveRate: 0.001,
+			CacheTTL:               60 * time.Second,
+		},
+		Cache: FastPathCacheConfig{
+			Exact: FastPathExactCacheConfig{
+				Enabled:    true,
+				MaxEntries: 50000,
+				TTL:        5 * time.Minute,
+			},
+			Semantic: FastPathSemanticCacheConfig{
+				Enabled:             false, // Enable for semantic similarity caching
+				MaxEntries:          10000,
+				TTL:                 5 * time.Minute,
+				SimilarityThreshold: 0.35, // 35% for MinHash near-duplicate detection
+				Algorithm:           "minhash",
+				NumHashes:           128,
+				ShingleSize:         2, // 2-grams work better for short queries
+			},
+		},
+		Streaming: FastPathStreamingConfig{
+			BufferSize: 32 * 1024, // 32KB
+			PoolSize:   1024,
+		},
+		ConnectionPool: FastPathConnectionPoolConfig{
+			MaxIdlePerHost:     256,
+			PrewarmConnections: 10,
+			PrewarmOnStartup:   true,
+		},
+	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -109,6 +110,16 @@ func NewAPI(
 
 		// Apply API key validation middleware (require API keys)
 		handler = httpmw.WithAPIKeyValidation(handler, false) // false = require API key
+
+		// Inject fast-path engine from startup ctx into each HTTP request context
+		if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
+			base := handler
+			handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// copy engine into request context
+				r = r.WithContext(fastpath.WithEngine(r.Context(), engine))
+				base.ServeHTTP(w, r)
+			})
+		}
 
 		// Inject CQRS system from startup ctx into each HTTP request context so middleware can access it (must be outermost)
 		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil {

@@ -119,7 +119,7 @@ export function extractTraceSummary(spans: Span[]): TraceSummary | null {
     // Extract status
     const status = (primarySpan.statusCode || 'UNSET').toUpperCase()
 
-    // Extract output preview (truncate to ~200 chars)
+    // Extract full output (no truncation)
     let output: string | undefined
     const responseChoices = getAttr(primarySpan, 'llm.response.choices')
     if (responseChoices) {
@@ -134,14 +134,25 @@ export function extractTraceSummary(spans: Span[]): TraceSummary | null {
                 // Handle different message content formats
                 let messageContent = firstChoice.message?.content || firstChoice.text || ''
 
+                // If content is an array of parts (e.g., [{type: "text", text: "..."}]), extract text
+                if (Array.isArray(messageContent)) {
+                    messageContent = messageContent
+                        .map((part: any) => {
+                            if (typeof part === 'string') return part
+                            if (part.text) return part.text
+                            if (part.value) return part.value
+                            return ''
+                        })
+                        .filter(Boolean)
+                        .join('\n')
+                }
                 // If content is an object (e.g., {type: "text", text: "..."}), extract the text
-                if (typeof messageContent === 'object' && messageContent !== null) {
-                    messageContent = messageContent.text || JSON.stringify(messageContent)
+                else if (typeof messageContent === 'object' && messageContent !== null) {
+                    messageContent = messageContent.text || messageContent.value || JSON.stringify(messageContent)
                 }
 
-                // Convert to string if needed
-                const contentStr = String(messageContent)
-                output = contentStr.length > 200 ? contentStr.substring(0, 200) + '...' : contentStr
+                // Store full output without truncation
+                output = String(messageContent)
             }
         } catch (e) {
             // Ignore parse errors

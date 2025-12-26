@@ -66,12 +66,28 @@ func TruncateString(s string, maxLen int) string {
 }
 
 // SerializeToJSON serializes an object to JSON string, handling errors gracefully
+// This function does NOT truncate - use for storing complete payloads in traces
 func SerializeToJSON(v interface{}) string {
 	if v == nil {
 		return ""
 	}
 
 	data, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+
+	return string(data)
+}
+
+// SerializeToJSONPretty serializes an object to pretty-printed JSON string
+// This function does NOT truncate - use for storing complete payloads in traces
+func SerializeToJSONPretty(v interface{}) string {
+	if v == nil {
+		return ""
+	}
+
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return ""
 	}

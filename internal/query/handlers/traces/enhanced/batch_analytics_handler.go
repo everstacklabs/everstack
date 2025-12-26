@@ -86,6 +86,8 @@ type TraceAnalyticsResult struct {
 	TotalInputTokens  int64
 	TotalOutputTokens int64
 	TotalCost         float64
+	TotalSavings      float64
+	TotalCarbonSaved  float64
 
 	// Observation type breakdown
 	ObservationTypeCounts    map[string]int32
@@ -156,7 +158,9 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 			-- Token and cost statistics
 			sum(toInt64OrZero(SpanAttributes['llm.usage.prompt_tokens'])) as total_input_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.usage.completion_tokens'])) as total_output_tokens,
-			sum(toFloat64OrZero(SpanAttributes['llm.cost.total'])) as total_cost,
+			sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd'])) as total_cost,
+			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
+			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			
 			-- Observation type breakdown
 			groupArray((ObservationType, 1)) as observation_type_counts,
@@ -205,6 +209,8 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 			&result.TotalInputTokens,
 			&result.TotalOutputTokens,
 			&result.TotalCost,
+			&result.TotalSavings,
+			&result.TotalCarbonSaved,
 			&obsTypeCounts,
 			&obsTypeDurations,
 		); err != nil {

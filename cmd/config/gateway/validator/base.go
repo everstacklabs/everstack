@@ -76,19 +76,14 @@ func LoadDefaultConfigs() (*DefaultConfigs, error) {
 		defaults.Server = data
 	}
 
-	// Load models from model-catalog (source of truth)
-	if data, err := loadDefaultFileBytes("model-catalog/models.yaml"); err != nil {
-		return nil, fmt.Errorf("failed to load models catalog: %w", err)
-	} else {
-		defaults.Models = data
+	// Load models and providers from model-catalog (source of truth)
+	// This uses the new hierarchical structure with fallback to legacy flat files
+	modelsData, providersData, err := LoadModelsAndProvidersDefaults()
+	if err != nil {
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to load models/providers catalog: %w", err))
 	}
-
-	// Load providers from model-catalog (source of truth)
-	if data, err := loadDefaultFileBytes("model-catalog/providers.yaml"); err != nil {
-		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to load providers catalog: %w", err))
-	} else {
-		defaults.Providers = data
-	}
+	defaults.Models = modelsData
+	defaults.Providers = providersData
 
 	// Load guardrails defaults
 	if data, err := loadDefaultFileBytes("defaults/guardrails.yaml"); err != nil {
@@ -183,8 +178,28 @@ func LoadDefaultConfigsWithRetry(maxRetries int) (*DefaultConfigs, error) {
 }
 
 // LoadModelsAndProvidersDefaults loads only models and providers from model-catalog (source of truth)
+// It first tries the new hierarchical directory structure, then falls back to legacy flat files
 func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err error) {
-	// Try multiple paths (for different run locations)
+	// Try multiple catalog paths (for different run locations)
+	catalogPaths := []string{
+		"model-catalog",
+		"../model-catalog",
+	}
+
+	// First, try loading from the new hierarchical structure (providers/ directory)
+	for _, catalogPath := range catalogPaths {
+		providersDir := catalogPath + "/providers"
+		if _, statErr := os.Stat(providersDir); statErr == nil {
+			modelsData, providersData, loadErr := LoadCatalogFromDirectory(catalogPath)
+			if loadErr == nil {
+				return modelsData, providersData, nil
+			}
+			// Log but don't fail - try fallback
+			fmt.Printf("Warning: failed to load from hierarchical catalog: %v\n", loadErr)
+		}
+	}
+
+	// Fallback to legacy flat file structure for backward compatibility
 	modelsPaths := []string{
 		"model-catalog/models.yaml",
 		"../model-catalog/models.yaml",
@@ -203,7 +218,7 @@ func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err erro
 		}
 	}
 	if modelsErr != nil {
-		return nil, nil, fmt.Errorf("failed to load models defaults (tried %v): %w", modelsPaths, modelsErr)
+		return nil, nil, fmt.Errorf("failed to load models defaults (tried hierarchical and legacy %v): %w", modelsPaths, modelsErr)
 	}
 
 	var providersData []byte
@@ -215,7 +230,7 @@ func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err erro
 		}
 	}
 	if providersErr != nil {
-		return nil, nil, fmt.Errorf("failed to load providers defaults (tried %v): %w", providersPaths, providersErr)
+		return nil, nil, fmt.Errorf("failed to load providers defaults (tried hierarchical and legacy %v): %w", providersPaths, providersErr)
 	}
 
 	return modelsData, providersData, nil

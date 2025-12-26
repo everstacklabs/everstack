@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 )
 
 // ModelRoute describes how to route a model request to a provider.
@@ -68,6 +70,21 @@ func (r *Router) Resolve(requestedModel string) (Provider, ModelRoute, error) {
 func (r *Router) ResolveWithContext(ctx context.Context, requestedModel string) (Provider, ModelRoute, error) {
 	if requestedModel == "" {
 		return nil, ModelRoute{}, errors.New("model is required")
+	}
+
+	// 0. Check FastPath RouterCache
+	// This avoids regex matching and map iteration for frequently accessed models.
+	if engine := fastpath.GetGlobalEngine(); engine != nil && engine.RouterCache() != nil {
+		if info, ok := engine.RouterCache().Resolve(requestedModel); ok {
+			// Type assert the provider
+			if p, ok := info.ProviderRef.(Provider); ok {
+				return p, ModelRoute{
+					ProviderName: info.Name,
+					ModelName:    info.ModelName,
+					IsCustom:     info.IsCustom,
+				}, nil
+			}
+		}
 	}
 
 	// 1. Check custom models first (highest priority for user-configured models)

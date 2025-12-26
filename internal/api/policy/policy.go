@@ -69,13 +69,22 @@ func (p *Policy) ShouldBypassProcedure(proc string) bool {
 	return false
 }
 
-// ShouldBypassPath returns true if the HTTP path starts with any bypass prefix.
+// ShouldBypassPath returns true if the HTTP path starts with any bypass prefix
+// or if the path belongs to a bypassed service.
 func (p *Policy) ShouldBypassPath(path string) bool {
 	if p == nil || path == "" {
 		return false
 	}
+	// Check explicit bypass prefixes
 	for _, pref := range p.BypassPrefixes {
 		if strings.HasPrefix(path, pref) {
+			return true
+		}
+	}
+	// Also check if path belongs to a bypassed service (e.g., "/everstack.license.v1.LicenseService/...")
+	for svc := range p.BypassServices {
+		prefix := "/" + svc + "/"
+		if strings.HasPrefix(path, prefix) {
 			return true
 		}
 	}

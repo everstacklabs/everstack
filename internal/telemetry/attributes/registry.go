@@ -67,7 +67,7 @@ const (
 	LLMRequestModel                  = "llm.request.model"
 	LLMRequestMessageCount           = "llm.request.message_count"
 	LLMRequestStream                 = "llm.request.stream"
-	LLMRequestMessages               = "llm.request.messages"             // JSON payload (truncated)
+	LLMRequestMessages               = "llm.request.messages"             // JSON payload (full, not truncated)
 	LLMRequestModelParameters        = "llm.request.model_parameters"     // JSON parameters
 	LLMRequestSystemPromptLength     = "llm.request.system_prompt_length" // chars
 	LLMRequestUserMessagesCount      = "llm.request.user_messages_count"
@@ -77,7 +77,7 @@ const (
 	// LLM response attributes
 	LLMResponseModel         = "llm.response.model"
 	LLMResponseID            = "llm.response.id"
-	LLMResponseChoices       = "llm.response.choices" // JSON payload (truncated)
+	LLMResponseChoices       = "llm.response.choices" // JSON payload (full, not truncated)
 	LLMResponseChoiceCount   = "llm.response.choice_count"
 	LLMResponseContentLength = "llm.response.content_length" // chars of generated text
 	LLMResponseFinishReason  = "llm.response.finish_reason"
@@ -123,8 +123,8 @@ const (
 	APIKeyHash = "api_key_hash" // Hashed API key for security
 
 	// Trace-level attributes (set on root span)
-	TraceInput     = "trace.input"      // JSON payload of input
-	TraceOutput    = "trace.output"     // JSON payload of output
+	TraceInput     = "trace.input"      // JSON payload of input (full, not truncated)
+	TraceOutput    = "trace.output"     // JSON payload of output (full, not truncated)
 	TraceSessionID = "trace.session_id" // Session identifier
 	TraceUserID    = "trace.user_id"    // User identifier (trace level)
 	TraceName      = "trace.name"       // Trace name/description
@@ -176,4 +176,307 @@ const (
 	// Cache/optimization hints (enhanced observability)
 	CacheHit = "cache.hit" // Whether request was served from cache (bool)
 	CacheKey = "cache.key" // Cache key used
+
+	// Cache operation attributes (granular cache tracing)
+	CacheType      = "cache.type"      // "exact", "semantic", "onnx", "auth", "router"
+	CacheOperation = "cache.operation" // "lookup", "store", "warm"
+	CacheKeyHash   = "cache.key_hash"  // xxhash of request (uint64 as string)
+	CacheTTL       = "cache.ttl_seconds"
+	CacheEntryAge  = "cache.entry_age_ms"
+	CacheSize      = "cache.size_bytes"
+	CacheLatencyMs = "cache.latency_ms"
+
+	// Semantic cache attributes (embedding-based similarity)
+	SemanticSimilarityScore     = "cache.semantic.similarity_score"
+	SemanticThreshold           = "cache.semantic.threshold"
+	SemanticQueryLength         = "cache.semantic.query_length"
+	SemanticEmbeddingModel      = "cache.semantic.embedding_model"
+	SemanticEmbeddingDimensions = "cache.semantic.embedding_dimensions"
+	SemanticEmbeddingLatencyMs  = "cache.semantic.embedding_latency_ms"
+
+	// Vector search attributes (Redis vector operations)
+	VectorSearchIndexName    = "cache.vector.index_name"
+	VectorSearchTopK         = "cache.vector.top_k"
+	VectorSearchResultCount  = "cache.vector.result_count"
+	VectorSearchLatencyMs    = "cache.vector.search_latency_ms"
+	VectorSearchDistance     = "cache.vector.distance"      // Distance metric used
+	VectorSearchBestScore    = "cache.vector.best_score"    // Best similarity score
+	VectorSearchQueryVector  = "cache.vector.query_vector"  // Query vector (full, not truncated)
+	VectorSearchResultHashes = "cache.vector.result_hashes" // Result key hashes (JSON array)
+
+	// MinHash attributes (lexical similarity)
+	MinHashSignatureSize     = "cache.minhash.signature_size"
+	MinHashBandCount         = "cache.minhash.band_count"
+	MinHashJaccardSimilarity = "cache.minhash.jaccard_similarity"
+	MinHashShingleSize       = "cache.minhash.shingle_size"
+	MinHashCandidateCount    = "cache.minhash.candidate_count" // Number of LSH candidates
+
+	// ONNX cache attributes (deep semantic understanding)
+	ONNXModelPath           = "cache.onnx.model_path"
+	ONNXInferenceLatencyMs  = "cache.onnx.inference_latency_ms"
+	ONNXEmbeddingDimensions = "cache.onnx.embedding_dimensions"
+	ONNXTokenizerType       = "cache.onnx.tokenizer_type"
+	ONNXInputTokenCount     = "cache.onnx.input_token_count"
+
+	// Auth cache attributes (Bloom filter-based auth)
+	AuthCacheBloomFilterSize = "cache.auth.bloom_filter_size"
+	AuthCacheHashCount       = "cache.auth.hash_count"
+	AuthCacheFalsePositive   = "cache.auth.false_positive" // Whether this was a false positive
+	AuthCacheKeyHash         = "cache.auth.key_hash"       // Hash of API key
+	AuthCacheValidated       = "cache.auth.validated"      // Whether key was validated
+
+	// Router cache attributes (model resolution)
+	RouterCacheWarmed     = "cache.router.warmed"
+	RouterCacheEntryCount = "cache.router.entry_count"
+	RouterCacheModelName  = "cache.router.model_name"
+	RouterCacheProvider   = "cache.router.provider"
+	RouterCacheResolved   = "cache.router.resolved" // Whether model was resolved
+
+	// Cost & Carbon attributes (detailed cost tracking)
+	CostEstimatedUSD = "cost.estimated_usd" // Estimated cost in USD
+	CostActualUSD    = "cost.actual_usd"    // Actual cost from provider in USD
+	CostSavingsUSD   = "cost.savings_usd"   // Cost savings from cache/optimization in USD
+	CostPricingModel = "cost.pricing_model" // Pricing model: "pay_per_token", "subscription", etc.
+	CarbonSavedGrams = "carbon.saved_grams" // Estimated carbon saved in grams CO2
+	CostInputTokens  = "cost.input_tokens"  // Token count used for cost calculation
+	CostOutputTokens = "cost.output_tokens" // Token count used for cost calculation
+
+	// Performance Percentiles (detailed performance metrics)
+	PerformanceLatencyP50Ms           = "performance.latency_p50_ms"            // P50 latency in milliseconds
+	PerformanceLatencyP95Ms           = "performance.latency_p95_ms"            // P95 latency in milliseconds
+	PerformanceLatencyP99Ms           = "performance.latency_p99_ms"            // P99 latency in milliseconds
+	PerformanceTTFBMs                 = "performance.ttfb_ms"                   // Time to first byte in milliseconds
+	PerformanceThroughputTokensPerSec = "performance.throughput_tokens_per_sec" // Tokens per second throughput
+	PerformanceLatencyCategory        = "performance.latency_category"          // Category: "excellent", "good", "acceptable", "slow"
+	PerformanceThroughputCategory     = "performance.throughput_category"       // Category: "high", "medium", "low"
+
+	// Business Metrics (business intelligence attributes)
+	BusinessUseCase              = "business.use_case"               // Use case: "qa_simple", "chat", "summarization", etc.
+	BusinessDomain               = "business.domain"                 // Domain: "geography", "science", "code", etc.
+	BusinessQueryType            = "business.query_type"             // Query type: "factual", "creative", "analytical"
+	BusinessResponseQualityScore = "business.response_quality_score" // Quality score 0.0-1.0
+	BusinessQueryComplexity      = "business.query_complexity"       // Complexity: "simple", "moderate", "complex"
+	BusinessDomainConfidence     = "business.domain_confidence"      // Confidence: "high", "medium", "low"
+
+	// User Context (user and quota information)
+	UserTier              = "user.tier"                // User tier: "free", "premium", "enterprise"
+	UserSessionID         = "user.session_id"          // User session identifier
+	UserRequestCountToday = "user.request_count_today" // Number of requests made today
+	UserQuotaRemaining    = "user.quota_remaining"     // Remaining quota for user
+	UserExperienceScore   = "user.experience_score"    // User experience score 0.0-1.0
+	UserSatisfactionScore = "user.satisfaction_score"  // User satisfaction score 0.0-1.0
+
+	// Security Context (security and rate limiting)
+	SecurityAPIKeyHash         = "security.api_key_hash"         // Hashed API key
+	SecurityRateLimitRemaining = "security.rate_limit_remaining" // Remaining rate limit
+	SecurityRateLimitResetAt   = "security.rate_limit_reset_at"  // Rate limit reset timestamp
+
+	// Cache Advanced Metrics (detailed cache analytics)
+	CacheStorageBackend       = "cache.storage_backend"       // Storage backend: "redis", "memory", "disk"
+	CacheCompression          = "cache.compression"           // Compression: "gzip", "lz4", "none"
+	CacheCompressionRatio     = "cache.compression_ratio"     // Compression ratio (0.0-1.0)
+	CacheHitRateLastHour      = "cache.hit_rate_last_hour"    // Cache hit rate in last hour (0.0-1.0)
+	CacheRetrievalMs          = "cache.retrieval_ms"          // Cache retrieval time in milliseconds
+	CacheSpeedupFactor        = "cache.speedup_factor"        // Speedup factor vs non-cached (e.g., 484)
+	CacheEfficiencyPercentage = "cache.efficiency_percentage" // Cache efficiency percentage (0-100)
+	CacheCachedFromRequest    = "cache.cached_from_request"   // Original request ID that populated cache
+	CacheAgeSeconds           = "cache.age_seconds"           // Age of cached entry in seconds
+
+	// Request Details (full request context)
+	RequestID             = "request.id"               // Request identifier (correlation ID)
+	RequestInput          = "request.input"            // Full request input (JSON)
+	RequestInputTokens    = "request.input_tokens"     // Estimated input tokens
+	RequestInputSizeBytes = "request.input_size_bytes" // Input size in bytes
+	RequestClientIP       = "request.client_ip"        // Client IP address
+	RequestUserAgent      = "request.user_agent"       // User agent string
+
+	// Response Details (full response context)
+	ResponseOutput            = "response.output"              // Full response output (JSON)
+	ResponseOutputTokens      = "response.output_tokens"       // Output tokens
+	ResponseOutputSizeBytes   = "response.output_size_bytes"   // Output size in bytes
+	ResponseFinishReason      = "response.finish_reason"       // Finish reason: "complete", "length", "stop"
+	ResponseModelUsed         = "response.model_used"          // Actual model used for response
+	ResponseCached            = "response.cached"              // Whether response was from cache
+	ResponseCachedFromRequest = "response.cached_from_request" // Original request that generated cached response
+
+	// Model Details (comprehensive model information)
+	ModelFamily          = "model.family"            // Model family: "gpt", "claude", "command", etc.
+	ModelVersion         = "model.version"           // Model version
+	ModelCapabilities    = "model.capabilities"      // Capabilities: "chat,completion,embeddings"
+	ModelContextWindow   = "model.context_window"    // Context window size
+	ModelMaxOutputTokens = "model.max_output_tokens" // Maximum output tokens
+
+	// Resolution Details (detailed model resolution info)
+	ResolutionInput             = "resolution.input"               // Resolution input (JSON)
+	ResolutionOutput            = "resolution.output"              // Resolution output (JSON)
+	ResolutionFallbackModels    = "resolution.fallback_models"     // Available fallback models (comma-separated)
+	ResolutionRouterVersion     = "resolution.router_version"      // Router version
+	ResolutionLoadBalancing     = "resolution.load_balancing"      // Load balancing: "enabled", "disabled"
+	ResolutionHealthCheckPassed = "resolution.health_check_passed" // Health check passed (bool)
+	ResolutionModelAvailable    = "resolution.model_available"     // Model available (bool)
+	ResolutionQuotaCheck        = "resolution.quota_check"         // Quota check result: "passed", "failed"
+
+	// Provider Details (provider health and performance)
+	ProviderHealthStatus     = "provider.health_status"      // Health status: "healthy", "degraded", "unhealthy"
+	ProviderCurrentLatencyMs = "provider.current_latency_ms" // Current provider latency in milliseconds
+	ProviderErrorRate        = "provider.error_rate"         // Provider error rate (0.0-1.0)
+
+	// Normalization Details (detailed normalization tracking)
+	NormalizationInput           = "normalization.input"           // Normalization input (JSON)
+	NormalizationOutput          = "normalization.output"          // Normalization output (JSON)
+	NormalizationConfigVersion   = "normalization.config_version"  // Config version
+	NormalizationRulesApplied    = "normalization.rules_applied"   // Rules applied (comma-separated)
+	NormalizationTransformations = "normalization.transformations" // Number of transformations
+	ValidationPassed             = "validation.passed"             // Validation passed (bool)
+	ValidationErrors             = "validation.errors"             // Validation errors (JSON array)
+	ValidationWarnings           = "validation.warnings"           // Validation warnings (JSON array)
+	SchemaVersion                = "schema.version"                // Schema version
+	SchemaValidated              = "schema.validated"              // Schema validated (bool)
+
+	// Storage Details (storage operation details)
+	StorageOperationType           = "storage.operation_type"            // Operation: "write", "read", "delete"
+	StorageSuccess                 = "storage.success"                   // Operation success (bool)
+	StorageRetryCount              = "storage.retry_count"               // Number of retries
+	StorageConnectionPoolSize      = "storage.connection_pool_size"      // Connection pool size
+	StorageConnectionWaitMs        = "storage.connection_wait_ms"        // Connection wait time in milliseconds
+	NetworkBytesSent               = "network.bytes_sent"                // Bytes sent over network
+	NetworkProtocol                = "network.protocol"                  // Network protocol: "tcp", "http", "grpc"
+	PerformanceWriteThroughputMbps = "performance.write_throughput_mbps" // Write throughput in Mbps
+
+	// Additional Cache Lookup Attributes (granular cache tracking)
+	CacheEnabled            = "cache.enabled"              // Whether cache is enabled (bool)
+	CacheLookupDurationMs   = "cache.lookup_duration_ms"   // Total lookup time across all caches
+	CacheExactChecked       = "cache.exact.checked"        // Whether exact cache was checked (bool)
+	CacheExactHit           = "cache.exact.hit"            // Whether exact cache hit (bool)
+	CacheExactDurationMs    = "cache.exact.duration_ms"    // Exact cache lookup time
+	CacheSemanticChecked    = "cache.semantic.checked"     // Whether semantic cache was checked (bool)
+	CacheSemanticHit        = "cache.semantic.hit"         // Whether semantic cache hit (bool)
+	CacheSemanticDurationMs = "cache.semantic.duration_ms" // Semantic cache lookup time
+	CacheQueryTextLength    = "cache.query_text_length"    // Length of query text used for cache lookup
+	CacheCandidatesFound    = "cache.candidates_found"     // Number of LSH/vector candidates found
+
+	// Semantic Cache Embedding Attributes
+	SemanticInputTokens     = "cache.semantic.input_tokens"      // Input tokens for embedding
+	SemanticInputTextLength = "cache.semantic.input_text_length" // Input text length for embedding
+
+	// Semantic Cache Search Attributes
+	SemanticSearchBackend         = "cache.semantic.search_backend"     // Search backend: "redis", "memory"
+	SemanticSearchDurationMs      = "cache.semantic.search_duration_ms" // Vector search time
+	SemanticCandidatesReturned    = "cache.semantic.candidates_returned"
+	SemanticBestScore             = "cache.semantic.best_score"        // Best similarity score
+	SemanticThresholdMet          = "cache.semantic.threshold_met"     // Whether threshold was met (bool)
+	SemanticCacheTotalEntries     = "cache.semantic.total_entries"     // Total entries in semantic cache
+	SemanticCacheMemoryHits       = "cache.semantic.memory_hits"       // Hits from memory fallback
+	SemanticCacheEmbeddingsCached = "cache.semantic.embeddings_cached" // Whether embedding was cached
+
+	// Additional Streaming Attributes
+	LLMStreamAvgChunkLatencyMs = "llm.stream.avg_chunk_latency_ms" // Average time between chunks
+	LLMStreamTotalDurationMs   = "llm.stream.total_duration_ms"    // Total streaming duration
+	LLMStreamTokensStreamed    = "llm.stream.tokens_streamed"      // Total tokens streamed
+	LLMStreamBytesStreamed     = "llm.stream.bytes_streamed"       // Total bytes streamed
+	LLMStreamChunksReceived    = "llm.stream.chunks_received"      // Total chunks received
+	LLMStreamFirstTokenMs      = "llm.stream.first_token_ms"       // Time to first token (TTFT)
+	LLMStreamLastChunkMs       = "llm.stream.last_chunk_ms"        // Time of last chunk relative to start
+	LLMStreamInterruptedReason = "llm.stream.interrupted_reason"   // Reason if stream was interrupted
+
+	// Additional Response Attributes
+	ResponseHasToolCalls    = "response.has_tool_calls"    // Whether response contains tool calls (bool)
+	ResponseHasFunctionCall = "response.has_function_call" // Whether response contains function call (bool)
+	ResponseOutputRaw       = "response.output_raw"        // Raw output JSON
+
+	// Additional Fallback Attributes
+	FallbackModel        = "fallback.model"         // Model used in fallback
+	FallbackProvider     = "fallback.provider"      // Provider used in fallback
+	FallbackStrategy     = "fallback.strategy"      // Fallback strategy: "priority", "parallel", "round_robin"
+	FallbackTimeoutMs    = "fallback.timeout_ms"    // Timeout configured for fallback
+	FallbackBackoffMs    = "fallback.backoff_ms"    // Backoff configured for fallback
+	FallbackSuccess      = "fallback.success"       // Whether fallback succeeded (bool)
+	FallbackError        = "fallback.error"         // Error message if fallback failed
+	FallbackLatencyMs    = "fallback.latency_ms"    // Latency of fallback attempt
+	FallbackAttempts     = "fallback.attempts"      // Total number of fallback attempts
+	FallbackExhausted    = "fallback.exhausted"     // Whether all fallbacks were exhausted (bool)
+	FallbackLastError    = "fallback.last_error"    // Last error before fallbacks exhausted
+	FallbackPrimaryModel = "fallback.primary_model" // Original primary model that failed
+
+	// Key Rotation Attributes
+	KeyRotationAttempt       = "key_rotation.attempt"        // Key rotation attempt number
+	KeyRotationReason        = "key_rotation.reason"         // Reason for key rotation
+	KeyRotationSuccess       = "key_rotation.success"        // Whether rotation succeeded (bool)
+	KeyRotationKeysAvailable = "key_rotation.keys_available" // Number of keys available
+	KeyRotationDurationMs    = "key_rotation.duration_ms"    // Key rotation duration
+	KeyRotationKeysTried     = "key_rotation.keys_tried"     // Number of keys tried
+
+	// Business Metrics (root span level)
+	CostInputUSD      = "cost.input_usd"      // Input token cost in USD
+	CostOutputUSD     = "cost.output_usd"     // Output token cost in USD
+	CarbonGrams       = "carbon.grams"        // Carbon footprint estimate in grams
+	TokensInput       = "tokens.input"        // Total input tokens (alias for easy access)
+	TokensOutput      = "tokens.output"       // Total output tokens (alias for easy access)
+	TokensTotal       = "tokens.total"        // Total tokens (alias for easy access)
+	LatencyTotalMs    = "latency.total_ms"    // Total latency
+	LatencyTTFTMs     = "latency.ttft_ms"     // Time to first token
+	LatencyProviderMs = "latency.provider_ms" // Provider latency only
+
+	// Trace-level Additional Attributes
+	TraceEnvironment = "trace.environment" // Deployment environment
+	TraceRelease     = "trace.release"     // App version/release
+
+	// Model Served Attribute
+	ModelServed = "model.served" // Actual model that served the request
+
+	// Resolution Additional Attributes
+	ResolutionAliasMatched         = "resolution.alias_matched"          // Whether alias was matched (bool)
+	ResolutionLoadBalancerStrategy = "resolution.load_balancer_strategy" // LB strategy used
+
+	// Span Event Names (for detailed timeline tracking)
+	// These are used with span.AddEvent() to mark significant points in time
+	EventCacheLookupStart            = "cache.lookup.start"
+	EventCacheLookupHit              = "cache.lookup.hit"
+	EventCacheLookupMiss             = "cache.lookup.miss"
+	EventCacheExactLookup            = "cache.exact.lookup"
+	EventCacheSemanticLookup         = "cache.semantic.lookup"
+	EventCacheStoreStart             = "cache.store.start"
+	EventCacheStoreComplete          = "cache.store.complete"
+	EventCacheCompressionComplete    = "cache.compression.complete"
+	EventNormalizationStart          = "normalization.start"
+	EventNormalizationComplete       = "normalization.complete"
+	EventValidationSchemaCheck       = "validation.schema_check"
+	EventTransformationApplyDefaults = "transformation.apply_defaults"
+	EventResolutionStart             = "resolution.start"
+	EventResolutionLookup            = "resolution.lookup"
+	EventResolutionComplete          = "resolution.complete"
+	EventResponseComplete            = "response.complete"
+	EventResponseProcessingStart     = "response.processing.start"
+	EventProviderCallStart           = "provider.call.start"
+	EventProviderCallComplete        = "provider.call.complete"
+	EventHTTPRequestSent             = "http.request.sent"
+	EventHTTPResponseReceived        = "http.response.received"
+
+	// Streaming Events
+	EventStreamStart      = "stream.start"
+	EventStreamFirstChunk = "stream.first_chunk"
+	EventStreamChunk      = "stream.chunk"
+	EventStreamComplete   = "stream.complete"
+
+	// Fallback Events
+	EventFallbackStarted   = "fallback.started"
+	EventFallbackAttempt   = "fallback.attempt"
+	EventFallbackSuccess   = "fallback.success"
+	EventFallbackExhausted = "fallback.exhausted"
+
+	// Key Rotation Events
+	EventKeyRotationStart    = "key_rotation.start"
+	EventKeyRotationComplete = "key_rotation.complete"
+
+	// Embedding Events (for semantic cache)
+	EventEmbeddingGenerationStart    = "embedding.generation.start"
+	EventEmbeddingGenerationComplete = "embedding.generation.complete"
+
+	// Vector Search Events
+	EventVectorSearchStart    = "vector.search.start"
+	EventVectorSearchComplete = "vector.search.complete"
+
+	// Request Events
+	EventRequestReceived = "request.received"
+	EventRequestComplete = "request.complete"
 )

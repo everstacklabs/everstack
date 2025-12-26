@@ -1,6 +1,8 @@
 package attributes
 
 import (
+	"fmt"
+
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"go.opentelemetry.io/otel/attribute"
@@ -192,8 +194,18 @@ func SetLLMRequest(span trace.Span, model string, meta MessageMetadata, sampling
 	span.SetAttributes(attrs...)
 }
 
-// SetLLMRequestPayload sets the full LLM request payload (messages) on a span with truncation
+// SetLLMRequestPayload sets the full LLM request payload (messages) on a span WITHOUT truncation
+// All message content, headers, and metadata are stored completely
 func SetLLMRequestPayload(span trace.Span, messages []gw.Message) {
+	messagesJSON := SerializeToJSON(messages)
+	if messagesJSON != "" {
+		span.SetAttributes(attribute.String(LLMRequestMessages, messagesJSON))
+	}
+}
+
+// SetLLMRequestPayloadTruncated sets the LLM request payload with truncation (legacy)
+// Use SetLLMRequestPayload for complete storage
+func SetLLMRequestPayloadTruncated(span trace.Span, messages []gw.Message) {
 	messagesJSON := SerializeAndTruncate(messages, SpanTypeProvider)
 	if messagesJSON != "" {
 		span.SetAttributes(attribute.String(LLMRequestMessages, messagesJSON))
@@ -220,8 +232,18 @@ func SetLLMResponse(span trace.Span, model, responseID string, meta ResponseMeta
 	span.SetAttributes(attrs...)
 }
 
-// SetLLMResponsePayload sets the full LLM response payload (choices) on a span with truncation
+// SetLLMResponsePayload sets the full LLM response payload (choices) on a span WITHOUT truncation
+// All response content, headers, and metadata are stored completely
 func SetLLMResponsePayload(span trace.Span, choices []gw.Choice) {
+	choicesJSON := SerializeToJSON(choices)
+	if choicesJSON != "" {
+		span.SetAttributes(attribute.String(LLMResponseChoices, choicesJSON))
+	}
+}
+
+// SetLLMResponsePayloadTruncated sets the LLM response payload with truncation (legacy)
+// Use SetLLMResponsePayload for complete storage
+func SetLLMResponsePayloadTruncated(span trace.Span, choices []gw.Choice) {
 	choicesJSON := SerializeAndTruncate(choices, SpanTypeProvider)
 	if choicesJSON != "" {
 		span.SetAttributes(attribute.String(LLMResponseChoices, choicesJSON))
@@ -299,16 +321,36 @@ func SetResponseProcessing(span trace.Span, model, responseID string, meta Respo
 	span.SetAttributes(attrs...)
 }
 
-// SetTraceInput sets the trace-level input payload on the root span
+// SetTraceInput sets the trace-level input payload on the root span WITHOUT truncation
+// All message content, headers, and metadata are stored completely
 func SetTraceInput(span trace.Span, messages []gw.Message) {
+	inputJSON := SerializeToJSON(messages)
+	if inputJSON != "" {
+		span.SetAttributes(attribute.String(TraceInput, inputJSON))
+	}
+}
+
+// SetTraceInputTruncated sets the trace-level input payload with truncation (legacy)
+// Use SetTraceInput for complete storage
+func SetTraceInputTruncated(span trace.Span, messages []gw.Message) {
 	inputJSON := SerializeAndTruncate(messages, SpanTypeNormalization)
 	if inputJSON != "" {
 		span.SetAttributes(attribute.String(TraceInput, inputJSON))
 	}
 }
 
-// SetTraceOutput sets the trace-level output payload on the root span
+// SetTraceOutput sets the trace-level output payload on the root span WITHOUT truncation
+// All response content, headers, and metadata are stored completely
 func SetTraceOutput(span trace.Span, choices []gw.Choice) {
+	outputJSON := SerializeToJSON(choices)
+	if outputJSON != "" {
+		span.SetAttributes(attribute.String(TraceOutput, outputJSON))
+	}
+}
+
+// SetTraceOutputTruncated sets the trace-level output payload with truncation (legacy)
+// Use SetTraceOutput for complete storage
+func SetTraceOutputTruncated(span trace.Span, choices []gw.Choice) {
 	outputJSON := SerializeAndTruncate(choices, SpanTypeResponse)
 	if outputJSON != "" {
 		span.SetAttributes(attribute.String(TraceOutput, outputJSON))
@@ -447,6 +489,783 @@ func SetCacheMetadata(span trace.Span, cacheHit bool, cacheKey string) {
 
 	if cacheKey != "" {
 		attrs = append(attrs, attribute.String(CacheKey, cacheKey))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetCacheLookup sets cache lookup attributes on a span
+func SetCacheLookup(span trace.Span, cacheType string, hit bool, keyHash uint64, latencyMs int64) {
+	attrs := []attribute.KeyValue{
+		attribute.String(CacheType, cacheType),
+		attribute.String(CacheOperation, "lookup"),
+		attribute.Bool(CacheHit, hit),
+		attribute.Int64(CacheLatencyMs, latencyMs),
+	}
+
+	if keyHash > 0 {
+		attrs = append(attrs, attribute.String(CacheKeyHash, fmt.Sprintf("%d", keyHash)))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetCacheStore sets cache store attributes on a span
+func SetCacheStore(span trace.Span, cacheType string, keyHash uint64, ttlSeconds int64, sizeBytes int) {
+	attrs := []attribute.KeyValue{
+		attribute.String(CacheType, cacheType),
+		attribute.String(CacheOperation, "store"),
+	}
+
+	if keyHash > 0 {
+		attrs = append(attrs, attribute.String(CacheKeyHash, fmt.Sprintf("%d", keyHash)))
+	}
+	if ttlSeconds > 0 {
+		attrs = append(attrs, attribute.Int64(CacheTTL, ttlSeconds))
+	}
+	if sizeBytes > 0 {
+		attrs = append(attrs, attribute.Int(CacheSize, sizeBytes))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetSemanticCacheMetrics sets semantic cache-specific metrics on a span
+func SetSemanticCacheMetrics(span trace.Span, similarityScore, threshold float64, embeddingLatencyMs int64, queryLength int) {
+	attrs := []attribute.KeyValue{
+		attribute.Float64(SemanticSimilarityScore, similarityScore),
+		attribute.Float64(SemanticThreshold, threshold),
+		attribute.Int(SemanticQueryLength, queryLength),
+	}
+
+	if embeddingLatencyMs > 0 {
+		attrs = append(attrs, attribute.Int64(SemanticEmbeddingLatencyMs, embeddingLatencyMs))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetVectorSearchMetrics sets vector search metrics on a span
+func SetVectorSearchMetrics(span trace.Span, indexName string, topK, resultCount int, latencyMs int64, bestScore float64) {
+	attrs := []attribute.KeyValue{
+		attribute.String(VectorSearchIndexName, indexName),
+		attribute.Int(VectorSearchTopK, topK),
+		attribute.Int(VectorSearchResultCount, resultCount),
+		attribute.Int64(VectorSearchLatencyMs, latencyMs),
+	}
+
+	if bestScore > 0 {
+		attrs = append(attrs, attribute.Float64(VectorSearchBestScore, bestScore))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetMinHashMetrics sets MinHash-specific metrics on a span
+func SetMinHashMetrics(span trace.Span, signatureSize, bandCount, candidateCount int, jaccardSimilarity float64, shingleSize int) {
+	attrs := []attribute.KeyValue{
+		attribute.Int(MinHashSignatureSize, signatureSize),
+		attribute.Int(MinHashBandCount, bandCount),
+		attribute.Int(MinHashShingleSize, shingleSize),
+	}
+
+	if candidateCount > 0 {
+		attrs = append(attrs, attribute.Int(MinHashCandidateCount, candidateCount))
+	}
+	if jaccardSimilarity > 0 {
+		attrs = append(attrs, attribute.Float64(MinHashJaccardSimilarity, jaccardSimilarity))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetONNXMetrics sets ONNX cache-specific metrics on a span
+func SetONNXMetrics(span trace.Span, modelPath string, inferenceLatencyMs int64, dimensions, inputTokenCount int, tokenizerType string) {
+	attrs := []attribute.KeyValue{
+		attribute.String(ONNXModelPath, modelPath),
+		attribute.Int64(ONNXInferenceLatencyMs, inferenceLatencyMs),
+		attribute.Int(ONNXEmbeddingDimensions, dimensions),
+	}
+
+	if inputTokenCount > 0 {
+		attrs = append(attrs, attribute.Int(ONNXInputTokenCount, inputTokenCount))
+	}
+	if tokenizerType != "" {
+		attrs = append(attrs, attribute.String(ONNXTokenizerType, tokenizerType))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetAuthCacheMetrics sets auth cache-specific metrics on a span
+func SetAuthCacheMetrics(span trace.Span, bloomFilterSize, hashCount int, falsePositive, validated bool, keyHash uint64) {
+	attrs := []attribute.KeyValue{
+		attribute.Int(AuthCacheBloomFilterSize, bloomFilterSize),
+		attribute.Int(AuthCacheHashCount, hashCount),
+		attribute.Bool(AuthCacheFalsePositive, falsePositive),
+		attribute.Bool(AuthCacheValidated, validated),
+	}
+
+	if keyHash > 0 {
+		attrs = append(attrs, attribute.String(AuthCacheKeyHash, fmt.Sprintf("%d", keyHash)))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetRouterCacheMetrics sets router cache-specific metrics on a span
+func SetRouterCacheMetrics(span trace.Span, warmed, resolved bool, entryCount int, modelName, provider string) {
+	attrs := []attribute.KeyValue{
+		attribute.Bool(RouterCacheWarmed, warmed),
+		attribute.Bool(RouterCacheResolved, resolved),
+	}
+
+	if entryCount > 0 {
+		attrs = append(attrs, attribute.Int(RouterCacheEntryCount, entryCount))
+	}
+	if modelName != "" {
+		attrs = append(attrs, attribute.String(RouterCacheModelName, modelName))
+	}
+	if provider != "" {
+		attrs = append(attrs, attribute.String(RouterCacheProvider, provider))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetEmbeddingMetrics sets embedding generation metrics on a span
+func SetEmbeddingMetrics(span trace.Span, model string, dimensions, inputLength int, latencyMs int64) {
+	attrs := []attribute.KeyValue{
+		attribute.String(SemanticEmbeddingModel, model),
+		attribute.Int(SemanticEmbeddingDimensions, dimensions),
+		attribute.Int64(SemanticEmbeddingLatencyMs, latencyMs),
+	}
+
+	if inputLength > 0 {
+		attrs = append(attrs, attribute.Int(SemanticQueryLength, inputLength))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetCostDetails sets comprehensive cost tracking attributes on a span
+func SetCostDetails(span trace.Span, estimatedUSD, actualUSD, savingsUSD, carbonSavedGrams float64, pricingModel string) {
+	attrs := []attribute.KeyValue{
+		attribute.Float64(CostEstimatedUSD, estimatedUSD),
+		attribute.String(CostPricingModel, pricingModel),
+	}
+
+	if actualUSD > 0 {
+		attrs = append(attrs, attribute.Float64(CostActualUSD, actualUSD))
+	}
+	if savingsUSD > 0 {
+		attrs = append(attrs, attribute.Float64(CostSavingsUSD, savingsUSD))
+	}
+	if carbonSavedGrams > 0 {
+		attrs = append(attrs, attribute.Float64(CarbonSavedGrams, carbonSavedGrams))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetPerformanceMetrics sets detailed performance metrics on a span
+func SetPerformanceMetrics(span trace.Span, ttfbMs, p50Ms, p95Ms, p99Ms, throughputTPS float64, latencyCategory string) {
+	attrs := []attribute.KeyValue{}
+
+	if ttfbMs > 0 {
+		attrs = append(attrs, attribute.Float64(PerformanceTTFBMs, ttfbMs))
+	}
+	if p50Ms > 0 {
+		attrs = append(attrs, attribute.Float64(PerformanceLatencyP50Ms, p50Ms))
+	}
+	if p95Ms > 0 {
+		attrs = append(attrs, attribute.Float64(PerformanceLatencyP95Ms, p95Ms))
+	}
+	if p99Ms > 0 {
+		attrs = append(attrs, attribute.Float64(PerformanceLatencyP99Ms, p99Ms))
+	}
+	if throughputTPS > 0 {
+		attrs = append(attrs, attribute.Float64(PerformanceThroughputTokensPerSec, throughputTPS))
+	}
+	if latencyCategory != "" {
+		attrs = append(attrs, attribute.String(PerformanceLatencyCategory, latencyCategory))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetBusinessMetrics sets business intelligence attributes on a span
+func SetBusinessMetrics(span trace.Span, useCase, domain, queryType string, qualityScore float64) {
+	attrs := []attribute.KeyValue{}
+
+	if useCase != "" {
+		attrs = append(attrs, attribute.String(BusinessUseCase, useCase))
+	}
+	if domain != "" {
+		attrs = append(attrs, attribute.String(BusinessDomain, domain))
+	}
+	if queryType != "" {
+		attrs = append(attrs, attribute.String(BusinessQueryType, queryType))
+	}
+	if qualityScore > 0 {
+		attrs = append(attrs, attribute.Float64(BusinessResponseQualityScore, qualityScore))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetUserContext sets user and quota information on a span
+func SetUserContext(span trace.Span, userID, tier, sessionID string, requestsToday, quotaRemaining int) {
+	attrs := []attribute.KeyValue{}
+
+	if userID != "" {
+		attrs = append(attrs, attribute.String(UserID, userID))
+	}
+	if tier != "" {
+		attrs = append(attrs, attribute.String(UserTier, tier))
+	}
+	if sessionID != "" {
+		attrs = append(attrs, attribute.String(UserSessionID, sessionID))
+	}
+	if requestsToday > 0 {
+		attrs = append(attrs, attribute.Int(UserRequestCountToday, requestsToday))
+	}
+	if quotaRemaining >= 0 {
+		attrs = append(attrs, attribute.Int(UserQuotaRemaining, quotaRemaining))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetSecurityContext sets security and rate limiting attributes on a span
+func SetSecurityContext(span trace.Span, apiKeyHash string, rateLimitRemaining int, rateLimitResetAt string) {
+	attrs := []attribute.KeyValue{}
+
+	if apiKeyHash != "" {
+		attrs = append(attrs, attribute.String(SecurityAPIKeyHash, apiKeyHash))
+	}
+	if rateLimitRemaining >= 0 {
+		attrs = append(attrs, attribute.Int(SecurityRateLimitRemaining, rateLimitRemaining))
+	}
+	if rateLimitResetAt != "" {
+		attrs = append(attrs, attribute.String(SecurityRateLimitResetAt, rateLimitResetAt))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetCacheAdvancedMetrics sets detailed cache analytics on a span
+func SetCacheAdvancedMetrics(span trace.Span, storageBackend, compression string, compressionRatio, hitRateLastHour, efficiencyPct float64, ageSeconds, retrievalMs int, cachedFromRequest string) {
+	attrs := []attribute.KeyValue{}
+
+	if storageBackend != "" {
+		attrs = append(attrs, attribute.String(CacheStorageBackend, storageBackend))
+	}
+	if compression != "" {
+		attrs = append(attrs, attribute.String(CacheCompression, compression))
+	}
+	if compressionRatio > 0 {
+		attrs = append(attrs, attribute.Float64(CacheCompressionRatio, compressionRatio))
+	}
+	if hitRateLastHour > 0 {
+		attrs = append(attrs, attribute.Float64(CacheHitRateLastHour, hitRateLastHour))
+	}
+	if efficiencyPct > 0 {
+		attrs = append(attrs, attribute.Float64(CacheEfficiencyPercentage, efficiencyPct))
+	}
+	if ageSeconds > 0 {
+		attrs = append(attrs, attribute.Int(CacheAgeSeconds, ageSeconds))
+	}
+	if retrievalMs > 0 {
+		attrs = append(attrs, attribute.Int(CacheRetrievalMs, retrievalMs))
+	}
+	if cachedFromRequest != "" {
+		attrs = append(attrs, attribute.String(CacheCachedFromRequest, cachedFromRequest))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetRequestDetails sets full request context attributes on a span
+func SetRequestDetails(span trace.Span, requestID, input, clientIP, userAgent string, inputTokens, inputSizeBytes int) {
+	attrs := []attribute.KeyValue{}
+
+	if requestID != "" {
+		attrs = append(attrs, attribute.String(RequestID, requestID))
+	}
+	if input != "" {
+		attrs = append(attrs, attribute.String(RequestInput, input))
+	}
+	if inputTokens > 0 {
+		attrs = append(attrs, attribute.Int(RequestInputTokens, inputTokens))
+	}
+	if inputSizeBytes > 0 {
+		attrs = append(attrs, attribute.Int(RequestInputSizeBytes, inputSizeBytes))
+	}
+	if clientIP != "" {
+		attrs = append(attrs, attribute.String(RequestClientIP, clientIP))
+	}
+	if userAgent != "" {
+		attrs = append(attrs, attribute.String(RequestUserAgent, userAgent))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetResponseDetails sets full response context attributes on a span
+func SetResponseDetails(span trace.Span, output, finishReason, modelUsed string, outputTokens, outputSizeBytes int) {
+	attrs := []attribute.KeyValue{}
+
+	if output != "" {
+		attrs = append(attrs, attribute.String(ResponseOutput, output))
+	}
+	if finishReason != "" {
+		attrs = append(attrs, attribute.String(ResponseFinishReason, finishReason))
+	}
+	if modelUsed != "" {
+		attrs = append(attrs, attribute.String(ResponseModelUsed, modelUsed))
+	}
+	if outputTokens > 0 {
+		attrs = append(attrs, attribute.Int(ResponseOutputTokens, outputTokens))
+	}
+	if outputSizeBytes > 0 {
+		attrs = append(attrs, attribute.Int(ResponseOutputSizeBytes, outputSizeBytes))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetModelDetails sets comprehensive model information on a span
+func SetModelDetails(span trace.Span, family, version, capabilities string, contextWindow, maxOutputTokens int) {
+	attrs := []attribute.KeyValue{}
+
+	if family != "" {
+		attrs = append(attrs, attribute.String(ModelFamily, family))
+	}
+	if version != "" {
+		attrs = append(attrs, attribute.String(ModelVersion, version))
+	}
+	if capabilities != "" {
+		attrs = append(attrs, attribute.String(ModelCapabilities, capabilities))
+	}
+	if contextWindow > 0 {
+		attrs = append(attrs, attribute.Int(ModelContextWindow, contextWindow))
+	}
+	if maxOutputTokens > 0 {
+		attrs = append(attrs, attribute.Int(ModelMaxOutputTokens, maxOutputTokens))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetResolutionDetails sets detailed model resolution info on a span
+func SetResolutionDetails(span trace.Span, input, output, fallbackModels, routerVersion, loadBalancing string, healthCheckPassed, modelAvailable bool, quotaCheck string) {
+	attrs := []attribute.KeyValue{}
+
+	if input != "" {
+		attrs = append(attrs, attribute.String(ResolutionInput, input))
+	}
+	if output != "" {
+		attrs = append(attrs, attribute.String(ResolutionOutput, output))
+	}
+	if fallbackModels != "" {
+		attrs = append(attrs, attribute.String(ResolutionFallbackModels, fallbackModels))
+	}
+	if routerVersion != "" {
+		attrs = append(attrs, attribute.String(ResolutionRouterVersion, routerVersion))
+	}
+	if loadBalancing != "" {
+		attrs = append(attrs, attribute.String(ResolutionLoadBalancing, loadBalancing))
+	}
+	attrs = append(attrs, attribute.Bool(ResolutionHealthCheckPassed, healthCheckPassed))
+	attrs = append(attrs, attribute.Bool(ResolutionModelAvailable, modelAvailable))
+	if quotaCheck != "" {
+		attrs = append(attrs, attribute.String(ResolutionQuotaCheck, quotaCheck))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetProviderDetails sets provider health and performance attributes on a span
+func SetProviderDetails(span trace.Span, healthStatus string, currentLatencyMs int, errorRate float64) {
+	attrs := []attribute.KeyValue{}
+
+	if healthStatus != "" {
+		attrs = append(attrs, attribute.String(ProviderHealthStatus, healthStatus))
+	}
+	if currentLatencyMs > 0 {
+		attrs = append(attrs, attribute.Int(ProviderCurrentLatencyMs, currentLatencyMs))
+	}
+	if errorRate >= 0 {
+		attrs = append(attrs, attribute.Float64(ProviderErrorRate, errorRate))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetNormalizationDetails sets detailed normalization tracking attributes on a span
+func SetNormalizationDetails(span trace.Span, input, output, configVersion, rulesApplied string, transformations int, validationPassed bool, errors, warnings, schemaVersion string) {
+	attrs := []attribute.KeyValue{}
+
+	if input != "" {
+		attrs = append(attrs, attribute.String(NormalizationInput, input))
+	}
+	if output != "" {
+		attrs = append(attrs, attribute.String(NormalizationOutput, output))
+	}
+	if configVersion != "" {
+		attrs = append(attrs, attribute.String(NormalizationConfigVersion, configVersion))
+	}
+	if rulesApplied != "" {
+		attrs = append(attrs, attribute.String(NormalizationRulesApplied, rulesApplied))
+	}
+	if transformations > 0 {
+		attrs = append(attrs, attribute.Int(NormalizationTransformations, transformations))
+	}
+	attrs = append(attrs, attribute.Bool(ValidationPassed, validationPassed))
+	if errors != "" {
+		attrs = append(attrs, attribute.String(ValidationErrors, errors))
+	}
+	if warnings != "" {
+		attrs = append(attrs, attribute.String(ValidationWarnings, warnings))
+	}
+	if schemaVersion != "" {
+		attrs = append(attrs, attribute.String(SchemaVersion, schemaVersion))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetStorageMetrics sets storage operation details on a span
+func SetStorageMetrics(span trace.Span, operationType, protocol string, success bool, retryCount, connectionPoolSize, connectionWaitMs, bytesSent int, throughputMbps float64) {
+	attrs := []attribute.KeyValue{}
+
+	if operationType != "" {
+		attrs = append(attrs, attribute.String(StorageOperationType, operationType))
+	}
+	if protocol != "" {
+		attrs = append(attrs, attribute.String(NetworkProtocol, protocol))
+	}
+	attrs = append(attrs, attribute.Bool(StorageSuccess, success))
+	if retryCount > 0 {
+		attrs = append(attrs, attribute.Int(StorageRetryCount, retryCount))
+	}
+	if connectionPoolSize > 0 {
+		attrs = append(attrs, attribute.Int(StorageConnectionPoolSize, connectionPoolSize))
+	}
+	if connectionWaitMs > 0 {
+		attrs = append(attrs, attribute.Int(StorageConnectionWaitMs, connectionWaitMs))
+	}
+	if bytesSent > 0 {
+		attrs = append(attrs, attribute.Int(NetworkBytesSent, bytesSent))
+	}
+	if throughputMbps > 0 {
+		attrs = append(attrs, attribute.Float64(PerformanceWriteThroughputMbps, throughputMbps))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetStreamingMetrics sets comprehensive streaming metrics on a span
+func SetStreamingMetrics(span trace.Span, firstChunkLatencyMs, totalDurationMs int64, chunkCount, tokensStreamed, bytesStreamed int, avgChunkLatencyMs float64) {
+	attrs := []attribute.KeyValue{
+		attribute.Int64(LLMStreamFirstChunkLatencyMs, firstChunkLatencyMs),
+		attribute.Int64(LLMStreamTotalDurationMs, totalDurationMs),
+		attribute.Int(LLMStreamChunkCount, chunkCount),
+	}
+
+	if tokensStreamed > 0 {
+		attrs = append(attrs, attribute.Int(LLMStreamTokensStreamed, tokensStreamed))
+	}
+	if bytesStreamed > 0 {
+		attrs = append(attrs, attribute.Int(LLMStreamBytesStreamed, bytesStreamed))
+	}
+	if avgChunkLatencyMs > 0 {
+		attrs = append(attrs, attribute.Float64(LLMStreamAvgChunkLatencyMs, avgChunkLatencyMs))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetFallbackMetrics sets fallback attempt metrics on a span
+func SetFallbackMetrics(span trace.Span, attempt int, model, provider, strategy, reason string, timeoutMs, backoffMs int, success bool, latencyMs int64, errorMsg string) {
+	attrs := []attribute.KeyValue{
+		attribute.Int(FallbackAttempt, attempt),
+		attribute.String(FallbackModel, model),
+		attribute.String(FallbackStrategy, strategy),
+		attribute.Bool(FallbackSuccess, success),
+	}
+
+	if provider != "" {
+		attrs = append(attrs, attribute.String(FallbackProvider, provider))
+	}
+	if reason != "" {
+		attrs = append(attrs, attribute.String(FallbackReason, reason))
+	}
+	if timeoutMs > 0 {
+		attrs = append(attrs, attribute.Int(FallbackTimeoutMs, timeoutMs))
+	}
+	if backoffMs > 0 {
+		attrs = append(attrs, attribute.Int(FallbackBackoffMs, backoffMs))
+	}
+	if latencyMs > 0 {
+		attrs = append(attrs, attribute.Int64(FallbackLatencyMs, latencyMs))
+	}
+	if errorMsg != "" {
+		attrs = append(attrs, attribute.String(FallbackError, errorMsg))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetFallbackSummary sets fallback summary on the root span
+func SetFallbackSummary(span trace.Span, triggered bool, attempts int, primaryModel string, exhausted bool, lastError string) {
+	attrs := []attribute.KeyValue{
+		attribute.Bool(FallbackTriggered, triggered),
+	}
+
+	if attempts > 0 {
+		attrs = append(attrs, attribute.Int(FallbackAttempts, attempts))
+	}
+	if primaryModel != "" {
+		attrs = append(attrs, attribute.String(FallbackPrimaryModel, primaryModel))
+	}
+	if exhausted {
+		attrs = append(attrs, attribute.Bool(FallbackExhausted, exhausted))
+	}
+	if lastError != "" {
+		attrs = append(attrs, attribute.String(FallbackLastError, lastError))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetKeyRotationMetrics sets key rotation metrics on a span
+func SetKeyRotationMetrics(span trace.Span, attempt int, reason string, success bool, keysAvailable, keysTried int, durationMs int64) {
+	attrs := []attribute.KeyValue{
+		attribute.Int(KeyRotationAttempt, attempt),
+		attribute.Bool(KeyRotationSuccess, success),
+	}
+
+	if reason != "" {
+		attrs = append(attrs, attribute.String(KeyRotationReason, reason))
+	}
+	if keysAvailable > 0 {
+		attrs = append(attrs, attribute.Int(KeyRotationKeysAvailable, keysAvailable))
+	}
+	if keysTried > 0 {
+		attrs = append(attrs, attribute.Int(KeyRotationKeysTried, keysTried))
+	}
+	if durationMs > 0 {
+		attrs = append(attrs, attribute.Int64(KeyRotationDurationMs, durationMs))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetCacheLookupDetails sets comprehensive cache lookup details on a span
+func SetCacheLookupDetails(span trace.Span, enabled, hit bool, cacheType string, lookupDurationMs int64, exactChecked, exactHit bool, exactDurationMs int64, semanticChecked, semanticHit bool, semanticDurationMs int64, similarityScore, threshold float64, candidatesFound int) {
+	attrs := []attribute.KeyValue{
+		attribute.Bool(CacheEnabled, enabled),
+		attribute.Bool(CacheHit, hit),
+		attribute.Int64(CacheLookupDurationMs, lookupDurationMs),
+	}
+
+	if cacheType != "" {
+		attrs = append(attrs, attribute.String(CacheType, cacheType))
+	}
+
+	// Exact cache details
+	if exactChecked {
+		attrs = append(attrs,
+			attribute.Bool(CacheExactChecked, exactChecked),
+			attribute.Bool(CacheExactHit, exactHit),
+		)
+		if exactDurationMs > 0 {
+			attrs = append(attrs, attribute.Int64(CacheExactDurationMs, exactDurationMs))
+		}
+	}
+
+	// Semantic cache details
+	if semanticChecked {
+		attrs = append(attrs,
+			attribute.Bool(CacheSemanticChecked, semanticChecked),
+			attribute.Bool(CacheSemanticHit, semanticHit),
+		)
+		if semanticDurationMs > 0 {
+			attrs = append(attrs, attribute.Int64(CacheSemanticDurationMs, semanticDurationMs))
+		}
+		if similarityScore > 0 {
+			attrs = append(attrs, attribute.Float64(SemanticSimilarityScore, similarityScore))
+		}
+		if threshold > 0 {
+			attrs = append(attrs, attribute.Float64(SemanticThreshold, threshold))
+		}
+		if candidatesFound > 0 {
+			attrs = append(attrs, attribute.Int(CacheCandidatesFound, candidatesFound))
+		}
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetSemanticEmbeddingDetails sets semantic cache embedding details on a span
+func SetSemanticEmbeddingDetails(span trace.Span, model string, dimensions int, latencyMs int64, inputTokens, inputTextLength int, provider string) {
+	attrs := []attribute.KeyValue{
+		attribute.String(LLMOperation, "embeddings"),
+		attribute.String(SemanticEmbeddingModel, model),
+	}
+
+	if dimensions > 0 {
+		attrs = append(attrs, attribute.Int(SemanticEmbeddingDimensions, dimensions))
+	}
+	if latencyMs > 0 {
+		attrs = append(attrs, attribute.Int64(SemanticEmbeddingLatencyMs, latencyMs))
+	}
+	if inputTokens > 0 {
+		attrs = append(attrs, attribute.Int(SemanticInputTokens, inputTokens))
+	}
+	if inputTextLength > 0 {
+		attrs = append(attrs, attribute.Int(SemanticInputTextLength, inputTextLength))
+	}
+	if provider != "" {
+		attrs = append(attrs, attribute.String(Provider, provider))
+	}
+
+	span.SetAttributes(attrs...)
+}
+
+// SetSemanticSearchDetails sets semantic cache search details on a span
+func SetSemanticSearchDetails(span trace.Span, backend string, durationMs int64, candidatesReturned int, bestScore, threshold float64, thresholdMet bool) {
+	attrs := []attribute.KeyValue{}
+
+	if backend != "" {
+		attrs = append(attrs, attribute.String(SemanticSearchBackend, backend))
+	}
+	if durationMs > 0 {
+		attrs = append(attrs, attribute.Int64(SemanticSearchDurationMs, durationMs))
+	}
+	if candidatesReturned > 0 {
+		attrs = append(attrs, attribute.Int(SemanticCandidatesReturned, candidatesReturned))
+	}
+	if bestScore > 0 {
+		attrs = append(attrs, attribute.Float64(SemanticBestScore, bestScore))
+	}
+	if threshold > 0 {
+		attrs = append(attrs, attribute.Float64(SemanticThreshold, threshold))
+	}
+	attrs = append(attrs, attribute.Bool(SemanticThresholdMet, thresholdMet))
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetRootSpanBusinessMetrics sets business metrics on the root span for easy querying
+func SetRootSpanBusinessMetrics(span trace.Span, costInputUSD, costOutputUSD, costTotalUSD, costSavingsUSD, carbonGrams, carbonSavedGrams float64, tokensInput, tokensOutput, tokensTotal int64, latencyTotalMs, latencyTTFTMs, latencyProviderMs int64) {
+	attrs := []attribute.KeyValue{}
+
+	// Cost metrics
+	if costInputUSD > 0 {
+		attrs = append(attrs, attribute.Float64(CostInputUSD, costInputUSD))
+	}
+	if costOutputUSD > 0 {
+		attrs = append(attrs, attribute.Float64(CostOutputUSD, costOutputUSD))
+	}
+	if costTotalUSD > 0 {
+		attrs = append(attrs, attribute.Float64(CostEstimatedUSD, costTotalUSD))
+	}
+	if costSavingsUSD > 0 {
+		attrs = append(attrs, attribute.Float64(CostSavingsUSD, costSavingsUSD))
+	}
+
+	// Carbon metrics
+	if carbonGrams > 0 {
+		attrs = append(attrs, attribute.Float64(CarbonGrams, carbonGrams))
+	}
+	if carbonSavedGrams > 0 {
+		attrs = append(attrs, attribute.Float64(CarbonSavedGrams, carbonSavedGrams))
+	}
+
+	// Token metrics
+	if tokensInput > 0 {
+		attrs = append(attrs, attribute.Int64(TokensInput, tokensInput))
+	}
+	if tokensOutput > 0 {
+		attrs = append(attrs, attribute.Int64(TokensOutput, tokensOutput))
+	}
+	if tokensTotal > 0 {
+		attrs = append(attrs, attribute.Int64(TokensTotal, tokensTotal))
+	}
+
+	// Latency metrics
+	if latencyTotalMs > 0 {
+		attrs = append(attrs, attribute.Int64(LatencyTotalMs, latencyTotalMs))
+	}
+	if latencyTTFTMs > 0 {
+		attrs = append(attrs, attribute.Int64(LatencyTTFTMs, latencyTTFTMs))
+	}
+	if latencyProviderMs > 0 {
+		attrs = append(attrs, attribute.Int64(LatencyProviderMs, latencyProviderMs))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetTraceContext sets trace-level context attributes
+func SetTraceContext(span trace.Span, environment, release, traceName string) {
+	attrs := []attribute.KeyValue{}
+
+	if environment != "" {
+		attrs = append(attrs, attribute.String(TraceEnvironment, environment))
+	}
+	if release != "" {
+		attrs = append(attrs, attribute.String(TraceRelease, release))
+	}
+	if traceName != "" {
+		attrs = append(attrs, attribute.String(TraceName, traceName))
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
+// SetResponseToolCallDetails sets response tool call details
+func SetResponseToolCallDetails(span trace.Span, hasToolCalls, hasFunctionCall bool, outputRaw string) {
+	attrs := []attribute.KeyValue{
+		attribute.Bool(ResponseHasToolCalls, hasToolCalls),
+		attribute.Bool(ResponseHasFunctionCall, hasFunctionCall),
+	}
+
+	if outputRaw != "" {
+		attrs = append(attrs, attribute.String(ResponseOutputRaw, outputRaw))
 	}
 
 	span.SetAttributes(attrs...)

@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
@@ -71,7 +73,22 @@ func (i *APIKeyConnectInterceptor) cleanupCache() {
 }
 
 // validateCached checks if a key hash is valid, using cache when available
-func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, hash string) bool {
+func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey string, hash string) bool {
+	// Fast-Path Auth Check (Bloom Filter + Lock-Free Cache)
+	// This bypasses hashing and local mutex map if possible.
+	if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
+		valid, definitelyInvalid := engine.ValidateAPIKey(apiKey)
+		if valid {
+			// Fast-path hit!
+			return true
+		}
+		if definitelyInvalid {
+			// Fast-path rejection (Bloom Filter says no)
+			return false
+		}
+		// Fall through to DB validation if Bloom filter says "maybe"
+	}
+
 	// Check cache first
 	if cached, ok := i.cache.Load(hash); ok {
 		if entry, ok := cached.(cacheEntry); ok {
@@ -93,10 +110,26 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, hash stri
 	q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
 	resp, qerr := sys.QueryBus.Execute(ctx, q)
 
+	// Check if query succeeded and returned a valid API key
+	// The query handler returns APIKeyReadModel when found, nil when not found
 	valid := qerr == nil && resp != nil
 
 	if !valid {
-		logger.WithFields("elapsed_ms", time.Since(start).Milliseconds()).Warn("apikey: not found or invalid")
+		hashPrefix := hash
+		if len(hash) > 8 {
+			hashPrefix = hash[:8]
+		}
+		respType := "nil"
+		if resp != nil {
+			respType = fmt.Sprintf("%T", resp)
+		}
+		logger.WithFields(
+			"elapsed_ms", time.Since(start).Milliseconds(),
+			"hash_prefix", hashPrefix,
+			"query_error", qerr != nil,
+			"resp_nil", resp == nil,
+			"resp_type", respType,
+		).Warn("apikey: not found or invalid")
 	}
 
 	// Cache the result
@@ -104,6 +137,13 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, hash stri
 		valid:     valid,
 		expiresAt: time.Now().Add(cacheExpiration),
 	})
+
+	// Mark as valid in fast-path cache
+	if valid {
+		if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
+			engine.MarkAPIKeyValid(apiKey)
+		}
+	}
 
 	return valid
 }
@@ -150,8 +190,8 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		)
 	}
 
-	// Validate against DB with caching
-	if !i.validateCached(ctx, hash) {
+	// Validate against DB with caching (pass both apiKey and hash for fast-path)
+	if !i.validateCached(ctx, key, hash) {
 		return i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
 			mferrors.CreateEverstackError(nil, "invalid API key", ""),

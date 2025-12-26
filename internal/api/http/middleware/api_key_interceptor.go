@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikey "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
@@ -109,6 +110,24 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Extract and hash API key
 		extractStart := time.Now()
 		apiKey := extractAPIKeyFromHeaders(r.Header)
+
+		// Fast-Path Auth Check (Bloom Filter + Lock-Free Cache)
+		// This bypasses hashing and local mutex map if possible.
+		if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
+			valid, definitelyInvalid := engine.ValidateAPIKey(apiKey)
+			if valid {
+				// Fast-path hit!
+				next.ServeHTTP(w, r)
+				return
+			}
+			if definitelyInvalid {
+				// Fast-path rejection (Bloom Filter says no)
+				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
+				return
+			}
+			// Fall through to DB validation if Bloom filter says "maybe"
+		}
+
 		// Prefer HMAC hash when configured; else fallback to legacy
 		hash := ""
 		if hv, ok := apikeylib.Hash(apiKey); ok {
@@ -158,6 +177,11 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				return
 			}
 			i.rememberCache(hash, true)
+
+			// Mark as valid in fast-path cache
+			if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
+				engine.MarkAPIKeyValid(apiKey)
+			}
 		} else {
 			i.rememberCache(hash, false)
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)

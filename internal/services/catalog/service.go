@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -35,14 +36,17 @@ func (s *Service) LoadCatalog() error {
 	ctx := context.Background()
 
 	// 1. Try filesystem (dev mode) - ALWAYS check this first to pick up local changes
-	modelsPath := "model-catalog/models.yaml"
-	providersPath := "model-catalog/providers.yaml"
-	versionPath := "model-catalog/version.txt"
+	// First try new hierarchical structure, then fall back to legacy flat files
+	catalogPath := "model-catalog"
+	versionPath := filepath.Join(catalogPath, "version.txt")
 
-	modelsData, modelsErr := os.ReadFile(modelsPath)
-	providersData, providersErr := os.ReadFile(providersPath)
+	modelsData, providersData, err := s.loadFromFilesystemHierarchical(catalogPath)
+	if err != nil {
+		// Try legacy flat files
+		modelsData, providersData, err = s.loadFromFilesystemLegacy(catalogPath)
+	}
 
-	if modelsErr == nil && providersErr == nil {
+	if err == nil {
 		// Running from source - use filesystem
 		s.source = "filesystem"
 		logger.Debugf("catalog: loaded from filesystem (local development mode)")
@@ -180,18 +184,16 @@ func (s *Service) StartBackgroundSync(ctx context.Context, interval string, sync
 
 // ReloadFromFilesystem forces a reload from filesystem (for testing/dev)
 func (s *Service) ReloadFromFilesystem() error {
-	modelsPath := "model-catalog/models.yaml"
-	providersPath := "model-catalog/providers.yaml"
-	versionPath := "model-catalog/version.txt"
+	catalogPath := "model-catalog"
+	versionPath := filepath.Join(catalogPath, "version.txt")
 
-	modelsData, err := os.ReadFile(modelsPath)
+	// Try new hierarchical structure first, then fall back to legacy
+	modelsData, providersData, err := s.loadFromFilesystemHierarchical(catalogPath)
 	if err != nil {
-		return fmt.Errorf("failed to read models.yaml: %w", err)
-	}
-
-	providersData, err := os.ReadFile(providersPath)
-	if err != nil {
-		return fmt.Errorf("failed to read providers.yaml: %w", err)
+		modelsData, providersData, err = s.loadFromFilesystemLegacy(catalogPath)
+		if err != nil {
+			return fmt.Errorf("failed to load catalog from filesystem: %w", err)
+		}
 	}
 
 	// Load version
@@ -209,18 +211,15 @@ func (s *Service) GetModelWhitelist() map[string]map[string]struct{} {
 
 // LoadCatalogFromPath loads catalog from a specific directory path
 func (s *Service) LoadCatalogFromPath(catalogDir string) error {
-	modelsPath := filepath.Join(catalogDir, "models.yaml")
-	providersPath := filepath.Join(catalogDir, "providers.yaml")
 	versionPath := filepath.Join(catalogDir, "version.txt")
 
-	modelsData, err := os.ReadFile(modelsPath)
+	// Try new hierarchical structure first, then fall back to legacy
+	modelsData, providersData, err := s.loadFromFilesystemHierarchical(catalogDir)
 	if err != nil {
-		return fmt.Errorf("failed to read models.yaml from %s: %w", catalogDir, err)
-	}
-
-	providersData, err := os.ReadFile(providersPath)
-	if err != nil {
-		return fmt.Errorf("failed to read providers.yaml from %s: %w", catalogDir, err)
+		modelsData, providersData, err = s.loadFromFilesystemLegacy(catalogDir)
+		if err != nil {
+			return fmt.Errorf("failed to load catalog from %s: %w", catalogDir, err)
+		}
 	}
 
 	// Load version
@@ -232,4 +231,33 @@ func (s *Service) LoadCatalogFromPath(catalogDir string) error {
 	logger.Debugf("catalog: loaded from directory: %s", catalogDir)
 
 	return s.cache.Load(modelsData, providersData)
+}
+
+// loadFromFilesystemHierarchical loads catalog from the new providers/ directory structure
+func (s *Service) loadFromFilesystemHierarchical(catalogPath string) ([]byte, []byte, error) {
+	providersDir := filepath.Join(catalogPath, "providers")
+	if _, err := os.Stat(providersDir); os.IsNotExist(err) {
+		return nil, nil, fmt.Errorf("providers directory not found")
+	}
+
+	// Use the validator's catalog loader which handles the hierarchical structure
+	return validator.LoadCatalogFromDirectory(catalogPath)
+}
+
+// loadFromFilesystemLegacy loads catalog from legacy flat files (models.yaml, providers.yaml)
+func (s *Service) loadFromFilesystemLegacy(catalogPath string) ([]byte, []byte, error) {
+	modelsPath := filepath.Join(catalogPath, "models.yaml")
+	providersPath := filepath.Join(catalogPath, "providers.yaml")
+
+	modelsData, err := os.ReadFile(modelsPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to read models.yaml: %w", err)
+	}
+
+	providersData, err := os.ReadFile(providersPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to read providers.yaml: %w", err)
+	}
+
+	return modelsData, providersData, nil
 }

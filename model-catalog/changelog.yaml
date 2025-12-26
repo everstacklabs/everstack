@@ -1,4 +1,23 @@
 versions:
+  - version: "2.0.0"
+    date: "2025-12-26"
+    description: "Major restructure: hierarchical directory structure with individual model files"
+    changes:
+      breaking:
+        - Migrated from flat files (models.yaml, providers.yaml) to hierarchical structure
+        - Each provider now has its own directory under providers/
+        - Each model has its own YAML file under providers/{name}/models/
+        - Added manifest.yaml for remote sync
+        - Added per-provider categories.yaml and templates.yaml
+      new_features:
+        - Atomic model updates (one file per model)
+        - Better git history isolation
+        - Easier community contributions
+        - Manifest-based remote sync for efficiency
+      backward_compatibility:
+        - Legacy flat files still supported as fallback
+        - Loader automatically detects and uses appropriate format
+
   - version: "1.0.2"
     date: "2024-01-15"
     description: "Added mistral models"

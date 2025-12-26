@@ -864,3 +864,13 @@ func (s *Server) selectOmittedModel(ctx context.Context) string {
 	}
 	return s.defaultModel()
 }
+
+// GetRouter returns the server's router for fast-path warming.
+func (s *Server) GetRouter() *gw.Router {
+	return s.router
+}
+
+// GetRegistry returns the server's provider registry for fast-path warming.
+func (s *Server) GetRegistry() *gw.Registry {
+	return s.reg
+}

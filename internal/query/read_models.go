@@ -182,12 +182,21 @@ type TraceReadModel struct {
 	TenantID       string    `json:"tenant_id" db:"TenantID"`
 	SpanCount      uint64    `json:"span_count" db:"SpanCount"`
 	// Rich trace fields
-	TraceInput      string  `json:"trace_input,omitempty" db:"TraceInput"`
-	TraceOutput     string  `json:"trace_output,omitempty" db:"TraceOutput"`
-	UserID          string  `json:"user_id,omitempty" db:"UserId"`
-	SessionID       string  `json:"session_id,omitempty" db:"SessionId"`
-	TotalCost       float64 `json:"total_cost" db:"TotalCost"`
-	ModelParameters string  `json:"model_parameters,omitempty" db:"ModelParameters"`
+	TraceInput       string  `json:"trace_input,omitempty" db:"TraceInput"`
+	TraceOutput      string  `json:"trace_output,omitempty" db:"TraceOutput"`
+	UserID           string  `json:"user_id,omitempty" db:"UserId"`
+	SessionID        string  `json:"session_id,omitempty" db:"SessionId"`
+	TotalCost        float64 `json:"total_cost" db:"TotalCost"`
+	TotalSavings     float64 `json:"total_savings" db:"TotalSavings"`
+	TotalCarbonSaved float64 `json:"total_carbon_saved" db:"TotalCarbonSaved"`
+	ModelParameters  string  `json:"model_parameters,omitempty" db:"ModelParameters"`
+}
+
+// SpanEvent represents an event that occurred during a span's lifetime
+type SpanEvent struct {
+	Timestamp  time.Time         `json:"timestamp"`
+	Name       string            `json:"name"`
+	Attributes map[string]string `json:"attributes,omitempty"`
 }
 
 // SpanReadModel represents a single span in a trace
@@ -203,6 +212,7 @@ type SpanReadModel struct {
 	StatusMessage      string            `json:"status_message" db:"StatusMessage"`
 	SpanAttributes     map[string]string `json:"span_attributes" db:"SpanAttributes"`
 	ResourceAttributes map[string]string `json:"resource_attributes" db:"ResourceAttributes"`
+	Events             []SpanEvent       `json:"events,omitempty"`
 }
 
 // SpanTreeNode represents hierarchical span structure for tree visualization

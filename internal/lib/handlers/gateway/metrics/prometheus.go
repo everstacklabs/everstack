@@ -1,0 +1,217 @@
+// Package metrics provides observability utilities for the fast-path gateway.
+package metrics
+
+import (
+	"fmt"
+	"sync"
+)
+
+// PrometheusExporter exports fast-path metrics in Prometheus format.
+type PrometheusExporter struct {
+	mu sync.RWMutex
+}
+
+// NewPrometheusExporter creates a new Prometheus metrics exporter.
+func NewPrometheusExporter() *PrometheusExporter {
+	return &PrometheusExporter{}
+}
+
+// Export returns all metrics in Prometheus text format.
+func (e *PrometheusExporter) Export() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	snapshot := GetMetricsSnapshot()
+	m := globalMetrics
+
+	var output string
+
+	// HELP and TYPE declarations
+	output += "# HELP fastpath_auth_latency_microseconds Authentication latency in microseconds\n"
+	output += "# TYPE fastpath_auth_latency_microseconds summary\n"
+	output += fmt.Sprintf("fastpath_auth_latency_microseconds{quantile=\"0.5\"} %.2f\n", snapshot.AuthP50)
+	output += fmt.Sprintf("fastpath_auth_latency_microseconds{quantile=\"0.99\"} %.2f\n", snapshot.AuthP99)
+	output += fmt.Sprintf("fastpath_auth_latency_microseconds{quantile=\"0.999\"} %.2f\n", snapshot.AuthP999)
+	output += fmt.Sprintf("fastpath_auth_latency_microseconds_count %d\n", m.authHist.count())
+	output += fmt.Sprintf("fastpath_auth_latency_microseconds_sum %d\n", m.authHist.sum.Load())
+	output += "\n"
+
+	output += "# HELP fastpath_routing_latency_microseconds Routing latency in microseconds\n"
+	output += "# TYPE fastpath_routing_latency_microseconds summary\n"
+	output += fmt.Sprintf("fastpath_routing_latency_microseconds{quantile=\"0.5\"} %.2f\n", snapshot.RoutingP50)
+	output += fmt.Sprintf("fastpath_routing_latency_microseconds{quantile=\"0.99\"} %.2f\n", snapshot.RoutingP99)
+	output += fmt.Sprintf("fastpath_routing_latency_microseconds_count %d\n", m.routingHist.count())
+	output += fmt.Sprintf("fastpath_routing_latency_microseconds_sum %d\n", m.routingHist.sum.Load())
+	output += "\n"
+
+	output += "# HELP fastpath_cache_latency_microseconds Cache lookup latency in microseconds\n"
+	output += "# TYPE fastpath_cache_latency_microseconds summary\n"
+	output += fmt.Sprintf("fastpath_cache_latency_microseconds{quantile=\"0.5\"} %.2f\n", snapshot.CacheP50)
+	output += fmt.Sprintf("fastpath_cache_latency_microseconds{quantile=\"0.99\"} %.2f\n", snapshot.CacheP99)
+	output += fmt.Sprintf("fastpath_cache_latency_microseconds_count %d\n", m.cacheHist.count())
+	output += fmt.Sprintf("fastpath_cache_latency_microseconds_sum %d\n", m.cacheHist.sum.Load())
+	output += "\n"
+
+	output += "# HELP fastpath_streaming_latency_microseconds Streaming latency in microseconds\n"
+	output += "# TYPE fastpath_streaming_latency_microseconds summary\n"
+	output += fmt.Sprintf("fastpath_streaming_latency_microseconds{quantile=\"0.5\"} %.2f\n", snapshot.StreamingP50)
+	output += fmt.Sprintf("fastpath_streaming_latency_microseconds{quantile=\"0.99\"} %.2f\n", snapshot.StreamingP99)
+	output += fmt.Sprintf("fastpath_streaming_latency_microseconds_count %d\n", m.streamingHist.count())
+	output += fmt.Sprintf("fastpath_streaming_latency_microseconds_sum %d\n", m.streamingHist.sum.Load())
+	output += "\n"
+
+	output += "# HELP fastpath_total_latency_microseconds Total request latency in microseconds\n"
+	output += "# TYPE fastpath_total_latency_microseconds summary\n"
+	output += fmt.Sprintf("fastpath_total_latency_microseconds{quantile=\"0.5\"} %.2f\n", snapshot.TotalP50)
+	output += fmt.Sprintf("fastpath_total_latency_microseconds{quantile=\"0.99\"} %.2f\n", snapshot.TotalP99)
+	output += fmt.Sprintf("fastpath_total_latency_microseconds{quantile=\"0.999\"} %.2f\n", snapshot.TotalP999)
+	output += fmt.Sprintf("fastpath_total_latency_microseconds_count %d\n", m.totalHist.count())
+	output += fmt.Sprintf("fastpath_total_latency_microseconds_sum %d\n", m.totalHist.sum.Load())
+	output += "\n"
+
+	// Cache hit ratios
+	output += "# HELP fastpath_auth_cache_hit_ratio Authentication cache hit ratio\n"
+	output += "# TYPE fastpath_auth_cache_hit_ratio gauge\n"
+	output += fmt.Sprintf("fastpath_auth_cache_hit_ratio %.4f\n", snapshot.AuthCacheHitRatio)
+	output += "\n"
+
+	output += "# HELP fastpath_router_cache_hit_ratio Router cache hit ratio\n"
+	output += "# TYPE fastpath_router_cache_hit_ratio gauge\n"
+	output += fmt.Sprintf("fastpath_router_cache_hit_ratio %.4f\n", snapshot.RouterCacheHitRatio)
+	output += "\n"
+
+	output += "# HELP fastpath_exact_cache_hit_ratio Exact cache hit ratio\n"
+	output += "# TYPE fastpath_exact_cache_hit_ratio gauge\n"
+	output += fmt.Sprintf("fastpath_exact_cache_hit_ratio %.4f\n", snapshot.ExactCacheHitRatio)
+	output += "\n"
+
+	// Cache counters
+	output += "# HELP fastpath_auth_cache_hits_total Total authentication cache hits\n"
+	output += "# TYPE fastpath_auth_cache_hits_total counter\n"
+	output += fmt.Sprintf("fastpath_auth_cache_hits_total %d\n", m.authCacheHits.Load())
+	output += "\n"
+
+	output += "# HELP fastpath_auth_cache_misses_total Total authentication cache misses\n"
+	output += "# TYPE fastpath_auth_cache_misses_total counter\n"
+	output += fmt.Sprintf("fastpath_auth_cache_misses_total %d\n", m.authCacheMisses.Load())
+	output += "\n"
+
+	output += "# HELP fastpath_router_cache_hits_total Total router cache hits\n"
+	output += "# TYPE fastpath_router_cache_hits_total counter\n"
+	output += fmt.Sprintf("fastpath_router_cache_hits_total %d\n", m.routerCacheHits.Load())
+	output += "\n"
+
+	output += "# HELP fastpath_router_cache_misses_total Total router cache misses\n"
+	output += "# TYPE fastpath_router_cache_misses_total counter\n"
+	output += fmt.Sprintf("fastpath_router_cache_misses_total %d\n", m.routerCacheMisses.Load())
+	output += "\n"
+
+	output += "# HELP fastpath_exact_cache_hits_total Total exact cache hits\n"
+	output += "# TYPE fastpath_exact_cache_hits_total counter\n"
+	output += fmt.Sprintf("fastpath_exact_cache_hits_total %d\n", m.exactCacheHits.Load())
+	output += "\n"
+
+	output += "# HELP fastpath_exact_cache_misses_total Total exact cache misses\n"
+	output += "# TYPE fastpath_exact_cache_misses_total counter\n"
+	output += fmt.Sprintf("fastpath_exact_cache_misses_total %d\n", m.exactCacheMisses.Load())
+	output += "\n"
+
+	output += "# HELP fastpath_semantic_cache_hits_total Total semantic cache hits\n"
+	output += "# TYPE fastpath_semantic_cache_hits_total counter\n"
+	output += fmt.Sprintf("fastpath_semantic_cache_hits_total %d\n", m.semanticCacheHits.Load())
+	output += "\n"
+
+	output += "# HELP fastpath_semantic_cache_misses_total Total semantic cache misses\n"
+	output += "# TYPE fastpath_semantic_cache_misses_total counter\n"
+	output += fmt.Sprintf("fastpath_semantic_cache_misses_total %d\n", m.semanticCacheMisses.Load())
+	output += "\n"
+
+	// Request counters
+	output += "# HELP fastpath_requests_total Total requests processed\n"
+	output += "# TYPE fastpath_requests_total counter\n"
+	output += fmt.Sprintf("fastpath_requests_total{path=\"fast\"} %d\n", snapshot.FastPathRequests)
+	output += fmt.Sprintf("fastpath_requests_total{path=\"legacy\"} %d\n", snapshot.LegacyRequests)
+	output += "\n"
+
+	output += "# HELP fastpath_ratio Fast-path usage ratio\n"
+	output += "# TYPE fastpath_ratio gauge\n"
+	output += fmt.Sprintf("fastpath_ratio %.4f\n", snapshot.FastPathRatio)
+	output += "\n"
+
+	return output
+}
+
+// ExportJSON returns metrics in JSON format for easier consumption.
+func (e *PrometheusExporter) ExportJSON() map[string]interface{} {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	snapshot := GetMetricsSnapshot()
+	m := globalMetrics
+
+	return map[string]interface{}{
+		"latency": map[string]interface{}{
+			"auth": map[string]interface{}{
+				"p50":   snapshot.AuthP50,
+				"p99":   snapshot.AuthP99,
+				"p999":  snapshot.AuthP999,
+				"count": m.authHist.count(),
+				"mean":  m.authHist.mean(),
+			},
+			"routing": map[string]interface{}{
+				"p50":   snapshot.RoutingP50,
+				"p99":   snapshot.RoutingP99,
+				"count": m.routingHist.count(),
+				"mean":  m.routingHist.mean(),
+			},
+			"cache": map[string]interface{}{
+				"p50":   snapshot.CacheP50,
+				"p99":   snapshot.CacheP99,
+				"count": m.cacheHist.count(),
+				"mean":  m.cacheHist.mean(),
+			},
+			"streaming": map[string]interface{}{
+				"p50":   snapshot.StreamingP50,
+				"p99":   snapshot.StreamingP99,
+				"count": m.streamingHist.count(),
+				"mean":  m.streamingHist.mean(),
+			},
+			"total": map[string]interface{}{
+				"p50":   snapshot.TotalP50,
+				"p99":   snapshot.TotalP99,
+				"p999":  snapshot.TotalP999,
+				"count": m.totalHist.count(),
+				"mean":  m.totalHist.mean(),
+			},
+		},
+		"cache_hit_ratios": map[string]interface{}{
+			"auth":   snapshot.AuthCacheHitRatio,
+			"router": snapshot.RouterCacheHitRatio,
+			"exact":  snapshot.ExactCacheHitRatio,
+		},
+		"cache_counters": map[string]interface{}{
+			"auth": map[string]interface{}{
+				"hits":   m.authCacheHits.Load(),
+				"misses": m.authCacheMisses.Load(),
+			},
+			"router": map[string]interface{}{
+				"hits":   m.routerCacheHits.Load(),
+				"misses": m.routerCacheMisses.Load(),
+			},
+			"exact": map[string]interface{}{
+				"hits":   m.exactCacheHits.Load(),
+				"misses": m.exactCacheMisses.Load(),
+			},
+			"semantic": map[string]interface{}{
+				"hits":   m.semanticCacheHits.Load(),
+				"misses": m.semanticCacheMisses.Load(),
+			},
+		},
+		"requests": map[string]interface{}{
+			"total":           snapshot.TotalRequests,
+			"fast_path":       snapshot.FastPathRequests,
+			"legacy":          snapshot.LegacyRequests,
+			"fast_path_ratio": snapshot.FastPathRatio,
+		},
+	}
+}

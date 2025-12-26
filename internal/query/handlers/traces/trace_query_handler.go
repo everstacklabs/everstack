@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -167,7 +168,9 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') as trace_output,
 			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
 			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
-			sum(toFloat64OrZero(SpanAttributes['llm.cost.total'])) as total_cost,
+			sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd'])) as total_cost,
+			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
+			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
 		FROM everstack.otel_traces
 		WHERE %s
@@ -222,6 +225,8 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			&trace.UserID,
 			&trace.SessionID,
 			&trace.TotalCost,
+			&trace.TotalSavings,
+			&trace.TotalCarbonSaved,
 			&trace.ModelParameters,
 		); err != nil {
 			// Check if error is due to context cancellation
@@ -297,7 +302,9 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') as trace_output,
 			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
 			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
-			sum(toFloat64OrZero(SpanAttributes['llm.cost.total'])) as total_cost,
+			sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd'])) as total_cost,
+			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
+			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
 		FROM everstack.otel_traces
 		WHERE TraceId = ?
@@ -335,6 +342,8 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		&trace.UserID,
 		&trace.SessionID,
 		&trace.TotalCost,
+		&trace.TotalSavings,
+		&trace.TotalCarbonSaved,
 		&trace.ModelParameters,
 	); err != nil {
 		logger.WithFields("error", err.Error()).Error("failed to scan trace row")
@@ -369,7 +378,7 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 		return nil, fmt.Errorf("invalid query type for TraceTreeHandler")
 	}
 
-	// First, get all spans for the trace
+	// First, get all spans for the trace from otel_traces (includes events)
 	sqlQuery := `
 		SELECT 
 			TraceId,
@@ -382,8 +391,11 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 			StatusCode,
 			StatusMessage,
 			SpanAttributes,
-			ResourceAttributes
-		FROM everstack.span_hierarchy
+			ResourceAttributes,
+			Events.Timestamp as EventTimestamps,
+			Events.Name as EventNames,
+			Events.Attributes as EventAttributes
+		FROM everstack.otel_traces
 		WHERE TraceId = ?
 		ORDER BY Timestamp ASC
 	`
@@ -403,6 +415,10 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 
 	for rows.Next() {
 		var span query.SpanReadModel
+		var eventTimestamps []time.Time
+		var eventNames []string
+		var eventAttributes []map[string]string
+
 		if err := rows.Scan(
 			&span.TraceID,
 			&span.SpanID,
@@ -415,10 +431,28 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 			&span.StatusMessage,
 			&span.SpanAttributes,
 			&span.ResourceAttributes,
+			&eventTimestamps,
+			&eventNames,
+			&eventAttributes,
 		); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan span row")
 			return nil, fmt.Errorf("failed to scan span: %w", err)
 		}
+
+		// Parse events
+		for i := range eventNames {
+			event := query.SpanEvent{
+				Name: eventNames[i],
+			}
+			if i < len(eventTimestamps) {
+				event.Timestamp = eventTimestamps[i]
+			}
+			if i < len(eventAttributes) {
+				event.Attributes = eventAttributes[i]
+			}
+			span.Events = append(span.Events, event)
+		}
+
 		spans = append(spans, span)
 
 		// Create tree node

@@ -77,6 +77,15 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	attrs.SetLLMRequest(span, req.Model, msgMetadata, req.Sampling)
 	attrs.SetLLMRequestPayload(span, req.Messages)
 
+	// Estimate request body size for HTTP details
+	requestBodySize := len(attrs.SerializeToJSON(req))
+
+	// Add provider call start event
+	telemetry.AddSpanEvent(span, attrs.EventProviderCallStart,
+		attribute.String("provider", m.provider.Name()),
+		attribute.String("model", req.Model),
+		attribute.Bool("stream", false))
+
 	// Call actual provider
 	start := time.Now()
 	resp, err := m.provider.Chat(ctx, req)
@@ -84,6 +93,12 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 
 	// Record response metrics
 	if err != nil {
+		// Add provider call complete event with error
+		telemetry.AddSpanEvent(span, attrs.EventProviderCallComplete,
+			attribute.Int64("latency_ms", latencyMs),
+			attribute.Bool("success", false),
+			attribute.String("error", err.Error()))
+
 		telemetry.RecordError(span, err)
 		telemetry.SetObservationLevel(span, telemetry.ObservationLevelError)
 		return gw.ChatCompletionResponse{}, err
@@ -93,6 +108,19 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	respMetadata := attrs.AnalyzeResponse(resp)
 	attrs.SetLLMResponse(span, resp.Model, resp.ID, respMetadata)
 	attrs.SetLLMResponsePayload(span, resp.Choices)
+
+	// Estimate response body size
+	responseBodySize := len(attrs.SerializeToJSON(resp))
+
+	// Set HTTP-like details (these are internal calls but we record size/timing)
+	attrs.SetHTTPRequest(span, "POST", "/v1/chat/completions", requestBodySize)
+	attrs.SetHTTPResponse(span, 200, responseBodySize, latencyMs)
+
+	// Add provider call complete event
+	telemetry.AddSpanEvent(span, attrs.EventProviderCallComplete,
+		attribute.Int64("latency_ms", latencyMs),
+		attribute.Bool("success", true),
+		attribute.Int("response_tokens", resp.Usage.TotalTokens))
 
 	// Record token usage and costs
 	if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
@@ -173,26 +201,48 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	attrs.SetLLMRequest(span, req.Model, msgMetadata, req.Sampling)
 	span.SetAttributes(attribute.Bool(attrs.LLMRequestStream, true))
 
+	// Add provider call start event
+	telemetry.AddSpanEvent(span, attrs.EventProviderCallStart,
+		attribute.String("provider", m.provider.Name()),
+		attribute.String("model", req.Model),
+		attribute.Bool("stream", true))
+
 	// Track streaming metrics
 	start := time.Now()
 	chunkCount := 0
 	totalContentLength := 0
+	totalTokensStreamed := 0
 	var firstChunkTime time.Time
+	var lastChunkTime time.Time
+	var chunkLatencies []int64
 
 	// Wrap callback to track chunks
 	wrappedCallback := func(chunk gw.ChatResponseChunk) error {
+		now := time.Now()
 		if chunkCount == 0 {
-			firstChunkTime = time.Now()
+			firstChunkTime = now
+			// Add stream first chunk event
+			telemetry.AddSpanEvent(span, attrs.EventStreamFirstChunk,
+				attribute.Int64("latency_ms", now.Sub(start).Milliseconds()))
+		} else {
+			// Track inter-chunk latency
+			chunkLatencies = append(chunkLatencies, now.Sub(lastChunkTime).Milliseconds())
 		}
+		lastChunkTime = now
 		chunkCount++
 
-		// Track content length
+		// Track content length and tokens
 		for _, choice := range chunk.Choices {
 			for _, part := range choice.Delta.Content {
 				if part.Text != nil {
 					totalContentLength += len(*part.Text)
 				}
 			}
+		}
+
+		// Estimate tokens (rough: 1 token ~ 4 chars)
+		if totalContentLength > 0 {
+			totalTokensStreamed = totalContentLength / 4
 		}
 
 		// Optionally trace individual chunks if detailed mode
@@ -207,15 +257,43 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 		return onChunk(chunk)
 	}
 
+	// Add stream start event
+	telemetry.AddSpanEvent(span, attrs.EventStreamStart,
+		attribute.String("model", req.Model))
+
 	// Call actual provider stream
 	err := m.provider.ChatStream(ctx, req, wrappedCallback)
 	totalLatencyMs := time.Since(start).Milliseconds()
+
+	// Calculate average chunk latency
+	var avgChunkLatencyMs float64
+	if len(chunkLatencies) > 0 {
+		var sum int64
+		for _, l := range chunkLatencies {
+			sum += l
+		}
+		avgChunkLatencyMs = float64(sum) / float64(len(chunkLatencies))
+	}
 
 	// Record streaming metrics using centralized setter
 	if chunkCount > 0 {
 		firstChunkLatencyMs := firstChunkTime.Sub(start).Milliseconds()
 		attrs.SetLLMStreamMetrics(span, chunkCount, firstChunkLatencyMs, totalLatencyMs, totalContentLength)
+		// Also set extended streaming attributes
+		attrs.SetStreamingMetrics(span, firstChunkLatencyMs, totalLatencyMs, chunkCount, totalTokensStreamed, totalContentLength, avgChunkLatencyMs)
 	}
+
+	// Add stream complete event
+	telemetry.AddSpanEvent(span, attrs.EventStreamComplete,
+		attribute.Int("chunk_count", chunkCount),
+		attribute.Int64("total_ms", totalLatencyMs),
+		attribute.Int("tokens_streamed", totalTokensStreamed))
+
+	// Add provider call complete event
+	telemetry.AddSpanEvent(span, attrs.EventProviderCallComplete,
+		attribute.Int64("latency_ms", totalLatencyMs),
+		attribute.Bool("success", err == nil),
+		attribute.Int("chunks", chunkCount))
 
 	if err != nil {
 		telemetry.RecordError(span, err)

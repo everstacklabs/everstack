@@ -196,7 +196,7 @@ func (h *WorkflowMetricsHandler) queryStepMetrics(ctx context.Context, workflowI
 			t.NodeName,
 			t.ObservationType,
 			t.Duration,
-			toFloat64OrZero(t.SpanAttributes['llm.cost.total']) as cost,
+			toFloat64OrZero(t.SpanAttributes['cost.estimated_usd']) as cost,
 			toInt64OrZero(t.SpanAttributes['llm.usage.total_tokens']) as tokens,
 			t.StatusCode
 		FROM everstack.otel_workflow_metadata wm

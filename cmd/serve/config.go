@@ -78,6 +78,7 @@ func MustNewConfig(v *viper.Viper, embeddedDefaults *EmbeddedDefaults) *validato
 		Gateway:  gatewayConfig,
 		Features: userConfig.Features,
 		Database: userConfig.Database,
+		Cache:    userConfig.Cache, // Load cache configuration from user config
 		// Other components will be loaded as you implement them
 	}
 

@@ -2,67 +2,204 @@
 
 This directory contains the centralized model and provider catalog that can be dynamically synced to self-hosted gateways.
 
-## Structure
+## Structure (v2.0)
 
-- `models.yaml` - **Source of truth** for all model definitions, validation, and whitelists
-- `providers.yaml` - **Source of truth** for all provider configurations
-- `version.txt` - Current catalog version (semantic versioning: MAJOR.MINOR.PATCH)
-- `changelog.yaml` - Version history and change tracking
+The catalog uses a hierarchical directory structure for easy maintenance:
 
-> **Note**: `cmd/config/gateway/defaults/models.yaml` and `providers.yaml` are deprecated and kept only for backward compatibility. All updates should be made to this catalog.
+```
+model-catalog/
+├── manifest.yaml           # Lists all files for remote sync
+├── version.txt             # Current catalog version
+├── changelog.yaml          # Version history
+├── providers/
+│   ├── openai/
+│   │   ├── provider.yaml   # Provider config (auth, rate limits, etc.)
+│   │   ├── categories.yaml # Model categories for this provider
+│   │   ├── templates.yaml  # Configuration templates
+│   │   └── models/
+│   │       ├── gpt-4o.yaml
+│   │       ├── gpt-4o-mini.yaml
+│   │       └── ...
+│   ├── anthropic/
+│   │   ├── provider.yaml
+│   │   ├── categories.yaml
+│   │   ├── templates.yaml
+│   │   └── models/
+│   │       ├── claude-sonnet-4-20250514.yaml
+│   │       └── ...
+│   ├── cohere/
+│   ├── google/
+│   ├── mistral/
+│   ├── openrouter/
+│   ├── huggingface/
+│   └── ollama/
+└── README.md
+```
 
-## Version Format
+## File Formats
 
-We use semantic versioning:
+### Provider Configuration (`provider.yaml`)
 
-- **MAJOR**: Breaking changes or major new features
-- **MINOR**: New models or providers added
-- **PATCH**: Bug fixes, pricing updates, or minor changes
+```yaml
+name: "openai"
+display_name: "OpenAI"
+base_url: "https://api.openai.com/v1"
+api_version: "2024-01-01"
 
-## Updating the Catalog
+provider_type: "static" # or "meta" for dynamic providers
+supports_model_discovery: false
 
-### Adding a New Model
+auth:
+  type: "api_key"
+  header_name: "Authorization"
+  header_format: "Bearer {api_key}"
+  env_var: "OPENAI_API_KEY"
 
-1. Update `models.yaml` in this directory (this is the source of truth)
-2. Increment version in `version.txt` (minor bump for new models)
-3. Add entry to `changelog.yaml`:
-   ```yaml
-   - version: "1.1.0"
-     date: "2024-01-20"
-     description: "Added GPT-4 Turbo"
-     changes:
-       new_models:
-         - provider: openai
-           model: gpt-4-turbo
-           display_name: "GPT-4 Turbo"
-   ```
+rate_limits:
+  requests_per_minute: 3500
+  tokens_per_minute: 90000
+  concurrent_requests: 50
 
-### Updating Pricing
+capabilities:
+  chat: true
+  embeddings: true
+  vision: true
+  # ...
+```
 
-1. Update pricing in `models.yaml`
-2. Increment version (patch bump for pricing)
-3. Add to changelog:
-   ```yaml
-   pricing_changes:
-     - model: gpt-4
-       old_input_cost: 0.03
-       new_input_cost: 0.025
-   ```
+### Model Configuration (`models/*.yaml`)
 
-## Deployment
+```yaml
+name: "gpt-4o"
+display_name: "GPT-4o"
+family: "gpt-4"
+status: "stable"
 
-The catalog is served via GitHub raw URLs:
+cost:
+  input_per_1k: 0.005
+  output_per_1k: 0.015
+
+limits:
+  max_tokens: 128000
+  max_completion_tokens: 16384
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+
+modalities:
+  input: ["text", "image"]
+  output: ["text"]
+```
+
+### Categories (`categories.yaml`)
+
+Groups models by capability for the provider:
+
+```yaml
+chat:
+  - gpt-4o
+  - gpt-4o-mini
+
+embeddings:
+  - text-embedding-3-large
+  - text-embedding-3-small
+
+vision:
+  - gpt-4o
+  - gpt-4o-mini
+```
+
+### Templates (`templates.yaml`)
+
+Pre-configured settings for common use cases:
+
+```yaml
+high_performance:
+  name: "High Performance"
+  description: "Optimized for low latency"
+  settings:
+    timeout: 30s
+    retry_attempts: 2
+
+cost_optimized:
+  name: "Cost Optimized"
+  recommended_models:
+    - gpt-4o-mini
+```
+
+## Adding a New Model
+
+1. Navigate to the provider directory: `providers/{provider}/models/`
+2. Create a new YAML file (e.g., `new-model.yaml`)
+3. Update the version: `version.txt` (minor bump)
+4. Add changelog entry: `changelog.yaml`
+5. Push to GitHub - manifest is auto-generated!
+
+## Adding a New Provider
+
+1. Create provider directory: `mkdir -p providers/{provider}/models`
+2. Create `provider.yaml` with provider configuration
+3. Create `categories.yaml` and `templates.yaml`
+4. Add models to `models/` subdirectory
+5. Bump version in `version.txt`
+6. Push to GitHub - manifest is auto-generated!
+
+## Manifest Generation
+
+The `manifest.yaml` is **auto-generated** - do not edit it manually!
+
+### Local Generation
+
+```bash
+./scripts/generate-manifest.sh
+```
+
+### GitHub Actions (Automatic)
+
+The manifest is automatically regenerated when:
+
+- Files in `model-catalog/providers/**` are changed
+- `version.txt` is updated
+- Pushes to `main` or `dev` branches
+
+The workflow (`.github/workflows/generate-catalog-manifest.yaml`):
+
+1. Scans the `providers/` directory structure
+2. Generates `manifest.yaml` with all files listed
+3. Commits and pushes the updated manifest
+
+For PRs, it uploads the manifest as an artifact and comments with a preview.
+
+## Remote Sync
+
+The catalog is synced to self-hosted gateways via the manifest:
+
+1. Gateway fetches `manifest.yaml` to get file list
+2. Compares version with cached version
+3. If newer, fetches listed files in parallel
+4. Aggregates into runtime configuration
+
+Default sync URL:
 
 ```
 https://raw.githubusercontent.com/everstacklabs/everstack/main/model-catalog/
 ```
 
-Gateways automatically check for updates daily and download new catalogs.
+## Version Format
 
-## Notes
+We use semantic versioning:
 
-- This catalog is embedded in the binary and serves as the **single source of truth**
-- All model validation, whitelisting, and provider configuration reads from this catalog
-- Remote catalog sync allows self-hosted gateways to receive updates without rebuilding
-- Gateways check for updates daily and merge remote changes with the embedded catalog
-- Users can opt-out of automatic syncing in gateway settings
+- **MAJOR** (2.0.0): Breaking structure changes
+- **MINOR** (2.1.0): New models or providers added
+- **PATCH** (2.0.1): Bug fixes, pricing updates
+
+## Legacy Compatibility
+
+The loader supports both the new hierarchical structure and legacy flat files (`models.yaml`, `providers.yaml`). When loading:
+
+1. First tries `providers/` directory structure
+2. Falls back to `models.yaml` + `providers.yaml` if not found
+
+This ensures backward compatibility during the transition period.

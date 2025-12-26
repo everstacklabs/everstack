@@ -29,6 +29,7 @@ type proxySpec struct {
 	name     string
 	prefix   string
 	upstream string
+	apiKey   string // Optional: API key for authenticating with upstream
 }
 
 // wireReverseProxies reads defaults.server proxy config from viper and registers
@@ -43,7 +44,7 @@ func wireReverseProxies(ctx context.Context, apis *api.API, router *mux.Router) 
 	}
 
 	for _, s := range specs {
-		rp := newH2CReverseProxy(s.name, s.upstream)
+		rp := newH2CReverseProxy(s.name, s.upstream, s.apiKey)
 		h := protectedProxyHandler(ctx, s.name, s.upstream, rp, apilic.FromGlobal())
 		registerProxy(apis, s.prefix, h)
 	}
@@ -106,32 +107,74 @@ func loadProxySpecs() []proxySpec {
 		enabled, _ := p["enabled"].(bool)
 		prefix, _ := p["mount_prefix"].(string)
 		upstream, _ := p["upstream"].(string)
+		apiKey, _ := p["api_key"].(string)
 
-		// Expand environment variables in upstream URL
+		// Expand environment variables in upstream URL and API key
 		upstream = expandEnvVar(upstream)
+		apiKey = expandEnvVar(apiKey)
 
 		if !enabled || strings.TrimSpace(prefix) == "" || strings.TrimSpace(upstream) == "" {
 			continue
 		}
-		out = append(out, proxySpec{name: name, prefix: prefix, upstream: upstream})
+		out = append(out, proxySpec{name: name, prefix: prefix, upstream: upstream, apiKey: apiKey})
 	}
 	return out
 }
 
-// newH2CReverseProxy constructs an h2c-capable reverse proxy with error logging.
-func newH2CReverseProxy(name, upstream string) *httputil.ReverseProxy {
+// newH2CReverseProxy constructs a reverse proxy with appropriate transport based on upstream URL.
+// For http:// URLs, uses h2c (HTTP/2 cleartext) for internal gRPC services.
+// For https:// URLs, uses standard HTTPS transport for external services.
+// If apiKey is provided, it will be added as Bearer token in Authorization header.
+func newH2CReverseProxy(name, upstream, apiKey string) *httputil.ReverseProxy {
 	u, err := url.Parse(upstream)
 	if err != nil {
 		return nil
 	}
 	rp := httputil.NewSingleHostReverseProxy(u)
 	rp.ErrorLog = stdLogger()
-	rp.Transport = &http2.Transport{
-		AllowHTTP: true,
-		DialTLS: func(network, addr string, cfg *tls.Config) (stdnet.Conn, error) {
-			return stdnet.Dial(network, addr)
-		},
+
+	// Always customize the Director to set proper headers for upstream (Cloudflare compatibility)
+	origDirector := rp.Director
+	rp.Director = func(req *http.Request) {
+		origDirector(req)
+
+		// CRITICAL: Set Host header to upstream host (Cloudflare requires this)
+		req.Host = u.Host
+
+		// Set User-Agent if not present (Cloudflare may block requests without it)
+		if req.Header.Get("User-Agent") == "" {
+			req.Header.Set("User-Agent", "Everstack-Gateway/1.0")
+		}
+
+		// Remove headers that might trigger Cloudflare bot protection
+		req.Header.Del("Origin")
+		req.Header.Del("Referer")
+
+		// Add API key if configured
+		if apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+apiKey)
+		}
 	}
+
+	// Choose transport based on URL scheme
+	if u.Scheme == "https" {
+		// For HTTPS upstreams, use standard HTTP transport with HTTP/2 support
+		rp.Transport = &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+			},
+			ForceAttemptHTTP2: true, // Enable HTTP/2 over TLS
+		}
+	} else {
+		// For HTTP upstreams, use h2c (HTTP/2 cleartext) for internal gRPC services
+		rp.Transport = &http2.Transport{
+			AllowHTTP: true,
+			DialTLS: func(network, addr string, cfg *tls.Config) (stdnet.Conn, error) {
+				return stdnet.Dial(network, addr)
+			},
+		}
+	}
+
 	rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
 		logger.WithFields("service", name, "path", r.URL.Path, "upstream", upstream, "error", e.Error()).Error("proxy error")
 		w.WriteHeader(http.StatusBadGateway)
