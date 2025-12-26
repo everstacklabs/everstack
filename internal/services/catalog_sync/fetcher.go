@@ -8,7 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Fetcher handles fetching catalog files from remote URL or local filesystem
@@ -19,6 +22,21 @@ type Fetcher struct {
 	isLocal    bool
 	maxRetries int
 	retryDelay time.Duration
+}
+
+// CatalogManifest represents the manifest.yaml structure
+type CatalogManifest struct {
+	Version       string             `yaml:"version"`
+	GeneratedAt   string             `yaml:"generated_at"`
+	SchemaVersion string             `yaml:"schema_version"`
+	Providers     []ManifestProvider `yaml:"providers"`
+}
+
+// ManifestProvider represents a provider entry in the manifest
+type ManifestProvider struct {
+	Name   string   `yaml:"name"`
+	Files  []string `yaml:"files"`
+	Models []string `yaml:"models"`
 }
 
 // NewFetcher creates a new remote catalog fetcher
@@ -50,7 +68,7 @@ type CatalogFiles struct {
 	Changelog []byte
 }
 
-// FetchCatalog fetches all catalog files from remote URL
+// FetchCatalog fetches all catalog files from remote URL using manifest-based approach
 func (f *Fetcher) FetchCatalog(ctx context.Context) (*CatalogFiles, error) {
 	files := &CatalogFiles{}
 
@@ -59,30 +77,197 @@ func (f *Fetcher) FetchCatalog(ctx context.Context) (*CatalogFiles, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch version: %w", err)
 	}
-	files.Version = string(version)
+	files.Version = strings.TrimSpace(string(version))
 
-	// Fetch models.yaml
-	models, err := f.fetchFile(ctx, "models.yaml")
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch models: %w", err)
+	// Try manifest-based fetch first (new hierarchical structure)
+	models, providers, err := f.fetchFromManifest(ctx)
+	if err == nil {
+		files.Models = models
+		files.Providers = providers
+	} else {
+		// Fallback to legacy flat files
+		models, err := f.fetchFile(ctx, "models.yaml")
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch models: %w", err)
+		}
+		files.Models = models
+
+		providers, err := f.fetchFile(ctx, "providers.yaml")
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch providers: %w", err)
+		}
+		files.Providers = providers
 	}
-	files.Models = models
 
-	// Fetch providers.yaml
-	providers, err := f.fetchFile(ctx, "providers.yaml")
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch providers: %w", err)
-	}
-	files.Providers = providers
-
-	// Fetch changelog.yaml
+	// Fetch changelog.yaml (optional)
 	changelog, err := f.fetchFile(ctx, "changelog.yaml")
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch changelog: %w", err)
+	if err == nil {
+		files.Changelog = changelog
 	}
-	files.Changelog = changelog
 
 	return files, nil
+}
+
+// fetchFromManifest fetches catalog using the manifest.yaml approach
+func (f *Fetcher) fetchFromManifest(ctx context.Context) (models, providers []byte, err error) {
+	// Fetch manifest.yaml
+	manifestData, err := f.fetchFile(ctx, "manifest.yaml")
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to fetch manifest.yaml: %w", err)
+	}
+
+	var manifest CatalogManifest
+	if err := yaml.Unmarshal(manifestData, &manifest); err != nil {
+		return nil, nil, fmt.Errorf("failed to parse manifest.yaml: %w", err)
+	}
+
+	// Fetch all provider and model files in parallel
+	type fileResult struct {
+		path string
+		data []byte
+		err  error
+	}
+
+	var allFiles []string
+	for _, provider := range manifest.Providers {
+		allFiles = append(allFiles, provider.Files...)
+		allFiles = append(allFiles, provider.Models...)
+	}
+
+	results := make(chan fileResult, len(allFiles))
+	var wg sync.WaitGroup
+
+	// Limit concurrent requests
+	semaphore := make(chan struct{}, 10)
+
+	for _, filePath := range allFiles {
+		wg.Add(1)
+		go func(path string) {
+			defer wg.Done()
+			semaphore <- struct{}{}
+			defer func() { <-semaphore }()
+
+			data, fetchErr := f.fetchFile(ctx, path)
+			results <- fileResult{path: path, data: data, err: fetchErr}
+		}(filePath)
+	}
+
+	// Close results channel when all goroutines complete
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	// Collect results
+	fileContents := make(map[string][]byte)
+	for result := range results {
+		if result.err != nil {
+			// Log but don't fail - some files may be optional
+			continue
+		}
+		fileContents[result.path] = result.data
+	}
+
+	// Aggregate into legacy format for backward compatibility
+	return f.aggregateCatalogFiles(manifest.Providers, fileContents)
+}
+
+// aggregateCatalogFiles combines fetched files into legacy models/providers format
+func (f *Fetcher) aggregateCatalogFiles(providers []ManifestProvider, files map[string][]byte) (models, providersYAML []byte, err error) {
+	modelsConfig := map[string]interface{}{
+		"providers": make(map[string]interface{}),
+	}
+	providersConfig := map[string]interface{}{
+		"providers": make(map[string]interface{}),
+	}
+
+	for _, provider := range providers {
+		// Find provider.yaml file
+		var providerData map[string]interface{}
+		for _, filePath := range provider.Files {
+			if strings.HasSuffix(filePath, "provider.yaml") {
+				if data, ok := files[filePath]; ok {
+					if err := yaml.Unmarshal(data, &providerData); err != nil {
+						continue
+					}
+					break
+				}
+			}
+		}
+
+		if providerData == nil {
+			continue
+		}
+
+		// Load all models for this provider
+		var modelsList []map[string]interface{}
+		for _, modelPath := range provider.Models {
+			if data, ok := files[modelPath]; ok {
+				var modelData map[string]interface{}
+				if err := yaml.Unmarshal(data, &modelData); err != nil {
+					continue
+				}
+				// Convert to legacy format
+				legacyModel := convertModelToLegacy(modelData)
+				modelsList = append(modelsList, legacyModel)
+			}
+		}
+
+		// Build legacy models provider entry
+		modelsConfig["providers"].(map[string]interface{})[provider.Name] = map[string]interface{}{
+			"name":     providerData["display_name"],
+			"base_url": providerData["base_url"],
+			"models":   modelsList,
+		}
+
+		// Build legacy providers entry
+		providersConfig["providers"].(map[string]interface{})[provider.Name] = providerData
+	}
+
+	models, err = yaml.Marshal(modelsConfig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to marshal models: %w", err)
+	}
+
+	providersYAML, err = yaml.Marshal(providersConfig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to marshal providers: %w", err)
+	}
+
+	return models, providersYAML, nil
+}
+
+// convertModelToLegacy converts new model format to legacy format
+func convertModelToLegacy(model map[string]interface{}) map[string]interface{} {
+	legacy := map[string]interface{}{
+		"name":         model["name"],
+		"display_name": model["display_name"],
+		"status":       model["status"],
+	}
+
+	// Handle cost
+	if cost, ok := model["cost"].(map[string]interface{}); ok {
+		if v, ok := cost["input_per_1k"]; ok {
+			legacy["input_cost_per_1k"] = v
+		}
+		if v, ok := cost["output_per_1k"]; ok {
+			legacy["output_cost_per_1k"] = v
+		}
+	}
+
+	// Handle limits
+	if limits, ok := model["limits"].(map[string]interface{}); ok {
+		if v, ok := limits["max_tokens"]; ok {
+			legacy["max_tokens"] = v
+		}
+	}
+
+	// Handle capabilities
+	if caps, ok := model["capabilities"]; ok {
+		legacy["capabilities"] = caps
+	}
+
+	return legacy
 }
 
 // FetchVersion fetches only the version file
@@ -91,7 +276,7 @@ func (f *Fetcher) FetchVersion(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch version: %w", err)
 	}
-	return string(version), nil
+	return strings.TrimSpace(string(version)), nil
 }
 
 // fetchFile fetches a single file with retry logic

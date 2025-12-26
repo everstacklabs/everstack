@@ -52,6 +52,7 @@ export function ConfigureProviderSheet({ open, onOpenChange, providerName }: Con
     const [newKeyValue, setNewKeyValue] = useState('')
     const [newKeyWeight, setNewKeyWeight] = useState(1)
     const [modelSearchQuery, setModelSearchQuery] = useState('')
+    const [copy] = useCopyToClipboard()
 
     const { data: providerData, isLoading: isLoadingProvider } = useProvider(providerName ?? undefined)
     const configureProviderMutation = useConfigureProvider()

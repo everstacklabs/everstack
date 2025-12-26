@@ -42,7 +42,8 @@ func DefaultConfig() *Config {
 	}
 
 	// Allow override of remote URL via environment variable
-	remoteURL := "https://raw.githubusercontent.com/everstacklabs/everstack/main/model-catalog"
+	// Points to the public model-catalog repository
+	remoteURL := "https://raw.githubusercontent.com/everstacklabs/model-catalog/main"
 	if envURL := os.Getenv("MF_CATALOG_URL"); envURL != "" {
 		remoteURL = envURL
 	}
