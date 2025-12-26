@@ -1,25 +1,35 @@
-import { ui } from '@everstack/ui'
-import type { Trace, Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import dayjs from 'dayjs'
-import { useState } from 'react'
-import {
-    Activity, DollarSign, Zap,
-    Server, MessageSquare, Sparkles,
-    Target, Network, Info, Layers,
-    Clock, Copy, Check,
-    Database, Shield, Code, CheckCircle2, ExternalLink, ArrowLeft,
-} from 'lucide-react'
-import { cn } from '@everstack/utils/functions/cn'
-import { getAttr } from '@/utils/traces-common'
-import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
-import { capitalize } from '@everstack/utils/functions/capitalize'
-import { extractTraceSummary } from '@/utils/trace-summary'
-import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { Route } from '@/routes/observability/traces'
+import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
+import { extractTraceSummary } from '@/utils/trace-summary'
+import { getAttr } from '@/utils/traces-common'
+import type { Span, Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import { ui } from '@everstack/ui'
+import { capitalize } from '@everstack/utils/functions/capitalize'
+import { cn } from '@everstack/utils/functions/cn'
+import dayjs from 'dayjs'
+import {
+    Activity,
+    ArrowLeft,
+    CheckCircle2,
+    Clock,
+    Code,
+    Database,
+    DollarSign,
+    ExternalLink,
+    Info, Layers,
+    MessageSquare,
+    Network,
+    Server,
+    Shield,
+    Sparkles,
+    Target,
+    Zap
+} from 'lucide-react'
+import { useState } from 'react'
 
-import { ProviderDisplay } from '../providers/provider-icon'
 import { JsonViewer } from '@/ui/json-viewer'
 import Markdown from 'react-markdown'
+import { ProviderDisplay } from '../providers/provider-icon'
 
 const { Badge, Tabs, TabsContent, TabsList, TabsTrigger, Button, Accordion, AccordionContent, AccordionItem, AccordionTrigger, TooltipProvider, Tooltip } = ui
 
