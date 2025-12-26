@@ -1,5 +1,4 @@
 import { ui } from '@everstack/ui'
-import { JsonBlock } from '@everstack/ui/components'
 import type { Trace, Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import dayjs from 'dayjs'
 import { useState } from 'react'
@@ -22,7 +21,7 @@ import { ProviderDisplay } from '../providers/provider-icon'
 import { JsonViewer } from '@/ui/json-viewer'
 import Markdown from 'react-markdown'
 
-const { Badge, Tabs, TabsContent, TabsList, TabsTrigger, Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Accordion, AccordionContent, AccordionItem, AccordionTrigger, TooltipProvider, Tooltip } = ui
+const { Badge, Tabs, TabsContent, TabsList, TabsTrigger, Button, Accordion, AccordionContent, AccordionItem, AccordionTrigger, TooltipProvider, Tooltip } = ui
 
 interface TraceOverviewProps {
     trace: Trace
@@ -71,27 +70,6 @@ function safeToString(value: any): string {
 }
 
 // --- Components ---
-
-function CopyButton({ text }: { text: string }) {
-    const [copied, setCopied] = useState(false)
-
-    const handleCopy = async () => {
-        await copyToClipboard(text)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 2000)
-    }
-
-    return (
-        <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 text-zinc-500 hover:text-zinc-300"
-            onClick={handleCopy}
-        >
-            {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-        </Button>
-    )
-}
 
 
 
