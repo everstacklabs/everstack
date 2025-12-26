@@ -16,7 +16,7 @@ import (
 const (
 	// DefaultRepoURL is the default GitHub raw URL for the model catalog
 	// Points to the public model-catalog repository
-	DefaultRepoURL = "https://raw.githubusercontent.com/everstack/model-catalog/main"
+	DefaultRepoURL = "https://raw.githubusercontent.com/everstacklabs/model-catalog/main"
 )
 
 // CatalogManifest represents the manifest.yaml structure for remote sync
@@ -36,11 +36,14 @@ type ManifestProvider struct {
 
 // RemoteSyncService handles syncing catalog from remote repository
 type RemoteSyncService struct {
-	repoURL string
-	client  *http.Client
+	repoURL       string
+	pinnedVersion string // If set, fetches from a specific tagged version
+	client        *http.Client
 }
 
 // NewRemoteSyncService creates a new remote sync service
+// repoURL: custom repository URL (empty for default)
+// pinnedVersion: specific version to pin to (e.g., "v2.0.1"), empty for latest
 func NewRemoteSyncService(repoURL string) *RemoteSyncService {
 	if repoURL == "" {
 		repoURL = DefaultRepoURL
@@ -54,8 +57,44 @@ func NewRemoteSyncService(repoURL string) *RemoteSyncService {
 	}
 }
 
+// NewRemoteSyncServiceWithVersion creates a remote sync service pinned to a specific version
+// version: the version tag to pin to (e.g., "v2.0.1")
+func NewRemoteSyncServiceWithVersion(version string) *RemoteSyncService {
+	// Build URL with version tag instead of "main"
+	repoURL := fmt.Sprintf("https://raw.githubusercontent.com/everstacklabs/model-catalog/%s", version)
+
+	return &RemoteSyncService{
+		repoURL:       repoURL,
+		pinnedVersion: version,
+		client: &http.Client{
+			Timeout: 30 * time.Second,
+		},
+	}
+}
+
+// GetPinnedVersion returns the pinned version, if any
+func (s *RemoteSyncService) GetPinnedVersion() string {
+	return s.pinnedVersion
+}
+
+// IsPinned returns true if the service is pinned to a specific version
+func (s *RemoteSyncService) IsPinned() bool {
+	return s.pinnedVersion != ""
+}
+
 // CheckForUpdates compares local vs remote version
+// If the service is pinned to a specific version, it only reports an update
+// if the current version doesn't match the pinned version
 func (s *RemoteSyncService) CheckForUpdates(currentVersion string) (bool, string, error) {
+	// If pinned to a specific version, check against that
+	if s.pinnedVersion != "" {
+		pinnedVersionClean := strings.TrimPrefix(s.pinnedVersion, "v")
+		if currentVersion == pinnedVersionClean || currentVersion == s.pinnedVersion {
+			return false, s.pinnedVersion, nil
+		}
+		return true, s.pinnedVersion, nil
+	}
+
 	// Fetch remote version
 	remoteVersion, err := s.fetchFile("version.txt")
 	if err != nil {
