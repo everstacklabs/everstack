@@ -143,6 +143,7 @@ gateway:
   load_balancer:
     enabled: true
     strategy: "round_robin"
+    key_source: "correlation"
 
   memory:
     enabled: false

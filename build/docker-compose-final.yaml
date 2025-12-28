@@ -106,8 +106,8 @@ services:
       - MF_FEATURES_GATEWAY_ENABLE_REQUEST_LOGGING=true
       
     volumes:
-      # Mount your local config file (Option 1)
-      # IMPORTANT: Uncomment only if gateway.yaml exists, otherwise Docker creates a directory
+      # Optional: Mount your own config file
+      # IMPORTANT: Only uncomment if the file exists, otherwise Docker creates a directory
       # - ./gateway.yaml:/app/config/gateway.yaml:ro
       - everstack-logs:/app/logs
       - everstack-data:/app/data
