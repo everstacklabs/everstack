@@ -37,7 +37,11 @@ function calculatePercentage(spanDuration: number | bigint, totalDuration: numbe
     return `${((spanMs / totalMs) * 100).toFixed(1)}%`
 }
 
-// Get color based on span kind
+// Tree layout constants
+const INDENT_PER_LEVEL = 24  // pixels per depth level
+const CONNECTOR_OFFSET = 12  // horizontal offset from left edge to vertical line center
+const ROW_HEIGHT = 36        // base row height without metadata
+const ROW_HEIGHT_WITH_META = 56  // row height with metadata
 
 // Get icon component for span kind
 function getSpanKindIcon(spanKind: string) {
@@ -123,9 +127,9 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
     }
 
     const statusBadgeVariant =
-        span.statusCode === 'ERROR'
+        span.statusCode?.toUpperCase() === 'ERROR'
             ? 'error'
-            : span.statusCode === 'OK'
+            : span.statusCode?.toUpperCase() === 'OK'
                 ? 'success'
                 : 'default'
 
@@ -133,38 +137,37 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
     const nodeName = span.spanAttributes?.['span.node']
     const observationType = span.spanAttributes?.['observation.type']
 
+    // Calculate dynamic positions based on constants
+    const lineLeft = (depth - 0.9) * INDENT_PER_LEVEL + CONNECTOR_OFFSET
+    const horizontalLineWidth = INDENT_PER_LEVEL - CONNECTOR_OFFSET + 16 // extends to chevron area
+    const verticalLineTop = showMetadata ? -ROW_HEIGHT_WITH_META + ROW_HEIGHT / 2 : -ROW_HEIGHT / 2
+    const connectorTop = ROW_HEIGHT / 1.9  // center of the row
+
     return (
         <div className="relative w-full">
             {depth > 0 && (
                 <>
-                    {/* Vertical line from parent */}
+                    {/* Vertical line from parent - extends from previous row to current connector point */}
                     <div
-                        className={cn("absolute bottom-0 border-l border-brand-main-400", showMetadata ? '-top-8' : '-top-2')}
-                        style={{ left: `${(depth - 1) * 24 + 14}px` }}
-                    />
-
-                    {/* Horizontal line to node */}
-                    <div
-                        className="absolute top-[18px] border-t border-brand-main-400"
+                        className="absolute border-l border-brand-main-400"
                         style={{
-                            left: `${(depth - 1) * 24 + 14}px`,
-                            minWidth: '16px',
-                            width: `calc(${(depth * 15)}px)`, // ensure it reaches the node
+                            left: lineLeft,
+                            top: verticalLineTop,
+                            height: isLast
+                                ? Math.abs(verticalLineTop) + connectorTop  // stop at connector for last child
+                                : `calc(100% + ${Math.abs(verticalLineTop)}px)`, // continue through for non-last
                         }}
                     />
 
-                    {/* Hide vertical line below if this is the last child */}
-                    {isLast && (
-                        <div
-                            className="absolute bg-brand-main-700"
-                            style={{
-                                left: `${(depth - 1) * 24 + 14}px`,
-                                top: "19px",
-                                bottom: 0,
-                                width: "1px",
-                            }}
-                        />
-                    )}
+                    {/* Horizontal line to node - connects vertical line to chevron */}
+                    <div
+                        className="absolute border-t border-brand-main-400"
+                        style={{
+                            left: lineLeft,
+                            top: connectorTop,
+                            width: horizontalLineWidth,
+                        }}
+                    />
                 </>
             )}
 
@@ -176,7 +179,7 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                             hoveredSpanId === span.spanId ? 'bg-brand-secondary-500/20 border-brand-secondary-500/50 ring-1 ring-brand-secondary-500/30' :
                                 'hover:bg-brand-secondary-500/10 hover:border-brand-main-600/30'
                     )}
-                    style={{ paddingLeft: `${depth * 24 + 5}px` }}
+                    style={{ paddingLeft: `${depth * INDENT_PER_LEVEL + 5}px` }}
                     onClick={() => {
                         navigate({
                             search: (prev) => ({
@@ -188,8 +191,8 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                 >
                     {hasChildren ? (
                         <CollapsibleTrigger asChild>
-                            <div className="flex-shrink-0 mt-0.5" onClick={(e) => e.stopPropagation()}>
-                                <div className="flex items-center justify-center p-0.5 rounded bg-brand-secondary-600/30">
+                            <div className="flex-shrink-0 mt-0.5 z-10" onClick={(e) => e.stopPropagation()}>
+                                <div className="flex items-center justify-center p-0.5 rounded bg-brand-main-450">
                                     {isExpanded ? (
                                         <ChevronDown className="w-3.5 h-3.5 text-white/40 group-hover:text-white/60 transition" />
                                     ) : (

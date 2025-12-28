@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -15,6 +16,13 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/mitchellh/mapstructure"
 	"github.com/spf13/viper"
+)
+
+const (
+	// DefaultConfigPath is the path to the embedded default config within the Docker image
+	DefaultConfigPath = "/app/config/default.yaml"
+	// EnvConfigURL is the environment variable for specifying a remote config URL
+	EnvConfigURL = "MF_CONFIG_URL"
 )
 
 // gatewayReloader is the minimal interface required from the gateway server
@@ -33,17 +41,61 @@ type EmbeddedDefaults struct {
 	Agents     []byte
 }
 
-func MustNewConfig(v *viper.Viper, embeddedDefaults *EmbeddedDefaults) *validator.Config {
-	// Get the config file path from viper
-	configPath := v.ConfigFileUsed()
-	if configPath == "" {
-		logger.Fatal("no config file specified, use --config flag")
+// resolveConfigPath determines the config source using the following resolution order:
+// 1. If --config is specified (via viper) → use that (can be local path or URL)
+// 2. If MF_CONFIG_URL env is set → use that URL
+// 3. If /app/config/gateway.yaml exists (mounted volume) → use that
+// 4. If /app/config/default.yaml exists (bundled default) → use that
+// 5. Otherwise → fatal error
+func resolveConfigPath() string {
+	// 1. Check if --config flag was provided
+	configPath := viper.ConfigFileUsed()
+	if configPath != "" {
+		logger.Infof("Using config from --config flag: %s", configPath)
+		return configPath
 	}
 
+	// 2. Check MF_CONFIG_URL environment variable
+	if configURL := os.Getenv(EnvConfigURL); configURL != "" {
+		logger.Infof("Using config from %s environment variable", EnvConfigURL)
+		return configURL
+	}
+
+	// 3. Check for mounted config at standard location
+	mountedConfigPath := "/app/config/gateway.yaml"
+	if _, err := os.Stat(mountedConfigPath); err == nil {
+		logger.Infof("Using mounted config: %s", mountedConfigPath)
+		return mountedConfigPath
+	}
+
+	// 4. Check for bundled default config
+	if _, err := os.Stat(DefaultConfigPath); err == nil {
+		logger.Infof("Using bundled default config: %s", DefaultConfigPath)
+		return DefaultConfigPath
+	}
+
+	// 5. No config found - provide helpful error message
+	logger.Fatal(`No configuration found. Please provide a config using one of these methods:
+
+  1. --config flag:     mf serve --config /path/to/gateway.yaml
+  2. --config with URL: mf serve --config https://example.com/gateway.yaml
+  3. Environment var:   export MF_CONFIG_URL=https://example.com/gateway.yaml
+  4. Mount volume:      docker run -v ./gateway.yaml:/app/config/gateway.yaml ...
+
+For authenticated remote configs, set MF_CONFIG_AUTH_TOKEN with your bearer token.
+`)
+	return ""
+}
+
+func MustNewConfig(v *viper.Viper, embeddedDefaults *EmbeddedDefaults) *validator.Config {
+	// Resolve config path using the resolution order
+	configPath := resolveConfigPath()
+
 	// Load user configuration using the new type-safe system
+	// LoadConfig now supports both local paths and remote URLs
 	userConfig, err := validator.LoadConfig(configPath)
 	if err != nil {
-		logger.WithFields("error", err, "config_file", configPath).Fatal("failed to load user configuration")
+		logger.WithFields("error", err, "config_source", configPath).Fatal("failed to load user configuration")
 	}
 
 	// Convert embedded defaults to gateway.DefaultConfigs

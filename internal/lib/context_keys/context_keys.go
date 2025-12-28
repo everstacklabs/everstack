@@ -31,4 +31,7 @@ const (
 	CatalogService
 	// LicenseMonitor stores the license monitor for usage tracking and feature gates.
 	LicenseMonitor
+	// InternalCall marks a context as an internal call (e.g., embedding for semantic cache)
+	// When set to true, health tracking and certain metrics should be skipped.
+	InternalCall
 )

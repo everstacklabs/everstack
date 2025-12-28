@@ -126,18 +126,30 @@ export const LogsTable = ({
 
     const handleViewTrace = () => {
         if (currentLog?.correlationId) {
-            // Preserve current search params (live and range) when navigating to traces
-            const searchParams = {
-                live: search.live || 'true',
-                range: search.range || '15m'
-            }
+            // Calculate a custom time range based on the log's timestamp
+            // This ensures the trace is within the queried range
+            const logStart = currentLog.firstTimestamp
+                ? new Date(currentLog.firstTimestamp)
+                : currentLog.timestamp
+                    ? new Date(Number(currentLog.timestamp.seconds) * 1000)
+                    : new Date()
 
-            // Always navigate with correlationId to fetch all traces in the range
-            // The traces page will auto-select the matching trace
+            const logEnd = currentLog.timestamp
+                ? new Date(Number(currentLog.timestamp.seconds) * 1000)
+                : new Date()
+
+            // Add 5 minute buffer on each side to ensure trace is captured
+            const bufferMs = 5 * 60 * 1000
+            const from = new Date(logStart.getTime() - bufferMs).toISOString()
+            const to = new Date(logEnd.getTime() + bufferMs).toISOString()
+
             navigateToTraces({
                 to: '/observability/traces',
                 search: {
-                    ...searchParams,
+                    live: 'false',        // Pause live mode for historical data
+                    range: 'custom',       // Use custom range
+                    from,                  // Start of time window
+                    to,                    // End of time window
                     correlationId: currentLog.correlationId
                 }
             })
@@ -567,7 +579,11 @@ export const LogsTable = ({
                                 {/* Request Input */}
                                 {currentLog.requestText && (
                                     <div className='space-y-2'>
-                                        <h3 className='text-sm font-semibold text-white/80'>User Message</h3>
+                                        <h3 className='text-sm font-semibold text-white/80'>
+                                            {currentLog.commandType === 'Embeddings' || currentLog.commandType === 'ProcessEmbedding'
+                                                ? 'Input Text'
+                                                : 'User Message'}
+                                        </h3>
                                         <div className='text-sm text-white/90 bg-white/5 p-3 rounded border border-white/10 whitespace-pre-wrap'>
                                             {currentLog.requestText}
                                         </div>
@@ -578,9 +594,13 @@ export const LogsTable = ({
                                 {currentLog.responseText && (
                                     <div className='space-y-2'>
                                         <h3 className='text-sm font-semibold text-white/80'>
-                                            {currentLog.status === 'error' ? 'Error' : 'Chat Response'}
+                                            {currentLog.status === 'error'
+                                                ? 'Error'
+                                                : (currentLog.commandType === 'Embeddings' || currentLog.commandType === 'ProcessEmbedding'
+                                                    ? 'Embedding Output'
+                                                    : 'Chat Response')}
                                         </h3>
-                                        <div className={`text-sm prose whitespace-pre-wrap p-3 max-h-[200px] overflow-y-auto scrollbar-macos rounded border ${currentLog.status === 'error'
+                                        <div className={`text-sm prose prose-invert max-w-none w-full whitespace-pre-wrap p-3 max-h-[200px] overflow-y-auto scrollbar-macos rounded border ${currentLog.status === 'error'
                                             ? 'text-red-400 bg-red-500/10 border-red-500/20'
                                             : 'text-white/90 bg-white/5 border-white/10'
                                             }`}>

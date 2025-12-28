@@ -8,6 +8,7 @@ import (
 
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -114,9 +115,11 @@ func (s *EmbeddingService) Embed(ctx context.Context, text string) ([]float32, e
 		}
 	}
 
-	// Apply timeout
+	// Apply timeout and mark as internal call
+	// Internal calls are not tracked in health metrics
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
+	ctx = contextkeys.WithInternalCall(ctx)
 
 	// Resolve provider and route from router
 	provider, route, err := s.router.Resolve(s.model)

@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
@@ -340,21 +341,40 @@ func (s *Server) getProviderForModel(model string) string {
 }
 
 // extractUserID extracts user ID from request context or headers.
+// Priority: x-user-id header > x-everstack-user-id > JWT claims > API key hash fallback
 func (s *Server) extractUserID(ctx context.Context) string {
-	// Try to get from correlation context first
-	if userID := correlation.GetCorrelationID(ctx); userID != "" {
-		// Use correlation ID as a fallback user identifier
-		return "user_" + userID[:8] // Use first 8 chars
-	}
-
-	// TODO: Implement proper user ID extraction from JWT/headers
-	// For now, generate a simple user identifier
-	return "anonymous"
+	apiKeyHash := s.extractAPIKeyHash(ctx)
+	return contextkeys.ExtractUserID(ctx, apiKeyHash)
 }
 
-// extractAPIKey extracts API key from request context or headers.
+// extractAPIKeyHash extracts and hashes the API key from context or headers.
+func (s *Server) extractAPIKeyHash(ctx context.Context) string {
+	// First check if already stored in context
+	if hash := contextkeys.GetAPIKeyHash(ctx); hash != "" {
+		return hash
+	}
+
+	// Extract from context using the utility
+	return contextkeys.ExtractAPIKeyHash(ctx)
+}
+
+// extractTenantID extracts tenant/organization ID from context or headers.
+func (s *Server) extractTenantID(ctx context.Context) string {
+	return contextkeys.ExtractTenantID(ctx)
+}
+
+// extractAPIKey extracts the raw API key from context or headers.
+// Deprecated: Use extractAPIKeyHash() instead for security.
+// This method is kept for backwards compatibility where the raw key is needed.
 func (s *Server) extractAPIKey(ctx context.Context) string {
-	// TODO: Extract from Authorization header or x-everstack-api-key
-	// For now, return a placeholder
-	return "api_key_placeholder"
+	// Try to get API key from gRPC metadata headers
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		apiKeyHeaders := []string{common.EverstackAPIKey}
+		for _, header := range apiKeyHeaders {
+			if values := md.Get(header); len(values) > 0 && values[0] != "" {
+				return values[0]
+			}
+		}
+	}
+	return ""
 }

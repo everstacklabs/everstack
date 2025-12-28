@@ -89,6 +89,19 @@ func (s *spanHandleImpl) SetError(err error) {
 	}
 }
 
+// SetWarning records a non-critical error/warning on the span without setting error status.
+// This is used for cache misses or fallback scenarios where the error is expected.
+func (s *spanHandleImpl) SetWarning(err error) {
+	if err != nil {
+		// Record the error as an event but don't set status to Error
+		s.span.RecordError(err)
+		// Set status to Ok with a warning message (cache failures are non-critical)
+		s.span.SetStatus(codes.Ok, "warning: "+err.Error())
+		// Add an attribute to indicate this was a warning
+		s.span.SetAttributes(attribute.Bool("warning", true))
+	}
+}
+
 // SetSuccess sets the span status to success.
 func (s *spanHandleImpl) SetSuccess() {
 	s.span.SetStatus(codes.Ok, "success")

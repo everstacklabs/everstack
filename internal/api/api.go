@@ -1,8 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -322,6 +325,10 @@ func (a *API) healthHandler() http.Handler {
 	handler.HandleFunc("/ratelimit/status", handlers.RateLimitStatusHandler)
 	handler.HandleFunc("/ratelimit/subscribe", handlers.RateLimitSubscribeHandler)
 
+	// Add provider health endpoints
+	handler.HandleFunc("/health/providers", handlers.ProviderHealthHandler)
+	handler.HandleFunc("/health/providers/", handlers.ProviderHealthByNameHandler)
+
 	return handler
 }
 
@@ -383,6 +390,8 @@ func jsonCompatForConnectPaths(next http.Handler, gw http.Handler) http.Handler 
 					mapped = "/v1/chat/completions"
 				case strings.HasSuffix(p, "/Embeddings"):
 					mapped = "/v1/embeddings"
+					// Transform embeddings request: extract text from messages if input is empty
+					r = transformEmbeddingsRequest(r)
 				}
 				if mapped != "" {
 					// Clone the request and rewrite the path
@@ -395,6 +404,122 @@ func jsonCompatForConnectPaths(next http.Handler, gw http.Handler) http.Handler 
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// transformEmbeddingsRequest transforms an embeddings request to extract text from messages
+// if the input field is empty. This provides consistency with the ChatCompletion API format.
+// Also extracts model from messages if not at root level.
+func transformEmbeddingsRequest(r *http.Request) *http.Request {
+	if r.Body == nil {
+		return r
+	}
+
+	// Read the body
+	bodyBytes, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	if err != nil {
+		// Restore original body and return
+		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		return r
+	}
+
+	// Parse JSON to check for messages
+	var reqData map[string]interface{}
+	if err := json.Unmarshal(bodyBytes, &reqData); err != nil {
+		// Not valid JSON, restore and return
+		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		return r
+	}
+
+	// Check if input is empty/missing and messages exist
+	input, hasInput := reqData["input"].(string)
+	messages, hasMessages := reqData["messages"].([]interface{})
+	rootModel, hasRootModel := reqData["model"].(string)
+
+	modified := false
+
+	if hasMessages && len(messages) > 0 {
+		// Extract text from messages (concatenate all user message content)
+		var textParts []string
+		var extractedModel string
+
+		for _, msg := range messages {
+			msgMap, ok := msg.(map[string]interface{})
+			if !ok {
+				continue
+			}
+
+			// Extract model from message if not at root level
+			if !hasRootModel || rootModel == "" {
+				if msgModel, ok := msgMap["model"].(string); ok && msgModel != "" {
+					extractedModel = msgModel
+				}
+			}
+
+			// Check role - prefer user messages but accept any
+			role, _ := msgMap["role"].(string)
+			// Accept ROLE_USER, user, ROLE_ASSISTANT, assistant, etc.
+			isUserMessage := strings.Contains(strings.ToLower(role), "user")
+
+			// Extract content
+			content := msgMap["content"]
+			switch c := content.(type) {
+			case string:
+				// Simple string content
+				if isUserMessage || len(textParts) == 0 {
+					textParts = append(textParts, c)
+				}
+			case []interface{}:
+				// Array of content parts (OpenAI format)
+				for _, part := range c {
+					partMap, ok := part.(map[string]interface{})
+					if !ok {
+						continue
+					}
+					// Check for text type
+					partType, _ := partMap["type"].(string)
+					if partType == "text" {
+						if text, ok := partMap["text"].(string); ok && text != "" {
+							if isUserMessage || len(textParts) == 0 {
+								textParts = append(textParts, text)
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// Set model if extracted from messages
+		if extractedModel != "" && (!hasRootModel || rootModel == "") {
+			reqData["model"] = extractedModel
+			modified = true
+		}
+
+		// Set input if we extracted text and input was empty
+		if len(textParts) > 0 && (!hasInput || input == "") {
+			reqData["input"] = strings.Join(textParts, " ")
+			modified = true
+		}
+
+		// Remove messages field (not needed by proto)
+		if modified {
+			delete(reqData, "messages")
+			delete(reqData, "stream") // Also remove stream field if present
+		}
+	}
+
+	if modified {
+		// Re-serialize
+		newBody, err := json.Marshal(reqData)
+		if err == nil {
+			bodyBytes = newBody
+		}
+	}
+
+	// Restore body with possibly modified content
+	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	r.ContentLength = int64(len(bodyBytes))
+	return r
 }
 
 type ValidationFunction func(ctx context.Context) error

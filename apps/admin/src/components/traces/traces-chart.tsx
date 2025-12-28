@@ -78,7 +78,9 @@ function groupTracesByTimeInterval(
         if (!bucket) return
 
         bucket.total++
-        const hasError = (trace as any).errorCount > 0 || trace.status === 'error'
+        // Determine error status based on root span status only
+        // errorCount includes non-critical errors (like cache misses) which shouldn't mark the trace as failed
+        const hasError = trace.status?.toUpperCase() === 'ERROR'
         hasError ? bucket.error++ : bucket.success++
     })
 

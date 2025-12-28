@@ -40,13 +40,14 @@ func startGatewayServer(ctx context.Context, config *validator.Config, configPat
 		router.Handle("/debug/pprof/allocs", pprof.Handler("allocs"))
 	}
 
-	// Register fast-path metrics endpoints (before API initialization to bypass CORS/auth)
-	// These endpoints are for monitoring tools (Prometheus) and should not require authentication
-	logger.Info("Registering fast-path metrics endpoints (no auth required)")
-	router.HandleFunc("/metrics/fastpath", handlers.FastPathMetricsHandler).Methods("GET")
-	router.HandleFunc("/debug/fastpath/stats", handlers.FastPathStatsHandler).Methods("GET")
-	router.HandleFunc("/debug/fastpath/health", handlers.FastPathHealthHandler).Methods("GET")
-
+	if viper.GetBool("fastpath") {
+		// Register fast-path metrics endpoints (before API initialization to bypass CORS/auth)
+		// These endpoints are for monitoring tools (Prometheus) and should not require authentication
+		logger.Info("Registering fast-path metrics endpoints (no auth required)")
+		router.HandleFunc("/metrics/fastpath", handlers.FastPathMetricsHandler).Methods("GET")
+		router.HandleFunc("/debug/fastpath/stats", handlers.FastPathStatsHandler).Methods("GET")
+		router.HandleFunc("/debug/fastpath/health", handlers.FastPathHealthHandler).Methods("GET")
+	}
 	_, err = startAPI(ctx, config, configPath, embeddedDefaults, router)
 	if err != nil {
 		return err

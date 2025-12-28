@@ -212,8 +212,10 @@ func (i *APIKeyConnectInterceptor) errorWithCorrelation(code connect.Code, err e
 // WrapUnary implements connect.Interceptor for unary RPCs.
 func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
 		proc := req.Spec().Procedure
+		// Detect endpoint type from procedure and generate appropriate correlation ID
+		endpoint := correlation.DetectEndpointFromProcedure(proc)
+		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
 		// Validate API key
 		if err := i.validateAPIKey(ctx, req.Header(), proc, correlationID); err != nil {
 			return nil, err
@@ -239,8 +241,10 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 // WrapStreaming implements connect.Interceptor for streaming RPCs.
 func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
 		proc := conn.Spec().Procedure
+		// Detect endpoint type from procedure and generate appropriate correlation ID
+		endpoint := correlation.DetectEndpointFromProcedure(proc)
+		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
 		// Validate API key
 		if err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID); err != nil {
 			return err
@@ -252,7 +256,9 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 // WrapStreamingClient implements connect.Interceptor for client-side streaming.
 func (i *APIKeyConnectInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
 	return func(ctx context.Context, spec connect.Spec) connect.StreamingClientConn {
-		ctx, _ = correlation.EnsureCorrelationID(ctx)
+		// Detect endpoint type from procedure and generate appropriate correlation ID
+		endpoint := correlation.DetectEndpointFromProcedure(spec.Procedure)
+		ctx, _ = correlation.EnsureEndpointCorrelationID(ctx, endpoint)
 		return next(ctx, spec)
 	}
 }
@@ -260,8 +266,10 @@ func (i *APIKeyConnectInterceptor) WrapStreamingClient(next connect.StreamingCli
 // WrapStreamingHandler implements connect.Interceptor for server-side streaming.
 func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-		ctx, correlationID := correlation.EnsureCorrelationID(ctx)
 		proc := conn.Spec().Procedure
+		// Detect endpoint type from procedure and generate appropriate correlation ID
+		endpoint := correlation.DetectEndpointFromProcedure(proc)
+		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
 
 		// Validate API key
 		if err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID); err != nil {

@@ -119,12 +119,13 @@ const (
 // FastPathMetrics holds aggregated metrics for the fast-path gateway.
 type FastPathMetrics struct {
 	// Per-stage latency histograms (microseconds)
-	authHist      *histogram
-	routingHist   *histogram
-	cacheHist     *histogram
-	semanticHist  *histogram
-	streamingHist *histogram
-	totalHist     *histogram
+	authHist       *histogram
+	routingHist    *histogram
+	cacheHist      *histogram
+	semanticHist   *histogram
+	streamingHist  *histogram
+	totalHist      *histogram
+	embeddingsHist *histogram
 
 	// Counters
 	authCacheHits       atomic.Uint64
@@ -137,9 +138,19 @@ type FastPathMetrics struct {
 	semanticCacheMisses atomic.Uint64
 
 	// Request counters
-	totalRequests    atomic.Uint64
-	fastPathRequests atomic.Uint64
-	legacyRequests   atomic.Uint64
+	totalRequests      atomic.Uint64
+	fastPathRequests   atomic.Uint64
+	legacyRequests     atomic.Uint64
+	embeddingsRequests atomic.Uint64
+
+	// Token counters
+	inputTokens  atomic.Uint64
+	outputTokens atomic.Uint64
+
+	// Cost tracking (in microdollars for precision)
+	inputCostMicros   atomic.Uint64
+	outputCostMicros  atomic.Uint64
+	costSavingsMicros atomic.Uint64
 }
 
 var globalMetrics = newFastPathMetrics()
@@ -147,12 +158,13 @@ var globalMetrics = newFastPathMetrics()
 func newFastPathMetrics() *FastPathMetrics {
 	return &FastPathMetrics{
 		// Buckets in microseconds: 1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000
-		authHist:      newHistogram([]float64{1, 5, 10, 25, 50, 100, 250, 500, 1000}),
-		routingHist:   newHistogram([]float64{1, 5, 10, 25, 50}),
-		cacheHist:     newHistogram([]float64{10, 25, 50, 100, 250, 500, 1000}),
-		semanticHist:  newHistogram([]float64{100, 250, 500, 1000, 2500, 5000}), // Semantic is slower than exact
-		streamingHist: newHistogram([]float64{10, 25, 50, 100, 250, 500}),
-		totalHist:     newHistogram([]float64{100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000}),
+		authHist:       newHistogram([]float64{1, 5, 10, 25, 50, 100, 250, 500, 1000}),
+		routingHist:    newHistogram([]float64{1, 5, 10, 25, 50}),
+		cacheHist:      newHistogram([]float64{10, 25, 50, 100, 250, 500, 1000}),
+		semanticHist:   newHistogram([]float64{100, 250, 500, 1000, 2500, 5000}), // Semantic is slower than exact
+		streamingHist:  newHistogram([]float64{10, 25, 50, 100, 250, 500}),
+		totalHist:      newHistogram([]float64{100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000}),
+		embeddingsHist: newHistogram([]float64{50000, 100000, 250000, 500000, 1000000, 2500000}), // Embeddings in microseconds (50ms-2.5s)
 	}
 }
 
@@ -227,6 +239,35 @@ func RecordLegacyRequest() {
 	globalMetrics.legacyRequests.Add(1)
 }
 
+// RecordEmbeddingsRequest increments the embeddings request counter.
+func RecordEmbeddingsRequest(latencyUs int64) {
+	globalMetrics.embeddingsRequests.Add(1)
+	globalMetrics.embeddingsHist.observe(float64(latencyUs))
+}
+
+// RecordTokens records input and output token counts.
+func RecordTokens(input, output int64) {
+	if input > 0 {
+		globalMetrics.inputTokens.Add(uint64(input))
+	}
+	if output > 0 {
+		globalMetrics.outputTokens.Add(uint64(output))
+	}
+}
+
+// RecordCost records cost in USD (will be converted to microdollars internally).
+func RecordCost(inputCostUSD, outputCostUSD, savingsUSD float64) {
+	if inputCostUSD > 0 {
+		globalMetrics.inputCostMicros.Add(uint64(inputCostUSD * 1e6))
+	}
+	if outputCostUSD > 0 {
+		globalMetrics.outputCostMicros.Add(uint64(outputCostUSD * 1e6))
+	}
+	if savingsUSD > 0 {
+		globalMetrics.costSavingsMicros.Add(uint64(savingsUSD * 1e6))
+	}
+}
+
 // MetricsSnapshot contains a point-in-time snapshot of all metrics.
 type MetricsSnapshot struct {
 	// Latency percentiles (microseconds)
@@ -235,6 +276,7 @@ type MetricsSnapshot struct {
 	CacheP50, CacheP99            float64
 	StreamingP50, StreamingP99    float64
 	TotalP50, TotalP99, TotalP999 float64
+	EmbeddingsP50, EmbeddingsP99  float64
 
 	// Cache hit ratios
 	AuthCacheHitRatio   float64
@@ -242,10 +284,20 @@ type MetricsSnapshot struct {
 	ExactCacheHitRatio  float64
 
 	// Request counts
-	TotalRequests    uint64
-	FastPathRequests uint64
-	LegacyRequests   uint64
-	FastPathRatio    float64
+	TotalRequests      uint64
+	FastPathRequests   uint64
+	LegacyRequests     uint64
+	EmbeddingsRequests uint64
+	FastPathRatio      float64
+
+	// Token counts
+	InputTokens  uint64
+	OutputTokens uint64
+
+	// Cost (in USD)
+	InputCostUSD   float64
+	OutputCostUSD  float64
+	CostSavingsUSD float64
 }
 
 // GetMetricsSnapshot returns a snapshot of all fast-path metrics.
@@ -263,21 +315,29 @@ func GetMetricsSnapshot() MetricsSnapshot {
 	legacy := m.legacyRequests.Load()
 
 	snapshot := MetricsSnapshot{
-		AuthP50:          m.authHist.percentile(0.50),
-		AuthP99:          m.authHist.percentile(0.99),
-		AuthP999:         m.authHist.percentile(0.999),
-		RoutingP50:       m.routingHist.percentile(0.50),
-		RoutingP99:       m.routingHist.percentile(0.99),
-		CacheP50:         m.cacheHist.percentile(0.50),
-		CacheP99:         m.cacheHist.percentile(0.99),
-		StreamingP50:     m.streamingHist.percentile(0.50),
-		StreamingP99:     m.streamingHist.percentile(0.99),
-		TotalP50:         m.totalHist.percentile(0.50),
-		TotalP99:         m.totalHist.percentile(0.99),
-		TotalP999:        m.totalHist.percentile(0.999),
-		TotalRequests:    total,
-		FastPathRequests: fastPath,
-		LegacyRequests:   legacy,
+		AuthP50:            m.authHist.percentile(0.50),
+		AuthP99:            m.authHist.percentile(0.99),
+		AuthP999:           m.authHist.percentile(0.999),
+		RoutingP50:         m.routingHist.percentile(0.50),
+		RoutingP99:         m.routingHist.percentile(0.99),
+		CacheP50:           m.cacheHist.percentile(0.50),
+		CacheP99:           m.cacheHist.percentile(0.99),
+		StreamingP50:       m.streamingHist.percentile(0.50),
+		StreamingP99:       m.streamingHist.percentile(0.99),
+		TotalP50:           m.totalHist.percentile(0.50),
+		TotalP99:           m.totalHist.percentile(0.99),
+		TotalP999:          m.totalHist.percentile(0.999),
+		EmbeddingsP50:      m.embeddingsHist.percentile(0.50),
+		EmbeddingsP99:      m.embeddingsHist.percentile(0.99),
+		TotalRequests:      total,
+		FastPathRequests:   fastPath,
+		LegacyRequests:     legacy,
+		EmbeddingsRequests: m.embeddingsRequests.Load(),
+		InputTokens:        m.inputTokens.Load(),
+		OutputTokens:       m.outputTokens.Load(),
+		InputCostUSD:       float64(m.inputCostMicros.Load()) / 1e6,
+		OutputCostUSD:      float64(m.outputCostMicros.Load()) / 1e6,
+		CostSavingsUSD:     float64(m.costSavingsMicros.Load()) / 1e6,
 	}
 
 	// Calculate hit ratios

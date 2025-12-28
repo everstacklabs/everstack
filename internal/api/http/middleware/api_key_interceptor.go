@@ -54,16 +54,17 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
-		// Generate correlation ID for this request
+		// Detect endpoint type from path and generate appropriate correlation ID
+		path := r.URL.Path
+		endpoint := correlation.DetectEndpointFromPath(path)
 		corrStart := time.Now()
-		ctx, correlationID := correlation.EnsureCorrelationID(r.Context())
+		ctx, correlationID := correlation.EnsureEndpointCorrelationID(r.Context(), endpoint)
 		r = r.WithContext(ctx)
 		corrDuration := time.Since(corrStart)
 
 		// Add correlation ID to response headers
 		w.Header().Set(correlation.CorrelationIDHeader, correlationID)
 
-		path := r.URL.Path
 		if i.policy != nil && i.policy.ShouldBypassPath(path) {
 			logger.WithFields(map[string]interface{}{
 				"path":           path,

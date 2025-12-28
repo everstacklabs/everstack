@@ -60,23 +60,66 @@ func NewCacheManager(cfg validator.CacheConfig, router Router) (*CacheManager, e
 	).Info("Exact cache initialized")
 
 	// Initialize semantic cache if enabled
-	// Uses MinHash-based similarity (local, no external API calls)
-	// This ensures chat/completion endpoints never call embedding APIs
 	var semanticCache SemanticCacheInterface
 	if cfg.Semantic.Enabled {
-		// Use MinHash-based semantic cache - purely local, no embedding API calls
-		minHashCache := NewSemanticCache(SemanticCacheConfig{
-			MaxEntries:  cfg.Semantic.MaxEntries,
-			TTL:         cfg.Semantic.TTL,
-			MinHash:     DefaultMinHashConfig(),
-			NumLSHBands: 20, // Optimized for ~25% similarity threshold
-		})
-		semanticCache = NewSemanticCacheAdapter(minHashCache)
-		logger.WithFields(
-			"max_entries", cfg.Semantic.MaxEntries,
-			"ttl", cfg.Semantic.TTL,
-			"type", "minhash",
-		).Info("Semantic cache initialized (MinHash-based, no external API calls)")
+		backend := cfg.Semantic.Backend
+		if backend == "" {
+			backend = "memory" // Default to memory if not specified
+		}
+
+		// Decide which semantic cache implementation to use based on backend config
+		useRedis := false
+		if backend == "redis" || backend == "auto" {
+			// Use Redis vector store if available
+			if redisClient != nil && redisClient.IsConnected() && cfg.Redis.Search.Enabled {
+				useRedis = true
+			} else if backend == "redis" {
+				logger.Warn("Redis backend requested but Redis is not available or RedisSearch not enabled, falling back to memory")
+			}
+		}
+
+		if useRedis {
+			// Use SemanticCacheV2 with Redis vector store and embeddings
+			v2Cache, err := NewSemanticCacheV2(cfg.Semantic, redisClient, router)
+			if err != nil {
+				logger.WithError(err).Warn("Failed to initialize SemanticCacheV2, falling back to MinHash")
+				// Fallback to MinHash
+				minHashCache := NewSemanticCache(SemanticCacheConfig{
+					MaxEntries:  cfg.Semantic.MaxEntries,
+					TTL:         cfg.Semantic.TTL,
+					MinHash:     DefaultMinHashConfig(),
+					NumLSHBands: 20,
+				})
+				semanticCache = NewSemanticCacheAdapter(minHashCache)
+				logger.WithFields(
+					"max_entries", cfg.Semantic.MaxEntries,
+					"ttl", cfg.Semantic.TTL,
+					"type", "minhash",
+				).Info("Semantic cache initialized (MinHash fallback)")
+			} else {
+				semanticCache = v2Cache
+				logger.WithFields(
+					"max_entries", cfg.Semantic.MaxEntries,
+					"ttl", cfg.Semantic.TTL,
+					"type", "embedding+redis",
+					"model", cfg.Semantic.Embedding.Model,
+				).Info("Semantic cache initialized (SemanticCacheV2 with Redis vector store)")
+			}
+		} else {
+			// Use MinHash-based semantic cache - purely local, no embedding API calls
+			minHashCache := NewSemanticCache(SemanticCacheConfig{
+				MaxEntries:  cfg.Semantic.MaxEntries,
+				TTL:         cfg.Semantic.TTL,
+				MinHash:     DefaultMinHashConfig(),
+				NumLSHBands: 20, // Optimized for ~25% similarity threshold
+			})
+			semanticCache = NewSemanticCacheAdapter(minHashCache)
+			logger.WithFields(
+				"max_entries", cfg.Semantic.MaxEntries,
+				"ttl", cfg.Semantic.TTL,
+				"type", "minhash",
+			).Info("Semantic cache initialized (MinHash-based, no external API calls)")
+		}
 	}
 
 	return &CacheManager{
@@ -102,12 +145,19 @@ func (cm *CacheManager) IsSemanticCacheEnabled() bool {
 	return cm.semanticCache != nil
 }
 
-// SetSemanticCacheTracingHooks is a no-op for MinHash-based cache.
-// MinHash caching doesn't make external API calls, so no tracing hooks are needed.
-// This method exists for API compatibility but does nothing.
+// SetSemanticCacheTracingHooks sets tracing hooks for the semantic cache.
+// This is only relevant for SemanticCacheV2 (embedding-based) which makes external API calls.
+// For MinHash-based cache, this is a no-op.
 func (cm *CacheManager) SetSemanticCacheTracingHooks(hooks TracingHooks) {
-	// No-op: MinHash-based semantic cache doesn't make external calls
-	// If we ever switch back to embedding-based cache, this would set hooks on SemanticCacheV2
+	if cm.semanticCache == nil {
+		return
+	}
+
+	// Check if the semantic cache is SemanticCacheV2 (supports tracing hooks)
+	if v2Cache, ok := cm.semanticCache.(*SemanticCacheV2); ok {
+		v2Cache.SetTracingHooks(hooks)
+	}
+	// For MinHash-based cache (via adapter), this is a no-op
 }
 
 // GetSemanticCachedResponse looks up a semantically similar cached response

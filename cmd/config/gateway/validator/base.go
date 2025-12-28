@@ -2,6 +2,9 @@ package validator
 
 import (
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -10,6 +13,15 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/grpc/mferrors"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/spf13/viper"
+)
+
+const (
+	// RemoteConfigTimeout is the timeout for fetching remote config files
+	RemoteConfigTimeout = 30 * time.Second
+	// RemoteConfigMaxRetries is the maximum number of retries for fetching remote config
+	RemoteConfigMaxRetries = 3
+	// RemoteConfigRetryDelay is the initial delay between retries
+	RemoteConfigRetryDelay = 2 * time.Second
 )
 
 // Config represents the main gateway configuration
@@ -36,13 +48,142 @@ type DefaultConfigs struct {
 	Gateway    []byte
 }
 
-// LoadConfig loads the main configuration file
-func LoadConfig(configPath string) (*Config, error) {
-	// Read file and expand ${VAR} using process environment
-	data, err := os.ReadFile(configPath)
+// IsRemoteURL checks if the given path is a remote URL (http:// or https://)
+func IsRemoteURL(path string) bool {
+	return strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://")
+}
+
+// fetchRemoteConfig fetches configuration from a remote URL with optional bearer token authentication.
+// It supports retry logic with exponential backoff and validates TLS certificates.
+// The bearer token is read from the MF_CONFIG_AUTH_TOKEN environment variable.
+func fetchRemoteConfig(configURL string) ([]byte, error) {
+	// Validate URL scheme - only allow http/https for security
+	parsedURL, err := url.Parse(configURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read config file: %w", err)
+		return nil, fmt.Errorf("invalid config URL: %w", err)
 	}
+	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
+		return nil, fmt.Errorf("unsupported URL scheme %q: only http and https are allowed", parsedURL.Scheme)
+	}
+
+	// Create HTTP client with timeout (TLS verification is enabled by default)
+	client := &http.Client{
+		Timeout: RemoteConfigTimeout,
+	}
+
+	var lastErr error
+	retryDelay := RemoteConfigRetryDelay
+
+	for attempt := 0; attempt < RemoteConfigMaxRetries; attempt++ {
+		if attempt > 0 {
+			// Log retry attempt (redact any auth info from URL)
+			safeURL := redactURLAuth(configURL)
+			logger.Infof("Retrying remote config fetch (attempt %d/%d): %s", attempt+1, RemoteConfigMaxRetries, safeURL)
+			time.Sleep(retryDelay)
+			retryDelay *= 2 // Exponential backoff
+		}
+
+		data, err := doFetchRemoteConfig(client, configURL)
+		if err == nil {
+			return data, nil
+		}
+		lastErr = err
+	}
+
+	safeURL := redactURLAuth(configURL)
+	return nil, fmt.Errorf("failed to fetch remote config from %s after %d attempts: %w", safeURL, RemoteConfigMaxRetries, lastErr)
+}
+
+// doFetchRemoteConfig performs a single HTTP request to fetch the config
+func doFetchRemoteConfig(client *http.Client, configURL string) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodGet, configURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	// Add bearer token authentication if provided
+	if token := os.Getenv("MF_CONFIG_AUTH_TOKEN"); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	// Set accept header for YAML content
+	req.Header.Set("Accept", "application/x-yaml, application/yaml, text/yaml, text/plain, */*")
+	req.Header.Set("User-Agent", "Everstack/1.0")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		// Read a bit of the body for error context
+		bodyPreview := make([]byte, 256)
+		n, _ := resp.Body.Read(bodyPreview)
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(bodyPreview[:n]))
+	}
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+
+	if len(data) == 0 {
+		return nil, fmt.Errorf("received empty config from remote URL")
+	}
+
+	return data, nil
+}
+
+// redactURLAuth removes sensitive information from URLs for logging
+func redactURLAuth(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		// If we can't parse it, just return a placeholder
+		return "[invalid URL]"
+	}
+	// Redact password if present
+	if parsed.User != nil {
+		parsed.User = url.UserPassword(parsed.User.Username(), "[REDACTED]")
+	}
+	// Redact common auth query parameters
+	query := parsed.Query()
+	sensitiveParams := []string{"token", "access_token", "api_key", "apikey", "key", "secret", "password"}
+	for _, param := range sensitiveParams {
+		if query.Has(param) {
+			query.Set(param, "[REDACTED]")
+		}
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
+}
+
+// LoadConfig loads the main configuration file from a local path or remote URL.
+// It supports:
+// - Local file paths (e.g., "/app/config/gateway.yaml")
+// - Remote URLs (e.g., "https://example.com/config.yaml")
+// - Bearer token authentication via MF_CONFIG_AUTH_TOKEN environment variable
+func LoadConfig(configPath string) (*Config, error) {
+	var data []byte
+	var err error
+
+	// Check if the config path is a remote URL
+	if IsRemoteURL(configPath) {
+		safeURL := redactURLAuth(configPath)
+		logger.Infof("Loading config from remote URL: %s", safeURL)
+		data, err = fetchRemoteConfig(configPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch remote config: %w", err)
+		}
+	} else {
+		// Read from local file
+		data, err = os.ReadFile(configPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read config file: %w", err)
+		}
+	}
+
+	// Expand ${VAR} using process environment
 	expanded, err := envsubst.EvalEnv(string(data))
 	if err != nil {
 		return nil, fmt.Errorf("failed to expand environment variables in config: %w", err)

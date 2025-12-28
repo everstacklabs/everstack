@@ -4,7 +4,9 @@ import (
 	"context"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/providers/health"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
@@ -90,6 +92,11 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	start := time.Now()
 	resp, err := m.provider.Chat(ctx, req)
 	latencyMs := time.Since(start).Milliseconds()
+
+	// Record health metrics (skip for internal calls like semantic cache embeddings)
+	if !contextkeys.IsInternalCall(ctx) {
+		health.RecordRequest(m.provider.Name(), latencyMs, err)
+	}
 
 	// Record response metrics
 	if err != nil {
@@ -306,6 +313,12 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 
 // Embed wraps the provider's Embed method with tracing
 func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
+	// Skip tracing entirely for internal calls (like semantic cache embedding generation)
+	// These should not appear in the request journey
+	if contextkeys.IsInternalCall(ctx) {
+		return m.provider.Embed(ctx, req)
+	}
+
 	// Check if provider tracing is enabled
 	config := telemetry.GetGlobalTracingConfig()
 	if config == nil || !config.TraceProviderCalls {
@@ -329,18 +342,73 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	span.SetAttributes(
 		attribute.String("llm.operation", "embeddings"),
 		attribute.String("llm.request.model", req.Model),
-		attribute.Int("llm.embeddings.input_count", len(req.Input)),
+		attribute.Int("llm.embeddings.input_length", len(req.Input)),
 	)
+
+	// Add provider call start event
+	telemetry.AddSpanEvent(span, attrs.EventProviderCallStart,
+		attribute.String("provider", m.provider.Name()),
+		attribute.String("model", req.Model),
+		attribute.String("operation", "embeddings"))
 
 	// Call actual provider
 	start := time.Now()
 	resp, err := m.provider.Embed(ctx, req)
 	latencyMs := time.Since(start).Milliseconds()
 
+	// Record health metrics (skip for internal calls like semantic cache embeddings)
+	if !contextkeys.IsInternalCall(ctx) {
+		health.RecordRequest(m.provider.Name(), latencyMs, err)
+	}
+
 	if err != nil {
+		// Add provider call complete event with error
+		telemetry.AddSpanEvent(span, attrs.EventProviderCallComplete,
+			attribute.Int64("latency_ms", latencyMs),
+			attribute.Bool("success", false),
+			attribute.String("error", err.Error()))
+
 		telemetry.RecordError(span, err)
 		return gw.EmbeddingsResponse{}, err
 	}
+
+	// Estimate tokens for embeddings (approximate: ~4 chars per token)
+	estimatedTokens := len(req.Input) / 4
+	if estimatedTokens < 1 {
+		estimatedTokens = 1
+	}
+
+	// Set usage in response if not already set
+	if resp.Usage == nil {
+		resp.Usage = &gw.Usage{
+			PromptTokens: estimatedTokens,
+			TotalTokens:  estimatedTokens,
+		}
+	}
+
+	// Calculate and record costs if calculator available
+	if m.costCalculator != nil {
+		breakdown := m.costCalculator.Calculate(
+			m.provider.Name(),
+			req.Model,
+			int64(resp.Usage.PromptTokens),
+			0, // No output tokens for embeddings
+		)
+		attrs.SetLLMCost(span, breakdown.InputCost, 0, breakdown.TotalCost)
+	}
+
+	// Record token usage
+	attrs.SetLLMTokens(span,
+		int64(resp.Usage.PromptTokens),
+		0,
+		int64(resp.Usage.TotalTokens),
+	)
+
+	// Add provider call complete event
+	telemetry.AddSpanEvent(span, attrs.EventProviderCallComplete,
+		attribute.Int64("latency_ms", latencyMs),
+		attribute.Bool("success", true),
+		attribute.Int("input_tokens", resp.Usage.PromptTokens))
 
 	// Record success metrics
 	span.SetAttributes(

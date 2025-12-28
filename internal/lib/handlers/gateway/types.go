@@ -99,4 +99,6 @@ type EmbeddingsRequest struct {
 // EmbeddingsResponse is a normalized embedding output.
 type EmbeddingsResponse struct {
 	Embedding []float64 `json:"embedding"`
+	Model     string    `json:"model,omitempty"`
+	Usage     *Usage    `json:"usage,omitempty"` // Token usage for billing
 }

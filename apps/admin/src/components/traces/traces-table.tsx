@@ -59,13 +59,32 @@ function getInputPreview(traceInput: string): string {
     }
 }
 
-// Extract first choice from output JSON
-function getOutputPreview(traceOutput: string): string {
+// Extract first choice from output JSON (handles both chat and embedding outputs)
+function getOutputPreview(traceOutput: string, isEmbedding: boolean = false): string {
     if (!traceOutput) return 'N/A'
+    
+    // If this is a pre-formatted embedding summary string, display it directly
+    if (isEmbedding || traceOutput.includes('dim') || traceOutput.includes('Embedding')) {
+        // Check if it's already a formatted string like "[1536 dim, ‖v‖=1.00, hash:abc123]"
+        if (traceOutput.startsWith('[') && traceOutput.includes('dim')) {
+            return truncateText(traceOutput, 60)
+        }
+    }
+    
     try {
-        const choices = JSON.parse(traceOutput)
-        if (Array.isArray(choices) && choices.length > 0) {
-            const firstChoice = choices[0]
+        const parsed = JSON.parse(traceOutput)
+        
+        // Check if this is an embedding output (has dimension/magnitude/hash)
+        if (parsed.dimension || parsed.magnitude || parsed.hash) {
+            const dim = parsed.dimension || 'N/A'
+            const mag = typeof parsed.magnitude === 'number' ? parsed.magnitude.toFixed(2) : parsed.magnitude || 'N/A'
+            const hash = parsed.hash ? parsed.hash.slice(0, 8) : ''
+            return `[${dim} dim, ‖v‖=${mag}${hash ? `, #${hash}` : ''}]`
+        }
+        
+        // Handle chat completion output
+        if (Array.isArray(parsed) && parsed.length > 0) {
+            const firstChoice = parsed[0]
             let content = firstChoice.message?.content || firstChoice.text || ''
 
             // Handle content being an object (e.g., {type: "text", text: "..."})
@@ -231,7 +250,9 @@ export const TracesTable = ({
             header: '',
             width: '20px',
             render: (trace: Trace) => {
-                const isError = (trace.status?.toUpperCase() === 'ERROR') || (trace.errorCount > 0)
+                // Determine error status based on root span status only
+                // errorCount includes non-critical errors (like cache misses) which shouldn't mark the trace as failed
+                const isError = trace.status?.toUpperCase() === 'ERROR'
                 return (
                     <div className='flex items-center justify-center'>
                         {isError ? (

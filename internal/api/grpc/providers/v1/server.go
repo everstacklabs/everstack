@@ -441,10 +441,15 @@ func (s *Server) ReloadConfig(ctx context.Context, req *connect.Request[provider
 	}
 
 	// Publish config reloaded event to trigger gateway refresh
+	// Extract user ID from context (falls back to "system" for system operations)
+	userID := contextkeys.ExtractUserID(ctx, "")
+	if userID == "anonymous" {
+		userID = "system" // Use "system" for anonymous system operations
+	}
 	event := providerEvents.ConfigReloadedEvent{
 		ProvidersSynced: len(configs),
-		UserID:          "system", // TODO: Get from context when user auth is available
-		TraceID:         "",       // TODO: Get from context when tracing is available
+		UserID:          userID,
+		TraceID:         "", // TODO: Get from context when tracing is available
 		Timestamp:       time.Now(),
 	}
 

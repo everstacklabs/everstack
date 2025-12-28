@@ -146,7 +146,9 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	}
 
 	if listQuery.CorrelationID != "" {
-		whereConditions = append(whereConditions, "SpanAttributes['correlation_id'] = ?")
+		// Use subquery to find traces where ANY span has the correlation_id
+		// This is needed because correlation_id may only exist on specific spans (e.g., gateway span)
+		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM everstack.otel_traces WHERE SpanAttributes['correlation_id'] = ?)")
 		args = append(args, listQuery.CorrelationID)
 	}
 
@@ -159,6 +161,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			max(Timestamp) as end_time,
 			maxIf(Duration, ParentSpanId = '') as total_duration,
 			countIf(lower(StatusCode) = 'error') as error_count,
+			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
 			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
 			anyIf(SpanAttributes['llm.request.model'], SpanAttributes['llm.request.model'] != '') as llm_model,
@@ -215,6 +218,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			&trace.EndTime,
 			&trace.TotalDuration,
 			&trace.ErrorCount,
+			&trace.RootStatus,
 			&trace.RequestedModel,
 			&trace.ServedModel,
 			&trace.LLMModel,
@@ -293,6 +297,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			max(Timestamp) as end_time,
 			maxIf(Duration, ParentSpanId = '') as total_duration,
 			countIf(lower(StatusCode) = 'error') as error_count,
+			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
 			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
 			anyIf(SpanAttributes['llm.request.model'], SpanAttributes['llm.request.model'] != '') as llm_model,
@@ -332,6 +337,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		&trace.EndTime,
 		&trace.TotalDuration,
 		&trace.ErrorCount,
+		&trace.RootStatus,
 		&trace.RequestedModel,
 		&trace.ServedModel,
 		&trace.LLMModel,

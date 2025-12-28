@@ -75,6 +75,8 @@ func StartProviderSpan(ctx context.Context, provider, model string, opts ...trac
 func StartEmbeddingSpan(ctx context.Context, model string, inputCount int, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
 	allOpts := []trace.SpanStartOption{
 		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeGeneration), // Embeddings are also generations
+		WithObservationLevel(ObservationLevelDefault),
 		trace.WithAttributes(
 			attribute.String(attrs.LLMOperation, "embeddings"),
 			attribute.String(attrs.LLMRequestModel, model),

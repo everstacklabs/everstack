@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -337,9 +338,10 @@ func (s *Server) GetTraceTree(
 // Helper functions to convert query models to proto messages
 
 func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
-	// Determine status based on error count
+	// Determine status based on root span's status (not error count)
+	// This ensures non-critical errors (like cache misses) don't mark the trace as failed
 	status := "success"
-	if trace.ErrorCount > 0 {
+	if strings.EqualFold(trace.RootStatus, "error") {
 		status = "error"
 	}
 

@@ -17,6 +17,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
+	fpmetrics "github.com/everstacklabs/everstack/internal/lib/handlers/gateway/metrics"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/retrypolicy"
 	"github.com/everstacklabs/everstack/internal/telemetry"
@@ -63,8 +64,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		}
 	}
 
-	// Ensure a server-side correlation ID exists for this request
-	ctx, _ = correlation.EnsureCorrelationID(ctx)
+	// Ensure a server-side correlation ID exists for this request (with chat_ prefix)
+	ctx, _ = correlation.EnsureEndpointCorrelationID(ctx, correlation.EndpointChat)
 
 	// Extract correlation ID for consistent use across all events
 	correlationID := correlation.GetCorrelationID(ctx)
@@ -509,11 +510,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 					// === RECORD FULL METRICS FOR CACHE HIT ===
 					// Calculate cost savings (the cost we avoided by using cache)
-					costSaved := metrics.CalculateCost("openai", cachedResp.Model,
+					cachedProvider := base.getProviderForModel(cachedResp.Model)
+					costSaved := metrics.CalculateCost(cachedProvider, cachedResp.Model,
 						cachedResp.Usage.PromptTokens, cachedResp.Usage.CompletionTokens, 0)
 
 					// Set cost details - actual cost is 0, savings is what we would have paid
 					attrs.SetCostDetails(span, 0, 0, costSaved.EstimatedUSD, costSaved.CarbonSavedGrams, "cached")
+
+					// Record Prometheus metrics for cache hit (cost savings, tokens still counted)
+					fpmetrics.RecordTokens(int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens))
+					fpmetrics.RecordCost(0, 0, costSaved.EstimatedUSD)
 
 					// Set root span business metrics
 					latencyMs := time.Since(startTime).Milliseconds()
@@ -619,11 +625,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 							// === RECORD FULL METRICS FOR CACHE HIT ===
 							// Calculate cost savings (the cost we avoided by using cache)
-							costSaved := metrics.CalculateCost("openai", cachedResp.Model,
+							semanticCachedProvider := base.getProviderForModel(cachedResp.Model)
+							costSaved := metrics.CalculateCost(semanticCachedProvider, cachedResp.Model,
 								cachedResp.Usage.PromptTokens, cachedResp.Usage.CompletionTokens, 0)
 
 							// Set cost details - actual cost is 0, savings is what we would have paid
 							attrs.SetCostDetails(span, 0, 0, costSaved.EstimatedUSD, costSaved.CarbonSavedGrams, "cached")
+
+							// Record Prometheus metrics for semantic cache hit
+							fpmetrics.RecordTokens(int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens))
+							fpmetrics.RecordCost(0, 0, costSaved.EstimatedUSD)
 
 							// Set root span business metrics
 							latencyMs := time.Since(startTime).Milliseconds()
@@ -747,14 +758,18 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// Capture output at trace level (root span)
 		attrs.SetTraceOutput(span, resp.Choices)
 
-		// Calculate and set cost details
-		// Note: provider should be extracted from context/config, using "openai" as placeholder
-		costDetails := metrics.CalculateCost("openai", resp.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, 0)
+		// Calculate and set cost details using the resolved provider
+		respProvider := base.getProviderForModel(resp.Model)
+		costDetails := metrics.CalculateCost(respProvider, resp.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, 0)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
+
+		// Record Prometheus metrics for tokens and cost
+		fpmetrics.RecordTokens(int64(resp.Usage.PromptTokens), int64(resp.Usage.CompletionTokens))
+		inputCostRatio := 0.3 // Roughly 30% input, 70% output for most models
+		fpmetrics.RecordCost(costDetails.EstimatedUSD*inputCostRatio, costDetails.EstimatedUSD*(1-inputCostRatio), 0)
 
 		// Set root span business metrics for easy querying
 		// Estimate input/output cost breakdown (rough estimate based on typical pricing)
-		inputCostRatio := 0.3 // Roughly 30% input, 70% output for most models
 		attrs.SetRootSpanBusinessMetrics(span,
 			costDetails.EstimatedUSD*inputCostRatio,     // cost input
 			costDetails.EstimatedUSD*(1-inputCostRatio), // cost output
@@ -1169,24 +1184,76 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	if base.router == nil {
 		base.bootstrapFromConfig()
 	}
-	// Ensure a server-side correlation ID exists for this request
-	ctx, _ = correlation.EnsureCorrelationID(ctx)
+	// Ensure a server-side correlation ID exists for this request (with emb_ prefix)
+	ctx, _ = correlation.EnsureEndpointCorrelationID(ctx, correlation.EndpointEmbeddings)
 
-	// Extract correlation ID
+	// Extract correlation ID and user context
 	correlationID := correlation.GetCorrelationID(ctx)
+	userID := base.extractUserID(ctx)
+	apiKeyHash := base.extractAPIKeyHash(ctx)
+	tenantID := base.extractTenantID(ctx)
+
+	// Extract input text - from input field or from messages
+	inputText := req.GetInput()
+	if inputText == "" && len(req.GetMessages()) > 0 {
+		// Extract text from messages (consistent with ChatCompletion format)
+		var textParts []string
+		for _, msg := range req.GetMessages() {
+			if msg.Role == gatewaypb.Role_ROLE_USER {
+				for _, part := range msg.Content {
+					if part.Type == "text" {
+						if text := part.GetText(); text != "" {
+							textParts = append(textParts, text)
+						}
+					}
+				}
+			}
+		}
+		if len(textParts) > 0 {
+			inputText = strings.Join(textParts, " ")
+		}
+	}
 
 	// Start distributed trace span for embedding request
-	ctx, span := telemetry.StartEmbeddingSpan(ctx, req.GetModel(), len(req.GetInput()),
+	ctx, span := telemetry.StartEmbeddingSpan(ctx, req.GetModel(), len(inputText),
 		telemetry.WithRequestID(correlationID),
 	)
 	defer span.End()
 
+	// Enrich trace context with metadata (similar to ChatCompletion)
+	traceCtx := telemetry.GetTraceContext(ctx)
+	traceCtx.TraceName = "Embeddings"
+	traceCtx.UserID = userID
+	traceCtx.SessionID = correlationID
+
+	// Set environment and release from environment variables or defaults
+	traceCtx.Environment = "development"
+	if env := os.Getenv("DEPLOYMENT_ENV"); env != "" {
+		traceCtx.Environment = env
+	}
+	if release := os.Getenv("APP_VERSION"); release != "" {
+		traceCtx.Release = release
+	}
+	ctx = telemetry.WithTraceContext(ctx, traceCtx)
+
+	// Add business context to span
+	attrs.SetBusinessContext(span, userID, apiKeyHash, tenantID)
+
 	startTime := time.Now()
+
+	// Start normalization span
+	normStart := time.Now()
+	ctx, normSpan := telemetry.StartRequestNormalizationSpan(ctx)
+
+	// Add span event for normalization start
+	telemetry.AddSpanEvent(normSpan, attrs.EventNormalizationStart,
+		attribute.String("input_format", "embeddings-compatible"))
 
 	model := req.GetModel()
 	if model == "" {
 		model = base.selectOmittedModel(ctx)
 		if model == "" {
+			normSpan.End()
 			err := connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider"))
 			span.RecordError(err)
 			span.SetStatus(codes.Error, "no default model configured")
@@ -1194,28 +1261,219 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 		}
 	}
 
+	// Validate input is not empty
+	if inputText == "" {
+		normSpan.End()
+		err := connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("input text is required - provide 'input' field or 'messages' array"))
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "input is required")
+		return err
+	}
+
+	// Set normalization metadata
+	normDuration := time.Since(normStart).Milliseconds()
+	attrs.SetNormalizationMetadata(normSpan, normDuration, false)
+
+	// Add span event for normalization complete
+	telemetry.AddSpanEvent(normSpan, attrs.EventNormalizationComplete,
+		attribute.Bool("output_valid", true))
+
+	normSpan.End()
+
 	// Add model to span
 	span.SetAttributes(
+		attribute.String("model.requested", model),
 		attribute.String("llm.request.model", model),
+		attribute.Int("llm.embeddings.input_length", len(inputText)),
 	)
 
-	// Primary
-	norm := gw.EmbeddingsRequest{Model: model, Input: req.GetInput()}
+	// Truncate input for logging (max 500 chars)
+	inputPreview := inputText
+	if len(inputPreview) > 500 {
+		inputPreview = inputPreview[:500] + "..."
+	}
+
+	// Set trace input (for trace-level visibility)
+	span.SetAttributes(
+		attribute.String("llm.input.preview", inputPreview),
+		attribute.Int("llm.input.chars", len(inputText)),
+	)
+
+	// Set request details on root span
+	attrs.SetRequestDetails(span, correlationID, inputPreview, "", "", len(inputText), len(inputText))
+
+	// Log request received with input preview
+	logger.WithFields(
+		"correlation_id", correlationID,
+		"model", model,
+		"user_id", userID,
+		"api_key_hash", apiKeyHash,
+		"input_length", len(inputText),
+		"input_preview", inputPreview,
+	).Info("embeddings: request received")
+
+	// Model resolution span
+	resolveStart := time.Now()
+	ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
+
+	// Validate model exists BEFORE calling provider
+	if base.router != nil {
+		provider, actualModel, err := base.router.ResolveWithContext(ctx, model)
+		resolveDuration := time.Since(resolveStart).Milliseconds()
+
+		if err != nil {
+			resolveSpan.RecordError(err)
+			resolveSpan.SetStatus(codes.Error, "model not found")
+			resolveSpan.End()
+
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "model not found")
+			return connect.NewError(connect.CodeNotFound, err)
+		}
+
+		// Set model resolution attributes
+		attrs.SetModelResolution(
+			resolveSpan,
+			model,                 // requested
+			provider.Name(),       // provider
+			actualModel.ModelName, // resolved
+			"direct",              // strategy
+			resolveDuration,       // durationMs
+			true,                  // routerEnabled
+			false,                 // fallbackAvailable
+		)
+
+		resolveSpan.SetStatus(codes.Ok, "model resolved")
+		resolveSpan.End()
+	} else {
+		resolveSpan.End()
+	}
+
+	// Primary provider call
+	norm := gw.EmbeddingsRequest{Model: model, Input: inputText}
 	resp, err := gw.HandleEmbeddings(ctx, base.router, norm)
 	if err == nil {
+		// Start response processing span
+		_, respSpan := telemetry.StartResponseProcessingSpan(ctx)
+
 		// Record success metrics
 		latencyMs := time.Since(startTime).Milliseconds()
-		span.SetAttributes(
+
+		// Get token count from response or estimate
+		inputTokens := 0
+		if resp.Usage != nil {
+			inputTokens = resp.Usage.PromptTokens
+		} else {
+			inputTokens = len(inputText) / 4
+			if inputTokens < 1 {
+				inputTokens = 1
+			}
+		}
+
+		// Calculate cost
+		providerName := base.getProviderForModel(model)
+		costDetails := metrics.CalculateCost(providerName, model, inputTokens, 0, 0)
+		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
+
+		// Calculate embedding magnitude for meaningful metrics
+		var magnitude float64
+		for _, v := range resp.Embedding {
+			magnitude += v * v
+		}
+		magnitudeRounded := float64(int(magnitude*1000)) / 1000 // Round to 3 decimals
+
+		// Set response processing attributes
+		respSpan.SetAttributes(
+			attribute.String("llm.response.model", resp.Model),
 			attribute.Int("llm.embeddings.dimension", len(resp.Embedding)),
-			attribute.Int64("latency_ms", latencyMs),
+			attribute.Float64("llm.embeddings.magnitude", magnitudeRounded),
+			attribute.Int("llm.tokens.input", inputTokens),
 		)
+
+		// Set token usage on response span
+		attrs.SetLLMTokens(respSpan, int64(inputTokens), 0, int64(inputTokens))
+
+		// Add span event for response complete
+		telemetry.AddSpanEvent(respSpan, attrs.EventResponseComplete,
+			attribute.Int("response.dimension", len(resp.Embedding)),
+			attribute.Bool("response.cached", false))
+
+		respSpan.SetStatus(codes.Ok, "response processed")
+		respSpan.End()
+
+		// Set root span attributes
+		span.SetAttributes(
+			attribute.String("model.served", resp.Model),
+			attribute.String("provider", providerName),
+			attribute.Int("llm.embeddings.dimension", len(resp.Embedding)),
+			attribute.Float64("llm.embeddings.magnitude", magnitudeRounded),
+			attribute.Int64("latency_ms", latencyMs),
+			attribute.Int("llm.tokens.input", inputTokens),
+			attribute.Bool("fallback.triggered", false),
+		)
+
+		// Set root span business metrics
+		attrs.SetRootSpanBusinessMetrics(span,
+			costDetails.EstimatedUSD, 0, costDetails.EstimatedUSD, // cost input/output/total
+			0,                            // cost savings
+			0,                            // carbon grams
+			costDetails.CarbonSavedGrams, // carbon saved
+			int64(inputTokens),           // tokens input
+			0,                            // tokens output (embeddings don't have output tokens)
+			int64(inputTokens),           // tokens total
+			latencyMs,                    // total latency
+			latencyMs,                    // TTFT (same as latency for embeddings)
+			latencyMs,                    // provider latency
+		)
+
+		// Set performance metrics
+		latencyCategory := categorizeLatency(float64(latencyMs))
+		attrs.SetPerformanceMetrics(span, float64(latencyMs), 0, 0, 0, 0, latencyCategory)
+
+		// Set trace output (embedding summary, not raw floats)
+		span.SetAttributes(
+			attribute.String("llm.output.summary", fmt.Sprintf("embedding[%d] magnitude=%.3f", len(resp.Embedding), magnitudeRounded)),
+		)
+
 		span.SetStatus(codes.Ok, "success")
 
+		// Log success with meaningful embedding summary
+		logger.WithFields(
+			"correlation_id", correlationID,
+			"model", resp.Model,
+			"user_id", userID,
+			"api_key_hash", apiKeyHash,
+			"dimensions", len(resp.Embedding),
+			"magnitude", magnitudeRounded,
+			"input_tokens", inputTokens,
+			"cost_usd", costDetails.EstimatedUSD,
+			"latency_ms", latencyMs,
+			"input_preview", inputPreview,
+		).Info("embeddings: success")
+
+		// Build OpenAI-compatible response
 		emb := make([]float32, len(resp.Embedding))
 		for i, v := range resp.Embedding {
 			emb[i] = float32(v)
 		}
-		return send(&gatewaypb.EmbeddingsResponse{Embedding: emb})
+
+		return send(&gatewaypb.EmbeddingsResponse{
+			Object: "list",
+			Data: []*gatewaypb.EmbeddingData{
+				{
+					Object:    "embedding",
+					Embedding: emb,
+					Index:     0,
+				},
+			},
+			Model: resp.Model,
+			Id:    correlationID,
+			Usage: &gatewaypb.EmbeddingsUsage{
+				PromptTokens: int32(inputTokens),
+				TotalTokens:  int32(inputTokens),
+				Cost:         &costDetails.EstimatedUSD,
+			},
+		})
 	}
 
 	// Fallbacks
@@ -1231,7 +1489,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			for _, alias := range step.Aliases {
 				al := alias
 				go func() {
-					if rr, e := gw.HandleEmbeddings(tx, base.router, gw.EmbeddingsRequest{Model: al, Input: req.GetInput()}); e == nil {
+					if rr, e := gw.HandleEmbeddings(tx, base.router, gw.EmbeddingsRequest{Model: al, Input: inputText}); e == nil {
 						select {
 						case resCh <- rr:
 						default:
@@ -1254,11 +1512,35 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 				)
 				span.SetStatus(codes.Ok, "fallback succeeded")
 
+				// Calculate tokens for fallback
+				fallbackTokens := len(inputText) / 4
+				if fallbackTokens < 1 {
+					fallbackTokens = 1
+				}
+				if rr.Usage != nil {
+					fallbackTokens = rr.Usage.PromptTokens
+				}
+
 				emb := make([]float32, len(rr.Embedding))
 				for i, v := range rr.Embedding {
 					emb[i] = float32(v)
 				}
-				return send(&gatewaypb.EmbeddingsResponse{Embedding: emb})
+				return send(&gatewaypb.EmbeddingsResponse{
+					Object: "list",
+					Data: []*gatewaypb.EmbeddingData{
+						{
+							Object:    "embedding",
+							Embedding: emb,
+							Index:     0,
+						},
+					},
+					Model: rr.Model,
+					Id:    correlationID,
+					Usage: &gatewaypb.EmbeddingsUsage{
+						PromptTokens: int32(fallbackTokens),
+						TotalTokens:  int32(fallbackTokens),
+					},
+				})
 			case <-tx.Done():
 				cancel()
 			}
@@ -1268,7 +1550,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			if alias == "" || alias == model {
 				continue
 			}
-			if rr, e := gw.HandleEmbeddings(ctx, base.router, gw.EmbeddingsRequest{Model: alias, Input: req.GetInput()}); e == nil {
+			if rr, e := gw.HandleEmbeddings(ctx, base.router, gw.EmbeddingsRequest{Model: alias, Input: inputText}); e == nil {
 				// Record fallback success
 				latencyMs := time.Since(startTime).Milliseconds()
 				span.SetAttributes(
@@ -1279,11 +1561,35 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 				)
 				span.SetStatus(codes.Ok, "fallback succeeded")
 
+				// Calculate tokens for fallback
+				fallbackTokens := len(inputText) / 4
+				if fallbackTokens < 1 {
+					fallbackTokens = 1
+				}
+				if rr.Usage != nil {
+					fallbackTokens = rr.Usage.PromptTokens
+				}
+
 				emb := make([]float32, len(rr.Embedding))
 				for i, v := range rr.Embedding {
 					emb[i] = float32(v)
 				}
-				return send(&gatewaypb.EmbeddingsResponse{Embedding: emb})
+				return send(&gatewaypb.EmbeddingsResponse{
+					Object: "list",
+					Data: []*gatewaypb.EmbeddingData{
+						{
+							Object:    "embedding",
+							Embedding: emb,
+							Index:     0,
+						},
+					},
+					Model: rr.Model,
+					Id:    correlationID,
+					Usage: &gatewaypb.EmbeddingsUsage{
+						PromptTokens: int32(fallbackTokens),
+						TotalTokens:  int32(fallbackTokens),
+					},
+				})
 			}
 		}
 	}

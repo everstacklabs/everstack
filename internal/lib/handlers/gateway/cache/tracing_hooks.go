@@ -32,6 +32,10 @@ type SpanHandle interface {
 	// SetError records an error on the span and sets error status.
 	SetError(err error)
 
+	// SetWarning records a non-critical error/warning on the span without setting error status.
+	// Use this for cache misses or fallback scenarios where the error is expected.
+	SetWarning(err error)
+
 	// SetSuccess sets the span status to success.
 	SetSuccess()
 }
@@ -58,4 +62,5 @@ type noopSpanHandle struct{}
 func (n *noopSpanHandle) End()                                       {}
 func (n *noopSpanHandle) SetAttributes(attrs map[string]interface{}) {}
 func (n *noopSpanHandle) SetError(err error)                         {}
+func (n *noopSpanHandle) SetWarning(err error)                       {}
 func (n *noopSpanHandle) SetSuccess()                                {}

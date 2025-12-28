@@ -160,7 +160,9 @@ func (c *SemanticCacheV2) Get(ctx context.Context, query string) (*CachedRespons
 		searchCtx, searchSpan := c.tracingHooks.StartSearchSpan(ctx, "redis")
 		results, err := c.vectorStore.Search(searchCtx, embedding, 5, c.config.SimilarityThreshold)
 		if err != nil {
-			searchSpan.SetError(err)
+			// Use SetWarning instead of SetError - cache failures are non-critical
+			// The request will continue with fallback to provider
+			searchSpan.SetWarning(err)
 			searchSpan.End()
 
 			logger.WithError(err).Warn("Vector search failed, falling back to memory cache")

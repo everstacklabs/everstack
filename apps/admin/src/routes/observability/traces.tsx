@@ -245,9 +245,10 @@ function Traces() {
             const findTraceByCorrelationId = async () => {
                 try {
                     const fromTime = timestampFromDate(new Date(stableFrom))
+                    const toTime = timestampFromDate(new Date(stableTo))
                     const request = create(ListTracesRequestSchema, {
                         from: fromTime,
-                        to: undefined,
+                        to: toTime,
                         limit: 1,
                         offset: 0,
                         tenantId: '',
@@ -278,7 +279,7 @@ function Traces() {
 
             findTraceByCorrelationId()
         }
-    }, [search.correlationId, search.trace, isLoading, navigate, stableFrom])
+    }, [search.correlationId, search.trace, isLoading, navigate, stableFrom, stableTo])
 
     // Only show loading if we're fetching AND don't have any data (prevents flash with cached data)
     // Also ensure we don't show loading if we have cached data or if we're in live mode
@@ -287,10 +288,12 @@ function Traces() {
     const [activeChart, setActiveChart] = useState<'total' | 'success' | 'error'>('total')
 
     const totals = useMemo(() => {
+        // Determine error status based on root span status only
+        // errorCount includes non-critical errors (like cache misses) which shouldn't mark the trace as failed
         return {
             total: sortedTraces.length,
-            success: sortedTraces.filter(t => !(t as any).errorCount && t.status !== 'error').length,
-            error: sortedTraces.filter(t => (t as any).errorCount > 0 || t.status === 'error').length,
+            success: sortedTraces.filter(t => t.status?.toUpperCase() !== 'ERROR').length,
+            error: sortedTraces.filter(t => t.status?.toUpperCase() === 'ERROR').length,
         }
     }, [sortedTraces])
 

@@ -51,4 +51,9 @@ const (
 	EverstackActualModel     = "x-mf-actual-model"
 	EverstackFallbackReason  = "x-mf-fallback-reason"
 	EverstackFallbackAttempt = "x-mf-fallback-attempt"
+	EverstackUserID          = "x-mf-user-id"
+	EverstackTenantID        = "x-mf-tenant-id"
+	EverstackAPIKeyHash      = "x-mf-api-key-hash"
+	EverstackAPIKey          = "x-mf-api-key"
+	EverstackOrgID           = "x-mf-org-id"
 )

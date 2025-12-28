@@ -2,9 +2,14 @@ package logging
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"math"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -211,20 +216,37 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 
 // Embed wraps the provider's Embed method with structured logging
 func (m *LoggingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
+	// Skip logging for internal calls (like semantic cache embedding generation)
+	// These should not appear in the request journey logs
+	if contextkeys.IsInternalCall(ctx) {
+		return m.provider.Embed(ctx, req)
+	}
+
 	start := time.Now()
 	cid := correlation.GetCorrelationID(ctx)
 	providerName := m.provider.Name()
 
-	// Log embedding request issued
+	// Truncate input for logging (max 500 chars like ChatCompletion)
+	inputPreview := req.Input
+	if len(inputPreview) > 500 {
+		inputPreview = inputPreview[:500] + "..."
+	}
+
+	// Build request payload for log extraction (same structure as Chat)
+	requestPayload := m.buildEmbeddingRequestPayload(providerName, req.Model, inputPreview, cid)
+
+	// Log embedding request with clear input message
 	logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventProviderRequestIssued).
+		WithPayload(requestPayload).
 		SetFields(
+			"correlation_id", cid,
 			"provider", providerName,
 			"model", req.Model,
-			"input_count", len(req.Input),
 			"command_type", "Embeddings",
-			"correlation_id", cid,
-		).Info("provider embedding request issued")
+			"input", inputPreview,
+			"input_chars", len(req.Input),
+		).Info(fmt.Sprintf("[%s] Embedding request: \"%s\"", cid, truncateForLog(inputPreview, 100)))
 
 	// Call the actual provider
 	resp, err := m.provider.Embed(ctx, req)
@@ -234,27 +256,140 @@ func (m *LoggingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 		logger.WithCategory(logger.CategoryOperational).
 			WithLogEvent(logger.EventProviderError).
 			SetFields(
-				"provider", providerName,
-				"error", err.Error(),
 				"correlation_id", cid,
+				"provider", providerName,
+				"model", req.Model,
+				"input", inputPreview,
+				"error", err.Error(),
 				"latency_ms", latencyMs,
-			).Error("provider embedding request failed")
+			).Error(fmt.Sprintf("[%s] Embedding failed: %s", cid, err.Error()))
 
 		return gw.EmbeddingsResponse{}, err
 	}
 
-	// Log embedding response received
+	// Calculate embedding summary for meaningful logging
+	embSummary := summarizeEmbedding(resp.Embedding)
+
+	// Get token usage if available
+	promptTokens := 0
+	if resp.Usage != nil {
+		promptTokens = resp.Usage.PromptTokens
+	}
+
+	// Create a meaningful output description
+	outputDescription := formatEmbeddingOutput(embSummary)
+
+	// Build response payload for log extraction
+	responsePayload := m.buildEmbeddingResponsePayload(providerName, resp.Model, embSummary, promptTokens, cid, latencyMs)
+
+	// Log embedding response with meaningful output description
 	logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventProviderResponseReceived).
+		WithPayload(responsePayload).
 		SetFields(
-			"provider", providerName,
 			"correlation_id", cid,
+			"provider", providerName,
+			"model", resp.Model,
 			"command_type", "Embeddings",
 			"latency_ms", latencyMs,
-			"dimension", len(resp.Embedding),
-		).Info("provider embedding response received")
+			"input", inputPreview,
+			"output", outputDescription,
+			"dimension", embSummary.Dimension,
+			"magnitude", fmt.Sprintf("%.4f", embSummary.Magnitude),
+			"normalized", embSummary.IsNormalized,
+			"embedding_hash", embSummary.Hash,
+			"prompt_tokens", promptTokens,
+		).Info(fmt.Sprintf("[%s] Embedding complete: %s → %s (%dms)", cid, truncateForLog(inputPreview, 50), outputDescription, latencyMs))
 
 	return resp, nil
+}
+
+// truncateForLog truncates a string for inline log messages
+func truncateForLog(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
+}
+
+// formatEmbeddingOutput creates a human-readable description of the embedding
+func formatEmbeddingOutput(summary embeddingSummary) string {
+	normStatus := "unnormalized"
+	if summary.IsNormalized {
+		normStatus = "normalized"
+	}
+	return fmt.Sprintf("%d-dim vector (%s, magnitude=%.4f)", summary.Dimension, normStatus, summary.Magnitude)
+}
+
+// embeddingSummary contains meaningful metrics about an embedding vector
+type embeddingSummary struct {
+	Dimension    int       `json:"dimension"`
+	Magnitude    float64   `json:"magnitude"`
+	IsNormalized bool      `json:"is_normalized"`
+	FirstValues  []float64 `json:"first_values"`
+	Hash         string    `json:"hash"`
+	MinValue     float64   `json:"min_value"`
+	MaxValue     float64   `json:"max_value"`
+	MeanValue    float64   `json:"mean_value"`
+}
+
+// summarizeEmbedding creates a meaningful summary of an embedding vector
+func summarizeEmbedding(embedding []float64) embeddingSummary {
+	summary := embeddingSummary{
+		Dimension:   len(embedding),
+		FirstValues: make([]float64, 0, 5),
+	}
+
+	if len(embedding) == 0 {
+		return summary
+	}
+
+	// Calculate statistics
+	var sumSquares float64
+	var sum float64
+	minVal := embedding[0]
+	maxVal := embedding[0]
+
+	for _, v := range embedding {
+		sumSquares += v * v
+		sum += v
+		if v < minVal {
+			minVal = v
+		}
+		if v > maxVal {
+			maxVal = v
+		}
+	}
+
+	// L2 norm (magnitude)
+	summary.Magnitude = math.Sqrt(sumSquares)
+
+	// Check if normalized (magnitude ≈ 1.0, within tolerance)
+	summary.IsNormalized = math.Abs(summary.Magnitude-1.0) < 0.01
+
+	// Statistics
+	summary.MinValue = math.Round(minVal*10000) / 10000
+	summary.MaxValue = math.Round(maxVal*10000) / 10000
+	summary.MeanValue = math.Round((sum/float64(len(embedding)))*10000) / 10000
+
+	// Get first 5 values
+	count := 5
+	if len(embedding) < count {
+		count = len(embedding)
+	}
+	for i := 0; i < count; i++ {
+		// Round to 6 decimal places for readability
+		summary.FirstValues = append(summary.FirstValues, math.Round(embedding[i]*1000000)/1000000)
+	}
+
+	// Calculate SHA256 hash of embedding for cache debugging
+	h := sha256.New()
+	for _, v := range embedding {
+		h.Write([]byte(fmt.Sprintf("%.10f", v)))
+	}
+	summary.Hash = hex.EncodeToString(h.Sum(nil))[:16] // First 16 chars
+
+	return summary
 }
 
 // extractUserInput extracts the user's input text from the request
@@ -393,6 +528,65 @@ func (m *LoggingMiddleware) buildStreamResponsePayload(providerName string, meta
 			"input_tokens":  metadata.PromptTokens,
 			"output_tokens": metadata.CompletionTokens,
 			"total_tokens":  metadata.TotalTokens,
+		},
+		"correlation": map[string]interface{}{
+			"correlation.id": cid,
+		},
+	}
+
+	payloadJSON, _ := json.Marshal(payloadData)
+	return string(payloadJSON)
+}
+
+// buildEmbeddingRequestPayload creates a structured payload for embedding request logging
+func (m *LoggingMiddleware) buildEmbeddingRequestPayload(providerName, model, inputText, cid string) string {
+	payloadData := map[string]interface{}{
+		"provider": map[string]interface{}{
+			"gateway.provider.name":  providerName,
+			"gateway.provider.model": model,
+		},
+		"request": map[string]interface{}{
+			"user_input":           inputText,
+			"gateway.request.type": "embedding",
+			"model":                model,
+		},
+		"correlation": map[string]interface{}{
+			"correlation.id": cid,
+		},
+	}
+
+	payloadJSON, _ := json.Marshal(payloadData)
+	return string(payloadJSON)
+}
+
+// buildEmbeddingResponsePayload creates a structured payload for embedding response logging
+func (m *LoggingMiddleware) buildEmbeddingResponsePayload(providerName, model string, summary embeddingSummary, promptTokens int, cid string, latencyMs int64) string {
+	// Create a human-readable output description instead of raw float array
+	outputDescription := formatEmbeddingOutput(summary)
+
+	payloadData := map[string]interface{}{
+		"provider": map[string]interface{}{
+			"gateway.provider.name":       providerName,
+			"gateway.provider.model":      model,
+			"gateway.provider.latency_ms": latencyMs,
+		},
+		"response": map[string]interface{}{
+			// Human-readable output for display
+			"response_text":    outputDescription,
+			"embedding_output": outputDescription,
+			// Embedding metadata
+			"dimension":     summary.Dimension,
+			"magnitude":     fmt.Sprintf("%.4f", summary.Magnitude),
+			"is_normalized": summary.IsNormalized,
+			"hash":          summary.Hash,
+			// Statistics
+			"min_value":  summary.MinValue,
+			"max_value":  summary.MaxValue,
+			"mean_value": summary.MeanValue,
+		},
+		"usage": map[string]interface{}{
+			"input_tokens": promptTokens,
+			"total_tokens": promptTokens,
 		},
 		"correlation": map[string]interface{}{
 			"correlation.id": cid,

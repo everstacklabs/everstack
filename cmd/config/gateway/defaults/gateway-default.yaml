@@ -1,0 +1,201 @@
+# =============================================================================
+# Everstack Default Configuration
+# =============================================================================
+# This is the bundled default configuration that allows zero-config startup.
+# All sensitive values use environment variable substitution with sensible
+# defaults for local development.
+#
+# For production, provide your own config via:
+#   1. --config flag:     mf serve --config /path/to/gateway.yaml
+#   2. --config with URL: mf serve --config https://example.com/gateway.yaml
+#   3. Environment var:   export MF_CONFIG_URL=https://example.com/gateway.yaml
+#   4. Mount volume:      docker run -v ./gateway.yaml:/app/config/gateway.yaml ...
+#
+# For remote configs with authentication, set MF_CONFIG_AUTH_TOKEN.
+# =============================================================================
+
+server:
+  config:
+    # Server port - override with MF_SERVER_PORT
+    port: ${MF_SERVER_PORT:8089}
+    host: ${MF_SERVER_HOST:0.0.0.0}
+    external_port: ${MF_SERVER_EXTERNAL_PORT:8089}
+    external_domain: ${MF_SERVER_EXTERNAL_DOMAIN:localhost}
+    external_secure: ${MF_SERVER_EXTERNAL_SECURE:false}
+
+  log:
+    level: ${MF_LOG_LEVEL:info}
+    formatter:
+      format: ${MF_LOG_FORMAT:text}
+
+  metrics:
+    type: ${MF_METRICS_TYPE:otel}
+
+  tracing:
+    type: ${MF_TRACING_TYPE:otel}
+    fraction: ${MF_TRACING_FRACTION:0.1}
+
+  tls:
+    enabled: ${MF_TLS_ENABLED:false}
+
+  cors:
+    enabled: true
+    allowed_origins:
+      - "*"
+    allowed_methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+    allowed_headers: ["*"]
+    allow_credentials: true
+
+  security:
+    # API key hash secret - MUST be set for production
+    api_key_hash_secret: ${MF_API_KEY_HASH_SECRET:change-me-in-production-use-a-random-64-char-hex}
+
+# =============================================================================
+# Database Configuration
+# =============================================================================
+# Set MF_DATABASE_MODE to "hybrid" for Postgres + ClickHouse (recommended for production)
+# Set to "single" for Postgres-only mode
+
+database:
+  mode: ${MF_DATABASE_MODE:single}
+  type: ${MF_DATABASE_TYPE:postgres}
+
+  postgres:
+    # Connection via DSN or individual components
+    # DSN takes precedence if set
+    dsn: ${MF_DATABASE_POSTGRES_DSN:}
+    host: ${MF_DATABASE_POSTGRES_HOST:localhost}
+    port: ${MF_DATABASE_POSTGRES_PORT:5432}
+    database: ${MF_DATABASE_POSTGRES_DATABASE:everstack}
+    user: ${MF_DATABASE_POSTGRES_USER:postgres}
+    password: ${MF_DATABASE_POSTGRES_PASSWORD:postgres}
+    ssl_mode: ${MF_DATABASE_POSTGRES_SSL_MODE:disable}
+    max_open_conns: ${MF_DATABASE_POSTGRES_MAX_OPEN_CONNS:100}
+    max_idle_conns: ${MF_DATABASE_POSTGRES_MAX_IDLE_CONNS:50}
+    conn_max_lifetime: ${MF_DATABASE_POSTGRES_CONN_MAX_LIFETIME:5m}
+
+  # ClickHouse for analytics (only used in hybrid mode)
+  clickhouse:
+    dsn: ${MF_DATABASE_CLICKHOUSE_DSN:}
+    host: ${MF_DATABASE_CLICKHOUSE_HOST:localhost}
+    port: ${MF_DATABASE_CLICKHOUSE_PORT:9000}
+    database: ${MF_DATABASE_CLICKHOUSE_DATABASE:everstack}
+    user: ${MF_DATABASE_CLICKHOUSE_USER:clickhouse}
+    password: ${MF_DATABASE_CLICKHOUSE_PASSWORD:clickhouse}
+    max_open_conns: ${MF_DATABASE_CLICKHOUSE_MAX_OPEN_CONNS:50}
+
+# =============================================================================
+# Cache Configuration
+# =============================================================================
+
+cache:
+  enabled: ${MF_CACHE_ENABLED:true}
+  type: ${MF_CACHE_TYPE:memory}
+
+  memory:
+    max_size: ${MF_CACHE_MEMORY_MAX_SIZE:50000}
+    ttl: ${MF_CACHE_MEMORY_TTL:10m}
+
+  redis:
+    address: ${MF_CACHE_REDIS_ADDRESS:}
+    password: ${MF_CACHE_REDIS_PASSWORD:}
+    db: ${MF_CACHE_REDIS_DB:0}
+    ttl: ${MF_CACHE_REDIS_TTL:10m}
+    pool_size: ${MF_CACHE_REDIS_POOL_SIZE:100}
+
+# =============================================================================
+# Gateway Configuration
+# =============================================================================
+# Configure your LLM providers here. You can also configure models via
+# environment variables, but for complex setups, use a custom config file.
+
+gateway:
+  # Model configurations - ADD YOUR PROVIDERS HERE
+  # Each model needs at minimum: provider, model list, and api_key
+  models: []
+    # Example OpenAI configuration:
+    # - provider: openai
+    #   model:
+    #     - gpt-4o
+    #     - gpt-4o-mini
+    #   api_key: ${OPENAI_API_KEY}
+    #   base_url: https://api.openai.com/v1
+    #   max_tokens: 4096
+    #   default: true
+    #
+    # Example Anthropic configuration:
+    # - provider: anthropic
+    #   model:
+    #     - claude-3-5-sonnet-20241022
+    #     - claude-3-5-haiku-20241022
+    #   api_key: ${ANTHROPIC_API_KEY}
+    #   base_url: https://api.anthropic.com/v1
+    #   max_tokens: 4096
+
+  # Gateway-level rate limiting
+  rate_limit:
+    enabled: ${MF_RATE_LIMIT_ENABLED:true}
+    requests_per_minute: ${MF_RATE_LIMIT_RPM:500}
+    burst: ${MF_RATE_LIMIT_BURST:100}
+    key_source: "correlation"
+
+  # Load balancing
+  load_balancer:
+    enabled: ${MF_LOAD_BALANCER_ENABLED:true}
+    strategy: ${MF_LOAD_BALANCER_STRATEGY:round_robin}
+
+  # Memory store for conversation history
+  memory:
+    enabled: ${MF_MEMORY_ENABLED:false}
+    type: ${MF_MEMORY_TYPE:memory}
+    ttl: ${MF_MEMORY_TTL:24h}
+
+  # Model capabilities
+  capabilities:
+    function_calling:
+      enabled: ${MF_FUNCTION_CALLING_ENABLED:true}
+    embeddings:
+      enabled: ${MF_EMBEDDINGS_ENABLED:true}
+    streaming:
+      enabled: ${MF_STREAMING_ENABLED:true}
+
+  # Guardrails (content safety)
+  guardrails:
+    enabled: ${MF_GUARDRAILS_ENABLED:false}
+
+  # Agents
+  agents:
+    enabled: ${MF_AGENTS_ENABLED:false}
+
+  # Plugins
+  plugins:
+    enabled: ${MF_PLUGINS_ENABLED:false}
+
+  # File processing
+  file_processing:
+    enabled: ${MF_FILE_PROCESSING_ENABLED:false}
+
+# =============================================================================
+# Feature Flags
+# =============================================================================
+
+features:
+  gateway:
+    enable_streaming: ${MF_FEATURES_STREAMING:true}
+    enable_embeddings: ${MF_FEATURES_EMBEDDINGS:true}
+    enable_function_calling: ${MF_FEATURES_FUNCTION_CALLING:true}
+    enable_agents: ${MF_FEATURES_AGENTS:false}
+    enable_response_caching: ${MF_FEATURES_CACHING:true}
+    enable_request_logging: ${MF_FEATURES_LOGGING:true}
+    enable_health_checks: ${MF_FEATURES_HEALTH_CHECKS:true}
+    enable_sse: ${MF_FEATURES_SSE:false}
+
+# =============================================================================
+# Alerts Configuration (disabled by default)
+# =============================================================================
+
+alerts:
+  server:
+    enabled: false
+  gateway:
+    enabled: false

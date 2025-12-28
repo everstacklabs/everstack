@@ -218,12 +218,13 @@ function extractFormattedContent(data: any): { role?: string; text: string }[] {
     return [{ text: typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2) }]
 }
 
-function IOViewer({ title, icon: Icon, rawData, formattedText, viewMode }: {
+function IOViewer({ title, icon: Icon, rawData, formattedText, viewMode, isEmbedding = false }: {
     title: string
     icon: any
     rawData: any
     formattedText?: string
     viewMode: 'formatted' | 'json'
+    isEmbedding?: boolean
 }) {
     // For formatted view, use pre-extracted text or extract from raw data
     const formattedContent = formattedText
@@ -242,7 +243,121 @@ function IOViewer({ title, icon: Icon, rawData, formattedText, viewMode }: {
         }
     }
 
+    // Helper to extract embedding summary from data
+    const extractEmbeddingSummary = (data: any) => {
+        if (!data) return null
+
+        let parsed = data
+        if (typeof data === 'string') {
+            try {
+                parsed = JSON.parse(data)
+            } catch {
+                // If it's already a formatted embedding summary string, just display it
+                if (data.includes('dim') || data.includes('Embedding')) {
+                    return { formatted: data }
+                }
+                return null
+            }
+        }
+
+        // Check if this is a formatted embedding summary string
+        if (typeof parsed === 'string' && (parsed.includes('dim') || parsed.includes('Embedding'))) {
+            return { formatted: parsed }
+        }
+
+        // Extract embedding metadata from response structure
+        if (parsed.dimension || parsed.magnitude || parsed.hash) {
+            return {
+                dimension: parsed.dimension,
+                magnitude: parsed.magnitude,
+                isNormalized: parsed.is_normalized || parsed.isNormalized,
+                hash: parsed.hash,
+                minValue: parsed.min_value || parsed.minValue,
+                maxValue: parsed.max_value || parsed.maxValue,
+                meanValue: parsed.mean_value || parsed.meanValue,
+            }
+        }
+
+        return null
+    }
+
+    const renderEmbeddingFormatted = () => {
+        const summary = extractEmbeddingSummary(rawData)
+
+        if (summary?.formatted) {
+            return (
+                <div className="text-sm text-zinc-200 font-mono bg-zinc-800/50 p-3 rounded">
+                    {summary.formatted}
+                </div>
+            )
+        }
+
+        if (summary) {
+            return (
+                <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div className="bg-zinc-800/50 p-2 rounded">
+                            <span className="text-zinc-400">Dimension:</span>
+                            <span className="ml-2 text-zinc-200 font-mono">{summary.dimension || 'N/A'}</span>
+                        </div>
+                        <div className="bg-zinc-800/50 p-2 rounded">
+                            <span className="text-zinc-400">Magnitude:</span>
+                            <span className="ml-2 text-zinc-200 font-mono">{summary.magnitude || 'N/A'}</span>
+                        </div>
+                        {summary.isNormalized !== undefined && (
+                            <div className="bg-zinc-800/50 p-2 rounded">
+                                <span className="text-zinc-400">Normalized:</span>
+                                <span className={cn(
+                                    "ml-2 font-mono",
+                                    summary.isNormalized ? "text-green-400" : "text-yellow-400"
+                                )}>
+                                    {summary.isNormalized ? 'Yes' : 'No'}
+                                </span>
+                            </div>
+                        )}
+                        {summary.hash && (
+                            <div className="bg-zinc-800/50 p-2 rounded">
+                                <span className="text-zinc-400">Hash:</span>
+                                <span className="ml-2 text-zinc-200 font-mono text-[10px]">{summary.hash}</span>
+                            </div>
+                        )}
+                    </div>
+                    {(summary.minValue !== undefined || summary.maxValue !== undefined) && (
+                        <div className="bg-zinc-800/30 p-2 rounded text-xs">
+                            <span className="text-zinc-400">Range:</span>
+                            <span className="ml-2 text-zinc-200 font-mono">
+                                [{summary.minValue?.toFixed(4) ?? 'N/A'}, {summary.maxValue?.toFixed(4) ?? 'N/A'}]
+                            </span>
+                            {summary.meanValue !== undefined && (
+                                <>
+                                    <span className="ml-4 text-zinc-400">Mean:</span>
+                                    <span className="ml-2 text-zinc-200 font-mono">{summary.meanValue?.toFixed(4)}</span>
+                                </>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )
+        }
+
+        // Fallback to displaying the raw content as text
+        if (typeof rawData === 'string') {
+            return (
+                <div className="text-sm text-zinc-200 font-mono bg-zinc-800/50 p-3 rounded whitespace-pre-wrap">
+                    {rawData}
+                </div>
+            )
+        }
+
+        return <span className="text-xs text-zinc-500">No embedding data captured</span>
+    }
+
     const renderFormatted = () => {
+        // For embedding outputs, use special formatting
+        if (isEmbedding && title.includes('Output')) {
+            return renderEmbeddingFormatted()
+        }
+
         if (!hasContent) {
             return <span className="text-xs text-zinc-500">No content captured</span>
         }
@@ -283,7 +398,12 @@ function IOViewer({ title, icon: Icon, rawData, formattedText, viewMode }: {
             <div className="flex items-center gap-2 ">
                 <Icon className="h-4 w-4 text-brand-main-200" />
                 <span className="font-medium text-sm text-zinc-200">{title}</span>
-                {role && (
+                {isEmbedding && title.includes('Output') && (
+                    <Badge variant="outline" className="text-[10px] uppercase tracking-wider px-1.5 py-0 text-violet-400 border-violet-500/20 bg-violet-500/5">
+                        vector
+                    </Badge>
+                )}
+                {role && !isEmbedding && (
                     <Badge variant="outline" className={cn(
                         "text-[10px] uppercase tracking-wider px-1.5 py-0",
                         roleColor
@@ -315,7 +435,13 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
         )
     }
 
-    const isError = summary.status === 'ERROR'
+    const isError = summary.status?.toUpperCase() === 'ERROR'
+
+    // Detect if this is an embedding trace (the main request, not internal cache operations)
+    // Only check the root span (gateway.embeddings) to distinguish from chat completions that use semantic cache
+    const rootSpan = spans.find(s => !s.parentSpanId || !spans.find(p => p.spanId === s.parentSpanId))
+    const isEmbedding = rootSpan?.spanName === 'gateway.embeddings' ||
+        (rootSpan && getAttr(rootSpan, 'gateway.command.type') === 'Embeddings')
 
     // Find primary span for output extraction
     const primarySpan = spans.find(span =>
@@ -325,7 +451,16 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
 
     // Get raw data for JSON view
     const inputRaw = getAttr(spans[0], 'trace.input') || getAttr(spans[0], 'input')
-    const outputRawJson = getAttr(primarySpan, 'llm.response.choices') ||
+
+    // For embeddings, try to get the embedding output format first
+    const embeddingOutput = isEmbedding ? (
+        getAttr(primarySpan, 'embedding.output') ||
+        getAttr(primarySpan, 'trace.output') ||
+        getAttr(primarySpan, 'output')
+    ) : null
+
+    const outputRawJson = embeddingOutput ||
+        getAttr(primarySpan, 'llm.response.choices') ||
         getAttr(primarySpan, 'trace.output') ||
         getAttr(primarySpan, 'output')
 
@@ -348,6 +483,12 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                             </div>
                         </div>
                         <div className="flex gap-2">
+                            {isEmbedding && (
+                                <Badge variant="outline" className="gap-1 text-violet-400 border-violet-500/30 bg-violet-500/10">
+                                    <Database className="h-3 w-3" />
+                                    Embedding
+                                </Badge>
+                            )}
                             <Badge variant={isError ? "destructive" : "default"} className="gap-1">
                                 <CheckCircle2 className="h-3 w-3" />
                                 {summary.status}
@@ -429,16 +570,17 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                         <TabsContent value="io" className="m-0 h-full overflow-hidden">
                             <div className="px-3 h-full overflow-auto space-y-2">
                                 <IOViewer
-                                    title="Input"
+                                    title={isEmbedding ? "Input Text" : "Input"}
                                     icon={MessageSquare}
                                     rawData={inputRaw}
                                     viewMode={ioViewMode}
                                 />
                                 <IOViewer
-                                    title="Output"
-                                    icon={Sparkles}
+                                    title={isEmbedding ? "Embedding Output" : "Output"}
+                                    icon={isEmbedding ? Database : Sparkles}
                                     rawData={outputRawJson}
                                     viewMode={ioViewMode}
+                                    isEmbedding={isEmbedding}
                                 />
                             </div>
                         </TabsContent>

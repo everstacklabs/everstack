@@ -4,6 +4,8 @@ package metrics
 import (
 	"fmt"
 	"sync"
+
+	"github.com/everstacklabs/everstack/internal/providers/health"
 )
 
 // PrometheusExporter exports fast-path metrics in Prometheus format.
@@ -136,6 +138,63 @@ func (e *PrometheusExporter) Export() string {
 	output += "# HELP fastpath_ratio Fast-path usage ratio\n"
 	output += "# TYPE fastpath_ratio gauge\n"
 	output += fmt.Sprintf("fastpath_ratio %.4f\n", snapshot.FastPathRatio)
+	output += "\n"
+
+	// === EMBEDDINGS METRICS ===
+	output += "# HELP everstack_embeddings_requests_total Total embedding requests\n"
+	output += "# TYPE everstack_embeddings_requests_total counter\n"
+	output += fmt.Sprintf("everstack_embeddings_requests_total %d\n", m.embeddingsRequests.Load())
+	output += "\n"
+
+	output += "# HELP everstack_embeddings_latency_seconds Embedding request latency in seconds\n"
+	output += "# TYPE everstack_embeddings_latency_seconds summary\n"
+	output += fmt.Sprintf("everstack_embeddings_latency_seconds{quantile=\"0.5\"} %.6f\n", snapshot.EmbeddingsP50/1e6)
+	output += fmt.Sprintf("everstack_embeddings_latency_seconds{quantile=\"0.99\"} %.6f\n", snapshot.EmbeddingsP99/1e6)
+	output += fmt.Sprintf("everstack_embeddings_latency_seconds_count %d\n", m.embeddingsHist.count())
+	output += "\n"
+
+	// === TOKEN METRICS ===
+	output += "# HELP everstack_tokens_total Total tokens processed\n"
+	output += "# TYPE everstack_tokens_total counter\n"
+	output += fmt.Sprintf("everstack_tokens_total{type=\"input\"} %d\n", m.inputTokens.Load())
+	output += fmt.Sprintf("everstack_tokens_total{type=\"output\"} %d\n", m.outputTokens.Load())
+	output += "\n"
+
+	// === COST METRICS ===
+	output += "# HELP everstack_cost_dollars_total Total cost in USD\n"
+	output += "# TYPE everstack_cost_dollars_total counter\n"
+	output += fmt.Sprintf("everstack_cost_dollars_total{type=\"input\"} %.6f\n", float64(m.inputCostMicros.Load())/1e6)
+	output += fmt.Sprintf("everstack_cost_dollars_total{type=\"output\"} %.6f\n", float64(m.outputCostMicros.Load())/1e6)
+	output += "\n"
+
+	output += "# HELP everstack_cost_savings_dollars_total Total cost savings from caching in USD\n"
+	output += "# TYPE everstack_cost_savings_dollars_total counter\n"
+	output += fmt.Sprintf("everstack_cost_savings_dollars_total %.6f\n", float64(m.costSavingsMicros.Load())/1e6)
+	output += "\n"
+
+	// === PROVIDER HEALTH METRICS ===
+	healthResp := health.GetAllProviderHealth()
+	for _, ph := range healthResp.Providers {
+		statusValue := 0
+		switch ph.Status {
+		case health.StatusHealthy:
+			statusValue = 2
+		case health.StatusDegraded:
+			statusValue = 1
+		case health.StatusUnhealthy:
+			statusValue = 0
+		}
+
+		output += fmt.Sprintf("# HELP everstack_provider_health_status Provider health status (0=unhealthy, 1=degraded, 2=healthy)\n")
+		output += fmt.Sprintf("# TYPE everstack_provider_health_status gauge\n")
+		output += fmt.Sprintf("everstack_provider_health_status{provider=\"%s\"} %d\n", ph.Name, statusValue)
+
+		output += fmt.Sprintf("everstack_provider_error_rate{provider=\"%s\"} %.4f\n", ph.Name, ph.ErrorRate)
+		output += fmt.Sprintf("everstack_provider_latency_avg_ms{provider=\"%s\"} %d\n", ph.Name, ph.AvgLatencyMs)
+		output += fmt.Sprintf("everstack_provider_latency_p99_ms{provider=\"%s\"} %d\n", ph.Name, ph.P99LatencyMs)
+		output += fmt.Sprintf("everstack_provider_requests_total{provider=\"%s\"} %d\n", ph.Name, ph.RequestCount)
+		output += fmt.Sprintf("everstack_provider_errors_total{provider=\"%s\"} %d\n", ph.Name, ph.FailureCount)
+	}
 	output += "\n"
 
 	return output

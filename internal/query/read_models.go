@@ -176,6 +176,7 @@ type TraceReadModel struct {
 	EndTime        time.Time `json:"end_time" db:"EndTime"`
 	TotalDuration  int64     `json:"total_duration" db:"TotalDuration"`
 	ErrorCount     uint64    `json:"error_count" db:"ErrorCount"`
+	RootStatus     string    `json:"root_status" db:"RootStatus"` // Status from root span (Ok, Error, Unset)
 	RequestedModel string    `json:"requested_model" db:"RequestedModel"`
 	ServedModel    string    `json:"served_model" db:"ServedModel"`
 	LLMModel       string    `json:"llm_model" db:"LLMModel"`
