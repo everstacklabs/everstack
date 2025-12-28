@@ -46,8 +46,14 @@ func (m *Merger) MergeCatalogs(remoteFiles *CatalogFiles) (*MergeResult, error) 
 		return nil, fmt.Errorf("failed to parse remote models: %w", err)
 	}
 
-	// Start with embedded models as base
-	result.Models = m.embeddedModels
+	// Start with embedded models as base, or create empty if nil
+	if m.embeddedModels != nil {
+		result.Models = m.embeddedModels
+	} else {
+		result.Models = &validator.ModelsConfig{
+			Providers: make(map[string]validator.ProviderConfig),
+		}
+	}
 
 	// Merge remote models into embedded
 	if err := m.mergeModels(result.Models, remoteModels); err != nil {
@@ -107,6 +113,11 @@ func (m *Merger) MergeCatalogs(remoteFiles *CatalogFiles) (*MergeResult, error) 
 
 // mergeModels merges remote models into embedded models
 func (m *Merger) mergeModels(embedded, remote *validator.ModelsConfig) error {
+	// Initialize Providers map if nil (happens when embedded is empty)
+	if embedded.Providers == nil {
+		embedded.Providers = make(map[string]validator.ProviderConfig)
+	}
+
 	// For each provider in remote
 	for providerName, remoteProvider := range remote.Providers {
 		// Check if provider exists in embedded
@@ -145,17 +156,21 @@ func (m *Merger) detectNewModels(remote *validator.ModelsConfig) []string {
 
 	// Create a map of embedded models for quick lookup
 	embeddedModels := make(map[string]bool)
-	for _, provider := range m.embeddedModels.Providers {
-		for _, model := range provider.Models {
-			embeddedModels[model.Name] = true
+	if m.embeddedModels != nil && m.embeddedModels.Providers != nil {
+		for _, provider := range m.embeddedModels.Providers {
+			for _, model := range provider.Models {
+				embeddedModels[model.Name] = true
+			}
 		}
 	}
 
 	// Check remote models against embedded
-	for _, provider := range remote.Providers {
-		for _, model := range provider.Models {
-			if !embeddedModels[model.Name] {
-				newModels = append(newModels, model.Name)
+	if remote != nil && remote.Providers != nil {
+		for _, provider := range remote.Providers {
+			for _, model := range provider.Models {
+				if !embeddedModels[model.Name] {
+					newModels = append(newModels, model.Name)
+				}
 			}
 		}
 	}
@@ -169,26 +184,34 @@ func (m *Merger) detectNewProviders(remote map[string]interface{}) []string {
 
 	// Extract embedded providers map (handle "providers" key if present)
 	embeddedProvidersMap := m.embeddedProviders
-	if providersKey, ok := m.embeddedProviders["providers"].(map[string]interface{}); ok {
-		embeddedProvidersMap = providersKey
+	if m.embeddedProviders != nil {
+		if providersKey, ok := m.embeddedProviders["providers"].(map[string]interface{}); ok {
+			embeddedProvidersMap = providersKey
+		}
 	}
 
 	// Extract remote providers map (handle "providers" key if present)
 	remoteProvidersMap := remote
-	if providersKey, ok := remote["providers"].(map[string]interface{}); ok {
-		remoteProvidersMap = providersKey
+	if remote != nil {
+		if providersKey, ok := remote["providers"].(map[string]interface{}); ok {
+			remoteProvidersMap = providersKey
+		}
 	}
 
 	// Create a map of embedded providers for quick lookup
 	embeddedProviders := make(map[string]bool)
-	for providerName := range embeddedProvidersMap {
-		embeddedProviders[strings.ToLower(providerName)] = true
+	if embeddedProvidersMap != nil {
+		for providerName := range embeddedProvidersMap {
+			embeddedProviders[strings.ToLower(providerName)] = true
+		}
 	}
 
 	// Check remote providers against embedded
-	for providerName := range remoteProvidersMap {
-		if !embeddedProviders[strings.ToLower(providerName)] {
-			newProviders = append(newProviders, providerName)
+	if remoteProvidersMap != nil {
+		for providerName := range remoteProvidersMap {
+			if !embeddedProviders[strings.ToLower(providerName)] {
+				newProviders = append(newProviders, providerName)
+			}
 		}
 	}
 
