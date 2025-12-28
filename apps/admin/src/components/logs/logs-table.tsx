@@ -55,7 +55,6 @@ export const LogsTable = ({
     isFetchingMore?: boolean,
 }) => {
     const navigate = Route.useNavigate()
-    const search = Route.useSearch()
     const navigateToTraces = useNavigate()
     const selectedLogId = selectedLogIdProp || null
     const isExpanded = !!selectedLogId
