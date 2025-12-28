@@ -38,11 +38,18 @@ services:
     ports:
       - "8089:8089"  # Everstack gateway port
     
-    # Configuration via mounted local file (Option 1)
-    # Comment this out to use remote config or bundled defaults
-    command: 'serve --config /app/config/gateway.yaml'
+    # Default: Uses bundled default config at /app/config/default.yaml
+    # The serve command will auto-detect config in this order:
+    # 1. --config flag (if provided)
+    # 2. MF_CONFIG_URL env var (if set)
+    # 3. /app/config/gateway.yaml (if mounted)
+    # 4. /app/config/default.yaml (bundled default)
+    command: 'serve'
     
-    # Configuration via remote URL (Option 2) - uncomment to use:
+    # Alternative: Use a specific local config (uncomment and add volume mount):
+    # command: 'serve --config /app/config/gateway.yaml'
+    
+    # Alternative: Use a remote config URL:
     # command: 'serve --config https://raw.githubusercontent.com/your-org/configs/main/gateway.yaml'
     
     environment:
@@ -100,8 +107,8 @@ services:
       
     volumes:
       # Mount your local config file (Option 1)
-      # Comment this out if using remote config or bundled defaults
-      - ./examples/gateway.yaml:/app/config/gateway.yaml:ro
+      # IMPORTANT: Uncomment only if gateway.yaml exists, otherwise Docker creates a directory
+      # - ./gateway.yaml:/app/config/gateway.yaml:ro
       - everstack-logs:/app/logs
       - everstack-data:/app/data
     networks:
