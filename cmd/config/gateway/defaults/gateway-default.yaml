@@ -24,6 +24,7 @@ server:
     host: "0.0.0.0"
     external_port: 8089
     external_domain: "localhost"
+    enforce_external_domain: false # Set to true in production to reject requests not matching external_domain
     external_secure: false
 
   log:

@@ -142,8 +142,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		// Enforce external_domain: reject access via other hosts (e.g., localhost)
-		if host := strings.TrimSpace(config.Server.Config.ExternalDomain); host != "" {
-			router.Use(domain.EnforceExternalDomain(host))
+		// Only enabled when enforce_external_domain is true (opt-in for production)
+		if config.Server.Config.EnforceExternalDomain {
+			if host := strings.TrimSpace(config.Server.Config.ExternalDomain); host != "" {
+				router.Use(domain.EnforceExternalDomain(host))
+			}
 		}
 	}
 

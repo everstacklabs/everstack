@@ -26,12 +26,13 @@ type ServerConfig struct {
 }
 
 type ServerConfigConfig struct {
-	Port                int      `mapstructure:"port"`
-	ExternalPort        int      `mapstructure:"external_port"`
-	ExternalDomain      string   `mapstructure:"external_domain"`
-	ExternalSecure      bool     `mapstructure:"external_secure"`
-	PublicHostHeaders   []string `mapstructure:"public_host_headers"`
-	InstanceHostHeaders []string `mapstructure:"instance_host_headers"`
+	Port                  int      `mapstructure:"port"`
+	ExternalPort          int      `mapstructure:"external_port"`
+	ExternalDomain        string   `mapstructure:"external_domain"`
+	EnforceExternalDomain bool     `mapstructure:"enforce_external_domain"` // When true, rejects requests not matching external_domain
+	ExternalSecure        bool     `mapstructure:"external_secure"`
+	PublicHostHeaders     []string `mapstructure:"public_host_headers"`
+	InstanceHostHeaders   []string `mapstructure:"instance_host_headers"`
 }
 
 type MetricsConfig struct {
