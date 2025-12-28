@@ -63,13 +63,8 @@ services:
       # - MF_CONFIG_URL=https://example.com/config/gateway.yaml
       
       # =======================================================================
-      # Database configuration
+      # Database configuration (DSN format)
       # =======================================================================
-      - MF_DATABASE_POSTGRES_HOST=db
-      - MF_DATABASE_POSTGRES_PORT=5432
-      - MF_DATABASE_POSTGRES_DATABASE=everstack
-      - MF_DATABASE_POSTGRES_USER=postgres
-      - MF_DATABASE_POSTGRES_PASSWORD="YOUR_VALUE"
       
       # =======================================================================
       # Redis configuration
@@ -80,11 +75,6 @@ services:
       # =======================================================================
       # ClickHouse configuration (for hybrid mode analytics)
       # =======================================================================
-      - MF_DATABASE_CLICKHOUSE_HOST=clickhouse
-      - MF_DATABASE_CLICKHOUSE_PORT=9000
-      - MF_DATABASE_CLICKHOUSE_DATABASE=everstack
-      - MF_DATABASE_CLICKHOUSE_USER=clickhouse
-      - MF_DATABASE_CLICKHOUSE_PASSWORD="YOUR_VALUE"
       
       # =======================================================================
       # Server configuration
@@ -109,6 +99,10 @@ services:
       # Optional: Mount your own config file
       # IMPORTANT: Only uncomment if the file exists, otherwise Docker creates a directory
       # - ./gateway.yaml:/app/config/gateway.yaml:ro
+      
+      # Mount the updated default config with env var substitution support
+      - ./cmd/config/gateway/defaults/gateway-default.yaml:/app/config/default.yaml:ro
+      
       - everstack-logs:/app/logs
       - everstack-data:/app/data
     networks:

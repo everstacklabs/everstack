@@ -57,32 +57,26 @@ server:
 # Database Configuration
 # =============================================================================
 # Override with environment variables:
-#   MF_DATABASE_MODE=hybrid
-#   MF_DATABASE_POSTGRES_HOST=mydb.example.com
-#   MF_DATABASE_POSTGRES_PASSWORD=secret
 
 database:
   mode: "single"
   type: "postgres"
 
   postgres:
-    host: "localhost"
-    port: 5432
-    database: "everstack"
-    user: "postgres"
-    password: "YOUR_VALUE"
-    ssl_mode: "disable"
+    # DSN format: postgres://user:password@host:port/database?sslmode=disable
+    # Override by setting MF_POSTGRES_DSN environment variable (takes precedence)
+    dsn: "postgres://postgres:postgres@localhost:5432/everstack?sslmode=disable"
     max_open_conns: 100
     max_idle_conns: 50
     conn_max_lifetime: "5m"
 
   clickhouse:
-    host: "localhost"
-    port: 9000
-    database: "everstack"
-    user: "clickhouse"
-    password: "YOUR_VALUE"
+    # DSN format: clickhouse://user:password@host:9000/database
+    # Override by setting MF_CLICKHOUSE_DSN environment variable (takes precedence)
+    dsn: "clickhouse://clickhouse:clickhouse@localhost:9000/everstack"
     max_open_conns: 50
+    max_idle_conns: 25
+    conn_max_lifetime: "10m"
 
 # =============================================================================
 # Cache Configuration

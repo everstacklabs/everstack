@@ -3,13 +3,41 @@ package database
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/database/dialect"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/jmoiron/sqlx"
 )
+
+// Environment variable names for database DSN overrides
+const ()
+
+// getPostgresDSN returns the Postgres DSN, preferring environment variable over config
+func getPostgresDSN(cfg *validator.Config) string {
+	if envDSN := os.Getenv(EnvPostgresDSN); envDSN != "" {
+		logger.Debugf("Using Postgres DSN from %s environment variable", EnvPostgresDSN)
+		return envDSN
+	}
+	if cfg.Database != nil && cfg.Database.Postgres.DSN != "" {
+		return cfg.Database.Postgres.DSN
+	}
+	return ""
+}
+
+// getClickHouseDSN returns the ClickHouse DSN, preferring environment variable over config
+func getClickHouseDSN(cfg *validator.Config) string {
+	if envDSN := os.Getenv(EnvClickHouseDSN); envDSN != "" {
+		logger.Debugf("Using ClickHouse DSN from %s environment variable", EnvClickHouseDSN)
+		return envDSN
+	}
+	if cfg.Database != nil && cfg.Database.ClickHouse.DSN != "" {
+		return cfg.Database.ClickHouse.DSN
+	}
+	return ""
+}
 
 // InitResult holds opened connections after initialization.
 type InitResult struct {
@@ -41,14 +69,14 @@ func initSingle(ctx context.Context, cfg *validator.Config) (*InitResult, error)
 	var dbc Config
 	switch typeStr {
 	case "postgres":
-		dbc = Config{Type: TypePostgres, DSN: cfg.Database.Postgres.DSN, MaxOpen: cfg.Database.Postgres.MaxOpen, MaxIdle: cfg.Database.Postgres.MaxIdle}
+		dbc = Config{Type: TypePostgres, DSN: getPostgresDSN(cfg), MaxOpen: cfg.Database.Postgres.MaxOpen, MaxIdle: cfg.Database.Postgres.MaxIdle}
 	case "clickhouse":
-		dbc = Config{Type: TypeClickHouse, DSN: cfg.Database.ClickHouse.DSN, MaxOpen: cfg.Database.ClickHouse.MaxOpen, MaxIdle: cfg.Database.ClickHouse.MaxIdle}
+		dbc = Config{Type: TypeClickHouse, DSN: getClickHouseDSN(cfg), MaxOpen: cfg.Database.ClickHouse.MaxOpen, MaxIdle: cfg.Database.ClickHouse.MaxIdle}
 	case "memory":
 		dbc = Config{Type: TypeMemory}
 	default:
 		logger.Warnf("unknown database.type=%s; defaulting to postgres", typeStr)
-		dbc = Config{Type: TypePostgres, DSN: cfg.Database.Postgres.DSN, MaxOpen: cfg.Database.Postgres.MaxOpen, MaxIdle: cfg.Database.Postgres.MaxIdle}
+		dbc = Config{Type: TypePostgres, DSN: getPostgresDSN(cfg), MaxOpen: cfg.Database.Postgres.MaxOpen, MaxIdle: cfg.Database.Postgres.MaxIdle}
 	}
 
 	if dbc.Type == "" {
@@ -86,7 +114,8 @@ func initSingle(ctx context.Context, cfg *validator.Config) (*InitResult, error)
 
 func initHybrid(ctx context.Context, cfg *validator.Config) (*InitResult, error) {
 	// Primary: Postgres
-	pgCfg := Config{Type: TypePostgres, DSN: cfg.Database.Postgres.DSN, MaxOpen: cfg.Database.Postgres.MaxOpen, MaxIdle: cfg.Database.Postgres.MaxIdle}
+	pgDSN := getPostgresDSN(cfg)
+	pgCfg := Config{Type: TypePostgres, DSN: pgDSN, MaxOpen: cfg.Database.Postgres.MaxOpen, MaxIdle: cfg.Database.Postgres.MaxIdle}
 	pgConn, err := Open(ctx, pgCfg)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres connection: %w", err)
@@ -102,9 +131,9 @@ func initHybrid(ctx context.Context, cfg *validator.Config) (*InitResult, error)
 	}
 
 	// Analytics: ClickHouse
-	dsn := cfg.Database.ClickHouse.DSN
+	dsn := getClickHouseDSN(cfg)
 	if dsn == "" {
-		return nil, fmt.Errorf("database.mode=hybrid requires database.clickhouse.dsn to be set")
+		return nil, fmt.Errorf("database.mode=hybrid requires database.clickhouse.dsn to be set (via config or %s env var)", EnvClickHouseDSN)
 	}
 	chConn, err := Open(ctx, Config{Type: TypeClickHouse, DSN: dsn, MaxOpen: cfg.Database.ClickHouse.MaxOpen, MaxIdle: cfg.Database.ClickHouse.MaxIdle})
 	if err != nil {
