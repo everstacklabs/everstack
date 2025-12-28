@@ -65,6 +65,8 @@ services:
       # =======================================================================
       # Database configuration (DSN format)
       # =======================================================================
+      # Enable hybrid mode to use both Postgres (transactional) and ClickHouse (analytics/logs)
+      - MF_DATABASE_MODE=hybrid
       
       # =======================================================================
       # Redis configuration

@@ -216,6 +216,12 @@ func LoadConfig(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read expanded config: %w", err)
 	}
 
+	// Bind all registered environment variables from the central registry.
+	// This is required because Viper's AutomaticEnv doesn't work with Unmarshal
+	// for nested struct fields without explicit BindEnv calls.
+	// See cmd/config/gateway/validator/envvars.go for the complete list of supported env vars.
+	BindEnvVars(v)
+
 	var config Config
 	if err := v.Unmarshal(&config); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)

@@ -4,10 +4,17 @@
 # This is the bundled default configuration that allows zero-config startup.
 # All values can be overridden via environment variables with the MF_ prefix.
 #
-# Environment Variable Override Examples:
-#   MF_SERVER_CONFIG_PORT=9000           -> server.config.port
-#   MF_DATABASE_POSTGRES_HOST=mydb.com   -> database.postgres.host
+# For the complete list of supported environment variables, see:
+#   cmd/config/gateway/validator/envvars.go
+#
+# Common Environment Variables:
+#   MF_DATABASE_MODE=hybrid              -> database.mode (single or hybrid)
+#   MF_POSTGRES_DSN=postgres://...       -> database.postgres.dsn
+#   MF_CLICKHOUSE_DSN=clickhouse://...   -> database.clickhouse.dsn
+#   MF_SERVER_PORT=8089                  -> server.config.port
 #   MF_CACHE_TYPE=redis                  -> cache.type
+#   MF_CACHE_REDIS_ADDRESS=redis:6379    -> cache.redis.address
+#   MF_TELEMETRY_ENABLED=true            -> server.telemetry.otel.enabled
 #
 # For production, provide your own config via:
 #   1. --config flag:     mf serve --config /path/to/gateway.yaml
@@ -58,8 +65,11 @@ server:
 # Database Configuration
 # =============================================================================
 # Override with environment variables:
+#   MF_DATABASE_MODE=hybrid (single or hybrid; hybrid uses Postgres + ClickHouse)
 
 database:
+  # Mode: "single" (default) uses only one database, "hybrid" uses Postgres + ClickHouse
+  # Override with MF_DATABASE_MODE environment variable
   mode: "single"
   type: "postgres"
 
