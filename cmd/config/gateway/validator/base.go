@@ -48,6 +48,23 @@ type DefaultConfigs struct {
 	Gateway    []byte
 }
 
+// embeddedDefaults stores the go:embed defaults set at startup
+// This allows LoadModelsAndProvidersDefaults to return embedded data instead of reading from filesystem
+var embeddedDefaults struct {
+	models    []byte
+	providers []byte
+	set       bool
+}
+
+// SetEmbeddedModelsAndProviders stores the embedded models and providers bytes for later use.
+// This should be called during application initialization with the go:embed data.
+func SetEmbeddedModelsAndProviders(models, providers []byte) {
+	embeddedDefaults.models = models
+	embeddedDefaults.providers = providers
+	embeddedDefaults.set = true
+	logger.Debugf("Embedded models (%d bytes) and providers (%d bytes) registered", len(models), len(providers))
+}
+
 // IsRemoteURL checks if the given path is a remote URL (http:// or https://)
 func IsRemoteURL(path string) bool {
 	return strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://")
@@ -318,13 +335,29 @@ func LoadDefaultConfigsWithRetry(maxRetries int) (*DefaultConfigs, error) {
 	return nil, fmt.Errorf("failed to load default configs after %d attempts: %w", maxRetries+1, lastErr)
 }
 
-// LoadModelsAndProvidersDefaults loads only models and providers from model-catalog (source of truth)
-// It first tries the new hierarchical directory structure, then falls back to legacy flat files
+// LoadModelsAndProvidersDefaults loads only models and providers.
+// Priority order:
+// 1. Embedded defaults (set via SetEmbeddedModelsAndProviders at startup)
+// 2. Hierarchical directory structure (model-catalog/providers/)
+// 3. Legacy flat files (model-catalog/models.yaml, providers.yaml)
+// 4. Empty data (catalog will be fetched from remote later via catalog_sync)
+//
+// This function NEVER fails - if catalog files are not found locally, it returns
+// empty data and logs a warning. The catalog sync service will fetch from the
+// remote URL (https://raw.githubusercontent.com/everstacklabs/model-catalog/main)
+// after the service starts.
 func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err error) {
-	// Try multiple catalog paths (for different run locations)
+	// First, check if embedded defaults were set (production/Docker mode)
+	if embeddedDefaults.set && len(embeddedDefaults.models) > 0 && len(embeddedDefaults.providers) > 0 {
+		logger.Debugf("Using embedded models and providers defaults")
+		return embeddedDefaults.models, embeddedDefaults.providers, nil
+	}
+
+	// Try multiple catalog paths (for different run locations) - development mode
 	catalogPaths := []string{
 		"model-catalog",
 		"../model-catalog",
+		"/app/model-catalog", // Docker container path
 	}
 
 	// First, try loading from the new hierarchical structure (providers/ directory)
@@ -336,7 +369,7 @@ func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err erro
 				return modelsData, providersData, nil
 			}
 			// Log but don't fail - try fallback
-			fmt.Printf("Warning: failed to load from hierarchical catalog: %v\n", loadErr)
+			logger.Debugf("Warning: failed to load from hierarchical catalog at %s: %v", catalogPath, loadErr)
 		}
 	}
 
@@ -344,10 +377,12 @@ func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err erro
 	modelsPaths := []string{
 		"model-catalog/models.yaml",
 		"../model-catalog/models.yaml",
+		"/app/model-catalog/models.yaml",
 	}
 	providersPaths := []string{
 		"model-catalog/providers.yaml",
 		"../model-catalog/providers.yaml",
+		"/app/model-catalog/providers.yaml",
 	}
 
 	var modelsData []byte
@@ -358,8 +393,15 @@ func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err erro
 			break
 		}
 	}
+
+	// If we can't find models locally, return empty data instead of failing
+	// The catalog sync service will fetch from remote later
 	if modelsErr != nil {
-		return nil, nil, fmt.Errorf("failed to load models defaults (tried hierarchical and legacy %v): %w", modelsPaths, modelsErr)
+		logger.Warnf("Model catalog not found locally (tried %v). Catalog will be synced from remote.", modelsPaths)
+		// Return empty but valid YAML structures
+		emptyModels := []byte("models: []\n")
+		emptyProviders := []byte("providers: {}\n")
+		return emptyModels, emptyProviders, nil
 	}
 
 	var providersData []byte
@@ -371,31 +413,37 @@ func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err erro
 		}
 	}
 	if providersErr != nil {
-		return nil, nil, fmt.Errorf("failed to load providers defaults (tried hierarchical and legacy %v): %w", providersPaths, providersErr)
+		logger.Warnf("Provider catalog not found locally (tried %v). Catalog will be synced from remote.", providersPaths)
+		// Return empty but valid YAML structure
+		providersData = []byte("providers: {}\n")
 	}
 
 	return modelsData, providersData, nil
 }
 
 // ValidateDefaultConfigs validates that all required default files are present
+// Note: Models and Providers are optional at startup - they can be synced from remote later
 func ValidateDefaultConfigs(defaults *DefaultConfigs) error {
 	var errors []string
 
-	// Check for required sections
+	// Check for required sections (core config that must be present)
 	if len(defaults.Server) == 0 {
 		errors = append(errors, "missing server configuration")
-	}
-	if len(defaults.Models) == 0 {
-		errors = append(errors, "missing models configuration")
-	}
-	if len(defaults.Providers) == 0 {
-		errors = append(errors, "missing providers configuration")
 	}
 	if len(defaults.Guardrails) == 0 {
 		errors = append(errors, "missing guardrails configuration")
 	}
 	if len(defaults.Alerts) == 0 {
 		errors = append(errors, "missing alerts configuration")
+	}
+
+	// Models and Providers are optional at startup - they can be synced from remote
+	// Log a warning if missing, but don't fail
+	if len(defaults.Models) == 0 {
+		logger.Warnf("Models catalog not loaded at startup. Will sync from remote catalog.")
+	}
+	if len(defaults.Providers) == 0 {
+		logger.Warnf("Providers catalog not loaded at startup. Will sync from remote catalog.")
 	}
 
 	if len(errors) > 0 {

@@ -54,11 +54,12 @@ func DefaultConfig() *Config {
 		localPath = envPath
 	}
 
-	// Check if catalog sync is disabled via environment variable
-	// Default to disabled since remote catalog URL may not be accessible
-	enableAutoSync := false
-	if os.Getenv("MF_CATALOG_SYNC_ENABLED") == "true" {
-		enableAutoSync = true
+	// Check if catalog sync is enabled via environment variable
+	// Default to enabled since remote catalog is publicly available at:
+	// https://github.com/everstacklabs/model-catalog
+	enableAutoSync := true
+	if os.Getenv("MF_CATALOG_SYNC_ENABLED") == "false" {
+		enableAutoSync = false
 	}
 
 	return &Config{
