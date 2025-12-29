@@ -111,3 +111,60 @@ func (w *FanoutWriter) Append(ctx context.Context, events ...Event) error {
 	}
 	return nil
 }
+
+// VisibilityFilteredWriter wraps a writer and only persists events visible to users.
+// Internal-only events are filtered out and not written to local storage.
+// This is used to prevent usage/billing data from being stored in user-accessible databases.
+type VisibilityFilteredWriter struct {
+	inner       Writer
+	cloudSender CloudEventSender // Optional: sends internal/both events to cloud
+}
+
+// CloudEventSender is an interface for sending events to Everstack Cloud
+type CloudEventSender interface {
+	SendEvents(ctx context.Context, events ...Event) error
+}
+
+// NewVisibilityFilteredWriter creates a writer that filters events by visibility.
+// Only user-visible events are written to the inner writer.
+// If cloudSender is provided, internal events are sent there instead.
+func NewVisibilityFilteredWriter(inner Writer, cloudSender CloudEventSender) *VisibilityFilteredWriter {
+	return &VisibilityFilteredWriter{
+		inner:       inner,
+		cloudSender: cloudSender,
+	}
+}
+
+func (w *VisibilityFilteredWriter) Append(ctx context.Context, events ...Event) error {
+	var userEvents []Event
+	var cloudEvents []Event
+
+	for _, e := range events {
+		if e.IsVisibleToUser() {
+			userEvents = append(userEvents, e)
+		}
+		if e.IsVisibleToCloud() {
+			cloudEvents = append(cloudEvents, e)
+		}
+	}
+
+	// Write user-visible events to local storage
+	if len(userEvents) > 0 && w.inner != nil {
+		if err := w.inner.Append(ctx, userEvents...); err != nil {
+			return fmt.Errorf("local write failed: %w", err)
+		}
+	}
+
+	// Send cloud events (best effort - don't fail the request)
+	if len(cloudEvents) > 0 && w.cloudSender != nil {
+		if err := w.cloudSender.SendEvents(ctx, cloudEvents...); err != nil {
+			logger.WithFields(
+				"error", err.Error(),
+				"event_count", len(cloudEvents),
+			).Warn("failed to send events to cloud; continuing")
+			// Don't return error - cloud sync is best-effort
+		}
+	}
+
+	return nil
+}

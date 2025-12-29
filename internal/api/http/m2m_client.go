@@ -1,0 +1,154 @@
+package http
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// M2M authentication headers (must match server-side constants)
+const (
+	headerInstanceID = "x-mf-instance-id"
+	headerSignature  = "x-mf-signature"
+	headerTimestamp  = "x-mf-timestamp"
+	headerNonce      = "x-mf-nonce"
+)
+
+// M2MTransport wraps an http.RoundTripper to add M2M authentication headers.
+// It signs each request with HMAC-SHA256 using the provided credentials.
+type M2MTransport struct {
+	// Base is the underlying transport. If nil, http.DefaultTransport is used.
+	Base http.RoundTripper
+
+	// ClientType identifies the type of client ("gateway", "portal", "internal")
+	ClientType string
+
+	// InstanceID is the gateway instance identifier (for gateway clients)
+	InstanceID string
+
+	// ServiceToken is the service token (for portal/internal clients)
+	ServiceToken string
+
+	// SigningKey is the HMAC signing key
+	SigningKey []byte
+}
+
+// RoundTrip implements http.RoundTripper and adds M2M authentication headers.
+func (t *M2MTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Clone the request to avoid mutating the original
+	reqClone := req.Clone(req.Context())
+
+	// Generate timestamp and nonce
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	nonce := uuid.New().String()
+
+	// Add identity header based on client type
+	switch t.ClientType {
+	case "gateway":
+		reqClone.Header.Set(headerInstanceID, t.InstanceID)
+	case "portal", "internal":
+		reqClone.Header.Set(headerServiceToken, t.ServiceToken)
+	}
+
+	// Add timestamp and nonce
+	reqClone.Header.Set(headerTimestamp, timestamp)
+	reqClone.Header.Set(headerNonce, nonce)
+
+	// Compute and add signature
+	// NOTE: We use empty body for signature computation because the Connect/gRPC
+	// server interceptor doesn't have access to the request body at middleware level.
+	// Both client and server must use empty body hash for consistency.
+	signature := computeSignature(
+		reqClone.Method,
+		reqClone.URL.Path,
+		nil, // Empty body - server interceptor also uses nil
+		timestamp,
+		nonce,
+		t.SigningKey,
+	)
+	reqClone.Header.Set(headerSignature, signature)
+
+	// Use base transport or default
+	transport := t.Base
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+
+	return transport.RoundTrip(reqClone)
+}
+
+// computeSignature computes the HMAC-SHA256 signature for a request.
+// The canonical format is: METHOD\nPATH\nTIMESTAMP\nNONCE\nSHA256(BODY)
+func computeSignature(method, path string, body []byte, timestamp, nonce string, key []byte) string {
+	// Compute SHA256 hash of body
+	bodyHash := sha256.Sum256(body)
+	bodyHashHex := fmt.Sprintf("%x", bodyHash)
+
+	// Build canonical request string
+	canonical := strings.Join([]string{
+		strings.ToUpper(method),
+		path,
+		timestamp,
+		nonce,
+		bodyHashHex,
+	}, "\n")
+
+	// Compute HMAC-SHA256
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte(canonical))
+	signature := h.Sum(nil)
+
+	return base64.StdEncoding.EncodeToString(signature)
+}
+
+// NewGatewayM2MTransport creates an M2M transport for gateway instances.
+func NewGatewayM2MTransport(base http.RoundTripper, instanceID string, signingKey []byte) *M2MTransport {
+	return &M2MTransport{
+		Base:       base,
+		ClientType: "gateway",
+		InstanceID: instanceID,
+		SigningKey: signingKey,
+	}
+}
+
+// NewServiceM2MTransport creates an M2M transport for internal services.
+func NewServiceM2MTransport(base http.RoundTripper, clientType, serviceToken string, signingKey []byte) *M2MTransport {
+	return &M2MTransport{
+		Base:         base,
+		ClientType:   clientType,
+		ServiceToken: serviceToken,
+		SigningKey:   signingKey,
+	}
+}
+
+// M2MHTTPClient creates an HTTP client with M2M authentication for gateway instances.
+func M2MHTTPClient(instanceID string, signingKey []byte, timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: NewGatewayM2MTransport(
+			http.DefaultTransport,
+			instanceID,
+			signingKey,
+		),
+	}
+}
+
+// ServiceM2MHTTPClient creates an HTTP client with M2M authentication for services.
+func ServiceM2MHTTPClient(clientType, serviceToken string, signingKey []byte, timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: NewServiceM2MTransport(
+			http.DefaultTransport,
+			clientType,
+			serviceToken,
+			signingKey,
+		),
+	}
+}

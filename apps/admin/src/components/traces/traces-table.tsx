@@ -62,7 +62,7 @@ function getInputPreview(traceInput: string): string {
 // Extract first choice from output JSON (handles both chat and embedding outputs)
 function getOutputPreview(traceOutput: string, isEmbedding: boolean = false): string {
     if (!traceOutput) return 'N/A'
-    
+
     // If this is a pre-formatted embedding summary string, display it directly
     if (isEmbedding || traceOutput.includes('dim') || traceOutput.includes('Embedding')) {
         // Check if it's already a formatted string like "[1536 dim, ‖v‖=1.00, hash:abc123]"
@@ -70,10 +70,10 @@ function getOutputPreview(traceOutput: string, isEmbedding: boolean = false): st
             return truncateText(traceOutput, 60)
         }
     }
-    
+
     try {
         const parsed = JSON.parse(traceOutput)
-        
+
         // Check if this is an embedding output (has dimension/magnitude/hash)
         if (parsed.dimension || parsed.magnitude || parsed.hash) {
             const dim = parsed.dimension || 'N/A'
@@ -81,7 +81,7 @@ function getOutputPreview(traceOutput: string, isEmbedding: boolean = false): st
             const hash = parsed.hash ? parsed.hash.slice(0, 8) : ''
             return `[${dim} dim, ‖v‖=${mag}${hash ? `, #${hash}` : ''}]`
         }
-        
+
         // Handle chat completion output
         if (Array.isArray(parsed) && parsed.length > 0) {
             const firstChoice = parsed[0]
@@ -358,42 +358,39 @@ export const TracesTable = ({
                 rowClassName={(trace) => trace.traceId === selectedTraceId ? 'bg-brand-secondary-500/20' : ''}
                 rowRefs={rowRefs}
                 minTableWidth='1400px'
-                emptyMessageClassName='bg-brand-secondary-600/10 h-full flex items-start justify-start'
                 enableVirtualization={true}
                 estimatedRowHeight={41}
                 emptyMessage={
-                    <div className='w-full h-full flex items-start justify-start'>
-                        <div className='flex text-sm items-center justify-center'>
-                            {hasInstanceData === false && pageTraces.length === 0 && !isLoading ? (
-                                <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
-                                    <Iconify.Icon icon="tabler:database-off" className='size-12 text-white/30' />
-                                    <div className='space-y-1'>
-                                        <div className='text-white/90 font-semibold'>Welcome to Everstack Traces</div>
-                                        <div className='text-white/50 text-xs max-w-md'>
-                                            Start sending requests through your gateway to see traces appear here in real-time.
-                                        </div>
+                    <div className='flex text-sm items-center justify-center'>
+                        {hasInstanceData === false && pageTraces.length === 0 && !isLoading ? (
+                            <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
+                                <Iconify.Icon icon="tabler:database-off" className='size-12 text-white/30' />
+                                <div className='space-y-1'>
+                                    <div className='text-white/90 font-semibold'>Welcome to Everstack Traces</div>
+                                    <div className='text-white/50 text-xs max-w-md'>
+                                        Start sending requests through your gateway to see traces appear here in real-time.
                                     </div>
                                 </div>
-                            ) : pageTraces.length === 0 ? (
-                                isLiveMode ? (
+                            </div>
+                        ) : pageTraces.length === 0 ? (
+                            isLiveMode ? (
+                                <div className='flex items-center justify-center space-x-2'>
+                                    <Loader2 className='w-4 h-4 animate-spin text-white/70' />
+                                    <span className='text-white/70'>Listening for traces...</span>
+                                </div>
+                            ) : (
+                                isLoading ? (
                                     <div className='flex items-center justify-center space-x-2'>
                                         <Loader2 className='w-4 h-4 animate-spin text-white/70' />
-                                        <span className='text-white/70'>Listening for traces...</span>
+                                        <span className='text-white/70'>Loading traces...</span>
                                     </div>
                                 ) : (
-                                    isLoading ? (
-                                        <div className='flex items-center justify-center space-x-2'>
-                                            <Loader2 className='w-4 h-4 animate-spin text-white/70' />
-                                            <span className='text-white/70'>Loading traces...</span>
-                                        </div>
-                                    ) : (
-                                        <div className='flex items-center justify-center space-x-2'>
-                                            <span className='text-white/70'>No traces found for this time range.</span>
-                                        </div>
-                                    )
+                                    <div className='flex items-center justify-center space-x-2'>
+                                        <span className='text-white/70'>No traces found for this time range.</span>
+                                    </div>
                                 )
-                            ) : null}
-                        </div>
+                            )
+                        ) : null}
                     </div>
                 }
                 renderRow={(trace, columns) => (

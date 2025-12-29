@@ -134,6 +134,13 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 // NewEngineWithCacheManager creates a new fast-path engine with the unified cache manager.
 // This is the recommended constructor that uses the new cache configuration.
 func NewEngineWithCacheManager(cfg EngineConfig, cacheConfig validator.CacheConfig, router cache.Router) (*Engine, error) {
+	return NewEngineWithCacheManagerAndRedis(cfg, cacheConfig, router, nil)
+}
+
+// NewEngineWithCacheManagerAndRedis creates a new fast-path engine with the unified cache manager
+// and an optional existing Redis client. If redisClient is nil, a new one will be created.
+// This allows reusing an existing Redis connection to avoid duplicate connections.
+func NewEngineWithCacheManagerAndRedis(cfg EngineConfig, cacheConfig validator.CacheConfig, router cache.Router, redisClient *cache.RedisClient) (*Engine, error) {
 	if router == nil && cacheConfig.Semantic.Enabled {
 		return nil, fmt.Errorf("router is required when semantic cache is enabled")
 	}
@@ -148,11 +155,11 @@ func NewEngineWithCacheManager(cfg EngineConfig, cacheConfig validator.CacheConf
 	// Create router cache
 	routerCache := NewRouterCache()
 
-	// Create cache manager with router
+	// Create cache manager with router and optional Redis client
 	var cacheManager *cache.CacheManager
 	var err error
 	if router != nil {
-		cacheManager, err = cache.NewCacheManager(cacheConfig, router)
+		cacheManager, err = cache.NewCacheManagerWithRedis(cacheConfig, router, redisClient)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create cache manager: %w", err)
 		}

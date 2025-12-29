@@ -95,15 +95,25 @@ type oaChatChoice struct {
 	FinishReason string `json:"finish_reason"`
 }
 
+// oaTokenDetails represents OpenAI's detailed token breakdown
+type oaTokenDetails struct {
+	CachedTokens    int `json:"cached_tokens,omitempty"`
+	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	AudioTokens     int `json:"audio_tokens,omitempty"`
+	TextTokens      int `json:"text_tokens,omitempty"`
+}
+
 type oaChatResponse struct {
 	ID      string         `json:"id"`
 	Created int64          `json:"created"`
 	Model   string         `json:"model"`
 	Choices []oaChatChoice `json:"choices"`
 	Usage   struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
+		PromptTokens            int             `json:"prompt_tokens"`
+		CompletionTokens        int             `json:"completion_tokens"`
+		TotalTokens             int             `json:"total_tokens"`
+		PromptTokensDetails     *oaTokenDetails `json:"prompt_tokens_details,omitempty"`
+		CompletionTokensDetails *oaTokenDetails `json:"completion_tokens_details,omitempty"`
 	} `json:"usage"`
 }
 
@@ -264,9 +274,11 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				FinishReason string `json:"finish_reason"`
 			} `json:"choices"`
 			Usage *struct {
-				PromptTokens     int `json:"prompt_tokens"`
-				CompletionTokens int `json:"completion_tokens"`
-				TotalTokens      int `json:"total_tokens"`
+				PromptTokens            int             `json:"prompt_tokens"`
+				CompletionTokens        int             `json:"completion_tokens"`
+				TotalTokens             int             `json:"total_tokens"`
+				PromptTokensDetails     *oaTokenDetails `json:"prompt_tokens_details,omitempty"`
+				CompletionTokensDetails *oaTokenDetails `json:"completion_tokens_details,omitempty"`
 			} `json:"usage,omitempty"`
 		}
 		if err := json.Unmarshal([]byte(data), &partial); err != nil {
@@ -280,6 +292,23 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				PromptTokens:     partial.Usage.PromptTokens,
 				CompletionTokens: partial.Usage.CompletionTokens,
 				TotalTokens:      partial.Usage.TotalTokens,
+			}
+			// Parse detailed token breakdown if available
+			if partial.Usage.PromptTokensDetails != nil {
+				chunk.Usage.PromptDetails = &gw.TokenDetails{
+					CachedTokens:    partial.Usage.PromptTokensDetails.CachedTokens,
+					ReasoningTokens: partial.Usage.PromptTokensDetails.ReasoningTokens,
+					AudioTokens:     partial.Usage.PromptTokensDetails.AudioTokens,
+					TextTokens:      partial.Usage.PromptTokensDetails.TextTokens,
+				}
+			}
+			if partial.Usage.CompletionTokensDetails != nil {
+				chunk.Usage.CompletionDetails = &gw.TokenDetails{
+					CachedTokens:    partial.Usage.CompletionTokensDetails.CachedTokens,
+					ReasoningTokens: partial.Usage.CompletionTokensDetails.ReasoningTokens,
+					AudioTokens:     partial.Usage.CompletionTokensDetails.AudioTokens,
+					TextTokens:      partial.Usage.CompletionTokensDetails.TextTokens,
+				}
 			}
 		}
 
@@ -385,16 +414,37 @@ func (p *Provider) toGatewayChatResponse(oa oaChatResponse) gw.ChatCompletionRes
 			FinishReason: c.FinishReason,
 		})
 	}
+
+	usage := gw.Usage{
+		PromptTokens:     oa.Usage.PromptTokens,
+		CompletionTokens: oa.Usage.CompletionTokens,
+		TotalTokens:      oa.Usage.TotalTokens,
+	}
+
+	// Parse detailed token breakdown if available
+	if oa.Usage.PromptTokensDetails != nil {
+		usage.PromptDetails = &gw.TokenDetails{
+			CachedTokens:    oa.Usage.PromptTokensDetails.CachedTokens,
+			ReasoningTokens: oa.Usage.PromptTokensDetails.ReasoningTokens,
+			AudioTokens:     oa.Usage.PromptTokensDetails.AudioTokens,
+			TextTokens:      oa.Usage.PromptTokensDetails.TextTokens,
+		}
+	}
+	if oa.Usage.CompletionTokensDetails != nil {
+		usage.CompletionDetails = &gw.TokenDetails{
+			CachedTokens:    oa.Usage.CompletionTokensDetails.CachedTokens,
+			ReasoningTokens: oa.Usage.CompletionTokensDetails.ReasoningTokens,
+			AudioTokens:     oa.Usage.CompletionTokensDetails.AudioTokens,
+			TextTokens:      oa.Usage.CompletionTokensDetails.TextTokens,
+		}
+	}
+
 	return gw.ChatCompletionResponse{
 		ID:      oa.ID,
 		Created: time.Unix(oa.Created, 0).UTC(),
 		Model:   oa.Model,
 		Choices: choices,
-		Usage: gw.Usage{
-			PromptTokens:     oa.Usage.PromptTokens,
-			CompletionTokens: oa.Usage.CompletionTokens,
-			TotalTokens:      oa.Usage.TotalTokens,
-		},
+		Usage:   usage,
 	}
 }
 

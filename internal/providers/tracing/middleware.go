@@ -11,9 +11,13 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/cost"
+	"github.com/everstacklabs/everstack/internal/telemetry/tokens"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 )
+
+// Global token estimator for per-message token estimation
+var globalTokenEstimator = tokens.NewEstimator()
 
 // TracingMiddleware wraps a provider with distributed tracing
 type TracingMiddleware struct {
@@ -136,6 +140,37 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			int64(resp.Usage.CompletionTokens),
 			int64(resp.Usage.TotalTokens),
 		)
+
+		// Record detailed token breakdown if available
+		var promptBreakdown, completionBreakdown *attrs.TokenBreakdown
+		if resp.Usage.PromptDetails != nil {
+			promptBreakdown = &attrs.TokenBreakdown{
+				CachedTokens:    int64(resp.Usage.PromptDetails.CachedTokens),
+				ReasoningTokens: int64(resp.Usage.PromptDetails.ReasoningTokens),
+				AudioTokens:     int64(resp.Usage.PromptDetails.AudioTokens),
+				ImageTokens:     int64(resp.Usage.PromptDetails.ImageTokens),
+				TextTokens:      int64(resp.Usage.PromptDetails.TextTokens),
+			}
+		}
+		if resp.Usage.CompletionDetails != nil {
+			completionBreakdown = &attrs.TokenBreakdown{
+				CachedTokens:    int64(resp.Usage.CompletionDetails.CachedTokens),
+				ReasoningTokens: int64(resp.Usage.CompletionDetails.ReasoningTokens),
+				AudioTokens:     int64(resp.Usage.CompletionDetails.AudioTokens),
+				ImageTokens:     int64(resp.Usage.CompletionDetails.ImageTokens),
+				TextTokens:      int64(resp.Usage.CompletionDetails.TextTokens),
+			}
+		}
+
+		// Estimate per-message token counts when detailed granularity is enabled
+		var perMessageTokens []int
+		if config.Granularity == "detailed" && len(req.Messages) > 0 {
+			perMessageTokens = globalTokenEstimator.GetPerMessageTokenCounts(req.Messages)
+		}
+
+		if promptBreakdown != nil || completionBreakdown != nil || len(perMessageTokens) > 0 {
+			attrs.SetLLMTokenBreakdown(span, promptBreakdown, completionBreakdown, perMessageTokens)
+		}
 
 		// Calculate costs if calculator is available
 		if m.costCalculator != nil {

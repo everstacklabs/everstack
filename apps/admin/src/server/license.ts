@@ -5,9 +5,18 @@ import { GatewayService } from '@everstack/proto/everstack/gateway/v1/gateway_se
 import type {
     GetGatewayInstanceStatusRequest,
     GetGatewayInstanceStatusResponse,
+    GetTrialStatusRequest,
+    GetTrialStatusResponse,
+    GetLicenseMonitorStatusRequest,
+    GetLicenseMonitorStatusResponse,
+    RefreshLicenseMonitorRequest,
+    RefreshLicenseMonitorResponse,
 } from '@everstack/proto/everstack/gateway/v1/gateway_pb'
 import {
     GetGatewayInstanceStatusRequestSchema,
+    GetTrialStatusRequestSchema,
+    GetLicenseMonitorStatusRequestSchema,
+    RefreshLicenseMonitorRequestSchema,
 } from '@everstack/proto/everstack/gateway/v1/gateway_pb'
 
 const env = (
@@ -35,10 +44,27 @@ export async function getGatewayStatus(): Promise<GetGatewayInstanceStatusRespon
     return gatewayClient.getGatewayInstanceStatus(req)
 }
 
+/**
+ * Get the current trial mode status
+ */
+export async function getTrialStatus(): Promise<GetTrialStatusResponse> {
+    const req: GetTrialStatusRequest = create(GetTrialStatusRequestSchema, {})
+    return gatewayClient.getTrialStatus(req)
+}
 
+/**
+ * Get detailed license monitor status including usage and feature gates
+ */
+export async function getLicenseStatus(): Promise<GetLicenseMonitorStatusResponse> {
+    const req: GetLicenseMonitorStatusRequest = create(GetLicenseMonitorStatusRequestSchema, {})
+    return gatewayClient.getLicenseMonitorStatus(req)
+}
 
 /**
  * Force a refresh of the license state from the license service
  */
-
+export async function refreshLicenseStatus(): Promise<RefreshLicenseMonitorResponse> {
+    const req: RefreshLicenseMonitorRequest = create(RefreshLicenseMonitorRequestSchema, {})
+    return gatewayClient.refreshLicenseMonitor(req)
+}
 

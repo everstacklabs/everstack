@@ -61,12 +61,34 @@ message Trace {
   double total_cost = 17;
   string model_parameters = 18; // JSON string of model parameters
   map<string, string> metadata = 19; // Additional metadata
+  
+  // Token breakdown
+  optional TokenBreakdown token_breakdown = 20; // Detailed token usage breakdown
 }
 
 // SpanTreeNode represents a span with its children in a hierarchical tree
 message SpanTreeNode {
   Span span = 1;
   repeated SpanTreeNode children = 2;
+}
+
+// TokenDetails represents detailed breakdown of token usage per category
+message TokenDetails {
+  optional int64 cached_tokens = 1;    // Tokens served from prompt cache (OpenAI/Anthropic)
+  optional int64 reasoning_tokens = 2; // Reasoning tokens (o1/o3, Gemini Thinking)
+  optional int64 audio_tokens = 3;     // Audio tokens for multimodal
+  optional int64 image_tokens = 4;     // Image tokens for vision models
+  optional int64 text_tokens = 5;      // Text-only tokens
+}
+
+// TokenBreakdown represents comprehensive token usage breakdown
+message TokenBreakdown {
+  int64 input_tokens = 1;
+  int64 output_tokens = 2;
+  int64 total_tokens = 3;
+  optional TokenDetails prompt_details = 4;     // Detailed breakdown of prompt/input tokens
+  optional TokenDetails completion_details = 5; // Detailed breakdown of completion/output tokens
+  repeated int32 per_message_tokens = 6;        // Estimated tokens per message in request
 }
 
 // ObservationIO represents input/output data for an observation
@@ -78,6 +100,7 @@ message ObservationIO {
   optional int64 total_tokens = 5;
   optional string input_mime_type = 6; // e.g., "application/json", "text/plain"
   optional string output_mime_type = 7;
+  optional TokenBreakdown token_breakdown = 8; // Detailed token breakdown
 }
 
 // PerformanceMetrics represents detailed timing breakdown

@@ -57,9 +57,11 @@ type geminiChatResp struct {
 		} `json:"content"`
 	} `json:"candidates"`
 	UsageMetadata struct {
-		PromptTokenCount     int `json:"promptTokenCount"`
-		CandidatesTokenCount int `json:"candidatesTokenCount"`
-		TotalTokenCount      int `json:"totalTokenCount"`
+		PromptTokenCount          int `json:"promptTokenCount"`
+		CandidatesTokenCount      int `json:"candidatesTokenCount"`
+		TotalTokenCount           int `json:"totalTokenCount"`
+		CachedContentTokenCount   int `json:"cachedContentTokenCount,omitempty"`
+		ThoughtTokenCount         int `json:"thoughtTokenCount,omitempty"` // For reasoning models like Gemini 2.0 Flash Thinking
 	} `json:"usageMetadata"`
 }
 
@@ -145,6 +147,22 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		PromptTokens:     geminiResp.UsageMetadata.PromptTokenCount,
 		CompletionTokens: geminiResp.UsageMetadata.CandidatesTokenCount,
 		TotalTokens:      geminiResp.UsageMetadata.TotalTokenCount,
+	}
+
+	// Parse Gemini-specific token details if available
+	if geminiResp.UsageMetadata.CachedContentTokenCount > 0 {
+		usage.PromptDetails = &gw.TokenDetails{
+			CachedTokens: geminiResp.UsageMetadata.CachedContentTokenCount,
+			TextTokens:   geminiResp.UsageMetadata.PromptTokenCount - geminiResp.UsageMetadata.CachedContentTokenCount,
+		}
+	}
+	// Track reasoning/thought tokens for Gemini 2.0 Flash Thinking models
+	if geminiResp.UsageMetadata.ThoughtTokenCount > 0 {
+		if usage.CompletionDetails == nil {
+			usage.CompletionDetails = &gw.TokenDetails{}
+		}
+		usage.CompletionDetails.ReasoningTokens = geminiResp.UsageMetadata.ThoughtTokenCount
+		usage.CompletionDetails.TextTokens = geminiResp.UsageMetadata.CandidatesTokenCount - geminiResp.UsageMetadata.ThoughtTokenCount
 	}
 
 	return gw.NewChatResponse(fmt.Sprintf("google-%d", time.Now().Unix()), req.Model, []gw.Choice{choice}, usage), nil

@@ -58,7 +58,7 @@ func (r *Registry) SetDatabase(conn *database.Conn, writer database.Writer) {
 // It always includes base interceptors, and conditionally adds M2M/JWT.
 func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect.Interceptor {
 	base := []connect.Interceptor{
-		middleware.NewAPIKeyInterceptor(false), // require API key
+		middleware.NewAPIKeyInterceptorWithPolicy(false, r.LP), // require API key, use registry's policy
 		middleware.CallDurationHandler(),
 		middleware.ActivityInterceptor(),
 		middleware.ValidationHandler(),

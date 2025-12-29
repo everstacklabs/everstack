@@ -259,6 +259,63 @@ func SetLLMTokens(span trace.Span, inputTokens, outputTokens, totalTokens int64)
 	)
 }
 
+// TokenBreakdown represents detailed token breakdown from provider responses
+type TokenBreakdown struct {
+	CachedTokens    int64 `json:"cached_tokens,omitempty"`
+	ReasoningTokens int64 `json:"reasoning_tokens,omitempty"`
+	AudioTokens     int64 `json:"audio_tokens,omitempty"`
+	ImageTokens     int64 `json:"image_tokens,omitempty"`
+	TextTokens      int64 `json:"text_tokens,omitempty"`
+}
+
+// SetLLMTokenBreakdown sets detailed token breakdown attributes on a span
+// This includes provider-specific token details like cached tokens, reasoning tokens, etc.
+func SetLLMTokenBreakdown(span trace.Span, promptDetails, completionDetails *TokenBreakdown, perMessageTokens []int) {
+	attrs := []attribute.KeyValue{}
+
+	// Set prompt token details
+	if promptDetails != nil {
+		if promptDetails.CachedTokens > 0 {
+			attrs = append(attrs, attribute.Int64(LLMTokensCached, promptDetails.CachedTokens))
+		}
+		// Serialize full prompt details as JSON
+		promptDetailsJSON := SerializeToJSON(promptDetails)
+		if promptDetailsJSON != "" && promptDetailsJSON != "{}" {
+			attrs = append(attrs, attribute.String(LLMTokensPromptDetails, promptDetailsJSON))
+		}
+	}
+
+	// Set completion token details
+	if completionDetails != nil {
+		if completionDetails.ReasoningTokens > 0 {
+			attrs = append(attrs, attribute.Int64(LLMTokensReasoning, completionDetails.ReasoningTokens))
+		}
+		if completionDetails.AudioTokens > 0 {
+			attrs = append(attrs, attribute.Int64(LLMTokensAudio, completionDetails.AudioTokens))
+		}
+		if completionDetails.TextTokens > 0 {
+			attrs = append(attrs, attribute.Int64(LLMTokensText, completionDetails.TextTokens))
+		}
+		// Serialize full completion details as JSON
+		completionDetailsJSON := SerializeToJSON(completionDetails)
+		if completionDetailsJSON != "" && completionDetailsJSON != "{}" {
+			attrs = append(attrs, attribute.String(LLMTokensCompletionDetails, completionDetailsJSON))
+		}
+	}
+
+	// Set per-message token counts if available
+	if len(perMessageTokens) > 0 {
+		perMessageJSON := SerializeToJSON(perMessageTokens)
+		if perMessageJSON != "" {
+			attrs = append(attrs, attribute.String(LLMTokensPerMessage, perMessageJSON))
+		}
+	}
+
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
 // SetLLMCost sets cost breakdown attributes on a span
 func SetLLMCost(span trace.Span, inputCost, outputCost, totalCost float64) {
 	span.SetAttributes(

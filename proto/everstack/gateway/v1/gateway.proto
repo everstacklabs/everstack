@@ -85,3 +85,182 @@ message GetGatewayInstanceStatusResponse {
   // Human-readable message
   string message = 6;
 }
+
+// Trial mode status messages
+message GetTrialStatusRequest {
+  // Empty request - returns current trial status
+}
+
+message GetTrialStatusResponse {
+  // Operating mode: "trial", "licensed", or "disabled"
+  string mode = 1;
+
+  // Whether trial is currently active
+  bool active = 2;
+
+  // Whether trial has expired
+  bool expired = 3;
+
+  // When the trial was created
+  google.protobuf.Timestamp created_at = 4;
+
+  // When the trial expires
+  google.protobuf.Timestamp expires_at = 5;
+
+  // Days remaining in trial
+  int32 days_remaining = 6;
+
+  // Daily usage tracking
+  int32 daily_used = 7;
+  int32 daily_limit = 8;
+
+  // Total requests made during trial
+  int64 total_requests = 9;
+
+  // Machine fingerprint hash (for debugging)
+  string fingerprint_hash = 10;
+
+  // Human-readable message
+  string message = 11;
+
+  // Token usage tracking
+  int64 tokens_used = 12;
+  int64 token_limit = 13;
+
+  // RPM limit for display
+  int64 rpm_limit = 14;
+}
+
+// =============================================================================
+// License Monitor Messages (Gateway's internal license/usage tracking)
+// =============================================================================
+
+message GetLicenseMonitorStatusRequest {}
+
+message GetLicenseMonitorStatusResponse {
+  LicenseInfo license = 1;
+  UsageInfo usage = 2;
+  GatewayStatus gateway = 3;
+}
+
+message LicenseInfo {
+  bool active = 1;
+  string tier = 2;
+  string status = 3;
+  bool is_paid = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  google.protobuf.Timestamp trial_expires = 6;
+  google.protobuf.Timestamp fetched_at = 7;
+  repeated UsageLimit usage_limits = 8;
+}
+
+message UsageLimit {
+  string type = 1;   // e.g., "RPM", "RPS", "RPH", "REQUESTS"
+  int64 limit = 2;   // -1 for unlimited
+}
+
+message UsageInfo {
+  // Request rate metrics
+  int64 rpm = 1;              // Peak requests per minute
+  int64 rps = 2;              // Peak requests per second
+  int64 rph = 3;              // Peak requests per hour
+  int64 total_requests = 4;   // Total requests this period
+  google.protobuf.Timestamp last_reset = 5;
+  int64 requests_in_min = 6;  // Requests in current minute
+  int64 requests_in_sec = 7;  // Requests in current second
+  int64 requests_in_hour = 8; // Requests in current hour
+
+  // Token metrics
+  int64 total_input_tokens = 10;   // Total input tokens processed
+  int64 total_output_tokens = 11;  // Total output tokens generated
+  int64 total_tokens = 12;         // Total tokens (input + output)
+
+  // Cost metrics (in USD)
+  double estimated_cost_usd = 13;  // Estimated total cost
+  double cache_savings_usd = 14;   // Cost savings from cache hits
+
+  // Cache performance metrics
+  int64 cache_hits = 15;           // Number of cache hits
+  int64 cache_misses = 16;         // Number of cache misses
+}
+
+message GatewayStatus {
+  bool locked = 1;
+  string lock_reason = 2;
+  repeated FeatureStatus features = 3;
+}
+
+message FeatureStatus {
+  string name = 1;
+  bool enabled = 2;
+  string required_tier = 3;
+  string locked_reason = 4;
+}
+
+message RefreshLicenseMonitorRequest {}
+
+message RefreshLicenseMonitorResponse {
+  LicenseInfo license = 1;
+  UsageInfo usage = 2;
+  GatewayStatus gateway = 3;
+}
+
+// =============================================================================
+// Activation Token Messages (for self-hosted plan changes)
+// =============================================================================
+
+// Billing period for activation tokens
+enum BillingPeriod {
+  BILLING_PERIOD_UNSPECIFIED = 0;
+  BILLING_PERIOD_MONTHLY = 1;
+  BILLING_PERIOD_YEARLY = 2;
+}
+
+message GenerateActivationTokenRequest {
+  string tenant_id = 1;           // Tenant ID (fixed for self-hosted)
+  string plan_tier = 2;           // Plan tier (free, basic, pro, enterprise)
+  int32 ttl_seconds = 3;          // Token TTL in seconds (default: 600)
+  BillingPeriod billing_period = 4; // Billing period (monthly or yearly)
+}
+
+message GenerateActivationTokenResponse {
+  string activation_token = 1;    // The generated activation token
+  int64 expires_at = 2;           // Unix timestamp when token expires
+}
+
+// =============================================================================
+// Plans Messages
+// =============================================================================
+
+message GetPlansRequest {}
+
+message GetPlansResponse {
+  repeated Plan plans = 1;
+}
+
+message Plan {
+  string tier = 1;
+  string name = 2;
+  string description = 3;
+  int32 trial_duration_days = 4;
+  PlanPricing pricing = 5;
+  bool highlight = 6;
+  repeated PlanFeature features = 7;
+  repeated PlanUsageLimit usage_limits = 8;
+}
+
+message PlanPricing {
+  string monthly = 1;
+  string yearly = 2;
+}
+
+message PlanFeature {
+  string name = 1;
+  bool enabled = 2;
+}
+
+message PlanUsageLimit {
+  string type = 1;
+  int64 value = 2;
+  string sub_text = 3;
+}

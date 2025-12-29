@@ -354,14 +354,15 @@ export const AppSidebarNav = ({
 }) => {
     const { pathname } = useLocation()
 
+
     const data = {
         pathname,
         queryString: '',
-        showNews: isLocked,
     }
 
     const currentArea = useMemo(() => {
     }, [pathname])
+
 
     return (
         <div>
@@ -372,7 +373,7 @@ export const AppSidebarNav = ({
                 currentArea={currentArea}
                 data={data}
                 toolContent={toolContent}
-                newsContent={isLocked ? <GatewayLockedBanner /> : newsContent}
+                newsContent={bannerContent}
             />
         </div>
     )

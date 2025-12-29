@@ -52,6 +52,7 @@ import (
 	"golang.org/x/net/http2/h2c"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/redis/go-redis/v9"
 )
 
 // Package-level shutdown functions for OTEL cleanup
@@ -130,6 +131,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Require API key hash secret
 	if !apikeylib.SecretPresent() {
 		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret or MF_API_KEY_HASH_SECRET")
+	}
+
+	// Load services config early so bypass policies are available in global viper
+	// This must happen before any policy.FromGlobal() calls
+	if _, err := servicescfg.Load(""); err != nil {
+		logger.WithError(err).Warn("Failed to load services config, using defaults")
 	}
 
 	// Safely apply origin and security middleware via shared helper
@@ -228,6 +235,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		globalCollectorShutdown = collectorMgr.Shutdown
 	}
 
+	// Initialize Redis client early if configured (shared across components)
+	// This prevents duplicate Redis connections for license monitoring and caching
+	var redisClient *cache.RedisClient
+	if config != nil && config.Cache != nil && config.Cache.Type == "redis" && config.Cache.Redis.Address != "" {
+		var err error
+		redisClient, err = cache.NewRedisClient(config.Cache.Redis)
+		if err != nil {
+			logger.WithError(err).Warn("Failed to connect to Redis, continuing with in-memory storage")
+		} else {
+			logger.Info("Redis client connected for usage persistence")
+		}
+	}
+
 	// Initialize CQRS system and inject into context for downstream services/middleware
 	if initRes != nil && initRes.Primary != nil {
 		var sys *cqrs.System
@@ -275,34 +295,30 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			ctx = context.WithValue(ctx, contextkeys.PrimaryDB, initRes.Primary.RW)
 		}
 		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
-			if len(svcCfg.Services.Security.Policy.BypassServices) > 0 || len(svcCfg.Services.Security.Policy.BypassPrefixes) > 0 {
-				if len(svcCfg.Services.Security.Policy.BypassServices) > 0 {
-					p.BypassServices = make(map[string]struct{}, len(svcCfg.Services.Security.Policy.BypassServices))
-					for _, s := range svcCfg.Services.Security.Policy.BypassServices {
-					}
-				}
-				if len(svcCfg.Services.Security.Policy.BypassPrefixes) > 0 {
-					p.BypassPrefixes = append([]string{}, svcCfg.Services.Security.Policy.BypassPrefixes...)
-				}
-			}
+
 		}
 
 		sharedLE.Start(ctx.Done())
+
+		if redisClient != nil {
+		}
 
 	}
 
 	var instanceMgr *instance.Manager
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		actCfg := instance.Config{}
-		if svcCfg, err := servicescfg.Load(""); err == nil {
-			actCfg.PlatformURL = act.PlatformURL
-			actCfg.InstanceSalt = act.InstanceSalt
+		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
 		}
 		instanceMgr = instance.NewManager(initRes.Primary.RW, actCfg)
 		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil && sys.CommandBus != nil {
 		}
-		// Ensure there is at least one pending/active instance row
-		_ = instanceMgr.EnsureOne(ctx)
+
+		go func() {
+			if err != nil {
+				return
+			}
+		}()
 
 	}
 
@@ -457,7 +473,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if gwRouter != nil && config.Cache != nil {
 			// Adapt the gateway router to the cache router interface
 			cacheRouter := cache.NewRouterAdapter(gwRouter)
-			engine, err = fastpath.NewEngineWithCacheManager(engineCfg, *config.Cache, cacheRouter)
+			// Reuse the existing Redis client to avoid duplicate connections
+			engine, err = fastpath.NewEngineWithCacheManagerAndRedis(engineCfg, *config.Cache, cacheRouter, redisClient)
 			if err != nil {
 				logger.WithError(err).Error("Failed to initialize fast-path engine with cache manager, continuing without it")
 			}
@@ -783,6 +800,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	} else {
 		logger.Warnf("Failed to load provider catalog for rate limiting, using fallback: %v", err)
 	}
+
+	// Note: License monitor endpoints are now served via the GatewayService proto:
+	// - GetLicenseMonitorStatus (replaces /api/v1/license/status)
+	// - RefreshLicenseMonitor (replaces /api/v1/license/refresh)
+	// - GetPlans (replaces /api/v1/license/plans)
+	// - GetTrialStatus (replaces /api/v1/trial/status)
 
 	router.PathPrefix("/").Handler(ui.NewSPAHandler())
 

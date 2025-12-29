@@ -66,6 +66,7 @@ message ActivateInstanceResponse {
   string instance_id = 1;
   string refresh_token = 2; // long-lived token for refresh calls
   LicenseState license_state = 3;
+  string signing_key = 4; // HMAC key for M2M request signing (base64 encoded)
 }
 
 // Refresh request to get updated license state
@@ -96,4 +97,86 @@ message GetInstanceRequest {
 
 message GetInstanceResponse {
   Instance instance = 1;
+}
+
+// =============================================================================
+// Usage Reporting Messages
+// =============================================================================
+
+// UsageReport contains aggregated usage metrics for a reporting period
+message UsageReport {
+  // Total requests in this reporting period
+  int64 total_requests = 1;
+  // Token metrics
+  int64 input_tokens = 2;
+  int64 output_tokens = 3;
+  int64 total_tokens = 4;
+  // Cost metrics (in USD)
+  double estimated_cost_usd = 5;
+  double cache_savings_usd = 6;
+  // Cache performance
+  int64 cache_hits = 7;
+  int64 cache_misses = 8;
+  // Rate metrics (peak values in period)
+  int64 peak_rpm = 9;
+  int64 peak_rps = 10;
+  int64 peak_rph = 11;
+  // Reporting period
+  google.protobuf.Timestamp period_start = 12;
+  google.protobuf.Timestamp period_end = 13;
+}
+
+// ReportUsageRequest sends usage metrics from gateway to license service
+// For activated instances: use instance_id + refresh_token
+// For free/trial (pre-activation): use fingerprint only
+message ReportUsageRequest {
+  string instance_id = 1;      // Required for activated instances
+  string refresh_token = 2;    // Required for activated instances
+  UsageReport usage = 3;
+  string fingerprint = 4;      // Required for free/trial (pre-activation), used to link historical usage on activation
+}
+
+// ReportUsageResponse confirms receipt of usage metrics
+message ReportUsageResponse {
+  bool accepted = 1;
+  string message = 2;
+  // Next expected report time (for sync interval coordination)
+  google.protobuf.Timestamp next_report_at = 3;
+}
+
+// =============================================================================
+// Activation Token Status Check Messages
+// =============================================================================
+
+// CheckActivationTokenStatusRequest checks if an activation token has been used
+message CheckActivationTokenStatusRequest {
+  string activation_token = 1;
+}
+
+// CheckActivationTokenStatusResponse returns the token's current status
+message CheckActivationTokenStatusResponse {
+  // TokenStatus indicates the current state of an activation token
+  enum TokenStatus {
+    TOKEN_STATUS_UNSPECIFIED = 0;
+    TOKEN_STATUS_AVAILABLE = 1;   // Token exists and has not been used yet
+    TOKEN_STATUS_BOUND = 2;       // Token has been activated/bound to an instance
+    TOKEN_STATUS_EXPIRED = 3;     // Token has expired
+    TOKEN_STATUS_INVALID = 4;     // Token does not exist or is malformed
+  }
+  TokenStatus status = 1;
+  string bound_instance_id = 2;   // If BOUND, the instance ID it's bound to
+  string plan_tier = 3;           // Plan tier from the token (free, basic, pro, enterprise)
+}
+
+// CheckDeviceFingerprintRequest checks if a device fingerprint has any bound instances
+message CheckDeviceFingerprintRequest {
+  string device_fingerprint_hash = 1;  // SHA256 hash of device fingerprint
+}
+
+// CheckDeviceFingerprintResponse returns any instances bound to this device
+message CheckDeviceFingerprintResponse {
+  bool has_bound_instance = 1;      // True if this device has an activated instance
+  string bound_instance_id = 2;     // The instance ID bound to this device
+  string plan_tier = 3;             // Plan tier of the bound instance
+  bool is_revoked = 4;              // True if the instance was revoked
 }

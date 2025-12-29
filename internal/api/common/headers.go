@@ -56,4 +56,5 @@ const (
 	EverstackAPIKeyHash      = "x-mf-api-key-hash"
 	EverstackAPIKey          = "x-mf-api-key"
 	EverstackOrgID           = "x-mf-org-id"
+	EverstackMode            = "x-mf-mode"
 )

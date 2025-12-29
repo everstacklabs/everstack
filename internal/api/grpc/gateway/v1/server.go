@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/common"
+	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -30,6 +31,7 @@ import (
 	_ "github.com/everstacklabs/everstack/internal/providers/ollama"
 	_ "github.com/everstacklabs/everstack/internal/providers/openai"
 	_ "github.com/everstacklabs/everstack/internal/providers/openrouter"
+	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	gatewayconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
@@ -873,4 +875,19 @@ func (s *Server) GetRouter() *gw.Router {
 // GetRegistry returns the server's provider registry for fast-path warming.
 func (s *Server) GetRegistry() *gw.Registry {
 	return s.reg
+}
+
+// recordUsageMetrics records request metrics to the license monitor if available.
+// Also records token usage to the trial manager when in trial mode.
+func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCost, cacheSavings float64, cacheHit bool) {
+	if s.ctx == nil {
+		return
+	}
+
+	totalTokens := inputTokens + outputTokens
+
+	if monitorAny == nil {
+		return
+	}
+
 }

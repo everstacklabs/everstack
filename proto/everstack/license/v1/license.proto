@@ -122,3 +122,40 @@ message GenerateActivationTokenResponse {
   string nonce = 2;            // Nonce for tracking (optional, for audit)
   int64 expires_at = 3;        // Unix timestamp when token expires
 }
+
+// GetPlans - Fetch available license plans
+message GetPlansRequest {}
+
+message GetPlansResponse {
+  repeated Plan plans = 1;
+}
+
+// Plan represents a license plan configuration
+message Plan {
+  string tier = 1;                      // free, basic, pro, enterprise
+  string name = 2;                      // Display name
+  string description = 3;               // Plan description
+  int32 trial_duration_days = 4;        // Trial period in days
+  PlanPricing pricing = 5;              // Pricing information
+  bool highlight = 6;                   // Whether to highlight this plan
+  repeated PlanFeature features = 7;    // Available features
+  repeated PlanUsageLimit usage_limits = 8; // Usage limits
+}
+
+message PlanPricing {
+  string monthly = 1;
+  string yearly = 2;
+  string discounted = 3;  // Discounted yearly price
+  string suggested = 4;   // Marketing text for suggested option
+}
+
+message PlanFeature {
+  string name = 1;
+  bool enabled = 2;
+}
+
+message PlanUsageLimit {
+  string type = 1;       // RPM, TOKENS, REQUESTS, etc.
+  int64 value = 2;       // -1 for unlimited
+  string sub_text = 3;   // Additional info like "+$0.50 per 1M tokens over 10M"
+}

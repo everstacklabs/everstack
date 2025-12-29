@@ -26,6 +26,7 @@ require (
 	github.com/jackc/pgx/v5 v5.7.6
 	github.com/jarcoal/jpath v0.0.0-20140328210829-f76b8b2dbf52
 	github.com/jmoiron/sqlx v1.4.0
+	github.com/lib/pq v1.10.9
 	github.com/mitchellh/mapstructure v1.5.0
 	github.com/muhlemmer/httpforwarded v0.1.0
 	github.com/redis/go-redis/v9 v9.17.2

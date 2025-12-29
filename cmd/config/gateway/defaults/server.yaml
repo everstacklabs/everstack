@@ -6,7 +6,7 @@ server:
     port: 8089
     external_port: 8089
     external_domain: "localhost"
-    enforce_external_domain: false  # Set to true in production to reject requests not matching external_domain
+    enforce_external_domain: false # Set to true in production to reject requests not matching external_domain
     external_secure: false
     public_host_headers:
       - "x-forwarded-host"
@@ -366,6 +366,10 @@ categories:
 security:
   policy:
     bypass_services:
+      - "everstack.health.v1.HealthService"
+      - "everstack.events.v1.EventsService"
     bypass_prefixes:
-
+      - "/everstack.gateway.v1.GatewayService/GetGatewayInstanceStatus"
+      - "/everstack.gateway.v1.GatewayService/GetTrialStatus"
+      - "/everstack.gateway.v1.GatewayService/GetLicenseMonitorStatus"
 

@@ -88,6 +88,16 @@ const (
 	LLMTokensOutput = "llm.tokens.output"
 	LLMTokensTotal  = "llm.tokens.total"
 
+	// LLM token breakdown attributes (detailed per-type breakdown)
+	LLMTokensCached            = "llm.tokens.cached"             // Prompt tokens served from cache (OpenAI/Anthropic)
+	LLMTokensReasoning         = "llm.tokens.reasoning"          // Reasoning tokens (o1/o3 models, Gemini Thinking)
+	LLMTokensAudio             = "llm.tokens.audio"              // Audio tokens (multimodal)
+	LLMTokensImage             = "llm.tokens.image"              // Image tokens (vision models)
+	LLMTokensText              = "llm.tokens.text"               // Text-only tokens (when audio/image separate)
+	LLMTokensPromptDetails     = "llm.tokens.prompt_details"     // JSON breakdown of prompt tokens
+	LLMTokensCompletionDetails = "llm.tokens.completion_details" // JSON breakdown of completion tokens
+	LLMTokensPerMessage        = "llm.tokens.per_message"        // JSON array of per-message token counts
+
 	// LLM cost attributes
 	LLMCostInput    = "llm.cost.input"    // USD
 	LLMCostOutput   = "llm.cost.output"   // USD

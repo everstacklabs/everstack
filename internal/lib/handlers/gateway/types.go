@@ -41,11 +41,24 @@ type SamplingParams struct {
 	PresencePenalty     float64  `json:"presence_penalty,omitempty"`
 }
 
+// TokenDetails provides detailed breakdown of token usage.
+// Different providers expose different subsets of these fields.
+type TokenDetails struct {
+	CachedTokens    int `json:"cached_tokens,omitempty"`    // OpenAI/Anthropic prompt caching
+	ReasoningTokens int `json:"reasoning_tokens,omitempty"` // o1/o3 reasoning models
+	AudioTokens     int `json:"audio_tokens,omitempty"`     // Multimodal audio input/output
+	TextTokens      int `json:"text_tokens,omitempty"`      // Text-only tokens (when audio is separate)
+	ImageTokens     int `json:"image_tokens,omitempty"`     // Vision model image tokens
+}
+
 // Usage describes token usage for a request.
 type Usage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
+	// Detailed breakdown (optional, provider-specific)
+	PromptDetails     *TokenDetails `json:"prompt_tokens_details,omitempty"`
+	CompletionDetails *TokenDetails `json:"completion_tokens_details,omitempty"`
 }
 
 // Choice represents a single non-streaming choice from the model.

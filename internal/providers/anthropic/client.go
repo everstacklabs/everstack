@@ -91,8 +91,10 @@ type contentBlock struct {
 }
 
 type usageBlock struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens            int `json:"input_tokens"`
+	OutputTokens           int `json:"output_tokens"`
+	CacheReadInputTokens   int `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
 }
 
 type messagesResp struct {
@@ -183,7 +185,21 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		text = out.Content[0].Text
 	}
 	choice := gw.Choice{Index: 0, Message: gw.NewMessage(gw.RoleAssistant, gw.Text(text))}
-	usage := gw.Usage{PromptTokens: out.Usage.InputTokens, CompletionTokens: out.Usage.OutputTokens, TotalTokens: out.Usage.InputTokens + out.Usage.OutputTokens}
+	usage := gw.Usage{
+		PromptTokens:     out.Usage.InputTokens,
+		CompletionTokens: out.Usage.OutputTokens,
+		TotalTokens:      out.Usage.InputTokens + out.Usage.OutputTokens,
+	}
+
+	// Parse Anthropic's cache token details if available
+	cachedTokens := out.Usage.CacheReadInputTokens + out.Usage.CacheCreationInputTokens
+	if cachedTokens > 0 {
+		usage.PromptDetails = &gw.TokenDetails{
+			CachedTokens: cachedTokens,
+			TextTokens:   out.Usage.InputTokens - cachedTokens,
+		}
+	}
+
 	return gw.NewChatResponse(out.ID, req.Model, []gw.Choice{choice}, usage), nil
 }
 
@@ -217,6 +233,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	reader := bufio.NewReader(resp.Body)
 	var id, model string
 	var inputTokens, outputTokens int
+	var cacheReadInputTokens, cacheCreationInputTokens int
 
 	// Track initial input tokens from message_start
 	for {
@@ -258,6 +275,13 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 						if v, ok := usage["input_tokens"].(float64); ok {
 							inputTokens = int(v)
 						}
+						// Extract cache tokens from message_start
+						if v, ok := usage["cache_read_input_tokens"].(float64); ok {
+							cacheReadInputTokens = int(v)
+						}
+						if v, ok := usage["cache_creation_input_tokens"].(float64); ok {
+							cacheCreationInputTokens = int(v)
+						}
 					}
 				}
 			case "content_block_delta":
@@ -273,8 +297,8 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				}
 			case "message_delta":
 				// Extract usage from message_delta (includes output_tokens)
-				if usage, ok := m["usage"].(map[string]any); ok {
-					if v, ok := usage["output_tokens"].(float64); ok {
+				if usageData, ok := m["usage"].(map[string]any); ok {
+					if v, ok := usageData["output_tokens"].(float64); ok {
 						outputTokens = int(v)
 					}
 				}
@@ -285,6 +309,14 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 						PromptTokens:     inputTokens,
 						CompletionTokens: outputTokens,
 						TotalTokens:      inputTokens + outputTokens,
+					}
+					// Add cache token details if available
+					cachedTokens := cacheReadInputTokens + cacheCreationInputTokens
+					if cachedTokens > 0 {
+						usage.PromptDetails = &gw.TokenDetails{
+							CachedTokens: cachedTokens,
+							TextTokens:   inputTokens - cachedTokens,
+						}
 					}
 					finalChunk := gw.ChatResponseChunk{
 						ID:      id,

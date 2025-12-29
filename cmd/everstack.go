@@ -47,7 +47,10 @@ var (
 	//go:embed config/gateway/defaults/agents.yaml
 	agentsDefaults []byte
 
-	//go:embed config/services/defaults/services.yaml
+	// Platform services configuration (license, auth, etc.)
+	// This is the single source of truth for cloud service URLs
+	// Located at cmd/config/default.yaml
+	//go:embed config/default.yaml
 	servicesDefaults []byte
 )
 

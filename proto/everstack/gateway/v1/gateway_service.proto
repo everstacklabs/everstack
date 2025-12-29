@@ -80,4 +80,13 @@ service GatewayService {
     };
     option (google.api.http) = {get: "/v1/gateway/instance/status"};
   }
+
+  rpc GetTrialStatus(GetTrialStatusRequest) returns (GetTrialStatusResponse) {}
+
+  // License monitor endpoints (Gateway's internal license/usage state)
+  rpc GetLicenseMonitorStatus(GetLicenseMonitorStatusRequest) returns (GetLicenseMonitorStatusResponse) {}
+  rpc RefreshLicenseMonitor(RefreshLicenseMonitorRequest) returns (RefreshLicenseMonitorResponse) {}
+
+  // Plans endpoint
+  rpc GetPlans(GetPlansRequest) returns (GetPlansResponse) {}
 }

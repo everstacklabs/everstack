@@ -521,6 +521,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					fpmetrics.RecordTokens(int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens))
 					fpmetrics.RecordCost(0, 0, costSaved.EstimatedUSD)
 
+					base.recordUsageMetrics(
+						int64(cachedResp.Usage.PromptTokens),
+						int64(cachedResp.Usage.CompletionTokens),
+						0, // No actual cost for cache hit
+						costSaved.EstimatedUSD,
+						true, // Cache hit
+					)
+
 					// Set root span business metrics
 					latencyMs := time.Since(startTime).Milliseconds()
 					attrs.SetRootSpanBusinessMetrics(span,
@@ -635,6 +643,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							// Record Prometheus metrics for semantic cache hit
 							fpmetrics.RecordTokens(int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens))
 							fpmetrics.RecordCost(0, 0, costSaved.EstimatedUSD)
+
+							base.recordUsageMetrics(
+								int64(cachedResp.Usage.PromptTokens),
+								int64(cachedResp.Usage.CompletionTokens),
+								0, // No actual cost for cache hit
+								costSaved.EstimatedUSD,
+								true, // Cache hit
+							)
 
 							// Set root span business metrics
 							latencyMs := time.Since(startTime).Milliseconds()
@@ -767,6 +783,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		fpmetrics.RecordTokens(int64(resp.Usage.PromptTokens), int64(resp.Usage.CompletionTokens))
 		inputCostRatio := 0.3 // Roughly 30% input, 70% output for most models
 		fpmetrics.RecordCost(costDetails.EstimatedUSD*inputCostRatio, costDetails.EstimatedUSD*(1-inputCostRatio), 0)
+
+		base.recordUsageMetrics(
+			int64(resp.Usage.PromptTokens),
+			int64(resp.Usage.CompletionTokens),
+			costDetails.EstimatedUSD,
+			0,     // No cache savings
+			false, // Cache miss
+		)
 
 		// Set root span business metrics for easy querying
 		// Estimate input/output cost breakdown (rough estimate based on typical pricing)
@@ -1437,6 +1461,8 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 
 		span.SetStatus(codes.Ok, "success")
 
+		base.recordUsageMetrics(int64(inputTokens), 0, costDetails.EstimatedUSD, 0, false)
+
 		// Log success with meaningful embedding summary
 		logger.WithFields(
 			"correlation_id", correlationID,
@@ -1521,6 +1547,11 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 					fallbackTokens = rr.Usage.PromptTokens
 				}
 
+				// Calculate cost for fallback and record usage metrics
+				fallbackProvider := base.getProviderForModel(rr.Model)
+				fallbackCost := metrics.CalculateCost(fallbackProvider, rr.Model, fallbackTokens, 0, 0)
+				base.recordUsageMetrics(int64(fallbackTokens), 0, fallbackCost.EstimatedUSD, 0, false)
+
 				emb := make([]float32, len(rr.Embedding))
 				for i, v := range rr.Embedding {
 					emb[i] = float32(v)
@@ -1569,6 +1600,11 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 				if rr.Usage != nil {
 					fallbackTokens = rr.Usage.PromptTokens
 				}
+
+				// Calculate cost for fallback and record usage metrics
+				seqFallbackProvider := base.getProviderForModel(rr.Model)
+				seqFallbackCost := metrics.CalculateCost(seqFallbackProvider, rr.Model, fallbackTokens, 0, 0)
+				base.recordUsageMetrics(int64(fallbackTokens), 0, seqFallbackCost.EstimatedUSD, 0, false)
 
 				emb := make([]float32, len(rr.Embedding))
 				for i, v := range rr.Embedding {

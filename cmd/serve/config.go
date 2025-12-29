@@ -33,12 +33,12 @@ type gatewayReloader interface {
 
 // EmbeddedDefaults holds the embedded default configurations
 type EmbeddedDefaults struct {
-	Server     []byte
-	Models     []byte
-	Providers  []byte
+	Server    []byte
+	Models    []byte
+	Providers []byte
 	Guardrails []byte
-	Alerts     []byte
-	Agents     []byte
+	Alerts    []byte
+	Agents    []byte
 }
 
 // resolveConfigPath determines the config source using the following resolution order:

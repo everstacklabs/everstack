@@ -20,20 +20,28 @@ type CacheManager struct {
 
 // NewCacheManager creates a new cache manager with the given configuration
 func NewCacheManager(cfg validator.CacheConfig, router Router) (*CacheManager, error) {
+	return NewCacheManagerWithRedis(cfg, router, nil)
+}
+
+// NewCacheManagerWithRedis creates a new cache manager with an existing Redis client.
+// If redisClient is nil, a new one will be created based on the configuration.
+// This allows reusing an existing Redis connection to avoid duplicate connections.
+func NewCacheManagerWithRedis(cfg validator.CacheConfig, router Router, redisClient *RedisClient) (*CacheManager, error) {
 	if router == nil {
 		return nil, fmt.Errorf("router is required for cache manager")
 	}
 
-	var redisClient *RedisClient
 	var err error
 
-	// Initialize Redis if configured
-	if cfg.Type == "redis" && cfg.Redis.Address != "" {
+	// Initialize Redis if not provided and configured
+	if redisClient == nil && cfg.Type == "redis" && cfg.Redis.Address != "" {
 		redisClient, err = NewRedisClient(cfg.Redis)
 		if err != nil {
 			logger.WithError(err).Warn("Failed to connect to Redis, falling back to memory")
 			// Continue without Redis - will use memory caches
 		}
+	} else if redisClient != nil {
+		logger.Info("Reusing existing Redis client for cache manager")
 	}
 
 	// Initialize exact cache

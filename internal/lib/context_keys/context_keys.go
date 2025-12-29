@@ -34,4 +34,6 @@ const (
 	// InternalCall marks a context as an internal call (e.g., embedding for semantic cache)
 	// When set to true, health tracking and certain metrics should be skipped.
 	InternalCall
+	// DeviceFingerprint stores the device fingerprint for usage tracking before activation.
+	DeviceFingerprint
 )

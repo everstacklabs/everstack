@@ -235,6 +235,27 @@ var EnvVarRegistry = []EnvVar{
 		Description: "Bearer token for authenticated remote config fetching",
 	},
 
+	// ==========================================================================
+	// Cloud Services (Everstack Platform)
+	// ==========================================================================
+	{},
+	{
+		ConfigKey:    "services.auth.url",
+		Description:  "Auth service URL (future)",
+		DefaultValue: "https://auth.everstack.ai",
+	},
+	{
+		ConfigKey:    "services.functions.url",
+		Description:  "Functions service URL (future)",
+		DefaultValue: "https://functions.everstack.ai",
+	},
+	{
+		ConfigKey:    "services.prompts.url",
+		Description:  "Prompts service URL (future)",
+		DefaultValue: "https://prompts.everstack.ai",
+	},
+
+	{},
 	{},
 
 	// ==========================================================================

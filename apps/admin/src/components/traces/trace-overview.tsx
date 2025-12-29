@@ -81,8 +81,258 @@ function safeToString(value: any): string {
 
 // --- Components ---
 
+// Token breakdown visualization component
+function TokenBreakdownSection({ spans, inputTokens, outputTokens }: { spans: Span[], inputTokens: number, outputTokens: number }) {
+    // Use the aggregated token counts passed from parent (from summary)
+    const totalInput = inputTokens
+    const totalOutput = outputTokens
+    const totalTokens = totalInput + totalOutput
 
+    // Find the provider span for detailed breakdown data
+    const providerSpan = spans.find(span =>
+        span.spanName.startsWith('provider.') ||
+        getAttr(span, 'observation.type') === 'GENERATION'
+    )
 
+    // Get token breakdown attributes from provider span
+    const cachedTokens = providerSpan ? parseInt(getAttr(providerSpan, 'llm.tokens.cached') || '0') : 0
+    const reasoningTokens = providerSpan ? parseInt(getAttr(providerSpan, 'llm.tokens.reasoning') || '0') : 0
+    const audioTokens = providerSpan ? parseInt(getAttr(providerSpan, 'llm.tokens.audio') || '0') : 0
+    const textTokens = providerSpan ? parseInt(getAttr(providerSpan, 'llm.tokens.text') || '0') : 0
+
+    // Get detailed breakdown JSON
+    const promptDetailsRaw = providerSpan ? getAttr(providerSpan, 'llm.tokens.prompt_details') : null
+    const completionDetailsRaw = providerSpan ? getAttr(providerSpan, 'llm.tokens.completion_details') : null
+    const perMessageTokensRaw = providerSpan ? getAttr(providerSpan, 'llm.tokens.per_message') : null
+
+    // Parse JSON data
+    let promptDetails: any = null
+    let completionDetails: any = null
+    let perMessageTokens: number[] = []
+
+    try {
+        if (promptDetailsRaw) promptDetails = JSON.parse(promptDetailsRaw)
+        if (completionDetailsRaw) completionDetails = JSON.parse(completionDetailsRaw)
+        if (perMessageTokensRaw) perMessageTokens = JSON.parse(perMessageTokensRaw)
+    } catch (e) {
+        // Ignore parse errors
+    }
+
+    const hasDetailedBreakdown = cachedTokens > 0 || reasoningTokens > 0 || audioTokens > 0 || textTokens > 0 ||
+        promptDetails || completionDetails || perMessageTokens.length > 0
+
+    // Get model info to show appropriate message
+    const model = providerSpan ? (getAttr(providerSpan, 'llm.response.model') || getAttr(providerSpan, 'llm.request.model') || '') : ''
+
+    return (
+        <div className="space-y-4">
+            {/* Always show input/output distribution */}
+            {totalTokens > 0 && (
+                <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+                    <div className="flex items-center gap-2 mb-3">
+                        <Zap className="h-4 w-4 text-brand-main-400" />
+                        <span className="font-medium text-sm text-zinc-200">Token Distribution</span>
+                    </div>
+
+                    {/* Visual bar breakdown */}
+                    <div className="h-8 rounded-full overflow-hidden flex bg-brand-main-700 mb-3">
+                        <div
+                            className="bg-sky-500/80 flex items-center justify-center text-xs text-white font-medium"
+                            style={{ width: `${(totalInput / totalTokens) * 100}%` }}
+                            title={`Input: ${totalInput} tokens`}
+                        >
+                            Input ({formatTokens(totalInput)})
+                        </div>
+                        <div
+                            className="bg-emerald-500/80 flex items-center justify-center text-xs text-white font-medium"
+                            style={{ width: `${(totalOutput / totalTokens) * 100}%` }}
+                            title={`Output: ${totalOutput} tokens`}
+                        >
+                            Output ({formatTokens(totalOutput)})
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-3 text-xs">
+                        <div className="flex items-center gap-2">
+                            <div className="w-3 h-3 rounded bg-sky-500/80" />
+                            <span className="text-zinc-400">Input:</span>
+                            <span className="font-mono text-sky-400">{formatTokens(totalInput)}</span>
+                            <span className="text-zinc-500">({((totalInput / totalTokens) * 100).toFixed(0)}%)</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <div className="w-3 h-3 rounded bg-emerald-500/80" />
+                            <span className="text-zinc-400">Output:</span>
+                            <span className="font-mono text-emerald-400">{formatTokens(totalOutput)}</span>
+                            <span className="text-zinc-500">({((totalOutput / totalTokens) * 100).toFixed(0)}%)</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <span className="text-zinc-400">Ratio:</span>
+                            <span className="font-mono text-zinc-200">1:{(totalOutput / Math.max(totalInput, 1)).toFixed(2)}</span>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Detailed breakdown section */}
+            {hasDetailedBreakdown ? (
+                <>
+                    {/* Prompt Token Breakdown */}
+                    {(cachedTokens > 0 || promptDetails) && (
+                        <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+                            <div className="flex items-center gap-2 mb-3">
+                                <Target className="h-4 w-4 text-sky-400" />
+                                <span className="font-medium text-sm text-zinc-200">Input Token Breakdown</span>
+                            </div>
+
+                            {/* Visual bar breakdown */}
+                            <div className="h-6 rounded-full overflow-hidden flex bg-brand-main-700 mb-3">
+                                {cachedTokens > 0 && totalInput > 0 && (
+                                    <div
+                                        className="bg-emerald-500/80 flex items-center justify-center text-[10px] text-white font-medium"
+                                        style={{ width: `${(cachedTokens / totalInput) * 100}%` }}
+                                        title={`Cached: ${cachedTokens} tokens`}
+                                    >
+                                        {cachedTokens > 50 && 'Cached'}
+                                    </div>
+                                )}
+                                <div
+                                    className="bg-sky-500/80 flex items-center justify-center text-[10px] text-white font-medium flex-1"
+                                    title={`Computed: ${totalInput - cachedTokens} tokens`}
+                                >
+                                    {totalInput - cachedTokens > 50 && 'Computed'}
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3 text-xs">
+                                {cachedTokens > 0 && (
+                                    <div className="flex items-center gap-2">
+                                        <div className="w-3 h-3 rounded bg-emerald-500/80" />
+                                        <span className="text-zinc-400">Cached:</span>
+                                        <span className="font-mono text-emerald-400">{formatTokens(cachedTokens)}</span>
+                                        <span className="text-zinc-500">({((cachedTokens / totalInput) * 100).toFixed(1)}%)</span>
+                                    </div>
+                                )}
+                                <div className="flex items-center gap-2">
+                                    <div className="w-3 h-3 rounded bg-sky-500/80" />
+                                    <span className="text-zinc-400">Computed:</span>
+                                    <span className="font-mono text-sky-400">{formatTokens(totalInput - cachedTokens)}</span>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Completion Token Breakdown */}
+                    {(reasoningTokens > 0 || completionDetails) && (
+                        <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+                            <div className="flex items-center gap-2 mb-3">
+                                <Sparkles className="h-4 w-4 text-violet-400" />
+                                <span className="font-medium text-sm text-zinc-200">Output Token Breakdown</span>
+                            </div>
+
+                            {/* Visual bar breakdown */}
+                            <div className="h-6 rounded-full overflow-hidden flex bg-brand-main-700 mb-3">
+                                {reasoningTokens > 0 && totalOutput > 0 && (
+                                    <div
+                                        className="bg-violet-500/80 flex items-center justify-center text-[10px] text-white font-medium"
+                                        style={{ width: `${(reasoningTokens / totalOutput) * 100}%` }}
+                                        title={`Reasoning: ${reasoningTokens} tokens`}
+                                    >
+                                        {reasoningTokens > 50 && 'Reasoning'}
+                                    </div>
+                                )}
+                                {audioTokens > 0 && totalOutput > 0 && (
+                                    <div
+                                        className="bg-amber-500/80 flex items-center justify-center text-[10px] text-white font-medium"
+                                        style={{ width: `${(audioTokens / totalOutput) * 100}%` }}
+                                        title={`Audio: ${audioTokens} tokens`}
+                                    >
+                                        {audioTokens > 50 && 'Audio'}
+                                    </div>
+                                )}
+                                <div
+                                    className="bg-emerald-500/80 flex items-center justify-center text-[10px] text-white font-medium flex-1"
+                                    title={`Text: ${totalOutput - reasoningTokens - audioTokens} tokens`}
+                                >
+                                    {totalOutput - reasoningTokens - audioTokens > 50 && 'Text'}
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-3 text-xs">
+                                {reasoningTokens > 0 && (
+                                    <div className="flex items-center gap-2">
+                                        <div className="w-3 h-3 rounded bg-violet-500/80" />
+                                        <span className="text-zinc-400">Reasoning:</span>
+                                        <span className="font-mono text-violet-400">{formatTokens(reasoningTokens)}</span>
+                                    </div>
+                                )}
+                                {audioTokens > 0 && (
+                                    <div className="flex items-center gap-2">
+                                        <div className="w-3 h-3 rounded bg-amber-500/80" />
+                                        <span className="text-zinc-400">Audio:</span>
+                                        <span className="font-mono text-amber-400">{formatTokens(audioTokens)}</span>
+                                    </div>
+                                )}
+                                <div className="flex items-center gap-2">
+                                    <div className="w-3 h-3 rounded bg-emerald-500/80" />
+                                    <span className="text-zinc-400">Text:</span>
+                                    <span className="font-mono text-emerald-400">{formatTokens(totalOutput - reasoningTokens - audioTokens)}</span>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Per-Message Token Breakdown */}
+                    {perMessageTokens.length > 0 && (
+                        <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+                            <div className="flex items-center gap-2 mb-3">
+                                <MessageSquare className="h-4 w-4 text-sky-400" />
+                                <span className="font-medium text-sm text-zinc-200">Per-Message Token Estimates</span>
+                                <Badge variant="outline" className="text-[10px] text-zinc-400 border-brand-main-500">
+                                    Estimated
+                                </Badge>
+                            </div>
+
+                            <div className="space-y-2">
+                                {perMessageTokens.map((tokens, idx) => (
+                                    <div key={idx} className="flex items-center gap-3">
+                                        <span className="text-xs text-zinc-400 w-20">Message {idx + 1}</span>
+                                        <div className="flex-1 h-4 bg-brand-main-700 rounded-full overflow-hidden">
+                                            <div
+                                                className="h-full bg-sky-500/60 rounded-full"
+                                                style={{
+                                                    width: `${Math.min((tokens / Math.max(...perMessageTokens)) * 100, 100)}%`
+                                                }}
+                                            />
+                                        </div>
+                                        <span className="font-mono text-xs text-zinc-200 w-16 text-right">
+                                            {formatTokens(tokens)}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </>
+            ) : (
+                <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+                    <div className="flex items-center gap-2 text-zinc-400">
+                        <Info className="h-4 w-4" />
+                        <span className="text-sm">No detailed token breakdown available for this model.</span>
+                    </div>
+                    <p className="text-xs text-zinc-500 mt-2">
+                        {model && model.includes('gpt-4-0613') ? (
+                            <>The <code className="text-zinc-400">gpt-4-0613</code> model does not return detailed token breakdown. Try using newer models like <code className="text-zinc-400">gpt-4-turbo</code>, <code className="text-zinc-400">gpt-4o</code>, or <code className="text-zinc-400">o1</code> for cached/reasoning token details.</>
+                        ) : model && (model.includes('gpt-3.5') || model.includes('gpt-4-0314')) ? (
+                            <>Older OpenAI models do not return detailed token breakdown. Use <code className="text-zinc-400">gpt-4-turbo</code>, <code className="text-zinc-400">gpt-4o</code>, or newer for detailed breakdowns.</>
+                        ) : (
+                            <>Detailed breakdown (cached tokens, reasoning tokens, etc.) is available for newer models with prompt caching or reasoning capabilities.</>
+                        )}
+                    </p>
+                </div>
+            )}
+        </div>
+    )
+}
 
 // Helper to extract text from a content part (handles {type, text} format)
 function extractTextFromContentPart(part: any): string {
@@ -617,8 +867,9 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                             </div>
                         </TabsContent>
 
-                        <TabsContent value="tokens" className="m-0 h-full overflow-aut">
-                            <div className="px-3">
+                        <TabsContent value="tokens" className="m-0 h-full overflow-auto">
+                            <div className="px-3 space-y-4">
+                                {/* Token Summary */}
                                 <div className="grid grid-cols-4 gap-2">
                                     <div className="bg-brand-main-600/20 rounded-md px-4 py-2 border border-brand-main-500">
                                         <span className="text-xs text-zinc-400">Input Tokens</span>
@@ -637,6 +888,13 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                                         <p className="text-lg font-mono text-zinc-200 mt-1">{formatCost(summary.cost)}</p>
                                     </div>
                                 </div>
+
+                                {/* Token Breakdown Visualization */}
+                                <TokenBreakdownSection
+                                    spans={spans}
+                                    inputTokens={summary.tokens.inputTokens}
+                                    outputTokens={summary.tokens.outputTokens}
+                                />
                             </div>
                         </TabsContent>
                     </div>

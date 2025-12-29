@@ -2,30 +2,34 @@
  * Utility to get the API base URL for the admin UI.
  * 
  * Priority order:
- * 1. VITE_API_BASE_URL environment variable (explicit override)
- * 2. Auto-detect from current window location (dynamic)
- * 3. Fallback to localhost (development)
+ * 1. VITE_API_BASE_URL environment variable (explicit override for dev/production)
+ * 2. Runtime-injected env from the server (for production deployments)
+ * 3. Auto-detect from current window location (dynamic, for embedded admin UI)
+ * 4. Fallback to localhost (development)
  */
 export function getApiBaseUrl(): string {
-    // Prefer runtime-injected env from the server
-    if (typeof window !== "undefined" && (window as any).__env && (window as any).__env.VITE_API_BASE_URL) {
-        return (window as any).__env.VITE_API_BASE_URL as string
-    }
-    // Prefer same-origin (window) when available
-    if (typeof window !== "undefined" && window.location) {
-        const detectedUrl = `${window.location.protocol}//${window.location.host}`
-        return detectedUrl
-    }
-    // Fallback to explicit env if provided and not localhost
+    // Get Vite env var first (works in both dev and production builds)
     const env = (
         (typeof import.meta !== 'undefined'
             ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
             : undefined) ?? {}
     ) as Record<string, string | undefined>
 
+    // In development, always use explicit env var if provided
     const explicit = env.VITE_API_BASE_URL
-    if (explicit && !/localhost/i.test(explicit)) {
+    if (explicit) {
         return explicit
+    }
+
+    // Prefer runtime-injected env from the server (production)
+    if (typeof window !== "undefined" && (window as any).__env && (window as any).__env.VITE_API_BASE_URL) {
+        return (window as any).__env.VITE_API_BASE_URL as string
+    }
+
+    // Prefer same-origin (window) when available - for embedded admin UI
+    if (typeof window !== "undefined" && window.location) {
+        const detectedUrl = `${window.location.protocol}//${window.location.host}`
+        return detectedUrl
     }
 
     // Last resort for SSR/build tools

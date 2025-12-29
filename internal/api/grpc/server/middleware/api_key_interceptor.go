@@ -43,9 +43,18 @@ type APIKeyConnectInterceptor struct {
 
 // NewAPIKeyInterceptor constructs an interceptor with API key validation and caching.
 func NewAPIKeyInterceptor(allowMissing bool) *APIKeyConnectInterceptor {
+	return NewAPIKeyInterceptorWithPolicy(allowMissing, nil)
+}
+
+// NewAPIKeyInterceptorWithPolicy constructs an interceptor with a custom policy.
+// If policy is nil, it falls back to the global config.
+func NewAPIKeyInterceptorWithPolicy(allowMissing bool, policy *apilic.Policy) *APIKeyConnectInterceptor {
+	if policy == nil {
+		policy = apilic.FromGlobal()
+	}
 	interceptor := &APIKeyConnectInterceptor{
 		allowMissing: allowMissing,
-		policy:       apilic.FromGlobal(),
+		policy:       policy,
 	}
 
 	// Start cache cleanup goroutine

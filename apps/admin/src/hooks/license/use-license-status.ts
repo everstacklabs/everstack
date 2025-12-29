@@ -1,4 +1,5 @@
 import { getLicenseStatus, refreshLicenseStatus } from '@/server/license'
+import type { GetLicenseMonitorStatusResponse } from '@everstack/proto/everstack/gateway/v1/gateway_pb'
 
 /**
  * Query key factory for license-related queries
@@ -7,6 +8,58 @@ export const licenseKeys = {
     all: ['license'] as const,
     status: () => [...licenseKeys.all, 'status'] as const,
 }
+
+/**
+ * Normalized license status for UI consumption
+ * Converts proto response to a friendlier format
+ */
+export interface NormalizedLicenseStatus {
+    license: {
+        active: boolean
+        tier: string
+        status: string
+        is_paid: boolean
+        expires_at: string | null
+        trial_expires: string | null
+        fetched_at: string | null
+        usage_limits: Array<{ type: string; limit: number }>
+    }
+    usage: {
+        // Request rate metrics
+        rpm: number
+        rps: number
+        rph: number
+        total_requests: number
+        last_reset: string | null
+        requests_in_min: number
+        requests_in_sec: number
+        requests_in_hour: number
+        // Token metrics
+        total_input_tokens: number
+        total_output_tokens: number
+        total_tokens: number
+        // Cost metrics (in USD)
+        estimated_cost_usd: number
+        cache_savings_usd: number
+        // Cache performance metrics
+        cache_hits: number
+        cache_misses: number
+    }
+    gateway: {
+        locked: boolean
+        lock_reason: string
+        features: Array<{
+            name: string
+            enabled: boolean
+            required_tier: string
+            locked_reason: string
+        }>
+    }
+}
+
+/**
+ * Convert proto response to normalized format for UI
+ */
 
 /**
  * Hook to fetch license status with smart polling
@@ -26,6 +79,24 @@ export function useLicenseStatus(options?: {
     const enablePolling = options?.enablePolling ?? true
     const pollingInterval = options?.pollingInterval ?? 3600000 // 1 hour
 
+    return useQuery<NormalizedLicenseStatus>({
+        queryKey: licenseKeys.status(),
+        queryFn: async () => {
+            const response = await getLicenseStatus()
+            return normalizeResponse(response)
+        },
+        // Polling configuration
+        refetchInterval: enablePolling ? pollingInterval : false,
+        // Refetch when window regains focus (user comes back to tab)
+        refetchOnWindowFocus: true,
+        // Keep data fresh
+        staleTime: 10000, // Consider data stale after 10 seconds
+        // Always keep license data in cache
+        gcTime: Infinity,
+        // Retry on failure
+        retry: 3,
+        retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
+    })
 }
 
 /**
@@ -38,6 +109,14 @@ export function useRefreshLicense() {
     const queryClient = useQueryClient()
 
     return useMutation({
+        mutationFn: async () => {
+            const response = await refreshLicenseStatus()
+            return normalizeResponse({
+                license: response.license,
+                usage: response.usage,
+                gateway: response.gateway,
+            } as GetLicenseMonitorStatusResponse)
+        },
         // Show loading state for at least 500ms for better UX
         meta: {
             minLoadingTime: 500,
@@ -51,6 +130,22 @@ export function useRefreshLicense() {
 export function useLicenseInfo() {
     const { data, ...query } = useLicenseStatus()
 
+    // Compute helpful derived values
+    const isLocked = data?.gateway?.locked ?? false
+
+    const expiresAtMs = data?.license?.expires_at
+        ? new Date(data.license.expires_at).getTime()
+        : null
+    const trialExpiresMs = data?.license?.trial_expires
+        ? new Date(data.license.trial_expires).getTime()
+        : null
+
+    const isExpiringSoon = expiresAtMs
+        ? expiresAtMs - Date.now() < 7 * 24 * 60 * 60 * 1000 // 7 days
+        : false
+    const isTrialExpiringSoon = trialExpiresMs
+        ? trialExpiresMs - Date.now() < 7 * 24 * 60 * 60 * 1000 // 7 days
+        : false
 
 
 
@@ -77,15 +172,37 @@ export function useLicenseSummary() {
 
     const { license, usage, gateway } = data
 
+    // Format expiry date
+    const expiryDate = license?.expires_at ? new Date(license.expires_at) : null
     const daysUntilExpiry = expiryDate
         ? Math.ceil((expiryDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
         : null
 
+
     return {
+        tier: license?.tier ?? '',
+        status: license?.status ?? '',
+        isPaid: license?.is_paid ?? false,
+        isActive: license?.active ?? false,
+        isLocked: gateway?.locked ?? false,
+        lockReason: gateway?.lock_reason ?? '',
         expiryDate,
         trialExpiryDate,
         daysUntilExpiry,
         daysUntilTrialExpiry,
+        // Request metrics
+        currentRPM: usage?.requests_in_min ?? 0,
+        currentRPS: usage?.requests_in_sec ?? 0,
+        totalRequests: usage?.total_requests ?? 0,
+        // Token metrics
+        totalInputTokens: usage?.total_input_tokens ?? 0,
+        totalOutputTokens: usage?.total_output_tokens ?? 0,
+        totalTokens: usage?.total_tokens ?? 0,
+        // Cache metrics
+        cacheHits: usage?.cache_hits ?? 0,
+        cacheMisses: usage?.cache_misses ?? 0,
+        cacheHitRate,
+        limits: license?.usage_limits ?? [],
+        features: gateway?.features ?? [],
     }
 }
-
