@@ -70,9 +70,9 @@ const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
 ]
 
 const NAV_GROUPS_BOTTOM: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
-    {
-        icon: 'lucide:shield-check',
-    },
+    // {
+    //     icon: 'lucide:shield-check',
+    // },
     {
         name: 'Settings',
         icon: 'ph:gear-bold',
