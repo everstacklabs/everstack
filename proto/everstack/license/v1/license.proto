@@ -115,6 +115,7 @@ message GenerateActivationTokenRequest {
   string plan_tier = 2;  // free, basic, pro, enterprise
   int32 ttl_seconds = 3; // Token validity duration (default: 600 = 10 minutes)
   BillingPeriod billing_period = 4; // Billing cycle (monthly or yearly)
+  string instance_id = 5; // Optional: pre-bind token to specific gateway instance for automatic activation
 }
 
 message GenerateActivationTokenResponse {
@@ -158,4 +159,113 @@ message PlanUsageLimit {
   string type = 1;       // RPM, TOKENS, REQUESTS, etc.
   int64 value = 2;       // -1 for unlimited
   string sub_text = 3;   // Additional info like "+$0.50 per 1M tokens over 10M"
+}
+
+// ============================================
+// Spend Limits
+// ============================================
+
+// SpendLimitType represents the type of spend tracking
+enum SpendLimitType {
+  SPEND_LIMIT_TYPE_UNSPECIFIED = 0;
+  SPEND_LIMIT_TYPE_ESTIMATED_COST = 1;  // Real-time estimated API cost based on token usage
+  SPEND_LIMIT_TYPE_ACTUAL_BILLING = 2;  // Actual Stripe billing charges
+}
+
+// SpendLimitPeriod represents the time period for spend limits
+enum SpendLimitPeriod {
+  SPEND_LIMIT_PERIOD_UNSPECIFIED = 0;
+  SPEND_LIMIT_PERIOD_DAILY = 1;
+  SPEND_LIMIT_PERIOD_MONTHLY = 2;
+}
+
+// SpendLimitAction represents what happens when a limit is exceeded
+enum SpendLimitAction {
+  SPEND_LIMIT_ACTION_UNSPECIFIED = 0;
+  SPEND_LIMIT_ACTION_BLOCK = 1;   // Block further requests
+  SPEND_LIMIT_ACTION_WARN = 2;    // Log warnings but allow requests
+  SPEND_LIMIT_ACTION_NOTIFY = 3;  // Send email notification only
+}
+
+// SpendLimit represents a spending limit configuration
+message SpendLimit {
+  string id = 1;                       // Unique identifier
+  string organization_id = 2;          // Organization this limit applies to
+  string instance_id = 3;              // Optional: specific instance override (empty = org-wide)
+  SpendLimitType limit_type = 4;       // Type of spend tracking
+  double limit_amount = 5;             // USD amount limit
+  SpendLimitPeriod period = 6;         // Time period for the limit
+  SpendLimitAction action_on_exceed = 7; // What to do when limit is exceeded
+  double current_spend = 8;            // Current spend in the period
+  google.protobuf.Timestamp last_reset_at = 9; // When the spend counter was last reset
+  bool enabled = 10;                   // Whether this limit is active
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+}
+
+// GetSpendLimits - Fetch spend limits for an organization or instance
+message GetSpendLimitsRequest {
+  string organization_id = 1;  // Required: organization to fetch limits for
+  string instance_id = 2;      // Optional: specific instance (empty = fetch all org limits)
+}
+
+message GetSpendLimitsResponse {
+  repeated SpendLimit spend_limits = 1;
+  double total_estimated_spend = 2;  // Current period's total estimated spend
+  double total_actual_spend = 3;     // Current period's total actual billing
+}
+
+// SetSpendLimit - Create or update a spend limit
+message SetSpendLimitRequest {
+  string organization_id = 1;          // Required: organization this limit applies to
+  string instance_id = 2;              // Optional: specific instance override
+  SpendLimitType limit_type = 3;       // Type of spend tracking
+  double limit_amount = 4;             // USD amount limit
+  SpendLimitPeriod period = 5;         // Time period for the limit
+  SpendLimitAction action_on_exceed = 6; // What to do when limit is exceeded
+  bool enabled = 7;                    // Whether this limit is active
+}
+
+message SetSpendLimitResponse {
+  SpendLimit spend_limit = 1;  // The created or updated spend limit
+}
+
+// DeleteSpendLimit - Remove a spend limit
+message DeleteSpendLimitRequest {
+  string id = 1;  // ID of the spend limit to delete
+}
+
+message DeleteSpendLimitResponse {
+  bool success = 1;
+}
+
+// CheckSpendLimit - Real-time check if a request should be allowed based on spend limits
+message CheckSpendLimitRequest {
+  string organization_id = 1;   // Required: organization to check
+  string instance_id = 2;       // Optional: specific instance
+  double estimated_cost = 3;    // Estimated cost of the pending request (USD)
+}
+
+message CheckSpendLimitResponse {
+  bool allowed = 1;                    // Whether the request should be allowed
+  SpendLimitAction action = 2;         // Action to take (if limit exceeded)
+  string limit_exceeded_message = 3;   // Human-readable message if limit exceeded
+  double current_spend = 4;            // Current spend in the period
+  double limit_amount = 5;             // The limit that would be exceeded
+  double remaining_budget = 6;         // Remaining budget before limit
+}
+
+// UpdateSpendUsage - Update the current spend for an organization/instance
+message UpdateSpendUsageRequest {
+  string organization_id = 1;
+  string instance_id = 2;       // Optional: specific instance
+  double estimated_cost = 3;    // Estimated cost to add (from gateway)
+  double actual_cost = 4;       // Actual cost to add (from billing)
+}
+
+message UpdateSpendUsageResponse {
+  double new_estimated_spend = 1;
+  double new_actual_spend = 2;
+  bool limit_exceeded = 3;       // Whether any limit is now exceeded
+  SpendLimitAction action = 4;   // Action to take if limit exceeded
 }

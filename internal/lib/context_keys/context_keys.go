@@ -36,4 +36,6 @@ const (
 	InternalCall
 	// DeviceFingerprint stores the device fingerprint for usage tracking before activation.
 	DeviceFingerprint
+	// CloudPublicKey stores the base64-encoded ed25519 public key for verifying cloud callbacks.
+	CloudPublicKey
 )

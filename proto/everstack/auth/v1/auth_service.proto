@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package everstack.auth.v1;
+
+import "everstack/auth/v1/auth.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1;auth";
+
+// AuthService provides authentication endpoints for Cloud Edition
+service AuthService {
+  // GetSession returns the current user session if authenticated
+  rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
+  
+  rpc GetAuthURL(GetAuthURLRequest) returns (GetAuthURLResponse);
+  
+  rpc Authenticate(AuthenticateRequest) returns (AuthenticateResponse);
+  
+  // SignOut invalidates the current session
+  rpc SignOut(SignOutRequest) returns (SignOutResponse);
+  
+  // RefreshSession extends the current session
+  rpc RefreshSession(RefreshSessionRequest) returns (RefreshSessionResponse);
+}
+
+

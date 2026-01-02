@@ -4,10 +4,18 @@ import type { QueryClient } from '@tanstack/react-query'
 import { MainLayout } from '@/components/layout/main-layout'
 import { Toaster } from '@everstack/ui/components'
 import { ReactQueryDevtoolsPanel } from '@tanstack/react-query-devtools'
+import { LayoutProvider, ApiProvider } from '@everstack/admin-core'
 
 interface MyRouterContext {
   queryClient: QueryClient
 }
 
 export const Route = createRootRouteWithContext<MyRouterContext>()({
+  component: RootComponent,
 })
+
+function RootComponent() {
+  // For Community Edition, the API is served from the same origin
+  const apiBaseUrl = typeof window !== 'undefined' ? window.location.origin : ''
+
+}

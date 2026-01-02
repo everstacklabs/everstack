@@ -34,6 +34,7 @@ type M2MConfig struct {
 
 type Services struct {
 	Security SecurityConfig `mapstructure:"security" yaml:"security"`
+	Auth     AuthConfig     `mapstructure:"auth" yaml:"auth"`
 }
 
 type ServicesConfig struct {

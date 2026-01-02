@@ -59,11 +59,14 @@ func (r *Registry) SetDatabase(conn *database.Conn, writer database.Writer) {
 func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect.Interceptor {
 	base := []connect.Interceptor{
 		middleware.NewAPIKeyInterceptorWithPolicy(false, r.LP), // require API key, use registry's policy
+	}
+
+	base = append(base,
 		middleware.CallDurationHandler(),
 		middleware.ActivityInterceptor(),
 		middleware.ValidationHandler(),
 		middleware.LLMActivityInterceptor(),
-	}
+	)
 
 	servicePrefix := service.MethodPrefix()
 

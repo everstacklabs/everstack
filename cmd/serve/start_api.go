@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	nethttputil "net/http/httputil"
 	_ "net/http/pprof"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -23,6 +25,7 @@ import (
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
 	traces "github.com/everstacklabs/everstack/internal/api/grpc/traces/v1"
+	mfhttp "github.com/everstacklabs/everstack/internal/api/http"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
@@ -40,6 +43,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	"github.com/everstacklabs/everstack/internal/query"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
@@ -320,6 +324,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}()
 
+		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
+		}
 	}
 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).

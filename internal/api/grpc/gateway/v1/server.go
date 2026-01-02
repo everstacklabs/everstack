@@ -879,15 +879,18 @@ func (s *Server) GetRegistry() *gw.Registry {
 
 // recordUsageMetrics records request metrics to the license monitor if available.
 // Also records token usage to the trial manager when in trial mode.
-func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCost, cacheSavings float64, cacheHit bool) {
+// Returns a SpendLimitExceededError if the spend limit is exceeded with BLOCK action,
+// which can be used to terminate the request/stream.
+func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCost, cacheSavings float64, cacheHit bool) error {
 	if s.ctx == nil {
-		return
+		return nil
 	}
 
 	totalTokens := inputTokens + outputTokens
 
 	if monitorAny == nil {
-		return
+		return nil
 	}
 
+	return nil
 }

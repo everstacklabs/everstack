@@ -1,0 +1,140 @@
+syntax = "proto3";
+
+package everstack.billing.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/billing/v1;billing";
+
+// SubscriptionStatus represents the current state of a subscription
+enum SubscriptionStatus {
+  SUBSCRIPTION_STATUS_UNSPECIFIED = 0;
+  SUBSCRIPTION_STATUS_ACTIVE = 1;
+  SUBSCRIPTION_STATUS_PAST_DUE = 2;
+  SUBSCRIPTION_STATUS_CANCELED = 3;
+  SUBSCRIPTION_STATUS_TRIALING = 4;
+  SUBSCRIPTION_STATUS_INCOMPLETE = 5;
+}
+
+// BillingPeriod represents the billing cycle
+enum BillingPeriod {
+  BILLING_PERIOD_UNSPECIFIED = 0;
+  BILLING_PERIOD_MONTHLY = 1;
+  BILLING_PERIOD_YEARLY = 2;
+}
+
+// Subscription represents an organization's subscription
+message Subscription {
+  string id = 1;
+  string organization_id = 2;
+  string plan_tier = 3;             // free, basic, pro, enterprise
+  BillingPeriod billing_period = 4;
+  SubscriptionStatus status = 5;
+  google.protobuf.Timestamp current_period_start = 6;
+  google.protobuf.Timestamp current_period_end = 7;
+  bool cancel_at_period_end = 8;
+  optional google.protobuf.Timestamp canceled_at = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+// Invoice represents a billing invoice
+message Invoice {
+  string id = 1;
+  string organization_id = 2;
+  int64 amount_due = 3;
+  int64 amount_paid = 4;
+  string currency = 5;
+  string status = 6;
+  optional string invoice_pdf_url = 7;
+  optional string hosted_invoice_url = 8;
+  google.protobuf.Timestamp period_start = 9;
+  google.protobuf.Timestamp period_end = 10;
+  optional google.protobuf.Timestamp paid_at = 11;
+  google.protobuf.Timestamp created_at = 12;
+}
+
+// GetSubscriptionRequest - Get subscription for an organization
+message GetSubscriptionRequest {
+  string organization_id = 1;
+}
+
+message GetSubscriptionResponse {
+  optional Subscription subscription = 1;
+}
+
+// CreateCheckoutSessionRequest - Create Stripe checkout for plan upgrade
+message CreateCheckoutSessionRequest {
+  string organization_id = 1;
+  string plan_tier = 2;
+  BillingPeriod billing_period = 3;
+  string success_url = 4;
+  string cancel_url = 5;
+}
+
+message CreateCheckoutSessionResponse {
+  string checkout_url = 1;
+  string session_id = 2;
+}
+
+// CreateBillingPortalSessionRequest - Create Stripe billing portal session
+message CreateBillingPortalSessionRequest {
+  string organization_id = 1;
+  string return_url = 2;
+}
+
+message CreateBillingPortalSessionResponse {
+  string portal_url = 1;
+}
+
+// CancelSubscriptionRequest - Cancel subscription at period end
+message CancelSubscriptionRequest {
+  string organization_id = 1;
+}
+
+message CancelSubscriptionResponse {
+  bool success = 1;
+  Subscription subscription = 2;
+}
+
+// ResumeSubscriptionRequest - Resume a cancelled subscription
+message ResumeSubscriptionRequest {
+  string organization_id = 1;
+}
+
+message ResumeSubscriptionResponse {
+  bool success = 1;
+  Subscription subscription = 2;
+}
+
+// ListInvoicesRequest - List invoices for an organization
+message ListInvoicesRequest {
+  string organization_id = 1;
+  int32 limit = 2;
+  int32 offset = 3;
+}
+
+message ListInvoicesResponse {
+  repeated Invoice invoices = 1;
+  int32 total = 2;
+}
+
+// GetUsageRequest - Get current usage for an organization
+message GetUsageRequest {
+  string organization_id = 1;
+}
+
+message UsageMetric {
+  string name = 1;
+  int64 used = 2;
+  int64 limit = 3;  // -1 for unlimited
+  string unit = 4;  // "requests", "tokens", etc.
+}
+
+message GetUsageResponse {
+  repeated UsageMetric metrics = 1;
+  google.protobuf.Timestamp period_start = 2;
+  google.protobuf.Timestamp period_end = 3;
+}
+
+

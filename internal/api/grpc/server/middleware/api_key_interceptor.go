@@ -179,6 +179,13 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		return nil
 	}
 
+	// Allow M2M authenticated requests to pass through (validated by M2M interceptor later)
+	// M2M requests have either x-mf-service-token or x-mf-instance-id headers with a signature
+	if hasM2MAuth(hdr) {
+		logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Allowing M2M authenticated request")
+		return nil
+	}
+
 	// Extract and validate API key
 	key := strings.TrimSpace(hdr.Get(common.EverstackApiKey))
 	if key == "" {
@@ -302,6 +309,19 @@ func hasAuthBearer(hdr http.Header) bool {
 
 	token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 	return token != ""
+}
+
+// hasM2MAuth checks if the request has M2M authentication headers
+// M2M auth requires either x-mf-service-token or x-mf-instance-id, plus a signature
+func hasM2MAuth(hdr http.Header) bool {
+	// Check for M2M identity headers
+	hasIdentity := hdr.Get(HeaderServiceToken) != "" || hdr.Get(HeaderInstanceID) != ""
+	if !hasIdentity {
+		return false
+	}
+
+	// Must also have a signature to be a valid M2M request
+	return hdr.Get(HeaderSignature) != ""
 }
 
 // isSameOrigin determines if request is same-origin using multiple indicators

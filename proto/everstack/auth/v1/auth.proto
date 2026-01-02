@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package everstack.auth.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1;auth";
+
+// User represents an authenticated user
+message User {
+  string id = 1;
+  string email = 2;
+  optional string name = 3;
+  optional string avatar_url = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp updated_at = 6;
+}
+
+// Organization represents a user's organization membership
+message Organization {
+  string id = 1;
+  string slug = 2;
+  string name = 3;
+  OrganizationRole role = 4;
+}
+
+// OrganizationRole represents a user's role in an organization
+enum OrganizationRole {
+  ORGANIZATION_ROLE_UNSPECIFIED = 0;
+  ORGANIZATION_ROLE_OWNER = 1;
+  ORGANIZATION_ROLE_ADMIN = 2;
+  ORGANIZATION_ROLE_MEMBER = 3;
+  ORGANIZATION_ROLE_VIEWER = 4;
+}
+
+// Session represents an active user session
+message Session {
+  string id = 1;
+  string user_id = 2;
+  google.protobuf.Timestamp expires_at = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+
+// UserWithOrganizations includes user data with their org memberships
+message UserWithOrganizations {
+  User user = 1;
+  repeated Organization organizations = 2;
+}
+
+// GetSessionRequest - Get current session info
+message GetSessionRequest {}
+
+message GetSessionResponse {
+  bool authenticated = 1;
+  optional UserWithOrganizations user = 2;
+}
+
+// GetAuthURLRequest - Get SSO auth URL for sign-in redirect
+message GetAuthURLRequest {
+  optional string provider = 1;      // SSO provider (google, microsoft, etc.)
+  optional string connection_id = 2; // WorkOS connection ID for enterprise SSO
+  string redirect_uri = 3;           // Where to redirect after auth
+}
+
+message GetAuthURLResponse {
+  string auth_url = 1;
+}
+
+// AuthenticateRequest - Exchange auth code for session
+message AuthenticateRequest {
+  string code = 1;         // OAuth code from callback
+  optional string state = 2;
+}
+
+message AuthenticateResponse {
+  bool success = 1;
+  UserWithOrganizations user = 2;
+  string session_token = 3;  // Used for cookie
+}
+
+// SignOutRequest - Sign out current session
+message SignOutRequest {}
+
+message SignOutResponse {
+  bool success = 1;
+}
+
+// RefreshSessionRequest - Refresh current session
+message RefreshSessionRequest {}
+
+message RefreshSessionResponse {
+  bool success = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+

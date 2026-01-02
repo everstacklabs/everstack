@@ -40,6 +40,8 @@ var EventTypeVisibility = map[string]EventVisibility{
 	"load_balancer.weights.updated": VisibilityUser,
 
 	// Both user and Everstack Cloud (important lifecycle events)
+	"instance.activated":           VisibilityBoth, // Gateway instance activated/upgraded
+	"instance.activation_failed":   VisibilityBoth, // Gateway activation failed
 	"license.activated":            VisibilityBoth,
 	"license.upgraded":             VisibilityBoth,
 	"license.downgraded":           VisibilityBoth,

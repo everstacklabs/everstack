@@ -21,6 +21,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/http/handlers"
 	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
+	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -533,6 +534,20 @@ func validate(ctx context.Context, validations []ValidationFunction) []error {
 		}
 	}
 	return errs
+}
+
+// writeSpendLimitError writes a 402 Payment Required response for spend limit exceeded
+func writeSpendLimitError(w http.ResponseWriter, reason string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusPaymentRequired)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"error": map[string]interface{}{
+			"type":    "spend_limit_exceeded",
+			"message": "Spend limit exceeded",
+			"details": reason,
+			"code":    402,
+		},
+	})
 }
 
 // func metricsExporter() http.Handler {

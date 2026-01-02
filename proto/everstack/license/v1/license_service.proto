@@ -16,6 +16,18 @@ service LicenseService {
   rpc GenerateActivationToken(GenerateActivationTokenRequest) returns (GenerateActivationTokenResponse);
   // GetPlans returns available license plans configuration
   rpc GetPlans(GetPlansRequest) returns (GetPlansResponse);
+  
+  // Spend Limits Management
+  // GetSpendLimits returns spend limits for an organization or instance
+  rpc GetSpendLimits(GetSpendLimitsRequest) returns (GetSpendLimitsResponse);
+  // SetSpendLimit creates or updates a spend limit
+  rpc SetSpendLimit(SetSpendLimitRequest) returns (SetSpendLimitResponse);
+  // DeleteSpendLimit removes a spend limit
+  rpc DeleteSpendLimit(DeleteSpendLimitRequest) returns (DeleteSpendLimitResponse);
+  // CheckSpendLimit performs real-time check if a request should be allowed
+  rpc CheckSpendLimit(CheckSpendLimitRequest) returns (CheckSpendLimitResponse);
+  // UpdateSpendUsage updates the current spend for an organization/instance
+  rpc UpdateSpendUsage(UpdateSpendUsageRequest) returns (UpdateSpendUsageResponse);
 }
 
 // InstanceService provides instance lifecycle, activation, and refresh

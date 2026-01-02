@@ -36,6 +36,7 @@ const transport = createServerTransport(undefined, {
 const gatewayClient = createClientFor(GatewayService)(transport)
 
 
+
 /**
  * Get the current gateway instance status
  */
@@ -67,4 +68,7 @@ export async function refreshLicenseStatus(): Promise<RefreshLicenseMonitorRespo
     const req: RefreshLicenseMonitorRequest = create(RefreshLicenseMonitorRequestSchema, {})
     return gatewayClient.refreshLicenseMonitor(req)
 }
+
+
+
 

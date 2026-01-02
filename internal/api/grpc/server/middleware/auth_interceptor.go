@@ -62,5 +62,11 @@ func hasM2MCredentials(h http.Header) bool {
 	if auth := h.Get(http_util.Authorization); strings.HasPrefix(auth, "Bearer ") && len(auth) > len("Bearer ") {
 		return true
 	}
+	// Check for HMAC-signed M2M credentials (service token or instance ID + signature)
+	hasIdentity := h.Get(HeaderServiceToken) != "" || h.Get(HeaderInstanceID) != ""
+	hasSignature := h.Get(HeaderSignature) != ""
+	if hasIdentity && hasSignature {
+		return true
+	}
 	return false
 }

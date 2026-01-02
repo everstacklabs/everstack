@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package everstack.billing.v1;
+
+import "everstack/billing/v1/billing.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/billing/v1;billing";
+
+// BillingService provides billing and subscription management for Cloud Edition
+service BillingService {
+  // GetSubscription returns the subscription for an organization
+  rpc GetSubscription(GetSubscriptionRequest) returns (GetSubscriptionResponse);
+  
+  // CreateCheckoutSession creates a Stripe checkout session for plan upgrade
+  rpc CreateCheckoutSession(CreateCheckoutSessionRequest) returns (CreateCheckoutSessionResponse);
+  
+  // CreateBillingPortalSession creates a Stripe billing portal session
+  rpc CreateBillingPortalSession(CreateBillingPortalSessionRequest) returns (CreateBillingPortalSessionResponse);
+  
+  rpc CancelSubscription(CancelSubscriptionRequest) returns (CancelSubscriptionResponse);
+  
+  rpc ResumeSubscription(ResumeSubscriptionRequest) returns (ResumeSubscriptionResponse);
+  
+  // ListInvoices lists invoices for an organization
+  rpc ListInvoices(ListInvoicesRequest) returns (ListInvoicesResponse);
+  
+  // GetUsage returns current usage metrics for an organization
+  rpc GetUsage(GetUsageRequest) returns (GetUsageResponse);
+}
+
+

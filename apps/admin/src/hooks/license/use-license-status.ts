@@ -23,6 +23,8 @@ export interface NormalizedLicenseStatus {
         trial_expires: string | null
         fetched_at: string | null
         usage_limits: Array<{ type: string; limit: number }>
+        tenant_id: string
+        instance_id: string
     }
     usage: {
         // Request rate metrics

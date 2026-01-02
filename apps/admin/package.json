@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@iconify/react": "6.0.2",
+    "@everstack/admin-core": "workspace:*",
     "@everstack/client": "workspace:*",
     "@everstack/proto": "workspace:*",
     "@everstack/ui": "workspace:*",

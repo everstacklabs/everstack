@@ -784,7 +784,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		inputCostRatio := 0.3 // Roughly 30% input, 70% output for most models
 		fpmetrics.RecordCost(costDetails.EstimatedUSD*inputCostRatio, costDetails.EstimatedUSD*(1-inputCostRatio), 0)
 
-		base.recordUsageMetrics(
+		spendErr := base.recordUsageMetrics(
 			int64(resp.Usage.PromptTokens),
 			int64(resp.Usage.CompletionTokens),
 			costDetails.EstimatedUSD,

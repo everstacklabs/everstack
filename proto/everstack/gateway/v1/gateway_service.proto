@@ -89,4 +89,17 @@ service GatewayService {
 
   // Plans endpoint
   rpc GetPlans(GetPlansRequest) returns (GetPlansResponse) {}
+
+  // Upgrade callback endpoints (for automatic activation after Stripe checkout)
+  rpc StoreUpgradeCallbackSecret(StoreUpgradeCallbackSecretRequest) returns (StoreUpgradeCallbackSecretResponse) {}
+  rpc GetUpgradeCallbackSecret(GetUpgradeCallbackSecretRequest) returns (GetUpgradeCallbackSecretResponse) {}
+  
+  // Activation callback from cloud (called by cloud after successful payment)
+  rpc ActivationCallback(ActivationCallbackRequest) returns (ActivationCallbackResponse) {
+    option (google.api.http) = {
+      post: "/v1/gateway/activation-callback"
+      body: "*"
+    };
+  }
+
 }

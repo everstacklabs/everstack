@@ -53,8 +53,13 @@ func (t *M2MTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	switch t.ClientType {
 	case "gateway":
 		reqClone.Header.Set(headerInstanceID, t.InstanceID)
-	case "portal", "internal":
+	case "portal", "internal", "billing":
 		reqClone.Header.Set(headerServiceToken, t.ServiceToken)
+	default:
+		// For any other service type, use service token if available
+		if t.ServiceToken != "" {
+			reqClone.Header.Set(headerServiceToken, t.ServiceToken)
+		}
 	}
 
 	// Add timestamp and nonce
