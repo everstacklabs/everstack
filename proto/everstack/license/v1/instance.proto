@@ -67,6 +67,9 @@ message ActivateInstanceResponse {
   string refresh_token = 2; // long-lived token for refresh calls
   LicenseState license_state = 3;
   string signing_key = 4; // HMAC key for M2M request signing (base64 encoded)
+  
+  // Available feature releases for this instance (evaluated based on tier)
+  map<string, FeatureRelease> available_features = 5;
 }
 
 // Refresh request to get updated license state
@@ -79,6 +82,18 @@ message RefreshInstanceRequest {
 // Refresh response with updated license state
 message RefreshInstanceResponse {
   LicenseState license_state = 1;
+  
+  // Available feature releases for this instance (evaluated based on tier)
+  // Key is feature key (e.g., "semantic_cache"), value is feature metadata
+  map<string, FeatureRelease> available_features = 2;
+}
+
+// FeatureRelease represents a feature's release status and metadata
+message FeatureRelease {
+  string name = 1;                    // Human-readable name
+  string description = 2;             // Feature description
+  string status = 3;                  // 'development', 'beta', 'released', 'deprecated'
+  repeated string categories = 4;     // ['gateway', 'dashboard', 'api'] - can belong to multiple
 }
 
 // Revoke request to disable an instance
@@ -179,4 +194,23 @@ message CheckDeviceFingerprintResponse {
   string bound_instance_id = 2;     // The instance ID bound to this device
   string plan_tier = 3;             // Plan tier of the bound instance
   bool is_revoked = 4;              // True if the instance was revoked
+}
+
+// =============================================================================
+// Plan Tier Update Messages (for billing service to notify of plan changes)
+// =============================================================================
+
+// UpdateInstancePlanRequest updates the plan tier for an instance
+// Called by billing service when a subscription is upgraded/downgraded
+message UpdateInstancePlanRequest {
+  string organization_id = 1;       // Organization ID to find instances
+  string plan_tier = 2;             // New plan tier (free, basic, pro, enterprise)
+  string billing_period = 3;        // monthly or yearly
+}
+
+// UpdateInstancePlanResponse confirms the plan update
+message UpdateInstancePlanResponse {
+  bool success = 1;
+  string message = 2;
+  int32 instances_updated = 3;      // Number of instances updated
 }

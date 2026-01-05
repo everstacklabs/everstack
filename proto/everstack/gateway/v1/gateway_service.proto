@@ -102,4 +102,12 @@ service GatewayService {
     };
   }
 
+  // Subscription status callback from billing service (called after Stripe webhooks)
+  rpc SubscriptionStatusCallback(SubscriptionStatusCallbackRequest) returns (SubscriptionStatusCallbackResponse) {
+    option (google.api.http) = {
+      post: "/v1/gateway/subscription-status-callback"
+      body: "*"
+    };
+  }
+
 }

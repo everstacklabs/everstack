@@ -141,6 +141,16 @@ message GetLicenseMonitorStatusResponse {
   LicenseInfo license = 1;
   UsageInfo usage = 2;
   GatewayStatus gateway = 3;
+  // Available features for this instance (from license service, evaluated by tier)
+  map<string, FeatureRelease> available_features = 4;
+}
+
+// Feature release metadata from the license service
+message FeatureRelease {
+  string name = 1;                    // Human-readable name
+  string description = 2;             // Feature description  
+  string status = 3;                  // 'development', 'beta', 'released', 'deprecated'
+  repeated string categories = 4;     // ['gateway', 'dashboard', 'api']
 }
 
 message LicenseInfo {
@@ -205,6 +215,8 @@ message RefreshLicenseMonitorResponse {
   LicenseInfo license = 1;
   UsageInfo usage = 2;
   GatewayStatus gateway = 3;
+  // Available features for this instance (from license service, evaluated by tier)
+  map<string, FeatureRelease> available_features = 4;
 }
 
 // =============================================================================
@@ -308,3 +320,27 @@ message ActivationCallbackResponse {
   string message = 4;
 }
 
+// =============================================================================
+// Subscription Status Callback Messages (for Stripe webhook updates)
+// =============================================================================
+
+// Subscription status callback from billing service after Stripe webhook
+message SubscriptionStatusCallbackRequest {
+  string signed_payload = 1;    // JWT signed by cloud containing subscription status
+}
+
+message SubscriptionStatusCallbackResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// SubscriptionStatusPayload is the payload inside the signed JWT
+// (documented here for reference, actual parsing is in Go code)
+// {
+//   "organization_id": "uuid",
+//   "cancel_at_period_end": true/false,
+//   "current_period_end": "2025-02-01T00:00:00Z",
+//   "status": "active" | "canceled" | "past_due",
+//   "plan_tier": "pro",
+//   "event_type": "subscription.canceled" | "subscription.resumed" | "subscription.updated"
+// }

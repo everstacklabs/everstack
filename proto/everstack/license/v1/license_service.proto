@@ -45,4 +45,7 @@ service InstanceService {
   // CheckDeviceFingerprint checks if a device fingerprint has any bound instances
   // This is a public endpoint (no M2M auth) for gateway startup tampering detection
   rpc CheckDeviceFingerprint(CheckDeviceFingerprintRequest) returns (CheckDeviceFingerprintResponse);
+  // UpdateInstancePlan updates the plan tier for all instances of an organization
+  // Called by billing service when a subscription is upgraded/downgraded via Stripe
+  rpc UpdateInstancePlan(UpdateInstancePlanRequest) returns (UpdateInstancePlanResponse);
 }

@@ -57,6 +57,8 @@ export interface NormalizedLicenseStatus {
             locked_reason: string
         }>
     }
+    // Available features from license service (tier-evaluated)
+    availableFeatures: AvailableFeatures
 }
 
 /**
@@ -77,7 +79,7 @@ export function useLicenseStatus(options?: {
     enablePolling?: boolean
     /** Polling interval in milliseconds (default: 3600000 = 1 hour) */
     pollingInterval?: number
-}) {
+}): UseQueryResult<NormalizedLicenseStatus, Error> {
     const enablePolling = options?.enablePolling ?? true
     const pollingInterval = options?.pollingInterval ?? 3600000 // 1 hour
 
