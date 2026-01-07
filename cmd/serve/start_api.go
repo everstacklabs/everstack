@@ -25,7 +25,6 @@ import (
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
 	traces "github.com/everstacklabs/everstack/internal/api/grpc/traces/v1"
-	mfhttp "github.com/everstacklabs/everstack/internal/api/http"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"

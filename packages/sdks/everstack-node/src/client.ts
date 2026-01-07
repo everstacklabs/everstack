@@ -1,0 +1,211 @@
+/**
+ * Everstack SDK Client
+ *
+ * The main entry point for the Everstack SDK. Provides OpenAI-style API
+ * with type-safe model selection.
+ *
+ * @example
+ * ```typescript
+ * import Everstack from '@everstack/everstack';
+ *
+ * // Option 1: Synchronous constructor (uses full catalog types)
+ * const client = new Everstack({ apiKey: 'pk_...' });
+ *
+ * // Option 2: Async init (fetches user's available models)
+ * const client = await Everstack.init({ apiKey: 'pk_...' });
+ *
+ * const response = await client.chat.completions.create({
+ *   model: '@openai/gpt-4o',
+ *   messages: [{ role: 'user', content: 'Hello!' }],
+ * });
+ * ```
+ */
+
+import { createClient, type Client } from "@connectrpc/connect";
+import { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
+
+import { Chat } from "./resources/chat.js";
+import { Embeddings } from "./resources/embeddings.js";
+import { Models } from "./resources/models.js";
+import { createTransport, type TransportOptions } from "./transport.js";
+import type { AllModels } from "./generated/models.js";
+import { EVERSTACK_GATEWAY_URL } from "./compat.js";
+
+/**
+ * Options for creating a Everstack client
+ */
+export interface EverstackOptions {
+    /** Everstack API key (required) */
+    apiKey: string;
+
+    /** Base URL of the Everstack gateway */
+    baseUrl?: string;
+
+    /** Default provider for routing (e.g., "@openai") */
+    provider?: string;
+
+    /** Organization ID for multi-tenant setups */
+    orgId?: string;
+
+    /** User ID for tracking/attribution */
+    userId?: string;
+
+    /** Additional default headers */
+    headers?: Record<string, string>;
+
+    /** Request timeout in milliseconds */
+    timeout?: number;
+
+    /** Maximum number of retries */
+    maxRetries?: number;
+}
+
+/**
+ * Everstack client class
+ *
+ * @typeParam TModels - The type of models available to this client.
+ *   Defaults to AllModels (full catalog). When using `Everstack.init()`,
+ *   this is narrowed to the user's available models.
+ */
+export class Everstack<TModels extends string = AllModels> {
+    /**
+     * Chat completions resource
+     *
+     * @example
+     * ```typescript
+     * const response = await client.chat.completions.create({
+     *   model: '@openai/gpt-4o',
+     *   messages: [{ role: 'user', content: 'Hello!' }],
+     * });
+     * ```
+     */
+    readonly chat: Chat<TModels>;
+
+    /**
+     * Embeddings resource
+     *
+     * @example
+     * ```typescript
+     * const response = await client.embeddings.create({
+     *   model: '@openai/text-embedding-3-small',
+     *   input: 'Hello, world!',
+     * });
+     * ```
+     */
+    readonly embeddings: Embeddings<TModels>;
+
+    /**
+     * Models resource
+     *
+     * @example
+     * ```typescript
+     * const models = await client.models.list();
+     * console.log(models.data.map(m => m.id));
+     * ```
+     */
+    readonly models: Models;
+
+    /** @internal The underlying Connect client */
+    readonly _client: Client<typeof GatewayService>;
+
+    /** @internal Client options */
+    private readonly _options: Required<Pick<EverstackOptions, "apiKey" | "baseUrl">> &
+        Omit<EverstackOptions, "apiKey" | "baseURL">;
+
+    /**
+     * Creates a new Everstack client
+     *
+     * @param options - Client configuration options
+     *
+     * @example
+     * ```typescript
+     * const client = new Everstack({
+     *   apiKey: 'pk_...',
+     *   provider: '@openai',
+     * });
+     * ```
+     */
+    constructor(options: EverstackOptions) {
+        this._options = {
+            ...options,
+            baseUrl: options.baseUrl ?? EVERSTACK_GATEWAY_URL,
+        };
+
+        const transportOptions: TransportOptions = {
+            baseUrl: this._options.baseUrl,
+            apiKey: this._options.apiKey,
+            provider: this._options.provider,
+            orgId: this._options.orgId,
+            userId: this._options.userId,
+            headers: this._options.headers,
+        };
+
+        const transport = createTransport(transportOptions);
+        this._client = createClient(GatewayService, transport);
+
+        // Initialize resources
+        this.chat = new Chat<TModels>(this._client);
+        this.embeddings = new Embeddings<TModels>(this._client);
+        this.models = new Models(this._client);
+    }
+
+    /**
+     * Creates a new Everstack client and fetches available models
+     *
+     * This async factory method fetches the user's available models,
+     * enabling type-safe model selection based on what the user has access to.
+     *
+     * @param options - Client configuration options
+     * @returns A Everstack client with model types narrowed to available models
+     *
+     * @example
+     * ```typescript
+     * const client = await Everstack.init({
+     *   apiKey: 'pk_...',
+     * });
+     *
+     * // Autocomplete shows only user's available models
+     * const response = await client.chat.completions.create({
+     *   model: '@openai/gpt-4o',
+     *   messages: [{ role: 'user', content: 'Hello!' }],
+     * });
+     * ```
+     */
+    static async init<TModels extends string = string>(
+        options: EverstackOptions
+    ): Promise<Everstack<TModels>> {
+        const client = new Everstack<TModels>(options);
+
+        // Fetch available models to validate connection
+        // In a future version, we could use this to narrow the type
+        await client.models.list();
+
+        return client;
+    }
+
+    /**
+     * Get the base URL of the gateway
+     */
+    get baseURL(): string {
+        return this._options.baseUrl;
+    }
+
+    /**
+     * Get the API key (masked for security)
+     */
+    get apiKey(): string {
+        const key = this._options.apiKey;
+        if (key.length <= 8) return "****";
+        return `${key.slice(0, 4)}...${key.slice(-4)}`;
+    }
+}
+
+/**
+ * Default export for convenient importing
+ *
+ * @example
+ * ```typescript
+ * import Everstack from '@everstack/everstack';
+ * ```
+ */
+export default Everstack;

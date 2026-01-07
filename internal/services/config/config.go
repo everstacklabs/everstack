@@ -30,6 +30,28 @@ type SecurityConfig struct {
 type M2MConfig struct {
 	// Enabled controls whether M2M validation is active
 	Enabled bool `mapstructure:"enabled" yaml:"enabled"`
+
+	// Provider specifies the M2M provider type: "simple" or "oidc"
+	// Default: "simple" for backward compatibility
+	Provider string `mapstructure:"provider" yaml:"provider"`
+
+	// Simple contains configuration for the simple JWT provider
+	Simple M2MSimpleConfig `mapstructure:"simple" yaml:"simple"`
+}
+
+// M2MSimpleConfig configures the simple JWT provider (self-contained, no external deps).
+type M2MSimpleConfig struct {
+	// SigningKey is the HMAC-SHA256 signing key (must be 32+ bytes, base64 encoded)
+	SigningKey string `mapstructure:"signing_key" yaml:"signing_key"`
+
+	// Issuer is the token issuer claim (default: "everstack")
+	Issuer string `mapstructure:"issuer" yaml:"issuer"`
+
+	// Audience is the expected audience claim (default: "everstack-services")
+	Audience string `mapstructure:"audience" yaml:"audience"`
+
+	// TokenTTL is how long tokens are valid (default: "5m")
+	TokenTTL string `mapstructure:"token_ttl" yaml:"token_ttl"`
 }
 
 type Services struct {

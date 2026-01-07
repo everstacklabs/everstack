@@ -1,0 +1,105 @@
+/**
+ * Transport layer for Everstack SDK
+ *
+ * Creates Connect-RPC transports with authentication interceptors
+ * for communicating with the Everstack gateway.
+ */
+
+import { createConnectTransport } from "@connectrpc/connect-web";
+import { createGrpcTransport } from "@connectrpc/connect-node";
+import type { Interceptor, Transport } from "@connectrpc/connect";
+
+/**
+ * Options for creating a Everstack transport
+ */
+export interface TransportOptions {
+    /** Base URL of the Everstack gateway */
+    baseUrl: string;
+    /** Everstack API key */
+    apiKey: string;
+    /** Default provider (e.g., "@openai") */
+    provider?: string;
+    /** Organization ID for multi-tenant setups */
+    orgId?: string;
+    /** User ID for tracking/attribution */
+    userId?: string;
+    /** Additional headers to include */
+    headers?: Record<string, string>;
+}
+
+/**
+ * Header names used by the Everstack gateway
+ */
+export const Headers = {
+    API_KEY: "x-mf-api-key",
+    PROVIDER: "x-mf-provider",
+    ORG_ID: "x-mf-org-id",
+    USER_ID: "x-mf-user-id",
+    TENANT_ID: "x-mf-tenant-id",
+} as const;
+
+/**
+ * Creates an interceptor that adds Everstack authentication headers to all requests
+ */
+export function createAuthInterceptor(options: TransportOptions): Interceptor {
+    return (next) => async (req) => {
+        // Add API key (required)
+        req.header.set(Headers.API_KEY, options.apiKey);
+
+        // Add optional headers
+        if (options.provider) {
+            req.header.set(Headers.PROVIDER, options.provider);
+        }
+        if (options.orgId) {
+            req.header.set(Headers.ORG_ID, options.orgId);
+        }
+        if (options.userId) {
+            req.header.set(Headers.USER_ID, options.userId);
+        }
+
+        // Add any additional custom headers
+        if (options.headers) {
+            for (const [key, value] of Object.entries(options.headers)) {
+                req.header.set(key, value);
+            }
+        }
+
+        return next(req);
+    };
+}
+
+/**
+ * Creates a Connect transport for browser environments
+ * Uses HTTP/1.1 with the Connect protocol
+ */
+export function createWebTransport(options: TransportOptions): Transport {
+    return createConnectTransport({
+        baseUrl: options.baseUrl,
+        interceptors: [createAuthInterceptor(options)],
+    });
+}
+
+/**
+ * Creates a Connect transport for Node.js environments
+ * Uses HTTP/2 with gRPC protocol for better performance
+ */
+export function createNodeTransport(options: TransportOptions): Transport {
+    return createGrpcTransport({
+        baseUrl: options.baseUrl,
+        interceptors: [createAuthInterceptor(options)],
+    });
+}
+
+/**
+ * Detects the runtime environment and creates the appropriate transport
+ */
+export function createTransport(options: TransportOptions): Transport {
+    // Check if we're in a browser environment
+    const isBrowser = typeof window !== "undefined" && typeof window.document !== "undefined";
+
+    if (isBrowser) {
+        return createWebTransport(options);
+    }
+
+    return createNodeTransport(options);
+}

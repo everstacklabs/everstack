@@ -1,0 +1,62 @@
+{
+  "name": "@everstack/everstack",
+  "version": "0.1.2",
+  "description": "Everstack Node.js SDK - OpenAI-style API for the Everstack AI Gateway",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "import": "./dist/config.js",
+      "require": "./dist/config.cjs"
+    }
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist/**"
+  ],
+  "scripts": {
+    "generate:models": "tsx scripts/generate-models.ts",
+    "prebuild": "pnpm generate:models",
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "clean": "rm -rf dist .turbo node_modules",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint \"src/**/*.ts\""
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.2.2",
+    "@connectrpc/connect": "^2.0.0",
+    "@connectrpc/connect-node": "^2.1.0",
+    "@connectrpc/connect-web": "^2.0.0",
+    "@everstack/proto": "^1.2.0"
+  },
+  "devDependencies": {
+    "@everstack/typescript-config": "workspace:*",
+    "@types/node": "^22.0.0",
+    "tsup": "^8.4.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.3",
+    "yaml": "^2.7.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "everstack",
+    "everstack",
+    "ai",
+    "llm",
+    "openai",
+    "anthropic",
+    "gateway",
+    "sdk"
+  ]
+}
