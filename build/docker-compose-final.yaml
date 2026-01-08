@@ -85,10 +85,19 @@ services:
       - MF_SERVER_HOST=0.0.0.0
       
       # =======================================================================
-      # Telemetry
+      # OpenTelemetry Configuration
       # =======================================================================
-      - MF_TELEMETRY_ENABLED=true
-      - MF_TELEMETRY_OTLP_ENDPOINT=http://otel-collector:4317
+      # Enable OTEL logging and tracing
+      - MF_SERVER_TELEMETRY_OTEL_ENABLED=true
+      - MF_SERVER_TELEMETRY_OTEL_MODE=external
+      - MF_SERVER_TELEMETRY_OTEL_COLLECTOR_URL=otel-collector:4317
+      - MF_SERVER_TELEMETRY_OTEL_SERVICE_NAME=everstack-gateway
+      - MF_SERVER_TELEMETRY_OTEL_TENANT_TYPE=self_hosted
+      - MF_SERVER_TELEMETRY_OTEL_INSTANCE_OWNER=user
+      
+      # Optional: Enable tracing (10% sampling)
+      - MF_SERVER_TELEMETRY_OTEL_TRACING_ENABLED=true
+      - MF_SERVER_TELEMETRY_OTEL_TRACING_SAMPLING_RATE=0.1
       
       # =======================================================================
       # Feature flags
@@ -116,6 +125,8 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+      otel-collector:
+        condition: service_started
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8089/health"]
       interval: 30s
@@ -232,6 +243,9 @@ services:
     image: otel/opentelemetry-collector-contrib:latest
     container_name: everstack-otel-collector
     command: ["--config=/otel-collector-config.yaml"]
+    environment:
+      - DEPLOYMENT_ENV=production
+      - SERVICE_NAME=everstack-gateway
     volumes:
       - ./build/otel-collector-config.yaml:/otel-collector-config.yaml:ro
     ports:
@@ -241,8 +255,8 @@ services:
       - everstack
     restart: unless-stopped
     depends_on:
-      - jaeger
-      - grafana
+      clickhouse:
+        condition: service_healthy
 
 networks:
   everstack:
