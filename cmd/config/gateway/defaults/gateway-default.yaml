@@ -70,9 +70,8 @@ server:
 database:
   # Mode: "single" (default) uses only one database, "hybrid" uses Postgres + ClickHouse
   # Override with MF_DATABASE_MODE environment variable
-  mode: "single"
+  mode: "hybrid"
   type: "postgres"
-
   postgres:
     # DSN format: postgres://user:password@host:port/database?sslmode=disable
     # Override by setting MF_POSTGRES_DSN environment variable (takes precedence)

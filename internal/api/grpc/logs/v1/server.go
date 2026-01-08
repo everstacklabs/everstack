@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -119,6 +120,11 @@ func (s *Server) ListLogs(
 		if ctx.Err() != nil {
 			logger.Debug("initial logs fetch canceled by client (expected in historical mode)")
 			return nil
+		}
+		// Check if logs handler is not registered (single mode without ClickHouse)
+		if err.Error() == "no handler registered for query type: ListLogs" {
+			return connect.NewError(connect.CodeUnimplemented,
+				fmt.Errorf("logs functionality requires ClickHouse in hybrid mode. Please configure database.mode=hybrid and provide a ClickHouse DSN"))
 		}
 		logger.WithError(err).Error("failed to fetch initial logs")
 	}

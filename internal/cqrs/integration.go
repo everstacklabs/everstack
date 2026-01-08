@@ -185,8 +185,8 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 		s.QueryBus.RegisterHandler(errorRatesHandler.NewErrorRatesQueryHandler(analyticsDB, analyticsDialect))
 		s.QueryBus.RegisterHandler(realTimeHandler.NewRealTimeMetricsQueryHandler(db))
 
-		// Logs query handler (requires ClickHouse analytics DB)
-		if analyticsDB != nil {
+		// Logs query handler (requires ClickHouse analytics DB - only register in hybrid mode)
+		if s.AnalyticsDB != nil && analyticsDialect == "clickhouse" {
 			// Initialize provider catalog for cost calculation
 			catalog, err := provider_catalog.New()
 			if err != nil {
