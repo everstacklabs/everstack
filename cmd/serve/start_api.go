@@ -302,8 +302,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 		}
 
-		sharedLE.Start(ctx.Done())
-
 		if redisClient != nil {
 		}
 
@@ -311,11 +309,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			for key, f := range features {
 			}
 		})
-
-		// Trigger an immediate refresh now that the callback is wired up
-		// This ensures features are loaded on startup (the initial Start() refresh
-		// happened before the callback was set)
-		sharedLE.RefreshNow()
 
 	}
 
@@ -329,6 +322,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
+
 		}
 
 		go func() {

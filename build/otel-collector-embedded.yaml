@@ -35,7 +35,7 @@ exporters:
 service:
   telemetry:
     logs:
-      level: info
+      level: warn
     metrics:
       address: localhost:8888
 
