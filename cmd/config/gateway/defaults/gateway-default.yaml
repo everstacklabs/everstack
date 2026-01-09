@@ -15,6 +15,7 @@
 #   MF_CACHE_TYPE=redis                  -> cache.type
 #   MF_CACHE_REDIS_ADDRESS=redis:6379    -> cache.redis.address
 #   MF_TELEMETRY_ENABLED=true            -> server.telemetry.otel.enabled
+#   MF_TELEMETRY_OTEL_COLLECTOR_URL=...  -> server.telemetry.otel.collector_url
 #
 # For production, provide your own config via:
 #   1. --config flag:     mf serve --config /path/to/gateway.yaml
@@ -45,6 +46,18 @@ server:
   tracing:
     type: "otel"
     fraction: 0.1
+
+  # Telemetry configuration (OTEL logging and tracing)
+  # Disabled by default to avoid connection errors when OTEL collector is not available
+  # Enable by setting MF_TELEMETRY_ENABLED=true and MF_TELEMETRY_OTEL_COLLECTOR_URL
+  telemetry:
+    otel:
+      enabled: false # Set to true when you have an OTEL collector running
+      mode: "embedded" # "embedded" for self-hosted, "external" for cloud
+      collector_url: "localhost:4317" # Override with MF_TELEMETRY_OTEL_COLLECTOR_URL
+      service_name: "everstack-gateway"
+      tenant_type: "self_hosted"
+      instance_owner: "user"
 
   tls:
     enabled: false
