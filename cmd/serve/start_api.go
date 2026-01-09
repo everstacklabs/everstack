@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"fmt"
 	"log"
 	"net/http"
@@ -325,6 +326,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		instanceMgr = instance.NewManager(initRes.Primary.RW, actCfg)
 		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil && sys.CommandBus != nil {
+		}
+
+		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
 		}
 
 		go func() {
