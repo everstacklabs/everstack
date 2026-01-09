@@ -107,7 +107,7 @@ const client = new Everstack({ apiKey: 'pk_...' });
 
 // Autocomplete shows all available models
 await client.chat.completions.create({
-  model: '@openai/gpt-4o',  // ✅ Autocomplete: @openai/gpt-4o, @anthropic/claude-3-opus, etc.
+  model: '@openai/gpt-4o',  // Autocomplete: @openai/gpt-4o, @anthropic/claude-3-opus, etc.
   messages: [...],
 });
 ```

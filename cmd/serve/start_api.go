@@ -323,6 +323,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
 
+			if err != nil {
+			}
+
 		}
 
 		go func() {
