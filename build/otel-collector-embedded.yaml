@@ -37,7 +37,9 @@ service:
     logs:
       level: warn
     metrics:
-      address: localhost:8888
+      level: detailed
+      # Note: address is configured via command-line flag --metrics-addr
+      # or via environment variable OTEL_METRICS_ADDR
 
   pipelines:
     logs:

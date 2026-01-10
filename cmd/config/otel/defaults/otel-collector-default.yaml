@@ -43,10 +43,10 @@ processors:
     spike_limit_mib: 128
 
 exporters:
-  # Logging exporter - logs to console (default for simplicity)
+  # Debug exporter - logs to console (default for simplicity)
   # Good for testing and development
-  logging:
-    loglevel: info
+  debug:
+    verbosity: normal
     sampling_initial: 5
     sampling_thereafter: 200
 
@@ -56,17 +56,17 @@ service:
     logs:
       level: info
     metrics:
-      address: 0.0.0.0:8888
+      level: detailed
 
   pipelines:
     # Logs pipeline
     logs:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [logging]
+      exporters: [debug]
 
     # Traces pipeline
     traces:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [logging]
+      exporters: [debug]

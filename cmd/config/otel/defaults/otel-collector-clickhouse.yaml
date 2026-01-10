@@ -67,8 +67,8 @@ exporters:
       queue_size: 1000
 
   # Also log to console for debugging
-  logging:
-    loglevel: info
+  debug:
+    verbosity: normal
     sampling_initial: 5
     sampling_thereafter: 200
 
@@ -77,15 +77,15 @@ service:
     logs:
       level: info
     metrics:
-      address: 0.0.0.0:8888
+      level: detailed
 
   pipelines:
     logs:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [clickhouse, logging]
+      exporters: [clickhouse, debug]
 
     traces:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [clickhouse, logging]
+      exporters: [clickhouse, debug]
