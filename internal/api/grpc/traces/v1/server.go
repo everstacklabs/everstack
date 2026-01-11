@@ -349,7 +349,7 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		TraceId:        trace.TraceID,
 		StartTime:      timestamppb.New(trace.StartTime),
 		EndTime:        timestamppb.New(trace.EndTime),
-		TotalDuration:  int64(trace.TotalDuration), // Cast from uint64 (ClickHouse maxIf return type)
+		TotalDuration:  trace.TotalDuration, // int64 matches ClickHouse maxIf(Duration) return type
 		ErrorCount:     int32(trace.ErrorCount),
 		RequestedModel: trace.RequestedModel,
 		ServedModel:    trace.ServedModel,
@@ -385,7 +385,7 @@ func toProtoSpan(span *query.SpanReadModel) *tracespb.Span {
 		SpanName:           span.SpanName,
 		SpanKind:           span.SpanKind,
 		Timestamp:          timestamppb.New(span.Timestamp),
-		Duration:           span.Duration,
+		Duration:           int64(span.Duration), // Cast from uint64 (ClickHouse UInt64)
 		StatusCode:         span.StatusCode,
 		StatusMessage:      span.StatusMessage,
 		SpanAttributes:     span.SpanAttributes,
@@ -593,7 +593,7 @@ func transformToRichTrace(traceID string, spans []query.SpanReadModel) *tracespb
 	}
 
 	// Calculate total latency and cost
-	var maxDuration int64
+	var maxDuration uint64
 	var totalCost float64
 
 	observations := make([]*tracespb.RichObservation, 0, len(spans))

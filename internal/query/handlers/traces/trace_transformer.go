@@ -14,7 +14,7 @@ type ClickHouseTrace struct {
 	SpanName           string
 	SpanKind           string
 	ServiceName        string
-	Duration           int64 // nanoseconds
+	Duration           uint64 // nanoseconds (uint64 to match ClickHouse UInt64)
 	StatusCode         string
 	StatusMessage      string
 	SpanAttributes     map[string]string
@@ -121,7 +121,7 @@ func buildEverstackTrace(traceID string, spans []ClickHouseTrace, traceScores []
 	}
 
 	// Calculate total latency and cost
-	var totalDuration int64
+	var totalDuration uint64
 	var totalCost float64
 
 	for i := range spans {

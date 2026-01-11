@@ -174,7 +174,7 @@ type TraceReadModel struct {
 	TraceID        string    `json:"trace_id" db:"TraceId"`
 	StartTime      time.Time `json:"start_time" db:"StartTime"`
 	EndTime        time.Time `json:"end_time" db:"EndTime"`
-	TotalDuration  uint64    `json:"total_duration" db:"TotalDuration"` // uint64 for ClickHouse maxIf() return type
+	TotalDuration  int64     `json:"total_duration" db:"TotalDuration"` // int64 for ClickHouse maxIf(Duration) which returns Int64
 	ErrorCount     uint64    `json:"error_count" db:"ErrorCount"`
 	RootStatus     string    `json:"root_status" db:"RootStatus"` // Status from root span (Ok, Error, Unset)
 	RequestedModel string    `json:"requested_model" db:"RequestedModel"`
@@ -208,7 +208,7 @@ type SpanReadModel struct {
 	SpanName           string            `json:"span_name" db:"SpanName"`
 	SpanKind           string            `json:"span_kind" db:"SpanKind"`
 	Timestamp          time.Time         `json:"timestamp" db:"Timestamp"`
-	Duration           int64             `json:"duration" db:"Duration"`
+	Duration           uint64            `json:"duration" db:"Duration"` // uint64 for ClickHouse Duration column type
 	StatusCode         string            `json:"status_code" db:"StatusCode"`
 	StatusMessage      string            `json:"status_message" db:"StatusMessage"`
 	SpanAttributes     map[string]string `json:"span_attributes" db:"SpanAttributes"`

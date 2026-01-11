@@ -55,7 +55,7 @@ type EnhancedObservationResult struct {
 	Name                string
 	StartTime           int64 // Unix timestamp in nanoseconds
 	EndTime             *int64
-	Duration            int64
+	Duration            uint64 // uint64 for ClickHouse UInt64
 	StatusCode          string
 	StatusMessage       string
 
