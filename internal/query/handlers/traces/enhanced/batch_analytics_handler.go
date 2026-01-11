@@ -138,22 +138,23 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 	}
 
 	// Query aggregated analytics
+	// Note: toInt64() casts ensure compatibility with both Int64 and UInt64 Duration schemas
 	sqlQuery := fmt.Sprintf(`
 		SELECT
 			TraceId,
 			min(Timestamp) as start_time,
 			max(Timestamp) as end_time,
-			sum(Duration) as total_duration_ns,
+			toInt64(sum(Duration)) as total_duration_ns,
 			count(*) as total_observations,
 			countIf(StatusCode = 'ERROR') as error_count,
 			
 			-- Performance percentiles
-			quantile(0.50)(Duration) as p50_latency_ns,
-			quantile(0.95)(Duration) as p95_latency_ns,
-			quantile(0.99)(Duration) as p99_latency_ns,
-			avg(Duration) as avg_latency_ns,
-			max(Duration) as max_latency_ns,
-			min(Duration) as min_latency_ns,
+			toInt64(quantile(0.50)(Duration)) as p50_latency_ns,
+			toInt64(quantile(0.95)(Duration)) as p95_latency_ns,
+			toInt64(quantile(0.99)(Duration)) as p99_latency_ns,
+			toInt64(avg(Duration)) as avg_latency_ns,
+			toInt64(max(Duration)) as max_latency_ns,
+			toInt64(min(Duration)) as min_latency_ns,
 			
 			-- Token and cost statistics
 			sum(toInt64OrZero(SpanAttributes['llm.usage.prompt_tokens'])) as total_input_tokens,

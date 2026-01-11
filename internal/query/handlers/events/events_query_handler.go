@@ -33,13 +33,15 @@ func ListEvents(ctx context.Context, sys *cqrs.System, req *eventspb.ListEventsR
 	}
 
 	// ClickHouse-specific query
+	// Use formatDateTime for consistent String output to avoid block structure mismatch
+	// when ClickHouse streams results with different part schemas
 	query := `
 SELECT id,
        type,
        JSONExtractString(payload, 'api_key_hash')   AS api_key_hash,
        JSONExtractString(payload, 'correlation_id') AS correlation_id,
-       toString(toDateTime(created_at))             AS created_at,
-	   	payload,
+       formatDateTime(toDateTime(toUInt64(created_at)), '%Y-%m-%d %H:%M:%S') AS created_at,
+       payload,
        payload_size_bytes,
        blob_id
 FROM everstack.events
@@ -123,7 +125,7 @@ SELECT id,
        type,
        JSONExtractString(payload, 'api_key_hash')   AS api_key_hash,
        JSONExtractString(payload, 'correlation_id') AS correlation_id,
-       toString(toDateTime(created_at))             AS created_at,
+       formatDateTime(toDateTime(toUInt64(created_at)), '%Y-%m-%d %H:%M:%S') AS created_at,
        payload,
        payload_size_bytes,
        blob_id

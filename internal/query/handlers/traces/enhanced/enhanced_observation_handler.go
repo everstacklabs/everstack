@@ -55,7 +55,7 @@ type EnhancedObservationResult struct {
 	Name                string
 	StartTime           int64 // Unix timestamp in nanoseconds
 	EndTime             *int64
-	Duration            uint64 // uint64 for ClickHouse UInt64
+	Duration            int64 // int64 - SQL uses toInt64() for compatibility
 	StatusCode          string
 	StatusMessage       string
 
@@ -113,7 +113,7 @@ func (h *EnhancedObservationHandler) Handle(ctx context.Context, q query.Query) 
 		"t.SpanName",
 		"toUnixTimestamp64Nano(t.Timestamp) as start_time_ns",
 		"toUnixTimestamp64Nano(t.Timestamp + toIntervalNanosecond(t.Duration)) as end_time_ns",
-		"t.Duration",
+		"toInt64(t.Duration) as Duration",
 		"t.StatusCode",
 		"t.StatusMessage",
 		"t.StepNumber",

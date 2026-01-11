@@ -349,7 +349,7 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		TraceId:        trace.TraceID,
 		StartTime:      timestamppb.New(trace.StartTime),
 		EndTime:        timestamppb.New(trace.EndTime),
-		TotalDuration:  trace.TotalDuration, // int64 matches ClickHouse maxIf(Duration) return type
+		TotalDuration:  trace.TotalDuration, // int64 matches proto definition
 		ErrorCount:     int32(trace.ErrorCount),
 		RequestedModel: trace.RequestedModel,
 		ServedModel:    trace.ServedModel,

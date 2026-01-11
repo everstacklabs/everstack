@@ -154,12 +154,13 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 
 	// Build final query from otel_traces directly with aggregation (includes rich trace fields)
 	// Note: Rich fields (input/output/params) extracted only from root spans to minimize overhead
+	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
 	sqlQuery := fmt.Sprintf(`
 		SELECT 
 			TraceId,
 			min(Timestamp) as start_time,
 			max(Timestamp) as end_time,
-			maxIf(Duration, ParentSpanId = '') as total_duration,
+			toInt64(maxIf(Duration, ParentSpanId = '')) as total_duration,
 			countIf(lower(StatusCode) = 'error') as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
@@ -290,12 +291,13 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 
 	// Use the same aggregation logic as ListTracesHandler but for a single trace
 	// PREWHERE is used for better index utilization with bloom filter on TraceId
+	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
 	sqlQuery := `
 		SELECT 
 			TraceId,
 			min(Timestamp) as start_time,
 			max(Timestamp) as end_time,
-			maxIf(Duration, ParentSpanId = '') as total_duration,
+			toInt64(maxIf(Duration, ParentSpanId = '')) as total_duration,
 			countIf(lower(StatusCode) = 'error') as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,

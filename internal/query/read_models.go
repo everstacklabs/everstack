@@ -174,7 +174,7 @@ type TraceReadModel struct {
 	TraceID        string    `json:"trace_id" db:"TraceId"`
 	StartTime      time.Time `json:"start_time" db:"StartTime"`
 	EndTime        time.Time `json:"end_time" db:"EndTime"`
-	TotalDuration  int64     `json:"total_duration" db:"TotalDuration"` // int64 for ClickHouse maxIf(Duration) which returns Int64
+	TotalDuration  int64     `json:"total_duration" db:"TotalDuration"` // int64 - SQL casts to Int64 for compatibility
 	ErrorCount     uint64    `json:"error_count" db:"ErrorCount"`
 	RootStatus     string    `json:"root_status" db:"RootStatus"` // Status from root span (Ok, Error, Unset)
 	RequestedModel string    `json:"requested_model" db:"RequestedModel"`

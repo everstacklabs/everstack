@@ -111,6 +111,7 @@ func (h *WorkflowMetricsHandler) Handle(ctx context.Context, q query.Query) (int
 	}
 
 	// Query workflow-level metrics
+	// Note: toInt64() cast ensures compatibility with both Int64 and UInt64 Duration schemas
 	sqlQuery := fmt.Sprintf(`
 		SELECT
 			wm.WorkflowId,
@@ -119,7 +120,7 @@ func (h *WorkflowMetricsHandler) Handle(ctx context.Context, q query.Query) (int
 			count(*) as total_steps,
 			countIf(t.StatusCode = 'OK') as completed_steps,
 			countIf(t.StatusCode = 'ERROR') as failed_steps,
-			sum(t.Duration) as total_duration_ns,
+			toInt64(sum(t.Duration)) as total_duration_ns,
 			avgIf(1, t.StatusCode = 'OK') as success_rate
 		FROM everstack.otel_workflow_metadata wm
 		INNER JOIN everstack.otel_traces t ON wm.TraceId = t.TraceId

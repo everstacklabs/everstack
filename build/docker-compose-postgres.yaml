@@ -1,6 +1,24 @@
 name: "everstack-postgres"
 
 services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6381:6379"
+    command: >
+      redis-server 
+      --requirepass mysecretpassword
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 30s
+      retries: 5
+
   db:
     image: postgres:latest
     restart: unless-stopped
@@ -32,4 +50,6 @@ services:
 
 volumes:
   postgres-data:
+    driver: local
+  redis-data:
     driver: local
