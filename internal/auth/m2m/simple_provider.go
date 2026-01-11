@@ -200,12 +200,14 @@ type SimpleTokenValidator struct {
 }
 
 // NewSimpleTokenValidator creates a new simple JWT token validator.
+// Either SigningKey must be at least 32 bytes, or KeyLookup must be configured.
 func NewSimpleTokenValidator(config *SimpleConfig) (*SimpleTokenValidator, error) {
 	if config == nil {
 		return nil, fmt.Errorf("simple config is required")
 	}
-	if len(config.SigningKey) < 32 {
-		return nil, fmt.Errorf("signing key must be at least 32 bytes")
+	// Allow empty SigningKey if KeyLookup is configured (for per-device key lookup)
+	if len(config.SigningKey) < 32 && config.KeyLookup == nil {
+		return nil, fmt.Errorf("signing key must be at least 32 bytes (or KeyLookup must be configured)")
 	}
 	if config.Issuer == "" {
 		config.Issuer = "everstack"
@@ -255,7 +257,7 @@ func (v *SimpleTokenValidator) ValidateToken(ctx context.Context, token string) 
 		return nil, ErrInvalidToken
 	}
 
-	if !v.verifySignature(signingInput, actualSig, clientID) {
+	if !v.verifySignature(ctx, signingInput, actualSig, clientID) {
 		return nil, ErrInvalidToken
 	}
 
@@ -344,9 +346,33 @@ func (v *SimpleTokenValidator) Close() error {
 }
 
 // verifySignature verifies the token signature using the client-specific derived key.
-func (v *SimpleTokenValidator) verifySignature(signingInput string, actualSig []byte, clientID string) bool {
-	// Derive the client-specific key and verify
-	clientKey := deriveClientKey(v.config.SigningKey, clientID)
+// If KeyLookup is configured, it attempts to look up the master key for this client.
+// This enables the License Service to validate tokens from self-hosted gateways
+// that have synced their signing keys.
+func (v *SimpleTokenValidator) verifySignature(ctx context.Context, signingInput string, actualSig []byte, clientID string) bool {
+	var masterKey []byte
+
+	// Try KeyLookup first if configured (for per-device/per-instance keys)
+	if v.config.KeyLookup != nil {
+		lookedUpKey, err := v.config.KeyLookup(ctx, clientID)
+		if err == nil && len(lookedUpKey) >= 32 {
+			masterKey = lookedUpKey
+		}
+		// If lookup fails, fall through to static key
+	}
+
+	// Fall back to static signing key if lookup didn't provide a key
+	if len(masterKey) == 0 {
+		masterKey = v.config.SigningKey
+	}
+
+	// Still no key? Can't verify
+	if len(masterKey) < 32 {
+		return false
+	}
+
+	// Derive the client-specific key from the master key
+	clientKey := deriveClientKey(masterKey, clientID)
 	h := hmac.New(sha256.New, clientKey)
 	h.Write([]byte(signingInput))
 	expectedSig := h.Sum(nil)

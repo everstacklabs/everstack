@@ -157,6 +157,47 @@ message ReportUsageResponse {
   string message = 2;
   // Next expected report time (for sync interval coordination)
   google.protobuf.Timestamp next_report_at = 3;
+  
+  // Authoritative limits from License Service (gateway should enforce these)
+  // For trial/free tier, these are the trial limits.
+  // For activated instances, these come from the license plan.
+  EnforcementLimits limits = 4;
+  
+  // Cumulative usage tracked by License Service (for reconciliation)
+  CumulativeUsageStats cumulative_usage = 5;
+  
+  // Whether usage limits have been exceeded (gateway should block new requests)
+  bool limits_exceeded = 6;
+}
+
+// EnforcementLimits defines the authoritative limits the gateway should enforce
+// This is returned by the License Service and overrides any local defaults
+message EnforcementLimits {
+  // Request limits
+  int64 daily_request_limit = 1;      // Max requests per day (0 = unlimited)
+  int64 monthly_request_limit = 2;    // Max requests per month (0 = unlimited)
+  int64 rpm_limit = 3;                // Max requests per minute (0 = unlimited)
+  
+  // Token limits
+  int64 daily_token_limit = 4;        // Max tokens per day (0 = unlimited)
+  int64 monthly_token_limit = 5;      // Max tokens per month (0 = unlimited)
+  
+  // Spend limits (in cents to avoid floating point issues)
+  int64 daily_spend_limit_cents = 6;  // Max spend per day (0 = unlimited)
+  int64 monthly_spend_limit_cents = 7; // Max spend per month (0 = unlimited)
+  
+  // Trial-specific
+  google.protobuf.Timestamp trial_expires_at = 8;  // When trial expires (null if not trial)
+  bool is_trial = 9;                               // Whether this is a trial
+}
+
+// CumulativeUsageStats tracks total usage for the current billing period
+message CumulativeUsageStats {
+  int64 total_requests = 1;
+  int64 total_tokens = 2;
+  int64 total_spend_cents = 3;         // In cents
+  google.protobuf.Timestamp period_start = 4;
+  google.protobuf.Timestamp period_end = 5;
 }
 
 // =============================================================================
@@ -194,6 +235,25 @@ message CheckDeviceFingerprintResponse {
   string bound_instance_id = 2;     // The instance ID bound to this device
   string plan_tier = 3;             // Plan tier of the bound instance
   bool is_revoked = 4;              // True if the instance was revoked
+}
+
+// =============================================================================
+// Device Signing Key Registration (M2M key sync)
+// =============================================================================
+
+// RegisterDeviceSigningKeyRequest registers a device's M2M signing key with the License Service.
+// This allows self-hosted gateways to use M2M authentication without pre-shared keys.
+// The signing key is associated with the device fingerprint for lookup during token validation.
+message RegisterDeviceSigningKeyRequest {
+  string device_fingerprint_hash = 1;  // SHA256 hash of device fingerprint
+  string signing_key = 2;              // Base64-encoded M2M signing key (32 bytes)
+  string instance_id = 3;              // Optional: instance ID if activated
+}
+
+// RegisterDeviceSigningKeyResponse confirms the signing key was registered
+message RegisterDeviceSigningKeyResponse {
+  bool success = 1;
+  string message = 2;
 }
 
 // =============================================================================

@@ -172,10 +172,25 @@ type ClientCredentials struct {
 	Scopes []string
 }
 
+// KeyLookupFunc looks up a signing key by client identifier.
+// Used by the License Service to look up per-device/per-instance signing keys.
+// The clientID is extracted from the JWT claims (typically device fingerprint or instance ID).
+// Returns the signing key bytes or an error if not found.
+type KeyLookupFunc func(ctx context.Context, clientID string) ([]byte, error)
+
 // SimpleConfig configures the simple JWT provider.
 type SimpleConfig struct {
 	// SigningKey is the HMAC-SHA256 signing key (must be 32+ bytes)
+	// This is the master key used to derive per-client keys.
+	// If KeyLookup is set, it takes precedence for token validation.
 	SigningKey []byte
+
+	// KeyLookup is an optional function to look up signing keys dynamically.
+	// When set, the validator will use this to look up the master key for a client
+	// instead of using the static SigningKey. This is used by the License Service
+	// to validate tokens from self-hosted gateways using their synced signing keys.
+	// The lookup is done using the client_id claim from the token.
+	KeyLookup KeyLookupFunc
 
 	// Issuer is the token issuer claim
 	Issuer string
