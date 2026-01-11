@@ -72,13 +72,9 @@ server:
       service_name: "everstack-gateway"
       tenant_type: "self_hosted"
       instance_owner: "user"
-      # Direct export configuration (local collector exports to customer's ClickHouse)
+      # Direct export to ClickHouse (uses database.clickhouse.dsn for connection)
       direct_export:
-        enabled: true
-        clickhouse_host: "100.64.0.1" # Just hostname, port 9000 assumed
-        database: "everstack"
-        username: "clickhouse"
-        password: "YOUR_VALUE"
+        enabled: true # Enable to export logs/traces to ClickHouse
       # Distributed tracing configuration (nested under otel)
       tracing:
         # Sampling rate: 1.0 = trace 100% of requests

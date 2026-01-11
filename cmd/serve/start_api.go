@@ -131,6 +131,58 @@ func convertTracingConfig(cfg *validator.OTELTracingConfig) *telemetry.TracingCo
 	return tc
 }
 
+// buildDirectExportConfig builds the DirectExportConfig from database.clickhouse config
+// This ensures ClickHouse connection details are defined in only one place
+func buildDirectExportConfig(config *validator.Config) telemetry.DirectExportConfig {
+	// Check if direct export is enabled in OTEL config
+	if config == nil || !config.Server.Telemetry.OTEL.DirectExport.Enabled {
+		return telemetry.DirectExportConfig{Enabled: false}
+	}
+
+	// Check if ClickHouse is configured in database config
+	if config.Database == nil || config.Database.ClickHouse.DSN == "" {
+		logger.Warn("buildDirectExportConfig: direct_export enabled but database.clickhouse.dsn not configured")
+		return telemetry.DirectExportConfig{Enabled: false}
+	}
+
+	// Parse ClickHouse DSN to extract connection parameters
+	// Format: clickhouse://user:password@host:port/database
+	dsn := config.Database.ClickHouse.DSN
+	opts, err := clickhouse.ParseDSN(dsn)
+	if err != nil {
+		logger.WithError(err).Warn("buildDirectExportConfig: failed to parse ClickHouse DSN")
+		return telemetry.DirectExportConfig{Enabled: false}
+	}
+
+	// Extract host (first address without port)
+	host := "localhost"
+	if len(opts.Addr) > 0 {
+		// Addr format is "host:port", extract just the host
+		addr := opts.Addr[0]
+		if colonIdx := strings.LastIndex(addr, ":"); colonIdx > 0 {
+			host = addr[:colonIdx]
+		} else {
+			host = addr
+		}
+	}
+
+	cfg := telemetry.DirectExportConfig{
+		Enabled:        true,
+		ClickHouseHost: host,
+		Database:       opts.Auth.Database,
+		Username:       opts.Auth.Username,
+		Password:       opts.Auth.Password,
+	}
+
+	logger.WithFields(
+		"host", host,
+		"database", opts.Auth.Database,
+		"username", opts.Auth.Username,
+	).Debug("buildDirectExportConfig: derived ClickHouse config from database.clickhouse.dsn")
+
+	return cfg
+}
+
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, error) {
 	// Require API key hash secret
 	if !apikeylib.SecretPresent() {
@@ -170,15 +222,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var collectorMgr *telemetry.CollectorManager
 
 	if config.Server.Telemetry.OTEL.Enabled {
+		// Build DirectExportConfig from database.clickhouse config (single source of truth)
+		directExportCfg := buildDirectExportConfig(config)
+
 		// Start embedded collector sidecar if in embedded mode
-		if config.Server.Telemetry.OTEL.Mode == "embedded" && config.Server.Telemetry.OTEL.DirectExport.Enabled {
-			mgr, err := telemetry.StartEmbeddedCollector(telemetry.DirectExportConfig{
-				Enabled:        config.Server.Telemetry.OTEL.DirectExport.Enabled,
-				ClickHouseHost: config.Server.Telemetry.OTEL.DirectExport.ClickHouseHost,
-				Database:       config.Server.Telemetry.OTEL.DirectExport.Database,
-				Username:       config.Server.Telemetry.OTEL.DirectExport.Username,
-				Password:       config.Server.Telemetry.OTEL.DirectExport.Password,
-			})
+		if config.Server.Telemetry.OTEL.Mode == "embedded" && directExportCfg.Enabled {
+			mgr, err := telemetry.StartEmbeddedCollector(directExportCfg)
 			if err != nil {
 				logger.WithFields("error", err.Error()).Warn("Failed to start embedded OTEL collector - logs will not be exported")
 			}
@@ -196,13 +245,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			TenantType:     config.Server.Telemetry.OTEL.TenantType,
 			InstanceOwner:  config.Server.Telemetry.OTEL.InstanceOwner,
 			TracingConfig:  convertTracingConfig(config.Server.Telemetry.OTEL.Tracing),
-			DirectExport: telemetry.DirectExportConfig{
-				Enabled:        config.Server.Telemetry.OTEL.DirectExport.Enabled,
-				ClickHouseHost: config.Server.Telemetry.OTEL.DirectExport.ClickHouseHost,
-				Database:       config.Server.Telemetry.OTEL.DirectExport.Database,
-				Username:       config.Server.Telemetry.OTEL.DirectExport.Username,
-				Password:       config.Server.Telemetry.OTEL.DirectExport.Password,
-			},
+			DirectExport:   directExportCfg,
 		}
 
 		tel, shutdown, err := telemetry.InitOTEL(otelCfg)

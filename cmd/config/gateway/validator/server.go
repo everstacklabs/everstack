@@ -102,12 +102,9 @@ type OTELConfig struct {
 }
 
 // OTELDirectExportConfig configures local collector sidecar for embedded mode
+// ClickHouse connection details are derived from database.clickhouse config
 type OTELDirectExportConfig struct {
-	Enabled        bool   `mapstructure:"enabled"`
-	ClickHouseHost string `mapstructure:"clickhouse_host"` // Just hostname (e.g., "100.64.0.1"), port 9000 assumed
-	Database       string `mapstructure:"database"`        // e.g., "everstack"
-	Username       string `mapstructure:"username"`
-	Password       string `mapstructure:"password"`
+	Enabled bool `mapstructure:"enabled"` // Enable direct export to ClickHouse via embedded collector
 }
 
 // OTELTracingConfig configures distributed tracing behavior

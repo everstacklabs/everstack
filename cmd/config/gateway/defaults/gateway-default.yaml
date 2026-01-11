@@ -58,6 +58,20 @@ server:
       service_name: "everstack-gateway"
       tenant_type: "self_hosted"
       instance_owner: "user"
+      # Direct export to ClickHouse (required for embedded mode)
+      # When enabled, ClickHouse connection details are derived from database.clickhouse.dsn
+      # This ensures a single source of truth for ClickHouse configuration
+      direct_export:
+        enabled: true # Set to true to export logs/traces to ClickHouse
+      # Distributed tracing configuration
+      # Traces are exported to ClickHouse via the OTEL collector
+      tracing:
+        sampling_rate: 1.0 # 0.0 to 1.0 (1.0 = trace 100% of requests)
+        granularity: "standard" # "minimal", "standard", "detailed"
+        trace_provider_calls: true # Trace individual provider HTTP requests
+        trace_stream_chunks: false # Trace streaming chunks (noisy, detailed mode only)
+        trace_fallbacks: true # Trace fallback attempts
+        trace_key_rotation: false # Trace key rotation events
 
   tls:
     enabled: false
