@@ -10,6 +10,71 @@ type FeaturesConfig struct {
 	FastPath FastPathFeaturesConfig `mapstructure:"fastpath"`
 }
 
+// AuthConfig configures authentication for the admin dashboard.
+// This is a top-level configuration section.
+type AuthConfig struct {
+	// Mode controls the authentication method.
+	// Options: "none" (default), "builtin", "oidc"
+	Mode string `mapstructure:"mode"`
+
+	// Builtin configures the built-in email/password authentication
+	Builtin AuthBuiltinConfig `mapstructure:"builtin"`
+
+	// OIDC configures OpenID Connect authentication
+	OIDC AuthOIDCConfig `mapstructure:"oidc"`
+}
+
+// Enabled returns true if authentication is enabled (mode != "none")
+func (c *AuthConfig) Enabled() bool {
+	if c == nil {
+		return false
+	}
+	return c.Mode != "" && c.Mode != "none"
+}
+
+// AuthBuiltinConfig configures built-in email/password + magic link authentication
+type AuthBuiltinConfig struct {
+	// SessionSecret is the secret used to sign session cookies.
+	// If empty, a random secret is generated at startup (sessions won't persist across restarts).
+	SessionSecret string `mapstructure:"session_secret"`
+
+	// SessionMaxAge is the session duration in seconds. Default: 604800 (7 days)
+	SessionMaxAge int `mapstructure:"session_max_age"`
+
+	// SessionSecure sets the Secure flag on cookies. Default: true
+	// Set to false for local development over HTTP (not HTTPS).
+	SessionSecure *bool `mapstructure:"session_secure"`
+
+	// SeatLimit is the maximum number of users allowed (0 = unlimited).
+	SeatLimit int `mapstructure:"seat_limit"`
+}
+
+// AuthOIDCConfig configures OpenID Connect authentication.
+// Works with Keycloak, Auth0, Okta, Azure AD, Authelia, Authentik, and more.
+type AuthOIDCConfig struct {
+	// IssuerURL is the OIDC issuer URL (required)
+	IssuerURL string `mapstructure:"issuer_url"`
+
+	// ClientID is the OIDC client ID (required)
+	ClientID string `mapstructure:"client_id"`
+
+	// ClientSecret is the OIDC client secret (required)
+	// Can also be set via MF_AUTH_OIDC_CLIENT_SECRET env var
+	ClientSecret string `mapstructure:"client_secret"`
+
+	// RedirectURI is the OAuth callback URL (required)
+	RedirectURI string `mapstructure:"redirect_uri"`
+
+	// Scopes are the OIDC scopes to request. Default: ["openid", "profile", "email"]
+	Scopes []string `mapstructure:"scopes"`
+
+	// AdminClaim is the JWT claim containing roles/groups for admin check (optional)
+	AdminClaim string `mapstructure:"admin_claim"`
+
+	// AdminValue is the value in AdminClaim that grants admin access (optional)
+	AdminValue string `mapstructure:"admin_value"`
+}
+
 // ServerFeaturesConfig captures server-level feature flags.
 type ServerFeaturesConfig struct {
 	EnableNewLoadBalancer   bool `mapstructure:"enable_new_load_balancer"`

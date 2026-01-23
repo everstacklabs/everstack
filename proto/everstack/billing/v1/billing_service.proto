@@ -26,6 +26,46 @@ service BillingService {
   
   // GetUsage returns current usage metrics for an organization
   rpc GetUsage(GetUsageRequest) returns (GetUsageResponse);
+
+  // ReportUsage reports usage for metered billing (for license service)
+  rpc ReportUsage(ReportUsageRequest) returns (ReportUsageResponse);
+
+  // ReportOverageUsage reports overage usage to Stripe Meters (for license service)
+  rpc ReportOverageUsage(ReportOverageUsageRequest) returns (ReportOverageUsageResponse);
+
+  // SyncPlans syncs plans from plans.json to Stripe (admin only)
+  rpc SyncPlans(SyncPlansRequest) returns (SyncPlansResponse);
+
+  // GetPlans returns the current synced plan IDs and plan definitions
+  rpc GetPlans(GetPlansRequest) returns (GetPlansResponse);
+
+  // GetPendingActivation retrieves pending activation tokens for an organization
+  rpc GetPendingActivation(GetPendingActivationRequest) returns (GetPendingActivationResponse);
+
+  // RetryActivation attempts to retry the gateway activation callback
+  rpc RetryActivation(RetryActivationRequest) returns (RetryActivationResponse);
+
+  // RegenerateActivation regenerates an activation token for an organization
+  rpc RegenerateActivation(RegenerateActivationRequest) returns (RegenerateActivationResponse);
+
+  // GetActivationStatus checks the processing status of webhook events
+  rpc GetActivationStatus(GetActivationStatusRequest) returns (GetActivationStatusResponse);
+
+  // GetInstanceOrganization looks up the organization associated with a gateway instance
+  rpc GetInstanceOrganization(GetInstanceOrganizationRequest) returns (GetInstanceOrganizationResponse);
+
+  // CreateInstanceMapping creates a mapping between a gateway instance and an organization
+  rpc CreateInstanceMapping(CreateInstanceMappingRequest) returns (CreateInstanceMappingResponse);
+
+  // GetSpendLimits retrieves all spend limits for an organization
+  rpc GetSpendLimits(GetSpendLimitsRequest) returns (GetSpendLimitsResponse);
+
+  rpc SetSpendLimit(SetSpendLimitRequest) returns (SetSpendLimitResponse);
+
+  rpc DeleteSpendLimit(DeleteSpendLimitRequest) returns (DeleteSpendLimitResponse);
+
+  // MigrateSubscription migrates a multi-item subscription to single-item (admin only)
+  rpc MigrateSubscription(MigrateSubscriptionRequest) returns (MigrateSubscriptionResponse);
 }
 
 

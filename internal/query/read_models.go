@@ -208,7 +208,7 @@ type SpanReadModel struct {
 	SpanName           string            `json:"span_name" db:"SpanName"`
 	SpanKind           string            `json:"span_kind" db:"SpanKind"`
 	Timestamp          time.Time         `json:"timestamp" db:"Timestamp"`
-	Duration           uint64            `json:"duration" db:"Duration"` // uint64 for ClickHouse Duration column type
+	Duration           int64             `json:"duration" db:"Duration"` // int64 to match ClickHouse Int64 Duration column type
 	StatusCode         string            `json:"status_code" db:"StatusCode"`
 	StatusMessage      string            `json:"status_message" db:"StatusMessage"`
 	SpanAttributes     map[string]string `json:"span_attributes" db:"SpanAttributes"`

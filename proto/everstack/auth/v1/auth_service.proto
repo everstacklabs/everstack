@@ -2,24 +2,208 @@ syntax = "proto3";
 
 package everstack.auth.v1;
 
+import "google/api/annotations.proto";
 import "everstack/auth/v1/auth.proto";
+import "protoc-gen-openapiv2/options/annotations.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1;auth";
 
-// AuthService provides authentication endpoints for Cloud Edition
+// AuthService provides authentication endpoints for Cloud and Self-hosted editions
 service AuthService {
   // GetSession returns the current user session if authenticated
-  rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
+  rpc GetSession(GetSessionRequest) returns (GetSessionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Current session info"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/auth/session"};
+  }
   
-  rpc GetAuthURL(GetAuthURLRequest) returns (GetAuthURLResponse);
+  // GetAuthURL returns the SSO provider URL for sign-in redirect (Cloud only)
+  rpc GetAuthURL(GetAuthURLRequest) returns (GetAuthURLResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "SSO auth URL for redirect"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/auth/sso-url"
+      body: "*"
+    };
+  }
   
-  rpc Authenticate(AuthenticateRequest) returns (AuthenticateResponse);
+  // Authenticate exchanges an OAuth code for a session (Cloud only)
+  rpc Authenticate(AuthenticateRequest) returns (AuthenticateResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Authentication result with session"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/auth/authenticate"
+      body: "*"
+    };
+  }
   
   // SignOut invalidates the current session
-  rpc SignOut(SignOutRequest) returns (SignOutResponse);
+  rpc SignOut(SignOutRequest) returns (SignOutResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Sign out result"}
+      }
+    };
+    option (google.api.http) = {post: "/v1/auth/signout"};
+  }
   
   // RefreshSession extends the current session
-  rpc RefreshSession(RefreshSessionRequest) returns (RefreshSessionResponse);
+  rpc RefreshSession(RefreshSessionRequest) returns (RefreshSessionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Refreshed session info"}
+      }
+    };
+    option (google.api.http) = {post: "/v1/auth/refresh"};
+  }
+
+  // ============================================
+  // Self-hosted authentication endpoints
+  // ============================================
+
+  // GetAuthMode returns the authentication mode (cloud vs self-hosted)
+  rpc GetAuthMode(GetAuthModeRequest) returns (GetAuthModeResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Authentication mode and setup status"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/auth/mode"};
+  }
+
+  // Register creates the first admin user (becomes instance owner) - Self-hosted only
+  rpc Register(RegisterRequest) returns (RegisterResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Registration result with session"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/auth/register"
+      body: "*"
+    };
+  }
+
+  // Login authenticates with email and password - Self-hosted only
+  rpc Login(LoginRequest) returns (LoginResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Login result with session"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/auth/login"
+      body: "*"
+    };
+  }
+
+  // RequestMagicLink sends a magic link email for passwordless login - Self-hosted only
+  rpc RequestMagicLink(RequestMagicLinkRequest) returns (RequestMagicLinkResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Magic link request result"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/auth/magic-link"
+      body: "*"
+    };
+  }
+
+  // VerifyMagicLink verifies a magic link token and creates a session - Self-hosted only
+  rpc VerifyMagicLink(VerifyMagicLinkRequest) returns (VerifyMagicLinkResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Magic link verification result with session"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/auth/verify-magic-link"
+      body: "*"
+    };
+  }
+
+  // ============================================
+  // Team management endpoints
+  // ============================================
+
+  // InviteTeamMember sends an invitation to join the team (checks seat limit)
+  rpc InviteTeamMember(InviteTeamMemberRequest) returns (InviteTeamMemberResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Invitation result"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/auth/invite"
+      body: "*"
+    };
+  }
+
+  // AcceptInvitation accepts a team invitation and sets up the user account
+  rpc AcceptInvitation(AcceptInvitationRequest) returns (AcceptInvitationResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Invitation acceptance result with session"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/auth/accept-invite"
+      body: "*"
+    };
+  }
+
+  // ListTeamMembers returns all team members and pending invitations
+  rpc ListTeamMembers(ListTeamMembersRequest) returns (ListTeamMembersResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Team members and invitations"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/auth/team"};
+  }
+
+  // RemoveTeamMember removes a user from the team
+  rpc RemoveTeamMember(RemoveTeamMemberRequest) returns (RemoveTeamMemberResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Removal result"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/auth/team/{user_id}"};
+  }
+
+  // RevokeInvitation revokes a pending invitation
+  rpc RevokeInvitation(RevokeInvitationRequest) returns (RevokeInvitationResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Revocation result"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/auth/invite/{invitation_id}"};
+  }
 }
-
-

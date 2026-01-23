@@ -97,6 +97,8 @@ export function useLicenseStatus(options?: {
         staleTime: 10000, // Consider data stale after 10 seconds
         // Always keep license data in cache
         gcTime: Infinity,
+        // Keep previous data during refetch to prevent UI flicker
+        placeholderData: (previousData) => previousData,
         // Retry on failure
         retry: 3,
         retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
@@ -119,7 +121,11 @@ export function useRefreshLicense() {
                 license: response.license,
                 usage: response.usage,
                 gateway: response.gateway,
+                availableFeatures: response.availableFeatures,
             } as GetLicenseMonitorStatusResponse)
+        },
+        onSuccess: (newData) => {
+
         },
         // Show loading state for at least 500ms for better UX
         meta: {

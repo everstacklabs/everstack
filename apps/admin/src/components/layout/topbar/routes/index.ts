@@ -2,7 +2,8 @@ import { type RouteActions } from '../types'
 import { VaultApiKeysActions, VaultLlmProvidersActions } from './vault'
 import { ObservabilityLogsActions, ObservabilityTracesActions, ObservabilityMetricsActions, ObservabilityReportsActions, ObservabilitySessionsActions, ObservabilityUsersActions, ObservabilityAlertsActions } from './observability'
 import { LicenseStatusAndUsageActions } from './license'
-
+import { AccountProfileActions } from './account'
+import { GatewayConfigActions, GatewayMcpGatewayActions } from './gateway'
 export const routeActions: RouteActions = {
     '/vault': {
         "/api-keys": VaultApiKeysActions,
@@ -21,6 +22,13 @@ export const routeActions: RouteActions = {
         "/events": SettingsEventsActions,
     },
     '/license': {
+    },
+    '/account': {
+        "/profile": AccountProfileActions,
+    },
+    '/gateway': {
+        "/config": GatewayConfigActions,
+        "/mcp-gateway": GatewayMcpGatewayActions,
     }
 }
 

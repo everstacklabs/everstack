@@ -27,11 +27,21 @@ server:
         trace_stream_chunks: false
         trace_fallbacks: true
         trace_key_rotation: false
+
 # Database configuration
 database:
   mode: hybrid
   postgres:
   clickhouse:
+
+# Authentication Configuration
+auth:
+  mode: "builtin" # MF_AUTH_MODE (none, builtin, oidc)
+  builtin:
+    session_secure: false
+    session_secret: "change-me-in-production-use-a-random-64-char-string"
+    session_max_age: 604800
+
 # Cache configuration with semantic caching enabled
 cache:
   enabled: false

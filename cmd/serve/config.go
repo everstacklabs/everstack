@@ -33,12 +33,12 @@ type gatewayReloader interface {
 
 // EmbeddedDefaults holds the embedded default configurations
 type EmbeddedDefaults struct {
-	Server    []byte
-	Models    []byte
-	Providers []byte
+	Server     []byte
+	Models     []byte
+	Providers  []byte
 	Guardrails []byte
-	Alerts    []byte
-	Agents    []byte
+	Alerts     []byte
+	Agents     []byte
 }
 
 // resolveConfigPath determines the config source using the following resolution order:
@@ -131,6 +131,7 @@ func MustNewConfig(v *viper.Viper, embeddedDefaults *EmbeddedDefaults) *validato
 		Features: userConfig.Features,
 		Database: userConfig.Database,
 		Cache:    userConfig.Cache, // Load cache configuration from user config
+		Auth:     userConfig.Auth,  // Load auth configuration from user config
 		// Other components will be loaded as you implement them
 	}
 

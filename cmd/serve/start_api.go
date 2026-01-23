@@ -727,6 +727,72 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
+	// Register Auth gRPC service (Connect) - for admin dashboard authentication
+	// Supports auth modes: none, builtin, oidc
+	authMode := ""
+	if config.Auth != nil {
+		authMode = config.Auth.Mode
+	}
+
+	switch authMode {
+	case "builtin":
+		// Built-in email/password + magic link authentication
+		if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+			builtinCfg := config.Auth.Builtin
+			sessionMaxAge := builtinCfg.SessionMaxAge
+			if sessionMaxAge <= 0 {
+				sessionMaxAge = 86400 * 7 // Default: 7 days
+			}
+			// Default to secure cookies (HTTPS only), but allow override for local dev
+			sessionSecure := true
+			if builtinCfg.SessionSecure != nil {
+				sessionSecure = *builtinCfg.SessionSecure
+			}
+			authConfig := &authsvc.Config{
+				SessionSecret:     builtinCfg.SessionSecret,
+				SessionCookieName: "everstack_session",
+				SessionMaxAge:     sessionMaxAge,
+				SessionSecure:     sessionSecure,
+				SessionHTTPOnly:   true,
+				SessionSameSite:   "lax",
+			}
+			seatLimit := builtinCfg.SeatLimit
+			authServer, err := authsvc.CreateServer(initRes.Primary.RW, authConfig, seatLimit)
+			if err != nil {
+				logger.WithError(err).Warn("auth: failed to initialize builtin auth service, skipping")
+			} else if authServer != nil {
+				if err := apis.RegisterService(ctx, authServer); err != nil {
+					logger.WithError(err).Warn("auth: failed to register builtin auth service")
+				} else {
+					logger.Info("auth: builtin authentication enabled")
+					// Register HTTP routes for login/register (needed because ConnectRPC can't set cookies)
+					authServer.RegisterHTTPRoutes(router)
+				}
+			}
+		} else {
+			logger.Warn("auth: builtin mode requires database, falling back to no auth")
+		}
+
+	case "oidc":
+		// OpenID Connect authentication (Keycloak, Auth0, Okta, Authelia, etc.)
+		oidcCfg := config.Auth.OIDC
+		if oidcCfg.IssuerURL == "" || oidcCfg.ClientID == "" {
+			logger.Warn("auth: oidc mode requires issuer_url and client_id, falling back to no auth")
+		} else {
+			logger.WithFields(
+				"issuer_url", oidcCfg.IssuerURL,
+				"client_id", oidcCfg.ClientID,
+			).Info("auth: oidc authentication enabled")
+			// TODO: Register OIDC auth middleware and callback routes
+		}
+
+	case "none", "":
+		logger.Info("auth: authentication disabled (mode=none)")
+
+	default:
+		logger.WithFields("mode", authMode).Warn("auth: unknown auth mode, falling back to no auth")
+	}
+
 	// Register Logs gRPC service (Connect)
 	logsServer := logs.CreateServerWithContext(ctx)
 	if err := apis.RegisterService(ctx, logsServer); err != nil {

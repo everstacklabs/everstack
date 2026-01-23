@@ -38,6 +38,8 @@ export function Provider({
   const transport = createConnectTransport({
     baseUrl,
     useBinaryFormat: true,
+    // Include credentials (cookies) for session-based auth
+    fetch: (input, init) => fetch(input, { ...init, credentials: 'include' }),
     interceptors: [
       // Only add API key if explicitly provided (not needed for same-origin requests)
       (next: (req: any) => Promise<any>) => async (req: any) => {

@@ -48,4 +48,10 @@ service InstanceService {
   // UpdateInstancePlan updates the plan tier for all instances of an organization
   // Called by billing service when a subscription is upgraded/downgraded via Stripe
   rpc UpdateInstancePlan(UpdateInstancePlanRequest) returns (UpdateInstancePlanResponse);
+  // ReleaseInstance allows a user to release a license from an instance for transfer
+  // Requires tenant_id for authorization (user must own the instance)
+  rpc ReleaseInstance(ReleaseInstanceRequest) returns (ReleaseInstanceResponse);
+  // GetInstancesByTenant returns all instances for an organization
+  // Used by cloud portal for the license management page
+  rpc GetInstancesByTenant(GetInstancesByTenantRequest) returns (GetInstancesByTenantResponse);
 }

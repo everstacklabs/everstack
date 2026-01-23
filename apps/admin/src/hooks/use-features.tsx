@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, useRef, type ReactNode } from 'react'
 import {
     FeatureSet,
     createFeatureSet,
@@ -47,8 +47,26 @@ interface FeatureProviderProps {
  * ```
  */
 export function FeatureProvider({ availableFeatures, children }: FeatureProviderProps) {
+    // Use a ref to store the last valid featureSet
+    const lastValidFeatureSetRef = useRef<FeatureSet>(createFeatureSet())
+
+    // Keep previous featureSet during updates to prevent UI flicker
     const featureSet = useMemo(
-        () => createFeatureSet(availableFeatures),
+        () => {
+            // availableFeatures is undefined when:
+            // - Initial load (data not fetched yet)
+            // - data?.availableFeatures is undefined (should use cached to prevent flicker)
+            if (availableFeatures === undefined) {
+                // Use cached featureSet to prevent UI flicker during refetches
+                return lastValidFeatureSetRef.current
+            }
+
+            // availableFeatures is defined (could be empty {} for free tier or populated for paid)
+            // This is real data from the API - use it (handles both upgrades and downgrades)
+            const newFeatureSet = createFeatureSet(availableFeatures)
+            lastValidFeatureSetRef.current = newFeatureSet
+            return newFeatureSet
+        },
         [availableFeatures]
     )
 

@@ -1,7 +1,9 @@
+import { Outlet, createRootRouteWithContext, useLocation } from '@tanstack/react-router'
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { TanstackDevtools } from '@tanstack/react-devtools'
 import type { QueryClient } from '@tanstack/react-query'
 import { MainLayout } from '@/components/layout/main-layout'
+import { AuthGuard } from '@/components/auth'
 import { Toaster } from '@everstack/ui/components'
 import { ReactQueryDevtoolsPanel } from '@tanstack/react-query-devtools'
 import { LayoutProvider, ApiProvider } from '@everstack/admin-core'
@@ -16,8 +18,46 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
   component: RootComponent,
 })
 
+// Auth routes that should render outside the dashboard layout
+const AUTH_ROUTES = ['/login', '/register', '/invite']
+
 function RootComponent() {
+  const location = useLocation()
   // For Community Edition, the API is served from the same origin
   const apiBaseUrl = typeof window !== 'undefined' ? window.location.origin : ''
   const { data } = useLicenseStatus()
+
+  // Check if current route is an auth route
+  const isAuthRoute = AUTH_ROUTES.some(route => location.pathname.startsWith(route))
+
+  // Auth routes render with minimal wrapper - no dashboard layout
+  if (isAuthRoute) {
+    return (
+      <>
+        <ApiProvider baseUrl={apiBaseUrl}>
+          <Outlet />
+          <Toaster richColors />
+        </ApiProvider>
+
+        {import.meta.env.DEV && (
+          <TanstackDevtools
+            config={{
+              position: 'bottom-left',
+            }}
+            plugins={[
+              {
+                name: 'Tanstack Router',
+                render: () => <TanStackRouterDevtoolsPanel />,
+              },
+              {
+                name: 'Tanstack Query',
+                render: () => <ReactQueryDevtoolsPanel />,
+              },
+            ]}
+          />
+        )}
+      </>
+    )
+  }
+
 }

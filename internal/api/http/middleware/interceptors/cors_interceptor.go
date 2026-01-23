@@ -16,6 +16,7 @@ var (
 			"http://localhost:3000",
 			"http://localhost:4321",
 			"http://localhost:5173",
+			"http://localhost:8089",
 		},
 		AllowCredentials: true,
 		AllowedHeaders: []string{

@@ -141,6 +141,7 @@ message Plan {
   bool highlight = 6;                   // Whether to highlight this plan
   repeated PlanFeature features = 7;    // Available features
   repeated PlanUsageLimit usage_limits = 8; // Usage limits
+  int32 seat_limit = 9;                 // Max users allowed (0 = unlimited)
 }
 
 message PlanPricing {
@@ -148,6 +149,14 @@ message PlanPricing {
   string yearly = 2;
   string discounted = 3;  // Discounted yearly price
   string suggested = 4;   // Marketing text for suggested option
+  PerSeatPricing per_seat = 5; // Per additional seat pricing
+}
+
+// Per-seat pricing for additional users beyond included seats
+message PerSeatPricing {
+  string monthly = 1;     // Monthly per-seat price
+  string yearly = 2;      // Yearly per-seat price
+  string sub_text = 3;    // Description e.g. "per additional seat beyond 3 included"
 }
 
 message PlanFeature {

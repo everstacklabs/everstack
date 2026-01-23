@@ -19,8 +19,12 @@ type Policy struct {
 
 func NewDefaultPolicy() *Policy {
 	return &Policy{
-		BypassServices: map[string]struct{}{},
-		BypassPrefixes: []string{},
+		BypassServices: map[string]struct{}{
+			"everstack.auth.v1.AuthService": {}, // Auth endpoints don't require API key
+		},
+		BypassPrefixes: []string{
+			"/v1/auth/", // REST auth endpoints (grpc-gateway)
+		},
 		MeteredPathPrefixes: []string{
 			// Only these AI Gateway proxy paths count against trial/usage limits.
 			// All other endpoints (admin UI, internal services) are not metered.

@@ -117,6 +117,7 @@ export function SidebarNav<T extends Record<any, any>>({
 }) {
     const pathname = useLocation().pathname
     const isHome = pathname === '/'
+
 }
 
 function NavGroupItem({
@@ -132,11 +133,19 @@ function NavGroupItem({
         learnMoreHref,
         showTooltip = true,
     },
+    onHoverChange,
 }: {
     group: NavGroupType
+    onHoverChange?: (area: string | null) => void
 }) {
     const [_element, setElement] = useState<HTMLAnchorElement | null>(null)
     const [hovered, setHovered] = useState(false)
+
+    // Extract area name from href (e.g., "/gateway" -> "gateway")
+    const areaName = useMemo(() => {
+        const match = href.match(/^\/([^/]+)/)
+        return match ? match[1] : null
+    }, [href])
 
 
     return (

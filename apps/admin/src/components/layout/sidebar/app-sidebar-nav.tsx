@@ -6,6 +6,7 @@ import {
     type SidebarNavGroups,
 } from './sidebar-nav'
 import { GatewayLockedBanner } from './gateway-locked-banner'
+import { UserMenu } from './user-menu'
 
 type SidebarNavData = {
     pathname: string
@@ -40,7 +41,7 @@ const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
         icon: 'mingcute:route-line',
         description: 'Gateway',
         learnMoreHref: 'https://everstack.ai/docs/gateway',
-        href: '/gateway',
+        href: '/gateway/config',
         active: pathname.startsWith('/gateway'),
     },
     {
@@ -48,7 +49,7 @@ const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
         icon: 'lucide:flask-conical',
         description: 'Evaluations',
         learnMoreHref: 'https://everstack.ai/docs/evaluations-and-experiments',
-        href: '/evaluations',
+        href: '/evaluations/datasets',
         active: pathname.startsWith('/evaluations'),
     },
     {
@@ -56,7 +57,7 @@ const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
         icon: 'ant-design:deployment-unit-outlined',
         description: 'Deployments',
         learnMoreHref: 'https://everstack.ai/docs/Deployments',
-        href: '/deployments',
+        href: '/deployments/studio',
         active: pathname.startsWith('/deployments'),
     },
     {
@@ -76,7 +77,7 @@ const NAV_GROUPS_BOTTOM: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
     {
         name: 'Settings',
         icon: 'ph:gear-bold',
-        href: '/settings',
+        href: '/settings/general',
         active: pathname.startsWith('/settings'),
     }
 ]
@@ -284,6 +285,24 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
     }),
 
 
+    account: ({ showNews }) => ({
+        title: 'Account',
+        showNews,
+        direction: 'left',
+        content: [
+            {
+                name: 'Account',
+                items: [
+                    {
+                        name: 'Profile',
+                        href: '/account/profile',
+                        icon: 'lucide:user',
+                    },
+                ],
+            },
+        ],
+    }),
+
     settings: ({ showNews }) => ({
         title: 'Settings',
         showNews,
@@ -375,6 +394,7 @@ export const AppSidebarNav = ({
                 data={data}
                 toolContent={toolContent}
                 newsContent={bannerContent}
+                bottom={<UserMenu />}
             />
         </div>
     )

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/auth/session"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -69,6 +70,12 @@ func (i *Interceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 			return next(ctx, req)
 		}
 
+		// Check if session auth has already authenticated this request
+		if session.IsSessionAuthenticated(ctx) {
+			logger.Debugf("m2m: skipping M2M auth, already authenticated via session for %s", procedure)
+			return next(ctx, req)
+		}
+
 		// Extract and validate token
 		claims, err := i.validateRequest(ctx, req.Header())
 		if err != nil {
@@ -99,6 +106,11 @@ func (i *Interceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) co
 
 		// Check if this is a public endpoint
 		if i.isPublicEndpoint(procedure) {
+			return next(ctx, conn)
+		}
+
+		// Check if session auth has already authenticated this request
+		if session.IsSessionAuthenticated(ctx) {
 			return next(ctx, conn)
 		}
 

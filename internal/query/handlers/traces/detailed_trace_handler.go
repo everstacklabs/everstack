@@ -63,7 +63,7 @@ type DetailedSpan struct {
 	ScopeName          string              `json:"scope_name"`
 	ScopeVersion       string              `json:"scope_version"`
 	SpanAttributes     map[string]string   `json:"span_attributes"`
-	Duration           uint64              `json:"duration"` // uint64 for ClickHouse UInt64
+	Duration           int64               `json:"duration"` // int64 to match ClickHouse Int64
 	DurationMs         float64             `json:"duration_ms"`
 	StatusCode         string              `json:"status_code"`
 	StatusMessage      string              `json:"status_message,omitempty"`
@@ -325,7 +325,7 @@ func (h *DetailedTraceHandler) calculateSummary(spans []DetailedSpan) DetailedTr
 		TotalSpans: len(spans),
 	}
 
-	var maxDuration uint64
+	var maxDuration int64
 	var totalCost float64
 	cacheHits := 0
 

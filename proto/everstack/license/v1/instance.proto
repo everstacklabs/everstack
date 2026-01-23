@@ -274,3 +274,44 @@ message UpdateInstancePlanResponse {
   string message = 2;
   int32 instances_updated = 3;      // Number of instances updated
 }
+
+// =============================================================================
+// Self-Service License Release Messages
+// =============================================================================
+
+// ReleaseInstanceRequest allows a user to release a license from an instance
+// This enables self-service license transfer to a new server/container
+message ReleaseInstanceRequest {
+  string instance_id = 1;           // The instance to release
+  string tenant_id = 2;             // Organization/tenant ID for authorization
+}
+
+// ReleaseInstanceResponse confirms the release and provides a new activation token
+message ReleaseInstanceResponse {
+  bool success = 1;
+  string message = 2;
+  string activation_token = 3;      // New activation token for activating a new instance
+  google.protobuf.Timestamp expires_at = 4; // When the new token expires
+}
+
+// GetInstancesByTenantRequest retrieves all instances for an organization
+// Used by cloud portal to display license management page
+message GetInstancesByTenantRequest {
+  string tenant_id = 1;
+}
+
+// InstanceSummary provides a summary of an instance for the licenses page
+message InstanceSummary {
+  string instance_id = 1;
+  string plan_tier = 2;
+  string status = 3;                // active, released, revoked, expired
+  google.protobuf.Timestamp activated_at = 4;
+  google.protobuf.Timestamp released_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  string device_fingerprint_prefix = 7;  // First 8 chars of fingerprint for display
+}
+
+// GetInstancesByTenantResponse returns all instances for the tenant
+message GetInstancesByTenantResponse {
+  repeated InstanceSummary instances = 1;
+}

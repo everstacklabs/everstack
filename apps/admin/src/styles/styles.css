@@ -132,7 +132,7 @@ code {
     @apply border-border outline-ring/50 [&::-webkit-scrollbar]:h-0 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar]:rounded-full [&::-webkit-scrollbar-track]:bg-brand-main-950 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-thumb]:bg-brand-secondary-500 [&::-webkit-scrollbar-thumb]:rounded-full;
   }
   html {
-    overscroll-behavior-y: none;
+    overscroll-behavior: none;
   }
   body {
     @apply bg-brand-main-950 text-brand-main-50;

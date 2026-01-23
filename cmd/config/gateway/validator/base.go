@@ -29,6 +29,7 @@ type Config struct {
 	Server        *ServerConfig        `mapstructure:"server"`
 	SecretManager *SecretManagerConfig `mapstructure:"secret_manager"`
 	Database      *DatabaseConfig      `mapstructure:"database"`
+	Auth          *AuthConfig          `mapstructure:"auth"`
 	Cache         *CacheConfig         `mapstructure:"cache"`
 	Gateway       *GatewayConfig       `mapstructure:"gateway"`
 	Backup        *BackupConfig        `mapstructure:"backup"`
