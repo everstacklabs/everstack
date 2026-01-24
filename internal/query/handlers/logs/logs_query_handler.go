@@ -65,7 +65,7 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 
 	// ClickHouse query: group by correlation_id to get one log entry per request
 	querySQL := `
-	SELECT 
+	SELECT
 		LogAttributes['correlation_id'] as correlation_id,
 		max(Timestamp) as last_timestamp,
 		min(Timestamp) as first_timestamp,
@@ -101,7 +101,14 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		-- Fallback occurred: more than one DISTINCT model attempted (not just retries of same model)
 		toUInt8(if(length(arrayDistinct(groupArrayIf(LogAttributes['model'], LogAttributes['model'] != '' AND LogAttributes['event'] = 'provider.request.issued'))) > 1, 1, 0)) as fallback_occurred,
 		-- Attempt count: number of provider.request.issued events (includes retries)
-		toUInt32(countIf(LogAttributes['event'] = 'provider.request.issued')) as attempt_count
+		toUInt32(countIf(LogAttributes['event'] = 'provider.request.issued')) as attempt_count,
+		-- Streaming metrics (only for streaming requests)
+		maxIf(toInt64OrZero(LogAttributes['stream.ttft_ms']), LogAttributes['stream'] = 'true') as stream_ttft_ms,
+		maxIf(toInt32OrZero(LogAttributes['stream.chunk_count']), LogAttributes['stream'] = 'true') as stream_chunk_count,
+		maxIf(toFloat64OrZero(LogAttributes['stream.avg_chunk_latency_ms']), LogAttributes['stream'] = 'true') as stream_avg_chunk_latency_ms,
+		maxIf(toInt64OrZero(LogAttributes['stream.max_chunk_latency_ms']), LogAttributes['stream'] = 'true') as stream_max_chunk_latency_ms,
+		maxIf(toFloat64OrZero(LogAttributes['stream.tokens_per_second']), LogAttributes['stream'] = 'true') as stream_tokens_per_second,
+		maxIf(toInt64OrZero(LogAttributes['stream.duration_ms']), LogAttributes['stream'] = 'true') as stream_duration_ms
 	FROM everstack.otel_logs
 	` + whereClause + `
 	  AND LogAttributes['correlation_id'] != ''
@@ -181,6 +188,14 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		var fallbackInt uint8          // ClickHouse returns 0 or 1 as UInt8
 		var attemptedModelsJSON string // ClickHouse array as JSON string
 
+		// Streaming metrics fields
+		var streamTtftMs int64
+		var streamChunkCount int32
+		var streamAvgChunkLatencyMs float64
+		var streamMaxChunkLatencyMs int64
+		var streamTokensPerSecond float64
+		var streamDurationMs int64
+
 		if err := rows.Scan(
 			&log.CorrelationID,
 			&log.Timestamp,
@@ -204,6 +219,12 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 			&attemptedModelsJSON,
 			&fallbackInt,
 			&log.AttemptCount,
+			&streamTtftMs,
+			&streamChunkCount,
+			&streamAvgChunkLatencyMs,
+			&streamMaxChunkLatencyMs,
+			&streamTokensPerSecond,
+			&streamDurationMs,
 		); err != nil {
 			continue
 		}
@@ -211,6 +232,18 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		// Convert uint8 to bool
 		log.Stream = streamInt != 0
 		log.FallbackOccurred = fallbackInt != 0
+
+		// Populate streaming metrics if this was a streaming request
+		if log.Stream && (streamChunkCount > 0 || streamTtftMs > 0) {
+			log.StreamingMetrics = &query.StreamingMetricsReadModel{
+				TtftMs:            streamTtftMs,
+				ChunkCount:        int(streamChunkCount),
+				AvgChunkLatencyMs: streamAvgChunkLatencyMs,
+				MaxChunkLatencyMs: streamMaxChunkLatencyMs,
+				TokensPerSecond:   streamTokensPerSecond,
+				StreamDurationMs:  streamDurationMs,
+			}
+		}
 
 		// Parse attempted models array from ClickHouse
 		if attemptedModelsJSON != "" && attemptedModelsJSON != "[]" && attemptedModelsJSON != "['']" {
@@ -473,6 +506,81 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 									log.CommandType = "ProcessEmbedding"
 								default:
 									log.CommandType = endpoint
+								}
+							}
+						}
+					}
+				}
+
+				// Extract streaming metrics from payload (for chunk_timeline and partial_response_on_error)
+				if log.Stream {
+					if streamingMetricsRaw, ok := data["streaming_metrics"]; ok {
+						if streamingMap, ok := streamingMetricsRaw.(map[string]interface{}); ok {
+							// Initialize streaming metrics if not already set
+							if log.StreamingMetrics == nil {
+								log.StreamingMetrics = &query.StreamingMetricsReadModel{}
+							}
+
+							// Extract partial response on error
+							if partialResp, ok := streamingMap["partial_response_on_error"].(string); ok && partialResp != "" {
+								log.StreamingMetrics.PartialResponseOnError = partialResp
+							}
+
+							// Extract chunk timeline if available
+							if chunkTimelineRaw, ok := streamingMap["chunk_timeline"].([]interface{}); ok && len(chunkTimelineRaw) > 0 {
+								log.StreamingMetrics.ChunkTimeline = make([]query.ChunkMetadataReadModel, 0, len(chunkTimelineRaw))
+								for _, chunkRaw := range chunkTimelineRaw {
+									if chunkMap, ok := chunkRaw.(map[string]interface{}); ok {
+										chunk := query.ChunkMetadataReadModel{}
+										if idx, ok := chunkMap["index"].(float64); ok {
+											chunk.Index = int(idx)
+										}
+										if ts, ok := chunkMap["timestamp_ms"].(float64); ok {
+											chunk.TimestampMs = int64(ts)
+										}
+										if lat, ok := chunkMap["latency_ms"].(float64); ok {
+											chunk.LatencyMs = int64(lat)
+										}
+										if tc, ok := chunkMap["token_count"].(float64); ok {
+											chunk.TokenCount = int(tc)
+										}
+										if ct, ok := chunkMap["cumulative_tokens"].(float64); ok {
+											chunk.CumulativeTokens = int(ct)
+										}
+										log.StreamingMetrics.ChunkTimeline = append(log.StreamingMetrics.ChunkTimeline, chunk)
+									}
+								}
+							}
+
+							// Backfill streaming metrics from payload if not already populated from LogAttributes
+							if log.StreamingMetrics.TtftMs == 0 {
+								if ttft, ok := streamingMap["ttft_ms"].(float64); ok {
+									log.StreamingMetrics.TtftMs = int64(ttft)
+								}
+							}
+							if log.StreamingMetrics.ChunkCount == 0 {
+								if chunkCount, ok := streamingMap["chunk_count"].(float64); ok {
+									log.StreamingMetrics.ChunkCount = int(chunkCount)
+								}
+							}
+							if log.StreamingMetrics.AvgChunkLatencyMs == 0 {
+								if avg, ok := streamingMap["avg_chunk_latency_ms"].(float64); ok {
+									log.StreamingMetrics.AvgChunkLatencyMs = avg
+								}
+							}
+							if log.StreamingMetrics.MaxChunkLatencyMs == 0 {
+								if maxLat, ok := streamingMap["max_chunk_latency_ms"].(float64); ok {
+									log.StreamingMetrics.MaxChunkLatencyMs = int64(maxLat)
+								}
+							}
+							if log.StreamingMetrics.TokensPerSecond == 0 {
+								if tps, ok := streamingMap["tokens_per_second"].(float64); ok {
+									log.StreamingMetrics.TokensPerSecond = tps
+								}
+							}
+							if log.StreamingMetrics.StreamDurationMs == 0 {
+								if dur, ok := streamingMap["stream_duration_ms"].(float64); ok {
+									log.StreamingMetrics.StreamDurationMs = int64(dur)
 								}
 							}
 						}

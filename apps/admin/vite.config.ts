@@ -20,6 +20,9 @@ export default defineConfig(({ mode }) => {
       viteReact(),
       tailwindcss(),
     ],
+    // optimizeDeps: {
+    //   include: ['monaco-yaml', 'monaco-editor'],
+    // },
     resolve: {
       alias: {
         '@': resolve(__dirname, './src'),

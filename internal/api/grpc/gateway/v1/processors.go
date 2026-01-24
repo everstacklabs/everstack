@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
+	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -158,25 +159,40 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		configApplied = true
 	}
 	// Presence-based defaulting: request overrides; else default to features
-	defaultStream := false
-	if base.feat != nil {
-		defaultStream = base.feat.Gateway.EnableStreaming
+	// Check RuntimeConfigService first for hot-reload support, fall back to static config
+	// Check both request context and server context (for grpc-gateway path)
+	streamingEnabled := false
+	var runtimeSvc *rtconfig.Service
+	if svc, ok := ctx.Value(contextkeys.RuntimeConfigService).(*rtconfig.Service); ok && svc != nil {
+		runtimeSvc = svc
+	} else if base.ctx != nil {
+		if svc, ok := base.ctx.Value(contextkeys.RuntimeConfigService).(*rtconfig.Service); ok && svc != nil {
+			runtimeSvc = svc
+		}
 	}
+
+	if runtimeSvc != nil {
+		streamingEnabled = runtimeSvc.IsStreamingEnabled()
+		logger.Infof("processChatCompletion: streaming_enabled=%v (from RuntimeConfigService)", streamingEnabled)
+	} else if base.feat != nil {
+		streamingEnabled = base.feat.Gateway.EnableStreaming
+		logger.Infof("processChatCompletion: streaming_enabled=%v (from static config)", streamingEnabled)
+	} else {
+		logger.Info("processChatCompletion: no streaming config found, using default false")
+	}
+
+	defaultStream := streamingEnabled
 	// Presence-based defaulting: request overrides; else default to features
 	wantStream := defaultStream
 	if req.Stream != nil { // presence check (now works after proto regen)
 		wantStream = req.GetStream()
 	}
-	if wantStream && base.feat != nil && !base.feat.Gateway.EnableStreaming {
+	// Server-side gate: if streaming requested but disabled by policy, reject
+	if wantStream && !streamingEnabled {
 		normSpan.End()
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("streaming is disabled by server policy"))
 	}
 	norm.Stream = wantStream
-	// Server-side gate: if streaming requested but disabled by policy, reject
-	if norm.Stream && base.feat != nil && !base.feat.Gateway.EnableStreaming {
-		normSpan.End()
-		return connect.NewError(connect.CodeFailedPrecondition, errors.New("streaming is disabled by server policy"))
-	}
 	if len(norm.Messages) == 0 {
 		normSpan.End()
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("messages must contain at least 1 message"))

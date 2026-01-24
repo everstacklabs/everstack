@@ -156,7 +156,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	// Note: Rich fields (input/output/params) extracted only from root spans to minimize overhead
 	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
 	sqlQuery := fmt.Sprintf(`
-		SELECT 
+		SELECT
 			TraceId,
 			min(Timestamp) as start_time,
 			max(Timestamp) as end_time,
@@ -166,6 +166,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
 			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
 			anyIf(SpanAttributes['llm.request.model'], SpanAttributes['llm.request.model'] != '') as llm_model,
+			anyIf(SpanAttributes['provider'], SpanAttributes['provider'] != '') as provider,
 			any(ResourceAttributes['tenant.id']) as tenant_id,
 			count(*) as span_count,
 			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') as trace_input,
@@ -223,6 +224,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			&trace.RequestedModel,
 			&trace.ServedModel,
 			&trace.LLMModel,
+			&trace.Provider,
 			&trace.TenantID,
 			&trace.SpanCount,
 			&trace.TraceInput,
@@ -293,7 +295,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 	// PREWHERE is used for better index utilization with bloom filter on TraceId
 	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
 	sqlQuery := `
-		SELECT 
+		SELECT
 			TraceId,
 			min(Timestamp) as start_time,
 			max(Timestamp) as end_time,
@@ -303,6 +305,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
 			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
 			anyIf(SpanAttributes['llm.request.model'], SpanAttributes['llm.request.model'] != '') as llm_model,
+			anyIf(SpanAttributes['provider'], SpanAttributes['provider'] != '') as provider,
 			any(ResourceAttributes['tenant.id']) as tenant_id,
 			count(*) as span_count,
 			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') as trace_input,
@@ -343,6 +346,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		&trace.RequestedModel,
 		&trace.ServedModel,
 		&trace.LLMModel,
+		&trace.Provider,
 		&trace.TenantID,
 		&trace.SpanCount,
 		&trace.TraceInput,

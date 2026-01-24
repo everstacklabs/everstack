@@ -2,172 +2,169 @@
 # This example shows how to configure semantic caching with different embedding providers
 
 server:
-  config:
-    port: 8089
-    external_domain: localhost
-  security:
-    api_key_hash_secret: "YOUR_VALUE"
-  # OpenTelemetry configuration for logs and traces export to ClickHouse
-  telemetry:
-    otel:
-      enabled: true
-      mode: embedded # Use embedded mode with local collector sidecar
-      collector_url: "100.64.0.1:4317" # OTEL collector endpoint
-      service_name: "everstack-gateway"
-      tenant_type: "self_hosted"
-      instance_owner: "user"
-      # Direct export to ClickHouse (uses database.clickhouse.dsn for connection)
-      direct_export:
-        enabled: true # Enable to export logs/traces to ClickHouse
-      # Distributed tracing configuration
-      tracing:
-        sampling_rate: 1.0 # Trace 100% of requests
-        granularity: standard # Gateway + provider + embeddings
-        trace_provider_calls: true
-        trace_stream_chunks: false
-        trace_fallbacks: true
-        trace_key_rotation: false
-
+    config:
+        port: 8089
+        external_domain: localhost
+    security:
+        api_key_hash_secret: "YOUR_VALUE"
+    # OpenTelemetry configuration for logs and traces export to ClickHouse
+    telemetry:
+        otel:
+            enabled: true
+            mode: embedded # Use embedded mode with local collector sidecar
+            collector_url: "100.64.0.1:4317" # OTEL collector endpoint
+            service_name: "everstack-gateway"
+            tenant_type: "self_hosted"
+            instance_owner: "user"
+            # Direct export to ClickHouse (uses database.clickhouse.dsn for connection)
+            direct_export:
+                enabled: true # Enable to export logs/traces to ClickHouse
+            # Distributed tracing configuration
+            tracing:
+                sampling_rate: 1.0 # Trace 100% of requests
+                granularity: standard # Gateway + provider + embeddings
+                trace_provider_calls: true
+                trace_stream_chunks: false
+                trace_fallbacks: true
+                trace_key_rotation: false
 # Database configuration
 database:
-  mode: hybrid
-  postgres:
-  clickhouse:
-
+    mode: hybrid
+    postgres:
+    clickhouse:
 # Authentication Configuration
 auth:
-  mode: "builtin" # MF_AUTH_MODE (none, builtin, oidc)
-  builtin:
-    session_secure: false
-    session_secret: "change-me-in-production-use-a-random-64-char-string"
-    session_max_age: 604800
-
+    mode: "builtin" # MF_AUTH_MODE (none, builtin, oidc)
+    builtin:
+        session_secure: false
+        session_secret: "change-me-in-production-use-a-random-64-char-string"
+        session_max_age: 604800
 # Cache configuration with semantic caching enabled
 cache:
-  enabled: false
-  type: redis # Use Redis for production (or "memory" for testing)
-  memory:
-    max_size: 50000
-    ttl: 10m
-  redis:
-    address: "100.64.0.1:6380" # Redis Stack server (port 6380 to avoid conflict with OrbStack Redis)
-    password: "mysecretpassword" # Redis password (if required)
-    db: 0
-    ttl: 10m
-    pool_size: 100
-    # RedisSearch configuration for vector similarity
-    search:
-      enabled: true # Enable RedisSearch module
-      index_name: "semantic_cache_idx"
-  # Semantic cache with embeddings
-  semantic:
-    enabled: false # Enable semantic similarity caching
-    max_entries: 10000 # Max entries in memory fallback cache
-    ttl: 5m # Cache entry TTL
-    similarity_threshold: 0.85 # Cosine similarity threshold (0.0-1.0)
-    backend: "auto" # Try redis, fallback to memory
-    search:
-      enabled: true # Must enable RedisSearch
-      index_name: "semantic_cache_idx"
-    # Embedding configuration
-    embedding:
-      # Model name - must be configured in gateway.models section below
-      model: "text-embedding-3-small" # OpenAI embedding model
-      dimensions: 1536 # Embedding dimensions (auto-detected if 0)
-      cache_embeddings: true # Cache embeddings to avoid re-computation
-      cache_ttl: 1h # Embedding cache TTL
-      batch_size: 10 # Batch size for embedding generation
-      timeout: 30s # Timeout for embedding requests
-    # Tokenizer configuration
-    tokenizer:
-      type: "simple" # "bpe" or "simple"
-      vocab_file: "" # Path to BPE vocab file (optional)
+    enabled: false
+    type: redis # Use Redis for production (or "memory" for testing)
+    memory:
+        max_size: 50000
+        ttl: 10m
+    redis:
+        address: "100.64.0.1:6380" # Redis Stack server (port 6380 to avoid conflict with OrbStack Redis)
+        password: "mysecretpassword" # Redis password (if required)
+        db: 0
+        ttl: 10m
+        pool_size: 100
+        # RedisSearch configuration for vector similarity
+        search:
+            enabled: true # Enable RedisSearch module
+            index_name: "semantic_cache_idx"
+    # Semantic cache with embeddings
+    semantic:
+        enabled: false # Enable semantic similarity caching
+        max_entries: 10000 # Max entries in memory fallback cache
+        ttl: 5m # Cache entry TTL
+        similarity_threshold: 0.85 # Cosine similarity threshold (0.0-1.0)
+        backend: "auto" # Try redis, fallback to memory
+        search:
+            enabled: true # Must enable RedisSearch
+            index_name: "semantic_cache_idx"
+        # Embedding configuration
+        embedding:
+            # Model name - must be configured in gateway.models section below
+            model: "text-embedding-3-small" # OpenAI embedding model
+            dimensions: 1536 # Embedding dimensions (auto-detected if 0)
+            cache_embeddings: true # Cache embeddings to avoid re-computation
+            cache_ttl: 1h # Embedding cache TTL
+            batch_size: 10 # Batch size for embedding generation
+            timeout: 30s # Timeout for embedding requests
+        # Tokenizer configuration
+        tokenizer:
+            type: "simple" # "bpe" or "simple"
+            vocab_file: "" # Path to BPE vocab file (optional)
 # Gateway configuration
 gateway:
-  models:
-    - provider: anthropic
-      model:
-        - claude-3-5-haiku-20241022
-        - claude-3-5-sonnet-20241022
-        - claude-3-opus-20240229
-      api_key: ""
-      base_url: https://api.anthropic.com/v1
-      max_tokens: 4096
-      default_alias: claude-3-5-haiku-20241022
-    - provider: cohere
-      model:
-        - command-a-03-2025
-      base_url: https://api.cohere.com
-      max_tokens: 4096
-      default_alias: command-a-03-2025
-    - provider: huggingface
-      model:
-        - meta-llama/Llama-3.1-8B-Instruct
-        - moonshotai/Kimi-K2-Thinking
-        - HuggingFaceTB/SmolLM3-3B
-        - dphn/Dolphin-Mistral-24B-Venice-Edition
-      api_key: ""
-      base_url: https://router.huggingface.co/v1
-      max_tokens: 4096
-    - provider: ollama
-      model:
-        - gemma3:12b
-      api_key: ""
-      base_url: http://localhost:11434
-      max_tokens: 4096
-      default_alias: gemma3:12b
-    - provider: openai
-      model:
-        - gpt-4
-        - text-embedding-3-small
-        - text-embedding-ada-002
-        - gpt-5.1
-        - gpt-4o
-      api_key: ${OPENAI_API_KEY}
-      base_url: https://api.openai.com/v1
-      max_tokens: 4096
-      default: true
-      default_alias: gpt-4o
-  # Rate limiting
-  rate_limit:
-    enabled: true
-    requests_per_minute: 500
-    burst: 100
-    key_source: "correlation"
+    models:
+        - provider: anthropic
+          model:
+            - claude-3-5-haiku-20241022
+            - claude-3-5-sonnet-20241022
+            - claude-3-opus-20240229
+          api_key: ""
+          base_url: https://api.anthropic.com/v1
+          max_tokens: 4096
+          default_alias: claude-3-5-haiku-20241022
+        - provider: cohere
+          model:
+            - command-a-03-2025
+          base_url: https://api.cohere.com
+          max_tokens: 4096
+          default: true
+          default_alias: command-a-03-2025
+        - provider: huggingface
+          model:
+            - meta-llama/Llama-3.1-8B-Instruct
+            - moonshotai/Kimi-K2-Thinking
+            - HuggingFaceTB/SmolLM3-3B
+            - dphn/Dolphin-Mistral-24B-Venice-Edition
+          api_key: ""
+          base_url: https://router.huggingface.co/v1
+          max_tokens: 4096
+        - provider: ollama
+          model:
+            - gemma3:12b
+          api_key: ""
+          base_url: http://localhost:11434
+          max_tokens: 4096
+          default_alias: gemma3:12b
+        - provider: openai
+          model:
+            - gpt-4
+            - text-embedding-3-small
+            - text-embedding-ada-002
+            - gpt-5.1
+            - gpt-4o
+          api_key: ${OPENAI_API_KEY}
+          base_url: https://api.openai.com/v1
+          max_tokens: 4096
+          default_alias: gpt-4o
+    # Rate limiting
+    rate_limit:
+        enabled: true
+        requests_per_minute: 500
+        burst: 100
+        key_source: "correlation"
 # Features configuration
 features:
-  # Fast-path engine for ultra-low latency
-  fastpath:
-    enabled: true
-    auth:
-      bloom_filter_size: 100000
-      bloom_false_positive_rate: 0.001
-      cache_ttl: "60s"
-    cache:
-      exact:
+    # Fast-path engine for ultra-low latency
+    fastpath:
         enabled: true
-        max_entries: 50000
-        ttl: "5m"
-      semantic:
-        enabled: true # This is legacy - use cache.semantic instead
-        max_entries: 10000
-        ttl: "5m"
-        similarity_threshold: 0.35
-        algorithm: "minhash"
-        num_hashes: 128
-        shingle_size: 2
-    streaming:
-      buffer_size: 32768
-      pool_size: 1024
-      connection_pool:
-        max_idle_per_host: 256
-        prewarm_connections: 10
-        prewarm_on_startup: true
-  # Gateway features
-  gateway:
-    enable_streaming: true
-    enable_embeddings: true
-    enable_sse: false
+        auth:
+            bloom_filter_size: 100000
+            bloom_false_positive_rate: 0.001
+            cache_ttl: "60s"
+        cache:
+            exact:
+                enabled: true
+                max_entries: 50000
+                ttl: "5m"
+            semantic:
+                enabled: true # This is legacy - use cache.semantic instead
+                max_entries: 10000
+                ttl: "5m"
+                similarity_threshold: 0.35
+                algorithm: "minhash"
+                num_hashes: 128
+                shingle_size: 2
+        streaming:
+            buffer_size: 32768
+            pool_size: 1024
+            connection_pool:
+                max_idle_per_host: 256
+                prewarm_connections: 10
+                prewarm_on_startup: true
+    # Gateway features
+    gateway:
+        enable_streaming: true
+        enable_embeddings: true
+        enable_sse: false
 # ===================================================================
 # Configuration Notes
 # ===================================================================

@@ -76,7 +76,10 @@ export function aggregateTraceMetrics(spans: Span[]): TraceSummaryMetrics {
 
         // Calculate time bounds for latency
         if (span.timestamp) {
-            const startTime = BigInt(span.timestamp.seconds) * BigInt(1_000_000_000) + BigInt(span.timestamp.nanos)
+            const startTime = (
+                (typeof span.timestamp.seconds === 'bigint' ? span.timestamp.seconds : BigInt(span.timestamp.seconds || 0)) * BigInt(1_000_000_000) +
+                (typeof span.timestamp.nanos === 'bigint' ? span.timestamp.nanos : BigInt(span.timestamp.nanos || 0))
+            )
             const endTime = startTime + (typeof span.duration === 'bigint' ? span.duration : BigInt(span.duration || 0))
 
             if (startTime < minStartTime) minStartTime = startTime

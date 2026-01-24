@@ -242,5 +242,32 @@ func toProtoLog(log *query.RequestLogReadModel) *logspb.RequestLog {
 		}
 	}
 
+	// Map streaming metrics if available
+	if log.StreamingMetrics != nil {
+		pbLog.StreamingMetrics = &logspb.StreamingMetrics{
+			TtftMs:                 log.StreamingMetrics.TtftMs,
+			ChunkCount:             int32(log.StreamingMetrics.ChunkCount),
+			AvgChunkLatencyMs:      log.StreamingMetrics.AvgChunkLatencyMs,
+			MaxChunkLatencyMs:      log.StreamingMetrics.MaxChunkLatencyMs,
+			TokensPerSecond:        log.StreamingMetrics.TokensPerSecond,
+			StreamDurationMs:       log.StreamingMetrics.StreamDurationMs,
+			PartialResponseOnError: log.StreamingMetrics.PartialResponseOnError,
+		}
+
+		// Map chunk timeline if available
+		if len(log.StreamingMetrics.ChunkTimeline) > 0 {
+			pbLog.StreamingMetrics.ChunkTimeline = make([]*logspb.ChunkMetadata, len(log.StreamingMetrics.ChunkTimeline))
+			for i, chunk := range log.StreamingMetrics.ChunkTimeline {
+				pbLog.StreamingMetrics.ChunkTimeline[i] = &logspb.ChunkMetadata{
+					Index:            int32(chunk.Index),
+					TimestampMs:      chunk.TimestampMs,
+					LatencyMs:        chunk.LatencyMs,
+					TokenCount:       int32(chunk.TokenCount),
+					CumulativeTokens: int32(chunk.CumulativeTokens),
+				}
+			}
+		}
+	}
+
 	return pbLog
 }

@@ -8,8 +8,9 @@ import { toast } from '@everstack/ui/components'
 import { formatTimestamp, truncateString } from '@everstack/utils/functions/index'
 import { useSearch } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
+import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
-const { Dialog, DialogContent, DialogTitle, DialogDescription, Button, TableCell } = ui
+const { Dialog, DialogContent, DialogTitle, DialogDescription, Button } = ui
 
 export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
     // const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -56,8 +57,8 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
                     comparison = a.type - b.type
                     break
                 case 'createdAt':
-                    const aTime = Number(a.createdAt?.seconds ?? 0n)
-                    const bTime = Number(b.createdAt?.seconds ?? 0n)
+                    const aTime = a.createdAt?.seconds ? (typeof a.createdAt.seconds === 'bigint' ? safeBigIntToNumber(a.createdAt.seconds) : Number(a.createdAt.seconds)) : 0
+                    const bTime = b.createdAt?.seconds ? (typeof b.createdAt.seconds === 'bigint' ? safeBigIntToNumber(b.createdAt.seconds) : Number(b.createdAt.seconds)) : 0
                     comparison = aTime - bTime
                     break
             }
@@ -113,11 +114,12 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
         }
     }
 
-    const columns: ColumnConfig[] = [
+    const columns: ColumnConfig<ApiKey>[] = [
         {
             id: 'name',
             header: 'Name',
-            width: 'minmax(150px, 1fr)',
+            width: 200,
+            minWidth: 150,
             render: (apiKey: ApiKey) => (
                 <span className='truncate'>{apiKey.name}</span>
             )
@@ -125,7 +127,8 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
         {
             id: 'type',
             header: 'Type',
-            width: 'minmax(120px, 1fr)',
+            width: 140,
+            minWidth: 120,
             render: (apiKey: ApiKey) => (
                 <span className={`px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap ${getTypeBadgeColor(apiKey.type)}`}>
                     {getTypeLabel(apiKey.type)}
@@ -135,7 +138,8 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
         {
             id: 'apiKey',
             header: 'API Key',
-            width: 'minmax(250px, 1fr)',
+            width: 300,
+            minWidth: 250,
             render: (apiKey: ApiKey) => (
                 <div className='flex items-center justify-start gap-2 w-full min-w-0'>
                     <div className='min-w-0 flex-1'>
@@ -145,27 +149,14 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
                                 : 'N/A'}
                         </span>
                     </div>
-                    {/* {apiKey.sensitiveId && (
-                        <button
-                            type='button'
-                            className='flex-shrink-0 p-1 rounded hover:bg-white/10 transition-colors'
-                            onClick={() => handleCopy(apiKey.sensitiveId, apiKey.id)}
-                            title='Copy masked API key'
-                        >
-                            {copiedId === apiKey.id ? (
-                                <CheckCircle2 size={14} className='text-green-400' />
-                            ) : (
-                                <Copy size={14} />
-                            )}
-                        </button>
-                    )} */}
                 </div>
             )
         },
         {
             id: 'createdAt',
             header: 'Created At',
-            width: 'minmax(140px, 0.9fr)',
+            width: 180,
+            minWidth: 140,
             render: (apiKey: ApiKey) => (
                 <span className='truncate text-sm text-white/70'>{formatTimestamp(apiKey.createdAt)}</span>
             )
@@ -173,7 +164,8 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
         {
             id: 'createdBy',
             header: 'Created By',
-            width: 'minmax(120px, 0.8fr)',
+            width: 150,
+            minWidth: 120,
             render: (apiKey: ApiKey) => (
                 <span className='truncate text-sm text-white/70'>{apiKey.userId || 'System'}</span>
             )
@@ -181,7 +173,10 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
         {
             id: 'actions',
             header: '',
-            width: '30px',
+            width: 80,
+            minWidth: 80,
+            maxWidth: 80,
+            resizable: false,
             render: (apiKey: ApiKey) => (
                 <div className='flex items-center gap-2 justify-center'>
                     <button
@@ -211,19 +206,8 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
                 columns={columns}
                 data={filteredApiKeys}
                 enableResizing={false}
+                minTableWidth="100%"
                 emptyMessage={apiKeys.length === 0 ? 'No API keys found.' : 'No API keys match your filters.'}
-                renderRow={(apiKey, columns) => (
-                    <>
-                        {columns.map((column, colIdx) => (
-                            <TableCell
-                                key={colIdx}
-                                className='px-4 flex items-center text-white/90 min-w-0'
-                            >
-                                {column.render ? column.render(apiKey) : null}
-                            </TableCell>
-                        ))}
-                    </>
-                )}
             />
 
             {/* Delete Confirmation Dialog */}

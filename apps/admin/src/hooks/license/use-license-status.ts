@@ -1,5 +1,6 @@
 import { getLicenseStatus, refreshLicenseStatus } from '@/server/license'
 import type { GetLicenseMonitorStatusResponse } from '@everstack/proto/everstack/gateway/v1/gateway_pb'
+import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
 /**
  * Query key factory for license-related queries

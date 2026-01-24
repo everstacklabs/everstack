@@ -6,6 +6,27 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1;logs";
 
+// ChunkMetadata represents detailed timing information for a single streaming chunk
+message ChunkMetadata {
+    int32 index = 1;              // Chunk index (0-based)
+    int64 timestamp_ms = 2;       // Unix timestamp when chunk was received
+    int64 latency_ms = 3;         // Time since previous chunk (inter-chunk latency)
+    int32 token_count = 4;        // Estimated tokens in this chunk
+    int32 cumulative_tokens = 5;  // Running total of tokens received
+}
+
+// StreamingMetrics contains performance metrics for streaming responses
+message StreamingMetrics {
+    int64 ttft_ms = 1;                         // Time to first token (ms)
+    int32 chunk_count = 2;                     // Total chunks received
+    double avg_chunk_latency_ms = 3;           // Average inter-chunk latency
+    int64 max_chunk_latency_ms = 4;            // Slowest chunk latency (identifies issues)
+    double tokens_per_second = 5;              // Throughput: completion_tokens / stream_duration
+    int64 stream_duration_ms = 6;              // Total streaming time (first to last chunk)
+    string partial_response_on_error = 7;      // Captured response text before error occurred
+    repeated ChunkMetadata chunk_timeline = 8; // Optional detailed per-chunk timeline
+}
+
 // RequestLog represents a log entry for a single request (grouped by correlation_id)
 message RequestLog {
     string correlation_id = 1;
@@ -30,13 +51,16 @@ message RequestLog {
     string request_text = 20;   // Extracted user input/request text
     string response_text = 21;  // Extracted chatbot response text
     bool stream = 22;           // Whether this was a streaming request
-    
+
     // Multi-model fallback tracking
     string requested_model = 23;        // Originally requested model by user
     string served_model = 24;           // Model that actually responded/errored (same as model)
     repeated string attempted_models = 25; // All models attempted in chronological order
     bool fallback_occurred = 26;        // Whether fallback routing was used
     int32 attempt_count = 27;           // Number of provider attempts made
+
+    // Streaming performance metrics (only populated when stream = true)
+    StreamingMetrics streaming_metrics = 28;
 }
 
 message ListLogsRequest {

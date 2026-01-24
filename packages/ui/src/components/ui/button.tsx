@@ -15,17 +15,18 @@ const buttonVariants = cva(
         outline:
           "border bg-brand-main-950/10 shadow-xs hover:bg-brand-main-700 hover:text-white dark:bg-brand-main-950/30 dark:border-brand-main-600 dark:hover:border-brand-main-600",
         secondary:
-          "bg-brand-main-500 font-medium text-brand-main-50 hover:text-white hover:bg-brand-secondary-500",
+          "bg-brand-main-500 font-medium active:bg-brand-main-600 border border-brand-main-500 text-brand-main-50 hover:text-white hover:bg-brand-main-500",
         muted:
           "hover:bg-accent hover:text-accent-foreground text-white border border-transparent bg-brand-main-700 hover:border-brand-secondary-500/10",
         ghost:
-          "hover:bg-accent bg-brand-main-700 hover:text-white border border-transparent hover:bg-brand-main-700 hover:border-brand-secondary-500/10",
+          "hover:bg-accent bg-brand-main-700 hover:text-white border border-transparent hover:bg-brand-main-700 hover:border-brand-main-500/10",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
         default: "h-auto px-4 py-1.5 has-[>svg]:px-3",
         sm: "h-8 rounded-sm gap-1.5 px-3 has-[>svg]:px-2.5",
         lg: "h-10 rounded-md px-6 has-[>svg]:px-4",
+        xs: "h-6 rounded-sm px-2 py-0.5 has-[>svg]:px-1.5",
         icon: "size-9",
       },
     },

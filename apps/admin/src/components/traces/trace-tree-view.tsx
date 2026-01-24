@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
 import { useState, useRef, useEffect, useCallback, useImperativeHandle, forwardRef } from 'react'
 import { cn } from '@everstack/utils/functions/cn'
 import { useTracesStore } from '@/stores/traces-store'
+import { formatDuration, calculatePercentage } from '@/utils/trace-formatters'
 
 const { Badge, Collapsible, CollapsibleTrigger, CollapsibleContent } = ui
 
@@ -19,22 +20,6 @@ export interface TraceTreeViewRef {
 interface TraceTreeViewProps {
     traceId: string
     hoveredSpanId?: string
-}
-
-// Format duration from nanoseconds
-function formatDuration(duration: number | bigint): string {
-    const num = typeof duration === 'bigint' ? Number(duration) : duration
-    const ms = num / 1_000_000
-    if (ms < 1000) return `${ms.toFixed(0)}ms`
-    return `${(ms / 1000).toFixed(2)}s`
-}
-
-// Calculate percentage of total duration
-function calculatePercentage(spanDuration: number | bigint, totalDuration: number | bigint): string {
-    const spanMs = typeof spanDuration === 'bigint' ? Number(spanDuration) : spanDuration
-    const totalMs = typeof totalDuration === 'bigint' ? Number(totalDuration) : totalDuration
-    if (totalMs === 0) return '0%'
-    return `${((spanMs / totalMs) * 100).toFixed(1)}%`
 }
 
 // Tree layout constants

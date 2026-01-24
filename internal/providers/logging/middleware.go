@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -108,6 +109,40 @@ func (m *LoggingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	return resp, nil
 }
 
+// chunkTiming stores timing data for a single chunk
+type chunkTiming struct {
+	Index            int   `json:"index"`
+	TimestampMs      int64 `json:"timestamp_ms"`
+	LatencyMs        int64 `json:"latency_ms"`
+	TokenCount       int   `json:"token_count"`
+	CumulativeTokens int   `json:"cumulative_tokens"`
+}
+
+// streamingMetricsData stores computed streaming performance metrics
+type streamingMetricsData struct {
+	TtftMs                 int64         `json:"ttft_ms"`
+	ChunkCount             int           `json:"chunk_count"`
+	AvgChunkLatencyMs      float64       `json:"avg_chunk_latency_ms"`
+	MaxChunkLatencyMs      int64         `json:"max_chunk_latency_ms"`
+	TokensPerSecond        float64       `json:"tokens_per_second"`
+	StreamDurationMs       int64         `json:"stream_duration_ms"`
+	PartialResponseOnError string        `json:"partial_response_on_error,omitempty"`
+	ChunkTimeline          []chunkTiming `json:"chunk_timeline,omitempty"`
+}
+
+// maxChunkTimelineSize limits chunk timeline entries to prevent huge payloads
+const maxChunkTimelineSize = 100
+
+// estimateTokenCount provides a rough token estimate based on text length
+func estimateTokenCount(text string) int {
+	// Rough approximation: ~4 characters per token for English text
+	count := len(text) / 4
+	if count == 0 && len(text) > 0 {
+		return 1
+	}
+	return count
+}
+
 // ChatStream wraps the provider's ChatStream method with structured logging
 func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
 	start := time.Now()
@@ -138,20 +173,44 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	// Track streaming metadata and accumulate text
 	var streamMeta StreamMetadata
 	chunkCount := 0
-	var fullResponseText string
+	var responseBuilder strings.Builder
+
+	// Streaming metrics tracking
+	var firstChunkTime time.Time
+	var lastChunkTime time.Time
+	var chunkTimings []chunkTiming
+	var totalInterChunkLatency int64
+	var maxChunkLatency int64
+	var cumulativeTokens int
 
 	// Wrap the chunk callback to capture metadata and accumulate text
 	wrappedCallback := func(chunk gw.ChatResponseChunk) error {
+		now := time.Now()
+
+		// Track first chunk for TTFT
 		if chunkCount == 0 {
+			firstChunkTime = now
 			streamMeta = m.extractor.ExtractFromStreamChunk(chunk)
 		}
-		chunkCount++
 
-		// Accumulate text from all chunks
+		// Calculate inter-chunk latency (time since last chunk)
+		var interChunkLatency int64
+		if chunkCount > 0 {
+			interChunkLatency = now.Sub(lastChunkTime).Milliseconds()
+			totalInterChunkLatency += interChunkLatency
+			if interChunkLatency > maxChunkLatency {
+				maxChunkLatency = interChunkLatency
+			}
+		}
+		lastChunkTime = now
+
+		// Accumulate text and count tokens from all chunks
+		chunkText := ""
 		if len(chunk.Choices) > 0 {
 			for _, content := range chunk.Choices[0].Delta.Content {
 				if content.Type == "text" && content.Text != nil {
-					fullResponseText += *content.Text
+					chunkText += *content.Text
+					responseBuilder.WriteString(*content.Text)
 				}
 			}
 
@@ -160,6 +219,23 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 				streamMeta.FinishReason = chunk.Choices[0].FinishReason
 			}
 		}
+
+		// Estimate tokens for this chunk
+		chunkTokens := estimateTokenCount(chunkText)
+		cumulativeTokens += chunkTokens
+
+		// Record chunk timing (limit to maxChunkTimelineSize entries)
+		if len(chunkTimings) < maxChunkTimelineSize {
+			chunkTimings = append(chunkTimings, chunkTiming{
+				Index:            chunkCount,
+				TimestampMs:      now.UnixMilli(),
+				LatencyMs:        interChunkLatency,
+				TokenCount:       chunkTokens,
+				CumulativeTokens: cumulativeTokens,
+			})
+		}
+
+		chunkCount++
 
 		// Update usage if present (typically in final chunk)
 		if chunk.Usage != nil {
@@ -175,9 +251,21 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	err := m.provider.ChatStream(ctx, req, wrappedCallback)
 	latencyMs := time.Since(start).Milliseconds()
 
+	// Compute streaming metrics
+	fullResponseText := responseBuilder.String()
+	streamMetrics := m.computeStreamingMetrics(
+		start, firstChunkTime, lastChunkTime,
+		chunkCount, totalInterChunkLatency, maxChunkLatency,
+		streamMeta.CompletionTokens, cumulativeTokens,
+		chunkTimings,
+	)
+
 	if err != nil {
-		// Log provider error with full error details
-		errPayload := m.buildErrorPayload(providerName, req.Model, endpoint, userInput, err, cid, latencyMs)
+		// Capture partial response for error diagnosis
+		streamMetrics.PartialResponseOnError = fullResponseText
+
+		// Log provider error with streaming metrics and partial response
+		errPayload := m.buildStreamErrorPayload(providerName, req.Model, endpoint, userInput, err, cid, latencyMs, streamMetrics)
 
 		logger.WithCategory(logger.CategoryOperational).
 			WithLogEvent(logger.EventProviderError).
@@ -188,14 +276,17 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 				"correlation_id", cid,
 				"latency_ms", latencyMs,
 				"chunks_received", chunkCount,
+				"stream", true,
+				"stream.ttft_ms", streamMetrics.TtftMs,
+				"stream.chunk_count", streamMetrics.ChunkCount,
 			).Error("provider stream failed")
 
 		return err
 	}
 
-	// Log stream completion
+	// Log stream completion with streaming metrics
 	streamMeta.TotalChunks = chunkCount
-	streamPayload := m.buildStreamResponsePayload(providerName, streamMeta, cid, latencyMs, fullResponseText)
+	streamPayload := m.buildStreamResponsePayloadWithMetrics(providerName, streamMeta, cid, latencyMs, fullResponseText, streamMetrics)
 
 	logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventProviderResponseReceived).
@@ -209,9 +300,58 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			"stream", true,
 			"prompt_tokens", streamMeta.PromptTokens,
 			"completion_tokens", streamMeta.CompletionTokens,
+			"stream.ttft_ms", streamMetrics.TtftMs,
+			"stream.chunk_count", streamMetrics.ChunkCount,
+			"stream.avg_chunk_latency_ms", fmt.Sprintf("%.2f", streamMetrics.AvgChunkLatencyMs),
+			"stream.max_chunk_latency_ms", streamMetrics.MaxChunkLatencyMs,
+			"stream.tokens_per_second", fmt.Sprintf("%.2f", streamMetrics.TokensPerSecond),
+			"stream.duration_ms", streamMetrics.StreamDurationMs,
 		).Info("provider stream completed")
 
 	return nil
+}
+
+// computeStreamingMetrics calculates streaming performance metrics
+func (m *LoggingMiddleware) computeStreamingMetrics(
+	requestStart, firstChunk, lastChunk time.Time,
+	chunkCount int, totalInterChunkLatency, maxChunkLatency int64,
+	completionTokens, estimatedTokens int,
+	chunkTimings []chunkTiming,
+) streamingMetricsData {
+	metrics := streamingMetricsData{
+		ChunkCount:        chunkCount,
+		MaxChunkLatencyMs: maxChunkLatency,
+		ChunkTimeline:     chunkTimings,
+	}
+
+	// TTFT: time from request start to first chunk
+	if !firstChunk.IsZero() {
+		metrics.TtftMs = firstChunk.Sub(requestStart).Milliseconds()
+	}
+
+	// Stream duration: time from first chunk to last chunk
+	if !firstChunk.IsZero() && !lastChunk.IsZero() {
+		metrics.StreamDurationMs = lastChunk.Sub(firstChunk).Milliseconds()
+	}
+
+	// Average inter-chunk latency (exclude first chunk since it has no previous)
+	if chunkCount > 1 {
+		metrics.AvgChunkLatencyMs = float64(totalInterChunkLatency) / float64(chunkCount-1)
+	}
+
+	// Tokens per second calculation
+	// Prefer actual completion tokens from usage if available, otherwise use estimated
+	tokens := completionTokens
+	if tokens == 0 {
+		tokens = estimatedTokens
+	}
+	if metrics.StreamDurationMs > 0 && tokens > 0 {
+		// Convert ms to seconds for tokens/sec
+		durationSec := float64(metrics.StreamDurationMs) / 1000.0
+		metrics.TokensPerSecond = float64(tokens) / durationSec
+	}
+
+	return metrics
 }
 
 // Embed wraps the provider's Embed method with structured logging
@@ -531,6 +671,80 @@ func (m *LoggingMiddleware) buildStreamResponsePayload(providerName string, meta
 		},
 		"correlation": map[string]interface{}{
 			"correlation.id": cid,
+		},
+	}
+
+	payloadJSON, _ := json.Marshal(payloadData)
+	return string(payloadJSON)
+}
+
+// buildStreamResponsePayloadWithMetrics creates a structured payload with streaming performance metrics
+func (m *LoggingMiddleware) buildStreamResponsePayloadWithMetrics(providerName string, metadata StreamMetadata, cid string, latencyMs int64, responseText string, streamMetrics streamingMetricsData) string {
+	payloadData := map[string]interface{}{
+		"provider": map[string]interface{}{
+			"gateway.provider.name":        providerName,
+			"gateway.provider.response_id": metadata.ResponseID,
+			"gateway.provider.latency_ms":  latencyMs,
+		},
+		"response": map[string]interface{}{
+			"response_text":    responseText,
+			"chatbot_output":   responseText, // Alias for compatibility
+			"first_chunk_text": metadata.FirstChunkText,
+			"finish_reason":    metadata.FinishReason,
+			"model":            metadata.Model,
+			"chunks_received":  metadata.TotalChunks,
+		},
+		"usage": map[string]interface{}{
+			"input_tokens":  metadata.PromptTokens,
+			"output_tokens": metadata.CompletionTokens,
+			"total_tokens":  metadata.TotalTokens,
+		},
+		"correlation": map[string]interface{}{
+			"correlation.id": cid,
+		},
+		"streaming_metrics": map[string]interface{}{
+			"ttft_ms":               streamMetrics.TtftMs,
+			"chunk_count":           streamMetrics.ChunkCount,
+			"avg_chunk_latency_ms":  streamMetrics.AvgChunkLatencyMs,
+			"max_chunk_latency_ms":  streamMetrics.MaxChunkLatencyMs,
+			"tokens_per_second":     streamMetrics.TokensPerSecond,
+			"stream_duration_ms":    streamMetrics.StreamDurationMs,
+			"chunk_timeline":        streamMetrics.ChunkTimeline,
+		},
+	}
+
+	payloadJSON, _ := json.Marshal(payloadData)
+	return string(payloadJSON)
+}
+
+// buildStreamErrorPayload creates a structured payload for stream error logging with streaming metrics
+func (m *LoggingMiddleware) buildStreamErrorPayload(providerName, model, endpoint, userInput string, err error, cid string, latencyMs int64, streamMetrics streamingMetricsData) string {
+	payloadData := map[string]interface{}{
+		"provider": map[string]interface{}{
+			"gateway.provider.name":       providerName,
+			"gateway.provider.model":      model,
+			"gateway.provider.endpoint":   endpoint,
+			"gateway.provider.latency_ms": latencyMs,
+		},
+		"request": map[string]interface{}{
+			"user_input": userInput,
+		},
+		"error": map[string]interface{}{
+			"message": err.Error(),
+			"type":    "provider_error",
+		},
+		"correlation": map[string]interface{}{
+			"correlation.id": cid,
+		},
+		"streaming_metrics": map[string]interface{}{
+			"ttft_ms":                   streamMetrics.TtftMs,
+			"chunk_count":               streamMetrics.ChunkCount,
+			"avg_chunk_latency_ms":      streamMetrics.AvgChunkLatencyMs,
+			"max_chunk_latency_ms":      streamMetrics.MaxChunkLatencyMs,
+			"tokens_per_second":         streamMetrics.TokensPerSecond,
+			"stream_duration_ms":        streamMetrics.StreamDurationMs,
+			"partial_response_on_error": streamMetrics.PartialResponseOnError,
+			"chunk_timeline":            streamMetrics.ChunkTimeline,
 		},
 	}
 

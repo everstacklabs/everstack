@@ -32,9 +32,16 @@ export function getProviderAsset(providerName: string): { type: 'image' | 'icon'
 interface ProviderIconProps {
     providerName: string
     isActive: boolean
+    size?: 'sm' | 'md' | 'lg'
 }
 
-export function ProviderIcon({ providerName }: ProviderIconProps) {
+const sizeClasses = {
+    sm: 'size-4',
+    md: 'size-5',
+    lg: 'size-6',
+}
+
+export function ProviderIcon({ providerName, size = 'lg' }: ProviderIconProps) {
     const asset = getProviderAsset(providerName)
 
     // Only render if it's an icon type
@@ -45,9 +52,7 @@ export function ProviderIcon({ providerName }: ProviderIconProps) {
     return (
         <Iconify.Icon
             icon={asset.value}
-            className={cn(
-                'size-6'
-            )}
+            className={cn(sizeClasses[size])}
         />
     )
 }
@@ -56,14 +61,15 @@ export function ProviderIcon({ providerName }: ProviderIconProps) {
 interface ProviderImageProps {
     providerName: string
     isActive: boolean
+    size?: 'sm' | 'md' | 'lg'
 }
 
-export function ProviderImage({ providerName, isActive }: ProviderImageProps) {
+export function ProviderImage({ providerName, isActive, size = 'lg' }: ProviderImageProps) {
     const asset = getProviderAsset(providerName)
 
     // If it's not an image type, fallback to icon
     if (asset.type !== 'image') {
-        return <ProviderIcon providerName={providerName} isActive={isActive} />
+        return <ProviderIcon providerName={providerName} isActive={isActive} size={size} />
     }
 
     return (
@@ -71,9 +77,7 @@ export function ProviderImage({ providerName, isActive }: ProviderImageProps) {
             <img
                 src={asset.value}
                 alt={`${providerName} logo`}
-                className={cn(
-                    'size-6 object-contain',
-                )}
+                className={cn(sizeClasses[size], 'object-contain')}
                 onError={(e) => {
                     // Hide image and show fallback icon
                     const target = e.target as HTMLImageElement
@@ -87,7 +91,8 @@ export function ProviderImage({ providerName, isActive }: ProviderImageProps) {
             <Iconify.Icon
                 icon="hugeicons:ai-cloud-01"
                 className={cn(
-                    'size-6 fallback-icon absolute inset-0 hidden',
+                    sizeClasses[size],
+                    'fallback-icon absolute inset-0 hidden',
                     isActive ? 'text-brand-secondary-500' : 'text-white/70'
                 )}
             />
@@ -100,22 +105,23 @@ interface ProviderDisplayProps {
     providerName: string
     isActive: boolean
     useImage?: boolean
+    size?: 'sm' | 'md' | 'lg'
 }
 
-export function ProviderDisplay({ providerName, isActive, useImage = true }: ProviderDisplayProps) {
+export function ProviderDisplay({ providerName, isActive, useImage = true, size = 'lg' }: ProviderDisplayProps) {
     const asset = getProviderAsset(providerName)
 
     // If useImage is false, always use icon
     if (!useImage) {
-        return <ProviderIcon providerName={providerName} isActive={isActive} />
+        return <ProviderIcon providerName={providerName} isActive={isActive} size={size} />
     }
 
     // If the asset is an image type, use the image component
     if (asset.type === 'image') {
-        return <ProviderImage providerName={providerName} isActive={isActive} />
+        return <ProviderImage providerName={providerName} isActive={isActive} size={size} />
     }
 
     // Otherwise use icon
-    return <ProviderIcon providerName={providerName} isActive={isActive} />
+    return <ProviderIcon providerName={providerName} isActive={isActive} size={size} />
 }
 

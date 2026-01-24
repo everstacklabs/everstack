@@ -354,6 +354,7 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		RequestedModel: trace.RequestedModel,
 		ServedModel:    trace.ServedModel,
 		LlmModel:       trace.LLMModel,
+		Provider:       trace.Provider,
 		TenantId:       trace.TenantID,
 		SpanCount:      int32(trace.SpanCount),
 		Status:         status,

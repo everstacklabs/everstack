@@ -136,6 +136,27 @@ type RealTimeMetricsReadModel struct {
 	ProviderHealthCheck []ProviderHealthStatus `json:"provider_health_check"`
 }
 
+// ChunkMetadataReadModel represents detailed timing for a single streaming chunk
+type ChunkMetadataReadModel struct {
+	Index            int   `json:"index"`              // Chunk index (0-based)
+	TimestampMs      int64 `json:"timestamp_ms"`       // Unix timestamp when chunk was received
+	LatencyMs        int64 `json:"latency_ms"`         // Time since previous chunk (inter-chunk latency)
+	TokenCount       int   `json:"token_count"`        // Estimated tokens in this chunk
+	CumulativeTokens int   `json:"cumulative_tokens"`  // Running total of tokens received
+}
+
+// StreamingMetricsReadModel contains performance metrics for streaming responses
+type StreamingMetricsReadModel struct {
+	TtftMs                 int64                    `json:"ttft_ms"`                   // Time to first token (ms)
+	ChunkCount             int                      `json:"chunk_count"`               // Total chunks received
+	AvgChunkLatencyMs      float64                  `json:"avg_chunk_latency_ms"`      // Average inter-chunk latency
+	MaxChunkLatencyMs      int64                    `json:"max_chunk_latency_ms"`      // Slowest chunk latency
+	TokensPerSecond        float64                  `json:"tokens_per_second"`         // Throughput: tokens / duration
+	StreamDurationMs       int64                    `json:"stream_duration_ms"`        // Total streaming time
+	PartialResponseOnError string                   `json:"partial_response_on_error"` // Captured text before error
+	ChunkTimeline          []ChunkMetadataReadModel `json:"chunk_timeline,omitempty"`  // Optional detailed timeline
+}
+
 // RequestLogReadModel represents a single gateway request log (grouped by correlation_id)
 type RequestLogReadModel struct {
 	CorrelationID    string  `json:"correlation_id" db:"correlation_id"`
@@ -167,6 +188,9 @@ type RequestLogReadModel struct {
 	AllAttemptedModels []string `json:"all_attempted_models" db:"all_attempted_models"` // All models tried (chronological)
 	FallbackOccurred   bool     `json:"fallback_occurred" db:"fallback_occurred"`       // Did fallback happen?
 	AttemptCount       int      `json:"attempt_count" db:"attempt_count"`               // Number of attempts
+
+	// Streaming performance metrics (only populated when Stream = true)
+	StreamingMetrics *StreamingMetricsReadModel `json:"streaming_metrics,omitempty"`
 }
 
 // TraceReadModel represents a trace summary for analytics
@@ -180,6 +204,7 @@ type TraceReadModel struct {
 	RequestedModel string    `json:"requested_model" db:"RequestedModel"`
 	ServedModel    string    `json:"served_model" db:"ServedModel"`
 	LLMModel       string    `json:"llm_model" db:"LLMModel"`
+	Provider       string    `json:"provider" db:"Provider"`
 	TenantID       string    `json:"tenant_id" db:"TenantID"`
 	SpanCount      uint64    `json:"span_count" db:"SpanCount"`
 	// Rich trace fields

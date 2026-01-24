@@ -24,6 +24,7 @@ import (
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -104,12 +105,24 @@ func NewAPI(
 		cfg := apiConfigFromCtx(ctx)
 		handler := gw
 
-		// Check if SSE is enabled before applying middleware
+		// Check if SSE is enabled - prefer RuntimeConfigService for hot-reload support
+		var runtimeConfigSvc *rtconfig.Service
+		if svcAny := ctx.Value(contextkeys.RuntimeConfigService); svcAny != nil {
+			runtimeConfigSvc, _ = svcAny.(*rtconfig.Service)
+		}
+
+		// Get initial values from static config (fallback)
 		defaultStream := false
 		enableSSE := false
 		if feat, _ := ctx.Value(contextkeys.FeaturesConfig).(*validator.FeaturesConfig); feat != nil {
 			defaultStream = feat.Gateway.EnableStreaming
 			enableSSE = feat.Gateway.EnableSSE
+		}
+
+		// If RuntimeConfigService is available, SSE is always enabled and streaming is checked dynamically
+		useRuntimeConfig := runtimeConfigSvc != nil
+		if useRuntimeConfig {
+			enableSSE = runtimeConfigSvc.IsSSEEnabled()
 		}
 
 		// Apply API key validation middleware (require API keys)
@@ -154,7 +167,21 @@ func NewAPI(
 				}
 				return fmt
 			})
-			handler = httpmw.WithSSEAcceptForStreamingDefault(inner, defaultStream)
+			// Use dynamic streaming config when RuntimeConfigService is available
+			if useRuntimeConfig {
+				handler = httpmw.WithSSEAcceptForStreamingDynamic(inner, httpmw.StreamingConfig{
+					IsEnabled: func() bool {
+						return runtimeConfigSvc.IsStreamingEnabled()
+					},
+					IsDefault: func() bool {
+						// Never default to streaming - user must explicitly request it
+						// This allows curl | jq to work without specifying "stream": false
+						return false
+					},
+				})
+			} else {
+				handler = httpmw.WithSSEAcceptForStreamingDefault(inner, defaultStream)
+			}
 		} else {
 			logger.Warn("SSE disabled, not wrapping /v1 handler with SSE middleware")
 		}
@@ -215,6 +242,12 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 	// Always inject CQRS system first so downstream interceptors (API key) can use it
 	if sys, err := cqrs.GetSystemFromContext(a.baseCtx); err == nil && sys != nil {
 		interceptors = append(interceptors, middleware.NewSystemContextInjector(sys))
+	}
+	// Inject RuntimeConfigService for hot-reload configuration support
+	if svcAny := a.baseCtx.Value(contextkeys.RuntimeConfigService); svcAny != nil {
+		if runtimeSvc, ok := svcAny.(*rtconfig.Service); ok && runtimeSvc != nil {
+			interceptors = append(interceptors, middleware.NewRuntimeConfigInjector(runtimeSvc))
+		}
 	}
 	if a.serviceRegistry != nil {
 		interceptors = append(interceptors, a.serviceRegistry.BuildInterceptors(service)...)

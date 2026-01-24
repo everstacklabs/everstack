@@ -1,0 +1,223 @@
+package runtime_config
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// SectionName represents a valid runtime configuration section
+type SectionName string
+
+const (
+	SectionRateLimit    SectionName = "rate_limit"
+	SectionLoadBalancer SectionName = "load_balancer"
+	SectionFeatures     SectionName = "features"
+	SectionCache        SectionName = "cache"
+	SectionTelemetry    SectionName = "telemetry"
+	SectionCORS         SectionName = "cors"
+)
+
+// ValidSections returns all valid section names
+func ValidSections() []SectionName {
+	return []SectionName{
+		SectionRateLimit,
+		SectionLoadBalancer,
+		SectionFeatures,
+		SectionCache,
+		SectionTelemetry,
+		SectionCORS,
+	}
+}
+
+// IsValidSection checks if a section name is valid
+func IsValidSection(section string) bool {
+	for _, s := range ValidSections() {
+		if string(s) == section {
+			return true
+		}
+	}
+	return false
+}
+
+// RuntimeConfigSection represents a configuration section stored in the database
+type RuntimeConfigSection struct {
+	ID        string          `db:"id"`
+	Section   string          `db:"section"`
+	Config    json.RawMessage `db:"config"`
+	Version   int             `db:"version"`
+	UpdatedBy *string         `db:"updated_by"`
+	UpdatedAt time.Time       `db:"updated_at"`
+	CreatedAt time.Time       `db:"created_at"`
+}
+
+// RateLimitConfig represents rate limiting configuration
+// JSON tags use camelCase to match protobuf-es generated JSON
+type RateLimitConfig struct {
+	Enabled           bool   `json:"enabled"`
+	RequestsPerMinute int    `json:"requestsPerMinute"`
+	Burst             int    `json:"burst"`
+	KeySource         string `json:"keySource"`
+}
+
+// LoadBalancerConfig represents load balancer configuration
+// JSON tags use camelCase to match protobuf-es generated JSON
+type LoadBalancerConfig struct {
+	Enabled   bool   `json:"enabled"`
+	Strategy  string `json:"strategy"`
+	KeySource string `json:"keySource"`
+}
+
+// FeaturesConfig represents feature flags configuration
+// JSON tags use camelCase to match protobuf-es generated JSON
+type FeaturesConfig struct {
+	EnableStreaming       bool `json:"enableStreaming"`
+	EnableEmbeddings      bool `json:"enableEmbeddings"`
+	EnableFunctionCalling bool `json:"enableFunctionCalling"`
+	EnableResponseCaching bool `json:"enableResponseCaching"`
+	EnableSSE             bool `json:"enableSse"`
+	EnableRequestLogging  bool `json:"enableRequestLogging"`
+	EnableHealthChecks    bool `json:"enableHealthChecks"`
+	EnableAgents          bool `json:"enableAgents"`
+}
+
+// CacheConfig represents cache configuration
+// JSON tags use camelCase to match protobuf-es generated JSON
+type CacheConfig struct {
+	Enabled       bool   `json:"enabled"`
+	Type          string `json:"type"`
+	TTL           string `json:"ttl"`
+	MemoryMaxSize int    `json:"memoryMaxSize,omitempty"`
+	RedisAddress  string `json:"redisAddress,omitempty"`
+	RedisDB       int    `json:"redisDb,omitempty"`
+	RedisPoolSize int    `json:"redisPoolSize,omitempty"`
+}
+
+// TelemetryConfig represents telemetry/OTEL configuration
+// JSON tags use camelCase to match protobuf-es generated JSON
+type TelemetryConfig struct {
+	Enabled            bool    `json:"enabled"`
+	SamplingRate       float64 `json:"samplingRate"`
+	Granularity        string  `json:"granularity"`
+	TraceProviderCalls bool    `json:"traceProviderCalls"`
+	TraceStreamChunks  bool    `json:"traceStreamChunks"`
+	TraceFallbacks     bool    `json:"traceFallbacks"`
+	CollectorURL       string  `json:"collectorUrl,omitempty"`
+	ServiceName        string  `json:"serviceName,omitempty"`
+}
+
+// CORSConfig represents CORS configuration
+// JSON tags use camelCase to match protobuf-es generated JSON
+type CORSConfig struct {
+	Enabled          bool     `json:"enabled"`
+	AllowedOrigins   []string `json:"allowedOrigins"`
+	AllowedMethods   []string `json:"allowedMethods"`
+	AllowedHeaders   []string `json:"allowedHeaders"`
+	ExposedHeaders   []string `json:"exposedHeaders,omitempty"`
+	AllowCredentials bool     `json:"allowCredentials"`
+	MaxAge           string   `json:"maxAge,omitempty"`
+}
+
+// FullRuntimeConfig represents the complete runtime configuration
+type FullRuntimeConfig struct {
+	RateLimit    RateLimitConfig    `json:"rate_limit"`
+	LoadBalancer LoadBalancerConfig `json:"load_balancer"`
+	Features     FeaturesConfig     `json:"features"`
+	Cache        CacheConfig        `json:"cache"`
+	Telemetry    TelemetryConfig    `json:"telemetry"`
+	CORS         CORSConfig         `json:"cors"`
+	UpdatedAt    time.Time          `json:"updated_at"`
+	Version      int                `json:"version"`
+}
+
+// DefaultRateLimitConfig returns the default rate limit configuration
+func DefaultRateLimitConfig() RateLimitConfig {
+	return RateLimitConfig{
+		Enabled:           true,
+		RequestsPerMinute: 500,
+		Burst:             100,
+		KeySource:         "correlation",
+	}
+}
+
+// DefaultLoadBalancerConfig returns the default load balancer configuration
+func DefaultLoadBalancerConfig() LoadBalancerConfig {
+	return LoadBalancerConfig{
+		Enabled:   true,
+		Strategy:  "round_robin",
+		KeySource: "correlation",
+	}
+}
+
+// DefaultFeaturesConfig returns the default features configuration
+func DefaultFeaturesConfig() FeaturesConfig {
+	return FeaturesConfig{
+		EnableStreaming:       true,
+		EnableEmbeddings:      true,
+		EnableFunctionCalling: true,
+		EnableResponseCaching: true,
+		EnableSSE:             false,
+		EnableRequestLogging:  true,
+		EnableHealthChecks:    true,
+		EnableAgents:          false,
+	}
+}
+
+// DefaultCacheConfig returns the default cache configuration
+func DefaultCacheConfig() CacheConfig {
+	return CacheConfig{
+		Enabled:       true,
+		Type:          "memory",
+		TTL:           "10m",
+		MemoryMaxSize: 50000,
+		RedisAddress:  "",
+		RedisDB:       0,
+		RedisPoolSize: 100,
+	}
+}
+
+// DefaultTelemetryConfig returns the default telemetry configuration
+func DefaultTelemetryConfig() TelemetryConfig {
+	return TelemetryConfig{
+		Enabled:            false,
+		SamplingRate:       1.0,
+		Granularity:        "standard",
+		TraceProviderCalls: true,
+		TraceStreamChunks:  false,
+		TraceFallbacks:     true,
+		CollectorURL:       "localhost:4317",
+		ServiceName:        "everstack-gateway",
+	}
+}
+
+// DefaultCORSConfig returns the default CORS configuration
+func DefaultCORSConfig() CORSConfig {
+	return CORSConfig{
+		Enabled:          true,
+		AllowedOrigins:   []string{"*"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"*"},
+		ExposedHeaders:   []string{},
+		AllowCredentials: true,
+		MaxAge:           "",
+	}
+}
+
+// GetDefaultConfig returns the default configuration for a section
+func GetDefaultConfig(section SectionName) (interface{}, error) {
+	switch section {
+	case SectionRateLimit:
+		return DefaultRateLimitConfig(), nil
+	case SectionLoadBalancer:
+		return DefaultLoadBalancerConfig(), nil
+	case SectionFeatures:
+		return DefaultFeaturesConfig(), nil
+	case SectionCache:
+		return DefaultCacheConfig(), nil
+	case SectionTelemetry:
+		return DefaultTelemetryConfig(), nil
+	case SectionCORS:
+		return DefaultCORSConfig(), nil
+	default:
+		return nil, ErrInvalidSection
+	}
+}

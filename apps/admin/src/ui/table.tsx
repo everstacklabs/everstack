@@ -111,7 +111,6 @@ export function ResponsiveTable<T = any>({
 
     // Container width tracking for auto-stretch
     const viewportRef = useRef<HTMLDivElement>(null);
-    const headerScrollRef = useRef<HTMLDivElement>(null);
     const headerRef = useRef<HTMLDivElement>(null);
     const [containerWidth, setContainerWidth] = useState(0);
 
@@ -176,33 +175,6 @@ export function ResponsiveTable<T = any>({
         }
     }, [rowVirtualizer.getVirtualItems(), data.length, enableVirtualization, onScrollNearEnd]);
 
-    // Sync horizontal scroll between header and body
-    useEffect(() => {
-        const headerScroll = headerScrollRef.current;
-        const bodyScroll = viewportRef.current;
-
-        if (!headerScroll || !bodyScroll) return;
-
-        const syncHeaderScroll = () => {
-            if (headerScroll && bodyScroll) {
-                headerScroll.scrollLeft = bodyScroll.scrollLeft;
-            }
-        };
-
-        const syncBodyScroll = () => {
-            if (headerScroll && bodyScroll) {
-                bodyScroll.scrollLeft = headerScroll.scrollLeft;
-            }
-        };
-
-        bodyScroll.addEventListener('scroll', syncHeaderScroll);
-        headerScroll.addEventListener('scroll', syncBodyScroll);
-
-        return () => {
-            bodyScroll.removeEventListener('scroll', syncHeaderScroll);
-            headerScroll.removeEventListener('scroll', syncBodyScroll);
-        };
-    }, []);
 
     // Build all columns (selection + data + actions)
     const allColumns = [
@@ -217,27 +189,20 @@ export function ResponsiveTable<T = any>({
 
     const shouldStretchToFill = totalDesired > 0 && containerWidth > 0 && totalDesired < containerWidth;
 
-    // Generate grid template
+    // Generate grid template - use flexible units when stretching to fill
     const gridTemplate = allColumns.map((col) => {
-        const widthStr = getColumnWidth(col, columnWidths);
-        if (widthStr.startsWith('minmax(')) return widthStr;
 
-        const minPx = getMinWidth(col);
-
-        // If this column has been manually resized, use fixed width to prevent other columns from adjusting
-        if (manuallyResizedColumns.has(col.id)) {
-            return widthStr;
+        // If column has fixed max width (like actions), keep it fixed
+        if (maxWidth && maxWidth === widthPx) {
+            return `${widthPx}px`;
         }
 
+        // Use minmax with 1fr to allow columns to grow when stretching
         if (shouldStretchToFill) {
-            // Calculate fraction based only on auto-sized columns
-            const desiredPx = getColumnWidthPx(col, columnWidths);
-            const fraction = autoColumnsTotal > 0 ? desiredPx / autoColumnsTotal : 1 / autoColumns.length;
-            const frValue = (fraction * autoColumns.length).toFixed(4).replace(/\.0+$/, '');
-            return `minmax(${minPx}, ${frValue}fr)`;
+            return `minmax(${minWidth}px, 1fr)`;
         }
 
-        return `minmax(${minPx}, ${widthStr})`;
+        return `${widthPx}px`;
     }).join(' ');
 
     // Sorting
@@ -340,6 +305,18 @@ export function ResponsiveTable<T = any>({
 
     const isAllSelected = data.length > 0 && selectedRows.size === data.length;
     const isSomeSelected = selectedRows.size > 0 && selectedRows.size < data.length;
+
+    // Calculate explicit table width to ensure header and body are perfectly aligned
+    const calculatedTableWidth = allColumns.reduce((sum, col) => {
+        return sum + getColumnWidthPx(col, columnWidths);
+    }, 0);
+
+
+    // Ensure grid has explicit width for perfect alignment
+    const gridStyle: React.CSSProperties = {
+        gridTemplateColumns: gridTemplate,
+        width: shouldStretchToFill ? '100%' : `${calculatedTableWidth}px`,
+    };
 
 }
 

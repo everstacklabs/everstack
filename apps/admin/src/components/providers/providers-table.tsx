@@ -11,7 +11,7 @@ import LocalizedFormat from 'dayjs/plugin/localizedFormat'
 
 dayjs.extend(LocalizedFormat)
 
-const { TableCell, Badge } = ui
+const { Badge } = ui
 
 interface ProvidersTableProps {
     providers: ProviderStatus[]
@@ -35,7 +35,8 @@ export function ProvidersTable({
         {
             id: 'provider',
             header: 'Provider',
-            width: 'minmax(250px, 2fr)',
+            width: 280,
+            minWidth: 250,
             resizable: false,
             render: (provider) => (
                 <div className="flex items-center gap-3">
@@ -68,7 +69,8 @@ export function ProvidersTable({
                 id: 'status',
                 header: 'Status',
                 resizable: false,
-                width: 'minmax(120px, 1fr)',
+                width: 140,
+                minWidth: 120,
                 render: (provider: ProviderStatus) => {
                     const isDefault = provider.configuration?.customSettings?.default === 'true'
                     return (
@@ -89,14 +91,16 @@ export function ProvidersTable({
                 id: 'apiKeys',
                 header: 'API Keys',
                 resizable: false,
-                width: 'minmax(100px, 1fr)',
+                width: 120,
+                minWidth: 100,
                 render: (provider: ProviderStatus) => <APIKeysCell provider={provider} />
             },
             {
                 id: 'configuredAt',
                 header: 'Configured At',
                 resizable: false,
-                width: 'minmax(150px, 1fr)',
+                width: 150,
+                minWidth: 130,
                 render: (provider: ProviderStatus) => {
                     const date = provider.configuration?.createdAt
                     if (!date) return <span className="text-white/30 text-xs">-</span>
@@ -111,7 +115,8 @@ export function ProvidersTable({
                 id: 'lastUsedAt',
                 header: 'Last Used At',
                 resizable: false,
-                width: 'minmax(150px, 1fr)',
+                width: 160,
+                minWidth: 140,
                 render: (provider: ProviderStatus) => {
                     const date = (provider as any).lastUsedAt || provider.configuration?.lastUsedAt
                     if (!date) return <span className="text-white/30 text-xs">-</span>
@@ -127,7 +132,8 @@ export function ProvidersTable({
             id: 'models',
             header: 'Models',
             resizable: false,
-            width: 'minmax(120px, 1fr)',
+            width: 140,
+            minWidth: 120,
             render: (provider) => (
                 <span className="text-sm text-white/70">
                     {isConfiguredTable
@@ -141,7 +147,8 @@ export function ProvidersTable({
             id: 'baseUrl',
             header: 'Base URL',
             resizable: false,
-            width: 'minmax(150px, 1.5fr)',
+            width: 200,
+            minWidth: 150,
             render: (provider) => {
                 const baseUrl = provider.configuration?.customBaseUrl || provider.catalog?.baseUrl
                 if (!baseUrl) return <span className="text-white/30 text-xs">-</span>
@@ -200,23 +207,9 @@ export function ProvidersTable({
                 columns={columns}
                 data={providers}
                 rowActions={rowActions}
-                enableResizing={true}
+                enableResizing={false}
+                minTableWidth="100%"
                 onRowClick={(provider) => onConfigure(provider.catalog?.name || '')}
-                renderRow={(provider, cols) => (
-                    <>
-                        {cols.map((column, colIdx) => (
-                            <TableCell
-                                key={colIdx}
-                                className={cn(
-                                    'px-4 py-2 flex items-center text-white/90 min-w-0',
-                                    column.className
-                                )}
-                            >
-                                {column.render ? column.render(provider) : null}
-                            </TableCell>
-                        ))}
-                    </>
-                )}
             />
         </div>
     )

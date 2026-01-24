@@ -2,6 +2,7 @@ import { recharts } from '@everstack/ui'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { useMemo, useState } from 'react'
 import dayjs from 'dayjs'
+import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
 const { BarChart, Bar, XAxis, CartesianGrid, ResponsiveContainer, Tooltip, ReferenceArea } = recharts
 
@@ -18,8 +19,8 @@ interface TracesChartProps {
 
 function getTimestampMs(trace: Trace): number {
     if (!trace.startTime) return 0
-    const seconds = Number(trace.startTime.seconds || 0)
-    const nanos = Number(trace.startTime.nanos || 0)
+    const seconds = typeof trace.startTime.seconds === 'bigint' ? safeBigIntToNumber(trace.startTime.seconds) : Number(trace.startTime.seconds || 0)
+    const nanos = typeof trace.startTime.nanos === 'bigint' ? safeBigIntToNumber(trace.startTime.nanos) : Number(trace.startTime.nanos || 0)
     return seconds * 1000 + Math.floor(nanos / 1_000_000)
 }
 

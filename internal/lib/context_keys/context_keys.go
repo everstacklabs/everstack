@@ -38,4 +38,6 @@ const (
 	DeviceFingerprint
 	// CloudPublicKey stores the base64-encoded ed25519 public key for verifying cloud callbacks.
 	CloudPublicKey
+	// RuntimeConfigService stores the runtime config service for hot-reload configuration.
+	RuntimeConfigService
 )

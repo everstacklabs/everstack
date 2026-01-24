@@ -7,6 +7,7 @@ import { TracesTable } from '@/components/traces/traces-table'
 import { TracesChart } from '@/components/traces/traces-chart'
 import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
 import { ui } from '@everstack/ui'
+import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
 const { Accordion, AccordionItem, AccordionTrigger, AccordionContent } = ui
 import { z } from 'zod'
@@ -142,7 +143,7 @@ function Traces() {
 
     // Use streaming query hook
     // Use stableFrom/stableTo for query key to prevent cancellations in live mode
-    const { data: traces = [], isLoading, isFetching, refetch, fetchNextPage, hasMore, isFetchingMore } = useStreamingQuery<Trace>({
+    const { data: traces = [], isLoading, isFetching, error, refetch, fetchNextPage, hasMore, isFetchingMore } = useStreamingQuery<Trace>({
         queryKeyPrefix: 'traces',
         from: stableFrom,
         to: stableTo,
@@ -182,8 +183,8 @@ function Traces() {
         getItemTimestamp: (trace) => {
             if (!trace.startTime) return 0;
             // Convert protobuf timestamp to milliseconds
-            const seconds = Number(trace.startTime.seconds || 0);
-            const nanos = Number(trace.startTime.nanos || 0);
+            const seconds = typeof trace.startTime.seconds === 'bigint' ? safeBigIntToNumber(trace.startTime.seconds) : Number(trace.startTime.seconds || 0);
+            const nanos = typeof trace.startTime.nanos === 'bigint' ? safeBigIntToNumber(trace.startTime.nanos) : Number(trace.startTime.nanos || 0);
             return seconds * 1000 + Math.floor(nanos / 1000000);
         },
         queryOptions: {
@@ -210,8 +211,8 @@ function Traces() {
             if (typeof ts.toDate === 'function') return ts.toDate().getTime()
             if (ts.seconds !== undefined) {
                 // Protobuf timestamp with seconds and nanos
-                const seconds = Number(ts.seconds || 0);
-                const nanos = Number(ts.nanos || 0);
+                const seconds = typeof ts.seconds === 'bigint' ? safeBigIntToNumber(ts.seconds) : Number(ts.seconds || 0);
+                const nanos = typeof ts.nanos === 'bigint' ? safeBigIntToNumber(ts.nanos) : Number(ts.nanos || 0);
                 return seconds * 1000 + Math.floor(nanos / 1000000);
             }
             return new Date(ts).getTime()
@@ -319,6 +320,7 @@ function Traces() {
                     fetchNextPage={fetchNextPage}
                     hasMore={hasMore}
                     isFetchingMore={isFetchingMore}
+                    error={error}
                 />
                 <Accordion type="single" collapsible className='focus-within:outline-none focus-visible:ring-0'>
                     <AccordionItem value="chart" className="border-y border-brand-main-600  bg-brand-main-950">

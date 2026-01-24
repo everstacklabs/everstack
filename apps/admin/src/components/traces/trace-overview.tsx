@@ -23,13 +23,34 @@ import {
     Shield,
     Sparkles,
     Target,
-    Zap
+    Zap,
+    AlertCircle,
+    AlertTriangle,
+    Play,
+    Square,
+    ChevronDown,
+    ChevronRight
 } from 'lucide-react'
 import { useState } from 'react'
 
 import { JsonViewer } from '@/ui/json-viewer'
 import Markdown from 'react-markdown'
 import { ProviderDisplay } from '../providers/provider-icon'
+import {
+    formatDuration,
+    formatCost,
+    formatTokens,
+    parseTokenCount,
+    safeJsonParse,
+    calculatePercentage,
+    safeBigIntToNumber
+} from '@/utils/trace-formatters'
+import { AttributeDisplay } from './attribute-display'
+import {
+    groupAttributes as groupAttributesByPrefix,
+    getGroupDescription,
+    sortAttributeKeys
+} from '@/utils/attribute-formatter'
 
 const { Badge, Tabs, TabsContent, TabsList, TabsTrigger, Button, Accordion, AccordionContent, AccordionItem, AccordionTrigger, TooltipProvider, Tooltip } = ui
 
@@ -41,34 +62,37 @@ interface TraceOverviewProps {
 
 // --- Formatters ---
 
-function formatDuration(duration: number | bigint): string {
-    const num = typeof duration === 'bigint' ? Number(duration) : duration
-    const ms = num / 1_000_000
-    if (ms < 1) return `${(ms * 1000).toFixed(0)}µs`
-    if (ms < 1000) return `${ms.toFixed(2)}ms`
-    return `${(ms / 1000).toFixed(3)}s`
+function timestampToMs(timestamp: any): number {
+    if (!timestamp) return 0
+    if (timestamp.seconds !== undefined) {
+        const seconds = typeof timestamp.seconds === 'bigint' ? safeBigIntToNumber(timestamp.seconds) : Number(timestamp.seconds || 0)
+        const nanos = typeof timestamp.nanos === 'bigint' ? safeBigIntToNumber(timestamp.nanos) : Number(timestamp.nanos || 0)
+        return seconds * 1000 + nanos / 1_000_000
+    }
+    // Fallback for other timestamp formats
+    if (timestamp instanceof Date) {
+        return timestamp.getTime()
+    }
+    if (typeof timestamp === 'number') {
+        return timestamp
+    }
+    return new Date(timestamp).getTime()
 }
 
 function formatTimestamp(timestamp: any): string {
     if (!timestamp) return 'N/A'
-    if (timestamp.toDate) {
-        return dayjs(timestamp.toDate()).format('MMM D, HH:mm:ss.SSS')
+    // Handle protobuf Timestamp with seconds property
+    if (timestamp.seconds !== undefined) {
+        const seconds = typeof timestamp.seconds === 'bigint' ? safeBigIntToNumber(timestamp.seconds) : Number(timestamp.seconds || 0)
+        const date = new Date(seconds * 1000)
+        return dayjs(date).format('MMM D, HH:mm:ss.SSS')
     }
-    const seconds = typeof timestamp.seconds === 'bigint' ? Number(timestamp.seconds) : timestamp.seconds
-    const date = new Date(seconds * 1000)
-    return dayjs(date).format('MMM D, HH:mm:ss.SSS')
-}
-
-function formatCost(cost: number): string {
-    if (!cost || cost === 0) return '$0.0000'
-    if (cost < 0.0001) return '<$0.0001'
-    return `$${cost.toFixed(5)}`
-}
-
-function formatTokens(tokens: number | string): string {
-    const num = typeof tokens === 'string' ? parseInt(tokens) : tokens
-    if (!num || isNaN(num)) return '0'
-    return num.toLocaleString()
+    // Fallback for Date objects or other formats
+    if (timestamp instanceof Date) {
+        return dayjs(timestamp).format('MMM D, HH:mm:ss.SSS')
+    }
+    // Try to parse as date string or number
+    return dayjs(timestamp).format('MMM D, HH:mm:ss.SSS')
 }
 
 function safeToString(value: any): string {
@@ -95,10 +119,10 @@ function TokenBreakdownSection({ spans, inputTokens, outputTokens }: { spans: Sp
     )
 
     // Get token breakdown attributes from provider span
-    const cachedTokens = providerSpan ? parseInt(getAttr(providerSpan, 'llm.tokens.cached') || '0') : 0
-    const reasoningTokens = providerSpan ? parseInt(getAttr(providerSpan, 'llm.tokens.reasoning') || '0') : 0
-    const audioTokens = providerSpan ? parseInt(getAttr(providerSpan, 'llm.tokens.audio') || '0') : 0
-    const textTokens = providerSpan ? parseInt(getAttr(providerSpan, 'llm.tokens.text') || '0') : 0
+    const cachedTokens = providerSpan ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.cached')) : 0
+    const reasoningTokens = providerSpan ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.reasoning')) : 0
+    const audioTokens = providerSpan ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.audio')) : 0
+    const textTokens = providerSpan ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.text')) : 0
 
     // Get detailed breakdown JSON
     const promptDetailsRaw = providerSpan ? getAttr(providerSpan, 'llm.tokens.prompt_details') : null
@@ -106,17 +130,9 @@ function TokenBreakdownSection({ spans, inputTokens, outputTokens }: { spans: Sp
     const perMessageTokensRaw = providerSpan ? getAttr(providerSpan, 'llm.tokens.per_message') : null
 
     // Parse JSON data
-    let promptDetails: any = null
-    let completionDetails: any = null
-    let perMessageTokens: number[] = []
-
-    try {
-        if (promptDetailsRaw) promptDetails = JSON.parse(promptDetailsRaw)
-        if (completionDetailsRaw) completionDetails = JSON.parse(completionDetailsRaw)
-        if (perMessageTokensRaw) perMessageTokens = JSON.parse(perMessageTokensRaw)
-    } catch (e) {
-        // Ignore parse errors
-    }
+    const promptDetails = safeJsonParse<any>(promptDetailsRaw, null)
+    const completionDetails = safeJsonParse<any>(completionDetailsRaw, null)
+    const perMessageTokens = safeJsonParse<number[]>(perMessageTokensRaw, [])
 
     const hasDetailedBreakdown = cachedTokens > 0 || reasoningTokens > 0 || audioTokens > 0 || textTokens > 0 ||
         promptDetails || completionDetails || perMessageTokens.length > 0
@@ -157,13 +173,13 @@ function TokenBreakdownSection({ spans, inputTokens, outputTokens }: { spans: Sp
                             <div className="w-3 h-3 rounded bg-sky-500/80" />
                             <span className="text-zinc-400">Input:</span>
                             <span className="font-mono text-sky-400">{formatTokens(totalInput)}</span>
-                            <span className="text-zinc-500">({((totalInput / totalTokens) * 100).toFixed(0)}%)</span>
+                            <span className="text-zinc-500">({calculatePercentage(totalInput, totalTokens, 0)})</span>
                         </div>
                         <div className="flex items-center gap-2">
                             <div className="w-3 h-3 rounded bg-emerald-500/80" />
                             <span className="text-zinc-400">Output:</span>
                             <span className="font-mono text-emerald-400">{formatTokens(totalOutput)}</span>
-                            <span className="text-zinc-500">({((totalOutput / totalTokens) * 100).toFixed(0)}%)</span>
+                            <span className="text-zinc-500">({calculatePercentage(totalOutput, totalTokens, 0)})</span>
                         </div>
                         <div className="flex items-center gap-2">
                             <span className="text-zinc-400">Ratio:</span>
@@ -209,7 +225,7 @@ function TokenBreakdownSection({ spans, inputTokens, outputTokens }: { spans: Sp
                                         <div className="w-3 h-3 rounded bg-emerald-500/80" />
                                         <span className="text-zinc-400">Cached:</span>
                                         <span className="font-mono text-emerald-400">{formatTokens(cachedTokens)}</span>
-                                        <span className="text-zinc-500">({((cachedTokens / totalInput) * 100).toFixed(1)}%)</span>
+                                        <span className="text-zinc-500">({calculatePercentage(cachedTokens, totalInput)})</span>
                                     </div>
                                 )}
                                 <div className="flex items-center gap-2">
@@ -349,12 +365,12 @@ function extractFormattedContent(data: any): { role?: string; text: string }[] {
 
     let parsed = data
     if (typeof data === 'string') {
-        try {
-            parsed = JSON.parse(data)
-        } catch {
+        const parsedData = safeJsonParse<any>(data, null)
+        if (parsedData === null) {
             // Plain text, return as-is
             return [{ text: data }]
         }
+        parsed = parsedData
     }
 
     // Handle array of content parts directly (e.g., [{"type":"text","text":"..."}])
@@ -486,11 +502,8 @@ function IOViewer({ title, icon: Icon, rawData, formattedText, viewMode, isEmbed
 
     let parsedJson = rawData
     if (typeof rawData === 'string') {
-        try {
-            parsedJson = JSON.parse(rawData)
-        } catch {
-            // keep as string
-        }
+        const parsed = safeJsonParse<any>(rawData, rawData)
+        parsedJson = parsed
     }
 
     // Helper to extract embedding summary from data
@@ -499,15 +512,15 @@ function IOViewer({ title, icon: Icon, rawData, formattedText, viewMode, isEmbed
 
         let parsed = data
         if (typeof data === 'string') {
-            try {
-                parsed = JSON.parse(data)
-            } catch {
+            const parsedData = safeJsonParse<any>(data, null)
+            if (parsedData === null) {
                 // If it's already a formatted embedding summary string, just display it
                 if (data.includes('dim') || data.includes('Embedding')) {
                     return { formatted: data }
                 }
                 return null
             }
+            parsed = parsedData
         }
 
         // Check if this is a formatted embedding summary string
@@ -861,7 +874,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                                         <AttributeRow label="User ID" value={getAttr(spans[0], 'user.id') || getAttr(spans[0], 'trace.user_id') || 'N/A'} />
                                         <AttributeRow label="Session ID" value={getAttr(spans[0], 'session.id') || getAttr(spans[0], 'trace.session_id') || 'N/A'} />
                                         <AttributeRow label="Tenant ID" value={getAttr(spans[0], 'tenant.id') || 'N/A'} />
-                                        <AttributeRow label="Start Time" value={dayjs(spans[0]?.timestamp ? new Date(Number(spans[0].timestamp.seconds) * 1000) : new Date()).format('MMM D, YYYY HH:mm:ss.SSS')} />
+                                        <AttributeRow label="Start Time" value={dayjs(spans[0]?.timestamp ? new Date((typeof spans[0].timestamp.seconds === 'bigint' ? safeBigIntToNumber(spans[0].timestamp.seconds) : Number(spans[0].timestamp.seconds)) * 1000) : new Date()).format('MMM D, YYYY HH:mm:ss.SSS')} />
                                     </div>
                                 </div>
                             </div>
@@ -954,18 +967,134 @@ const groupIcons: Record<string, any> = {
 
 function AttributeRow({ label, value, onClick, children }: { label: string; value: string, onClick?: () => void, children?: React.ReactNode }) {
     const isJson = value.startsWith("{") || value.startsWith("[");
+    const parsedValue = isJson ? safeJsonParse<any>(value, value) : value
 
     return (
         <div className="flex items-center justify-between gap-2 py-2 border-b border-brand-main-500 last:border-0" onClick={onClick}>
             <span className="text-xs font-medium text-zinc-400 shrink-0">{label}</span>
             {isJson ? (
                 <pre className="text-xs font-mono text-zinc-200 bg-brand-main-600/20 p-2 rounded overflow-x-auto whitespace-pre-wrap break-all text-right flex-1 min-w-0">
-                    {JSON.stringify(JSON.parse(value), null, 2)}
+                    {JSON.stringify(parsedValue, null, 2)}
                 </pre>
             ) : (
                 <span className="text-xs font-mono whitespace-pre-wrap text-zinc-200 break-all text-right flex-1 min-w-0">{value}</span>
             )}
             {children}
+        </div>
+    )
+}
+
+// Event card component with expand/collapse
+function EventCard({
+    event,
+    index,
+    previousEvent,
+    traceStartTime
+}: {
+    event: { name: string; timestamp: any; attributes?: Record<string, any> }
+    index: number
+    previousEvent?: { name: string; timestamp: any; attributes?: Record<string, any> }
+    traceStartTime: any
+}) {
+    const [isExpanded, setIsExpanded] = useState(false)
+
+    // Get event icon and color based on name
+    const getEventIcon = (name: string) => {
+        if (name.includes('error') || name.includes('exception')) {
+            return { Icon: AlertCircle, color: 'text-rose-400', bg: 'bg-rose-500/20', border: 'border-rose-500' }
+        }
+        if (name.includes('warning') || name.includes('warn')) {
+            return { Icon: AlertTriangle, color: 'text-amber-400', bg: 'bg-amber-500/20', border: 'border-amber-500' }
+        }
+        if (name.includes('start') || name.includes('begin')) {
+            return { Icon: Play, color: 'text-sky-400', bg: 'bg-sky-500/20', border: 'border-sky-500' }
+        }
+        if (name.includes('end') || name.includes('complete')) {
+            return { Icon: Square, color: 'text-emerald-400', bg: 'bg-emerald-500/20', border: 'border-emerald-500' }
+        }
+        return { Icon: Activity, color: 'text-violet-400', bg: 'bg-violet-500/20', border: 'border-violet-500' }
+    }
+
+    const { Icon, color, bg, border } = getEventIcon(event.name)
+
+    // Calculate relative time from trace start
+    let relativeTime = ''
+    if (event.timestamp && traceStartTime) {
+        try {
+            const eventTime = timestampToMs(event.timestamp)
+            const startTime = timestampToMs(traceStartTime)
+            const timeDiff = eventTime - startTime
+
+            if (timeDiff < 1000) {
+                relativeTime = `+${timeDiff.toFixed(0)}ms`
+            } else {
+                relativeTime = `+${(timeDiff / 1000).toFixed(2)}s`
+            }
+        } catch (e) {
+            relativeTime = 'N/A'
+        }
+    }
+
+    // Calculate duration from previous event
+    let durationFromPrev = ''
+    if (previousEvent && previousEvent.timestamp && event.timestamp) {
+        try {
+            const prevEventTime = timestampToMs(previousEvent.timestamp)
+            const currEventTime = timestampToMs(event.timestamp)
+            const diff = currEventTime - prevEventTime
+
+            if (diff < 1000) {
+                durationFromPrev = `${diff.toFixed(0)}ms`
+            } else {
+                durationFromPrev = `${(diff / 1000).toFixed(2)}s`
+            }
+        } catch (e) {
+            durationFromPrev = ''
+        }
+    }
+
+    return (
+        <div className="relative pl-6 pb-4 border-l-2 border-brand-main-500 last:border-0">
+            <div className={cn("absolute left-[-5px] top-0 w-2.5 h-2.5 rounded-full", border, bg)} />
+
+            {/* Duration indicator between events */}
+            {durationFromPrev && (
+                <div className="absolute left-[-2px] top-6 text-[10px] text-white/30 font-mono">
+                    ↓ {durationFromPrev}
+                </div>
+            )}
+
+            <div className={cn("rounded-lg p-4 border cursor-pointer transition-colors", bg, border, "hover:bg-opacity-30")}>
+                <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-2">
+                        <Icon className={cn("w-4 h-4", color)} />
+                        <span className={cn("font-medium text-sm", color)}>{event.name}</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                        <span className="text-xs font-mono text-white/50">{relativeTime}</span>
+                        <span className="text-[10px] font-mono text-white/30">
+                            {formatTimestamp(event.timestamp).split(" ")[1]}
+                        </span>
+                        {event.attributes && Object.keys(event.attributes).length > 0 && (
+                            <button
+                                onClick={() => setIsExpanded(!isExpanded)}
+                                className="text-white/40 hover:text-white/70"
+                            >
+                                {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                {isExpanded && event.attributes && Object.keys(event.attributes).length > 0 && (
+                    <div className="mt-3 pt-3 border-t border-white/10">
+                        <div className="text-xs text-white/50 mb-2">Event Attributes:</div>
+                        <div className="bg-brand-main-700/30 rounded p-2">
+                            <JsonViewer data={event.attributes} />
+                        </div>
+                    </div>
+                )}
+            </div>
         </div>
     )
 }
@@ -1097,31 +1226,46 @@ function SpanDetailView({ span }: { span: Span }) {
                 <div className="flex-1 overflow-hidden mt-4">
                     <TabsContent value="attributes" className="m-0 h-full overflow-hidden">
                         <div className="px-6 h-full overflow-auto">
-                            <Accordion type="multiple" defaultValue={["cache", "model", "request", "response"]} className="space-y-2">
-                                {Object.entries(groupedAttributes).map(([group, attrs]) => {
-                                    if (Object.keys(attrs).length === 0) return null
-                                    const Icon = groupIcons[group] || Code
-                                    return (
-                                        <AccordionItem key={group} value={group} className="border border-brand-main-500 rounded-lg px-4 bg-brand-main-600/10">
-                                            <AccordionTrigger className="hover:no-underline py-3">
-                                                <div className="flex items-center gap-2">
-                                                    <Icon className="h-4 w-4 text-brand-main-200" />
-                                                    <span className="font-medium capitalize text-zinc-200">{group}</span>
-                                                    <Badge variant="outline" className="ml-2 text-xs text-zinc-400 border-brand-main-500">
-                                                        {Object.keys(attrs).length}
-                                                    </Badge>
-                                                </div>
-                                            </AccordionTrigger>
-                                            <AccordionContent>
-                                                <div className="space-y-0">
-                                                    {Object.entries(attrs).map(([key, value]) => (
-                                                        <AttributeRow key={key} label={key} value={value} />
-                                                    ))}
-                                                </div>
-                                            </AccordionContent>
-                                        </AccordionItem>
-                                    )
-                                })}
+                            <Accordion type="multiple" defaultValue={["LLM", "Gen AI", "HTTP", "General"]} className="space-y-3">
+                                {(() => {
+                                    // Use the improved grouping from attribute-formatter
+                                    const improvedGroups = groupAttributesByPrefix(span.spanAttributes)
+
+                                    return Array.from(improvedGroups.entries()).map(([groupName, attrs]) => {
+                                        if (Object.keys(attrs).length === 0) return null
+
+                                        const description = getGroupDescription(groupName)
+                                        const sortedKeys = sortAttributeKeys(Object.keys(attrs))
+                                        const sortedAttrs = Object.fromEntries(
+                                            sortedKeys.map(key => [key, attrs[key]])
+                                        )
+
+                                        return (
+                                            <AccordionItem key={groupName} value={groupName} className="border border-brand-main-500 rounded-lg px-4 bg-brand-main-600/10">
+                                                <AccordionTrigger className="hover:no-underline py-3">
+                                                    <div className="flex flex-col items-start gap-1 w-full">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="font-medium text-sm text-zinc-200">{groupName}</span>
+                                                            <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-brand-main-600/20 text-white/50 border-brand-main-500">
+                                                                {Object.keys(attrs).length}
+                                                            </Badge>
+                                                        </div>
+                                                        {description && (
+                                                            <span className="text-xs text-white/40">{description}</span>
+                                                        )}
+                                                    </div>
+                                                </AccordionTrigger>
+                                                <AccordionContent>
+                                                    <div className="space-y-0">
+                                                        {Object.entries(sortedAttrs).map(([key, value]) => (
+                                                            <AttributeDisplay key={key} attrKey={key} value={value} />
+                                                        ))}
+                                                    </div>
+                                                </AccordionContent>
+                                            </AccordionItem>
+                                        )
+                                    })
+                                })()}
                             </Accordion>
                         </div>
                     </TabsContent>
@@ -1130,30 +1274,115 @@ function SpanDetailView({ span }: { span: Span }) {
                         <div className="px-6">
                             {events.length > 0 ? (
                                 <div className="space-y-3">
-                                    {events.map((event: { name: string; timestamp: any; attributes?: Record<string, any> }, index: number) => (
-                                        <div
-                                            key={index}
-                                            className="relative pl-6 pb-4 border-l-2 border-brand-main-500 last:border-0"
-                                        >
-                                            <div className="absolute left-[-5px] top-0 w-2.5 h-2.5 rounded-full bg-brand-main-500" />
-                                            <div className="bg-brand-main-600/20 rounded-lg p-4 border border-brand-main-500">
-                                                <div className="flex items-center justify-between mb-2">
-                                                    <span className="font-medium text-xs text-zinc-200">{event.name}</span>
-                                                    <span className="text-xs font-mono text-zinc-400">
-                                                        {formatTimestamp(event.timestamp).split("T")[1]}
-                                                    </span>
-                                                </div>
-                                                <div className="space-y-1">
-                                                    {event.attributes && Object.entries(event.attributes).map(([key, value]) => (
-                                                        <div key={key} className="flex justify-between items-center">
-                                                            <span className="text-xs text-zinc-400">{key}</span>
-                                                            <span className="text-xs font-mono text-zinc-200">{value}</span>
+                                    {events.map((event: { name: string; timestamp: any; attributes?: Record<string, any> }, index: number) => {
+                                        // Get event icon and color based on name
+                                        const getEventIcon = (name: string) => {
+                                            if (name.includes('error') || name.includes('exception')) {
+                                                return { Icon: AlertCircle, color: 'text-rose-400', bg: 'bg-rose-500/20', border: 'border-rose-500' }
+                                            }
+                                            if (name.includes('warning') || name.includes('warn')) {
+                                                return { Icon: AlertTriangle, color: 'text-amber-400', bg: 'bg-amber-500/20', border: 'border-amber-500' }
+                                            }
+                                            if (name.includes('start') || name.includes('begin')) {
+                                                return { Icon: Play, color: 'text-sky-400', bg: 'bg-sky-500/20', border: 'border-sky-500' }
+                                            }
+                                            if (name.includes('end') || name.includes('complete')) {
+                                                return { Icon: Square, color: 'text-emerald-400', bg: 'bg-emerald-500/20', border: 'border-emerald-500' }
+                                            }
+                                            return { Icon: Activity, color: 'text-violet-400', bg: 'bg-violet-500/20', border: 'border-violet-500' }
+                                        }
+
+                                        const { Icon, color, bg, border } = getEventIcon(event.name)
+
+                                        // Calculate relative time from trace start
+                                        const traceStartTime: any = span.timestamp
+                                        let relativeTime = ''
+                                        let timeDiff = 0
+
+                                        if (event.timestamp && traceStartTime) {
+                                            try {
+                                                const eventTime = timestampToMs(event.timestamp as any)
+                                                const startTime = timestampToMs(traceStartTime)
+                                                timeDiff = eventTime - startTime
+
+                                                if (timeDiff < 1000) {
+                                                    relativeTime = `+${timeDiff.toFixed(0)}ms`
+                                                } else {
+                                                    relativeTime = `+${(timeDiff / 1000).toFixed(2)}s`
+                                                }
+                                            } catch (e) {
+                                                relativeTime = 'N/A'
+                                            }
+                                        }
+
+                                        // Calculate duration from previous event
+                                        let durationFromPrev = ''
+                                        if (index > 0 && events[index - 1].timestamp && event.timestamp) {
+                                            try {
+                                                const prevEventTime = timestampToMs(events[index - 1].timestamp)
+                                                const currEventTime = timestampToMs(event.timestamp)
+                                                const diff = currEventTime - prevEventTime
+
+                                                if (diff < 1000) {
+                                                    durationFromPrev = `${diff.toFixed(0)}ms`
+                                                } else {
+                                                    durationFromPrev = `${(diff / 1000).toFixed(2)}s`
+                                                }
+                                            } catch (e) {
+                                                durationFromPrev = ''
+                                            }
+                                        }
+
+                                        const [isExpanded, setIsExpanded] = useState(false)
+
+                                        return (
+                                            <div
+                                                key={index}
+                                                className="relative pl-6 pb-4 border-l-2 border-brand-main-500 last:border-0"
+                                            >
+                                                <div className={cn("absolute left-[-5px] top-0 w-2.5 h-2.5 rounded-full", border, bg)} />
+
+                                                {/* Duration indicator between events */}
+                                                {durationFromPrev && (
+                                                    <div className="absolute left-[-2px] top-6 text-[10px] text-white/30 font-mono">
+                                                        ↓ {durationFromPrev}
+                                                    </div>
+                                                )}
+
+                                                <div className={cn("rounded-lg p-4 border cursor-pointer transition-colors", bg, border, "hover:bg-opacity-30")}>
+                                                    <div className="flex items-center justify-between mb-2">
+                                                        <div className="flex items-center gap-2">
+                                                            <Icon className={cn("w-4 h-4", color)} />
+                                                            <span className={cn("font-medium text-sm", color)}>{event.name}</span>
                                                         </div>
-                                                    ))}
+                                                        <div className="flex items-center gap-3">
+                                                            <span className="text-xs font-mono text-white/50">{relativeTime}</span>
+                                                            <span className="text-[10px] font-mono text-white/30">
+                                                                {formatTimestamp(event.timestamp).split(" ")[1]}
+                                                            </span>
+                                                            {event.attributes && Object.keys(event.attributes).length > 0 && (
+                                                                <button
+                                                                    onClick={() => setIsExpanded(!isExpanded)}
+                                                                    className="text-white/40 hover:text-white/70"
+                                                                >
+                                                                    {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    </div>
+
+                                                    {isExpanded && event.attributes && Object.keys(event.attributes).length > 0 && (
+                                                        <div className="mt-3 pt-3 border-t border-white/10">
+                                                            <div className="text-xs text-white/50 mb-2">Event Attributes:</div>
+                                                            <div className="bg-brand-main-700/30 rounded p-2">
+                                                                <JsonViewer data={event.attributes} />
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             </div>
-                                        </div>
-                                    ))}
+                                        )
+                                    })}
                                 </div>
                             ) : (
                                 <div className="flex flex-col items-center justify-center h-32 text-zinc-500 gap-2">

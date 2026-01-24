@@ -2,13 +2,14 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useRef, useEffect } from 'react'
 import { streamLogs } from '@/server/logs'
 import type { RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
-import { LogsTable } from '@/components/logs/logs-table'
+import { LogsConsole } from '@/components/logs/logs-console'
 import { LogsControls } from '@/components/logs/logs-controls'
 import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { useStreamingQuery } from '@/hooks/use-streaming-query'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
+import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
 // URL search params schema
 const logsSearchSchema = z.object({
@@ -121,7 +122,7 @@ function Logs() {
             }
         },
         getItemId: (log) => log.correlationId,
-        getItemTimestamp: (log) => log.timestamp?.seconds ? Number(log.timestamp.seconds) * 1000 : 0,
+        getItemTimestamp: (log) => log.timestamp?.seconds ? (typeof log.timestamp.seconds === 'bigint' ? safeBigIntToNumber(log.timestamp.seconds) : Number(log.timestamp.seconds)) * 1000 : 0,
         queryOptions: {
             staleTime: isLiveMode ? 0 : 30000, // In live mode, always refetch; in historical mode, cache for 30s
         }
@@ -163,7 +164,7 @@ function Logs() {
         return [...logs]
             .filter(log => {
                 if (!log.timestamp?.seconds) return false
-                const logTime = Number(log.timestamp.seconds) * 1000
+                const logTime = (typeof log.timestamp.seconds === 'bigint' ? safeBigIntToNumber(log.timestamp.seconds) : Number(log.timestamp.seconds)) * 1000
                 if (isLiveMode) {
                     return logTime >= fromTime
                 } else {
@@ -171,8 +172,8 @@ function Logs() {
                 }
             })
             .sort((a, b) => {
-                const aTime = a.timestamp?.seconds ? Number(a.timestamp.seconds) * 1000 : 0
-                const bTime = b.timestamp?.seconds ? Number(b.timestamp.seconds) * 1000 : 0
+                const aTime = a.timestamp?.seconds ? (typeof a.timestamp.seconds === 'bigint' ? safeBigIntToNumber(a.timestamp.seconds) : Number(a.timestamp.seconds)) * 1000 : 0
+                const bTime = b.timestamp?.seconds ? (typeof b.timestamp.seconds === 'bigint' ? safeBigIntToNumber(b.timestamp.seconds) : Number(b.timestamp.seconds)) * 1000 : 0
                 return bTime - aTime
             })
     }, [logs, stableFrom, stableTo, isLiveMode])
@@ -181,12 +182,12 @@ function Logs() {
     const showLoading = !isLiveMode && (isLoading || isFetching) && logs.length === 0
 
     return (
-        <div className="flex flex-col h-full w-full">
+        <div className="flex flex-col h-screen w-full overflow-hidden">
             <LogsControls isLoading={showLoading} onRefresh={() => {
                 refetch({ cancelRefetch: false })
             }} />
-            <div className="flex-1 min-h-0 h-full  overflow-hidden flex flex-col">
-                <LogsTable
+            <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                <LogsConsole
                     pageLogs={sortedLogs}
                     isLiveMode={isLiveMode}
                     isLoading={showLoading}

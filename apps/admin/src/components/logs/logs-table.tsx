@@ -9,25 +9,27 @@ import dayjs from 'dayjs'
 import { useState, useRef, useEffect } from 'react'
 import { ProviderDisplay } from '../providers/provider-icon'
 import { cn } from '@everstack/utils/functions/cn'
+import { capitalize } from '@everstack/utils/functions/capitalize'
 import { Check } from 'lucide-react'
 import { NavigationButtons } from '../common/navigation-buttons'
 import { Route } from '@/routes/observability/logs'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
 import { useNavigate } from '@tanstack/react-router'
 import { ExternalLink } from 'lucide-react'
+import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
 const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle, Badge, Button, Tooltip, TooltipProvider } = ui
 
 // Format milliseconds to human-readable
 function formatLatency(ms: number | bigint): string {
-    const num = typeof ms === 'bigint' ? Number(ms) : ms
+    const num = typeof ms === 'bigint' ? safeBigIntToNumber(ms) : ms
     if (num < 1000) return `${num}ms`
     return `${(num / 1000).toFixed(2)}s`
 }
 
 // Format tokens with comma separators
 function formatTokens(tokens: number | bigint): string {
-    const num = typeof tokens === 'bigint' ? Number(tokens) : tokens
+    const num = typeof tokens === 'bigint' ? safeBigIntToNumber(tokens) : tokens
     return num.toLocaleString()
 }
 
@@ -130,11 +132,11 @@ export const LogsTable = ({
             const logStart = currentLog.firstTimestamp
                 ? new Date(currentLog.firstTimestamp)
                 : currentLog.timestamp
-                    ? new Date(Number(currentLog.timestamp.seconds) * 1000)
+                    ? new Date((typeof currentLog.timestamp.seconds === 'bigint' ? safeBigIntToNumber(currentLog.timestamp.seconds) : Number(currentLog.timestamp.seconds)) * 1000)
                     : new Date()
 
             const logEnd = currentLog.timestamp
-                ? new Date(Number(currentLog.timestamp.seconds) * 1000)
+                ? new Date((typeof currentLog.timestamp.seconds === 'bigint' ? safeBigIntToNumber(currentLog.timestamp.seconds) : Number(currentLog.timestamp.seconds)) * 1000)
                 : new Date()
 
             // Add 5 minute buffer on each side to ensure trace is captured
@@ -188,38 +190,43 @@ export const LogsTable = ({
         {
             id: 'time',
             header: 'Time',
-            width: 'minmax(120px, 0.8fr)',
+            width: 150,
+            minWidth: 120,
             render: (log: RequestLog) => (
                 <span className='text-sm text-white/70'>
                     {formatRelativeTime(log.timestamp)}
                 </span>
             ),
         },
-
         {
             id: 'provider',
             header: 'Provider',
-            width: 'minmax(100px, 0.7fr)',
+            width: 140,
+            minWidth: 120,
             render: (log: RequestLog) => (
-                <div className='text-white/90 border border-white/10 rounded-sm px-2 py-1 flex items-center gap-2'>
-                    <div className='size-4 flex items-center justify-center'>
-                        <ProviderDisplay isActive={log.status === 'success'} providerName={log.provider || 'N/A'} />
-                    </div>
-                    <div className={cn('text-white/90 text-xs')}>
-                        {log.provider.toUpperCase() || 'UNKNOWN'}
-                    </div>
+                <div className='inline-flex items-center gap-2 bg-brand-main-800/50 border border-brand-main-600/30 rounded-md px-2.5 py-1 w-fit'>
+                    <ProviderDisplay
+                        providerName={log.provider || 'N/A'}
+                        isActive={false}
+                        useImage={true}
+                    />
+                    <span className='text-xs text-white/90 font-medium'>
+                        {capitalize(log.provider || 'N/A')}
+                    </span>
                 </div>
             ),
         },
         {
             id: 'model',
             header: 'Model',
-            width: 'minmax(150px, 1fr)',
+            width: 250,
+            minWidth: 180,
+            maxWidth: 350,
             render: (log: RequestLog) => (
-                <div className='flex items-center gap-2'>
-                    <span className='break-words text-sm'>{log.servedModel || log.model || 'N/A'}</span>
+                <div className='flex items-center gap-2 max-w-full overflow-hidden'>
+                    <span className='break-words text-sm truncate'>{log.servedModel || log.model || 'N/A'}</span>
                     {log.fallbackOccurred && (
-                        <Badge variant='warning' className='text-[10px] px-1.5 py-0'>
+                        <Badge variant='warning' className='text-[10px] px-1.5 py-0 flex-shrink-0'>
                             FALLBACK
                         </Badge>
                     )}
@@ -229,7 +236,8 @@ export const LogsTable = ({
         {
             id: 'latency',
             header: 'Latency',
-            width: 'minmax(80px, 0.5fr)',
+            width: 110,
+            minWidth: 90,
             render: (log: RequestLog) => (
                 <span className='font-mono text-sm'>{formatLatency(log.latencyMs)}</span>
             ),
@@ -237,7 +245,8 @@ export const LogsTable = ({
         {
             id: 'tokens',
             header: 'Tokens',
-            width: 'minmax(80px, 0.6fr)',
+            width: 110,
+            minWidth: 90,
             render: (log: RequestLog) => (
                 <span className='font-mono text-sm'>
                     {log.totalTokens > 0 ? formatTokens(log.totalTokens) : '-'}
@@ -247,7 +256,8 @@ export const LogsTable = ({
         {
             id: 'cost',
             header: 'Cost',
-            width: 'minmax(80px, 0.6fr)',
+            width: 110,
+            minWidth: 90,
             render: (log: RequestLog) => (
                 <span className='font-mono text-sm'>
                     {log.cost > 0 ? formatCost(log.cost) : '-'}
@@ -257,7 +267,8 @@ export const LogsTable = ({
         {
             id: 'status',
             header: 'Status',
-            width: 'minmax(80px, 0.5fr)',
+            width: 110,
+            minWidth: 90,
             render: (log: RequestLog) => (
                 <Badge variant={log.status.toLowerCase() === 'success' ? 'success' : log.status === 'error' ? 'error' : 'warning'} className='text-xs'>
                     {log.status.toUpperCase()}
@@ -318,18 +329,16 @@ export const LogsTable = ({
                         ) : null}
                     </div>}
                 minTableWidth='900px'
-                renderRow={(log, columns) => (
-                    <>
-                        {columns.map((column, colIdx) => (
-                            <div
-                                key={colIdx}
-                                className={`px-4 py-1 flex items-center text-white/90 min-w-0 ${column.className || ''}`}
-                            >
-                                {column.render ? column.render(log) : null}
-                            </div>
-                        ))}
-                    </>
-                )}
+                renderRow={(log, columns) =>
+                    columns.map((column, colIdx) => (
+                        <div
+                            key={colIdx}
+                            className={`px-4 py-1 flex items-center text-white/90 min-w-0 ${column.className || ''}`}
+                        >
+                            {column.render ? column.render(log) : null}
+                        </div>
+                    ))
+                }
                 onScrollNearEnd={fetchNextPage}
                 isLoadingMore={isFetchingMore}
             />
@@ -402,13 +411,15 @@ export const LogsTable = ({
                                     <div className='grid grid-cols-3 gap-3 text-sm'>
                                         <div className='space-y-1'>
                                             <div className='text-white/50 text-xs'>Provider</div>
-                                            <div className='border border-white/10 rounded-sm px-2 py-1 flex items-center gap-2 w-fit'>
-                                                <div className='size-4 flex items-center justify-center'>
-                                                    <ProviderDisplay isActive={currentLog.status === 'success'} providerName={currentLog.provider || 'UNKNOWN'} />
-                                                </div>
-                                                <div className='text-white/90 text-xs'>
-                                                    {currentLog.provider.toUpperCase() || 'UNKNOWN'}
-                                                </div>
+                                            <div className='inline-flex items-center gap-2 bg-brand-main-800/50 border border-brand-main-600/30 rounded-md px-2.5 py-1 w-fit'>
+                                                <ProviderDisplay
+                                                    providerName={currentLog.provider || 'N/A'}
+                                                    isActive={false}
+                                                    useImage={true}
+                                                />
+                                                <span className='text-xs text-white/90 font-medium'>
+                                                    {capitalize(currentLog.provider || 'N/A')}
+                                                </span>
                                             </div>
                                         </div>
                                         <div className='space-y-1'>
@@ -465,7 +476,7 @@ export const LogsTable = ({
                                             <div className='text-white/50 text-xs'>End</div>
                                             <div className='text-white/90 font-mono text-xs'>
                                                 {currentLog.timestamp ?
-                                                    dayjs(new Date(Number(currentLog.timestamp.seconds) * 1000).toISOString()).format('YYYY-MM-DD HH:mm:ss')
+                                                    dayjs(new Date((typeof currentLog.timestamp.seconds === 'bigint' ? safeBigIntToNumber(currentLog.timestamp.seconds) : Number(currentLog.timestamp.seconds)) * 1000).toISOString()).format('YYYY-MM-DD HH:mm:ss')
                                                     : 'N/A'}
                                             </div>
                                         </div>

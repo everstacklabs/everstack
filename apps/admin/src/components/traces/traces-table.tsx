@@ -1,7 +1,7 @@
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { Iconify, Loader2, ui } from '@everstack/ui'
-import { toast } from '@everstack/ui/components'
+import { Loader, toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { useState, useRef, useEffect } from 'react'
@@ -12,51 +12,85 @@ import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
 import { TraceSheet } from './trace-sheet'
 import { useQuery } from '@tanstack/react-query'
 import { getTrace } from '@/server/traces'
+import {
+    formatDuration,
+    formatCost,
+    truncateText,
+    safeJsonParse
+} from '@/utils/trace-formatters'
+import { ProviderDisplay } from '../providers/provider-icon'
+import { capitalize } from '@everstack/utils/functions/capitalize'
 
 const { Sheet, SheetHeader, SheetContent, SheetTitle, Badge, Tooltip, TooltipProvider } = ui
 
-// Format milliseconds or nanoseconds to human-readable
-function formatDuration(duration: number | bigint): string {
-    const num = typeof duration === 'bigint' ? Number(duration) : duration
-    // Duration is in nanoseconds from OTEL
-    const ms = num / 1_000_000
-    if (ms < 1000) return `${ms.toFixed(0)}ms`
-    return `${(ms / 1000).toFixed(2)}s`
+// Get method from trace input (Chat, Embeddings, Completions)
+function getMethod(trace: Trace): string {
+    // Check if it's an embedding based on output format
+    if (trace.traceOutput) {
+        const output = safeJsonParse<any>(trace.traceOutput, null)
+        if (output && (output.dimension || output.magnitude || output.hash)) {
+            return 'Embeddings'
+        }
+        if (typeof trace.traceOutput === 'string' && trace.traceOutput.includes('dim')) {
+            return 'Embeddings'
+        }
+    }
+
+    // Default to Chat for most LLM requests
+    return 'Chat'
 }
 
-// Truncate text for preview
-function truncateText(text: string, maxLength: number = 50): string {
-    if (!text) return 'N/A'
-    if (text.length <= maxLength) return text
-    return `${text.substring(0, maxLength)}...`
+// Get syntax type indicator for content
+function getSyntaxIndicator(content: string): string {
+    if (!content) return ''
+
+    const parsed = safeJsonParse<any>(content, null)
+    if (parsed) {
+        if (Array.isArray(parsed)) return '[Array]'
+        if (typeof parsed === 'object') return '[JSON]'
+    }
+    return '[Text]'
+}
+
+// Get tags from metadata
+function getTags(trace: Trace): string[] {
+    if (!trace.metadata) return []
+
+    // Look for common tag fields
+    const tags: string[] = []
+    if (trace.metadata.tags) {
+        const parsedTags = safeJsonParse<string[]>(trace.metadata.tags, [])
+        tags.push(...parsedTags)
+    }
+    if (trace.metadata.environment) {
+        tags.push(trace.metadata.environment)
+    }
+    return tags.slice(0, 3) // Limit to 3 tags
 }
 
 // Extract first message from input JSON
 function getInputPreview(traceInput: string): string {
     if (!traceInput) return 'N/A'
-    try {
-        const messages = JSON.parse(traceInput)
-        if (Array.isArray(messages) && messages.length > 0) {
-            const firstMsg = messages[0]
-            let content = firstMsg.content || ''
 
-            // Handle content being an object or array
-            if (typeof content === 'object' && content !== null) {
-                if (Array.isArray(content)) {
-                    // Handle array of content blocks
-                    content = content.map(block => block.text || block.content || JSON.stringify(block)).join(' ')
-                } else {
-                    // Handle single content object
-                    content = content.text || content.content || JSON.stringify(content)
-                }
+    const messages = safeJsonParse<any[]>(traceInput, [])
+    if (Array.isArray(messages) && messages.length > 0) {
+        const firstMsg = messages[0]
+        let content = firstMsg.content || ''
+
+        // Handle content being an object or array
+        if (typeof content === 'object' && content !== null) {
+            if (Array.isArray(content)) {
+                // Handle array of content blocks
+                content = content.map(block => block.text || block.content || JSON.stringify(block)).join(' ')
+            } else {
+                // Handle single content object
+                content = content.text || content.content || JSON.stringify(content)
             }
-
-            return truncateText(String(content), 60)
         }
-        return truncateText(traceInput, 60)
-    } catch {
-        return truncateText(traceInput, 60)
+
+        return truncateText(String(content), 100)
     }
+    return truncateText(traceInput, 100)
 }
 
 // Extract first choice from output JSON (handles both chat and embedding outputs)
@@ -67,13 +101,12 @@ function getOutputPreview(traceOutput: string, isEmbedding: boolean = false): st
     if (isEmbedding || traceOutput.includes('dim') || traceOutput.includes('Embedding')) {
         // Check if it's already a formatted string like "[1536 dim, ‖v‖=1.00, hash:abc123]"
         if (traceOutput.startsWith('[') && traceOutput.includes('dim')) {
-            return truncateText(traceOutput, 60)
+            return truncateText(traceOutput, 100)
         }
     }
 
-    try {
-        const parsed = JSON.parse(traceOutput)
-
+    const parsed = safeJsonParse<any>(traceOutput, null)
+    if (parsed) {
         // Check if this is an embedding output (has dimension/magnitude/hash)
         if (parsed.dimension || parsed.magnitude || parsed.hash) {
             const dim = parsed.dimension || 'N/A'
@@ -98,19 +131,10 @@ function getOutputPreview(traceOutput: string, isEmbedding: boolean = false): st
                 }
             }
 
-            return truncateText(String(content), 60)
+            return truncateText(String(content), 100)
         }
-        return truncateText(traceOutput, 60)
-    } catch {
-        return truncateText(traceOutput, 60)
     }
-}
-
-// Format cost
-function formatCost(cost: number): string {
-    if (!cost || cost === 0) return '-'
-    if (cost < 0.0001) return '<$0.0001'
-    return `$${cost.toFixed(4)}`
+    return truncateText(traceOutput, 100)
 }
 
 export const TracesTable = ({
@@ -121,6 +145,7 @@ export const TracesTable = ({
     isLiveMode,
     fetchNextPage,
     isFetchingMore,
+    error,
 }: {
     pageTraces: Trace[],
     isLoading?: boolean,
@@ -130,6 +155,7 @@ export const TracesTable = ({
     fetchNextPage?: () => void,
     hasMore?: boolean,
     isFetchingMore?: boolean,
+    error?: Error | null,
 }) => {
     const navigate = Route.useNavigate()
     const selectedTraceId = selectedTraceIdProp || null
@@ -248,7 +274,9 @@ export const TracesTable = ({
         {
             id: 'status',
             header: '',
-            width: '20px',
+            width: 40,
+            minWidth: 40,
+            maxWidth: 40,
             render: (trace: Trace) => {
                 // Determine error status based on root span status only
                 // errorCount includes non-critical errors (like cache misses) which shouldn't mark the trace as failed
@@ -267,7 +295,8 @@ export const TracesTable = ({
         {
             id: 'time',
             header: 'Time',
-            width: 'minmax(120px, 0.8fr)',
+            width: 150,
+            minWidth: 120,
             render: (trace: Trace) => (
                 <span className='text-sm text-white/70'>
                     {formatRelativeTime(trace.startTime)}
@@ -277,55 +306,110 @@ export const TracesTable = ({
         {
             id: 'duration',
             header: 'Duration',
-            width: 'minmax(100px, 0.6fr)',
+            width: 120,
+            minWidth: 100,
             render: (trace: Trace) => (
                 <span className='font-mono text-sm'>{formatDuration(trace.totalDuration)}</span>
             ),
         },
         {
-            id: 'spans',
-            header: 'Spans',
-            width: 'minmax(80px, 0.5fr)',
+            id: 'provider',
+            header: 'Provider',
+            width: 140,
+            minWidth: 120,
             render: (trace: Trace) => (
-                <span className='font-mono text-sm'>{trace.spanCount}</span>
+                <div className='inline-flex items-center gap-1.5 bg-brand-main-700/50 border border-brand-main-500 rounded px-2 py-1'>
+                    <ProviderDisplay
+                        providerName={trace.provider || 'N/A'}
+                        isActive={false}
+                        useImage={true}
+                        size='sm'
+                    />
+                    <span className='text-xs text-white/90 font-medium'>
+                        {capitalize(trace.provider || 'N/A')}
+                    </span>
+                </div>
             ),
         },
         {
             id: 'model',
             header: 'Model',
-            width: 'minmax(300px, 1fr)',
+            width: 250,
+            minWidth: 200,
+            maxWidth: 350,
             render: (trace: Trace) => (
                 <div className='flex items-center gap-2 py-1'>
-                    <span className='break-words text-sm'>
+                    <span className='break-words text-sm truncate'>
                         {trace.servedModel || trace.llmModel || trace.requestedModel || 'N/A'}
                     </span>
                 </div>
             ),
         },
         {
+            id: 'method',
+            header: 'Method',
+            width: 110,
+            minWidth: 100,
+            render: (trace: Trace) => {
+                const method = getMethod(trace)
+                const colorClass = method === 'Chat'
+                    ? 'bg-sky-500/10 text-sky-400 border-sky-500/30'
+                    : method === 'Embeddings'
+                        ? 'bg-violet-500/10 text-violet-400 border-violet-500/30'
+                        : 'bg-zinc-500/10 text-zinc-400 border-zinc-500/30'
+
+                return (
+                    <Badge variant='outline' className={`text-xs py-0.5 ${colorClass}`}>
+                        {method}
+                    </Badge>
+                )
+            },
+        },
+        {
             id: 'input',
             header: 'Input',
-            width: 'minmax(200px, 1.5fr)',
-            render: (trace: Trace) => (
-                <span className='text-xs text-white/70 truncate'>
-                    {getInputPreview(trace.traceInput)}
-                </span>
-            ),
+            width: 300,
+            maxWidth: 400,
+            minWidth: 200,
+            resizable: true,
+            render: (trace: Trace) => {
+                const preview = getInputPreview(trace.traceInput)
+                const indicator = getSyntaxIndicator(trace.traceInput)
+                return (
+                    <div className='flex flex-col gap-0.5 max-w-full overflow-hidden'>
+                        {indicator && (
+                            <span className='text-[10px] text-white/40 font-mono truncate'>{indicator}</span>
+                        )}
+                        <span className='text-xs text-white/70 truncate block'>{preview}</span>
+                    </div>
+                )
+            },
         },
         {
             id: 'output',
             header: 'Output',
-            width: 'minmax(200px, 1.5fr)',
-            render: (trace: Trace) => (
-                <span className='text-xs text-white/70 truncate'>
-                    {getOutputPreview(trace.traceOutput)}
-                </span>
-            ),
+            width: 300,
+            maxWidth: 400,
+            minWidth: 200,
+            resizable: true,
+            render: (trace: Trace) => {
+                const preview = getOutputPreview(trace.traceOutput)
+                const indicator = getSyntaxIndicator(trace.traceOutput)
+                return (
+                    <div className='flex flex-col gap-0.5 max-w-full overflow-hidden'>
+                        {indicator && (
+                            <span className='text-[10px] text-white/40 font-mono truncate'>{indicator}</span>
+                        )}
+                        <span className='text-xs text-white/70 truncate block'>{preview}</span>
+                    </div>
+                )
+            },
         },
         {
             id: 'cost',
             header: 'Cost',
-            width: 'minmax(80px, 0.5fr)',
+            width: 110,
+            minWidth: 90,
             render: (trace: Trace) => (
                 <span className='font-mono text-xs text-white/90'>
                     {formatCost(trace.totalCost)}
@@ -333,9 +417,38 @@ export const TracesTable = ({
             ),
         },
         {
+            id: 'tags',
+            header: 'Tags',
+            width: 180,
+            minWidth: 150,
+            maxWidth: 250,
+            render: (trace: Trace) => {
+                const tags = getTags(trace)
+                if (tags.length === 0) return <span className='text-xs text-white/40'>-</span>
+
+                return (
+                    <div className='flex gap-1 flex-wrap'>
+                        {tags.slice(0, 2).map((tag, idx) => (
+                            <Badge key={idx} variant='outline' className='text-[10px] py-0 px-1.5 bg-brand-main-600/20 text-white/70 border-brand-main-500'>
+                                {tag}
+                            </Badge>
+                        ))}
+                        {tags.length > 2 && (
+                            <Tooltip content={tags.slice(2).join(', ')}>
+                                <Badge variant='outline' className='text-[10px] py-0 px-1.5 bg-brand-main-600/20 text-white/70 border-brand-main-500'>
+                                    +{tags.length - 2}
+                                </Badge>
+                            </Tooltip>
+                        )}
+                    </div>
+                )
+            },
+        },
+        {
             id: 'userId',
             header: 'User ID',
-            width: 'minmax(120px, 0.8fr)',
+            width: 140,
+            minWidth: 120,
             render: (trace: Trace) => (
                 <span className='font-mono text-xs text-white/70 truncate'>
                     {trace.userId || '-'}
@@ -357,54 +470,79 @@ export const TracesTable = ({
                 rowKey={(trace) => trace.traceId}
                 rowClassName={(trace) => trace.traceId === selectedTraceId ? 'bg-brand-secondary-500/20' : ''}
                 rowRefs={rowRefs}
-                minTableWidth='1400px'
+                minTableWidth='1800px'
                 enableVirtualization={true}
                 estimatedRowHeight={41}
                 emptyMessage={
                     <div className='flex text-sm items-center justify-center'>
-                        {hasInstanceData === false && pageTraces.length === 0 && !isLoading ? (
+                        {/* State 1: Error State */}
+                        {error ? (
                             <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
-                                <Iconify.Icon icon="tabler:database-off" className='size-12 text-white/30' />
+                                <AlertCircle className='size-12 text-rose-400' />
                                 <div className='space-y-1'>
-                                    <div className='text-white/90 font-semibold'>Welcome to Everstack Traces</div>
+                                    <div className='text-white/90 font-semibold'>Error Loading Traces</div>
                                     <div className='text-white/50 text-xs max-w-md'>
-                                        Start sending requests through your gateway to see traces appear here in real-time.
+                                        {error.message || 'An unexpected error occurred while loading traces.'}
                                     </div>
                                 </div>
                             </div>
-                        ) : pageTraces.length === 0 ? (
-                            isLiveMode ? (
-                                <div className='flex items-center justify-center space-x-2'>
-                                    <Loader2 className='w-4 h-4 animate-spin text-white/70' />
-                                    <span className='text-white/70'>Listening for traces...</span>
+                        ) : /* State 2: Empty/Onboarding State - First time user, no data yet */
+                            hasInstanceData === false && pageTraces.length === 0 && !isLoading ? (
+                                <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
+                                    <Iconify.Icon icon="tabler:database-off" className='size-12 text-white/30' />
+                                    <div className='space-y-1'>
+                                        <div className='text-white/90 font-semibold'>Welcome to Everstack Traces</div>
+                                        <div className='text-white/50 text-xs max-w-md'>
+                                            Start sending requests through your gateway to see traces appear here in real-time.
+                                        </div>
+                                    </div>
+                                    <div className='mt-2 p-3 bg-brand-main-900/50 rounded-lg border border-brand-main-600/30 max-w-lg'>
+                                        <div className='text-white/70 text-xs text-left space-y-2'>
+                                            <div className='font-semibold text-white/90'>Getting Started:</div>
+                                            <ol className='list-decimal list-inside space-y-1 text-white/60'>
+                                                <li>Configure your API key in the gateway settings</li>
+                                                <li>Send your first request through the gateway</li>
+                                                <li>Watch your traces appear here automatically</li>
+                                            </ol>
+                                        </div>
+                                    </div>
                                 </div>
-                            ) : (
-                                isLoading ? (
-                                    <div className='flex items-center justify-center space-x-2'>
-                                        <Loader2 className='w-4 h-4 animate-spin text-white/70' />
-                                        <span className='text-white/70'>Loading traces...</span>
-                                    </div>
-                                ) : (
-                                    <div className='flex items-center justify-center space-x-2'>
-                                        <span className='text-white/70'>No traces found for this time range.</span>
-                                    </div>
-                                )
-                            )
-                        ) : null}
+                            ) : /* State 3: Listening State - Waiting for traces */
+                                pageTraces.length === 0 ? (
+                                    isLiveMode ? (
+                                        <div className='flex items-center justify-center space-x-2'>
+                                            <Loader2 className='size-4 animate-spin text-brand-main-100' />
+                                            <span className='text-brand-main-100 font-normal'>Listening for traces...</span>
+                                        </div>
+                                    ) : isLoading ? (
+                                        <div className='flex items-center justify-center space-x-2'>
+                                            <Loader2 className='size-4 animate-spin text-brand-main-100' />
+                                            <span className='text-brand-main-100 font-normal'>Loading traces...</span>
+                                        </div>
+                                    ) : (
+                                        <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
+                                            <Iconify.Icon icon="tabler:search-off" className='size-10 text-white/30' />
+                                            <div className='space-y-1'>
+                                                <div className='text-white/90 font-semibold'>No traces found</div>
+                                                <div className='text-white/50 text-xs max-w-md'>
+                                                    No traces found for the selected time range. Try adjusting your filters or time range.
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )
+                                ) : null}
                     </div>
                 }
-                renderRow={(trace, columns) => (
-                    <>
-                        {columns.map((column, colIdx) => (
-                            <div
-                                key={colIdx}
-                                className={`px-4 py-1 flex items-center text-white/90 min-w-0 ${column.className || ''}`}
-                            >
-                                {column.render ? column.render(trace) : null}
-                            </div>
-                        ))}
-                    </>
-                )}
+                renderRow={(trace, columns) =>
+                    columns.map((column, colIdx) => (
+                        <div
+                            key={colIdx}
+                            className={`px-4 py-1 flex items-center text-white/90 min-w-0 ${column.className || ''}`}
+                        >
+                            {column.render ? column.render(trace) : null}
+                        </div>
+                    ))
+                }
                 onScrollNearEnd={fetchNextPage}
                 isLoadingMore={isFetchingMore}
             />

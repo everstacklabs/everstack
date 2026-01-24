@@ -34,6 +34,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
+	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
+	internalevents "github.com/everstacklabs/everstack/internal/events"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	domain "github.com/everstacklabs/everstack/internal/lib/domain"
@@ -388,6 +390,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		ctx = context.WithValue(ctx, contextkeys.FeaturesConfig, config.Features)
 	}
 
+	// Initialize runtime config service for hot-reload configuration
+	// This service caches config in memory and subscribes to update events
+	var runtimeConfigEventBus internalevents.Bus
+	var runtimeConfigSvc *rtconfig.Service
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		runtimeConfigEventBus = internalevents.NewInMemoryBus()
+		runtimeConfigSvc = rtconfig.NewService(initRes.Primary.RW, runtimeConfigEventBus)
+		if err := runtimeConfigSvc.Start(ctx); err != nil {
+			logger.Warnf("runtime_config: failed to start service, using static config: %v", err)
+		} else {
+			ctx = context.WithValue(ctx, contextkeys.RuntimeConfigService, runtimeConfigSvc)
+			logger.Info("runtime_config: service started with hot-reload support")
+		}
+	}
+
 	// Initialize encryption service for API key encryption/decryption
 	// Use the same secret as API key hashing (already loaded by viper)
 	apiKeySecret := apikeylib.GetSecret()
@@ -706,7 +723,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			"config": "cmd/config/gateway/schemas/config.json",
 			"models": "cmd/config/gateway/schemas/models.json",
 		}
-		cfgServer, err := configsvc.CreateServerWithSchemas(schemaFiles)
+		var cfgServer *configsvc.Server
+		var err error
+		// Use DB-enabled server if database is available (for runtime config management)
+		// If runtime config service is available, use the shared event bus for hot-reload
+		if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+			if runtimeConfigEventBus != nil {
+				cfgServer, err = configsvc.CreateServerWithSchemasDBAndEventBus(schemaFiles, initRes.Primary.RW, runtimeConfigEventBus)
+			} else {
+				cfgServer, err = configsvc.CreateServerWithSchemasAndDB(schemaFiles, initRes.Primary.RW)
+			}
+		} else {
+			cfgServer, err = configsvc.CreateServerWithSchemas(schemaFiles)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize config validation service: %w", err)
 		}

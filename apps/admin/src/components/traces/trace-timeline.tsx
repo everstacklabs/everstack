@@ -6,6 +6,7 @@ import { Loader2, ChevronDown, ChevronRight, Maximize2 } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { cn } from '@everstack/utils/functions/cn'
 import { Route } from '@/routes/observability/traces'
+import { formatDuration } from '@/utils/trace-formatters'
 
 const { Tooltip, TooltipProvider, Button } = ui
 
@@ -13,14 +14,6 @@ interface TraceTimelineProps {
     traceId: string
     onSpanHover?: (spanId: string | undefined) => void
     selectedSpanId?: string
-}
-
-// Format duration from nanoseconds
-function formatDuration(duration: number | bigint): string {
-    const num = typeof duration === 'bigint' ? Number(duration) : duration
-    const ms = num / 1_000_000
-    if (ms < 1000) return `${ms.toFixed(0)}ms`
-    return `${(ms / 1000).toFixed(2)}s`
 }
 
 // Get color based on status
@@ -102,7 +95,10 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
 
     // Calculate position and width as percentages
     const totalDuration = Number(endTime - startTime)
-    const spanStart = span.timestamp ? (BigInt(span.timestamp.seconds) * BigInt(1_000_000_000) + BigInt(span.timestamp.nanos)) : BigInt(0)
+    const spanStart = span.timestamp ? (
+        (typeof span.timestamp.seconds === 'bigint' ? span.timestamp.seconds : BigInt(span.timestamp.seconds || 0)) * BigInt(1_000_000_000) +
+        (typeof span.timestamp.nanos === 'bigint' ? span.timestamp.nanos : BigInt(span.timestamp.nanos || 0))
+    ) : BigInt(0)
     const relativeStart = Number(spanStart - startTime) / totalDuration
     const spanDuration = typeof span.duration === 'bigint' ? span.duration : BigInt(span.duration || 0)
     const spanWidth = Number(spanDuration) / totalDuration
@@ -439,12 +435,18 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
 
     // Calculate timeline bounds (convert protobuf Timestamp to nanoseconds)
     const timestamps = spans
-        .map(s => s.timestamp ? (BigInt(s.timestamp.seconds) * BigInt(1_000_000_000) + BigInt(s.timestamp.nanos)) : BigInt(0))
+        .map(s => s.timestamp ? (
+            (typeof s.timestamp.seconds === 'bigint' ? s.timestamp.seconds : BigInt(s.timestamp.seconds || 0)) * BigInt(1_000_000_000) +
+            (typeof s.timestamp.nanos === 'bigint' ? s.timestamp.nanos : BigInt(s.timestamp.nanos || 0))
+        ) : BigInt(0))
         .filter(t => t > BigInt(0))
 
     const startTime = timestamps.length > 0 ? timestamps.reduce((min, t) => t < min ? t : min) : BigInt(0)
     const endTimes = spans.map(s => {
-        const ts = s.timestamp ? (BigInt(s.timestamp.seconds) * BigInt(1_000_000_000) + BigInt(s.timestamp.nanos)) : BigInt(0)
+        const ts = s.timestamp ? (
+            (typeof s.timestamp.seconds === 'bigint' ? s.timestamp.seconds : BigInt(s.timestamp.seconds || 0)) * BigInt(1_000_000_000) +
+            (typeof s.timestamp.nanos === 'bigint' ? s.timestamp.nanos : BigInt(s.timestamp.nanos || 0))
+        ) : BigInt(0)
         const duration = typeof s.duration === 'bigint' ? s.duration : BigInt(s.duration || 0)
         return ts + duration
     })

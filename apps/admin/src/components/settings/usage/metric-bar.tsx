@@ -44,4 +44,58 @@ export function MetricBar({ label, value, limit, unit = '', description, formatt
     const displayValue = formatter ? formatter(value) : unit === '$' ? formatCurrency(value) : formatValue(value)
     const displayLimit = formatter ? formatter(limit) : unit === '$' ? formatCurrency(limit) : isUnlimited ? '∞' : formatValue(limit)
 
+    return (
+        <div className="space-y-2">
+            {/* Header */}
+            <div className="flex items-baseline justify-between">
+                <div className="flex-1">
+                    <div className="text-sm font-medium text-white">{label}</div>
+                    {description && (
+                        <div className="text-xs text-white/40 mt-0.5">{description}</div>
+                    )}
+                </div>
+                <div className="text-right">
+                    <div className="text-lg font-semibold font-mono text-white">
+                        {displayValue}
+                    </div>
+                    <div className="text-xs text-white/40">
+                        of {displayLimit}
+                    </div>
+                </div>
+            </div>
+
+            {/* Progress Bar with Limit Marker */}
+            <div className="relative h-2">
+                {/* Background */}
+                <div className="absolute inset-0 rounded-full bg-white/5 ring-1 ring-inset ring-white/10" />
+
+                {/* Progress */}
+                <div
+                    className={cn(
+                        "absolute inset-y-0 left-0 rounded-full transition-all duration-500",
+                        barColor
+                    )}
+                    style={{ width: `${isUnlimited ? 100 : percentage}%`, opacity: isUnlimited ? 0.3 : 1 }}
+                />
+
+                {/* Limit Marker - vertical line at 100% */}
+                {!isUnlimited && (
+                    <div className="absolute -inset-y-0.5 w-0.5 h-3 bg-brand-main-300" style={{ left: '95%', transform: 'translateX(-1px)' }}>
+                    </div>
+                )}
+            </div>
+
+            {/* Stats */}
+            <div className="flex items-center justify-between text-xs">
+                <span className="text-white/40">
+                    {isUnlimited ? 'Unlimited' : `${percentage.toFixed(1)}% used`}
+                </span>
+                {!isUnlimited && (
+                    <span className="text-white/40">
+                        {formatter ? formatter(limit - value) : unit === '$' ? formatCurrency(Math.max(0, limit - value)) : formatValue(Math.max(0, limit - value))} remaining
+                    </span>
+                )}
+            </div>
+        </div>
+    )
 }

@@ -1,0 +1,42 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+
+/* 
+@theme {
+  --color-fd-background: oklch(0.141 0.005 285.823);
+  --color-fd-foreground: oklch(0.958 0.02 292.22);
+  --color-fd-muted: oklch(0.1456 0.0088 273.8726);
+  --color-fd-muted-foreground: hsla(0, 0%, 70%, 0.8);
+  --color-fd-popover: oklch(0.958 0.02 292.22);
+  --color-fd-popover-foreground: oklch(0.25 0.138 281.71);
+  --color-fd-card: oklch(0.1456 0.0088 273.8726);
+  --color-fd-card-foreground: oklch(0.958 0.02 292.22);
+  --color-fd-border: hsla(0, 0%, 40%, 20%);
+  --color-fd-primary: hsl(0, 0%, 98%);
+  --color-fd-primary-foreground: oklch(0.958 0.02 292.22);
+  --color-fd-secondary: hsl(0, 0%, 12.9%);
+  --color-fd-secondary-foreground: hsl(0, 0%, 92%);
+  --color-fd-accent: oklch(0.622 0.197 286.55);
+  --color-fd-accent-foreground: hsl(0, 0%, 92%);
+  --color-fd-ring: hsl(0, 0%, 54.9%);
+}
+
+.dark {
+  --color-fd-background: oklch(0.141 0.005 285.823);
+  --color-fd-foreground: oklch(0.958 0.02 292.22);
+  --color-fd-muted: oklch(0.1456 0.0088 273.8726);
+  --color-fd-muted-foreground: hsla(0, 0%, 70%, 0.8);
+  --color-fd-popover: oklch(0.958 0.02 292.22);
+  --color-fd-popover-foreground: oklch(0.25 0.138 281.71);
+  --color-fd-card: oklch(0.1456 0.0088 273.8726);
+  --color-fd-card-foreground: oklch(0.958 0.02 292.22);
+  --color-fd-border: hsla(0, 0%, 40%, 20%);
+  --color-fd-primary: hsl(0, 0%, 98%);
+  --color-fd-primary-foreground: oklch(0.958 0.02 292.22);
+  --color-fd-secondary: hsl(0, 0%, 12.9%);
+  --color-fd-secondary-foreground: hsl(0, 0%, 92%);
+  --color-fd-accent: oklch(0.622 0.197 286.55);
+  --color-fd-accent-foreground: hsl(0, 0%, 92%);
+  --color-fd-ring: hsl(0, 0%, 54.9%);
+}  */
