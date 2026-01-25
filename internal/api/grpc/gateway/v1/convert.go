@@ -39,8 +39,58 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 				parts = append(parts, gw.ContentPart{Type: "image_url", ImageURL: &u})
 			}
 		}
-		out.Messages = append(out.Messages, gw.NewMessage(mapRoleFromProto(m.GetRole()), parts...))
+		msg := gw.NewMessage(mapRoleFromProto(m.GetRole()), parts...)
+		// Convert tool calls if present
+		for _, tc := range m.GetToolCalls() {
+			msg.ToolCalls = append(msg.ToolCalls, gw.ToolCall{
+				ID:   tc.GetId(),
+				Type: tc.GetType(),
+				Function: gw.ToolCallFunction{
+					Name:      tc.GetFunction().GetName(),
+					Arguments: tc.GetFunction().GetArguments(),
+				},
+			})
+		}
+		// Convert tool_call_id if present
+		if tcID := m.GetToolCallId(); tcID != "" {
+			msg.ToolCallID = tcID
+		}
+		out.Messages = append(out.Messages, msg)
 	}
+
+	// Convert tools
+	for _, t := range in.GetTools() {
+		tool := gw.ToolDefinition{
+			Type: t.GetType(),
+			Function: gw.ToolFunctionDef{
+				Name:        t.GetFunction().GetName(),
+				Description: t.GetFunction().GetDescription(),
+			},
+		}
+		// Convert parameters from Struct to map
+		if params := t.GetFunction().GetParameters(); params != nil {
+			tool.Function.Parameters = params.AsMap()
+		}
+		out.Tools = append(out.Tools, tool)
+	}
+
+	// Convert tool_choice
+	if tc := in.GetToolChoice(); tc != nil {
+		switch choice := tc.GetChoice().(type) {
+		case *gatewaypb.ToolChoice_Mode:
+			// String mode: "auto", "none", "required"
+			out.ToolChoice = choice.Mode
+		case *gatewaypb.ToolChoice_SpecificTool:
+			// Specific tool selection
+			out.ToolChoice = map[string]interface{}{
+				"type": choice.SpecificTool.GetType(),
+				"function": map[string]interface{}{
+					"name": choice.SpecificTool.GetFunction().GetName(),
+				},
+			}
+		}
+	}
+
 	return out
 }
 
@@ -164,6 +214,21 @@ func toProtoMessage(m gw.Message) *gatewaypb.Message {
 			}
 		}
 		pm.Content = append(pm.Content, cp)
+	}
+	// Convert tool calls if present
+	for _, tc := range m.ToolCalls {
+		pm.ToolCalls = append(pm.ToolCalls, &gatewaypb.ToolCall{
+			Id:   tc.ID,
+			Type: tc.Type,
+			Function: &gatewaypb.ToolCallFunction{
+				Name:      tc.Function.Name,
+				Arguments: tc.Function.Arguments,
+			},
+		})
+	}
+	// Convert tool_call_id if present
+	if m.ToolCallID != "" {
+		pm.ToolCallId = m.ToolCallID
 	}
 	return pm
 }

@@ -21,6 +21,7 @@ import (
 	configsvc "github.com/everstacklabs/everstack/internal/api/grpc/config/v1"
 	events "github.com/everstacklabs/everstack/internal/api/grpc/events/v1"
 	everstackv1 "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
+	functions "github.com/everstacklabs/everstack/internal/api/grpc/functions/v1"
 	gateway "github.com/everstacklabs/everstack/internal/api/grpc/gateway/v1"
 	logs "github.com/everstacklabs/everstack/internal/api/grpc/logs/v1"
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
@@ -747,6 +748,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Register ApiKey gRPC service with same context (for CQRS access)
 	apikeyServer := api_key.CreateServerWithContext(ctx)
 	if err := apis.RegisterService(ctx, apikeyServer); err != nil {
+		return nil, err
+	}
+
+	// Register Functions gRPC service (for serverless function management)
+	functionsServer := functions.CreateServerWithContext(ctx)
+	if err := apis.RegisterService(ctx, functionsServer); err != nil {
 		return nil, err
 	}
 

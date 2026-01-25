@@ -19,6 +19,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
+	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -36,6 +37,7 @@ import (
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	gatewayconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"github.com/jmoiron/sqlx"
 	"go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"google.golang.org/grpc"
@@ -69,6 +71,9 @@ type Server struct {
 	otelProvider *sdklog.LoggerProvider
 	// Cached OTEL logger (created once, reused for all requests)
 	otelLogger log.Logger
+
+	// Tool loop manager for serverless function execution
+	toolLoop *toolloop.LoopManager
 
 	mu sync.RWMutex
 }
@@ -104,6 +109,24 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 		otelLogger = otelProvider.Logger("everstack-gateway")
 	}
 
+	// Initialize tool loop manager if DB is available
+	var toolLoopMgr *toolloop.LoopManager
+	if dbAny := ctx.Value(contextkeys.PrimaryDB); dbAny != nil {
+		if db, ok := dbAny.(*sqlx.DB); ok {
+			// Check if tool loop is enabled via context or features
+			toolLoopEnabled := true // Enabled by default if DB is available
+			if enabledAny := ctx.Value(contextkeys.ToolLoopEnabled); enabledAny != nil {
+				if enabled, ok := enabledAny.(bool); ok {
+					toolLoopEnabled = enabled
+				}
+			}
+			toolLoopMgr = toolloop.NewLoopManager(db, toolLoopEnabled)
+			if toolLoopMgr.IsEnabled() {
+				logger.Info("gateway: tool loop manager initialized")
+			}
+		}
+	}
+
 	s := &Server{
 		cfg:               cfg,
 		feat:              features,
@@ -112,6 +135,7 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 		dbSamplingConfigs: make(map[string]gw.SamplingParams),
 		otelProvider:      otelProvider,
 		otelLogger:        otelLogger,
+		toolLoop:          toolLoopMgr,
 	}
 
 	// Try to load providers from database first (if repos available in context)
@@ -893,4 +917,46 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 	}
 
 	return nil
+}
+
+// GetToolLoopManager returns the tool loop manager for serverless function execution.
+func (s *Server) GetToolLoopManager() *toolloop.LoopManager {
+	return s.toolLoop
+}
+
+// GetOrganizationID returns the organization ID from the license monitor.
+// This is the tenant ID for the gateway instance (single-tenant per gateway).
+func (s *Server) GetOrganizationID() string {
+	if s.ctx == nil {
+		return ""
+	}
+
+	if monitorAny == nil {
+		return ""
+	}
+
+	return ""
+}
+
+// ShouldExecuteToolLoop checks if the response contains tool calls that need execution.
+func (s *Server) ShouldExecuteToolLoop(resp *gw.ChatCompletionResponse) bool {
+	if s.toolLoop == nil {
+		return false
+	}
+	return s.toolLoop.ShouldExecuteToolLoop(resp)
+}
+
+// ExecuteToolLoop runs the tool execution loop and returns messages to append.
+func (s *Server) ExecuteToolLoop(ctx context.Context, tenantID, requestID, correlationID string, resp *gw.ChatCompletionResponse) ([]gw.Message, error) {
+	if s.toolLoop == nil || !s.toolLoop.IsEnabled() {
+		return nil, nil
+	}
+
+	execCtx := &toolloop.ExecutionContext{
+		RequestID:     requestID,
+		TenantID:      tenantID,
+		CorrelationID: correlationID,
+	}
+
+	return s.toolLoop.ExecuteToolLoop(ctx, execCtx, resp)
 }

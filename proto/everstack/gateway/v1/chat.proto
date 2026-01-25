@@ -26,9 +26,48 @@ message ContentPart {
   }
 }
 
+// Tool call function details
+message ToolCallFunction {
+  string name = 1;
+  string arguments = 2; // JSON string of arguments
+}
+
+// Tool call made by the assistant
+message ToolCall {
+  string id = 1;
+  string type = 2; // "function"
+  ToolCallFunction function = 3;
+}
+
+// Tool definition for chat requests
+message ToolFunctionDef {
+  string name = 1;
+  string description = 2;
+  google.protobuf.Struct parameters = 3; // JSON Schema
+}
+
+message Tool {
+  string type = 1; // "function"
+  ToolFunctionDef function = 2;
+}
+
+// Tool choice can be "auto", "none", "required", or a specific tool
+message ToolChoice {
+  oneof choice {
+    string mode = 1; // "auto", "none", "required"
+    Tool specific_tool = 2; // specific tool to use
+  }
+}
+
 message Message {
   Role role = 1;
   repeated ContentPart content = 2;
+  // Tool calls made by assistant (when role=assistant)
+  repeated ToolCall tool_calls = 3;
+  // Tool call ID this message responds to (when role=tool)
+  string tool_call_id = 4;
+  // Optional name for tool responses
+  string name = 5;
 }
 
 message SamplingParams {
@@ -82,6 +121,15 @@ message ChatCompletionRequest {
 
   // Optional per-call metadata/tags
   google.protobuf.Struct metadata = 6;
+
+  // Tools available for the model to call
+  repeated Tool tools = 7;
+
+  // Controls how the model uses tools: "auto", "none", "required", or specific tool
+  ToolChoice tool_choice = 8;
+
+  // Whether to run parallel tool calls (default: true)
+  optional bool parallel_tool_calls = 9;
 }
 
 message FallbackInfo {

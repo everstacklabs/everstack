@@ -105,6 +105,10 @@ func NewAPI(
 		cfg := apiConfigFromCtx(ctx)
 		handler := gw
 
+		// Apply OpenAI compatibility transformation FIRST before grpc-gateway processes the request
+		// This converts OpenAI format (content as string) to proto format (content as array of ContentPart)
+		handler = withOpenAICompatTransform(handler)
+
 		// Check if SSE is enabled - prefer RuntimeConfigService for hot-reload support
 		var runtimeConfigSvc *rtconfig.Service
 		if svcAny := ctx.Value(contextkeys.RuntimeConfigService); svcAny != nil {
@@ -422,6 +426,8 @@ func jsonCompatForConnectPaths(next http.Handler, gw http.Handler) http.Handler 
 				switch {
 				case strings.HasSuffix(p, "/ChatCompletion"):
 					mapped = "/v1/chat/completions"
+					// Transform chat request: convert OpenAI format to proto format
+					r = transformChatCompletionRequest(r)
 				case strings.HasSuffix(p, "/Embeddings"):
 					mapped = "/v1/embeddings"
 					// Transform embeddings request: extract text from messages if input is empty
@@ -438,6 +444,140 @@ func jsonCompatForConnectPaths(next http.Handler, gw http.Handler) http.Handler 
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// withOpenAICompatTransform wraps a handler with OpenAI compatibility transformation.
+// It transforms chat completion and embeddings requests from OpenAI format to proto format.
+func withOpenAICompatTransform(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Only transform POST requests with JSON content to chat/embeddings endpoints
+		if r.Method == http.MethodPost && strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+			switch r.URL.Path {
+			case "/v1/chat/completions":
+				r = transformChatCompletionRequest(r)
+			case "/v1/embeddings":
+				r = transformEmbeddingsRequest(r)
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// transformChatCompletionRequest transforms an OpenAI-compatible chat completion request
+// to the proto format expected by grpc-gateway. The main transformation is converting
+// messages.content from a simple string to an array of ContentPart objects.
+func transformChatCompletionRequest(r *http.Request) *http.Request {
+	if r.Body == nil {
+		return r
+	}
+
+	// Read the body
+	bodyBytes, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	if err != nil {
+		// Restore original body and return
+		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		return r
+	}
+
+	// Parse JSON
+	var reqData map[string]interface{}
+	if err := json.Unmarshal(bodyBytes, &reqData); err != nil {
+		// Not valid JSON, restore and return
+		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		return r
+	}
+
+	modified := false
+
+	// Transform messages: convert string content to array of ContentPart objects
+	if messages, ok := reqData["messages"].([]interface{}); ok {
+		for i, msg := range messages {
+			msgMap, ok := msg.(map[string]interface{})
+			if !ok {
+				continue
+			}
+
+			// Transform role from OpenAI format to proto enum format
+			if role, ok := msgMap["role"].(string); ok {
+				protoRole := mapRoleToProtoEnum(role)
+				if protoRole != role {
+					msgMap["role"] = protoRole
+					modified = true
+				}
+			}
+
+			// Transform content: if it's a string, convert to ContentPart array
+			if content, ok := msgMap["content"].(string); ok {
+				// Convert string content to array of ContentPart
+				msgMap["content"] = []map[string]interface{}{
+					{
+						"type": "text",
+						"text": content,
+					},
+				}
+				modified = true
+			} else if contentArr, ok := msgMap["content"].([]interface{}); ok {
+				// Content is already an array, ensure each part has the right format
+				for j, part := range contentArr {
+					if partMap, ok := part.(map[string]interface{}); ok {
+						// If it's a simple text part with just "text" key, normalize it
+						if _, hasType := partMap["type"]; !hasType {
+							if text, hasText := partMap["text"].(string); hasText {
+								partMap["type"] = "text"
+								partMap["text"] = text
+								modified = true
+							}
+						}
+						contentArr[j] = partMap
+					}
+				}
+				msgMap["content"] = contentArr
+			}
+
+			messages[i] = msgMap
+		}
+		reqData["messages"] = messages
+	}
+
+	// Transform tool_choice: if it's a simple string, keep it in the "mode" field
+	if toolChoice, ok := reqData["tool_choice"].(string); ok {
+		reqData["tool_choice"] = map[string]interface{}{
+			"mode": toolChoice,
+		}
+		modified = true
+	}
+
+	if modified {
+		// Re-serialize
+		newBody, err := json.Marshal(reqData)
+		if err == nil {
+			bodyBytes = newBody
+		}
+	}
+
+	// Restore body with possibly modified content
+	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	r.ContentLength = int64(len(bodyBytes))
+	return r
+}
+
+// mapRoleToProtoEnum converts OpenAI role strings to proto enum format
+func mapRoleToProtoEnum(role string) string {
+	switch strings.ToLower(role) {
+	case "system":
+		return "ROLE_SYSTEM"
+	case "user":
+		return "ROLE_USER"
+	case "assistant":
+		return "ROLE_ASSISTANT"
+	case "function":
+		return "ROLE_FUNCTION"
+	case "tool":
+		return "ROLE_TOOL"
+	default:
+		return role
+	}
 }
 
 // transformEmbeddingsRequest transforms an embeddings request to extract text from messages

@@ -40,4 +40,6 @@ const (
 	CloudPublicKey
 	// RuntimeConfigService stores the runtime config service for hot-reload configuration.
 	RuntimeConfigService
+	// ToolLoopEnabled stores whether the tool loop feature is enabled.
+	ToolLoopEnabled
 )

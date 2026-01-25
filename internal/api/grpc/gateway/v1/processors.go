@@ -742,6 +742,71 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	requestedModel := model // Store for fallback tracking
 	resp, err := gw.HandleChat(ctx, base.router, norm)
+
+	// Tool Loop: Execute serverless functions if response contains tool calls
+	// This loop continues until the LLM returns a response without tool calls
+	// or the maximum iteration limit is reached
+	toolLoopIterations := 0
+	maxToolLoopIterations := 10 // Safety limit to prevent infinite loops
+	toolLoopOrgID := base.GetOrganizationID()
+
+	for err == nil && base.ShouldExecuteToolLoop(&resp) && toolLoopIterations < maxToolLoopIterations {
+		toolLoopIterations++
+
+		toolCallCount := 0
+		if len(resp.Choices) > 0 {
+			toolCallCount = len(resp.Choices[0].Message.ToolCalls)
+		}
+
+		logger.WithFields(
+			"correlation_id", correlationID,
+			"iteration", toolLoopIterations,
+			"tool_calls", toolCallCount,
+		).Info("gateway: executing tool loop iteration")
+
+		// Execute tools and get result messages
+		toolMessages, toolErr := base.ExecuteToolLoop(ctx, toolLoopOrgID, correlationID, correlationID, &resp)
+		if toolErr != nil {
+			logger.WithFields(
+				"correlation_id", correlationID,
+				"error", toolErr.Error(),
+			).Warn("gateway: tool loop execution failed, continuing with error in response")
+		}
+
+		if len(toolMessages) == 0 {
+			// No tool messages to add, break the loop
+			break
+		}
+
+		// Append tool messages (assistant message with tool_calls + tool results) to conversation
+		norm.Messages = append(norm.Messages, toolMessages...)
+
+		// Clear tool_choice after first tool execution to allow the LLM to respond with text
+		// If tool_choice was "required", the LLM would keep calling tools forever
+		norm.ToolChoice = nil
+
+		// Re-invoke the LLM with the updated conversation
+		resp, err = gw.HandleChat(ctx, base.router, norm)
+
+		// Add telemetry for tool loop iteration
+		span.AddEvent("tool_loop_iteration", trace.WithAttributes(
+			attribute.Int("iteration", toolLoopIterations),
+			attribute.Int("tool_messages_added", len(toolMessages)),
+		))
+	}
+
+	if toolLoopIterations > 0 {
+		logger.WithFields(
+			"correlation_id", correlationID,
+			"total_iterations", toolLoopIterations,
+		).Info("gateway: tool loop completed")
+
+		span.SetAttributes(
+			attribute.Int("tool_loop.iterations", toolLoopIterations),
+			attribute.Bool("tool_loop.executed", true),
+		)
+	}
+
 	if err == nil {
 		// Success - process response with tracing
 		respStart := time.Now()

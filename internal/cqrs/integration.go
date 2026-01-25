@@ -8,6 +8,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/commands"
 	apiKeyHandler "github.com/everstacklabs/everstack/internal/commands/handlers/api_key"
+	functionsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/functions"
 	chatHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	embeddingHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/embedding"
 	lbHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/load_balancer"
@@ -17,6 +18,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	queryPkg "github.com/everstacklabs/everstack/internal/query"
 	apiKeyQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
+	functionsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	lbStatsHandler "github.com/everstacklabs/everstack/internal/query/handlers/gateway/load_balancer"
 	modelConfigHandler "github.com/everstacklabs/everstack/internal/query/handlers/gateway/models"
 	logsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/logs"
@@ -165,6 +167,7 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 	// API key commands are transactional; only on Postgres/memory
 	if s.ConnType == database.TypePostgres || s.ConnType == database.TypeMemory {
 		s.CommandBus.RegisterHandler(apiKeyHandler.NewApiKeyCommandHandler())
+		s.CommandBus.RegisterHandler(functionsHandler.NewFunctionsCommandHandler())
 	}
 
 	// Register query handlers (only if we have a database connection)
@@ -206,6 +209,10 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyQueryHandler(db))
 			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyByHashQueryHandler(db))
 			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewListApiKeysQueryHandler(db))
+			// Functions query handlers for serverless functions management
+			s.QueryBus.RegisterHandler(functionsQueryHandler.NewFunctionsQueryHandler(db))
+			s.QueryBus.RegisterHandler(functionsQueryHandler.NewFunctionByNameQueryHandler(db))
+			s.QueryBus.RegisterHandler(functionsQueryHandler.NewListFunctionsQueryHandler(db))
 		}
 	}
 

@@ -58,8 +58,10 @@ func (p *Provider) SupportsModel(model string) bool {
 
 // OpenAI Chat API payloads
 type oaChatMessage struct {
-	Role    string          `json:"role"`
-	Content []oaContentPart `json:"content"`
+	Role       string          `json:"role"`
+	Content    []oaContentPart `json:"content,omitempty"`
+	ToolCalls  []oaToolCall    `json:"tool_calls,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
 }
 
 type oaContentPart struct {
@@ -68,9 +70,33 @@ type oaContentPart struct {
 	ImageURL any    `json:"image_url,omitempty"`
 }
 
+type oaToolCall struct {
+	ID       string             `json:"id"`
+	Type     string             `json:"type"`
+	Function oaToolCallFunction `json:"function"`
+}
+
+type oaToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type oaTool struct {
+	Type     string        `json:"type"`
+	Function oaToolFuncDef `json:"function"`
+}
+
+type oaToolFuncDef struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description,omitempty"`
+	Parameters  map[string]interface{} `json:"parameters,omitempty"`
+}
+
 type oaChatRequest struct {
 	Model               string                 `json:"model"`
 	Messages            []oaChatMessage        `json:"messages"`
+	Tools               []oaTool               `json:"tools,omitempty"`
+	ToolChoice          interface{}            `json:"tool_choice,omitempty"`
 	Temperature         float64                `json:"temperature,omitempty"`
 	TopP                float64                `json:"top_p,omitempty"`
 	MaxTokens           int                    `json:"max_tokens,omitempty"`
@@ -89,8 +115,9 @@ type oaStreamOptions struct {
 type oaChatChoice struct {
 	Index   int `json:"index"`
 	Message struct {
-		Role    string      `json:"role"`
-		Content interface{} `json:"content"` // string or []parts
+		Role      string         `json:"role"`
+		Content   interface{}    `json:"content"` // string or []parts or null
+		ToolCalls []oaToolCall   `json:"tool_calls,omitempty"`
 	} `json:"message"`
 	FinishReason string `json:"finish_reason"`
 }
@@ -120,21 +147,46 @@ type oaChatResponse struct {
 func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 	msgs := make([]oaChatMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
-		parts := make([]oaContentPart, 0, len(m.Content))
-		for _, c := range m.Content {
-			switch c.Type {
-			case "text":
-				if c.Text != nil {
-					parts = append(parts, oaContentPart{Type: "text", Text: *c.Text})
-				}
-			case "image_url":
-				if c.ImageURL != nil {
-					parts = append(parts, oaContentPart{Type: "image_url", ImageURL: map[string]string{"url": *c.ImageURL}})
+		msg := oaChatMessage{Role: string(m.Role)}
+
+		// Convert content parts
+		if len(m.Content) > 0 {
+			parts := make([]oaContentPart, 0, len(m.Content))
+			for _, c := range m.Content {
+				switch c.Type {
+				case "text":
+					if c.Text != nil {
+						parts = append(parts, oaContentPart{Type: "text", Text: *c.Text})
+					}
+				case "image_url":
+					if c.ImageURL != nil {
+						parts = append(parts, oaContentPart{Type: "image_url", ImageURL: map[string]string{"url": *c.ImageURL}})
+					}
 				}
 			}
+			msg.Content = parts
 		}
-		msgs = append(msgs, oaChatMessage{Role: string(m.Role), Content: parts})
+
+		// Convert tool calls (from assistant messages)
+		for _, tc := range m.ToolCalls {
+			msg.ToolCalls = append(msg.ToolCalls, oaToolCall{
+				ID:   tc.ID,
+				Type: tc.Type,
+				Function: oaToolCallFunction{
+					Name:      tc.Function.Name,
+					Arguments: tc.Function.Arguments,
+				},
+			})
+		}
+
+		// Convert tool_call_id (for tool response messages)
+		if m.ToolCallID != "" {
+			msg.ToolCallID = m.ToolCallID
+		}
+
+		msgs = append(msgs, msg)
 	}
+
 	// Set store=true if metadata is provided (required by OpenAI API)
 	store := len(req.Metadata) > 0
 
@@ -155,15 +207,9 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 		}
 		// Ensure max_tokens is not sent for these models
 		maxTokens = 0
-	} else {
-		// For other models, if max_completion_tokens is set, we can send it (some newer models support both)
-		// But to be safe and follow the error message "Use 'max_completion_tokens' instead",
-		// we should probably stick to max_tokens for older models unless explicitly requested.
-		// However, if the user explicitly set MaxCompletionTokens, we should probably send it.
-		// Let's send both if both are set, or just the one that is set.
 	}
 
-	return oaChatRequest{
+	oaReq := oaChatRequest{
 		Model:               req.Model,
 		Messages:            msgs,
 		Temperature:         req.Sampling.Temperature,
@@ -175,6 +221,25 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 		Store:               store,
 		Metadata:            req.Metadata,
 	}
+
+	// Convert tools
+	for _, t := range req.Tools {
+		oaReq.Tools = append(oaReq.Tools, oaTool{
+			Type: t.Type,
+			Function: oaToolFuncDef{
+				Name:        t.Function.Name,
+				Description: t.Function.Description,
+				Parameters:  t.Function.Parameters,
+			},
+		})
+	}
+
+	// Convert tool_choice
+	if req.ToolChoice != nil {
+		oaReq.ToolChoice = req.ToolChoice
+	}
+
+	return oaReq
 }
 
 func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
@@ -408,9 +473,23 @@ func (p *Provider) toGatewayChatResponse(oa oaChatResponse) gw.ChatCompletionRes
 				}
 			}
 		}
+
+		// Convert tool calls from response
+		var toolCalls []gw.ToolCall
+		for _, tc := range c.Message.ToolCalls {
+			toolCalls = append(toolCalls, gw.ToolCall{
+				ID:   tc.ID,
+				Type: tc.Type,
+				Function: gw.ToolCallFunction{
+					Name:      tc.Function.Name,
+					Arguments: tc.Function.Arguments,
+				},
+			})
+		}
+
 		choices = append(choices, gw.Choice{
 			Index:        c.Index,
-			Message:      gw.Message{Role: gw.RoleAssistant, Content: parts},
+			Message:      gw.Message{Role: gw.RoleAssistant, Content: parts, ToolCalls: toolCalls},
 			FinishReason: c.FinishReason,
 		})
 	}

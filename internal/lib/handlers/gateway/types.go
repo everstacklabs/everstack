@@ -24,10 +24,25 @@ type ContentPart struct {
 	FunctionCall *string `json:"function_call,omitempty"`
 }
 
+// ToolCall represents a tool call from the model.
+type ToolCall struct {
+	ID       string           `json:"id"`
+	Type     string           `json:"type"` // "function"
+	Function ToolCallFunction `json:"function"`
+}
+
+// ToolCallFunction contains the function name and arguments.
+type ToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"` // JSON string
+}
+
 // Message represents a chat message with potentially multi-part content (text, images, etc.).
 type Message struct {
-	Role    MessageRole   `json:"role"`
-	Content []ContentPart `json:"content"`
+	Role       MessageRole   `json:"role"`
+	Content    []ContentPart `json:"content"`
+	ToolCalls  []ToolCall    `json:"tool_calls,omitempty"`  // Tool calls from assistant
+	ToolCallID string        `json:"tool_call_id,omitempty"` // For tool response messages
 }
 
 // SamplingParams configures how models should sample tokens.
@@ -75,13 +90,28 @@ type ChoiceDelta struct {
 	FinishReason string  `json:"finish_reason,omitempty"`
 }
 
+// ToolDefinition defines a tool that the model can use.
+type ToolDefinition struct {
+	Type     string               `json:"type"` // "function"
+	Function ToolFunctionDef      `json:"function"`
+}
+
+// ToolFunctionDef defines a function that can be called.
+type ToolFunctionDef struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description,omitempty"`
+	Parameters  map[string]interface{} `json:"parameters,omitempty"` // JSON Schema
+}
+
 // ChatCompletionRequest is the normalized chat request shape across providers.
 type ChatCompletionRequest struct {
-	Model    string                 `json:"model"`
-	Messages []Message              `json:"messages"`
-	Sampling SamplingParams         `json:"sampling,omitempty"`
-	Stream   bool                   `json:"stream,omitempty"`
-	Metadata map[string]interface{} `json:"metadata,omitempty"`
+	Model      string                 `json:"model"`
+	Messages   []Message              `json:"messages"`
+	Tools      []ToolDefinition       `json:"tools,omitempty"`       // Available tools
+	ToolChoice interface{}            `json:"tool_choice,omitempty"` // "auto", "none", or specific tool
+	Sampling   SamplingParams         `json:"sampling,omitempty"`
+	Stream     bool                   `json:"stream,omitempty"`
+	Metadata   map[string]interface{} `json:"metadata,omitempty"`
 }
 
 // ChatCompletionResponse is the normalized non-streaming response shape.
