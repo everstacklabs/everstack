@@ -3,10 +3,12 @@ import { getTraceByID } from '@/server/traces'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { ui } from '@everstack/ui'
 import { Loader2, ChevronDown, ChevronRight, Maximize2 } from 'lucide-react'
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { cn } from '@everstack/utils/functions/cn'
 import { Route } from '@/routes/observability/traces'
 import { formatDuration } from '@/utils/trace-formatters'
+import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
+import { categoryTimelineColors, categoryLabels } from '@/utils/span-display-helpers'
 
 const { Tooltip, TooltipProvider, Button } = ui
 
@@ -93,6 +95,10 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
     const isSelected = selectedSpanId === span.spanId
     const navigate = Route.useNavigate()
 
+    // Get display configuration for this span
+    const displayConfig = useMemo(() => getSpanDisplayConfig(span), [span])
+    const timelineColors = categoryTimelineColors[displayConfig.category]
+
     // Calculate position and width as percentages
     const totalDuration = Number(endTime - startTime)
     const spanStart = span.timestamp ? (
@@ -128,11 +134,12 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
     const headerHeight = 32 // Height of duration header bar (8 * 4 = 32px)
     const topPosition = rowIndex * rowHeight + headerHeight
 
-    const color = getStatusColor(span.statusCode)
-    const borderColor = getStatusBorderColor(span.statusCode)
+    // Use category-based colors for timeline bars, but override with status for errors
+    const isError = span.statusCode === 'ERROR'
+    const color = isError ? getStatusColor(span.statusCode) : timelineColors.fill
+    const borderColor = isError ? getStatusBorderColor(span.statusCode) : timelineColors.border
 
     // Extract enhanced observability data
-    const stepNumber = span.spanAttributes?.['span.step']
     const nodeName = span.spanAttributes?.['span.node']
     const observationType = span.spanAttributes?.['observation.type']
 
@@ -242,15 +249,17 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                         <div className="w-4" /> // Spacer for alignment
                     )}
 
-                    {/* Step badge */}
-                    {stepNumber && (
-                        <span className="inline-flex items-center justify-center min-w-[24px] h-5 px-1.5 rounded bg-brand-main-500/50 text-brand-main-300 font-semibold text-[10px]">
-                            #{stepNumber}
-                        </span>
-                    )}
+                    {/* Category indicator */}
+                    <span
+                        className="inline-flex items-center justify-center w-1.5 h-1.5 rounded-full flex-shrink-0"
+                        style={{ backgroundColor: timelineColors.fill }}
+                    />
 
-                    {/* Span name */}
-                    <span className="truncate text-white/80 font-medium">{span.spanName}</span>
+                    {/* Span name (formatted) */}
+                    <span className="truncate text-white/80 font-medium">{displayConfig.title}</span>
+                    {displayConfig.subtitle && (
+                        <span className="truncate text-white/50 text-[10px]">{displayConfig.subtitle}</span>
+                    )}
                 </div>
             </div>
 
@@ -267,10 +276,17 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                 <TooltipProvider>
                     <Tooltip content={
                         <div className="p-2 space-y-1">
-                            {stepNumber && (
-                                <div className="text-xs font-semibold text-brand-main-300">Step #{stepNumber}</div>
+                            <div className="font-semibold text-sm">{displayConfig.title}</div>
+                            {displayConfig.subtitle && (
+                                <div className="text-xs text-white/80">{displayConfig.subtitle}</div>
                             )}
-                            <div className="font-semibold text-sm">{span.spanName}</div>
+                            <div className="flex items-center gap-1 text-xs">
+                                <span
+                                    className="inline-flex items-center justify-center w-2 h-2 rounded-full"
+                                    style={{ backgroundColor: timelineColors.fill }}
+                                />
+                                <span style={{ color: timelineColors.border }}>{categoryLabels[displayConfig.category]}</span>
+                            </div>
                             {nodeName && (
                                 <div className="text-xs text-purple-300">Node: {nodeName}</div>
                             )}

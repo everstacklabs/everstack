@@ -17,6 +17,8 @@ type LogPayload struct {
 	RateLimit   map[string]interface{} `json:"rate_limit,omitempty"`
 	System      map[string]interface{} `json:"system,omitempty"`
 	Logging     map[string]interface{} `json:"logging,omitempty"`
+	Function    map[string]interface{} `json:"function,omitempty"`
+	Workflow    map[string]interface{} `json:"workflow,omitempty"`
 }
 
 // PayloadBuilder helps construct structured payloads using a fluent API
@@ -189,6 +191,84 @@ func (pb *PayloadBuilder) WithLogging(category, phase, severity, caller, message
 	return pb
 }
 
+// WithFunction adds function execution context
+func (pb *PayloadBuilder) WithFunction(functionID, functionName, runtime, backend, executionMode string, durationMs int64) *PayloadBuilder {
+	pb.payload.Function = map[string]interface{}{
+		"function.id":             functionID,
+		"function.name":           functionName,
+		"function.runtime":        runtime,
+		"function.backend":        backend,
+		"function.execution_mode": executionMode,
+		"function.duration_ms":    durationMs,
+	}
+	return pb
+}
+
+// WithFunctionOutput adds function stdout/stderr (truncated to 2KB each)
+func (pb *PayloadBuilder) WithFunctionOutput(stdout, stderr string) *PayloadBuilder {
+	if pb.payload.Function == nil {
+		pb.payload.Function = make(map[string]interface{})
+	}
+
+	// Truncate to 2KB to avoid oversized logs
+	const maxOutputLen = 2048
+	if len(stdout) > maxOutputLen {
+		stdout = stdout[:maxOutputLen] + "... (truncated)"
+	}
+	if len(stderr) > maxOutputLen {
+		stderr = stderr[:maxOutputLen] + "... (truncated)"
+	}
+
+	pb.payload.Function["function.stdout"] = stdout
+	pb.payload.Function["function.stderr"] = stderr
+	return pb
+}
+
+// WithFunctionError adds function error details
+func (pb *PayloadBuilder) WithFunctionError(errorType, errorMsg string) *PayloadBuilder {
+	if pb.payload.Function == nil {
+		pb.payload.Function = make(map[string]interface{})
+	}
+	pb.payload.Function["function.error_type"] = errorType
+	pb.payload.Function["function.error"] = errorMsg
+	return pb
+}
+
+// WithFunctionSuccess adds function success status and result summary
+func (pb *PayloadBuilder) WithFunctionSuccess(success bool) *PayloadBuilder {
+	if pb.payload.Function == nil {
+		pb.payload.Function = make(map[string]interface{})
+	}
+	pb.payload.Function["function.success"] = success
+	return pb
+}
+
+// WithWorkflowExecution adds workflow execution context
+func (pb *PayloadBuilder) WithWorkflowExecution(executionID, workflowID, correlationID, tenantID string) *PayloadBuilder {
+	pb.payload.Workflow = map[string]interface{}{
+		"workflow.execution_id": executionID,
+		"workflow.id":           workflowID,
+		"workflow.correlation":  correlationID,
+		"workflow.tenant_id":    tenantID,
+	}
+	return pb
+}
+
+// WithWorkflowNode adds per-node execution details to workflow context
+func (pb *PayloadBuilder) WithWorkflowNode(nodeID, nodeType, nodeLabel string, durationMs int64, data map[string]string) *PayloadBuilder {
+	if pb.payload.Workflow == nil {
+		pb.payload.Workflow = make(map[string]interface{})
+	}
+	pb.payload.Workflow["workflow.node.id"] = nodeID
+	pb.payload.Workflow["workflow.node.type"] = nodeType
+	pb.payload.Workflow["workflow.node.label"] = nodeLabel
+	pb.payload.Workflow["workflow.node.duration_ms"] = durationMs
+	for k, v := range data {
+		pb.payload.Workflow["workflow.node.data."+k] = v
+	}
+	return pb
+}
+
 // Build serializes the payload to a JSON string
 // Returns empty string if serialization fails
 func (pb *PayloadBuilder) Build() string {
@@ -228,6 +308,12 @@ func (pb *PayloadBuilder) Build() string {
 	}
 	if len(pb.payload.Logging) == 0 {
 		pb.payload.Logging = nil
+	}
+	if len(pb.payload.Function) == 0 {
+		pb.payload.Function = nil
+	}
+	if len(pb.payload.Workflow) == 0 {
+		pb.payload.Workflow = nil
 	}
 
 	data, err := json.Marshal(pb.payload)

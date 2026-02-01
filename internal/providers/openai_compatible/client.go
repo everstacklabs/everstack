@@ -1,6 +1,7 @@
 package openai_compatible
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -175,9 +176,152 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	return gw.NewChatResponse(openaiResp.ID, openaiResp.Model, []gw.Choice{choice}, usage), nil
 }
 
-// ChatStream implements streaming (not supported yet)
+// openaiStreamResp is the wire type for OpenAI-compatible streaming chunks.
+type openaiStreamResp struct {
+	ID      string `json:"id"`
+	Model   string `json:"model"`
+	Choices []struct {
+		Index int `json:"index"`
+		Delta struct {
+			Content string `json:"content"`
+		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+	} `json:"usage,omitempty"`
+}
+
+// ChatStream implements streaming for OpenAI-compatible providers (OpenRouter, HuggingFace, etc.).
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	return gw.ErrNotImplemented(p.name + "_chat_stream")
+	messages := make([]openaiMessage, 0, len(req.Messages))
+	for _, m := range req.Messages {
+		var textContent string
+		for _, c := range m.Content {
+			if c.Type == "text" && c.Text != nil {
+				textContent = *c.Text
+				break
+			}
+		}
+		messages = append(messages, openaiMessage{
+			Role:    string(m.Role),
+			Content: textContent,
+		})
+	}
+
+	type streamReq struct {
+		openaiChatReq
+		Stream bool `json:"stream"`
+	}
+	oReq := streamReq{
+		openaiChatReq: openaiChatReq{
+			Model:    req.Model,
+			Messages: messages,
+		},
+		Stream: true,
+	}
+	if req.Sampling.Temperature > 0 {
+		oReq.Temperature = req.Sampling.Temperature
+	}
+	if req.Sampling.MaxTokens > 0 {
+		oReq.MaxTokens = req.Sampling.MaxTokens
+	}
+
+	body, _ := json.Marshal(oReq)
+	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
+
+	authValue := p.cfg.AuthHeaderValue
+	if authValue == "" {
+		authValue = "Bearer " + p.cfg.APIKey
+	} else {
+		authValue = strings.ReplaceAll(authValue, "{api_key}", p.cfg.APIKey)
+	}
+	headerName := p.cfg.AuthHeaderName
+	if headerName == "" {
+		headerName = "Authorization"
+	}
+	httpReq.Header.Set(headerName, authValue)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	cid := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"provider", p.name,
+		"endpoint", p.cfg.BaseURL+"/chat/completions",
+		"model", req.Model,
+		"stream", true,
+		"correlation_id", cid,
+	).Info("provider stream request issued")
+
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, p.name, req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
+	if resp.StatusCode >= 400 {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("%s stream error: %s", p.name, string(bodyBytes))
+	}
+
+	reader := bufio.NewReader(resp.Body)
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			s := strings.TrimSpace(line)
+			if s == "" || !strings.HasPrefix(s, "data:") {
+				if err != nil {
+					break
+				}
+				continue
+			}
+			data := strings.TrimSpace(strings.TrimPrefix(s, "data:"))
+			if data == "[DONE]" {
+				return nil
+			}
+
+			var partial openaiStreamResp
+			if jsonErr := json.Unmarshal([]byte(data), &partial); jsonErr != nil {
+				if err != nil {
+					break
+				}
+				continue
+			}
+
+			chunk := gw.NewChatChunk(partial.ID, partial.Model, nil)
+			if partial.Usage != nil {
+				chunk.Usage = &gw.Usage{
+					PromptTokens:     partial.Usage.PromptTokens,
+					CompletionTokens: partial.Usage.CompletionTokens,
+					TotalTokens:      partial.Usage.TotalTokens,
+				}
+			}
+			for _, ch := range partial.Choices {
+				if ch.Delta.Content != "" {
+					delta := gw.ChoiceDelta{
+						Index:        ch.Index,
+						Delta:        gw.NewMessage(gw.RoleAssistant, gw.Text(ch.Delta.Content)),
+						FinishReason: ch.FinishReason,
+					}
+					chunk.Choices = append(chunk.Choices, delta)
+				}
+			}
+			if err := onChunk(chunk); err != nil {
+				return err
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // Embed generates embeddings (OpenAI-compatible format)

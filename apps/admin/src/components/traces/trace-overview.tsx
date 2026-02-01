@@ -1205,7 +1205,7 @@ function SpanDetailView({ span }: { span: Span }) {
                     </div>
                     <div>
                         <p className="text-xs text-zinc-400">Trace ID</p>
-                        <p className="text-sm font-mono text-zinc-200 truncate">{span.traceId.slice(0, 16)}...</p>
+                        <p className="text-sm font-mono text-zinc-200 truncate">{span.traceId}</p>
                     </div>
                     <div>
                         <p className="text-xs text-zinc-400">Span ID</p>

@@ -39,6 +39,7 @@ message IsolatedConfig {
   string runtime = 1;
   string code = 2;
   repeated string packages = 3;
+  string docker_host = 4;
 }
 
 // Function represents a registered serverless function
@@ -138,4 +139,14 @@ message DeleteFunctionRequest {
 message DeleteFunctionResponse {
   bool success = 1;
   string message = 2;
+}
+
+// GetIsolationStatusRequest requests the isolation backend status (empty message)
+message GetIsolationStatusRequest {}
+
+// GetIsolationStatusResponse returns isolation backend availability
+message GetIsolationStatusResponse {
+  bool available = 1;
+  string docker_host = 2;
+  string message = 3;
 }

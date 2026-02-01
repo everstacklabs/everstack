@@ -63,6 +63,15 @@ func (s *Server) RegisterGateway(ctx context.Context, mux *runtime.ServeMux, end
 }
 
 // GrpcServer wrapper methods for classic gRPC
+func (g *GrpcServer) GetIsolationStatus(ctx context.Context, req *functionspb.GetIsolationStatusRequest) (*functionspb.GetIsolationStatusResponse, error) {
+	cReq := &connect.Request[functionspb.GetIsolationStatusRequest]{Msg: req}
+	resp, err := g.base.GetIsolationStatus(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
 func (g *GrpcServer) CreateFunction(ctx context.Context, req *functionspb.CreateFunctionRequest) (*functionspb.CreateFunctionResponse, error) {
 	cReq := &connect.Request[functionspb.CreateFunctionRequest]{Msg: req}
 	resp, err := g.base.CreateFunction(ctx, cReq)

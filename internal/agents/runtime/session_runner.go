@@ -1,0 +1,195 @@
+package runtime
+
+import (
+	"context"
+	"sync/atomic"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+)
+
+// SessionRunnerConfig configures a session runner.
+type SessionRunnerConfig struct {
+	LoopConfig      LoopConfig
+	CheckpointFunc  func(ctx context.Context, state *LoopState) error
+	SteerBufferSize int // default: 8
+}
+
+// SessionRunner manages the goroutine lifecycle for a single session.
+// It is decoupled from the HTTP request lifecycle -- the goroutine outlives the request.
+type SessionRunner struct {
+	sessionID  string
+	agentID    string
+	tenantID   string
+	loop       *Loop
+	emitter    *Emitter
+	state      *LoopState
+	config     SessionRunnerConfig
+	steerCh    chan SteerMessage
+	cancelFunc context.CancelFunc
+	doneCh     chan struct{}
+	running    atomic.Bool
+	lastErr    atomic.Value // stores error
+
+	// HITL approval channels (nil when HITL not configured)
+	approvalRecvCh <-chan ApprovalRequest // approval handler reads from this
+	loopDecisionCh chan ApprovalDecision  // approval handler writes to this, loop reads
+}
+
+// NewSessionRunner creates a new session runner.
+func NewSessionRunner(
+	sessionID, agentID, tenantID string,
+	loop *Loop,
+	emitter *Emitter,
+	initialState *LoopState,
+	config SessionRunnerConfig,
+) *SessionRunner {
+	bufSize := config.SteerBufferSize
+	if bufSize <= 0 {
+		bufSize = 8
+	}
+	if initialState == nil {
+		initialState = &LoopState{}
+	}
+	return &SessionRunner{
+		sessionID: sessionID,
+		agentID:   agentID,
+		tenantID:  tenantID,
+		loop:      loop,
+		emitter:   emitter,
+		state:     initialState,
+		config:    config,
+		steerCh:   make(chan SteerMessage, bufSize),
+		doneCh:    make(chan struct{}),
+	}
+}
+
+// Start spawns the session goroutine. It runs the agentic loop and
+// checkpoints the result on completion.
+func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
+	if sr.running.Load() {
+		return
+	}
+	sr.running.Store(true)
+
+	runCtx, cancel := context.WithCancel(ctx)
+	sr.cancelFunc = cancel
+
+	// Wire steer channel into input
+	input.SteerCh = sr.steerCh
+
+	go func() {
+		defer close(sr.doneCh)
+		defer sr.running.Store(false)
+
+		sr.emitter.Emit(Event{
+			Type:      EventSessionStart,
+			SessionID: sr.sessionID,
+			Timestamp: time.Now(),
+			Data: map[string]interface{}{
+				"agent_id":  sr.agentID,
+				"tenant_id": sr.tenantID,
+			},
+		})
+
+		// Run the agentic loop
+		newState, err := sr.loop.Run(runCtx, sr.state, input)
+		if err != nil {
+			sr.lastErr.Store(err)
+			logger.WithFields(
+				"session_id", sr.sessionID,
+				"error", err.Error(),
+			).Error("session runner: loop failed")
+		}
+		sr.state = newState
+
+		// Cancel the run context now that the loop is done, before checkpointing.
+		// Checkpoint uses its own independent context so it can persist even after
+		// cancellation or timeout of the run context.
+		cancel()
+
+		// Checkpoint with an independent context so that turn data is persisted
+		// even when the run context was cancelled (user cancel, timeout, shutdown).
+		if sr.config.CheckpointFunc != nil {
+			cpCtx, cpCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cpCancel()
+			if cpErr := sr.config.CheckpointFunc(cpCtx, sr.state); cpErr != nil {
+				logger.WithFields(
+					"session_id", sr.sessionID,
+					"error", cpErr.Error(),
+				).Error("session runner: checkpoint failed")
+			}
+		}
+
+		endEvent := Event{
+			Type:      EventSessionEnd,
+			SessionID: sr.sessionID,
+			Timestamp: time.Now(),
+			Reason:    sr.state.FinishReason,
+			Usage: &UsageDelta{
+				PromptTokens:     sr.state.CumulativeUsage.PromptTokens,
+				CompletionTokens: sr.state.CumulativeUsage.CompletionTokens,
+				TotalTokens:      sr.state.CumulativeUsage.TotalTokens,
+			},
+		}
+		if err != nil {
+			endEvent.Error = err.Error()
+			endEvent.Type = EventSessionError
+		}
+		sr.emitter.Emit(endEvent)
+	}()
+}
+
+// Steer sends a message to be injected between loop iterations.
+// Returns false if the channel is full or the runner is not running.
+func (sr *SessionRunner) Steer(msg SteerMessage) bool {
+	if !sr.running.Load() {
+		return false
+	}
+	select {
+	case sr.steerCh <- msg:
+		return true
+	default:
+		return false
+	}
+}
+
+// Cancel cancels the session context. The goroutine finishes its current
+// tool call then exits.
+func (sr *SessionRunner) Cancel() {
+	if sr.cancelFunc != nil {
+		sr.cancelFunc()
+	}
+}
+
+// Wait blocks until the session goroutine exits.
+func (sr *SessionRunner) Wait() {
+	<-sr.doneCh
+}
+
+// Done returns a channel that is closed when the session goroutine exits.
+func (sr *SessionRunner) Done() <-chan struct{} {
+	return sr.doneCh
+}
+
+// IsRunning returns whether the session goroutine is active.
+func (sr *SessionRunner) IsRunning() bool {
+	return sr.running.Load()
+}
+
+// State returns a snapshot of the current loop state.
+func (sr *SessionRunner) State() LoopState {
+	if sr.state == nil {
+		return LoopState{}
+	}
+	return *sr.state
+}
+
+// LastError returns the last error from the loop, if any.
+func (sr *SessionRunner) LastError() error {
+	v := sr.lastErr.Load()
+	if v == nil {
+		return nil
+	}
+	return v.(error)
+}

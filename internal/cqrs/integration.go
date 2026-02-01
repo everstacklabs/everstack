@@ -7,16 +7,19 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/commands"
+	agentsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	apiKeyHandler "github.com/everstacklabs/everstack/internal/commands/handlers/api_key"
 	functionsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/functions"
 	chatHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	embeddingHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/embedding"
 	lbHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/load_balancer"
 	modelsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/models"
+	workflowsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/workflows"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/database/dialect"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	queryPkg "github.com/everstacklabs/everstack/internal/query"
+	agentsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	apiKeyQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
 	functionsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	lbStatsHandler "github.com/everstacklabs/everstack/internal/query/handlers/gateway/load_balancer"
@@ -27,6 +30,7 @@ import (
 	realTimeHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/real_time"
 	tracesQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	enhancedHandler "github.com/everstacklabs/everstack/internal/query/handlers/traces/enhanced"
+	workflowsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/workflows"
 	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
 	"github.com/jmoiron/sqlx"
 )
@@ -168,6 +172,8 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 	if s.ConnType == database.TypePostgres || s.ConnType == database.TypeMemory {
 		s.CommandBus.RegisterHandler(apiKeyHandler.NewApiKeyCommandHandler())
 		s.CommandBus.RegisterHandler(functionsHandler.NewFunctionsCommandHandler())
+		s.CommandBus.RegisterHandler(workflowsHandler.NewWorkflowsCommandHandler())
+		s.CommandBus.RegisterHandler(agentsHandler.NewAgentsCommandHandler())
 	}
 
 	// Register query handlers (only if we have a database connection)
@@ -213,6 +219,20 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			s.QueryBus.RegisterHandler(functionsQueryHandler.NewFunctionsQueryHandler(db))
 			s.QueryBus.RegisterHandler(functionsQueryHandler.NewFunctionByNameQueryHandler(db))
 			s.QueryBus.RegisterHandler(functionsQueryHandler.NewListFunctionsQueryHandler(db))
+			// Workflows query handlers for pipeline/workflow management
+			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewWorkflowsQueryHandler(db))
+			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewListWorkflowsQueryHandler(db))
+			// Agents query handlers for agent orchestration
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewAgentByIDQueryHandler(db))
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListAgentsQueryHandler(db))
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewSessionByIDQueryHandler(db))
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSessionsQueryHandler(db))
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewApprovalReviewByIDQueryHandler(db))
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListApprovalReviewsQueryHandler(db))
+			// Version history reads from the events table which lives in the writer's DB
+			// (ClickHouse in hybrid mode, Postgres otherwise)
+			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewWorkflowVersionHistoryQueryHandler(analyticsDB, analyticsDialect))
+			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewWorkflowAtVersionQueryHandler(analyticsDB, analyticsDialect))
 		}
 	}
 

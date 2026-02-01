@@ -1,0 +1,329 @@
+import type { NodeTypeMeta, StudioNodeType } from './types'
+
+// Default config factory functions for each node type
+export const defaultStartConfig = () => ({
+  method: 'POST',
+  path: '/v1/chat/completions',
+  headers: {},
+  systemPrompt: '',
+  inputTemplate: '',
+})
+
+export const defaultAuthConfig = () => ({
+  mode: 'api_key' as const,
+  headerName: 'Authorization',
+})
+
+export const defaultRateLimiterConfig = () => ({})
+
+export const defaultCacheConfig = () => ({
+  type: 'semantic',
+  ttl: 3600,
+  maxEntries: 1000,
+  similarityThreshold: 0.95,
+})
+
+export const defaultRouterConfig = () => ({
+  mappings: [] as Array<{ model: string; provider: string }>,
+})
+
+export const defaultLoadBalancerConfig = () => ({
+  strategy: 'router',
+  weights: [] as Array<{ provider: string; weight: number }>,
+  fallback: '',
+})
+
+export const defaultInputGuardrailsConfig = () => ({
+  piiDetection: false,
+  promptInjection: false,
+  contentFilter: false,
+})
+
+export const defaultOutputGuardrailsConfig = () => ({
+  jailbreakDetection: false,
+  hallucinationDetection: false,
+  toxicityDetection: false,
+})
+
+export const defaultProviderConfig = () => ({
+  providerType: 'openai',
+  model: 'gpt-4o',
+  baseUrl: '',
+  maxTokens: 4096,
+  functions: [] as string[],
+})
+
+export const defaultFunctionConfig = () => ({
+  functionId: '',
+  functionName: '',
+  functionMode: '',
+  parameterMappings: {} as Record<string, string>,
+  timeoutMs: 30000,
+})
+
+export const defaultResponseConfig = () => ({
+  format: 'openai',
+  streaming: true,
+  includeUsage: true,
+  includeTimings: false,
+})
+
+export const defaultHttpRequestConfig = () => ({
+  method: 'GET',
+  url: '',
+  headers: {} as Record<string, string>,
+  body: '',
+  timeoutMs: 30000,
+  responseVariable: 'response',
+})
+
+export const defaultWebhookConfig = () => ({
+  url: '',
+  method: 'POST',
+  headers: {} as Record<string, string>,
+  bodyTemplate: '',
+  retries: 3,
+  timeoutMs: 10000,
+})
+
+export const defaultIfElseConfig = () => ({
+  conditionType: 'expression' as const,
+  conditionExpression: '',
+})
+
+// Node type metadata registry - all 14 types
+export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
+  start: {
+    type: 'start',
+    label: 'Start',
+    category: 'input',
+    color: '#059669', // emerald-600
+    icon: 'lucide:play',
+    handles: [
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultStartConfig(),
+    maxInstances: 1,
+  },
+  auth: {
+    type: 'auth',
+    label: 'Auth',
+    category: 'middleware',
+    color: '#2563eb', // blue-600
+    icon: 'lucide:shield',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultAuthConfig(),
+  },
+  rateLimiter: {
+    type: 'rateLimiter',
+    label: 'Rate Limiter',
+    category: 'middleware',
+    color: '#d97706', // amber-600
+    icon: 'lucide:gauge',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultRateLimiterConfig(),
+  },
+  cache: {
+    type: 'cache',
+    label: 'Cache',
+    category: 'middleware',
+    color: '#0891b2', // cyan-600
+    icon: 'lucide:database',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'hit', position: 'bottom', label: 'Hit' },
+      { type: 'source', id: 'miss', position: 'bottom', label: 'Miss' },
+    ],
+    defaultConfig: defaultCacheConfig(),
+  },
+  router: {
+    type: 'router',
+    label: 'Router',
+    category: 'processing',
+    color: '#9333ea', // purple-600
+    icon: 'lucide:git-branch',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultRouterConfig(),
+  },
+  loadBalancer: {
+    type: 'loadBalancer',
+    label: 'Load Balancer',
+    category: 'processing',
+    color: '#4f46e5', // indigo-600
+    icon: 'lucide:scale',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultLoadBalancerConfig(),
+  },
+  inputGuardrails: {
+    type: 'inputGuardrails',
+    label: 'Input Guardrails',
+    category: 'middleware',
+    color: '#e11d48', // rose-600
+    icon: 'lucide:shield-alert',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'pass', position: 'bottom', label: 'Pass' },
+      { type: 'source', id: 'block', position: 'bottom', label: 'Block' },
+    ],
+    defaultConfig: defaultInputGuardrailsConfig(),
+  },
+  outputGuardrails: {
+    type: 'outputGuardrails',
+    label: 'Output Guardrails',
+    category: 'middleware',
+    color: '#ea580c', // orange-600
+    icon: 'lucide:shield-check',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'pass', position: 'bottom', label: 'Pass' },
+      { type: 'source', id: 'block', position: 'bottom', label: 'Block' },
+    ],
+    defaultConfig: defaultOutputGuardrailsConfig(),
+  },
+  provider: {
+    type: 'provider',
+    label: 'Provider',
+    category: 'ai',
+    color: '#7c3aed', // violet-600
+    icon: 'lucide:cloud',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultProviderConfig(),
+  },
+  function: {
+    type: 'function',
+    label: 'Function',
+    category: 'processing',
+    color: '#0284c7', // sky-600
+    icon: 'lucide:code',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultFunctionConfig(),
+  },
+  httpRequest: {
+    type: 'httpRequest',
+    label: 'HTTP Request',
+    category: 'processing',
+    color: '#f59e0b', // amber-500
+    icon: 'lucide:globe',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultHttpRequestConfig(),
+  },
+  webhook: {
+    type: 'webhook',
+    label: 'Webhook',
+    category: 'processing',
+    color: '#8b5cf6', // violet-500
+    icon: 'lucide:webhook',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultWebhookConfig(),
+  },
+  ifElse: {
+    type: 'ifElse',
+    label: 'If/Else',
+    category: 'logic',
+    color: '#ec4899', // pink-500
+    icon: 'lucide:git-fork',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'true', position: 'bottom', label: 'True' },
+      { type: 'source', id: 'false', position: 'bottom', label: 'False' },
+    ],
+    defaultConfig: defaultIfElseConfig(),
+  },
+  response: {
+    type: 'response',
+    label: 'Response',
+    category: 'output',
+    color: '#0d9488', // teal-600
+    icon: 'lucide:send',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+    ],
+    defaultConfig: defaultResponseConfig(),
+    maxInstances: 1,
+  },
+}
+
+// Get registry entries grouped by category
+export const NODE_CATEGORIES: Array<{
+  category: string
+  label: string
+  nodes: NodeTypeMeta[]
+}> = [
+  {
+    category: 'input',
+    label: 'Input',
+    nodes: Object.values(NODE_REGISTRY).filter(n => n.category === 'input'),
+  },
+  {
+    category: 'middleware',
+    label: 'Middleware',
+    nodes: Object.values(NODE_REGISTRY).filter(n => n.category === 'middleware'),
+  },
+  {
+    category: 'ai',
+    label: 'AI',
+    nodes: Object.values(NODE_REGISTRY).filter(n => n.category === 'ai'),
+  },
+  {
+    category: 'processing',
+    label: 'Processing',
+    nodes: Object.values(NODE_REGISTRY).filter(
+      n => n.category === 'processing'
+    ),
+  },
+  {
+    category: 'logic',
+    label: 'Logic',
+    nodes: Object.values(NODE_REGISTRY).filter(n => n.category === 'logic'),
+  },
+  {
+    category: 'output',
+    label: 'Output',
+    nodes: Object.values(NODE_REGISTRY).filter(n => n.category === 'output'),
+  },
+]
+
+// Get default config for a node type
+export function getDefaultConfig(type: StudioNodeType) {
+  const fns: Record<StudioNodeType, () => unknown> = {
+    start: defaultStartConfig,
+    auth: defaultAuthConfig,
+    rateLimiter: defaultRateLimiterConfig,
+    cache: defaultCacheConfig,
+    router: defaultRouterConfig,
+    loadBalancer: defaultLoadBalancerConfig,
+    inputGuardrails: defaultInputGuardrailsConfig,
+    outputGuardrails: defaultOutputGuardrailsConfig,
+    provider: defaultProviderConfig,
+    function: defaultFunctionConfig,
+    httpRequest: defaultHttpRequestConfig,
+    webhook: defaultWebhookConfig,
+    ifElse: defaultIfElseConfig,
+    response: defaultResponseConfig,
+  }
+  return fns[type]()
+}

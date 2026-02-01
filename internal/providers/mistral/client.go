@@ -1,6 +1,7 @@
 package mistral
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -149,9 +150,138 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	return gw.NewChatResponse(mistralResp.ID, mistralResp.Model, []gw.Choice{choice}, usage), nil
 }
 
-// ChatStream implements streaming (not supported yet)
+// ChatStream implements streaming for Mistral AI (OpenAI-compatible SSE format).
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	return gw.ErrNotImplemented("mistral_chat_stream")
+	messages := make([]mistralMessage, 0, len(req.Messages))
+	for _, m := range req.Messages {
+		var textContent string
+		for _, c := range m.Content {
+			if c.Type == "text" && c.Text != nil {
+				textContent = *c.Text
+				break
+			}
+		}
+		messages = append(messages, mistralMessage{
+			Role:    string(m.Role),
+			Content: textContent,
+		})
+	}
+
+	type streamReq struct {
+		mistralChatReq
+		Stream bool `json:"stream"`
+	}
+	mReq := streamReq{
+		mistralChatReq: mistralChatReq{
+			Model:    req.Model,
+			Messages: messages,
+		},
+		Stream: true,
+	}
+	if req.Sampling.Temperature > 0 {
+		mReq.Temperature = req.Sampling.Temperature
+	}
+	if req.Sampling.MaxTokens > 0 {
+		mReq.MaxTokens = req.Sampling.MaxTokens
+	}
+
+	body, _ := json.Marshal(mReq)
+	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
+	httpReq.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	cid := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"provider", "mistral",
+		"endpoint", p.cfg.BaseURL+"/chat/completions",
+		"model", req.Model,
+		"stream", true,
+		"correlation_id", cid,
+	).Info("provider stream request issued")
+
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "mistral", req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
+	if resp.StatusCode >= 400 {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("mistral stream error: %s", string(bodyBytes))
+	}
+
+	reader := bufio.NewReader(resp.Body)
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			s := strings.TrimSpace(line)
+			if s == "" || !strings.HasPrefix(s, "data:") {
+				if err != nil {
+					break
+				}
+				continue
+			}
+			data := strings.TrimSpace(strings.TrimPrefix(s, "data:"))
+			if data == "[DONE]" {
+				return nil
+			}
+
+			var partial struct {
+				ID      string `json:"id"`
+				Model   string `json:"model"`
+				Choices []struct {
+					Index int `json:"index"`
+					Delta struct {
+						Content string `json:"content"`
+					} `json:"delta"`
+					FinishReason string `json:"finish_reason"`
+				} `json:"choices"`
+				Usage *struct {
+					PromptTokens     int `json:"prompt_tokens"`
+					CompletionTokens int `json:"completion_tokens"`
+					TotalTokens      int `json:"total_tokens"`
+				} `json:"usage,omitempty"`
+			}
+			if jsonErr := json.Unmarshal([]byte(data), &partial); jsonErr != nil {
+				if err != nil {
+					break
+				}
+				continue
+			}
+
+			chunk := gw.NewChatChunk(partial.ID, partial.Model, nil)
+			if partial.Usage != nil {
+				chunk.Usage = &gw.Usage{
+					PromptTokens:     partial.Usage.PromptTokens,
+					CompletionTokens: partial.Usage.CompletionTokens,
+					TotalTokens:      partial.Usage.TotalTokens,
+				}
+			}
+			for _, ch := range partial.Choices {
+				if ch.Delta.Content != "" {
+					delta := gw.ChoiceDelta{
+						Index:        ch.Index,
+						Delta:        gw.NewMessage(gw.RoleAssistant, gw.Text(ch.Delta.Content)),
+						FinishReason: ch.FinishReason,
+					}
+					chunk.Choices = append(chunk.Choices, delta)
+				}
+			}
+			if err := onChunk(chunk); err != nil {
+				return err
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // Embed generates embeddings using Mistral

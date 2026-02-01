@@ -1,4 +1,4 @@
-import { type RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
+import { type RequestLog, type FunctionExecution } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { Iconify, Loader2, ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
@@ -23,8 +23,22 @@ import { ProviderDisplay } from '../providers/provider-icon'
 import dayjs from 'dayjs'
 import { ChatType, getChatTypeLabel } from '@/lib/chat-type'
 import { capitalize } from '@everstack/utils/functions/capitalize'
+import { JsonViewer } from '@/ui/json-viewer'
 
-const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle, Badge, Button, Tooltip, TooltipProvider } = ui
+// Try to parse JSON from a string, returns null if not valid JSON
+function tryParseJson(str: string): Record<string, unknown> | null {
+	try {
+		const parsed = JSON.parse(str)
+		if (typeof parsed === 'object' && parsed !== null) {
+			return parsed as Record<string, unknown>
+		}
+		return null
+	} catch {
+		return null
+	}
+}
+
+const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle, Badge, Button, Tooltip, TooltipProvider, Collapsible, CollapsibleTrigger, CollapsibleContent } = ui
 
 // Format cost in USD
 function formatCost(cost: number): string {
@@ -783,6 +797,120 @@ export const LogsConsole = ({
 													</div>
 												))}
 											</div>
+										</div>
+									</div>
+								)}
+
+								{/* Function Executions Section */}
+								{currentLog.functionExecutions && currentLog.functionExecutions.length > 0 && (
+									<div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
+										<h3 className='text-sm font-semibold text-brand-main-100'>Function Executions</h3>
+										<div className='space-y-2'>
+											{currentLog.functionExecutions.map((exec: FunctionExecution, idx: number) => (
+												<Collapsible key={idx}>
+													<div className='bg-white/5 rounded border border-white/10'>
+														<CollapsibleTrigger className='w-full'>
+															<div className='flex items-center justify-between p-3 cursor-pointer hover:bg-white/5'>
+																<div className='flex items-center gap-2'>
+																	<Badge
+																		variant={exec.success ? 'success' : 'error'}
+																		className='text-[10px] px-1.5 py-0'
+																	>
+																		{exec.executionMode?.toUpperCase() || 'COLD'}
+																	</Badge>
+																	<span className='text-sm text-brand-main-100 font-mono'>
+																		{exec.functionName || exec.functionId}
+																	</span>
+																</div>
+																<div className='flex items-center gap-3 text-xs text-brand-main-100'>
+																	<span>{exec.runtime}</span>
+																	<span>{typeof exec.durationMs === 'bigint' ? safeBigIntToNumber(exec.durationMs) : exec.durationMs}ms</span>
+																	<Iconify.Icon icon="tabler:chevron-down" className='size-4' />
+																</div>
+															</div>
+														</CollapsibleTrigger>
+														<CollapsibleContent>
+															<div className='px-3 pb-3 space-y-3 border-t border-white/10'>
+																{/* Execution Details */}
+																<div className='grid grid-cols-4 gap-2 pt-3 text-xs'>
+																	<div>
+																		<div className='text-brand-main-100/50'>Backend</div>
+																		<div className='text-brand-main-100'>{exec.backend || 'docker'}</div>
+																	</div>
+																	<div>
+																		<div className='text-brand-main-100/50'>Runtime</div>
+																		<div className='text-brand-main-100'>{exec.runtime}</div>
+																	</div>
+																	<div>
+																		<div className='text-brand-main-100/50'>Duration</div>
+																		<div className='text-brand-main-100 font-mono'>{typeof exec.durationMs === 'bigint' ? safeBigIntToNumber(exec.durationMs) : exec.durationMs}ms</div>
+																	</div>
+																	<div>
+																		<div className='text-brand-main-100/50'>Status</div>
+																		<Badge variant={exec.success ? 'success' : 'error'} className='text-[10px]'>
+																			{exec.success ? 'SUCCESS' : 'FAILED'}
+																		</Badge>
+																	</div>
+																</div>
+
+																{/* Error if present */}
+																{exec.error && (
+																	<div>
+																		<div className='text-xs text-red-400 mb-1'>Error ({exec.errorType || 'unknown'})</div>
+																		<pre className='text-xs text-red-300 bg-red-500/10 p-2 rounded overflow-x-auto'>
+																			{exec.error}
+																		</pre>
+																	</div>
+																)}
+
+																{/* Stdout */}
+																{exec.stdout && (
+																	<div>
+																		<div className='text-xs text-brand-main-100/50 mb-1'>Output (stdout)</div>
+																		{(() => {
+																			const parsedJson = tryParseJson(exec.stdout)
+																			if (parsedJson) {
+																				return (
+																					<div className='bg-white/5 p-2 rounded overflow-x-auto max-h-48 overflow-y-auto scrollbar-macos'>
+																						<JsonViewer data={parsedJson} collapsed={false} showControls={true} />
+																					</div>
+																				)
+																			}
+																			return (
+																				<pre className='text-xs text-brand-main-100 bg-white/5 p-2 rounded overflow-x-auto max-h-32'>
+																					{exec.stdout}
+																				</pre>
+																			)
+																		})()}
+																	</div>
+																)}
+
+																{/* Stderr */}
+																{exec.stderr && (
+																	<div>
+																		<div className='text-xs text-yellow-400 mb-1'>Stderr</div>
+																		{(() => {
+																			const parsedJson = tryParseJson(exec.stderr)
+																			if (parsedJson) {
+																				return (
+																					<div className='bg-yellow-500/10 p-2 rounded overflow-x-auto max-h-48 overflow-y-auto scrollbar-macos'>
+																						<JsonViewer data={parsedJson} collapsed={false} showControls={true} />
+																					</div>
+																				)
+																			}
+																			return (
+																				<pre className='text-xs text-yellow-300 bg-yellow-500/10 p-2 rounded overflow-x-auto max-h-32'>
+																					{exec.stderr}
+																				</pre>
+																			)
+																		})()}
+																	</div>
+																)}
+															</div>
+														</CollapsibleContent>
+													</div>
+												</Collapsible>
+											))}
 										</div>
 									</div>
 								)}

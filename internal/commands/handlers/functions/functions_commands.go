@@ -29,9 +29,10 @@ type ProxyConfig struct {
 
 // IsolatedConfig defines isolated runtime execution settings (Phase 2)
 type IsolatedConfig struct {
-	Runtime  string   `json:"runtime"`
-	Code     string   `json:"code"`
-	Packages []string `json:"packages"`
+	Runtime    string   `json:"runtime"`
+	Code       string   `json:"code"`
+	Packages   []string `json:"packages"`
+	DockerHost string   `json:"docker_host,omitempty"`
 }
 
 // CreateFunctionCommand creates a new function
@@ -83,9 +84,7 @@ func NewCreateFunctionCommand(
 func (c CreateFunctionCommand) AggregateID() string { return c.ID }
 func (c CreateFunctionCommand) CommandType() string { return "CreateFunction" }
 func (c CreateFunctionCommand) Validate() error {
-	if c.TenantID == "" {
-		return fmt.Errorf("tenant_id cannot be empty")
-	}
+	// tenant_id is optional for self-hosted mode - will use "default" if empty
 	if c.Name == "" {
 		return fmt.Errorf("name cannot be empty")
 	}
@@ -144,9 +143,7 @@ func (c UpdateFunctionCommand) Validate() error {
 	if c.FunctionID == "" {
 		return fmt.Errorf("function_id cannot be empty")
 	}
-	if c.TenantID == "" {
-		return fmt.Errorf("tenant_id cannot be empty")
-	}
+	// tenant_id is optional for self-hosted mode - will use "default" if empty
 	if c.Mode != nil {
 		mode := *c.Mode
 		if mode != "webhook" && mode != "proxy" && mode != "isolated" {
@@ -182,8 +179,6 @@ func (c DeleteFunctionCommand) Validate() error {
 	if c.FunctionID == "" {
 		return fmt.Errorf("function_id cannot be empty")
 	}
-	if c.TenantID == "" {
-		return fmt.Errorf("tenant_id cannot be empty")
-	}
+	// tenant_id is optional for self-hosted mode - will use "default" if empty
 	return nil
 }

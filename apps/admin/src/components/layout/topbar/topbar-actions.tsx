@@ -1,6 +1,7 @@
 import { useLocation } from '@tanstack/react-router'
 import { useState, useCallback, useMemo } from 'react'
 import { CreateApiKeyDialog } from '@/components/keys'
+import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
 import { type TopbarAction } from './types'
 import { SearchAction, FilterAction, ButtonAction, CustomAction } from './action-components'
 import { routeActions } from './routes'
@@ -26,7 +27,20 @@ export function TopbarActions() {
         const baseRouteConfig = routeActions[baseRoute]
         if (!baseRouteConfig || !subRoute) return []
 
-        return baseRouteConfig[subRoute] || []
+        // Exact match first
+        if (baseRouteConfig[subRoute]) return baseRouteConfig[subRoute]
+
+        // Fallback: for dynamic segments like /studio/$workflowId,
+        // try matching the parent prefix (e.g., /studio/abc123 -> check /studio/* pattern)
+        const subParts = subRoute.split('/').filter(Boolean)
+        if (subParts.length >= 2) {
+            const parentPrefix = `/${subParts.slice(0, -1).join('/')}`
+            // If the last segment doesn't match a known static route, use a wildcard key
+            const wildcardKey = `${parentPrefix}/*`
+            if (baseRouteConfig[wildcardKey]) return baseRouteConfig[wildcardKey]
+        }
+
+        return []
     }, [pathname])
 
     // Memoized render function for individual actions
@@ -100,6 +114,13 @@ export function TopbarActions() {
 
             {pathname === '/vault/llm-providers' && (
                 <CatalogSyncSettings />
+            )}
+
+            {pathname === '/deployments/functions' && (
+                <CreateFunctionDialog
+                    open={isCreateDialogOpen}
+                    onOpenChange={setIsCreateDialogOpen}
+                />
             )}
         </div>
     )

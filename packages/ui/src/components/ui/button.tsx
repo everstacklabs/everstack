@@ -5,7 +5,7 @@ import { cn } from "../../lib/utils"
 
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-brand-secondary-500/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded text font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-brand-secondary-500/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
   {
     variants: {
       variant: {
@@ -19,14 +19,14 @@ const buttonVariants = cva(
         muted:
           "hover:bg-accent hover:text-accent-foreground text-white border border-transparent bg-brand-main-700 hover:border-brand-secondary-500/10",
         ghost:
-          "hover:bg-accent bg-brand-main-700 hover:text-white border border-transparent hover:bg-brand-main-700 hover:border-brand-main-500/10",
+          "hover:bg-accent bg-brand-main-800 hover:text-white border border-brand-main-600 hover:bg-brand-main-700 hover:border-brand-main-500",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
         default: "h-auto px-4 py-1.5 has-[>svg]:px-3",
-        sm: "h-8 rounded-sm gap-1.5 px-3 has-[>svg]:px-2.5",
-        lg: "h-10 rounded-md px-6 has-[>svg]:px-4",
-        xs: "h-6 rounded-sm px-2 py-0.5 has-[>svg]:px-1.5",
+        sm: "h-8 rounded gap-1.5 px-3 has-[>svg]:px-2.5",
+        lg: "h-10 rounded px-6 has-[>svg]:px-4",
+        xs: "rounded px-0.5 py-1 has-[>svg]:px-1.5",
         icon: "size-9",
       },
     },

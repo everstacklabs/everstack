@@ -23,7 +23,7 @@ export function ButtonAction({ action, onDialogOpen }: ButtonActionProps) {
         <Button
             variant={action.variant}
             onClick={handleClick}
-            className={`flex items-center gap-2 ${action.className || ''}`}
+            className={`flex items-center text-sm gap-1 ${action.className || ''}`}
         >
             {iconElement}
             {action.label}

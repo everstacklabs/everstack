@@ -34,6 +34,10 @@ type FunctionReadModel struct {
 	Runtime              sql.NullString `db:"runtime" json:"runtime"`
 	Code                 sql.NullString `db:"code" json:"code"`
 	Packages             pq.StringArray `db:"packages" json:"packages"`
+	NetworkMode          sql.NullString `db:"network_mode" json:"network_mode"`
+	AllowedHosts         pq.StringArray `db:"allowed_hosts" json:"allowed_hosts"`
+	VCPUs                int32          `db:"vcpus" json:"vcpus"`
+	DockerHost       sql.NullString `db:"docker_host" json:"docker_host"`
 	TimeoutMs            int32          `db:"timeout_ms" json:"timeout_ms"`
 	MemoryMB             int32          `db:"memory_mb" json:"memory_mb"`
 	MaxRetries           int32          `db:"max_retries" json:"max_retries"`
@@ -63,9 +67,7 @@ func (q GetFunctionByIDQuery) Validate() error {
 	if q.ID == "" {
 		return fmt.Errorf("id cannot be empty")
 	}
-	if q.TenantID == "" {
-		return fmt.Errorf("tenant_id cannot be empty")
-	}
+	// tenant_id is optional for self-hosted mode - will use "default" if empty
 	return nil
 }
 
@@ -90,9 +92,7 @@ func (q GetFunctionByNameQuery) Validate() error {
 	if q.Name == "" {
 		return fmt.Errorf("name cannot be empty")
 	}
-	if q.TenantID == "" {
-		return fmt.Errorf("tenant_id cannot be empty")
-	}
+	// tenant_id is optional for self-hosted mode - will use "default" if empty
 	return nil
 }
 
@@ -120,9 +120,7 @@ func NewListFunctionsQuery(tenantID string, mode *string, enabled *bool, limit, 
 func (q ListFunctionsQuery) QueryType() string { return "ListFunctions" }
 
 func (q ListFunctionsQuery) Validate() error {
-	if q.TenantID == "" {
-		return fmt.Errorf("tenant_id cannot be empty")
-	}
+	// tenant_id is optional for self-hosted mode - will use "default" if empty
 	return nil
 }
 
@@ -152,10 +150,20 @@ func (h *FunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 	).Debug("executing get function by id query")
 
 	var out FunctionReadModel
-	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM everstack.functions
-		WHERE id = $1 AND tenant_id = $2
-	`, qry.ID, qry.TenantID)
+	var err error
+
+	// If tenant_id is provided, filter by it; otherwise get by ID only (self-hosted mode)
+	if qry.TenantID != "" {
+		err = h.db.GetContext(ctx, &out, `
+			SELECT * FROM everstack.functions
+			WHERE id = $1 AND tenant_id = $2
+		`, qry.ID, qry.TenantID)
+	} else {
+		err = h.db.GetContext(ctx, &out, `
+			SELECT * FROM everstack.functions
+			WHERE id = $1
+		`, qry.ID)
+	}
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -196,10 +204,20 @@ func (h *FunctionByNameQueryHandler) Handle(ctx context.Context, q query.Query) 
 	).Debug("executing get function by name query")
 
 	var out FunctionReadModel
-	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM everstack.functions
-		WHERE name = $1 AND tenant_id = $2 AND enabled = true
-	`, qry.Name, qry.TenantID)
+	var err error
+
+	// If tenant_id is provided, filter by it; otherwise get by name only (self-hosted mode)
+	if qry.TenantID != "" {
+		err = h.db.GetContext(ctx, &out, `
+			SELECT * FROM everstack.functions
+			WHERE name = $1 AND tenant_id = $2 AND enabled = true
+		`, qry.Name, qry.TenantID)
+	} else {
+		err = h.db.GetContext(ctx, &out, `
+			SELECT * FROM everstack.functions
+			WHERE name = $1 AND enabled = true
+		`, qry.Name)
+	}
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -239,9 +257,22 @@ func (h *ListFunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (
 	).Debug("executing list functions query")
 
 	// Build query with optional filters
-	queryStr := `SELECT * FROM everstack.functions WHERE tenant_id = $1`
-	args := []interface{}{qry.TenantID}
-	argIndex := 2
+	// If tenant_id is provided, filter by it; otherwise list all (self-hosted mode)
+	var queryStr string
+	var args []interface{}
+	var argIndex int
+
+	if qry.TenantID != "" {
+		queryStr = `SELECT * FROM everstack.functions WHERE tenant_id = $1`
+		args = []interface{}{qry.TenantID}
+		argIndex = 2
+		logger.WithFields("tenant_id", qry.TenantID).Info("functions: listing with tenant filter")
+	} else {
+		queryStr = `SELECT * FROM everstack.functions WHERE 1=1`
+		args = []interface{}{}
+		argIndex = 1
+		logger.Info("functions: listing ALL functions (no tenant filter - self-hosted mode)")
+	}
 
 	if qry.Mode != nil {
 		queryStr += fmt.Sprintf(" AND mode = $%d", argIndex)
@@ -278,6 +309,11 @@ func (h *ListFunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (
 		).Error("failed to execute list functions query")
 		return nil, fmt.Errorf("failed to list functions: %w", err)
 	}
+
+	logger.WithFields(
+		"count", len(out),
+		"query", queryStr,
+	).Info("functions: list query completed")
 
 	return out, nil
 }

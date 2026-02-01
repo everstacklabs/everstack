@@ -1,0 +1,190 @@
+syntax = "proto3";
+
+package everstack.agents.v1;
+
+import "google/api/annotations.proto";
+import "everstack/agents/v1/agents.proto";
+import "protoc-gen-openapiv2/options/annotations.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1;agents";
+
+service AgentsService {
+  // Agent CRUD
+  rpc CreateAgent(CreateAgentRequest) returns (CreateAgentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a new agent definition"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents"
+      body: "*"
+    };
+  }
+
+  rpc GetAgent(GetAgentRequest) returns (GetAgentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get agent by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/{id}"};
+  }
+
+  rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List all agents for tenant"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents"};
+  }
+
+  rpc UpdateAgent(UpdateAgentRequest) returns (UpdateAgentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Update agent definition"}
+      }
+    };
+    option (google.api.http) = {
+      patch: "/v1/agents/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteAgent(DeleteAgentRequest) returns (DeleteAgentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete agent definition"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/agents/{id}"};
+  }
+
+  // Session management
+  rpc CreateSession(CreateSessionRequest) returns (CreateSessionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a new agent session"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/sessions"
+      body: "*"
+    };
+  }
+
+  rpc GetSession(GetSessionRequest) returns (GetSessionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get session by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/sessions/{id}"};
+  }
+
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List sessions"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/sessions"};
+  }
+
+  // Runtime
+  rpc RunTurn(RunTurnRequest) returns (RunTurnResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Run a single turn in an agent session"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/sessions/{session_id}/turns"
+      body: "*"
+    };
+  }
+
+  rpc CancelSession(CancelSessionRequest) returns (CancelSessionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Cancel a running session"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/sessions/{session_id}/cancel"
+      body: "*"
+    };
+  }
+
+  // Streaming runtime
+  rpc RunTurnStream(RunTurnStreamRequest) returns (stream AgentEvent) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Run a turn with streaming events"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/sessions/{session_id}/turns/stream"
+      body: "*"
+    };
+  }
+
+  rpc SteerSession(SteerSessionRequest) returns (SteerSessionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Inject a message into a running session"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/sessions/{session_id}/steer"
+      body: "*"
+    };
+  }
+
+  // HITL Approval Gate
+  rpc SubmitReview(SubmitReviewRequest) returns (SubmitReviewResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Submit a review decision for a pending approval"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/reviews/{review_id}/submit"
+      body: "*"
+    };
+  }
+
+  rpc GetReview(GetReviewRequest) returns (GetReviewResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get an approval review by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/reviews/{review_id}"};
+  }
+
+  rpc ListReviews(ListReviewsRequest) returns (ListReviewsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List approval reviews"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/reviews"};
+  }
+}

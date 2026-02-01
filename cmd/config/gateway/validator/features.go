@@ -5,9 +5,83 @@ import "time"
 // FeaturesConfig mirrors the `features` section of gateway.yaml for flagging
 // optional capabilities at runtime.
 type FeaturesConfig struct {
-	Server   ServerFeaturesConfig   `mapstructure:"server"`
-	Gateway  GatewayFeaturesConfig  `mapstructure:"gateway"`
-	FastPath FastPathFeaturesConfig `mapstructure:"fastpath"`
+	Server            ServerFeaturesConfig            `mapstructure:"server"`
+	Gateway           GatewayFeaturesConfig           `mapstructure:"gateway"`
+	FastPath          FastPathFeaturesConfig          `mapstructure:"fastpath"`
+	IsolatedFunctions IsolatedFunctionsFeaturesConfig `mapstructure:"isolated_functions"`
+}
+
+// IsolatedFunctionsFeaturesConfig configures isolated function execution.
+type IsolatedFunctionsFeaturesConfig struct {
+	// DockerHost is the Docker daemon socket (default: auto-detect)
+	// Can also be set via DOCKER_HOST environment variable.
+	// Examples: "unix:///var/run/docker.sock", "tcp://localhost:2375"
+	DockerHost string `mapstructure:"docker_host"`
+
+	// DockerAutoDetect enables automatic detection of Docker socket locations.
+	// When true (default), tries common socket paths for Docker Desktop, OrbStack, Colima, etc.
+	// Set to false to only use DockerHost or DOCKER_HOST env var.
+	DockerAutoDetect *bool `mapstructure:"docker_auto_detect"`
+
+	// DockerFallbackHosts is a list of additional Docker hosts to try if auto-detection fails.
+	// Useful for custom setups or TCP connections.
+	// Example: ["tcp://host.docker.internal:2375", "unix:///custom/docker.sock"]
+	DockerFallbackHosts []string `mapstructure:"docker_fallback_hosts"`
+
+	// ImagePrefix is the Docker image prefix for runtime images (default: ghcr.io/everstack/runtime)
+	ImagePrefix string `mapstructure:"image_prefix"`
+
+	// DefaultTimeoutMs is the default execution timeout in milliseconds (default: 30000)
+	DefaultTimeoutMs int `mapstructure:"default_timeout_ms"`
+
+	// DefaultMemoryMb is the default memory limit in MB (default: 512)
+	DefaultMemoryMb int `mapstructure:"default_memory_mb"`
+
+	// Pool configures warm container pooling for improved performance.
+	Pool ContainerPoolFeaturesConfig `mapstructure:"pool"`
+}
+
+// ContainerPoolFeaturesConfig configures warm container pooling.
+type ContainerPoolFeaturesConfig struct {
+	// Enabled enables warm container pooling (default: false for backward compatibility)
+	// When enabled, containers are reused for multiple function executions.
+	Enabled bool `mapstructure:"enabled"`
+
+	// MinContainersPerRuntime is the minimum warm containers per runtime (default: 2)
+	// Containers are pre-warmed at startup and maintained at this level.
+	MinContainersPerRuntime int `mapstructure:"min_per_runtime"`
+
+	// MaxContainersPerRuntime is the maximum containers per runtime (default: 10)
+	// Limits resource usage under high load.
+	MaxContainersPerRuntime int `mapstructure:"max_per_runtime"`
+
+	// IdleTimeoutSeconds is how long a container can be idle before removal (default: 300)
+	// Set to 0 to disable idle timeout (containers only removed on max uses).
+	IdleTimeoutSeconds int `mapstructure:"idle_timeout_seconds"`
+
+	// MaxUses is how many times a container can be reused before recycling (default: 100)
+	// Set to 0 for unlimited reuse (containers only removed on idle timeout).
+	MaxUses int `mapstructure:"max_uses"`
+
+	// WarmupOnStart pre-creates minimum containers at startup (default: true)
+	// Reduces cold start latency for first requests.
+	WarmupOnStart *bool `mapstructure:"warmup_on_start"`
+}
+
+// IsWarmupOnStartEnabled returns whether warmup on start is enabled (default: true)
+func (c *ContainerPoolFeaturesConfig) IsWarmupOnStartEnabled() bool {
+	if c.WarmupOnStart == nil {
+		return true
+	}
+	return *c.WarmupOnStart
+}
+
+// IsDockerAutoDetectEnabled returns whether Docker auto-detection is enabled (default: true)
+func (c *IsolatedFunctionsFeaturesConfig) IsDockerAutoDetectEnabled() bool {
+	if c.DockerAutoDetect == nil {
+		return true // Default to enabled
+	}
+	return *c.DockerAutoDetect
 }
 
 // AuthConfig configures authentication for the admin dashboard.

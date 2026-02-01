@@ -145,3 +145,529 @@ type EmbeddingsResponse struct {
 	Model     string    `json:"model,omitempty"`
 	Usage     *Usage    `json:"usage,omitempty"` // Token usage for billing
 }
+
+// =============================================================================
+// Audio API Types (TTS + STT)
+// =============================================================================
+
+// SpeechRequest represents a text-to-speech request.
+type SpeechRequest struct {
+	Model          string                 `json:"model"`
+	Input          string                 `json:"input"`
+	Voice          string                 `json:"voice"`
+	ResponseFormat string                 `json:"response_format,omitempty"` // mp3, opus, aac, flac, wav, pcm
+	Speed          float64                `json:"speed,omitempty"`           // 0.25 to 4.0
+	Metadata       map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// SpeechResponse represents generated audio.
+type SpeechResponse struct {
+	Audio           []byte  `json:"audio"`
+	Format          string  `json:"format"`
+	ContentType     string  `json:"content_type"`
+	DurationSeconds float64 `json:"duration_seconds,omitempty"`
+	InputCharacters int     `json:"input_characters,omitempty"`
+}
+
+// TranscriptionRequest represents a speech-to-text transcription request.
+type TranscriptionRequest struct {
+	File                   []byte                 `json:"file"`
+	Model                  string                 `json:"model"`
+	Language               string                 `json:"language,omitempty"`
+	Prompt                 string                 `json:"prompt,omitempty"`
+	ResponseFormat         string                 `json:"response_format,omitempty"` // json, text, srt, verbose_json, vtt
+	Temperature            float64                `json:"temperature,omitempty"`
+	TimestampGranularities []string               `json:"timestamp_granularities,omitempty"` // word, segment
+	Filename               string                 `json:"filename,omitempty"`
+	Metadata               map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// TranscriptionWord represents word-level timing.
+type TranscriptionWord struct {
+	Word  string  `json:"word"`
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+}
+
+// TranscriptionSegment represents segment-level timing.
+type TranscriptionSegment struct {
+	ID               int     `json:"id"`
+	Seek             int     `json:"seek"`
+	Start            float64 `json:"start"`
+	End              float64 `json:"end"`
+	Text             string  `json:"text"`
+	Tokens           []int   `json:"tokens,omitempty"`
+	Temperature      float64 `json:"temperature,omitempty"`
+	AvgLogprob       float64 `json:"avg_logprob,omitempty"`
+	CompressionRatio float64 `json:"compression_ratio,omitempty"`
+	NoSpeechProb     float64 `json:"no_speech_prob,omitempty"`
+}
+
+// TranscriptionResponse represents the transcription result.
+type TranscriptionResponse struct {
+	Text     string                 `json:"text"`
+	Task     string                 `json:"task,omitempty"`
+	Language string                 `json:"language,omitempty"`
+	Duration float64                `json:"duration,omitempty"`
+	Words    []TranscriptionWord    `json:"words,omitempty"`
+	Segments []TranscriptionSegment `json:"segments,omitempty"`
+}
+
+// TranslationRequest represents an audio translation request.
+type TranslationRequest struct {
+	File           []byte                 `json:"file"`
+	Model          string                 `json:"model"`
+	Prompt         string                 `json:"prompt,omitempty"`
+	ResponseFormat string                 `json:"response_format,omitempty"`
+	Temperature    float64                `json:"temperature,omitempty"`
+	Filename       string                 `json:"filename,omitempty"`
+	Metadata       map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// TranslationResponse represents the translation result.
+type TranslationResponse struct {
+	Text     string                 `json:"text"`
+	Task     string                 `json:"task,omitempty"`
+	Language string                 `json:"language,omitempty"`
+	Duration float64                `json:"duration,omitempty"`
+	Segments []TranscriptionSegment `json:"segments,omitempty"`
+}
+
+// =============================================================================
+// Images API Types
+// =============================================================================
+
+// ImageGenerationRequest represents an image generation request.
+type ImageGenerationRequest struct {
+	Prompt         string                 `json:"prompt"`
+	Model          string                 `json:"model,omitempty"`
+	N              int                    `json:"n,omitempty"`
+	Quality        string                 `json:"quality,omitempty"`
+	ResponseFormat string                 `json:"response_format,omitempty"` // url or b64_json
+	Size           string                 `json:"size,omitempty"`
+	Style          string                 `json:"style,omitempty"`
+	User           string                 `json:"user,omitempty"`
+	Background     string                 `json:"background,omitempty"`
+	OutputFormat   string                 `json:"output_format,omitempty"`
+	Moderation     string                 `json:"moderation,omitempty"`
+	Metadata       map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// ImageData represents a single generated image.
+type ImageData struct {
+	B64JSON       string `json:"b64_json,omitempty"`
+	URL           string `json:"url,omitempty"`
+	RevisedPrompt string `json:"revised_prompt,omitempty"`
+}
+
+// ImageUsage represents token usage for image generation.
+type ImageUsage struct {
+	InputTokens         int              `json:"input_tokens,omitempty"`
+	OutputTokens        int              `json:"output_tokens,omitempty"`
+	TotalTokens         int              `json:"total_tokens,omitempty"`
+	InputTokensDetails  *ImageTokenDetails `json:"input_tokens_details,omitempty"`
+	OutputTokensDetails *ImageTokenDetails `json:"output_tokens_details,omitempty"`
+}
+
+// ImageTokenDetails represents detailed token breakdown for images.
+type ImageTokenDetails struct {
+	TextTokens  int `json:"text_tokens,omitempty"`
+	ImageTokens int `json:"image_tokens,omitempty"`
+}
+
+// ImageGenerationResponse represents the image generation result.
+type ImageGenerationResponse struct {
+	Created int64       `json:"created"`
+	Data    []ImageData `json:"data"`
+	Model   string      `json:"model,omitempty"`
+	Usage   *ImageUsage `json:"usage,omitempty"`
+}
+
+// ImageEditRequest represents an image edit request.
+type ImageEditRequest struct {
+	Image          []byte                 `json:"image"`
+	Prompt         string                 `json:"prompt"`
+	Mask           []byte                 `json:"mask,omitempty"`
+	Model          string                 `json:"model,omitempty"`
+	N              int                    `json:"n,omitempty"`
+	Size           string                 `json:"size,omitempty"`
+	ResponseFormat string                 `json:"response_format,omitempty"`
+	User           string                 `json:"user,omitempty"`
+	Quality        string                 `json:"quality,omitempty"`
+	Metadata       map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// ImageEditResponse represents the image edit result.
+type ImageEditResponse struct {
+	Created int64       `json:"created"`
+	Data    []ImageData `json:"data"`
+	Model   string      `json:"model,omitempty"`
+	Usage   *ImageUsage `json:"usage,omitempty"`
+}
+
+// ImageVariationRequest represents an image variation request.
+type ImageVariationRequest struct {
+	Image          []byte                 `json:"image"`
+	Model          string                 `json:"model,omitempty"`
+	N              int                    `json:"n,omitempty"`
+	ResponseFormat string                 `json:"response_format,omitempty"`
+	Size           string                 `json:"size,omitempty"`
+	User           string                 `json:"user,omitempty"`
+	Metadata       map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// ImageVariationResponse represents the image variation result.
+type ImageVariationResponse struct {
+	Created int64       `json:"created"`
+	Data    []ImageData `json:"data"`
+	Model   string      `json:"model,omitempty"`
+}
+
+// =============================================================================
+// Moderations API Types
+// =============================================================================
+
+// ModerationInput represents content for moderation.
+type ModerationInput struct {
+	Type     string             `json:"type"` // "text" or "image_url"
+	Text     string             `json:"text,omitempty"`
+	ImageURL *ModerationImageURL `json:"image_url,omitempty"`
+}
+
+// ModerationImageURL represents an image URL for moderation.
+type ModerationImageURL struct {
+	URL string `json:"url"`
+}
+
+// ModerationRequest represents a moderation request.
+type ModerationRequest struct {
+	Input    string                 `json:"input,omitempty"`
+	Inputs   []ModerationInput      `json:"inputs,omitempty"`
+	Model    string                 `json:"model,omitempty"`
+	Metadata map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// ModerationCategories represents category flags.
+type ModerationCategories struct {
+	Hate                  bool `json:"hate"`
+	HateThreatening       bool `json:"hate/threatening"`
+	Harassment            bool `json:"harassment"`
+	HarassmentThreatening bool `json:"harassment/threatening"`
+	Illicit               bool `json:"illicit"`
+	IllicitViolent        bool `json:"illicit/violent"`
+	SelfHarm              bool `json:"self-harm"`
+	SelfHarmIntent        bool `json:"self-harm/intent"`
+	SelfHarmInstructions  bool `json:"self-harm/instructions"`
+	Sexual                bool `json:"sexual"`
+	SexualMinors          bool `json:"sexual/minors"`
+	Violence              bool `json:"violence"`
+	ViolenceGraphic       bool `json:"violence/graphic"`
+}
+
+// ModerationCategoryScores represents category confidence scores.
+type ModerationCategoryScores struct {
+	Hate                  float64 `json:"hate"`
+	HateThreatening       float64 `json:"hate/threatening"`
+	Harassment            float64 `json:"harassment"`
+	HarassmentThreatening float64 `json:"harassment/threatening"`
+	Illicit               float64 `json:"illicit"`
+	IllicitViolent        float64 `json:"illicit/violent"`
+	SelfHarm              float64 `json:"self-harm"`
+	SelfHarmIntent        float64 `json:"self-harm/intent"`
+	SelfHarmInstructions  float64 `json:"self-harm/instructions"`
+	Sexual                float64 `json:"sexual"`
+	SexualMinors          float64 `json:"sexual/minors"`
+	Violence              float64 `json:"violence"`
+	ViolenceGraphic       float64 `json:"violence/graphic"`
+}
+
+// ModerationResult represents a single moderation result.
+type ModerationResult struct {
+	Flagged        bool                      `json:"flagged"`
+	Categories     ModerationCategories      `json:"categories"`
+	CategoryScores ModerationCategoryScores  `json:"category_scores"`
+}
+
+// ModerationResponse represents the moderation response.
+type ModerationResponse struct {
+	ID      string             `json:"id"`
+	Model   string             `json:"model"`
+	Results []ModerationResult `json:"results"`
+}
+
+// =============================================================================
+// Rerank API Types
+// =============================================================================
+
+// RerankDocument represents a document for reranking.
+type RerankDocument struct {
+	Text string `json:"text"`
+}
+
+// RerankRequest represents a rerank request.
+type RerankRequest struct {
+	Model           string                 `json:"model"`
+	Query           string                 `json:"query"`
+	Documents       []string               `json:"documents,omitempty"`
+	DocumentObjects []RerankDocument       `json:"document_objects,omitempty"`
+	TopN            int                    `json:"top_n,omitempty"`
+	ReturnDocuments bool                   `json:"return_documents,omitempty"`
+	MaxTokensPerDoc int                    `json:"max_tokens_per_doc,omitempty"`
+	Metadata        map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// RerankResult represents a single rerank result.
+type RerankResult struct {
+	Index          int     `json:"index"`
+	RelevanceScore float64 `json:"relevance_score"`
+	Document       string  `json:"document,omitempty"`
+}
+
+// RerankBilledUnits represents billing information.
+type RerankBilledUnits struct {
+	SearchUnits  int `json:"search_units,omitempty"`
+	InputTokens  int `json:"input_tokens,omitempty"`
+	OutputTokens int `json:"output_tokens,omitempty"`
+}
+
+// RerankTokens represents token usage.
+type RerankTokens struct {
+	InputTokens  int `json:"input_tokens,omitempty"`
+	OutputTokens int `json:"output_tokens,omitempty"`
+}
+
+// RerankMeta represents API metadata.
+type RerankMeta struct {
+	Version     string            `json:"version,omitempty"`
+	IsBillable  bool              `json:"is_billable,omitempty"`
+	BilledUnits *RerankBilledUnits `json:"billed_units,omitempty"`
+	Tokens      *RerankTokens      `json:"tokens,omitempty"`
+}
+
+// RerankResponse represents the rerank response.
+type RerankResponse struct {
+	ID      string         `json:"id,omitempty"`
+	Model   string         `json:"model,omitempty"`
+	Results []RerankResult `json:"results"`
+	Meta    *RerankMeta    `json:"meta,omitempty"`
+}
+
+// =============================================================================
+// Responses API Types (Agentic)
+// =============================================================================
+
+// ResponseInput represents input for the Responses API.
+type ResponseInput struct {
+	Type    string        `json:"type"` // "message", "item_reference"
+	Role    MessageRole   `json:"role,omitempty"`
+	Content []ContentPart `json:"content,omitempty"`
+	ItemID  string        `json:"item_id,omitempty"`
+}
+
+// BuiltInToolConfig represents configuration for built-in tools.
+type BuiltInToolConfig struct {
+	Type            string                `json:"type"` // web_search, file_search, code_interpreter, computer_use, mcp
+	WebSearch       *WebSearchConfig      `json:"web_search,omitempty"`
+	FileSearch      *FileSearchConfig     `json:"file_search,omitempty"`
+	CodeInterpreter *CodeInterpreterConfig `json:"code_interpreter,omitempty"`
+	ComputerUse     *ComputerUseConfig    `json:"computer_use,omitempty"`
+	MCP             *McpServerConfig      `json:"mcp,omitempty"`
+}
+
+// WebSearchConfig configures web search.
+type WebSearchConfig struct {
+	MaxResults        int                 `json:"max_results,omitempty"`
+	SearchContextSize string              `json:"search_context_size,omitempty"`
+	UserLocation      *WebSearchLocation  `json:"user_location,omitempty"`
+}
+
+// WebSearchLocation represents user location for localized search.
+type WebSearchLocation struct {
+	Type     string `json:"type,omitempty"`
+	City     string `json:"city,omitempty"`
+	Region   string `json:"region,omitempty"`
+	Country  string `json:"country,omitempty"`
+	Timezone string `json:"timezone,omitempty"`
+}
+
+// FileSearchConfig configures file search.
+type FileSearchConfig struct {
+	VectorStoreIDs []string                 `json:"vector_store_ids,omitempty"`
+	MaxNumResults  int                      `json:"max_num_results,omitempty"`
+	RankingOptions *FileSearchRankingOptions `json:"ranking_options,omitempty"`
+}
+
+// FileSearchRankingOptions configures file search ranking.
+type FileSearchRankingOptions struct {
+	Ranker         string  `json:"ranker,omitempty"`
+	ScoreThreshold float64 `json:"score_threshold,omitempty"`
+}
+
+// CodeInterpreterConfig configures code interpreter.
+type CodeInterpreterConfig struct {
+	Container *CodeInterpreterContainer `json:"container,omitempty"`
+}
+
+// CodeInterpreterContainer configures the code interpreter container.
+type CodeInterpreterContainer struct {
+	Type    string   `json:"type,omitempty"`
+	FileIDs []string `json:"file_ids,omitempty"`
+}
+
+// ComputerUseConfig configures computer use.
+type ComputerUseConfig struct {
+	Environment   string `json:"environment,omitempty"`
+	DisplayWidth  int    `json:"display_width,omitempty"`
+	DisplayHeight int    `json:"display_height,omitempty"`
+}
+
+// McpServerConfig configures MCP server connection.
+type McpServerConfig struct {
+	URL             string            `json:"url"`
+	Name            string            `json:"name,omitempty"`
+	ToolFilter      *McpToolFilter    `json:"tool_filter,omitempty"`
+	RequireApproval bool              `json:"require_approval,omitempty"`
+	AllowedTools    []string          `json:"allowed_tools,omitempty"`
+	Headers         map[string]string `json:"headers,omitempty"`
+}
+
+// McpToolFilter configures MCP tool filtering.
+type McpToolFilter struct {
+	Type  string   `json:"type,omitempty"` // include, exclude
+	Tools []string `json:"tools,omitempty"`
+}
+
+// ResponseTextConfig configures text output.
+type ResponseTextConfig struct {
+	Format *ResponseFormatConfig `json:"format,omitempty"`
+}
+
+// ResponseFormatConfig configures response format.
+type ResponseFormatConfig struct {
+	Type       string                 `json:"type,omitempty"` // text, json_schema, json_object
+	JSONSchema map[string]interface{} `json:"json_schema,omitempty"`
+}
+
+// ReasoningConfig configures reasoning for advanced models.
+type ReasoningConfig struct {
+	Effort          string `json:"effort,omitempty"`           // low, medium, high
+	GenerateSummary string `json:"generate_summary,omitempty"` // concise, summary
+}
+
+// TruncationStrategy configures context truncation.
+type TruncationStrategy struct {
+	Type         string `json:"type,omitempty"` // auto, disabled
+	LastMessages int    `json:"last_messages,omitempty"`
+}
+
+// CreateResponseRequest represents a Responses API request.
+type CreateResponseRequest struct {
+	Model              string               `json:"model"`
+	Instructions       string               `json:"instructions,omitempty"`
+	Input              []ResponseInput      `json:"input,omitempty"`
+	Tools              []ToolDefinition     `json:"tools,omitempty"`
+	BuiltinTools       []BuiltInToolConfig  `json:"builtin_tools,omitempty"`
+	ToolChoice         interface{}          `json:"tool_choice,omitempty"`
+	ParallelToolCalls  bool                 `json:"parallel_tool_calls,omitempty"`
+	Text               *ResponseTextConfig  `json:"text,omitempty"`
+	Reasoning          *ReasoningConfig     `json:"reasoning,omitempty"`
+	MaxOutputTokens    int                  `json:"max_output_tokens,omitempty"`
+	Temperature        float64              `json:"temperature,omitempty"`
+	TopP               float64              `json:"top_p,omitempty"`
+	Truncation         *TruncationStrategy  `json:"truncation,omitempty"`
+	Store              bool                 `json:"store,omitempty"`
+	PreviousResponseID string               `json:"previous_response_id,omitempty"`
+	Stream             bool                 `json:"stream,omitempty"`
+	Metadata           map[string]string    `json:"metadata,omitempty"`
+}
+
+// ResponseOutputItem represents an output item from a response.
+type ResponseOutputItem struct {
+	ID          string        `json:"id"`
+	Type        string        `json:"type"` // message, function_call, function_call_output, web_search_call, etc.
+	Status      string        `json:"status,omitempty"`
+	Role        MessageRole   `json:"role,omitempty"`
+	Content     []ContentPart `json:"content,omitempty"`
+	CallID      string        `json:"call_id,omitempty"`
+	Name        string        `json:"name,omitempty"`
+	Arguments   string        `json:"arguments,omitempty"`
+	Output      string        `json:"output,omitempty"`
+	WebSearch   *WebSearchResults  `json:"web_search_results,omitempty"`
+	FileSearch  *FileSearchResults `json:"file_search_results,omitempty"`
+}
+
+// WebSearchResults represents web search results.
+type WebSearchResults struct {
+	Query   string            `json:"query"`
+	Results []WebSearchResult `json:"results"`
+}
+
+// WebSearchResult represents a single web search result.
+type WebSearchResult struct {
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Snippet string `json:"snippet"`
+}
+
+// FileSearchResults represents file search results.
+type FileSearchResults struct {
+	Query   string             `json:"query"`
+	Results []FileSearchResult `json:"results"`
+}
+
+// FileSearchResult represents a single file search result.
+type FileSearchResult struct {
+	FileID   string  `json:"file_id"`
+	FileName string  `json:"file_name"`
+	Content  string  `json:"content"`
+	Score    float64 `json:"score"`
+}
+
+// ResponseUsage represents token usage for responses.
+type ResponseUsage struct {
+	InputTokens          int                   `json:"input_tokens"`
+	OutputTokens         int                   `json:"output_tokens"`
+	TotalTokens          int                   `json:"total_tokens"`
+	InputTokensDetails   *ResponseUsageDetails `json:"input_tokens_details,omitempty"`
+	OutputTokensDetails  *ResponseUsageDetails `json:"output_tokens_details,omitempty"`
+}
+
+// ResponseUsageDetails represents detailed token breakdown.
+type ResponseUsageDetails struct {
+	CachedTokens    int `json:"cached_tokens,omitempty"`
+	TextTokens      int `json:"text_tokens,omitempty"`
+	AudioTokens     int `json:"audio_tokens,omitempty"`
+	ImageTokens     int `json:"image_tokens,omitempty"`
+	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+}
+
+// IncompleteDetails represents why a response is incomplete.
+type IncompleteDetails struct {
+	Reason string `json:"reason"`
+}
+
+// ResponseError represents an error in the response.
+type ResponseError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// CreateResponseResponse represents the Responses API response.
+type CreateResponseResponse struct {
+	ID                 string               `json:"id"`
+	Object             string               `json:"object"`
+	CreatedAt          int64                `json:"created_at"`
+	Status             string               `json:"status"` // in_progress, completed, incomplete, failed, cancelled
+	Error              *ResponseError       `json:"error,omitempty"`
+	IncompleteDetails  *IncompleteDetails   `json:"incomplete_details,omitempty"`
+	Model              string               `json:"model"`
+	Output             []ResponseOutputItem `json:"output"`
+	Usage              *ResponseUsage       `json:"usage,omitempty"`
+	Metadata           map[string]string    `json:"metadata,omitempty"`
+	Temperature        float64              `json:"temperature,omitempty"`
+	TopP               float64              `json:"top_p,omitempty"`
+	MaxOutputTokens    int                  `json:"max_output_tokens,omitempty"`
+	PreviousResponseID string               `json:"previous_response_id,omitempty"`
+	Reasoning          *ReasoningConfig     `json:"reasoning,omitempty"`
+	Truncation         *TruncationStrategy  `json:"truncation,omitempty"`
+}

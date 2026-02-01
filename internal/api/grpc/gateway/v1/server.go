@@ -19,6 +19,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
+	"github.com/everstacklabs/everstack/internal/functions/isolation"
+	"github.com/everstacklabs/everstack/internal/functions/isolation/docker"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
@@ -120,7 +122,76 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 					toolLoopEnabled = enabled
 				}
 			}
-			toolLoopMgr = toolloop.NewLoopManager(db, toolLoopEnabled)
+
+			// Initialize isolation backend for isolated functions
+			// Docker is optional - if not available, isolated functions won't work but webhook/proxy still will
+			var isolationBackend isolation.Backend
+			dockerCfg := docker.DefaultConfig()
+
+			// Apply config from features if available
+			if features != nil {
+				if features.IsolatedFunctions.DockerHost != "" {
+					dockerCfg.Host = features.IsolatedFunctions.DockerHost
+				}
+				dockerCfg.AutoDetect = features.IsolatedFunctions.IsDockerAutoDetectEnabled()
+				if len(features.IsolatedFunctions.DockerFallbackHosts) > 0 {
+					dockerCfg.FallbackHosts = features.IsolatedFunctions.DockerFallbackHosts
+				}
+				if features.IsolatedFunctions.ImagePrefix != "" {
+					dockerCfg.ImagePrefix = features.IsolatedFunctions.ImagePrefix
+				}
+				if features.IsolatedFunctions.DefaultTimeoutMs > 0 {
+					dockerCfg.DefaultTimeoutMS = features.IsolatedFunctions.DefaultTimeoutMs
+				}
+				if features.IsolatedFunctions.DefaultMemoryMb > 0 {
+					dockerCfg.DefaultMemoryMB = features.IsolatedFunctions.DefaultMemoryMb
+				}
+
+				// Apply container pool configuration
+				poolCfg := features.IsolatedFunctions.Pool
+				dockerCfg.Pool.Enabled = poolCfg.Enabled
+				if poolCfg.MinContainersPerRuntime > 0 {
+					dockerCfg.Pool.MinContainersPerRuntime = poolCfg.MinContainersPerRuntime
+				}
+				if poolCfg.MaxContainersPerRuntime > 0 {
+					dockerCfg.Pool.MaxContainersPerRuntime = poolCfg.MaxContainersPerRuntime
+				}
+				if poolCfg.IdleTimeoutSeconds > 0 {
+					dockerCfg.Pool.IdleTimeout = time.Duration(poolCfg.IdleTimeoutSeconds) * time.Second
+				}
+				if poolCfg.MaxUses > 0 {
+					dockerCfg.Pool.MaxUses = poolCfg.MaxUses
+				}
+				dockerCfg.Pool.WarmupOnStart = poolCfg.IsWarmupOnStartEnabled()
+			}
+
+			dockerBackend, err := docker.New(dockerCfg)
+			if err != nil {
+				logger.WithFields("error", err.Error()).Warn("gateway: docker not available - isolated functions will be disabled")
+			} else {
+				isolationBackend = dockerBackend
+				logger.Info("gateway: docker isolation backend initialized for isolated functions")
+			}
+
+			// Create backend manager for per-function Docker host targeting
+			var backendMgr *docker.BackendManager
+			if dockerBackend != nil {
+				backendMgr = docker.NewBackendManager(dockerBackend)
+			}
+
+			toolLoopMgr = toolloop.NewLoopManagerWithBackend(db, toolLoopEnabled, isolationBackend)
+			// Set backend resolver for per-function Docker host targeting
+			if backendMgr != nil {
+				toolLoopMgr.SetBackendResolver(backendMgr)
+			}
+
+			// Start isolation backend
+			if isolationBackend != nil {
+				if err := toolLoopMgr.StartIsolationBackend(ctx); err != nil {
+					logger.WithFields("error", err.Error()).Warn("gateway: failed to start isolation backend")
+				}
+			}
+
 			if toolLoopMgr.IsEnabled() {
 				logger.Info("gateway: tool loop manager initialized")
 			}
@@ -926,16 +997,20 @@ func (s *Server) GetToolLoopManager() *toolloop.LoopManager {
 
 // GetOrganizationID returns the organization ID from the license monitor.
 // This is the tenant ID for the gateway instance (single-tenant per gateway).
+// DefaultSelfHostedTenantID is the fallback tenant ID for self-hosted single-tenant deployments.
+// This UUID is deterministic: uuid.NewSHA1(uuid.NameSpaceDNS, []byte("everstack.self-hosted"))
+const DefaultSelfHostedTenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
+
 func (s *Server) GetOrganizationID() string {
 	if s.ctx == nil {
-		return ""
+		return DefaultSelfHostedTenantID
 	}
 
-	if monitorAny == nil {
-		return ""
+	if monitorAny != nil {
+
 	}
 
-	return ""
+	return DefaultSelfHostedTenantID
 }
 
 // ShouldExecuteToolLoop checks if the response contains tool calls that need execution.

@@ -15,6 +15,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import React, {
     Suspense,
     useContext,
+    useEffect,
     useMemo,
     useState,
     type CSSProperties,
@@ -67,8 +68,8 @@ export type SidebarNavAreas<T extends Record<any, any>> = Record<
     (args: T) => {
         title?: string | ReactNode
         backHref?: string
-        showNews?: boolean // show news segment – TODO: enable this for Partner Program too
-        hideSwitcherIcons?: boolean // hide workspace switcher + product icons for this area
+        showNews?: boolean
+        hideSwitcherIcons?: boolean
         direction?: 'left' | 'right'
         content: {
             name?: string
@@ -117,6 +118,13 @@ export function SidebarNav<T extends Record<any, any>>({
 }) {
     const pathname = useLocation().pathname
     const isHome = pathname === '/'
+
+    // Auto-collapse sidebar when on studio editor pages
+    useEffect(() => {
+        const isStudioEditor = pathname === '/deployments/studio/new' ||
+            /^\/deployments\/studio\/[^/]+$/.test(pathname)
+        setIsAreaCollapsed(isStudioEditor)
+    }, [pathname])
 
 }
 

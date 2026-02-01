@@ -1,0 +1,347 @@
+syntax = "proto3";
+
+package everstack.agents.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1;agents";
+
+// SessionStatus tracks the lifecycle of an agent session.
+enum SessionStatus {
+  SESSION_STATUS_UNSPECIFIED = 0;
+  SESSION_STATUS_CREATED = 1;
+  SESSION_STATUS_RUNNING = 2;
+  SESSION_STATUS_WAITING_FOR_INPUT = 3;
+  SESSION_STATUS_WAITING_FOR_APPROVAL = 4;
+  SESSION_STATUS_COMPLETED = 5;
+  SESSION_STATUS_FAILED = 6;
+  SESSION_STATUS_CANCELLED = 7;
+}
+
+// TurnStatus tracks the lifecycle of a single turn.
+enum TurnStatus {
+  TURN_STATUS_UNSPECIFIED = 0;
+  TURN_STATUS_PENDING = 1;
+  TURN_STATUS_RUNNING = 2;
+  TURN_STATUS_COMPLETED = 3;
+  TURN_STATUS_FAILED = 4;
+}
+
+// AgentDefinition is the blueprint/config for an agent.
+message AgentDefinition {
+  string id = 1;
+  string tenant_id = 2;
+  string name = 3;
+  string description = 4;
+  string model = 5;
+  string system_prompt = 6;
+  repeated string tools = 7;
+  google.protobuf.Struct config = 8; // temperature, max_tokens, etc.
+  int32 max_turns = 9;
+  int32 max_tool_calls_per_turn = 10;
+  bool enabled = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+}
+
+// AgentSession is an execution instance of an agent.
+message AgentSession {
+  string id = 1;
+  string tenant_id = 2;
+  string agent_id = 3;
+  SessionStatus status = 4;
+  int32 turn_count = 5;
+  int32 total_tokens = 6;
+  google.protobuf.Struct metadata = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+  google.protobuf.Timestamp completed_at = 10;
+  repeated AgentSessionTurn turns = 11;
+}
+
+// AgentSessionTurn is a single conversation turn within a session.
+message AgentSessionTurn {
+  string id = 1;
+  string session_id = 2;
+  int32 turn_number = 3;
+  TurnStatus status = 4;
+  string user_input = 5;
+  string assistant_output = 6;
+  string tool_calls = 7; // JSON-encoded tool calls
+  int32 prompt_tokens = 8;
+  int32 completion_tokens = 9;
+  int32 total_tokens = 10;
+  int64 latency_ms = 11;
+  string error = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp completed_at = 14;
+}
+
+// ToolCallResult is the result of executing a tool call.
+message ToolCallResult {
+  string tool_call_id = 1;
+  string name = 2;
+  string result = 3;
+  bool success = 4;
+  string error = 5;
+}
+
+// --- Agent CRUD ---
+
+message CreateAgentRequest {
+  string tenant_id = 1;
+  string name = 2;
+  optional string description = 3;
+  string model = 4;
+  optional string system_prompt = 5;
+  repeated string tools = 6;
+  optional google.protobuf.Struct config = 7;
+  optional int32 max_turns = 8;
+  optional int32 max_tool_calls_per_turn = 9;
+}
+
+message CreateAgentResponse {
+  AgentDefinition agent = 1;
+}
+
+message GetAgentRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message GetAgentResponse {
+  AgentDefinition agent = 1;
+}
+
+message ListAgentsRequest {
+  string tenant_id = 1;
+  optional bool enabled = 2;
+  optional int32 limit = 3;
+  optional int32 offset = 4;
+}
+
+message ListAgentsResponse {
+  repeated AgentDefinition agents = 1;
+  int32 total = 2;
+}
+
+message UpdateAgentRequest {
+  string tenant_id = 1;
+  string id = 2;
+  optional string name = 3;
+  optional string description = 4;
+  optional string model = 5;
+  optional string system_prompt = 6;
+  repeated string tools = 7;
+  optional google.protobuf.Struct config = 8;
+  optional int32 max_turns = 9;
+  optional int32 max_tool_calls_per_turn = 10;
+  optional bool enabled = 11;
+}
+
+message UpdateAgentResponse {
+  AgentDefinition agent = 1;
+}
+
+message DeleteAgentRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message DeleteAgentResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// --- Session Management ---
+
+message CreateSessionRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+  optional google.protobuf.Struct metadata = 3;
+}
+
+message CreateSessionResponse {
+  AgentSession session = 1;
+}
+
+message GetSessionRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message GetSessionResponse {
+  AgentSession session = 1;
+}
+
+message ListSessionsRequest {
+  string tenant_id = 1;
+  optional string agent_id = 2;
+  optional SessionStatus status = 3;
+  optional int32 limit = 4;
+  optional int32 offset = 5;
+}
+
+message ListSessionsResponse {
+  repeated AgentSession sessions = 1;
+  int32 total = 2;
+}
+
+// --- Runtime ---
+
+message RunTurnRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+  string user_input = 3;
+}
+
+message RunTurnResponse {
+  AgentSessionTurn turn = 1;
+  SessionStatus session_status = 2;
+}
+
+message CancelSessionRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+}
+
+message CancelSessionResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// --- Streaming Runtime ---
+
+message RunTurnStreamRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+  string user_input = 3;
+  bool enable_streaming = 4;
+}
+
+message AgentEvent {
+  string type = 1;
+  string session_id = 2;
+  int32 turn_number = 3;
+  string text_delta = 4;
+  string tool_call_id = 5;
+  string tool_name = 6;
+  string tool_args = 7;
+  string tool_result = 8;
+  bool tool_success = 9;
+  int64 tool_duration_ms = 10;
+  string finish_reason = 11;
+  string error = 12;
+  int32 prompt_tokens = 13;
+  int32 completion_tokens = 14;
+  int32 total_tokens = 15;
+  AgentSessionTurn turn = 16; // Populated on turn.end events
+
+  // HITL approval gate fields
+  string review_id = 17;
+  repeated PendingToolCall pending_tool_calls = 18;
+  string approval_action = 19;
+}
+
+message SteerSessionRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+  string role = 3;    // "user" or "system"
+  string content = 4;
+}
+
+message SteerSessionResponse {
+  bool accepted = 1;
+  string message = 2;
+}
+
+// --- HITL Approval Gate ---
+
+// ApprovalReviewStatus tracks the lifecycle of an approval review.
+enum ApprovalReviewStatus {
+  APPROVAL_REVIEW_STATUS_UNSPECIFIED = 0;
+  APPROVAL_REVIEW_STATUS_PENDING = 1;
+  APPROVAL_REVIEW_STATUS_APPROVED = 2;
+  APPROVAL_REVIEW_STATUS_DENIED = 3;
+  APPROVAL_REVIEW_STATUS_EXPIRED = 4;
+  APPROVAL_REVIEW_STATUS_CANCELLED = 5;
+}
+
+// ApprovalAction is the action to take on a review.
+enum ApprovalAction {
+  APPROVAL_ACTION_UNSPECIFIED = 0;
+  APPROVAL_ACTION_APPROVE = 1;
+  APPROVAL_ACTION_DENY = 2;
+}
+
+// PendingToolCall describes a tool call awaiting approval.
+message PendingToolCall {
+  string tool_call_id = 1;
+  string tool_name = 2;
+  string tool_args = 3;
+}
+
+// ToolCallDecision is a per-tool approval decision (v2: per-tool overrides).
+message ToolCallDecision {
+  string tool_call_id = 1;
+  ApprovalAction action = 2;
+  string reason = 3;
+}
+
+// ApprovalReview represents a HITL approval review for tool calls.
+// V1 is single-instance; multi-instance via Redis pub/sub is v2.
+message ApprovalReview {
+  string id = 1;
+  string session_id = 2;
+  string tenant_id = 3;
+  string agent_id = 4;
+  int32 turn_number = 5;
+  int32 iteration = 6;
+  ApprovalReviewStatus status = 7;
+  repeated PendingToolCall tool_calls = 8;
+  repeated ToolCallDecision decisions = 9;
+  string default_action = 10;
+  google.protobuf.Timestamp requested_at = 11;
+  google.protobuf.Timestamp expires_at = 12;
+  google.protobuf.Timestamp resolved_at = 13;
+  string resolved_by = 14;
+  string resolution_reason = 15;
+}
+
+message SubmitReviewRequest {
+  string tenant_id = 1;
+  string review_id = 2;
+  ApprovalAction action = 3;
+  repeated ToolCallDecision decisions = 4;  // v2: per-tool override
+  string reason = 5;
+  string resolved_by = 6;
+}
+
+message SubmitReviewResponse {
+  bool accepted = 1;
+  string message = 2;
+  ApprovalReview review = 3;
+}
+
+message GetReviewRequest {
+  string tenant_id = 1;
+  string review_id = 2;
+}
+
+message GetReviewResponse {
+  ApprovalReview review = 1;
+}
+
+message ListReviewsRequest {
+  string tenant_id = 1;
+  optional string session_id = 2;
+  optional ApprovalReviewStatus status = 3;
+  optional int32 limit = 4;
+  optional int32 offset = 5;
+}
+
+message ListReviewsResponse {
+  repeated ApprovalReview reviews = 1;
+  int32 total = 2;
+}

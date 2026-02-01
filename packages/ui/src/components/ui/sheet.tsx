@@ -47,13 +47,15 @@ function SheetContent({
   className,
   children,
   side = "right",
+  overlayClassName,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
+  overlayClassName?: string
 }) {
   return (
     <SheetPortal>
-      <SheetOverlay />
+      <SheetOverlay className={overlayClassName} />
       <SheetPrimitive.Content
         data-slot="sheet-content"
         className={cn(
@@ -78,7 +80,7 @@ function SheetContent({
 
 function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div className="flex items-center justify-between min-h-14 px-4 border-b border-brand-main-500">
+    <div className="flex items-center justify-between min-h-[51px] px-4 border-b border-brand-main-500">
       <div
         data-slot="sheet-header"
         className={cn("flex", className)}

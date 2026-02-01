@@ -1,6 +1,7 @@
 package google
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -168,9 +169,141 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	return gw.NewChatResponse(fmt.Sprintf("google-%d", time.Now().Unix()), req.Model, []gw.Choice{choice}, usage), nil
 }
 
-// ChatStream implements streaming (not supported yet)
+// ChatStream implements streaming for Google Gemini.
+// Gemini's streamGenerateContent returns newline-delimited JSON objects,
+// each with the same structure as the non-streaming response but with partial content.
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	return gw.ErrNotImplemented("google_chat_stream")
+	contents := make([]geminiContent, 0, len(req.Messages))
+	for _, msg := range req.Messages {
+		var textContent string
+		for _, c := range msg.Content {
+			if c.Type == "text" && c.Text != nil {
+				textContent = *c.Text
+				break
+			}
+		}
+		contents = append(contents, geminiContent{
+			Role:  convertRole(string(msg.Role)),
+			Parts: []map[string]interface{}{{"text": textContent}},
+		})
+	}
+
+	genConfig := make(map[string]interface{})
+	if req.Sampling.Temperature > 0 {
+		genConfig["temperature"] = req.Sampling.Temperature
+	}
+	if req.Sampling.MaxTokens > 0 {
+		genConfig["maxOutputTokens"] = req.Sampling.MaxTokens
+	}
+
+	geminiReq := geminiChatReq{
+		Contents:         contents,
+		GenerationConfig: genConfig,
+	}
+
+	body, _ := json.Marshal(geminiReq)
+	url := fmt.Sprintf("%s/models/%s:streamGenerateContent?alt=sse", p.cfg.BaseURL, req.Model)
+
+	httpReq, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	httpReq.Header.Set("x-goog-api-key", p.cfg.APIKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	cid := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"provider", "google",
+		"endpoint", url,
+		"model", req.Model,
+		"stream", true,
+		"correlation_id", cid,
+	).Info("provider stream request issued")
+
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "google", req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
+	if resp.StatusCode >= 400 {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("google stream error: %s", string(bodyBytes))
+	}
+
+	// Gemini with alt=sse returns SSE-formatted events with "data:" prefix.
+	reader := bufio.NewReader(resp.Body)
+	chunkID := fmt.Sprintf("google-%d", time.Now().Unix())
+
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			s := strings.TrimSpace(line)
+			if s == "" || !strings.HasPrefix(s, "data:") {
+				if err != nil {
+					break
+				}
+				continue
+			}
+			data := strings.TrimSpace(strings.TrimPrefix(s, "data:"))
+
+			var partial geminiChatResp
+			if jsonErr := json.Unmarshal([]byte(data), &partial); jsonErr != nil {
+				if err != nil {
+					break
+				}
+				continue
+			}
+
+			// Extract text from candidates
+			var text string
+			if len(partial.Candidates) > 0 && len(partial.Candidates[0].Content.Parts) > 0 {
+				text = partial.Candidates[0].Content.Parts[0].Text
+			}
+			if text == "" {
+				if err != nil {
+					break
+				}
+				continue
+			}
+
+			delta := gw.ChoiceDelta{
+				Index: 0,
+				Delta: gw.NewMessage(gw.RoleAssistant, gw.Text(text)),
+			}
+			chunk := gw.NewChatChunk(chunkID, req.Model, []gw.ChoiceDelta{delta})
+
+			// Add usage from final chunk if available
+			if partial.UsageMetadata.TotalTokenCount > 0 {
+				chunk.Usage = &gw.Usage{
+					PromptTokens:     partial.UsageMetadata.PromptTokenCount,
+					CompletionTokens: partial.UsageMetadata.CandidatesTokenCount,
+					TotalTokens:      partial.UsageMetadata.TotalTokenCount,
+				}
+				if partial.UsageMetadata.CachedContentTokenCount > 0 {
+					chunk.Usage.PromptDetails = &gw.TokenDetails{
+						CachedTokens: partial.UsageMetadata.CachedContentTokenCount,
+					}
+				}
+				if partial.UsageMetadata.ThoughtTokenCount > 0 {
+					chunk.Usage.CompletionDetails = &gw.TokenDetails{
+						ReasoningTokens: partial.UsageMetadata.ThoughtTokenCount,
+					}
+				}
+			}
+
+			if err := onChunk(chunk); err != nil {
+				return err
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // Embed generates embeddings using Google

@@ -1,86 +1,111 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { streamEvents } from '@/server/events'
 import type { Event } from '@everstack/proto/everstack/events/v1/events_service_pb'
 import { EventsTable } from '@/components/events/events-table'
+import { EventsControls } from '@/components/events/events-controls'
+import { TIME_RANGE_LABELS, calculateTimeRange } from '@/lib/time-ranges'
+import { z } from 'zod'
+import type { TimeRangePreset } from '@/stores/logs-store'
+
+// URL search params schema
+const eventsSearchSchema = z.object({
+    range: z.enum(Object.keys(TIME_RANGE_LABELS) as [TimeRangePreset, ...TimeRangePreset[]]).optional().default('24h'),
+    from: z.string().optional(),
+    to: z.string().optional(),
+    query: z.string().optional(),
+})
 
 export const Route = createFileRoute('/settings/events')({
     component: Events,
+    validateSearch: eventsSearchSchema,
 })
 
 function Events() {
     const qc = useQueryClient()
-    const queryKey = useMemo(() => ['events', { pageSize: 25 }], [])
+    const search = Route.useSearch()
+    const timeRange = (search.range || '24h') as TimeRangePreset
 
-    const { data: events = [] } = useQuery<Event[]>({
+    const customRange = useMemo(() => {
+        if (search.from && search.to) {
+            return {
+                start: new Date(search.from),
+                end: new Date(search.to)
+            }
+        }
+        return null
+    }, [search.from, search.to])
+
+    // Calculate time range
+    const { stableFrom, stableTo } = useMemo(() => {
+        if (customRange) {
+            return {
+                stableFrom: customRange.start.toISOString(),
+                stableTo: customRange.end.toISOString()
+            }
+        }
+
+        const now = new Date()
+        const result = calculateTimeRange(timeRange, null)
+
+        return {
+            stableFrom: result.from,
+            stableTo: now.toISOString()
+        }
+    }, [timeRange, customRange])
+
+    const queryKey = useMemo(() => ['events', { from: stableFrom, to: stableTo }], [stableFrom, stableTo])
+
+    // Fetch events — stream never closes (server keeps connection open),
+    // so we push data into the cache progressively as it arrives.
+    const { data: events = [], refetch, error } = useQuery<Event[]>({
         queryKey,
         queryFn: async ({ signal }) => {
             const acc: Event[] = []
             const seen = new Set<string>()
-            for await (const ev of streamEvents({ pageSize: 100 }, { signal })) {
-                if (ev.id && seen.has(ev.id)) continue
-                if (ev.id) seen.add(ev.id)
-                acc.unshift(ev)
-                if (acc.length > 500) acc.pop()
-                qc.setQueryData(queryKey, acc.slice())
+            try {
+                for await (const ev of streamEvents({
+                    pageSize: 500,
+                    from: stableFrom,
+                    to: stableTo,
+                }, { signal })) {
+                    if (!ev.id || seen.has(ev.id)) continue
+                    seen.add(ev.id)
+                    acc.push(ev)
+                    qc.setQueryData(queryKey, acc.slice())
+                }
+            } catch (err) {
+                if (err instanceof Error && err.name === 'AbortError') return acc
+                throw err
             }
             return acc
         },
-        refetchOnWindowFocus: true,
+        refetchOnWindowFocus: false,
         refetchOnMount: true,
-        refetchInterval: false,
+        staleTime: 30000,
     })
 
-    // Track newly arrived ids to highlight for a short time
-    const initializedRef = useRef(false)
-    const seenRef = useRef<Set<string>>(new Set())
-    const addedAtRef = useRef<Map<string, number>>(new Map())
-    const now = Date.now()
-
-    if (events.length > 0) {
-        if (!initializedRef.current) {
-            for (const e of events) {
-                if (e.id) seenRef.current.add(e.id)
-            }
-            initializedRef.current = true
-        } else {
-            for (const e of events) {
-                if (e.id && !seenRef.current.has(e.id)) {
-                    seenRef.current.add(e.id)
-                    addedAtRef.current.set(e.id, now)
-                }
-            }
-        }
-    }
-
-    // Client-side sorting + incrementally reveal more ("Show more")
-    const [visibleCount, setVisibleCount] = useState(25)
-    const incrementBy = 100
+    // Client-side sorting (newest first)
     const sortedEvents = useMemo(() => {
-        return [...events].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        return [...events]
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     }, [events])
-    const total = sortedEvents.length
-    const pageEvents = sortedEvents.slice(0, visibleCount)
-    const hasMore = visibleCount < total
+
+    const showLoading = events.length === 0 && !error
 
     return (
-        <div className="flex flex-col h-full w-full">
-            {/* Controls */}
-            <div className="absolute z-10 bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-md bg-brand-main-950 p-2 text-xs">
-                <span className="text-white/70">{Math.min(visibleCount, total)} / {total}</span>
-                {hasMore && (
-                    <button
-                        className="rounded-md border border-white/10 px-2 py-1 hover:bg-white/5"
-                        onClick={() => setVisibleCount((c) => Math.min(c + incrementBy, total))}
-                    >
-                        Show more
-                    </button>
-                )}
+        <div className="flex flex-col h-screen w-full overflow-hidden">
+            <EventsControls isLoading={showLoading} onRefresh={() => {
+                refetch({ cancelRefetch: false })
+            }} />
+            <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                <EventsTable
+                    pageEvents={sortedEvents}
+                    isLoading={showLoading}
+                    error={error}
+                />
             </div>
-            <div className="flex-1 min-h-0 h-full overflow-hidden flex flex-col">
-                <EventsTable pageEvents={pageEvents} />
-            </div>
-        </div >
+        </div>
     )
 }

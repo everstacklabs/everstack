@@ -38,6 +38,7 @@ export function groupAttributes(attributes: Record<string, string>): Map<string,
 
   // Define known prefixes and their display names
   const prefixMap: Record<string, string> = {
+    // Original prefixes
     'llm.': 'LLM',
     'gen_ai.': 'Gen AI',
     'http.': 'HTTP',
@@ -52,6 +53,36 @@ export function groupAttributes(attributes: Record<string, string>): Map<string,
     'service.': 'Service',
     'telemetry.': 'Telemetry',
     'observation.': 'Observation',
+
+    // New prefixes for enhanced trace data
+    'cache.': 'Cache',
+    'cost.': 'Cost',
+    'model.': 'Model',
+    'request.': 'Request',
+    'response.': 'Response',
+    'resolution.': 'Resolution',
+    'normalization.': 'Normalization',
+    'fallback.': 'Fallback',
+    'latency.': 'Latency',
+    'performance.': 'Performance',
+    'business.': 'Business',
+    'ratelimit.': 'Rate Limit',
+    'tokens.': 'Tokens',
+    'validation.': 'Validation',
+    'trace.': 'Trace',
+    'tool_loop.': 'Tool Loop',
+    'node.': 'Workflow',
+    'step.': 'Step',
+    'schema.': 'Schema',
+    'correlation.': 'Correlation',
+    'deployment.': 'Deployment',
+    'instance.': 'Instance',
+    'tenant.': 'Tenant',
+    'carbon.': 'Carbon',
+    'provider.': 'Provider',
+    'function.': 'Function',
+    'container.': 'Container',
+    'span.': 'Span',
   }
 
   // Create a "General" group for attributes without known prefixes
@@ -146,6 +177,18 @@ export function detectAttributeType(value: string): AttributeType {
 }
 
 /**
+ * Format attribute name within a group by stripping the group prefix
+ * For cleaner display within grouped sections
+ * e.g., "cache.hit" in Cache group becomes "Hit"
+ */
+export function formatAttributeNameInGroup(key: string, groupPrefix: string): string {
+  const withoutPrefix = key.startsWith(groupPrefix)
+    ? key.slice(groupPrefix.length)
+    : key
+  return formatAttributeName(withoutPrefix)
+}
+
+/**
  * Get a description for an attribute group
  */
 export function getGroupDescription(groupName: string): string {
@@ -165,6 +208,35 @@ export function getGroupDescription(groupName: string): string {
     'Telemetry': 'Telemetry SDK attributes',
     'Observation': 'Observability and tracing metadata',
     'General': 'Other attributes',
+    // New group descriptions
+    'Cache': 'Cache lookup and storage attributes',
+    'Cost': 'Cost and pricing attributes',
+    'Model': 'Model configuration and metadata',
+    'Request': 'Request processing attributes',
+    'Response': 'Response processing attributes',
+    'Resolution': 'Model and endpoint resolution attributes',
+    'Normalization': 'Request normalization attributes',
+    'Fallback': 'Fallback configuration attributes',
+    'Latency': 'Latency and timing metrics',
+    'Performance': 'Performance metrics and indicators',
+    'Business': 'Business logic and rules',
+    'Rate Limit': 'Rate limiting configuration and status',
+    'Tokens': 'Token usage and counts',
+    'Validation': 'Request/response validation attributes',
+    'Trace': 'Trace identification and correlation',
+    'Tool Loop': 'Tool loop iteration attributes',
+    'Workflow': 'Workflow node execution attributes',
+    'Step': 'Execution step attributes',
+    'Schema': 'Schema validation and configuration',
+    'Correlation': 'Request correlation attributes',
+    'Deployment': 'Deployment configuration attributes',
+    'Instance': 'Instance identification attributes',
+    'Tenant': 'Multi-tenant identification attributes',
+    'Carbon': 'Carbon footprint and sustainability metrics',
+    'Provider': 'Provider configuration and metadata',
+    'Function': 'Serverless function execution attributes',
+    'Container': 'Container execution attributes',
+    'Span': 'Span metadata and configuration',
   }
 
   return descriptions[groupName] || ''

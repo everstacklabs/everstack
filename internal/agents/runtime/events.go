@@ -1,0 +1,59 @@
+package runtime
+
+import "time"
+
+// EventType identifies the kind of runtime lifecycle event.
+type EventType string
+
+const (
+	EventSessionStart  EventType = "session.start"
+	EventSessionEnd    EventType = "session.end"
+	EventSessionError  EventType = "session.error"
+	EventTurnStart     EventType = "turn.start"
+	EventTurnEnd       EventType = "turn.end"
+	EventLLMStart      EventType = "llm.start"
+	EventLLMChunk      EventType = "llm.chunk"
+	EventLLMEnd        EventType = "llm.end"
+	EventToolCallStart EventType = "tool_call.start"
+	EventToolCallEnd   EventType = "tool_call.end"
+	EventToolCallError EventType = "tool_call.error"
+	EventSteerReceived     EventType = "steer.received"
+	EventCheckpoint        EventType = "checkpoint"
+	EventTermination       EventType = "termination"
+	EventApprovalRequested EventType = "approval.requested"
+	EventApprovalResolved  EventType = "approval.resolved"
+	EventApprovalHeartbeat EventType = "approval.heartbeat"
+	EventApprovalCancelled EventType = "approval.cancelled"
+)
+
+// Event represents a single runtime lifecycle event.
+// Hot-path typed fields avoid map lookups during streaming.
+type Event struct {
+	Type       EventType              `json:"type"`
+	SessionID  string                 `json:"session_id"`
+	TurnNumber int32                  `json:"turn_number,omitempty"`
+	Timestamp  time.Time              `json:"timestamp"`
+	Data       map[string]interface{} `json:"data,omitempty"`
+
+	// HITL approval gate
+	ReviewID string `json:"review_id,omitempty"`
+
+	// Hot-path typed fields for streaming
+	TextDelta    string      `json:"text_delta,omitempty"`
+	ToolCallID   string      `json:"tool_call_id,omitempty"`
+	ToolName     string      `json:"tool_name,omitempty"`
+	ToolArgs     string      `json:"tool_args,omitempty"`
+	ToolResult   string      `json:"tool_result,omitempty"`
+	ToolSuccess  bool        `json:"tool_success,omitempty"`
+	ToolDuration int64       `json:"tool_duration_ms,omitempty"`
+	Reason       string      `json:"reason,omitempty"`
+	Usage        *UsageDelta `json:"usage,omitempty"`
+	Error        string      `json:"error,omitempty"`
+}
+
+// UsageDelta tracks token usage for a single LLM call.
+type UsageDelta struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}

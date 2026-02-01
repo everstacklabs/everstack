@@ -269,5 +269,34 @@ func toProtoLog(log *query.RequestLogReadModel) *logspb.RequestLog {
 		}
 	}
 
+	// Map function executions if available
+	if len(log.FunctionExecutions) > 0 {
+		logger.WithFields(
+			"correlation_id", log.CorrelationID,
+			"function_executions_count", len(log.FunctionExecutions),
+		).Debug("mapping function executions to proto")
+
+		pbLog.FunctionExecutions = make([]*logspb.FunctionExecution, len(log.FunctionExecutions))
+		for i, exec := range log.FunctionExecutions {
+			pbLog.FunctionExecutions[i] = &logspb.FunctionExecution{
+				FunctionId:    exec.FunctionID,
+				FunctionName:  exec.FunctionName,
+				Runtime:       exec.Runtime,
+				Backend:       exec.Backend,
+				ExecutionMode: exec.ExecutionMode,
+				DurationMs:    exec.DurationMs,
+				Success:       exec.Success,
+				Error:         exec.Error,
+				ErrorType:     exec.ErrorType,
+				Stdout:        exec.Stdout,
+				Stderr:        exec.Stderr,
+			}
+		}
+	} else {
+		logger.WithFields(
+			"correlation_id", log.CorrelationID,
+		).Debug("no function executions for log")
+	}
+
 	return pbLog
 }

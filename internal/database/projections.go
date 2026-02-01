@@ -135,6 +135,102 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 
+	// Workflows projections
+	if err := pm.bus.Subscribe(
+		"workflow-created-projection",
+		"workflow.created",
+		"workflows",
+		pm.handleWorkflowCreated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"workflow-updated-projection",
+		"workflow.updated",
+		"workflows",
+		pm.handleWorkflowUpdated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"workflow-deleted-projection",
+		"workflow.deleted",
+		"workflows",
+		pm.handleWorkflowDeleted,
+	); err != nil {
+		return err
+	}
+
+	// Agent definitions projections
+	if err := pm.bus.Subscribe(
+		"agent-created-projection",
+		"agent.created",
+		"agents",
+		pm.handleAgentCreated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"agent-updated-projection",
+		"agent.updated",
+		"agents",
+		pm.handleAgentUpdated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"agent-deleted-projection",
+		"agent.deleted",
+		"agents",
+		pm.handleAgentDeleted,
+	); err != nil {
+		return err
+	}
+
+	// Agent session projections
+	if err := pm.bus.Subscribe(
+		"agent-session-created-projection",
+		"agent.session.created",
+		"agent-sessions",
+		pm.handleAgentSessionCreated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"agent-session-completed-projection",
+		"agent.session.completed",
+		"agent-sessions",
+		pm.handleAgentSessionCompleted,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"agent-session-cancelled-projection",
+		"agent.session.cancelled",
+		"agent-sessions",
+		pm.handleAgentSessionCancelled,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"agent-turn-completed-projection",
+		"agent.turn.completed",
+		"agent-sessions",
+		pm.handleAgentTurnCompleted,
+	); err != nil {
+		return err
+	}
+
+	// Agent approval review projection
+	if err := pm.bus.Subscribe(
+		"agent-approval-requested-projection",
+		"agent.approval.requested",
+		"agent-sessions",
+		pm.handleAgentApprovalRequested,
+	); err != nil {
+		return err
+	}
+
 	// Fallback routing event handlers
 	if err := pm.bus.Subscribe(
 		"model-not-found-projection",
@@ -386,6 +482,13 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 		}
 	}
 
+	var dockerHost *string
+	if isolated, ok := payload["isolated"].(map[string]interface{}); ok {
+		if dh, ok := isolated["docker_host"].(string); ok && dh != "" {
+			dockerHost = &dh
+		}
+	}
+
 	// Marshal parameters
 	var parametersJSON []byte
 	if params, ok := payload["parameters"].(map[string]interface{}); ok {
@@ -400,13 +503,13 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 			webhook_url, webhook_method, webhook_headers, webhook_timeout_ms,
 			proxy_base_url, proxy_path, proxy_method, proxy_query_mapping, proxy_header_mapping, proxy_body_mapping, proxy_response_mapping,
 			runtime, code, packages,
-			timeout_ms, memory_mb, max_retries, enabled, created_at, updated_at
+			timeout_ms, memory_mb, max_retries, enabled, created_at, updated_at, docker_host
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10,
 			$11, $12, $13, $14, $15, $16, $17,
 			$18, $19, $20,
-			$21, $22, $23, $24, $25::timestamptz, $26::timestamptz
+			$21, $22, $23, $24, $25::timestamptz, $26::timestamptz, $27
 		)
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, mode=EXCLUDED.mode, parameters=EXCLUDED.parameters,
@@ -414,13 +517,14 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 			proxy_base_url=EXCLUDED.proxy_base_url, proxy_path=EXCLUDED.proxy_path, proxy_method=EXCLUDED.proxy_method,
 			proxy_query_mapping=EXCLUDED.proxy_query_mapping, proxy_header_mapping=EXCLUDED.proxy_header_mapping, proxy_body_mapping=EXCLUDED.proxy_body_mapping, proxy_response_mapping=EXCLUDED.proxy_response_mapping,
 			runtime=EXCLUDED.runtime, code=EXCLUDED.code, packages=EXCLUDED.packages,
-			timeout_ms=EXCLUDED.timeout_ms, memory_mb=EXCLUDED.memory_mb, max_retries=EXCLUDED.max_retries, enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at
+			timeout_ms=EXCLUDED.timeout_ms, memory_mb=EXCLUDED.memory_mb, max_retries=EXCLUDED.max_retries, enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at, docker_host=EXCLUDED.docker_host
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payload["description"], payload["mode"], parametersJSON,
 		webhookURL, webhookMethod, webhookHeaders, webhookTimeoutMs,
 		proxyBaseURL, proxyPath, proxyMethod, proxyQueryMapping, proxyHeaderMapping, proxyBodyMapping, proxyResponseMapping,
 		runtime, code, packages,
 		payload["timeout_ms"], payload["memory_mb"], payload["max_retries"], payload["enabled"], payload["created_at"], payload["updated_at"],
+		dockerHost,
 	)
 	return err
 }
@@ -575,6 +679,15 @@ func (pm *ProjectionManager) handleFunctionUpdated(ctx context.Context, event Ev
 		}
 	}
 
+	// Handle docker_host from isolated config
+	if isolated, ok := payload["isolated"].(map[string]interface{}); ok {
+		if dh, ok := isolated["docker_host"].(string); ok {
+			setClauses = append(setClauses, fmt.Sprintf("docker_host = $%d", argIndex))
+			args = append(args, dh)
+			argIndex++
+		}
+	}
+
 	query := fmt.Sprintf("UPDATE everstack.functions SET %s WHERE id = $1 AND tenant_id = $%d",
 		joinStrings(setClauses, ", "), argIndex)
 	args = append(args, payload["tenant_id"])
@@ -595,6 +708,108 @@ func (pm *ProjectionManager) handleFunctionDeleted(ctx context.Context, event Ev
 
 	_, err := pm.db.ExecContext(ctx, `
 		DELETE FROM everstack.functions WHERE id = $1 AND tenant_id = $2
+	`, payload["id"], payload["tenant_id"])
+	return err
+}
+
+// handleWorkflowCreated inserts a new workflow row.
+func (pm *ProjectionManager) handleWorkflowCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal workflow created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	// Marshal JSONB fields
+	nodesJSON, _ := json.Marshal(payload["nodes"])
+	edgesJSON, _ := json.Marshal(payload["edges"])
+	viewportJSON, _ := json.Marshal(payload["viewport"])
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO everstack.workflows (id, tenant_id, name, description, nodes, edges, viewport, enabled, version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz)
+		ON CONFLICT (id) DO UPDATE SET
+			name=EXCLUDED.name, description=EXCLUDED.description, nodes=EXCLUDED.nodes, edges=EXCLUDED.edges,
+			viewport=EXCLUDED.viewport, enabled=EXCLUDED.enabled, version=EXCLUDED.version, updated_at=EXCLUDED.updated_at
+	`,
+		payload["id"], payload["tenant_id"], payload["name"], payload["description"],
+		nodesJSON, edgesJSON, viewportJSON,
+		payload["enabled"], payload["version"],
+		payload["created_at"], payload["updated_at"],
+	)
+	return err
+}
+
+// handleWorkflowUpdated updates an existing workflow row.
+func (pm *ProjectionManager) handleWorkflowUpdated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal workflow updated: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	setClauses := []string{"updated_at = $2::timestamptz", "version = version + 1"}
+	args := []interface{}{payload["id"], payload["updated_at"]}
+	argIndex := 3
+
+	if name, ok := payload["name"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("name = $%d", argIndex))
+		args = append(args, name)
+		argIndex++
+	}
+	if desc, ok := payload["description"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("description = $%d", argIndex))
+		args = append(args, desc)
+		argIndex++
+	}
+	if nodes, ok := payload["nodes"]; ok {
+		nodesJSON, _ := json.Marshal(nodes)
+		setClauses = append(setClauses, fmt.Sprintf("nodes = $%d", argIndex))
+		args = append(args, nodesJSON)
+		argIndex++
+	}
+	if edges, ok := payload["edges"]; ok {
+		edgesJSON, _ := json.Marshal(edges)
+		setClauses = append(setClauses, fmt.Sprintf("edges = $%d", argIndex))
+		args = append(args, edgesJSON)
+		argIndex++
+	}
+	if viewport, ok := payload["viewport"]; ok {
+		viewportJSON, _ := json.Marshal(viewport)
+		setClauses = append(setClauses, fmt.Sprintf("viewport = $%d", argIndex))
+		args = append(args, viewportJSON)
+		argIndex++
+	}
+	if enabled, ok := payload["enabled"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("enabled = $%d", argIndex))
+		args = append(args, enabled)
+		argIndex++
+	}
+
+	query := fmt.Sprintf("UPDATE everstack.workflows SET %s WHERE id = $1 AND tenant_id = $%d",
+		joinStrings(setClauses, ", "), argIndex)
+	args = append(args, payload["tenant_id"])
+
+	_, err := pm.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+// handleWorkflowDeleted removes a workflow row.
+func (pm *ProjectionManager) handleWorkflowDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal workflow deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		DELETE FROM everstack.workflows WHERE id = $1 AND tenant_id = $2
 	`, payload["id"], payload["tenant_id"])
 	return err
 }
@@ -725,5 +940,324 @@ func (pm *ProjectionManager) handleFallbackFailedEvent(ctx context.Context, even
 	// - Monitor impact on user experience
 	// - Trigger automatic incident creation for repeated failures
 
+	return nil
+}
+
+// ============================================================================
+// Agent Projections
+// ============================================================================
+
+// handleAgentCreated inserts a new agent definition row.
+func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	// Marshal config JSONB
+	var configJSON []byte
+	if cfg, ok := payload["config"]; ok {
+		configJSON, _ = json.Marshal(cfg)
+	} else {
+		configJSON = []byte("{}")
+	}
+
+	// Extract tools array
+	var tools []string
+	if toolsRaw, ok := payload["tools"].([]interface{}); ok {
+		for _, t := range toolsRaw {
+			if ts, ok := t.(string); ok {
+				tools = append(tools, ts)
+			}
+		}
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO everstack.agent_definitions (
+			id, tenant_id, name, description, model, system_prompt, tools, config,
+			max_turns, max_tool_calls_per_turn, enabled, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, $13::timestamptz)
+		ON CONFLICT (id) DO UPDATE SET
+			name=EXCLUDED.name, description=EXCLUDED.description, model=EXCLUDED.model,
+			system_prompt=EXCLUDED.system_prompt, tools=EXCLUDED.tools, config=EXCLUDED.config,
+			max_turns=EXCLUDED.max_turns, max_tool_calls_per_turn=EXCLUDED.max_tool_calls_per_turn,
+			enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at
+	`,
+		payload["id"], payload["tenant_id"], payload["name"], payload["description"],
+		payload["model"], payload["system_prompt"], tools, configJSON,
+		payload["max_turns"], payload["max_tool_calls_per_turn"], payload["enabled"],
+		payload["created_at"], payload["updated_at"],
+	)
+	return err
+}
+
+// handleAgentUpdated updates an existing agent definition row.
+func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.updated: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	setClauses := []string{"updated_at = $2::timestamptz"}
+	args := []interface{}{payload["id"], payload["updated_at"]}
+	argIndex := 3
+
+	if name, ok := payload["name"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("name = $%d", argIndex))
+		args = append(args, name)
+		argIndex++
+	}
+	if desc, ok := payload["description"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("description = $%d", argIndex))
+		args = append(args, desc)
+		argIndex++
+	}
+	if model, ok := payload["model"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("model = $%d", argIndex))
+		args = append(args, model)
+		argIndex++
+	}
+	if sp, ok := payload["system_prompt"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("system_prompt = $%d", argIndex))
+		args = append(args, sp)
+		argIndex++
+	}
+	if toolsRaw, ok := payload["tools"].([]interface{}); ok {
+		var tools []string
+		for _, t := range toolsRaw {
+			if ts, ok := t.(string); ok {
+				tools = append(tools, ts)
+			}
+		}
+		setClauses = append(setClauses, fmt.Sprintf("tools = $%d", argIndex))
+		args = append(args, tools)
+		argIndex++
+	}
+	if cfg, ok := payload["config"]; ok {
+		cfgJSON, _ := json.Marshal(cfg)
+		setClauses = append(setClauses, fmt.Sprintf("config = $%d", argIndex))
+		args = append(args, cfgJSON)
+		argIndex++
+	}
+	if mt, ok := payload["max_turns"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("max_turns = $%d", argIndex))
+		args = append(args, mt)
+		argIndex++
+	}
+	if mtc, ok := payload["max_tool_calls_per_turn"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("max_tool_calls_per_turn = $%d", argIndex))
+		args = append(args, mtc)
+		argIndex++
+	}
+	if enabled, ok := payload["enabled"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("enabled = $%d", argIndex))
+		args = append(args, enabled)
+		argIndex++
+	}
+
+	query := fmt.Sprintf("UPDATE everstack.agent_definitions SET %s WHERE id = $1 AND tenant_id = $%d",
+		joinStrings(setClauses, ", "), argIndex)
+	args = append(args, payload["tenant_id"])
+
+	_, err := pm.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+// handleAgentDeleted soft-deletes an agent definition by setting deleted_at.
+// Sessions and turns are preserved for audit trail and history.
+func (pm *ProjectionManager) handleAgentDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		UPDATE everstack.agent_definitions
+		SET deleted_at = $3::timestamptz, enabled = FALSE, updated_at = $3::timestamptz
+		WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
+	`, payload["id"], payload["tenant_id"], payload["deleted_at"])
+	return err
+}
+
+// handleAgentSessionCreated inserts a new agent session row.
+func (pm *ProjectionManager) handleAgentSessionCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.session.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	var metadataJSON []byte
+	if md, ok := payload["metadata"]; ok {
+		metadataJSON, _ = json.Marshal(md)
+	} else {
+		metadataJSON = []byte("{}")
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO everstack.agent_sessions (
+			id, tenant_id, agent_id, status, turn_count, total_tokens, metadata, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz)
+		ON CONFLICT (id) DO UPDATE SET
+			status=EXCLUDED.status, updated_at=EXCLUDED.updated_at
+	`,
+		payload["id"], payload["tenant_id"], payload["agent_id"], payload["status"],
+		payload["turn_count"], payload["total_tokens"], metadataJSON,
+		payload["created_at"], payload["updated_at"],
+	)
+	return err
+}
+
+// handleAgentSessionCompleted updates session status to completed/failed.
+func (pm *ProjectionManager) handleAgentSessionCompleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.session.completed: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		UPDATE everstack.agent_sessions
+		SET status = $2, updated_at = $3::timestamptz, completed_at = $4::timestamptz
+		WHERE id = $1
+	`, payload["session_id"], payload["status"], payload["updated_at"], payload["completed_at"])
+	return err
+}
+
+// handleAgentSessionCancelled updates session status to cancelled.
+func (pm *ProjectionManager) handleAgentSessionCancelled(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.session.cancelled: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		UPDATE everstack.agent_sessions
+		SET status = $2, updated_at = $3::timestamptz, completed_at = $4::timestamptz
+		WHERE id = $1
+	`, payload["session_id"], payload["status"], payload["updated_at"], payload["completed_at"])
+	return err
+}
+
+// handleAgentApprovalRequested inserts an approval review row.
+func (pm *ProjectionManager) handleAgentApprovalRequested(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.approval.requested: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	var toolCallsJSON []byte
+	if tc, ok := payload["tool_calls"]; ok {
+		toolCallsJSON, _ = json.Marshal(tc)
+	} else {
+		toolCallsJSON = []byte("[]")
+	}
+
+	defaultAction := "deny"
+	if da, ok := payload["default_action"].(string); ok && da != "" {
+		defaultAction = da
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO everstack.agent_approval_reviews (
+			id, session_id, tenant_id, agent_id, turn_number, iteration,
+			status, tool_calls, default_action, requested_at, expires_at, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9::timestamptz, $10::timestamptz, NOW())
+		ON CONFLICT (id) DO NOTHING
+	`,
+		payload["review_id"], payload["session_id"], payload["tenant_id"], payload["agent_id"],
+		payload["turn_number"], payload["iteration"],
+		toolCallsJSON, defaultAction,
+		payload["requested_at"], payload["expires_at"],
+	)
+	return err
+}
+
+// handleAgentTurnCompleted inserts a turn row and updates session metrics.
+func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.turn.completed: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	var toolCallsJSON []byte
+	if tc, ok := payload["tool_calls"]; ok {
+		toolCallsJSON, _ = json.Marshal(tc)
+	} else {
+		toolCallsJSON = []byte("[]")
+	}
+
+	// Insert turn
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO everstack.agent_session_turns (
+			id, session_id, turn_number, status, user_input, assistant_output, tool_calls,
+			prompt_tokens, completion_tokens, total_tokens, latency_ms, error, created_at, completed_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz, $14::timestamptz)
+		ON CONFLICT (session_id, turn_number) DO UPDATE SET
+			status=EXCLUDED.status, assistant_output=EXCLUDED.assistant_output, tool_calls=EXCLUDED.tool_calls,
+			prompt_tokens=EXCLUDED.prompt_tokens, completion_tokens=EXCLUDED.completion_tokens,
+			total_tokens=EXCLUDED.total_tokens, latency_ms=EXCLUDED.latency_ms, error=EXCLUDED.error,
+			completed_at=EXCLUDED.completed_at
+	`,
+		payload["id"], payload["session_id"], payload["turn_number"], payload["status"],
+		payload["user_input"], payload["assistant_output"], toolCallsJSON,
+		payload["prompt_tokens"], payload["completion_tokens"], payload["total_tokens"],
+		payload["latency_ms"], payload["error"],
+		payload["created_at"], payload["completed_at"],
+	)
+	if err != nil {
+		return err
+	}
+
+	// Update session metrics with optimistic concurrency guard.
+	// Only increment turn_count if it matches the expected value to prevent
+	// double-increments on event replay and reject concurrent duplicate turns.
+	totalTokens := float64(0)
+	if tt, ok := payload["total_tokens"].(float64); ok {
+		totalTokens = tt
+	}
+	expectedTurnCount := float64(0)
+	if etc, ok := payload["expected_turn_count"].(float64); ok {
+		expectedTurnCount = etc
+	}
+	result, err := pm.db.ExecContext(ctx, `
+		UPDATE everstack.agent_sessions
+		SET turn_count = turn_count + 1,
+		    total_tokens = total_tokens + $2,
+		    updated_at = NOW()
+		WHERE id = $1 AND turn_count = $3
+	`, payload["session_id"], int32(totalTokens), int32(expectedTurnCount))
+	if err != nil {
+		return err
+	}
+	rowsAffected, _ := result.RowsAffected()
+	if rowsAffected == 0 {
+		logger.WithFields(
+			"session_id", payload["session_id"],
+			"expected_turn_count", int32(expectedTurnCount),
+		).Warn("agent turn completed: session metric update skipped (concurrent turn or replay)")
+	}
 	return nil
 }

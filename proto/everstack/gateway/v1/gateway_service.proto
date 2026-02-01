@@ -3,9 +3,14 @@ syntax = "proto3";
 package everstack.gateway.v1;
 
 import "google/api/annotations.proto";
+import "everstack/gateway/v1/audio.proto";
 import "everstack/gateway/v1/chat.proto";
 import "everstack/gateway/v1/embedding.proto";
 import "everstack/gateway/v1/gateway.proto";
+import "everstack/gateway/v1/images.proto";
+import "everstack/gateway/v1/moderations.proto";
+import "everstack/gateway/v1/rerank.proto";
+import "everstack/gateway/v1/responses.proto";
 import "protoc-gen-openapiv2/options/annotations.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1;gateway";
@@ -73,7 +78,7 @@ service GatewayService {
 
   rpc GetGatewayInstanceStatus(GetGatewayInstanceStatusRequest) returns (GetGatewayInstanceStatusResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
-      responses: {
+      responses: { 
         key: "200"
         value: {description: "Gateway instance status"}
       }
@@ -108,6 +113,199 @@ service GatewayService {
       post: "/v1/gateway/subscription-status-callback"
       body: "*"
     };
+  }
+
+  // =============================================================================
+  // Audio API - Text-to-Speech and Speech-to-Text
+  // =============================================================================
+
+  // Text-to-Speech: Generate audio from text
+  rpc Speech(SpeechRequest) returns (SpeechResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Generated audio file"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/audio/speech"
+      body: "*"
+    };
+  }
+
+  // Speech-to-Text: Transcribe audio to text
+  rpc Transcription(TranscriptionRequest) returns (TranscriptionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Transcribed text"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/audio/transcriptions"
+      body: "*"
+    };
+  }
+
+  // Audio Translation: Translate audio to English text
+  rpc Translation(TranslationRequest) returns (TranslationResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Translated text"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/audio/translations"
+      body: "*"
+    };
+  }
+
+  // =============================================================================
+  // Images API - Image Generation and Editing
+  // =============================================================================
+
+  // Generate images from text prompts
+  rpc ImageGeneration(ImageGenerationRequest) returns (ImageGenerationResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Generated images"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/images/generations"
+      body: "*"
+    };
+  }
+
+  // Edit an existing image
+  rpc ImageEdit(ImageEditRequest) returns (ImageEditResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Edited images"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/images/edits"
+      body: "*"
+    };
+  }
+
+  // Create variations of an image
+  rpc ImageVariation(ImageVariationRequest) returns (ImageVariationResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Image variations"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/images/variations"
+      body: "*"
+    };
+  }
+
+  // =============================================================================
+  // Moderations API - Content Classification
+  // =============================================================================
+
+  // Classify content for policy violations
+  rpc Moderation(ModerationRequest) returns (ModerationResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Moderation results"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/moderations"
+      body: "*"
+    };
+  }
+
+  // =============================================================================
+  // Rerank API - Document Reranking for RAG
+  // =============================================================================
+
+  // Rerank documents by relevance to a query
+  rpc Rerank(RerankRequest) returns (RerankResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Reranked documents"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/rerank"
+      body: "*"
+    };
+  }
+
+  // =============================================================================
+  // Responses API - Agentic Orchestration
+  // =============================================================================
+
+  // Create a response (agentic loop with auto tool calling)
+  rpc CreateResponse(CreateResponseRequest) returns (stream CreateResponseResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Generated response with tool calls"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/responses"
+      body: "*"
+    };
+  }
+
+  // Get a response by ID
+  rpc GetResponse(GetResponseRequest) returns (GetResponseResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "The response"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/responses/{response_id}"};
+  }
+
+  // Cancel an in-progress response
+  rpc CancelResponse(CancelResponseRequest) returns (CancelResponseResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Cancelled response"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/responses/{response_id}/cancel"
+      body: "*"
+    };
+  }
+
+  // Delete a response
+  rpc DeleteResponse(DeleteResponseRequest) returns (DeleteResponseResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Deleted response"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/responses/{response_id}"};
+  }
+
+  // List responses
+  rpc ListResponses(ListResponsesRequest) returns (ListResponsesResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List of responses"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/responses"};
   }
 
 }

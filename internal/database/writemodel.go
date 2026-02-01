@@ -51,12 +51,14 @@ func (w *SQLWriter) Append(ctx context.Context, events ...Event) error {
 				// Best-effort insert blob; duplicates are acceptable
 				if _, err := tx.ExecContext(ctx,
 					"INSERT INTO everstack.event_blobs (blob_id, size_bytes, content) VALUES (?,?,?)",
-					id, payloadSize, e.Payload,
+					id, payloadSize, string(e.Payload),
 				); err != nil {
 					logger.WithFields("error", err.Error()).Warn("failed to insert event blob; continuing")
 				}
 			}
-			if _, err := tx.ExecContext(ctx, insert, e.Stream, e.ID, e.Type, e.Payload, e.CreatedAt, payloadSize, payloadHash, blobID); err != nil {
+			// Pass string(e.Payload) so ClickHouse stores proper UTF-8 strings;
+		// []byte is stored as binary which breaks JSONExtractString queries.
+		if _, err := tx.ExecContext(ctx, insert, e.Stream, e.ID, e.Type, string(e.Payload), e.CreatedAt, payloadSize, payloadHash, blobID); err != nil {
 				return err
 			}
 		default:

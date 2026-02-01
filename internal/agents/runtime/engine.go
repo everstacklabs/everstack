@@ -1,0 +1,473 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+)
+
+// TurnInput contains everything needed to execute a single turn.
+type TurnInput struct {
+	AgentID      string
+	SessionID    string
+	Model        string
+	SystemPrompt string
+	Tools        []string
+	Config       map[string]interface{} // temperature, max_tokens, etc.
+	// Conversation history from previous turns
+	PreviousTurns []TurnHistory
+	// Current user input
+	UserInput string
+}
+
+// TurnHistory represents a previous turn's messages for context.
+type TurnHistory struct {
+	UserInput       string `json:"user_input"`
+	AssistantOutput string `json:"assistant_output"`
+}
+
+// TurnResult contains the output of a single turn execution.
+type TurnResult struct {
+	AssistantOutput  string          `json:"assistant_output"`
+	ToolCalls        json.RawMessage `json:"tool_calls"`
+	PromptTokens     int32           `json:"prompt_tokens"`
+	CompletionTokens int32           `json:"completion_tokens"`
+	TotalTokens      int32           `json:"total_tokens"`
+	LatencyMs        int64           `json:"latency_ms"`
+	FinishReason     string          `json:"finish_reason"`
+	Error            string          `json:"error,omitempty"`
+}
+
+// Engine executes agent turns by routing to LLM providers via the gateway.
+type Engine struct {
+	registry *gw.Registry
+	router   *gw.Router
+	toolLoop *toolloop.LoopManager
+}
+
+// NewEngine creates a new agent runtime engine reusing gateway infrastructure.
+func NewEngine(registry *gw.Registry, router *gw.Router, toolLoop *toolloop.LoopManager) *Engine {
+	return &Engine{
+		registry: registry,
+		router:   router,
+		toolLoop: toolLoop,
+	}
+}
+
+// ExecuteTurn runs a single conversation turn against an LLM provider.
+func (e *Engine) ExecuteTurn(ctx context.Context, input *TurnInput) (*TurnResult, error) {
+	start := time.Now()
+
+	// Build messages array
+	var messages []gw.Message
+
+	// System prompt
+	if input.SystemPrompt != "" {
+		messages = append(messages, gw.Message{
+			Role: gw.RoleSystem,
+			Content: []gw.ContentPart{{
+				Type: "text",
+				Text: strPtr(input.SystemPrompt),
+			}},
+		})
+	}
+
+	// Previous turns as conversation history
+	for _, turn := range input.PreviousTurns {
+		if turn.UserInput != "" {
+			messages = append(messages, gw.Message{
+				Role: gw.RoleUser,
+				Content: []gw.ContentPart{{
+					Type: "text",
+					Text: strPtr(turn.UserInput),
+				}},
+			})
+		}
+		if turn.AssistantOutput != "" {
+			messages = append(messages, gw.Message{
+				Role: gw.RoleAssistant,
+				Content: []gw.ContentPart{{
+					Type: "text",
+					Text: strPtr(turn.AssistantOutput),
+				}},
+			})
+		}
+	}
+
+	// Current user input
+	messages = append(messages, gw.Message{
+		Role: gw.RoleUser,
+		Content: []gw.ContentPart{{
+			Type: "text",
+			Text: strPtr(input.UserInput),
+		}},
+	})
+
+	// Build sampling params from agent config
+	sampling := gw.SamplingParams{}
+	if input.Config != nil {
+		if temp, ok := input.Config["temperature"].(float64); ok {
+			sampling.Temperature = temp
+		}
+		if maxTokens, ok := input.Config["max_tokens"].(float64); ok {
+			sampling.MaxTokens = int(maxTokens)
+		}
+		if topP, ok := input.Config["top_p"].(float64); ok {
+			sampling.TopP = topP
+		}
+	}
+
+	// Build chat request
+	req := gw.ChatCompletionRequest{
+		Model:    input.Model,
+		Messages: messages,
+		Sampling: sampling,
+	}
+
+	// Resolve provider via router
+	provider, _, err := e.router.ResolveWithContext(ctx, input.Model)
+	if err != nil {
+		latency := time.Since(start).Milliseconds()
+		return &TurnResult{
+			LatencyMs: latency,
+			Error:     fmt.Sprintf("failed to resolve model %s: %v", input.Model, err),
+		}, nil
+	}
+
+	// Type assert to ChatProvider
+	chatProvider, ok := provider.(gw.ChatProvider)
+	if !ok {
+		latency := time.Since(start).Milliseconds()
+		return &TurnResult{
+			LatencyMs: latency,
+			Error:     fmt.Sprintf("provider for model %s does not support chat", input.Model),
+		}, nil
+	}
+
+	logger.WithFields(
+		"agent_id", input.AgentID,
+		"session_id", input.SessionID,
+		"model", input.Model,
+		"message_count", len(messages),
+	).Debug("executing agent turn")
+
+	// Call LLM provider
+	resp, err := chatProvider.Chat(ctx, req)
+	latency := time.Since(start).Milliseconds()
+
+	if err != nil {
+		return &TurnResult{
+			LatencyMs: latency,
+			Error:     fmt.Sprintf("LLM call failed: %v", err),
+		}, nil
+	}
+
+	result := &TurnResult{
+		PromptTokens:     int32(resp.Usage.PromptTokens),
+		CompletionTokens: int32(resp.Usage.CompletionTokens),
+		TotalTokens:      int32(resp.Usage.TotalTokens),
+		LatencyMs:        latency,
+		ToolCalls:        []byte("[]"),
+	}
+
+	// Extract assistant output from first choice
+	if len(resp.Choices) > 0 {
+		choice := resp.Choices[0]
+		result.FinishReason = choice.FinishReason
+
+		// Extract text content
+		var textParts []string
+		for _, part := range choice.Message.Content {
+			if part.Text != nil {
+				textParts = append(textParts, *part.Text)
+			}
+		}
+		if len(textParts) > 0 {
+			result.AssistantOutput = textParts[0]
+		}
+
+		// Extract tool calls if present
+		if len(choice.Message.ToolCalls) > 0 {
+			tcJSON, err := json.Marshal(choice.Message.ToolCalls)
+			if err == nil {
+				result.ToolCalls = tcJSON
+			}
+		}
+	}
+
+	logger.WithFields(
+		"agent_id", input.AgentID,
+		"session_id", input.SessionID,
+		"latency_ms", latency,
+		"total_tokens", result.TotalTokens,
+		"finish_reason", result.FinishReason,
+	).Debug("agent turn completed")
+
+	return result, nil
+}
+
+// ExecuteTurnWithToolLoop runs a full agentic loop (LLM -> tools -> repeat) synchronously
+// for a single user message. Unlike ExecuteTurn which makes a single LLM call and ignores
+// tool calls, this method executes the same agentic loop used by streaming mode, ensuring
+// tool calls are actually executed and results fed back to the LLM.
+// Returns a TurnResult with the final assistant output after all tool iterations complete.
+func (e *Engine) ExecuteTurnWithToolLoop(ctx context.Context, input *TurnInput) (*TurnResult, error) {
+	start := time.Now()
+
+	// Build sampling params from agent config
+	sampling := gw.SamplingParams{}
+	if input.Config != nil {
+		if temp, ok := input.Config["temperature"].(float64); ok {
+			sampling.Temperature = temp
+		}
+		if maxTokens, ok := input.Config["max_tokens"].(float64); ok {
+			sampling.MaxTokens = int(maxTokens)
+		}
+		if topP, ok := input.Config["top_p"].(float64); ok {
+			sampling.TopP = topP
+		}
+	}
+
+	// Build LoopInput from TurnInput
+	loopInput := &LoopInput{
+		TenantID:     "", // Extracted from context by callers
+		AgentID:      input.AgentID,
+		SessionID:    input.SessionID,
+		Model:        input.Model,
+		SystemPrompt: input.SystemPrompt,
+		Tools:        input.Tools,
+		Sampling:     sampling,
+		UserInput:    input.UserInput,
+	}
+
+	// Determine max tool calls (default 10)
+	maxToolCallsPerTurn := int32(10)
+	if mtc, ok := input.Config["max_tool_calls_per_turn"].(float64); ok {
+		maxToolCallsPerTurn = int32(mtc)
+	}
+
+	loopConfig := LoopConfig{
+		MaxIterations:       25,
+		MaxToolCallsPerTurn: maxToolCallsPerTurn,
+		EnableStreaming:      false, // Non-streaming mode
+		TurnTimeout:         5 * time.Minute,
+	}
+
+	// Create a no-op emitter (no sinks attached, events are discarded)
+	emitter := NewEmitter()
+	defer emitter.Close()
+
+	// Create and run the loop
+	loop := NewLoop(e, e.toolLoop, emitter, loopConfig)
+
+	// Build initial state with conversation history
+	state := &LoopState{}
+	if input.SystemPrompt != "" {
+		state.Messages = append(state.Messages, gw.Message{
+			Role:    gw.RoleSystem,
+			Content: []gw.ContentPart{{Type: "text", Text: strPtr(input.SystemPrompt)}},
+		})
+	}
+	for _, turn := range input.PreviousTurns {
+		if turn.UserInput != "" {
+			state.Messages = append(state.Messages, gw.Message{
+				Role:    gw.RoleUser,
+				Content: []gw.ContentPart{{Type: "text", Text: strPtr(turn.UserInput)}},
+			})
+		}
+		if turn.AssistantOutput != "" {
+			state.Messages = append(state.Messages, gw.Message{
+				Role:    gw.RoleAssistant,
+				Content: []gw.ContentPart{{Type: "text", Text: strPtr(turn.AssistantOutput)}},
+			})
+		}
+	}
+
+	// Loop.Run appends system prompt and user input again, but only if messages is empty
+	// for system prompt. We already added it, so clear SystemPrompt from LoopInput to
+	// prevent duplication (Loop.Run checks len(state.Messages) == 0 before adding system prompt).
+	// User input is always appended by Loop.Run so we leave that in LoopInput.
+
+	finalState, err := loop.Run(ctx, state, loopInput)
+	latency := time.Since(start).Milliseconds()
+
+	result := &TurnResult{
+		LatencyMs: latency,
+		ToolCalls: []byte("[]"),
+	}
+
+	if err != nil {
+		result.Error = err.Error()
+		result.FinishReason = "error"
+		return result, nil
+	}
+
+	result.AssistantOutput = finalState.LastAssistantText
+	result.FinishReason = finalState.FinishReason
+	result.PromptTokens = int32(finalState.CumulativeUsage.PromptTokens)
+	result.CompletionTokens = int32(finalState.CumulativeUsage.CompletionTokens)
+	result.TotalTokens = int32(finalState.CumulativeUsage.TotalTokens)
+
+	// Extract tool calls from the final state
+	if len(finalState.Messages) > 0 {
+		for i := len(finalState.Messages) - 1; i >= 0; i-- {
+			if len(finalState.Messages[i].ToolCalls) > 0 {
+				if data, jsonErr := json.Marshal(finalState.Messages[i].ToolCalls); jsonErr == nil {
+					result.ToolCalls = data
+				}
+				break
+			}
+		}
+	}
+
+	return result, nil
+}
+
+// ResolveProvider resolves a ChatProvider once, to be reused across loop iterations.
+func (e *Engine) ResolveProvider(ctx context.Context, model string) (gw.ChatProvider, string, error) {
+	provider, resolvedModel, err := e.router.ResolveWithContext(ctx, model)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to resolve model %s: %w", model, err)
+	}
+	chatProvider, ok := provider.(gw.ChatProvider)
+	if !ok {
+		return nil, "", fmt.Errorf("provider for model %s does not support chat", model)
+	}
+	return chatProvider, resolvedModel.ModelName, nil
+}
+
+// BuildChatRequest constructs a ChatCompletionRequest from components.
+func (e *Engine) BuildChatRequest(model string, messages []gw.Message, tools []gw.ToolDefinition, sampling gw.SamplingParams) gw.ChatCompletionRequest {
+	req := gw.ChatCompletionRequest{
+		Model:    model,
+		Messages: messages,
+		Sampling: sampling,
+	}
+	if len(tools) > 0 {
+		req.Tools = tools
+	}
+	return req
+}
+
+// ExecuteTurnStream runs a single LLM call with streaming, emitting text deltas via callback.
+// Chunks are emitted immediately while simultaneously accumulated into the full response.
+func (e *Engine) ExecuteTurnStream(ctx context.Context, provider gw.ChatProvider, req gw.ChatCompletionRequest, onChunk func(textDelta string) error) (*gw.ChatCompletionResponse, error) {
+	var accumulated gw.ChatCompletionResponse
+	var textBuilder strings.Builder
+	var toolCalls []gw.ToolCall
+
+	err := provider.ChatStream(ctx, req, func(chunk gw.ChatResponseChunk) error {
+		// Accumulate model and ID
+		if chunk.Model != "" {
+			accumulated.Model = chunk.Model
+		}
+		if chunk.ID != "" {
+			accumulated.ID = chunk.ID
+		}
+
+		for _, delta := range chunk.Choices {
+			// Accumulate text content
+			if delta.Delta.Content != nil {
+				text := ""
+				for _, part := range delta.Delta.Content {
+					if part.Text != nil {
+						text += *part.Text
+					}
+				}
+				if text != "" {
+					textBuilder.WriteString(text)
+					if err := onChunk(text); err != nil {
+						return err
+					}
+				}
+			}
+
+			// Accumulate tool calls by ID matching
+			for _, tc := range delta.Delta.ToolCalls {
+				if tc.ID != "" {
+					// Tool call with ID: find existing or create new
+					found := false
+					for idx := range toolCalls {
+						if toolCalls[idx].ID == tc.ID {
+							if tc.Type != "" {
+								toolCalls[idx].Type = tc.Type
+							}
+							toolCalls[idx].Function.Name += tc.Function.Name
+							toolCalls[idx].Function.Arguments += tc.Function.Arguments
+							found = true
+							break
+						}
+					}
+					if !found {
+						toolCalls = append(toolCalls, gw.ToolCall{
+							ID:   tc.ID,
+							Type: tc.Type,
+							Function: gw.ToolCallFunction{
+								Name:      tc.Function.Name,
+								Arguments: tc.Function.Arguments,
+							},
+						})
+					}
+				} else if len(toolCalls) > 0 {
+					// No ID: append to the most recent tool call (argument streaming)
+					last := len(toolCalls) - 1
+					toolCalls[last].Function.Name += tc.Function.Name
+					toolCalls[last].Function.Arguments += tc.Function.Arguments
+				}
+			}
+
+			// Capture finish reason
+			if delta.FinishReason != "" {
+				if len(accumulated.Choices) == 0 {
+					accumulated.Choices = append(accumulated.Choices, gw.Choice{})
+				}
+				accumulated.Choices[0].FinishReason = delta.FinishReason
+			}
+		}
+
+		// Accumulate usage if present
+		if chunk.Usage != nil {
+			accumulated.Usage = *chunk.Usage
+		}
+
+		return nil
+	})
+
+	if err != nil {
+		return nil, err
+	}
+
+	// Build final response from accumulated data
+	if len(accumulated.Choices) == 0 {
+		accumulated.Choices = append(accumulated.Choices, gw.Choice{})
+	}
+
+	finalText := textBuilder.String()
+	if finalText != "" {
+		accumulated.Choices[0].Message.Content = []gw.ContentPart{{
+			Type: "text",
+			Text: strPtr(finalText),
+		}}
+	}
+	accumulated.Choices[0].Message.Role = gw.RoleAssistant
+	if len(toolCalls) > 0 {
+		accumulated.Choices[0].Message.ToolCalls = toolCalls
+	}
+
+	return &accumulated, nil
+}
+
+// GetToolLoop returns the engine's tool loop manager.
+func (e *Engine) GetToolLoop() *toolloop.LoopManager {
+	return e.toolLoop
+}
+
+func strPtr(s string) *string {
+	return &s
+}

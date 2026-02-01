@@ -74,4 +74,14 @@ service FunctionsService {
     };
     option (google.api.http) = {delete: "/v1/functions/{id}"};
   }
+
+  rpc GetIsolationStatus(GetIsolationStatusRequest) returns (GetIsolationStatusResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get isolation backend status"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/functions/isolation-status"};
+  }
 }

@@ -1,9 +1,9 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Outlet } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/deployments/studio')({
-  component: RouteComponent,
+  component: StudioLayoutRoute,
 })
 
-function RouteComponent() {
-  return <div>Hello "/deployments/studio"!</div>
+function StudioLayoutRoute() {
+  return <Outlet />
 }

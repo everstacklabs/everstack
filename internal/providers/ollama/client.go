@@ -1,6 +1,7 @@
 package ollama
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -138,9 +139,110 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	return gw.NewChatResponse(fmt.Sprintf("ollama-%s", ollamaResp.CreatedAt), ollamaResp.Model, []gw.Choice{choice}, usage), nil
 }
 
-// ChatStream implements streaming (not supported yet)
+// ChatStream implements streaming for Ollama.
+// Ollama uses NDJSON: each line is a complete JSON object when stream=true.
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	return gw.ErrNotImplemented("ollama_chat_stream")
+	messages := make([]ollamaMessage, 0, len(req.Messages))
+	for _, m := range req.Messages {
+		var textContent string
+		for _, c := range m.Content {
+			if c.Type == "text" && c.Text != nil {
+				textContent = *c.Text
+				break
+			}
+		}
+		messages = append(messages, ollamaMessage{
+			Role:    string(m.Role),
+			Content: textContent,
+		})
+	}
+
+	ollamaReq := ollamaChatReq{
+		Model:    req.Model,
+		Messages: messages,
+		Stream:   true,
+	}
+	if req.Sampling.Temperature > 0 {
+		ollamaReq.Options = map[string]interface{}{
+			"temperature": req.Sampling.Temperature,
+		}
+	}
+
+	body, _ := json.Marshal(ollamaReq)
+	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/api/chat", bytes.NewReader(body))
+	httpReq.Header.Set("Content-Type", "application/json")
+	if p.cfg.APIKey != "" {
+		httpReq.Header.Set("Authorization", fmt.Sprintf("Bearer %s", p.cfg.APIKey))
+	}
+
+	cid := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"provider", "ollama",
+		"endpoint", p.cfg.BaseURL+"/api/chat",
+		"model", req.Model,
+		"stream", true,
+		"correlation_id", cid,
+	).Info("provider stream request issued")
+
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("ollama stream error: %s", string(bodyBytes))
+	}
+
+	// Ollama streams NDJSON: one JSON object per line.
+	reader := bufio.NewReader(resp.Body)
+	chunkID := fmt.Sprintf("ollama-%d", time.Now().Unix())
+
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			s := strings.TrimSpace(line)
+			if s == "" {
+				if err != nil {
+					break
+				}
+				continue
+			}
+
+			var partial ollamaChatResp
+			if jsonErr := json.Unmarshal([]byte(s), &partial); jsonErr != nil {
+				if err != nil {
+					break
+				}
+				continue
+			}
+
+			text := partial.Message.Content
+			if text != "" {
+				delta := gw.ChoiceDelta{
+					Index: 0,
+					Delta: gw.NewMessage(gw.RoleAssistant, gw.Text(text)),
+				}
+				chunk := gw.NewChatChunk(chunkID, partial.Model, []gw.ChoiceDelta{delta})
+				if err := onChunk(chunk); err != nil {
+					return err
+				}
+			}
+
+			// Ollama signals end with "done": true
+			if partial.Done {
+				return nil
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // Embed generates embeddings using Ollama

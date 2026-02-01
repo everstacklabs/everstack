@@ -1,0 +1,548 @@
+package agents
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/query"
+)
+
+// ============================================================================
+// Read Models
+// ============================================================================
+
+// AgentDefinitionReadModel maps to everstack.agent_definitions table.
+type AgentDefinitionReadModel struct {
+	ID                  string         `db:"id" json:"id"`
+	TenantID            string         `db:"tenant_id" json:"tenant_id"`
+	Name                string         `db:"name" json:"name"`
+	Description         sql.NullString `db:"description" json:"description"`
+	Model               string         `db:"model" json:"model"`
+	SystemPrompt        sql.NullString `db:"system_prompt" json:"system_prompt"`
+	Tools               pq.StringArray `db:"tools" json:"tools"`
+	Config              []byte         `db:"config" json:"config"`
+	MaxTurns            int32          `db:"max_turns" json:"max_turns"`
+	MaxToolCallsPerTurn int32          `db:"max_tool_calls_per_turn" json:"max_tool_calls_per_turn"`
+	Enabled             bool           `db:"enabled" json:"enabled"`
+	CreatedAt           string         `db:"created_at" json:"created_at"`
+	UpdatedAt           string         `db:"updated_at" json:"updated_at"`
+	DeletedAt           sql.NullString `db:"deleted_at" json:"deleted_at"`
+}
+
+// AgentSessionReadModel maps to everstack.agent_sessions table.
+type AgentSessionReadModel struct {
+	ID          string         `db:"id" json:"id"`
+	TenantID    string         `db:"tenant_id" json:"tenant_id"`
+	AgentID     string         `db:"agent_id" json:"agent_id"`
+	Status      string         `db:"status" json:"status"`
+	TurnCount   int32          `db:"turn_count" json:"turn_count"`
+	TotalTokens int32          `db:"total_tokens" json:"total_tokens"`
+	Metadata    []byte         `db:"metadata" json:"metadata"`
+	CreatedAt   string         `db:"created_at" json:"created_at"`
+	UpdatedAt   string         `db:"updated_at" json:"updated_at"`
+	CompletedAt sql.NullString `db:"completed_at" json:"completed_at"`
+}
+
+// AgentSessionTurnReadModel maps to everstack.agent_session_turns table.
+type AgentSessionTurnReadModel struct {
+	ID               string         `db:"id" json:"id"`
+	SessionID        string         `db:"session_id" json:"session_id"`
+	TurnNumber       int32          `db:"turn_number" json:"turn_number"`
+	Status           string         `db:"status" json:"status"`
+	UserInput        sql.NullString `db:"user_input" json:"user_input"`
+	AssistantOutput  sql.NullString `db:"assistant_output" json:"assistant_output"`
+	ToolCalls        []byte         `db:"tool_calls" json:"tool_calls"`
+	PromptTokens     int32          `db:"prompt_tokens" json:"prompt_tokens"`
+	CompletionTokens int32          `db:"completion_tokens" json:"completion_tokens"`
+	TotalTokens      int32          `db:"total_tokens" json:"total_tokens"`
+	LatencyMs        int64          `db:"latency_ms" json:"latency_ms"`
+	Error            sql.NullString `db:"error" json:"error"`
+	CreatedAt        string         `db:"created_at" json:"created_at"`
+	CompletedAt      sql.NullString `db:"completed_at" json:"completed_at"`
+}
+
+// ApprovalReviewReadModel maps to everstack.agent_approval_reviews table.
+type ApprovalReviewReadModel struct {
+	ID               string         `db:"id" json:"id"`
+	SessionID        string         `db:"session_id" json:"session_id"`
+	TenantID         string         `db:"tenant_id" json:"tenant_id"`
+	AgentID          string         `db:"agent_id" json:"agent_id"`
+	TurnNumber       int32          `db:"turn_number" json:"turn_number"`
+	Iteration        int32          `db:"iteration" json:"iteration"`
+	Status           string         `db:"status" json:"status"`
+	ToolCalls        []byte         `db:"tool_calls" json:"tool_calls"`
+	Decisions        []byte         `db:"decisions" json:"decisions"`
+	DefaultAction    string         `db:"default_action" json:"default_action"`
+	RequestedAt      string         `db:"requested_at" json:"requested_at"`
+	ExpiresAt        string         `db:"expires_at" json:"expires_at"`
+	ResolvedAt       sql.NullString `db:"resolved_at" json:"resolved_at"`
+	ResolvedBy       sql.NullString `db:"resolved_by" json:"resolved_by"`
+	ResolutionReason sql.NullString `db:"resolution_reason" json:"resolution_reason"`
+	CreatedAt        string         `db:"created_at" json:"created_at"`
+}
+
+// ============================================================================
+// Query Types
+// ============================================================================
+
+// GetAgentByIDQuery retrieves an agent by ID.
+type GetAgentByIDQuery struct {
+	query.BaseQuery
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id"`
+}
+
+func NewGetAgentByIDQuery(id, tenantID string) *GetAgentByIDQuery {
+	return &GetAgentByIDQuery{ID: id, TenantID: tenantID}
+}
+
+func (q GetAgentByIDQuery) QueryType() string { return "GetAgentByID" }
+func (q GetAgentByIDQuery) Validate() error {
+	if q.ID == "" {
+		return fmt.Errorf("id cannot be empty")
+	}
+	return nil
+}
+
+// ListAgentsQuery retrieves all agents for a tenant.
+type ListAgentsQuery struct {
+	query.BaseQuery
+	TenantID string `json:"tenant_id"`
+	Enabled  *bool  `json:"enabled,omitempty"`
+	QLimit   int    `json:"limit,omitempty"`
+	QOffset  int    `json:"offset,omitempty"`
+}
+
+func NewListAgentsQuery(tenantID string, enabled *bool, limit, offset int) *ListAgentsQuery {
+	return &ListAgentsQuery{TenantID: tenantID, Enabled: enabled, QLimit: limit, QOffset: offset}
+}
+
+func (q ListAgentsQuery) QueryType() string { return "ListAgents" }
+func (q ListAgentsQuery) Validate() error   { return nil }
+
+// GetSessionByIDQuery retrieves a session by ID (with turns).
+type GetSessionByIDQuery struct {
+	query.BaseQuery
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id"`
+}
+
+func NewGetSessionByIDQuery(id, tenantID string) *GetSessionByIDQuery {
+	return &GetSessionByIDQuery{ID: id, TenantID: tenantID}
+}
+
+func (q GetSessionByIDQuery) QueryType() string { return "GetAgentSessionByID" }
+func (q GetSessionByIDQuery) Validate() error {
+	if q.ID == "" {
+		return fmt.Errorf("id cannot be empty")
+	}
+	return nil
+}
+
+// ListSessionsQuery retrieves sessions with optional filters.
+type ListSessionsQuery struct {
+	query.BaseQuery
+	TenantID string  `json:"tenant_id"`
+	AgentID  *string `json:"agent_id,omitempty"`
+	Status   *string `json:"status,omitempty"`
+	QLimit   int     `json:"limit,omitempty"`
+	QOffset  int     `json:"offset,omitempty"`
+}
+
+func NewListSessionsQuery(tenantID string, agentID, status *string, limit, offset int) *ListSessionsQuery {
+	return &ListSessionsQuery{TenantID: tenantID, AgentID: agentID, Status: status, QLimit: limit, QOffset: offset}
+}
+
+func (q ListSessionsQuery) QueryType() string { return "ListAgentSessions" }
+func (q ListSessionsQuery) Validate() error   { return nil }
+
+// ============================================================================
+// Query Handlers
+// ============================================================================
+
+// AgentByIDQueryHandler handles GetAgentByID queries.
+type AgentByIDQueryHandler struct{ db *sqlx.DB }
+
+func NewAgentByIDQueryHandler(db *sqlx.DB) *AgentByIDQueryHandler {
+	return &AgentByIDQueryHandler{db: db}
+}
+
+func (h *AgentByIDQueryHandler) QueryType() string { return "GetAgentByID" }
+
+func (h *AgentByIDQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*GetAgentByIDQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected GetAgentByIDQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"id", qry.ID,
+		"tenant_id", qry.TenantID,
+		"correlation_id", correlationID,
+	).Debug("executing get agent by id query")
+
+	var out AgentDefinitionReadModel
+	var err error
+
+	if qry.TenantID == "" {
+		return nil, fmt.Errorf("tenant_id is required for getting agent")
+	}
+	err = h.db.GetContext(ctx, &out, `
+		SELECT * FROM everstack.agent_definitions
+		WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
+	`, qry.ID, qry.TenantID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get agent: %w", err)
+	}
+	return &out, nil
+}
+
+// ListAgentsQueryHandler handles ListAgents queries.
+type ListAgentsQueryHandler struct{ db *sqlx.DB }
+
+func NewListAgentsQueryHandler(db *sqlx.DB) *ListAgentsQueryHandler {
+	return &ListAgentsQueryHandler{db: db}
+}
+
+func (h *ListAgentsQueryHandler) QueryType() string { return "ListAgents" }
+
+func (h *ListAgentsQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*ListAgentsQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected ListAgentsQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"tenant_id", qry.TenantID,
+		"correlation_id", correlationID,
+	).Debug("executing list agents query")
+
+	var queryStr string
+	var args []interface{}
+	var argIndex int
+
+	if qry.TenantID == "" {
+		return nil, fmt.Errorf("tenant_id is required for listing agents")
+	}
+	queryStr = `SELECT * FROM everstack.agent_definitions WHERE tenant_id = $1 AND deleted_at IS NULL`
+	args = []interface{}{qry.TenantID}
+	argIndex = 2
+
+	if qry.Enabled != nil {
+		queryStr += fmt.Sprintf(" AND enabled = $%d", argIndex)
+		args = append(args, *qry.Enabled)
+		argIndex++
+	}
+
+	queryStr += " ORDER BY created_at DESC"
+
+	if qry.QLimit > 0 {
+		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
+		args = append(args, qry.QLimit)
+		argIndex++
+	}
+
+	if qry.QOffset > 0 {
+		queryStr += fmt.Sprintf(" OFFSET $%d", argIndex)
+		args = append(args, qry.QOffset)
+	}
+
+	var out []AgentDefinitionReadModel
+	if err := h.db.SelectContext(ctx, &out, queryStr, args...); err != nil {
+		return nil, fmt.Errorf("failed to list agents: %w", err)
+	}
+	return out, nil
+}
+
+// SessionByIDQueryHandler handles GetAgentSessionByID queries.
+type SessionByIDQueryHandler struct{ db *sqlx.DB }
+
+func NewSessionByIDQueryHandler(db *sqlx.DB) *SessionByIDQueryHandler {
+	return &SessionByIDQueryHandler{db: db}
+}
+
+func (h *SessionByIDQueryHandler) QueryType() string { return "GetAgentSessionByID" }
+
+func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*GetSessionByIDQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected GetSessionByIDQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"id", qry.ID,
+		"tenant_id", qry.TenantID,
+		"correlation_id", correlationID,
+	).Debug("executing get session by id query")
+
+	var session AgentSessionReadModel
+	var err error
+
+	if qry.TenantID == "" {
+		return nil, fmt.Errorf("tenant_id is required for getting session")
+	}
+	err = h.db.GetContext(ctx, &session, `
+		SELECT * FROM everstack.agent_sessions
+		WHERE id = $1 AND tenant_id = $2
+	`, qry.ID, qry.TenantID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get session: %w", err)
+	}
+
+	// Also fetch turns
+	var turns []AgentSessionTurnReadModel
+	if err := h.db.SelectContext(ctx, &turns, `
+		SELECT * FROM everstack.agent_session_turns
+		WHERE session_id = $1 ORDER BY turn_number ASC
+	`, qry.ID); err != nil {
+		logger.WithFields("error", err.Error()).Warn("failed to fetch session turns")
+	}
+
+	return &SessionWithTurns{Session: session, Turns: turns}, nil
+}
+
+// SessionWithTurns wraps a session with its turns for query results.
+type SessionWithTurns struct {
+	Session AgentSessionReadModel       `json:"session"`
+	Turns   []AgentSessionTurnReadModel `json:"turns"`
+}
+
+// ListSessionsQueryHandler handles ListAgentSessions queries.
+type ListSessionsQueryHandler struct{ db *sqlx.DB }
+
+func NewListSessionsQueryHandler(db *sqlx.DB) *ListSessionsQueryHandler {
+	return &ListSessionsQueryHandler{db: db}
+}
+
+func (h *ListSessionsQueryHandler) QueryType() string { return "ListAgentSessions" }
+
+func (h *ListSessionsQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*ListSessionsQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected ListSessionsQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"tenant_id", qry.TenantID,
+		"correlation_id", correlationID,
+	).Debug("executing list sessions query")
+
+	var queryStr string
+	var args []interface{}
+	var argIndex int
+
+	if qry.TenantID == "" {
+		return nil, fmt.Errorf("tenant_id is required for listing sessions")
+	}
+	queryStr = `SELECT * FROM everstack.agent_sessions WHERE tenant_id = $1`
+	args = []interface{}{qry.TenantID}
+	argIndex = 2
+
+	if qry.AgentID != nil {
+		queryStr += fmt.Sprintf(" AND agent_id = $%d", argIndex)
+		args = append(args, *qry.AgentID)
+		argIndex++
+	}
+
+	if qry.Status != nil {
+		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
+		args = append(args, *qry.Status)
+		argIndex++
+	}
+
+	queryStr += " ORDER BY created_at DESC"
+
+	if qry.QLimit > 0 {
+		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
+		args = append(args, qry.QLimit)
+		argIndex++
+	}
+
+	if qry.QOffset > 0 {
+		queryStr += fmt.Sprintf(" OFFSET $%d", argIndex)
+		args = append(args, qry.QOffset)
+	}
+
+	var out []AgentSessionReadModel
+	if err := h.db.SelectContext(ctx, &out, queryStr, args...); err != nil {
+		return nil, fmt.Errorf("failed to list sessions: %w", err)
+	}
+	return out, nil
+}
+
+// ============================================================================
+// Approval Review Queries
+// ============================================================================
+
+// GetApprovalReviewByIDQuery retrieves an approval review by ID.
+type GetApprovalReviewByIDQuery struct {
+	query.BaseQuery
+	ReviewID string `json:"review_id"`
+	TenantID string `json:"tenant_id"`
+}
+
+func NewGetApprovalReviewByIDQuery(reviewID, tenantID string) *GetApprovalReviewByIDQuery {
+	return &GetApprovalReviewByIDQuery{ReviewID: reviewID, TenantID: tenantID}
+}
+
+func (q GetApprovalReviewByIDQuery) QueryType() string { return "GetApprovalReviewByID" }
+func (q GetApprovalReviewByIDQuery) Validate() error {
+	if q.ReviewID == "" {
+		return fmt.Errorf("review_id cannot be empty")
+	}
+	return nil
+}
+
+// ListApprovalReviewsQuery retrieves approval reviews with optional filters.
+type ListApprovalReviewsQuery struct {
+	query.BaseQuery
+	TenantID  string  `json:"tenant_id"`
+	SessionID *string `json:"session_id,omitempty"`
+	Status    *string `json:"status,omitempty"`
+	QLimit    int     `json:"limit,omitempty"`
+	QOffset   int     `json:"offset,omitempty"`
+}
+
+func NewListApprovalReviewsQuery(tenantID string, sessionID, status *string, limit, offset int) *ListApprovalReviewsQuery {
+	return &ListApprovalReviewsQuery{TenantID: tenantID, SessionID: sessionID, Status: status, QLimit: limit, QOffset: offset}
+}
+
+func (q ListApprovalReviewsQuery) QueryType() string { return "ListApprovalReviews" }
+func (q ListApprovalReviewsQuery) Validate() error   { return nil }
+
+// ApprovalReviewByIDQueryHandler handles GetApprovalReviewByID queries.
+type ApprovalReviewByIDQueryHandler struct{ db *sqlx.DB }
+
+func NewApprovalReviewByIDQueryHandler(db *sqlx.DB) *ApprovalReviewByIDQueryHandler {
+	return &ApprovalReviewByIDQueryHandler{db: db}
+}
+
+func (h *ApprovalReviewByIDQueryHandler) QueryType() string { return "GetApprovalReviewByID" }
+
+func (h *ApprovalReviewByIDQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*GetApprovalReviewByIDQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected GetApprovalReviewByIDQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"review_id", qry.ReviewID,
+		"tenant_id", qry.TenantID,
+		"correlation_id", correlationID,
+	).Debug("executing get approval review by id query")
+
+	var out ApprovalReviewReadModel
+	err := h.db.GetContext(ctx, &out, `
+		SELECT * FROM everstack.agent_approval_reviews
+		WHERE id = $1 AND tenant_id = $2
+	`, qry.ReviewID, qry.TenantID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get approval review: %w", err)
+	}
+	return &out, nil
+}
+
+// ListApprovalReviewsQueryHandler handles ListApprovalReviews queries.
+type ListApprovalReviewsQueryHandler struct{ db *sqlx.DB }
+
+func NewListApprovalReviewsQueryHandler(db *sqlx.DB) *ListApprovalReviewsQueryHandler {
+	return &ListApprovalReviewsQueryHandler{db: db}
+}
+
+func (h *ListApprovalReviewsQueryHandler) QueryType() string { return "ListApprovalReviews" }
+
+func (h *ListApprovalReviewsQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*ListApprovalReviewsQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected ListApprovalReviewsQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"tenant_id", qry.TenantID,
+		"correlation_id", correlationID,
+	).Debug("executing list approval reviews query")
+
+	queryStr := `SELECT * FROM everstack.agent_approval_reviews WHERE tenant_id = $1`
+	args := []interface{}{qry.TenantID}
+	argIndex := 2
+
+	if qry.SessionID != nil {
+		queryStr += fmt.Sprintf(" AND session_id = $%d", argIndex)
+		args = append(args, *qry.SessionID)
+		argIndex++
+	}
+
+	if qry.Status != nil {
+		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
+		args = append(args, *qry.Status)
+		argIndex++
+	}
+
+	queryStr += " ORDER BY requested_at DESC"
+
+	if qry.QLimit > 0 {
+		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
+		args = append(args, qry.QLimit)
+		argIndex++
+	}
+
+	if qry.QOffset > 0 {
+		queryStr += fmt.Sprintf(" OFFSET $%d", argIndex)
+		args = append(args, qry.QOffset)
+	}
+
+	var out []ApprovalReviewReadModel
+	if err := h.db.SelectContext(ctx, &out, queryStr, args...); err != nil {
+		return nil, fmt.Errorf("failed to list approval reviews: %w", err)
+	}
+
+	// Get total count
+	countQuery := `SELECT COUNT(*) FROM everstack.agent_approval_reviews WHERE tenant_id = $1`
+	countArgs := []interface{}{qry.TenantID}
+	countArgIndex := 2
+	if qry.SessionID != nil {
+		countQuery += fmt.Sprintf(" AND session_id = $%d", countArgIndex)
+		countArgs = append(countArgs, *qry.SessionID)
+		countArgIndex++
+	}
+	if qry.Status != nil {
+		countQuery += fmt.Sprintf(" AND status = $%d", countArgIndex)
+		countArgs = append(countArgs, *qry.Status)
+	}
+	var total int
+	_ = h.db.GetContext(ctx, &total, countQuery, countArgs...)
+
+	return &ApprovalReviewsResult{Reviews: out, Total: total}, nil
+}
+
+// ApprovalReviewsResult wraps review results with total count.
+type ApprovalReviewsResult struct {
+	Reviews []ApprovalReviewReadModel `json:"reviews"`
+	Total   int                       `json:"total"`
+}

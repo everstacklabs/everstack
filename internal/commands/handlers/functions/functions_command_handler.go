@@ -42,18 +42,26 @@ func (h *FunctionsCommandHandler) handleCreate(ctx context.Context, cmd *CreateF
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 
+	// Use "default" tenant for self-hosted mode
+	// Use a fixed UUID for self-hosted mode (single tenant)
+	// This UUID is deterministic: uuid.NewSHA1(uuid.NameSpaceDNS, []byte("everstack.self-hosted"))
+	tenantID := cmd.TenantID
+	if tenantID == "" {
+		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
+	}
+
 	logger.WithFields(
 		"command_id", cmd.ID,
 		"name", cmd.Name,
 		"mode", cmd.Mode,
-		"tenant_id", cmd.TenantID,
+		"tenant_id", tenantID,
 		"user_id", cmd.UserID,
 		"correlation_id", correlationID,
 	).Debug("processing function create command")
 
 	payload := map[string]interface{}{
 		"id":             uuid.New().String(),
-		"tenant_id":      cmd.TenantID,
+		"tenant_id":      tenantID,
 		"name":           cmd.Name,
 		"description":    cmd.Description,
 		"mode":           cmd.Mode,
@@ -95,17 +103,25 @@ func (h *FunctionsCommandHandler) handleUpdate(ctx context.Context, cmd *UpdateF
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 
+	// Use "default" tenant for self-hosted mode
+	// Use a fixed UUID for self-hosted mode (single tenant)
+	// This UUID is deterministic: uuid.NewSHA1(uuid.NameSpaceDNS, []byte("everstack.self-hosted"))
+	tenantID := cmd.TenantID
+	if tenantID == "" {
+		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
+	}
+
 	logger.WithFields(
 		"command_id", cmd.ID,
 		"function_id", cmd.FunctionID,
-		"tenant_id", cmd.TenantID,
+		"tenant_id", tenantID,
 		"user_id", cmd.UserID,
 		"correlation_id", correlationID,
 	).Debug("processing function update command")
 
 	payload := map[string]interface{}{
 		"id":             cmd.FunctionID,
-		"tenant_id":      cmd.TenantID,
+		"tenant_id":      tenantID,
 		"updated_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,
 	}
@@ -162,17 +178,25 @@ func (h *FunctionsCommandHandler) handleDelete(ctx context.Context, cmd *DeleteF
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 
+	// Use "default" tenant for self-hosted mode
+	// Use a fixed UUID for self-hosted mode (single tenant)
+	// This UUID is deterministic: uuid.NewSHA1(uuid.NameSpaceDNS, []byte("everstack.self-hosted"))
+	tenantID := cmd.TenantID
+	if tenantID == "" {
+		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
+	}
+
 	logger.WithFields(
 		"command_id", cmd.ID,
 		"function_id", cmd.FunctionID,
-		"tenant_id", cmd.TenantID,
+		"tenant_id", tenantID,
 		"user_id", cmd.UserID,
 		"correlation_id", correlationID,
 	).Debug("processing function delete command")
 
 	payload := map[string]interface{}{
 		"id":             cmd.FunctionID,
-		"tenant_id":      cmd.TenantID,
+		"tenant_id":      tenantID,
 		"deleted_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,
 	}

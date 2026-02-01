@@ -26,6 +26,16 @@ const (
 	EventRateLimitUpdated         = "rate_limit.updated"
 	EventFallbackTriggered        = "fallback.triggered"
 	EventKeyRotationAttempted     = "key_rotation.attempted"
+
+	// Function execution events
+	EventFunctionExecutionStarted   = "function.execution.started"
+	EventFunctionExecutionCompleted = "function.execution.completed"
+	EventFunctionExecutionError     = "function.execution.error"
+
+	// Workflow execution events
+	EventWorkflowNodeCompleted = "workflow.node.completed"
+	EventWorkflowNodeError     = "workflow.node.error"
+	EventWorkflowExecutionDone = "workflow.execution.done"
 )
 
 type Entry struct {

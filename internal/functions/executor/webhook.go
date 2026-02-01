@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -70,8 +72,12 @@ func (w *WebhookExecutor) Execute(ctx context.Context, execCtx *ExecutionContext
 		method = http.MethodPost
 	}
 
+	// Rewrite localhost URLs to host.docker.internal when running inside Docker,
+	// so webhooks running on the host are reachable from the container.
+	webhookURL := resolveWebhookURL(config.WebhookURL)
+
 	// Create request
-	req, err := http.NewRequestWithContext(ctx, method, config.WebhookURL, bytes.NewReader(payloadBytes))
+	req, err := http.NewRequestWithContext(ctx, method, webhookURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return &ToolResult{
 			Success: false,
@@ -187,4 +193,27 @@ type WebhookPayload struct {
 	Arguments     map[string]interface{} `json:"arguments"`
 	CorrelationID string                 `json:"correlation_id"`
 	Timestamp     string                 `json:"timestamp"`
+}
+
+// resolveWebhookURL rewrites localhost URLs to host.docker.internal when running
+// inside a Docker container, so that webhooks on the host machine are reachable.
+func resolveWebhookURL(url string) string {
+	if !isRunningInDocker() {
+		return url
+	}
+	// Replace localhost and 127.0.0.1 with host.docker.internal
+	url = strings.Replace(url, "://localhost:", "://host.docker.internal:", 1)
+	url = strings.Replace(url, "://localhost/", "://host.docker.internal/", 1)
+	url = strings.Replace(url, "://127.0.0.1:", "://host.docker.internal:", 1)
+	url = strings.Replace(url, "://127.0.0.1/", "://host.docker.internal/", 1)
+	return url
+}
+
+// isRunningInDocker checks if the process is running inside a Docker container.
+func isRunningInDocker() bool {
+	// Check for /.dockerenv file (present in most Docker containers)
+	if _, err := os.Stat("/.dockerenv"); err == nil {
+		return true
+	}
+	return false
 }

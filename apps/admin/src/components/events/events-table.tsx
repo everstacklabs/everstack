@@ -1,13 +1,22 @@
 import { type Event } from '@everstack/proto/everstack/events/v1/events_service_pb'
-import { Maximize2, ui } from '@everstack/ui';
+import { Iconify, Loader2, Maximize2, ui } from '@everstack/ui';
 import { JsonBlock } from '@everstack/ui/components';
 import { useState } from 'react';
 import { transformEventForUser, getEventTypeLabel, isEventVisibleToUser } from '@/lib/event-transform';
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table';
+import { AlertCircle } from 'lucide-react';
 
-const { Dialog, DialogContent, DialogTitle, TableCell } = ui;
+const { Dialog, DialogContent, DialogTitle } = ui;
 
-export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
+export const EventsTable = ({
+    pageEvents,
+    isLoading,
+    error,
+}: {
+    pageEvents: Event[],
+    isLoading?: boolean,
+    error?: Error | null,
+}) => {
     const [isExpanded, setIsExpanded] = useState(false);
     const [currentRowId, setCurrentRowId] = useState<string | null>(null);
 
@@ -33,7 +42,8 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
         {
             id: 'type',
             header: 'Type',
-            width: 'minmax(150px, 1fr)',
+            width: 200,
+            minWidth: 150,
             render: (row: typeof userEvents[0]) => (
                 <span className='break-words'>{row.original.type}</span>
             )
@@ -41,7 +51,9 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
         {
             id: 'details',
             header: 'Details',
-            width: 'minmax(250px, 2.5fr)',
+            width: 400,
+            minWidth: 250,
+            resizable: true,
             render: (row: typeof userEvents[0]) => (
                 <div
                     className='flex justify-between items-center w-full min-w-0'
@@ -71,7 +83,8 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
         {
             id: 'createdAt',
             header: 'Created At',
-            width: 'minmax(140px, 1fr)',
+            width: 180,
+            minWidth: 140,
             render: (row: typeof userEvents[0]) => (
                 <span className='break-words text-sm text-white/70'>{row.transformed.createdAt}</span>
             )
@@ -79,7 +92,8 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
         {
             id: 'payloadSize',
             header: 'Payload Size',
-            width: 'minmax(100px, 0.6fr)',
+            width: 120,
+            minWidth: 100,
             render: (row: typeof userEvents[0]) => row.original.payloadSizeBytes
         }
     ];
@@ -89,20 +103,48 @@ export const EventsTable = ({ pageEvents }: { pageEvents: Event[] }) => {
             <ResponsiveTable
                 columns={columns}
                 data={userEvents}
-                emptyMessage='No events found.'
+                isLoading={isLoading}
                 minTableWidth='750px'
-                renderRow={(row, columns) => (
-                    <>
-                        {columns.map((column, colIdx) => (
-                            <TableCell
-                                key={colIdx}
-                                className={`px-4 flex text-sm items-center text-white/90 min-w-0 ${column.className || ''}`}
-                            >
-                                {column.render ? column.render(row) : null}
-                            </TableCell>
-                        ))}
-                    </>
-                )}
+                emptyMessage={
+                    <div className='flex text-sm items-center justify-center'>
+                        {error ? (
+                            <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
+                                <AlertCircle className='size-12 text-rose-400' />
+                                <div className='space-y-1'>
+                                    <div className='text-white/90 font-semibold'>Error Loading Events</div>
+                                    <div className='text-white/50 text-xs max-w-md'>
+                                        {error.message || 'An unexpected error occurred while loading events.'}
+                                    </div>
+                                </div>
+                            </div>
+                        ) : isLoading ? (
+                            <div className='flex items-center justify-center space-x-2'>
+                                <Loader2 className='size-4 animate-spin text-brand-main-100' />
+                                <span className='text-brand-main-100 font-normal'>Loading events...</span>
+                            </div>
+                        ) : (
+                            <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
+                                <Iconify.Icon icon="tabler:search-off" className='size-10 text-white/30' />
+                                <div className='space-y-1'>
+                                    <div className='text-white/90 font-semibold'>No events found</div>
+                                    <div className='text-white/50 text-xs max-w-md'>
+                                        No events found for the selected time range. Try adjusting your time range.
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                }
+                renderRow={(row, columns) =>
+                    columns.map((column, colIdx) => (
+                        <div
+                            key={colIdx}
+                            className={`px-4 py-1 flex items-center text-sm text-white/90 min-w-0 ${column.className || ''}`}
+                        >
+                            {column.render ? column.render(row) : null}
+                        </div>
+                    ))
+                }
             />
             <Dialog open={isExpanded} onOpenChange={handleDialogClose}>
                 <DialogContent className='w-[700px] max-h-[80vh] overflow-y-auto scrollbar-macos'>

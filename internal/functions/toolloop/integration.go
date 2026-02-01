@@ -5,28 +5,83 @@ import (
 	"encoding/json"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/everstacklabs/everstack/internal/functions/executor"
+	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
 // LoopManager manages the tool execution loop for chat completions.
 type LoopManager struct {
-	handler *Handler
-	enabled bool
+	handler          *Handler
+	isolatedExecutor *executor.IsolatedExecutor
+	enabled          bool
 }
 
 // NewLoopManager creates a new tool loop manager.
 func NewLoopManager(db *sqlx.DB, enabled bool) *LoopManager {
+	return NewLoopManagerWithBackend(db, enabled, nil)
+}
+
+// NewLoopManagerWithBackend creates a new tool loop manager with an optional isolation backend.
+func NewLoopManagerWithBackend(db *sqlx.DB, enabled bool, backend isolation.Backend) *LoopManager {
 	if db == nil || !enabled {
 		return &LoopManager{enabled: false}
 	}
 
 	lookup := NewDBFunctionLookup(db)
-	handler := NewHandler(lookup, DefaultConfig())
+
+	// Create isolated executor if backend is provided
+	var isolatedExec *executor.IsolatedExecutor
+	if backend != nil {
+		isolatedExec = executor.NewIsolatedExecutor(backend)
+	}
+
+	cfg := DefaultConfig()
+	cfg.IsolatedExecutor = isolatedExec
+
+	handler := NewHandler(lookup, cfg)
 
 	return &LoopManager{
-		handler: handler,
-		enabled: enabled,
+		handler:          handler,
+		isolatedExecutor: isolatedExec,
+		enabled:          enabled,
+	}
+}
+
+// StartIsolationBackend starts the isolation backend if configured.
+func (m *LoopManager) StartIsolationBackend(ctx context.Context) error {
+	if m.isolatedExecutor != nil {
+		return m.isolatedExecutor.Start(ctx)
+	}
+	return nil
+}
+
+// StopIsolationBackend stops the isolation backend if configured.
+func (m *LoopManager) StopIsolationBackend(ctx context.Context) error {
+	if m.isolatedExecutor != nil {
+		return m.isolatedExecutor.Stop(ctx)
+	}
+	return nil
+}
+
+// IsolationStats returns statistics from the isolation backend.
+func (m *LoopManager) IsolationStats() isolation.BackendStats {
+	if m.isolatedExecutor != nil {
+		return m.isolatedExecutor.Stats()
+	}
+	return isolation.BackendStats{}
+}
+
+// HasIsolationBackend returns whether an isolation backend is configured and available.
+func (m *LoopManager) HasIsolationBackend() bool {
+	return m.isolatedExecutor != nil
+}
+
+// SetBackendResolver sets the backend resolver for per-function Docker host targeting.
+func (m *LoopManager) SetBackendResolver(resolver isolation.BackendResolver) {
+	if m.isolatedExecutor != nil && resolver != nil {
+		m.isolatedExecutor.SetBackendResolver(resolver)
 	}
 }
 
@@ -192,6 +247,19 @@ func (m *LoopManager) BuildToolDefinitions(ctx context.Context, tenantID string,
 	}
 
 	return tools, nil
+}
+
+// ListEnabledFunctionNames returns all enabled function names for a tenant.
+// Used by the workflow engine to auto-discover available tools.
+func (m *LoopManager) ListEnabledFunctionNames(ctx context.Context, tenantID string) ([]string, error) {
+	if !m.IsEnabled() {
+		return nil, nil
+	}
+	dbLookup, ok := m.handler.functionLookup.(*DBFunctionLookup)
+	if !ok {
+		return nil, nil
+	}
+	return dbLookup.ListEnabledFunctionNames(ctx, tenantID)
 }
 
 // Helper to create string pointer

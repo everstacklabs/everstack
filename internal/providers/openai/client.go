@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -320,89 +321,114 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		b, _ := io.ReadAll(resp.Body)
 		return errors.New("openai chat stream error: " + string(b))
 	}
-	// OpenAI streams JSON lines prefixed by "data: ", ending with [DONE]
-	scanner := newSSEScanner(resp.Body)
-	for scanner.Scan() {
-		data := scanner.Data()
-		if data == "[DONE]" {
-			return nil
-		}
-		var partial struct {
-			ID      string `json:"id"`
-			Created int64  `json:"created"`
-			Model   string `json:"model"`
-			Choices []struct {
-				Index int `json:"index"`
-				Delta struct {
-					Content interface{} `json:"content"`
-				} `json:"delta"`
-				FinishReason string `json:"finish_reason"`
-			} `json:"choices"`
-			Usage *struct {
-				PromptTokens            int             `json:"prompt_tokens"`
-				CompletionTokens        int             `json:"completion_tokens"`
-				TotalTokens             int             `json:"total_tokens"`
-				PromptTokensDetails     *oaTokenDetails `json:"prompt_tokens_details,omitempty"`
-				CompletionTokensDetails *oaTokenDetails `json:"completion_tokens_details,omitempty"`
-			} `json:"usage,omitempty"`
-		}
-		if err := json.Unmarshal([]byte(data), &partial); err != nil {
-			return err
-		}
-		chunk := gw.ChatResponseChunk{ID: partial.ID, Created: time.Unix(partial.Created, 0).UTC(), Model: partial.Model}
+	// OpenAI streams SSE events prefixed by "data: ", ending with [DONE].
+	// Use bufio.Reader (same as Anthropic/Cohere) for correct buffering across reads.
+	reader := bufio.NewReader(resp.Body)
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			s := strings.TrimSpace(line)
+			if s == "" || strings.HasPrefix(s, "event:") {
+				// Empty line (event separator) or event label — skip.
+				if err != nil {
+					break
+				}
+				continue
+			}
+			if !strings.HasPrefix(s, "data:") {
+				if err != nil {
+					break
+				}
+				continue
+			}
+			data := strings.TrimSpace(strings.TrimPrefix(s, "data:"))
+			if data == "[DONE]" {
+				return nil
+			}
 
-		// Extract usage if present (typically in final chunk)
-		if partial.Usage != nil {
-			chunk.Usage = &gw.Usage{
-				PromptTokens:     partial.Usage.PromptTokens,
-				CompletionTokens: partial.Usage.CompletionTokens,
-				TotalTokens:      partial.Usage.TotalTokens,
+			var partial struct {
+				ID      string `json:"id"`
+				Created int64  `json:"created"`
+				Model   string `json:"model"`
+				Choices []struct {
+					Index int `json:"index"`
+					Delta struct {
+						Content interface{} `json:"content"`
+					} `json:"delta"`
+					FinishReason string `json:"finish_reason"`
+				} `json:"choices"`
+				Usage *struct {
+					PromptTokens            int             `json:"prompt_tokens"`
+					CompletionTokens        int             `json:"completion_tokens"`
+					TotalTokens             int             `json:"total_tokens"`
+					PromptTokensDetails     *oaTokenDetails `json:"prompt_tokens_details,omitempty"`
+					CompletionTokensDetails *oaTokenDetails `json:"completion_tokens_details,omitempty"`
+				} `json:"usage,omitempty"`
 			}
-			// Parse detailed token breakdown if available
-			if partial.Usage.PromptTokensDetails != nil {
-				chunk.Usage.PromptDetails = &gw.TokenDetails{
-					CachedTokens:    partial.Usage.PromptTokensDetails.CachedTokens,
-					ReasoningTokens: partial.Usage.PromptTokensDetails.ReasoningTokens,
-					AudioTokens:     partial.Usage.PromptTokensDetails.AudioTokens,
-					TextTokens:      partial.Usage.PromptTokensDetails.TextTokens,
+			if jsonErr := json.Unmarshal([]byte(data), &partial); jsonErr != nil {
+				// Skip malformed chunks (matches Anthropic/Cohere behavior).
+				if err != nil {
+					break
 				}
+				continue
 			}
-			if partial.Usage.CompletionTokensDetails != nil {
-				chunk.Usage.CompletionDetails = &gw.TokenDetails{
-					CachedTokens:    partial.Usage.CompletionTokensDetails.CachedTokens,
-					ReasoningTokens: partial.Usage.CompletionTokensDetails.ReasoningTokens,
-					AudioTokens:     partial.Usage.CompletionTokensDetails.AudioTokens,
-					TextTokens:      partial.Usage.CompletionTokensDetails.TextTokens,
-				}
-			}
-		}
+			chunk := gw.ChatResponseChunk{ID: partial.ID, Created: time.Unix(partial.Created, 0).UTC(), Model: partial.Model}
 
-		for _, ch := range partial.Choices {
-			var parts []gw.ContentPart
-			switch v := ch.Delta.Content.(type) {
-			case string:
-				if v != "" {
-					parts = append(parts, gw.Text(v))
+			// Extract usage if present (typically in final chunk)
+			if partial.Usage != nil {
+				chunk.Usage = &gw.Usage{
+					PromptTokens:     partial.Usage.PromptTokens,
+					CompletionTokens: partial.Usage.CompletionTokens,
+					TotalTokens:      partial.Usage.TotalTokens,
 				}
-			case []interface{}:
-				for _, pv := range v {
-					if pm, ok := pv.(map[string]interface{}); ok {
-						if t, ok := pm["type"].(string); ok && t == "text" {
-							if txt, ok := pm["text"].(string); ok {
-								parts = append(parts, gw.Text(txt))
+				if partial.Usage.PromptTokensDetails != nil {
+					chunk.Usage.PromptDetails = &gw.TokenDetails{
+						CachedTokens:    partial.Usage.PromptTokensDetails.CachedTokens,
+						ReasoningTokens: partial.Usage.PromptTokensDetails.ReasoningTokens,
+						AudioTokens:     partial.Usage.PromptTokensDetails.AudioTokens,
+						TextTokens:      partial.Usage.PromptTokensDetails.TextTokens,
+					}
+				}
+				if partial.Usage.CompletionTokensDetails != nil {
+					chunk.Usage.CompletionDetails = &gw.TokenDetails{
+						CachedTokens:    partial.Usage.CompletionTokensDetails.CachedTokens,
+						ReasoningTokens: partial.Usage.CompletionTokensDetails.ReasoningTokens,
+						AudioTokens:     partial.Usage.CompletionTokensDetails.AudioTokens,
+						TextTokens:      partial.Usage.CompletionTokensDetails.TextTokens,
+					}
+				}
+			}
+
+			for _, ch := range partial.Choices {
+				var parts []gw.ContentPart
+				switch v := ch.Delta.Content.(type) {
+				case string:
+					if v != "" {
+						parts = append(parts, gw.Text(v))
+					}
+				case []interface{}:
+					for _, pv := range v {
+						if pm, ok := pv.(map[string]interface{}); ok {
+							if t, ok := pm["type"].(string); ok && t == "text" {
+								if txt, ok := pm["text"].(string); ok {
+									parts = append(parts, gw.Text(txt))
+								}
 							}
 						}
 					}
 				}
+				chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{Index: ch.Index, Delta: gw.Message{Role: gw.RoleAssistant, Content: parts}, FinishReason: ch.FinishReason})
 			}
-			chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{Index: ch.Index, Delta: gw.Message{Role: gw.RoleAssistant, Content: parts}, FinishReason: ch.FinishReason})
+			if err := onChunk(chunk); err != nil {
+				return err
+			}
 		}
-		if err := onChunk(chunk); err != nil {
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
 			return err
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return err
 	}
 	return nil
 }
@@ -527,56 +553,3 @@ func (p *Provider) toGatewayChatResponse(oa oaChatResponse) gw.ChatCompletionRes
 	}
 }
 
-// Minimal SSE scanner for lines starting with "data: ".
-type sseScanner struct {
-	r    io.Reader
-	buf  []byte
-	err  error
-	data string
-}
-
-func newSSEScanner(r io.Reader) *sseScanner { return &sseScanner{r: r, buf: make([]byte, 0, 64*1024)} }
-
-func (s *sseScanner) Scan() bool {
-	if s.err != nil {
-		return false
-	}
-	// Read until newline; accumulate into buf
-	var tmp [4096]byte
-	s.buf = s.buf[:0]
-	for {
-		n, err := s.r.Read(tmp[:])
-		if n > 0 {
-			// Append and try to split on \n
-			s.buf = append(s.buf, tmp[:n]...)
-			if i := bytes.IndexByte(s.buf, '\n'); i >= 0 {
-				line := strings.TrimSpace(string(s.buf[:i]))
-				s.buf = s.buf[i+1:]
-				if strings.HasPrefix(line, "data: ") {
-					s.data = strings.TrimPrefix(line, "data: ")
-					return true
-				}
-				// skip non-data lines
-				return s.Scan()
-			}
-		}
-		if err != nil {
-			if err == io.EOF {
-				if len(s.buf) > 0 {
-					line := strings.TrimSpace(string(s.buf))
-					s.buf = s.buf[:0]
-					if strings.HasPrefix(line, "data: ") {
-						s.data = strings.TrimPrefix(line, "data: ")
-						return true
-					}
-				}
-				return false
-			}
-			s.err = err
-			return false
-		}
-	}
-}
-
-func (s *sseScanner) Data() string { return s.data }
-func (s *sseScanner) Err() error   { return s.err }

@@ -114,7 +114,11 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	  AND LogAttributes['correlation_id'] != ''
 	  AND LogAttributes['log_category'] = 'operational'
 	  AND (
-	    LogAttributes['event'] IN ('gateway.request.received', 'provider.request.issued', 'provider.response.received', 'command.completed', 'provider.error', 'gateway.error')
+	    LogAttributes['event'] IN (
+	      'gateway.request.received', 'provider.request.issued', 'provider.response.received',
+	      'command.completed', 'provider.error', 'gateway.error',
+	      'function.execution.started', 'function.execution.completed', 'function.execution.error'
+	    )
 	    OR SeverityText IN ('ERROR', 'FATAL')
 	  )
 	GROUP BY correlation_id
@@ -601,6 +605,57 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		logs = append(logs, log)
 	}
 
+	// Fetch function executions for all logs
+	if len(logs) > 0 {
+		correlationIDs := make([]string, len(logs))
+		for i, log := range logs {
+			correlationIDs[i] = log.CorrelationID
+		}
+
+		// Determine time range for function executions query
+		funcFrom := from
+		funcTo := to
+		if funcTo.IsZero() {
+			funcTo = time.Now()
+		}
+
+		logger.WithFields(
+			"correlation_ids_count", len(correlationIDs),
+			"func_from", funcFrom.Format(time.RFC3339),
+			"func_to", funcTo.Format(time.RFC3339),
+		).Debug("fetching function executions for logs")
+
+		functionExecs, err := h.fetchFunctionExecutions(ctx, correlationIDs, funcFrom, funcTo)
+		if err != nil {
+			logger.WithFields(
+				"error", err.Error(),
+				"correlation_id", correlationID,
+			).Warn("failed to fetch function executions")
+		} else if functionExecs != nil {
+			logger.WithFields(
+				"function_execs_count", len(functionExecs),
+				"correlation_ids", correlationIDs,
+			).Debug("fetched function executions")
+
+			// Attach function executions to their respective logs
+			attachedCount := 0
+			for i := range logs {
+				if execs, ok := functionExecs[logs[i].CorrelationID]; ok {
+					logs[i].FunctionExecutions = execs
+					attachedCount++
+					logger.WithFields(
+						"correlation_id", logs[i].CorrelationID,
+						"exec_count", len(execs),
+					).Debug("attached function executions to log")
+				}
+			}
+			logger.WithFields(
+				"total_logs", len(logs),
+				"attached_count", attachedCount,
+			).Debug("function execution attachment complete")
+		}
+	}
+
 	logger.WithFields(
 		"query_type", logsQuery.QueryType(),
 		"result_count", len(logs),
@@ -657,6 +712,158 @@ func mapEventToStatus(event string) string {
 	default:
 		return "pending"
 	}
+}
+
+// fetchFunctionExecutions retrieves function execution logs for the given correlation IDs
+func (h *LogsQueryHandler) fetchFunctionExecutions(ctx context.Context, correlationIDs []string, from, to time.Time) (map[string][]query.FunctionExecutionReadModel, error) {
+	if len(correlationIDs) == 0 {
+		return nil, nil
+	}
+
+	// Build query to fetch function execution events
+	// Note: The function payload has keys with dots like "function.id", so we
+	// fetch the raw payload and parse it in Go.
+	// We check both 'log_payload'/'log_event' (logrus format) and 'payload'/'event' (normalized OTEL)
+	querySQL := `
+	SELECT
+		LogAttributes['correlation_id'] as correlation_id,
+		COALESCE(
+			nullIf(LogAttributes['log_payload'], ''),
+			nullIf(LogAttributes['payload'], ''),
+			''
+		) as payload
+	FROM everstack.otel_logs
+	WHERE Timestamp >= parseDateTimeBestEffort(?)
+	  AND Timestamp <= parseDateTimeBestEffort(?)
+	  AND LogAttributes['correlation_id'] IN (?)
+	  AND (
+	    LogAttributes['log_category'] = 'operational'
+	    OR LogAttributes['category'] = 'operational'
+	  )
+	  AND (
+	    LogAttributes['log_event'] IN ('function.execution.completed', 'function.execution.error')
+	    OR LogAttributes['event'] IN ('function.execution.completed', 'function.execution.error')
+	  )
+	ORDER BY Timestamp ASC
+	`
+
+	// Build the IN clause for correlation IDs
+	placeholders := make([]string, len(correlationIDs))
+	args := make([]interface{}, 0, len(correlationIDs)+2)
+	args = append(args, from.UTC().Format("2006-01-02 15:04:05"))
+	args = append(args, to.UTC().Format("2006-01-02 15:04:05"))
+
+	for i, id := range correlationIDs {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+
+	// Replace the single ? with the actual placeholders
+	querySQL = strings.Replace(querySQL, "IN (?)", "IN ("+strings.Join(placeholders, ",")+")", 1)
+
+	rows, err := h.clickhouse.QueryxContext(ctx, querySQL, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make(map[string][]query.FunctionExecutionReadModel)
+	rowCount := 0
+	for rows.Next() {
+		var correlationID string
+		var payload string
+
+		if err := rows.Scan(&correlationID, &payload); err != nil {
+			logger.WithFields("error", err.Error()).Warn("failed to scan function execution row")
+			continue
+		}
+		rowCount++
+
+		// Parse the payload JSON to extract function execution details
+		exec := parseFunctionExecutionPayload(payload)
+		if exec != nil {
+			result[correlationID] = append(result[correlationID], *exec)
+		} else {
+			logger.WithFields("correlation_id", correlationID).Debug("parseFunctionExecutionPayload returned nil")
+		}
+	}
+
+	logger.WithFields("row_count", rowCount, "result_count", len(result)).Debug("fetchFunctionExecutions completed")
+	return result, nil
+}
+
+func truncateString(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
+}
+
+// parseFunctionExecutionPayload extracts function execution data from the log payload
+func parseFunctionExecutionPayload(payload string) *query.FunctionExecutionReadModel {
+	if payload == "" {
+		return nil
+	}
+
+	var data map[string]interface{}
+	if err := json.Unmarshal([]byte(payload), &data); err != nil {
+		return nil
+	}
+
+	// Extract the function object
+	functionRaw, ok := data["function"]
+	if !ok {
+		return nil
+	}
+
+	functionMap, ok := functionRaw.(map[string]interface{})
+	if !ok {
+		return nil
+	}
+
+	exec := &query.FunctionExecutionReadModel{}
+
+	// Extract fields with dot-notation keys
+	if v, ok := functionMap["function.id"].(string); ok {
+		exec.FunctionID = v
+	}
+	if v, ok := functionMap["function.name"].(string); ok {
+		exec.FunctionName = v
+	}
+	if v, ok := functionMap["function.runtime"].(string); ok {
+		exec.Runtime = v
+	}
+	if v, ok := functionMap["function.backend"].(string); ok {
+		exec.Backend = v
+	}
+	if v, ok := functionMap["function.execution_mode"].(string); ok {
+		exec.ExecutionMode = v
+	}
+	if v, ok := functionMap["function.duration_ms"].(float64); ok {
+		exec.DurationMs = int64(v)
+	}
+	if v, ok := functionMap["function.success"].(bool); ok {
+		exec.Success = v
+	}
+	if v, ok := functionMap["function.error"].(string); ok {
+		exec.Error = v
+	}
+	if v, ok := functionMap["function.error_type"].(string); ok {
+		exec.ErrorType = v
+	}
+	if v, ok := functionMap["function.stdout"].(string); ok {
+		exec.Stdout = v
+	}
+	if v, ok := functionMap["function.stderr"].(string); ok {
+		exec.Stderr = v
+	}
+
+	// Only return if we have at least a function ID
+	if exec.FunctionID == "" {
+		return nil
+	}
+
+	return exec
 }
 
 // ListLogs helper executes a list logs query

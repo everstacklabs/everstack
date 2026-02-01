@@ -53,10 +53,25 @@ func (l *DBFunctionLookup) GetFunctionByName(ctx context.Context, name, tenantID
 	return &fn, nil
 }
 
+// ListEnabledFunctionNames returns the names of all enabled functions for a tenant.
+func (l *DBFunctionLookup) ListEnabledFunctionNames(ctx context.Context, tenantID string) ([]string, error) {
+	var names []string
+	err := l.db.SelectContext(ctx, &names, `
+		SELECT name FROM everstack.functions
+		WHERE tenant_id = $1 AND enabled = true
+		ORDER BY name
+	`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
 // Config holds handler configuration.
 type Config struct {
-	MaxIterations   int
-	ParallelExecute bool
+	MaxIterations    int
+	ParallelExecute  bool
+	IsolatedExecutor *executor.IsolatedExecutor // Optional: pre-configured isolated executor
 }
 
 // DefaultConfig returns the default handler configuration.
@@ -72,6 +87,12 @@ func NewHandler(lookup FunctionLookup, cfg Config) *Handler {
 	reg := executor.NewRegistry()
 	reg.RegisterExecutor(executor.NewWebhookExecutor())
 	reg.RegisterExecutor(executor.NewProxyExecutor())
+
+	// Register isolated executor if provided
+	if cfg.IsolatedExecutor != nil {
+		reg.RegisterExecutor(cfg.IsolatedExecutor)
+		logger.Info("isolated function executor registered")
+	}
 
 	maxIter := cfg.MaxIterations
 	if maxIter <= 0 {
@@ -304,7 +325,7 @@ func (h *Handler) buildFunctionConfig(fn *functionsquery.FunctionReadModel) *exe
 		json.Unmarshal(fn.ProxyResponseMapping, &config.ProxyResponseMapping)
 	}
 
-	// Isolated config (Phase 2)
+	// Isolated config
 	if fn.Runtime.Valid {
 		config.Runtime = fn.Runtime.String
 	}
@@ -312,6 +333,23 @@ func (h *Handler) buildFunctionConfig(fn *functionsquery.FunctionReadModel) *exe
 		config.Code = fn.Code.String
 	}
 	config.Packages = fn.Packages
+	if fn.NetworkMode.Valid {
+		config.NetworkMode = fn.NetworkMode.String
+	} else {
+		config.NetworkMode = "deny" // Default to no network access
+	}
+	config.AllowedHosts = fn.AllowedHosts
+	config.VCPUs = int(fn.VCPUs)
+	if config.VCPUs == 0 {
+		config.VCPUs = 1
+	}
+	config.MemoryMB = int(fn.MemoryMB)
+	if config.MemoryMB == 0 {
+		config.MemoryMB = 512
+	}
+	if fn.DockerHost.Valid {
+		config.DockerHost = fn.DockerHost.String
+	}
 
 	return config
 }

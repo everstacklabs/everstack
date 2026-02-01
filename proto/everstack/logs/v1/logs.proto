@@ -27,6 +27,21 @@ message StreamingMetrics {
     repeated ChunkMetadata chunk_timeline = 8; // Optional detailed per-chunk timeline
 }
 
+// FunctionExecution represents a single function execution within a request
+message FunctionExecution {
+    string function_id = 1;      // Unique function identifier
+    string function_name = 2;    // Human-readable function name
+    string runtime = 3;          // Runtime (e.g., "nodejs20", "deno")
+    string backend = 4;          // Isolation backend (e.g., "docker", "firecracker")
+    string execution_mode = 5;   // "warm" or "cold"
+    int64 duration_ms = 6;       // Execution duration in milliseconds
+    bool success = 7;            // Whether execution succeeded
+    string error = 8;            // Error message if failed
+    string error_type = 9;       // Error type (e.g., "timeout", "oom", "runtime")
+    string stdout = 10;          // Standard output (truncated to 2KB)
+    string stderr = 11;          // Standard error (truncated to 2KB)
+}
+
 // RequestLog represents a log entry for a single request (grouped by correlation_id)
 message RequestLog {
     string correlation_id = 1;
@@ -61,6 +76,9 @@ message RequestLog {
 
     // Streaming performance metrics (only populated when stream = true)
     StreamingMetrics streaming_metrics = 28;
+
+    // Function executions (for requests that triggered serverless functions)
+    repeated FunctionExecution function_executions = 29;
 }
 
 message ListLogsRequest {

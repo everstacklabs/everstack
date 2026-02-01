@@ -211,11 +211,6 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         icon: 'lucide:rocket',
                     },
                     {
-                        name: 'Agent Builder',
-                        href: '/deployments/agent-builder',
-                        icon: 'tabler:atom-2',
-                    },
-                    {
                         name: 'Functions',
                         href: '/deployments/functions',
                         icon: 'hugeicons:function-square',

@@ -157,6 +157,21 @@ type StreamingMetricsReadModel struct {
 	ChunkTimeline          []ChunkMetadataReadModel `json:"chunk_timeline,omitempty"`  // Optional detailed timeline
 }
 
+// FunctionExecutionReadModel represents a single function execution within a request
+type FunctionExecutionReadModel struct {
+	FunctionID    string `json:"function_id" db:"function_id"`
+	FunctionName  string `json:"function_name" db:"function_name"`
+	Runtime       string `json:"runtime" db:"runtime"`
+	Backend       string `json:"backend" db:"backend"`
+	ExecutionMode string `json:"execution_mode" db:"execution_mode"` // "warm" or "cold"
+	DurationMs    int64  `json:"duration_ms" db:"duration_ms"`
+	Success       bool   `json:"success" db:"success"`
+	Error         string `json:"error,omitempty" db:"error"`
+	ErrorType     string `json:"error_type,omitempty" db:"error_type"`
+	Stdout        string `json:"stdout,omitempty" db:"stdout"`
+	Stderr        string `json:"stderr,omitempty" db:"stderr"`
+}
+
 // RequestLogReadModel represents a single gateway request log (grouped by correlation_id)
 type RequestLogReadModel struct {
 	CorrelationID    string  `json:"correlation_id" db:"correlation_id"`
@@ -191,6 +206,9 @@ type RequestLogReadModel struct {
 
 	// Streaming performance metrics (only populated when Stream = true)
 	StreamingMetrics *StreamingMetricsReadModel `json:"streaming_metrics,omitempty"`
+
+	// Function executions (for requests that triggered serverless functions)
+	FunctionExecutions []FunctionExecutionReadModel `json:"function_executions,omitempty"`
 }
 
 // TraceReadModel represents a trace summary for analytics

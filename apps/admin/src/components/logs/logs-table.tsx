@@ -1,6 +1,6 @@
 import { ChatType, getChatTypeLabel } from '@/lib/chat-type'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { type RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
+import { type RequestLog, type FunctionExecution } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { Iconify, Loader2, ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
@@ -18,7 +18,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { ExternalLink } from 'lucide-react'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
-const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle, Badge, Button, Tooltip, TooltipProvider } = ui
+const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle, Badge, Button, Tooltip, TooltipProvider, Collapsible, CollapsibleTrigger, CollapsibleContent } = ui
 
 // Format milliseconds to human-readable
 function formatLatency(ms: number | bigint): string {
@@ -69,6 +69,7 @@ export const LogsTable = ({
     const currentLog = selectedLogId
         ? pageLogs.find(log => log.correlationId === selectedLogId) ?? null
         : null
+
 
     // Navigation helpers
     const currentIndex = selectedLogId
@@ -405,6 +406,10 @@ export const LogsTable = ({
                     <SheetBody>
                         {currentLog && (
                             <div className='space-y-4 mt-4'>
+                                {/* DEBUG: Function Executions Test */}
+                                <div className='p-3 bg-red-500/30 border border-red-500 rounded'>
+                                    <p className='text-white font-bold'>DEBUG: functionExecutions = {JSON.stringify(currentLog.functionExecutions?.length ?? 'undefined')}</p>
+                                </div>
                                 {/* Status Section */}
                                 <div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
                                     <h3 className='text-sm font-semibold text-white/80'>Request Details</h3>
@@ -552,6 +557,100 @@ export const LogsTable = ({
                                                     </div>
                                                 ))}
                                             </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Function Executions Section */}
+                                {/* DEBUG: Always show section to test */}
+                                <div className='space-y-2 border-b border-dotted border-white/10 pb-4 bg-red-500/20'>
+                                    <h3 className='text-sm font-semibold text-white/80'>DEBUG: functionExecutions length = {currentLog.functionExecutions?.length ?? 'undefined'}</h3>
+                                </div>
+                                {currentLog.functionExecutions && currentLog.functionExecutions.length > 0 && (
+                                    <div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
+                                        <h3 className='text-sm font-semibold text-white/80'>Function Executions</h3>
+                                        <div className='space-y-2'>
+                                            {currentLog.functionExecutions.map((exec: FunctionExecution, idx: number) => (
+                                                <Collapsible key={idx}>
+                                                    <div className='bg-white/5 rounded border border-white/10'>
+                                                        <CollapsibleTrigger className='w-full'>
+                                                            <div className='flex items-center justify-between p-3 cursor-pointer hover:bg-white/5'>
+                                                                <div className='flex items-center gap-2'>
+                                                                    <Badge
+                                                                        variant={exec.success ? 'success' : 'error'}
+                                                                        className='text-[10px] px-1.5 py-0'
+                                                                    >
+                                                                        {exec.executionMode?.toUpperCase() || 'COLD'}
+                                                                    </Badge>
+                                                                    <span className='text-sm text-white/90 font-mono'>
+                                                                        {exec.functionName || exec.functionId}
+                                                                    </span>
+                                                                </div>
+                                                                <div className='flex items-center gap-3 text-xs text-white/50'>
+                                                                    <span>{exec.runtime}</span>
+                                                                    <span>{exec.durationMs}ms</span>
+                                                                    <Iconify.Icon icon="tabler:chevron-down" className='size-4' />
+                                                                </div>
+                                                            </div>
+                                                        </CollapsibleTrigger>
+                                                        <CollapsibleContent>
+                                                            <div className='px-3 pb-3 space-y-3 border-t border-white/10'>
+                                                                {/* Execution Details */}
+                                                                <div className='grid grid-cols-4 gap-2 pt-3 text-xs'>
+                                                                    <div>
+                                                                        <div className='text-white/50'>Backend</div>
+                                                                        <div className='text-white/90'>{exec.backend || 'docker'}</div>
+                                                                    </div>
+                                                                    <div>
+                                                                        <div className='text-white/50'>Runtime</div>
+                                                                        <div className='text-white/90'>{exec.runtime}</div>
+                                                                    </div>
+                                                                    <div>
+                                                                        <div className='text-white/50'>Duration</div>
+                                                                        <div className='text-white/90 font-mono'>{exec.durationMs}ms</div>
+                                                                    </div>
+                                                                    <div>
+                                                                        <div className='text-white/50'>Status</div>
+                                                                        <Badge variant={exec.success ? 'success' : 'error'} className='text-[10px]'>
+                                                                            {exec.success ? 'SUCCESS' : 'FAILED'}
+                                                                        </Badge>
+                                                                    </div>
+                                                                </div>
+
+                                                                {/* Error */}
+                                                                {exec.error && (
+                                                                    <div>
+                                                                        <div className='text-xs text-white/50 mb-1'>Error ({exec.errorType || 'runtime'})</div>
+                                                                        <pre className='text-xs text-red-400 bg-red-500/10 p-2 rounded border border-red-500/20 overflow-x-auto max-h-24 scrollbar-macos'>
+                                                                            {exec.error}
+                                                                        </pre>
+                                                                    </div>
+                                                                )}
+
+                                                                {/* Stdout */}
+                                                                {exec.stdout && (
+                                                                    <div>
+                                                                        <div className='text-xs text-white/50 mb-1'>stdout</div>
+                                                                        <pre className='text-xs text-white/80 bg-white/5 p-2 rounded border border-white/10 overflow-x-auto max-h-32 scrollbar-macos whitespace-pre-wrap'>
+                                                                            {exec.stdout}
+                                                                        </pre>
+                                                                    </div>
+                                                                )}
+
+                                                                {/* Stderr */}
+                                                                {exec.stderr && (
+                                                                    <div>
+                                                                        <div className='text-xs text-white/50 mb-1'>stderr</div>
+                                                                        <pre className='text-xs text-yellow-400 bg-yellow-500/10 p-2 rounded border border-yellow-500/20 overflow-x-auto max-h-32 scrollbar-macos whitespace-pre-wrap'>
+                                                                            {exec.stderr}
+                                                                        </pre>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        </CollapsibleContent>
+                                                    </div>
+                                                </Collapsible>
+                                            ))}
                                         </div>
                                     </div>
                                 )}

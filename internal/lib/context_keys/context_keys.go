@@ -42,4 +42,6 @@ const (
 	RuntimeConfigService
 	// ToolLoopEnabled stores whether the tool loop feature is enabled.
 	ToolLoopEnabled
+	// IsolationAvailable stores whether Docker isolation backend is available for isolated functions.
+	IsolationAvailable
 )

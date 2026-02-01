@@ -4,10 +4,12 @@ import type { SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_p
 import { ui } from '@everstack/ui'
 import { Route } from '@/routes/observability/traces'
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
-import { useState, useRef, useEffect, useCallback, useImperativeHandle, forwardRef } from 'react'
+import { useState, useRef, useEffect, useCallback, useImperativeHandle, forwardRef, useMemo } from 'react'
 import { cn } from '@everstack/utils/functions/cn'
 import { useTracesStore } from '@/stores/traces-store'
 import { formatDuration, calculatePercentage } from '@/utils/trace-formatters'
+import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
+import { categoryIcons, categoryColors, categoryLabels } from '@/utils/span-display-helpers'
 
 const { Badge, Collapsible, CollapsibleTrigger, CollapsibleContent } = ui
 
@@ -28,61 +30,19 @@ const CONNECTOR_OFFSET = 12  // horizontal offset from left edge to vertical lin
 const ROW_HEIGHT = 36        // base row height without metadata
 const ROW_HEIGHT_WITH_META = 56  // row height with metadata
 
-// Get icon component for span kind
-function getSpanKindIcon(spanKind: string) {
-    const baseClasses = "w-4 h-4 rounded flex items-center justify-center flex-shrink-0"
+import type { SpanCategory } from '@/utils/traces-common'
 
-    switch (spanKind) {
-        case 'INTERNAL':
-        case 'Internal':
-            return (
-                <div className={cn(baseClasses, "bg-blue-500/20 border border-blue-500/50")}>
-                    <div className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                </div>
-            )
-        case 'CLIENT':
-        case 'Client':
-            return (
-                <div className={cn(baseClasses, "bg-purple-500/20 border border-purple-500/50")}>
-                    <svg className="w-2 h-2 text-purple-400" fill="currentColor" viewBox="0 0 16 16">
-                        <path d="M3 3h10v10H3z" />
-                    </svg>
-                </div>
-            )
-        case 'SERVER':
-        case 'Server':
-            return (
-                <div className={cn(baseClasses, "bg-green-500/20 border border-green-500/50")}>
-                    <svg className="w-2 h-2 text-green-400" fill="currentColor" viewBox="0 0 16 16">
-                        <path d="M8 2l6 6-6 6-6-6z" />
-                    </svg>
-                </div>
-            )
-        case 'PRODUCER':
-        case 'Producer':
-            return (
-                <div className={cn(baseClasses, "bg-orange-500/20 border border-orange-500/50")}>
-                    <svg className="w-2 h-2 text-orange-400" fill="currentColor" viewBox="0 0 16 16">
-                        <path d="M8 2l1.5 4L14 7.5l-4.5 1.5L8 13.5l-1.5-4L2 7.5l4.5-1.5z" />
-                    </svg>
-                </div>
-            )
-        case 'CONSUMER':
-        case 'Consumer':
-            return (
-                <div className={cn(baseClasses, "bg-yellow-500/20 border border-yellow-500/50")}>
-                    <svg className="w-2 h-2 text-yellow-400" fill="currentColor" viewBox="0 0 16 16">
-                        <path d="M8 2l2 4h4l-3 3 1 4-4-2-4 2 1-4-3-3h4z" />
-                    </svg>
-                </div>
-            )
-        default:
-            return (
-                <div className={cn(baseClasses, "bg-gray-500/20 border border-gray-500/50")}>
-                    <div className="w-1.5 h-1.5 rounded-full bg-gray-400" />
-                </div>
-            )
-    }
+// Get icon component for span category
+function getCategoryIcon(category: SpanCategory) {
+    const baseClasses = "w-4 h-4 rounded flex items-center justify-center flex-shrink-0"
+    const Icon = categoryIcons[category]
+    const colors = categoryColors[category]
+
+    return (
+        <div className={cn(baseClasses, colors.bg, "border", colors.border)}>
+            <Icon className={cn("w-2.5 h-2.5", colors.text)} />
+        </div>
+    )
 }
 
 interface SpanNodeProps {
@@ -105,6 +65,10 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
 
     if (!span) return null
 
+    // Get display configuration for this span
+    const displayConfig = useMemo(() => getSpanDisplayConfig(span), [span])
+    const colors = categoryColors[displayConfig.category]
+
     const spanId = span.spanId || ''
     const isExpanded = expandedMap.get(spanId) ?? true
     const handleExpandedChange = (expanded: boolean) => {
@@ -118,7 +82,6 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                 ? 'success'
                 : 'default'
 
-    const stepNumber = span.spanAttributes?.['span.step']
     const nodeName = span.spanAttributes?.['span.node']
     const observationType = span.spanAttributes?.['observation.type']
 
@@ -194,18 +157,24 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                     <div className="flex-1 flex-col min-w-0 flex items-start justify-start gap-2 overflow-clip">
                         <div className="flex items-center gap-2 justify-between w-full text-sm text-white/90 truncate font-normal">
                             <div className="flex items-center gap-2">
-                                {getSpanKindIcon(span.spanKind)}
-                                {stepNumber && (
-                                    <Badge className="text-[10px] px-1.5 py-0 h-4 bg-brand-main-600/30 text-brand-main-300 border-brand-main-500/30 font-normal">
-                                        #{stepNumber}
-                                    </Badge>
+                                {getCategoryIcon(displayConfig.category)}
+                                <span className="truncate">{displayConfig.title}</span>
+                                {displayConfig.subtitle && (
+                                    <span className="text-xs text-white/50 truncate">{displayConfig.subtitle}</span>
                                 )}
-                                {span.spanName}
                             </div>
-                            {showDuration && <div className="flex items-center gap-2 flex-shrink-0 text-xs text-white/50 font-mono">
-                                <span>{formatDuration(span.duration)}</span>
-                                <span className="text-white/30">({calculatePercentage(span.duration, totalDuration)})</span>
-                            </div>}
+                            <div className="flex items-center gap-2 flex-shrink-0">
+                                {/* Category badge */}
+                                <Badge className={cn("text-[10px] px-1.5 py-0 h-4 font-normal", colors.bg, colors.text, "border", colors.border)}>
+                                    {categoryLabels[displayConfig.category]}
+                                </Badge>
+                                {showDuration && (
+                                    <div className="flex items-center gap-2 text-xs text-white/50 font-mono">
+                                        <span>{formatDuration(span.duration)}</span>
+                                        <span className="text-white/30">({calculatePercentage(span.duration, totalDuration)})</span>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                         {showMetadata && <div className="flex items-start justify-start gap-2">
                             {nodeName && (

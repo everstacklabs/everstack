@@ -1,7 +1,14 @@
 import type { Span } from "@everstack/proto/everstack/traces/v1/traces_pb"
 
 
-export type SpanCategory = 'gateway' | 'provider' | 'internal'
+export type SpanCategory =
+    | 'gateway'      // Gateway root operations
+    | 'provider'     // LLM provider API calls
+    | 'internal'     // Internal processing spans
+    | 'cache'        // Cache lookup/store operations
+    | 'function'     // Isolated function execution
+    | 'tool_loop'    // Tool loop iterations
+
 export type SpanImportance = 'primary' | 'secondary' | 'detail'
 
 export interface SpanDisplayConfig {
@@ -10,6 +17,7 @@ export interface SpanDisplayConfig {
     category: SpanCategory
     importance: SpanImportance
     provider?: string
+    stepNumber?: number  // For ordering provider calls in tool loops
 }
 
 

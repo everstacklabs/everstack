@@ -16,6 +16,7 @@ import (
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api"
+	agents "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
 	catalog "github.com/everstacklabs/everstack/internal/api/grpc/catalog/v1"
 	configsvc "github.com/everstacklabs/everstack/internal/api/grpc/config/v1"
@@ -27,6 +28,7 @@ import (
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
 	traces "github.com/everstacklabs/everstack/internal/api/grpc/traces/v1"
+	workflows "github.com/everstacklabs/everstack/internal/api/grpc/workflows/v1"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
@@ -59,6 +61,7 @@ import (
 	"golang.org/x/net/http2/h2c"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -66,6 +69,7 @@ import (
 var (
 	globalOTELShutdown      func()
 	globalCollectorShutdown func() error
+	globalAgentsShutdown    func(context.Context) error
 )
 
 // dbHealth implements the API health check by delegating to a provided function.
@@ -510,9 +514,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Add repositories to context for Gateway server to use
 		ctx = context.WithValue(ctx, contextkeys.ProviderRepo, providerRepo)
 		ctx = context.WithValue(ctx, contextkeys.APIKeyRepo, apiKeyRepo)
+
+		// Add PrimaryDB to context for toolloop/functions to use
+		ctx = context.WithValue(ctx, contextkeys.PrimaryDB, initRes.Primary.RW)
 	}
 
 	gwServer := gateway.CreateServerWithContext(ctx, config.Gateway, config.Features)
+
+	// Set isolation availability in context for functions service to check
+	isolationAvailable := false
+	if tlm := gwServer.GetToolLoopManager(); tlm != nil && tlm.HasIsolationBackend() {
+		isolationAvailable = true
+	}
+	ctx = context.WithValue(ctx, contextkeys.IsolationAvailable, isolationAvailable)
+
 	if err := apis.RegisterService(ctx, gwServer); err != nil {
 		return nil, err
 	}
@@ -755,6 +770,36 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	functionsServer := functions.CreateServerWithContext(ctx)
 	if err := apis.RegisterService(ctx, functionsServer); err != nil {
 		return nil, err
+	}
+
+	// Register Workflows gRPC service (for workflow pipeline management)
+	// Inject gateway deps (registry + router) for workflow execution engine
+	var workflowsDB *sqlx.DB
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		workflowsDB = initRes.Primary.RW
+	}
+	workflowsServer := workflows.CreateServerWithDeps(ctx, gwServer.GetRegistry(), gwServer.GetRouter(), gwServer.GetToolLoopManager(), workflowsDB)
+	if err := apis.RegisterService(ctx, workflowsServer); err != nil {
+		return nil, err
+	}
+
+	// Register Agents gRPC service (for agent orchestration)
+	// Pass CQRS system for session checkpointing and the session manager
+	var agentsCqrsSystem *cqrs.System
+	if sys, sysErr := cqrs.GetSystemFromContext(ctx); sysErr == nil {
+		agentsCqrsSystem = sys
+	}
+	var agentsDB *sqlx.DB
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		agentsDB = initRes.Primary.RW
+	}
+	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(), gwServer.GetRouter(), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB)
+	if err := apis.RegisterService(ctx, agentsServer); err != nil {
+		return nil, err
+	}
+	// Register graceful shutdown for agent sessions
+	if mgr := agentsServer.GetSessionManager(); mgr != nil {
+		globalAgentsShutdown = mgr.GracefulShutdown
 	}
 
 	// Register Events gRPC service (Connect)
@@ -1019,7 +1064,15 @@ func listenAndServe(ctx context.Context, router *mux.Router, port uint16, extern
 }
 
 func shutdownServer(ctx context.Context, server *http.Server) error {
-	// Shutdown OTEL and collector first
+	// Gracefully shut down agent sessions first (checkpoint in-flight turns)
+	if globalAgentsShutdown != nil {
+		fmt.Printf("[Shutdown] Shutting down agent sessions...\n")
+		if err := globalAgentsShutdown(ctx); err != nil {
+			logger.WithFields("error", err.Error()).Warn("Error shutting down agent sessions")
+		}
+	}
+
+	// Shutdown OTEL and collector
 	if globalOTELShutdown != nil {
 		fmt.Printf("[Shutdown] Shutting down OpenTelemetry...\n")
 		globalOTELShutdown()

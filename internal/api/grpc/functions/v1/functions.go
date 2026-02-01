@@ -8,11 +8,32 @@ import (
 	"connectrpc.com/connect"
 	functionscmd "github.com/everstacklabs/everstack/internal/commands/handlers/functions"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
+	"github.com/everstacklabs/everstack/internal/query"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	functionspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
 	"google.golang.org/protobuf/types/known/structpb"
 )
+
+func (s *Server) GetIsolationStatus(ctx context.Context, req *connect.Request[functionspb.GetIsolationStatusRequest]) (*connect.Response[functionspb.GetIsolationStatusResponse], error) {
+	available := false
+	dockerHost := ""
+	message := "Docker is not available. Isolated functions require a running Docker daemon."
+
+	if s.ctx != nil {
+		if avail, ok := s.ctx.Value(contextkeys.IsolationAvailable).(bool); ok && avail {
+			available = true
+			message = "Docker isolation backend is available."
+		}
+	}
+
+	return connect.NewResponse(&functionspb.GetIsolationStatusResponse{
+		Available:  available,
+		DockerHost: dockerHost,
+		Message:    message,
+	}), nil
+}
 
 func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functionspb.CreateFunctionRequest]) (*connect.Response[functionspb.CreateFunctionResponse], error) {
 	sys, err := cqrs.GetSystemFromContext(ctx)
@@ -22,6 +43,15 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
+
+	// Extract tenant ID from context (set by auth middleware) or fall back to request
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
+		tenantID = req.Msg.GetTenantId()
+	}
+
+	// Extract user ID from context
+	userID := contextkeys.GetUserID(ctx)
 
 	// Convert proto to domain types
 	var webhookCfg *functionscmd.WebhookConfig
@@ -50,9 +80,10 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 	var isolatedCfg *functionscmd.IsolatedConfig
 	if req.Msg.GetIsolated() != nil {
 		isolatedCfg = &functionscmd.IsolatedConfig{
-			Runtime:  req.Msg.GetIsolated().GetRuntime(),
-			Code:     req.Msg.GetIsolated().GetCode(),
-			Packages: req.Msg.GetIsolated().GetPackages(),
+			Runtime:    req.Msg.GetIsolated().GetRuntime(),
+			Code:       req.Msg.GetIsolated().GetCode(),
+			Packages:   req.Msg.GetIsolated().GetPackages(),
+			DockerHost: req.Msg.GetIsolated().GetDockerHost(),
 		}
 	}
 
@@ -65,8 +96,21 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 	// Map execution mode
 	mode := executionModeToString(req.Msg.GetMode())
 
+	// Guard: block isolated function creation when Docker is not available
+	if mode == "isolated" {
+		isolationAvailable := false
+		if s.ctx != nil {
+			if avail, ok := s.ctx.Value(contextkeys.IsolationAvailable).(bool); ok {
+				isolationAvailable = avail
+			}
+		}
+		if !isolationAvailable {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Docker is not available. Isolated functions require a running Docker daemon."))
+		}
+	}
+
 	cmd := functionscmd.NewCreateFunctionCommand(
-		req.Msg.GetTenantId(),
+		tenantID,
 		req.Msg.GetName(),
 		req.Msg.GetDescription(),
 		mode,
@@ -77,7 +121,7 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 		req.Msg.GetTimeoutMs(),
 		req.Msg.GetMemoryMb(),
 		req.Msg.GetMaxRetries(),
-		"", // userID from context if available
+		userID,
 		"", // traceID
 	)
 
@@ -88,7 +132,7 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 	resp := &functionspb.CreateFunctionResponse{
 		Function: &functionspb.Function{
 			Id:       cmd.ID,
-			TenantId: req.Msg.GetTenantId(),
+			TenantId: tenantID,
 			Name:     req.Msg.GetName(),
 			Mode:     req.Msg.GetMode(),
 			Enabled:  true,
@@ -107,7 +151,13 @@ func (s *Server) GetFunction(ctx context.Context, req *connect.Request[functions
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
-	q := functionsquery.NewGetFunctionByIDQuery(req.Msg.GetId(), req.Msg.GetTenantId())
+	// Extract tenant ID from context or fall back to request
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
+		tenantID = req.Msg.GetTenantId()
+	}
+
+	q := functionsquery.NewGetFunctionByIDQuery(req.Msg.GetId(), tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -117,7 +167,13 @@ func (s *Server) GetFunction(ctx context.Context, req *connect.Request[functions
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
 	}
 
-	rm, ok := res.(*functionsquery.FunctionReadModel)
+	// Handle wrapped query.Response
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+
+	rm, ok := data.(*functionsquery.FunctionReadModel)
 	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected data type"))
 	}
@@ -135,7 +191,13 @@ func (s *Server) GetFunctionByName(ctx context.Context, req *connect.Request[fun
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
-	q := functionsquery.NewGetFunctionByNameQuery(req.Msg.GetName(), req.Msg.GetTenantId())
+	// Extract tenant ID from context or fall back to request
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
+		tenantID = req.Msg.GetTenantId()
+	}
+
+	q := functionsquery.NewGetFunctionByNameQuery(req.Msg.GetName(), tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -145,7 +207,13 @@ func (s *Server) GetFunctionByName(ctx context.Context, req *connect.Request[fun
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
 	}
 
-	rm, ok := res.(*functionsquery.FunctionReadModel)
+	// Handle wrapped query.Response
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+
+	rm, ok := data.(*functionsquery.FunctionReadModel)
 	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected data type"))
 	}
@@ -163,6 +231,12 @@ func (s *Server) ListFunctions(ctx context.Context, req *connect.Request[functio
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
+	// Extract tenant ID from context or fall back to request
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
+		tenantID = req.Msg.GetTenantId()
+	}
+
 	// Convert optional filters
 	var mode *string
 	if req.Msg.GetMode() != functionspb.ExecutionMode_EXECUTION_MODE_UNSPECIFIED {
@@ -176,7 +250,7 @@ func (s *Server) ListFunctions(ctx context.Context, req *connect.Request[functio
 	}
 
 	q := functionsquery.NewListFunctionsQuery(
-		req.Msg.GetTenantId(),
+		tenantID,
 		mode,
 		enabled,
 		int(req.Msg.GetLimit()),
@@ -190,7 +264,15 @@ func (s *Server) ListFunctions(ctx context.Context, req *connect.Request[functio
 
 	var functions []*functionspb.Function
 	if res != nil {
-		if list, ok := res.([]functionsquery.FunctionReadModel); ok {
+		// Handle both direct result and wrapped query.Response
+		var data interface{} = res
+
+		// Check if wrapped in query.Response
+		if resp, ok := res.(*query.Response); ok {
+			data = resp.Data
+		}
+
+		if list, ok := data.([]functionsquery.FunctionReadModel); ok {
 			for i := range list {
 				functions = append(functions, readModelToProto(&list[i]))
 			}
@@ -209,10 +291,17 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
+	// Extract tenant ID and user ID from context
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
+		tenantID = req.Msg.GetTenantId()
+	}
+	userID := contextkeys.GetUserID(ctx)
+
 	cmd := functionscmd.NewUpdateFunctionCommand(
 		req.Msg.GetId(),
-		req.Msg.GetTenantId(),
-		"", // userID
+		tenantID,
+		userID,
 		"", // traceID
 	)
 
@@ -251,11 +340,26 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 	}
 	if req.Msg.GetIsolated() != nil {
 		cmd.Isolated = &functionscmd.IsolatedConfig{
-			Runtime:  req.Msg.GetIsolated().GetRuntime(),
-			Code:     req.Msg.GetIsolated().GetCode(),
-			Packages: req.Msg.GetIsolated().GetPackages(),
+			Runtime:    req.Msg.GetIsolated().GetRuntime(),
+			Code:       req.Msg.GetIsolated().GetCode(),
+			Packages:   req.Msg.GetIsolated().GetPackages(),
+			DockerHost: req.Msg.GetIsolated().GetDockerHost(),
 		}
 	}
+
+	// Guard: block switching to isolated mode when Docker is not available
+	if cmd.Mode != nil && *cmd.Mode == "isolated" {
+		isolationAvailable := false
+		if s.ctx != nil {
+			if avail, ok := s.ctx.Value(contextkeys.IsolationAvailable).(bool); ok {
+				isolationAvailable = avail
+			}
+		}
+		if !isolationAvailable {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Docker is not available. Isolated functions require a running Docker daemon."))
+		}
+	}
+
 	if req.Msg.TimeoutMs != nil {
 		cmd.TimeoutMs = req.Msg.TimeoutMs
 	}
@@ -278,7 +382,7 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 	return connect.NewResponse(&functionspb.UpdateFunctionResponse{
 		Function: &functionspb.Function{
 			Id:       req.Msg.GetId(),
-			TenantId: req.Msg.GetTenantId(),
+			TenantId: tenantID,
 		},
 	}), nil
 }
@@ -292,10 +396,17 @@ func (s *Server) DeleteFunction(ctx context.Context, req *connect.Request[functi
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
+	// Extract tenant ID and user ID from context
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
+		tenantID = req.Msg.GetTenantId()
+	}
+	userID := contextkeys.GetUserID(ctx)
+
 	cmd := functionscmd.NewDeleteFunctionCommand(
 		req.Msg.GetId(),
-		req.Msg.GetTenantId(),
-		"", // userID
+		tenantID,
+		userID,
 		"", // traceID
 	)
 
@@ -419,9 +530,10 @@ func readModelToProto(rm *functionsquery.FunctionReadModel) *functionspb.Functio
 	// Build isolated config if present (Phase 2)
 	if rm.Runtime.Valid && rm.Runtime.String != "" {
 		fn.Isolated = &functionspb.IsolatedConfig{
-			Runtime:  rm.Runtime.String,
-			Code:     rm.Code.String,
-			Packages: rm.Packages,
+			Runtime:    rm.Runtime.String,
+			Code:       rm.Code.String,
+			Packages:   rm.Packages,
+			DockerHost: rm.DockerHost.String,
 		}
 	}
 

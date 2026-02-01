@@ -58,10 +58,15 @@ type FunctionConfig struct {
 	ProxyBodyMapping     map[string]string
 	ProxyResponseMapping map[string]string
 
-	// Isolated mode config (Phase 2)
-	Runtime  string
-	Code     string
-	Packages []string
+	// Isolated mode config
+	Runtime      string
+	Code         string
+	Packages     []string
+	NetworkMode  string   // "deny", "whitelist", "allow"
+	AllowedHosts []string // For whitelist mode
+	VCPUs        int
+	MemoryMB     int
+	DockerHost   string
 }
 
 // ExecutionContext provides context for tool execution.
