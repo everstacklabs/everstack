@@ -9,11 +9,15 @@ import type {
 } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import type {
     ListTracesRequest,
+    Score,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import {
     GetTraceByIDRequestSchema,
     GetTraceRequestSchema,
     GetTraceTreeRequestSchema,
+    GetTraceScoresRequestSchema,
+    CreateScoreRequestSchema,
+    DeleteScoreRequestSchema,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
 const env = (
@@ -60,5 +64,40 @@ export async function getTraceTree(traceId: string, opts?: { signal?: AbortSigna
     const req = create(GetTraceTreeRequestSchema, { traceId })
     const response = await tracesClient.getTraceTree(req, { signal: opts?.signal })
     return response.root || null
+}
+
+export async function getTraceScores(traceId: string, opts?: { signal?: AbortSignal }): Promise<Score[]> {
+    const req = create(GetTraceScoresRequestSchema, { traceId })
+    const response = await tracesClient.getTraceScores(req, { signal: opts?.signal })
+    return response.scores
+}
+
+export async function createScore(params: {
+    traceId: string
+    name: string
+    source: string
+    dataType: string
+    numericValue?: number
+    stringValue?: string
+    booleanValue?: boolean
+    comment?: string
+}): Promise<Score> {
+    const req = create(CreateScoreRequestSchema, {
+        traceId: params.traceId,
+        name: params.name,
+        source: params.source,
+        dataType: params.dataType,
+        numericValue: params.numericValue,
+        stringValue: params.stringValue,
+        booleanValue: params.booleanValue,
+        comment: params.comment,
+    })
+    const response = await tracesClient.createScore(req)
+    return response.score!
+}
+
+export async function deleteScore(scoreId: string, traceId: string): Promise<void> {
+    const req = create(DeleteScoreRequestSchema, { scoreId, traceId })
+    await tracesClient.deleteScore(req)
 }
 

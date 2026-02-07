@@ -98,7 +98,7 @@ function Logs() {
     const { hasInstanceData } = useInstanceHasData('logs')
 
     // Use streaming query hook
-    const { data: logs = [], isLoading, isFetching, refetch, fetchNextPage, hasMore, isFetchingMore } = useStreamingQuery<RequestLog>({
+    const { data: logs = [], isLoading, isFetching, refetch, fetchNextPage, isFetchingMore } = useStreamingQuery<RequestLog>({
         queryKeyPrefix: 'logs',
         from: stableFrom,
         to: stableTo,
@@ -194,7 +194,6 @@ function Logs() {
                     selectedLogId={search.log}
                     hasInstanceData={hasInstanceData}
                     fetchNextPage={fetchNextPage}
-                    hasMore={hasMore}
                     isFetchingMore={isFetchingMore}
                 />
             </div>

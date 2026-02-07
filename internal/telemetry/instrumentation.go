@@ -413,6 +413,76 @@ func StartSemanticCacheSearchSpan(ctx context.Context, backend string, opts ...t
 	return ctx, span
 }
 
+// StartAgentSessionSpan starts a span for an agent session execution.
+// This is the root span for a single session lifecycle.
+func StartAgentSessionSpan(ctx context.Context, agentID, sessionID, tenantID string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.AgentID, agentID),
+			attribute.String(attrs.AgentSessionID, sessionID),
+			attribute.String(attrs.TenantID, tenantID),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-agents")
+	ctx, span := tracer.Start(ctx, "agent.session", allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartAgentTurnSpan starts a child span for a single agent turn (user message -> response cycle).
+func StartAgentTurnSpan(ctx context.Context, sessionID string, turnNumber int, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	spanName := fmt.Sprintf("agent.turn.%d", turnNumber)
+
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.AgentSessionID, sessionID),
+			attribute.Int(attrs.AgentTurnNumber, turnNumber),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-agents")
+	ctx, span := tracer.Start(ctx, spanName, allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartAgentToolCallSpan starts a child span for an individual tool call within a turn.
+// Uses CLIENT span kind since tool calls are outbound operations.
+func StartAgentToolCallSpan(ctx context.Context, toolCallID, toolName string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	spanName := fmt.Sprintf("agent.tool.%s", toolName)
+
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindClient),
+		WithObservationType(ObservationTypeGeneration),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.AgentToolCallID, toolCallID),
+			attribute.String(attrs.AgentToolCallName, toolName),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-agents")
+	ctx, span := tracer.Start(ctx, spanName, allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
 // Convenience wrappers for common attributes
 
 // WithModel adds model attribute to span
@@ -533,4 +603,49 @@ func AddSpanEvent(span trace.Span, name string, attributes ...attribute.KeyValue
 	} else {
 		span.AddEvent(name)
 	}
+}
+
+// StartSandboxCreateSpan starts a span for sandbox creation within an agent session.
+func StartSandboxCreateSpan(ctx context.Context, sessionID, sandboxID, backend string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.AgentSessionID, sessionID),
+			attribute.String(attrs.SandboxID, sandboxID),
+			attribute.String(attrs.SandboxBackend, backend),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-agents")
+	ctx, span := tracer.Start(ctx, "sandbox.create", allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartSandboxExecSpan starts a span for a sandbox command execution.
+func StartSandboxExecSpan(ctx context.Context, sandboxID, toolName string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	spanName := fmt.Sprintf("sandbox.exec.%s", toolName)
+
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeSpan),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.SandboxID, sandboxID),
+			attribute.String(attrs.AgentToolCallName, toolName),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-agents")
+	ctx, span := tracer.Start(ctx, spanName, allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
 }

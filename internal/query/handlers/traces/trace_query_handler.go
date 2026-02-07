@@ -152,6 +152,60 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		args = append(args, listQuery.CorrelationID)
 	}
 
+	// Multi-dimension filters (P0.3)
+	if listQuery.FilterUserID != "" {
+		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM everstack.otel_traces WHERE SpanAttributes['trace.user_id'] = ?)")
+		args = append(args, listQuery.FilterUserID)
+	}
+
+	if listQuery.FilterSessionID != "" {
+		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM everstack.otel_traces WHERE SpanAttributes['trace.session_id'] = ?)")
+		args = append(args, listQuery.FilterSessionID)
+	}
+
+	if listQuery.Environment != "" {
+		whereConditions = append(whereConditions, "ResourceAttributes['deployment.environment'] = ?")
+		args = append(args, listQuery.Environment)
+	}
+
+	if len(listQuery.Tags) > 0 {
+		for _, tag := range listQuery.Tags {
+			whereConditions = append(whereConditions, "SpanAttributes['trace.tags'] LIKE ?")
+			args = append(args, "%"+tag+"%")
+		}
+	}
+
+	if listQuery.StatusCode != "" {
+		whereConditions = append(whereConditions, "StatusCode = ?")
+		args = append(args, listQuery.StatusCode)
+	}
+
+	// Build HAVING clauses for post-aggregation filters (cost, duration)
+	havingConditions := []string{}
+	havingArgs := []interface{}{}
+
+	if listQuery.MinCost != nil {
+		havingConditions = append(havingConditions, "total_cost >= ?")
+		havingArgs = append(havingArgs, *listQuery.MinCost)
+	}
+	if listQuery.MaxCost != nil {
+		havingConditions = append(havingConditions, "total_cost <= ?")
+		havingArgs = append(havingArgs, *listQuery.MaxCost)
+	}
+	if listQuery.MinDurationNs != nil {
+		havingConditions = append(havingConditions, "total_duration >= ?")
+		havingArgs = append(havingArgs, *listQuery.MinDurationNs)
+	}
+	if listQuery.MaxDurationNs != nil {
+		havingConditions = append(havingConditions, "total_duration <= ?")
+		havingArgs = append(havingArgs, *listQuery.MaxDurationNs)
+	}
+
+	havingClause := ""
+	if len(havingConditions) > 0 {
+		havingClause = "HAVING " + joinConditions(havingConditions)
+	}
+
 	// Build final query from otel_traces directly with aggregation (includes rich trace fields)
 	// Note: Rich fields (input/output/params) extracted only from root spans to minimize overhead
 	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
@@ -180,9 +234,13 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		FROM everstack.otel_traces
 		WHERE %s
 		GROUP BY TraceId
+		%s
 		ORDER BY start_time DESC
 		LIMIT ?
-		OFFSET ?`, joinConditions(whereConditions))
+		OFFSET ?`, joinConditions(whereConditions), havingClause)
+
+	// Append HAVING args before LIMIT/OFFSET
+	args = append(args, havingArgs...)
 
 	limit := listQuery.Limit
 	if limit == 0 {

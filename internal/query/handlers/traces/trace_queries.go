@@ -45,6 +45,16 @@ type ListTracesQuery struct {
 	Provider      string    `json:"provider,omitempty"`
 	StatusCode    string    `json:"status_code,omitempty"`    // "OK", "ERROR"
 	CorrelationID string    `json:"correlation_id,omitempty"` // Filter by correlation_id from SpanAttributes
+
+	// Multi-dimension filters (P0.3)
+	FilterUserID    string   `json:"filter_user_id,omitempty"`
+	FilterSessionID string   `json:"filter_session_id,omitempty"`
+	Environment     string   `json:"environment,omitempty"`
+	Tags            []string `json:"tags,omitempty"`
+	MinCost         *float64 `json:"min_cost,omitempty"`
+	MaxCost         *float64 `json:"max_cost,omitempty"`
+	MinDurationNs   *int64   `json:"min_duration_ns,omitempty"`
+	MaxDurationNs   *int64   `json:"max_duration_ns,omitempty"`
 }
 
 func NewListTracesQuery(tenantID string, startTime, endTime time.Time, model, provider, statusCode, correlationID, userID, traceID string) *ListTracesQuery {

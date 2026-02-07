@@ -16,7 +16,7 @@ message WorkflowNodePosition {
 // WorkflowNode represents a single node in the workflow
 message WorkflowNode {
   string id = 1;
-  string type = 2;           // start, auth, rateLimiter, cache, router, loadBalancer, inputGuardrails, outputGuardrails, provider, function, httpRequest, webhook, ifElse, response
+  string type = 2;           // start, auth, rateLimiter, cache, router, loadBalancer, inputGuardrails, outputGuardrails, provider, function, httpRequest, webhook, ifElse, response, agent
   string label = 3;
   WorkflowNodePosition position = 4;
   google.protobuf.Struct config = 5;  // type-specific config as JSON
@@ -129,7 +129,7 @@ message ExecuteWorkflowRequest {
 
 // Streaming event emitted during workflow execution
 message ExecuteWorkflowEvent {
-  string type = 1;              // node.started | node.completed | node.error | chunk | done | error
+  string type = 1;              // node.started | node.completed | node.error | chunk | done | error | agent.tool_call.start | agent.tool_call.end | agent.turn.start | agent.turn.end | agent.approval.requested
   string node_id = 2;
   string node_type = 3;
   string node_label = 4;

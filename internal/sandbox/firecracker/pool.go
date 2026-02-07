@@ -1,0 +1,207 @@
+package firecracker
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+)
+
+// VMPoolConfig controls the warm VM pool behavior.
+type VMPoolConfig struct {
+	MinSize       int           `json:"min_size"`       // Minimum warm VMs to maintain
+	MaxSize       int           `json:"max_size"`       // Maximum warm VMs
+	MaxTotal      int           `json:"max_total"`      // Hard cap on total VMs (warm + active)
+	IdleTimeout   time.Duration `json:"idle_timeout"`   // Reclaim warm VMs after idle
+	WarmupOnStart bool          `json:"warmup_on_start"` // Pre-boot VMs on startup
+}
+
+// DefaultVMPoolConfig returns sensible defaults.
+func DefaultVMPoolConfig() VMPoolConfig {
+	return VMPoolConfig{
+		MinSize:       2,
+		MaxSize:       10,
+		MaxTotal:      50,
+		IdleTimeout:   5 * time.Minute,
+		WarmupOnStart: false,
+	}
+}
+
+// VMPool manages a pool of pre-booted Firecracker VMs for fast sandbox creation.
+// Pre-booting reduces sandbox creation from ~125ms boot time to ~10ms acquire.
+type VMPool struct {
+	config FirecrackerConfig
+	warm   []*MicroVM // Pre-booted, idle VMs
+	active int        // Count of in-use VMs
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// NewVMPool creates and optionally warms a VM pool.
+func NewVMPool(cfg FirecrackerConfig) *VMPool {
+	ctx, cancel := context.WithCancel(context.Background())
+	pool := &VMPool{
+		config: cfg,
+		warm:   make([]*MicroVM, 0, cfg.Pool.MaxSize),
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+
+	if cfg.Pool.WarmupOnStart {
+		go pool.warmup(ctx)
+	}
+
+	go pool.replenish(ctx)
+
+	return pool
+}
+
+// Acquire returns a VM from the pool (warm) or creates a new one (cold).
+func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.InstanceConfig) (*MicroVM, error) {
+	p.mu.Lock()
+
+	// Check total limit
+	total := len(p.warm) + p.active
+	if total >= p.config.Pool.MaxTotal {
+		p.mu.Unlock()
+		return nil, fmt.Errorf("VM pool exhausted (%d total VMs)", p.config.Pool.MaxTotal)
+	}
+
+	// Try warm VM first
+	if len(p.warm) > 0 {
+		vm := p.warm[len(p.warm)-1]
+		p.warm = p.warm[:len(p.warm)-1]
+		p.active++
+		p.mu.Unlock()
+
+		// Reconfigure the warm VM for this sandbox
+		vm.ID = id
+		logger.WithFields("sandbox_id", id).Debug("vm_pool: acquired warm VM")
+		return vm, nil
+	}
+
+	p.active++
+	p.mu.Unlock()
+
+	// Cold start: create a new VM
+	vm, err := CreateVM(p.config, id, config)
+	if err != nil {
+		p.mu.Lock()
+		p.active--
+		p.mu.Unlock()
+		return nil, err
+	}
+
+	logger.WithFields("sandbox_id", id).Debug("vm_pool: cold started VM")
+	return vm, nil
+}
+
+// Release returns a VM to the pool or destroys it.
+// Sandboxes are ephemeral per session, so VMs are always destroyed (not reused).
+func (p *VMPool) Release(ctx context.Context, vm *MicroVM) {
+	p.mu.Lock()
+	p.active--
+	p.mu.Unlock()
+
+	// Sandboxes modify the rootfs, so VMs cannot be reused.
+	if err := vm.Destroy(ctx); err != nil {
+		logger.WithFields("vm_id", vm.ID, "error", err.Error()).
+			Warn("vm_pool: failed to destroy released VM")
+	}
+}
+
+// warmup pre-boots the minimum number of VMs.
+func (p *VMPool) warmup(ctx context.Context) {
+	for i := 0; i < p.config.Pool.MinSize; i++ {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+
+		id := fmt.Sprintf("warm_%d", i)
+		vm, err := CreateVM(p.config, id, sandbox.InstanceConfig{
+			Image:    p.config.RootfsDir + "/base.ext4",
+			WorkDir:  "/workspace",
+		})
+		if err != nil {
+			logger.WithFields("error", err.Error()).
+				Warn("vm_pool: warmup failed to create VM")
+			continue
+		}
+
+		p.mu.Lock()
+		if len(p.warm) < p.config.Pool.MaxSize {
+			p.warm = append(p.warm, vm)
+		} else {
+			go vm.Destroy(context.Background())
+		}
+		p.mu.Unlock()
+	}
+
+	logger.WithFields("count", p.config.Pool.MinSize).
+		Info("vm_pool: warmup complete")
+}
+
+// replenish maintains the minimum number of warm VMs.
+func (p *VMPool) replenish(ctx context.Context) {
+	defer close(p.done)
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			p.mu.Lock()
+			deficit := p.config.Pool.MinSize - len(p.warm)
+			total := len(p.warm) + p.active
+			p.mu.Unlock()
+
+			if deficit <= 0 || total >= p.config.Pool.MaxTotal {
+				continue
+			}
+
+			// Boot one VM at a time to avoid thundering herd
+			id := fmt.Sprintf("warm_%d", time.Now().UnixNano())
+			vm, err := CreateVM(p.config, id, sandbox.InstanceConfig{
+				Image:   p.config.RootfsDir + "/base.ext4",
+				WorkDir: "/workspace",
+			})
+			if err != nil {
+				continue
+			}
+
+			p.mu.Lock()
+			if len(p.warm) < p.config.Pool.MaxSize {
+				p.warm = append(p.warm, vm)
+			} else {
+				go vm.Destroy(context.Background())
+			}
+			p.mu.Unlock()
+		}
+	}
+}
+
+// Stop shuts down the pool and destroys all warm VMs.
+func (p *VMPool) Stop() {
+	p.cancel()
+	<-p.done
+
+	p.mu.Lock()
+	warm := p.warm
+	p.warm = nil
+	p.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	for _, vm := range warm {
+		_ = vm.Destroy(ctx)
+	}
+}

@@ -48,6 +48,11 @@ export interface UseStreamingQueryOptions<T> {
     pageSize?: number
 
     /**
+     * Extra values to include in query key (triggers re-fetch on change)
+     */
+    queryKeyExtra?: Record<string, unknown>
+
+    /**
      * Additional query options
      */
     queryOptions?: {
@@ -66,15 +71,20 @@ export function useStreamingQuery<T>({
     getItemTimestamp,
     enableInfiniteScroll = false,
     pageSize = 500,
+    queryKeyExtra,
     queryOptions = {},
 }: UseStreamingQueryOptions<T>) {
     const qc = useQueryClient()
 
+    // Stable serialization of extra key for memoization
+    const extraKeyStr = queryKeyExtra ? JSON.stringify(queryKeyExtra) : ''
+
     // Build query key directly from props (no debouncing to avoid cache misses)
     // Include isLiveMode to prevent cache reuse when switching between live/paused modes
     const queryKey = useMemo(
-        () => [queryKeyPrefix, { from, to, live: isLiveMode }],
-        [queryKeyPrefix, from, to, isLiveMode]
+        () => [queryKeyPrefix, { from, to, live: isLiveMode, ...(queryKeyExtra || {}) }],
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [queryKeyPrefix, from, to, isLiveMode, extraKeyStr]
     )
 
     // Track current offset for pagination
@@ -87,7 +97,8 @@ export function useStreamingQuery<T>({
         setCurrentOffset(0)
         setHasMore(true)
         setIsFetchingMore(false) // Reset fetching state on query key change
-    }, [queryKeyPrefix, from, to, isLiveMode])
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [queryKeyPrefix, from, to, isLiveMode, extraKeyStr])
 
     // Streaming query
     const query = useQuery<T[]>({

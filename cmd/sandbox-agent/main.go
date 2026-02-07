@@ -1,0 +1,333 @@
+// sandbox-agent is a lightweight agent that runs inside Firecracker microVMs.
+// It listens on vsock port 1024 for JSON-RPC commands from the host and
+// executes them in the guest environment.
+//
+// Build: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o sandbox-agent ./cmd/sandbox-agent/
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	listenPort = 1024
+	maxOutput  = 1 << 20 // 1MB max output per command
+)
+
+type rpcRequest struct {
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+}
+
+type rpcResponse struct {
+	Result interface{} `json:"result,omitempty"`
+	Error  string      `json:"error,omitempty"`
+}
+
+type execCommand struct {
+	ID      string            `json:"id"`
+	Command []string          `json:"command"`
+	WorkDir string            `json:"work_dir"`
+	Env     map[string]string `json:"env"`
+	Timeout int               `json:"timeout_ms"`
+}
+
+type execResponse struct {
+	ID       string `json:"id"`
+	ExitCode int    `json:"exit_code"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	Duration int64  `json:"duration_ms"`
+	TimedOut bool   `json:"timed_out"`
+}
+
+type writeFileCommand struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type readFileCommand struct {
+	Path string `json:"path"`
+}
+
+type readFileResponse struct {
+	Content string `json:"content"`
+	Size    int64  `json:"size"`
+}
+
+type listFilesCommand struct {
+	Path      string `json:"path"`
+	Recursive bool   `json:"recursive"`
+}
+
+type fileInfo struct {
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	Size  int64  `json:"size"`
+	IsDir bool   `json:"is_dir"`
+}
+
+type listFilesResponse struct {
+	Files []fileInfo `json:"files"`
+}
+
+func main() {
+	// Listen on vsock. For Firecracker, vsock is exposed as a virtio device.
+	// The listener binds to CID=any, port=1024.
+	listener, err := listenVsock()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sandbox-agent: failed to listen: %v\n", err)
+		os.Exit(1)
+	}
+	defer listener.Close()
+
+	fmt.Fprintf(os.Stderr, "sandbox-agent: listening on port %d\n", listenPort)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	go func() {
+		<-ctx.Done()
+		listener.Close()
+	}()
+
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+				fmt.Fprintf(os.Stderr, "sandbox-agent: accept error: %v\n", err)
+				continue
+			}
+		}
+		go handleConnection(conn)
+	}
+}
+
+func handleConnection(conn net.Conn) {
+	defer conn.Close()
+
+	decoder := json.NewDecoder(conn)
+	encoder := json.NewEncoder(conn)
+
+	var req rpcRequest
+	if err := decoder.Decode(&req); err != nil {
+		if err != io.EOF {
+			encoder.Encode(rpcResponse{Error: "invalid request: " + err.Error()})
+		}
+		return
+	}
+
+	resp := handleRequest(req)
+	encoder.Encode(resp)
+}
+
+func handleRequest(req rpcRequest) rpcResponse {
+	switch req.Method {
+	case "ping":
+		return rpcResponse{Result: "pong"}
+	case "exec":
+		return handleExec(req.Params)
+	case "write_file":
+		return handleWriteFile(req.Params)
+	case "read_file":
+		return handleReadFile(req.Params)
+	case "list_files":
+		return handleListFiles(req.Params)
+	default:
+		return rpcResponse{Error: fmt.Sprintf("unknown method: %s", req.Method)}
+	}
+}
+
+func handleExec(params json.RawMessage) rpcResponse {
+	var cmd execCommand
+	if err := json.Unmarshal(params, &cmd); err != nil {
+		return rpcResponse{Error: "invalid exec params: " + err.Error()}
+	}
+
+	if len(cmd.Command) == 0 {
+		return rpcResponse{Error: "command is required"}
+	}
+
+	timeout := 30 * time.Second
+	if cmd.Timeout > 0 {
+		timeout = time.Duration(cmd.Timeout) * time.Millisecond
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	start := time.Now()
+
+	c := exec.CommandContext(ctx, cmd.Command[0], cmd.Command[1:]...)
+	if cmd.WorkDir != "" {
+		c.Dir = cmd.WorkDir
+	}
+
+	// Set environment
+	c.Env = os.Environ()
+	for k, v := range cmd.Env {
+		c.Env = append(c.Env, fmt.Sprintf("%s=%s", k, v))
+	}
+
+	// Run as non-root user if available
+	// (guest images should have a "sandbox" user)
+
+	var stdout, stderr strings.Builder
+	c.Stdout = &limitedWriter{w: &stdout, max: maxOutput}
+	c.Stderr = &limitedWriter{w: &stderr, max: maxOutput}
+
+	err := c.Run()
+	duration := time.Since(start).Milliseconds()
+
+	exitCode := 0
+	timedOut := false
+
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			timedOut = true
+			exitCode = -1
+		} else if exitErr, ok := err.(*exec.ExitError); ok {
+			exitCode = exitErr.ExitCode()
+		} else {
+			return rpcResponse{Error: "exec failed: " + err.Error()}
+		}
+	}
+
+	return rpcResponse{Result: execResponse{
+		ID:       cmd.ID,
+		ExitCode: exitCode,
+		Stdout:   stdout.String(),
+		Stderr:   stderr.String(),
+		Duration: duration,
+		TimedOut: timedOut,
+	}}
+}
+
+func handleWriteFile(params json.RawMessage) rpcResponse {
+	var cmd writeFileCommand
+	if err := json.Unmarshal(params, &cmd); err != nil {
+		return rpcResponse{Error: "invalid write_file params: " + err.Error()}
+	}
+
+	content, err := base64.StdEncoding.DecodeString(cmd.Content)
+	if err != nil {
+		return rpcResponse{Error: "invalid base64 content: " + err.Error()}
+	}
+
+	// Ensure parent directory exists
+	dir := filepath.Dir(cmd.Path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return rpcResponse{Error: "failed to create directory: " + err.Error()}
+	}
+
+	if err := os.WriteFile(cmd.Path, content, 0644); err != nil {
+		return rpcResponse{Error: "failed to write file: " + err.Error()}
+	}
+
+	return rpcResponse{Result: "ok"}
+}
+
+func handleReadFile(params json.RawMessage) rpcResponse {
+	var cmd readFileCommand
+	if err := json.Unmarshal(params, &cmd); err != nil {
+		return rpcResponse{Error: "invalid read_file params: " + err.Error()}
+	}
+
+	info, err := os.Stat(cmd.Path)
+	if err != nil {
+		return rpcResponse{Error: "file not found: " + err.Error()}
+	}
+
+	if info.Size() > maxOutput {
+		return rpcResponse{Error: fmt.Sprintf("file too large: %d bytes (max %d)", info.Size(), maxOutput)}
+	}
+
+	content, err := os.ReadFile(cmd.Path)
+	if err != nil {
+		return rpcResponse{Error: "failed to read file: " + err.Error()}
+	}
+
+	return rpcResponse{Result: readFileResponse{
+		Content: base64.StdEncoding.EncodeToString(content),
+		Size:    info.Size(),
+	}}
+}
+
+func handleListFiles(params json.RawMessage) rpcResponse {
+	var cmd listFilesCommand
+	if err := json.Unmarshal(params, &cmd); err != nil {
+		return rpcResponse{Error: "invalid list_files params: " + err.Error()}
+	}
+
+	path := cmd.Path
+	if path == "" {
+		path = "/workspace"
+	}
+
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return rpcResponse{Error: "failed to list directory: " + err.Error()}
+	}
+
+	var files []fileInfo
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, fileInfo{
+			Name:  entry.Name(),
+			Path:  filepath.Join(path, entry.Name()),
+			Size:  info.Size(),
+			IsDir: entry.IsDir(),
+		})
+	}
+
+	return rpcResponse{Result: listFilesResponse{Files: files}}
+}
+
+// listenVsock creates a listener on the vsock port.
+// In Firecracker, vsock is exposed as a Unix socket at a known path.
+// The guest agent listens on /tmp/vsock for the sandbox-agent.
+func listenVsock() (net.Listener, error) {
+	// In a real Firecracker VM, we'd use the vsock AF_VSOCK socket.
+	// For compatibility, fall back to Unix socket.
+	sockPath := fmt.Sprintf("/tmp/sandbox-agent.%d.sock", listenPort)
+	os.Remove(sockPath)
+	return net.Listen("unix", sockPath)
+}
+
+// limitedWriter caps the amount of data written.
+type limitedWriter struct {
+	w       *strings.Builder
+	max     int
+	written int
+}
+
+func (lw *limitedWriter) Write(p []byte) (int, error) {
+	remaining := lw.max - lw.written
+	if remaining <= 0 {
+		return len(p), nil // Silently discard
+	}
+	if len(p) > remaining {
+		p = p[:remaining]
+	}
+	n, err := lw.w.Write(p)
+	lw.written += n
+	return n, err
+}

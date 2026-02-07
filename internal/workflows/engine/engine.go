@@ -176,7 +176,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 			Info("workflow node completed")
 
 		// After a provider node completes, async-write to cache if there was a cache miss
-		if currentNode.Type == "provider" && ec.CacheMiss && ec.Response != nil {
+		if (currentNode.Type == "provider" || currentNode.Type == "agent") && ec.CacheMiss && ec.Response != nil {
 			e.asyncCacheWrite(ctx, ec)
 			ec.CacheMiss = false // Prevent duplicate writes
 		}

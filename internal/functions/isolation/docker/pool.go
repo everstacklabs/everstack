@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/client"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -40,12 +41,12 @@ type PoolConfig struct {
 // DefaultPoolConfig returns sensible defaults for container pooling.
 func DefaultPoolConfig() PoolConfig {
 	return PoolConfig{
-		Enabled:                 false, // Disabled by default
-		MinContainersPerRuntime: 2,
+		Enabled:                 false,  // Disabled by default
+		MinContainersPerRuntime: 1,
 		MaxContainersPerRuntime: 10,
 		IdleTimeout:             5 * time.Minute,
-		MaxUses:                 100, // Recycle after 100 executions
-		WarmupOnStart:           true,
+		MaxUses:                 100,  // Recycle after 100 executions
+		WarmupOnStart:           false, // Containers created on-demand, not on startup
 	}
 }
 
@@ -72,6 +73,7 @@ type runtimePool struct {
 	runtime    isolation.Runtime
 	containers []*pooledContainer
 	mu         sync.Mutex
+	activated  bool // true once this runtime has been used at least once (demand-driven)
 }
 
 // pooledContainer represents a warm container in the pool.
@@ -117,6 +119,9 @@ func (p *ContainerPool) Start(ctx context.Context) error {
 	}
 
 	p.running = true
+
+	// Clean up orphan containers from previous runs
+	p.cleanupOrphans(ctx)
 
 	// Start cleanup goroutine
 	go p.cleanupLoop()
@@ -166,6 +171,33 @@ func (p *ContainerPool) Stop(ctx context.Context) error {
 	return nil
 }
 
+// cleanupOrphans removes containers from previous runs that were left behind
+// (e.g. after an ungraceful shutdown). Identified by the everstack.pool label.
+func (p *ContainerPool) cleanupOrphans(ctx context.Context) {
+	listCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	containers, err := p.client.ContainerList(listCtx, container.ListOptions{
+		All: true,
+		Filters: filters.NewArgs(
+			filters.Arg("label", poolLabelKey+"="+poolLabelValue),
+		),
+	})
+	if err != nil {
+		logger.WithFields("error", err.Error()).Warn("failed to list orphan pool containers")
+		return
+	}
+
+	if len(containers) == 0 {
+		return
+	}
+
+	logger.WithFields("count", len(containers)).Info("cleaning up orphan pool containers from previous run")
+	for _, c := range containers {
+		p.removeContainer(ctx, c.ID)
+	}
+}
+
 // Acquire gets a warm container from the pool or creates a new one.
 // Returns the container ID and whether it was from the pool (warm) or newly created (cold).
 func (p *ContainerPool) Acquire(ctx context.Context, runtime isolation.Runtime, memoryMB int64, networkMode string) (string, bool, error) {
@@ -176,6 +208,11 @@ func (p *ContainerPool) Acquire(ctx context.Context, runtime isolation.Runtime, 
 	if !ok {
 		return "", false, fmt.Errorf("unsupported runtime: %s", runtime)
 	}
+
+	// Mark runtime as activated so the cleanup loop will replenish it
+	pool.mu.Lock()
+	pool.activated = true
+	pool.mu.Unlock()
 
 	// Try to get a warm container from the pool
 	pool.mu.Lock()
@@ -483,6 +520,11 @@ type RuntimePoolStats struct {
 	Total     int
 }
 
+// poolContainerLabels are labels applied to all pool-managed containers for identification.
+const poolLabelKey = "everstack.pool"
+const poolLabelValue = "warm"
+const poolRuntimeLabelKey = "everstack.pool.runtime"
+
 // createWarmContainer creates a new container that stays running and waits for exec.
 func (p *ContainerPool) createWarmContainer(ctx context.Context, runtime isolation.Runtime, memoryMB int64, networkMode string) (string, error) {
 	imageName := fmt.Sprintf("%s:%s", p.imagePrefix, runtime)
@@ -496,6 +538,10 @@ func (p *ContainerPool) createWarmContainer(ctx context.Context, runtime isolati
 		Cmd:        []string{"tail", "-f", "/dev/null"}, // Keep container running
 		Env: []string{
 			"POOL_MODE=true",
+		},
+		Labels: map[string]string{
+			poolLabelKey:        poolLabelValue,
+			poolRuntimeLabelKey: string(runtime),
 		},
 	}
 
@@ -574,6 +620,7 @@ func (p *ContainerPool) warmup(ctx context.Context) {
 			p.mu.Unlock()
 
 			pool.mu.Lock()
+			pool.activated = true // warmup implies activation for replenish
 			pool.containers = append(pool.containers, &pooledContainer{
 				id:          containerID,
 				runtime:     runtime,
@@ -693,15 +740,20 @@ func (p *ContainerPool) cleanup() {
 		}
 		p.mu.Unlock()
 
-		// Replenish if below minimum
+		// Replenish if below minimum — only for runtimes that have been used (demand-driven).
+		// This avoids eagerly creating containers for all runtimes on startup.
 		pool.mu.Lock()
+		activated := pool.activated
 		currentCount := 0
 		for _, c := range pool.containers {
 			if c.healthy && !c.inUse {
 				currentCount++
 			}
 		}
-		needed := p.config.MinContainersPerRuntime - currentCount
+		needed := 0
+		if activated {
+			needed = p.config.MinContainersPerRuntime - currentCount
+		}
 		pool.mu.Unlock()
 
 		for i := 0; i < needed; i++ {

@@ -108,11 +108,6 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         icon: 'solar:code-outline',
                     },
                     {
-                        name: 'Agents',
-                        href: '/gateway/agents',
-                        icon: 'lucide:user-plus',
-                    },
-                    {
                         name: 'Guardrails',
                         href: '/gateway/guardrails',
                         icon: 'hugeicons:shield-02',
@@ -206,15 +201,25 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         icon: 'solar:atom-broken',
                     },
                     {
-                        name: 'Models',
-                        href: '/deployments/models',
-                        icon: 'lucide:rocket',
+                        name: 'Agents',
+                        href: '/deployments/agents',
+                        icon: 'ri:apps-ai-line',
+                    },
+                    {
+                        name: 'Sandboxes',
+                        href: '/deployments/sandboxes',
+                        icon: 'lucide:box',
                     },
                     {
                         name: 'Functions',
                         href: '/deployments/functions',
                         icon: 'hugeicons:function-square',
-                    }
+                    },
+                    {
+                        name: 'Models',
+                        href: '/deployments/models',
+                        icon: 'lucide:rocket',
+                    },
                 ]
             }
         ],

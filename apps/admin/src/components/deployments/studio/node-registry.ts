@@ -53,6 +53,24 @@ export const defaultProviderConfig = () => ({
   functions: [] as string[],
 })
 
+export const defaultAgentConfig = () => ({
+  agentId: '',
+  agentName: '',
+  useInline: false,
+  inlineAgent: {
+    name: '',
+    model: 'gpt-4o',
+    systemPrompt: '',
+    tools: [] as string[],
+    temperature: 0.7,
+    maxTokens: 4096,
+  },
+  maxIterations: 25,
+  maxToolCallsPerTurn: 10,
+  turnTimeout: '5m',
+  contextMode: 'inherit' as const,
+})
+
 export const defaultFunctionConfig = () => ({
   functionId: '',
   functionName: '',
@@ -204,6 +222,18 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     ],
     defaultConfig: defaultProviderConfig(),
   },
+  agent: {
+    type: 'agent',
+    label: 'Agent',
+    category: 'ai',
+    color: '#f59e0b', // amber-500
+    icon: 'lucide:bot',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultAgentConfig(),
+  },
   function: {
     type: 'function',
     label: 'Function',
@@ -319,6 +349,7 @@ export function getDefaultConfig(type: StudioNodeType) {
     inputGuardrails: defaultInputGuardrailsConfig,
     outputGuardrails: defaultOutputGuardrailsConfig,
     provider: defaultProviderConfig,
+    agent: defaultAgentConfig,
     function: defaultFunctionConfig,
     httpRequest: defaultHttpRequestConfig,
     webhook: defaultWebhookConfig,

@@ -489,4 +489,46 @@ const (
 	// Request Events
 	EventRequestReceived = "request.received"
 	EventRequestComplete = "request.complete"
+
+	// Agent runtime attributes
+	AgentID                  = "agent.id"
+	AgentName                = "agent.name"
+	AgentModel               = "agent.model"
+	AgentSessionID           = "agent.session.id"
+	AgentTurnNumber          = "agent.turn.number"
+	AgentIteration           = "agent.iteration"
+	AgentToolsCount          = "agent.tools.count"
+	AgentToolCallID          = "agent.tool_call.id"
+	AgentToolCallName        = "agent.tool_call.name"
+	AgentToolCallSuccess     = "agent.tool_call.success"
+	AgentToolCallDurationMs  = "agent.tool_call.duration_ms"
+	AgentFinishReason        = "agent.finish_reason"
+	AgentTotalTurns          = "agent.total_turns"
+	AgentTotalToolCalls      = "agent.total_tool_calls"
+	AgentTotalTokens         = "agent.total_tokens"
+
+	// Agent span event names
+	EventAgentSessionStart  = "agent.session.start"
+	EventAgentSessionEnd    = "agent.session.end"
+	EventAgentTurnStart     = "agent.turn.start"
+	EventAgentTurnEnd       = "agent.turn.end"
+	EventAgentToolCallStart = "agent.tool_call.start"
+	EventAgentToolCallEnd   = "agent.tool_call.end"
+
+	// Sandbox execution attributes
+	SandboxID         = "sandbox.id"
+	SandboxBackend    = "sandbox.backend"
+	SandboxImage      = "sandbox.image"
+	SandboxExitCode   = "sandbox.exit_code"
+	SandboxDurationMs = "sandbox.duration_ms"
+	SandboxTimedOut   = "sandbox.timed_out"
+	SandboxLanguage   = "sandbox.language"
+
+	// Sandbox span event names
+	EventSandboxCreate  = "sandbox.create"
+	EventSandboxReady   = "sandbox.ready"
+	EventSandboxExec    = "sandbox.exec"
+	EventSandboxResult  = "sandbox.result"
+	EventSandboxError   = "sandbox.error"
+	EventSandboxDestroy = "sandbox.destroy"
 )

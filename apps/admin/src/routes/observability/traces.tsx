@@ -17,6 +17,7 @@ import { ListTracesRequestSchema } from '@everstack/proto/everstack/traces/v1/tr
 import { useStreamingQuery } from '@/hooks/use-streaming-query'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
 import { cn } from '@everstack/utils/functions/cn'
+import { TraceFilterBar } from '@/components/traces/trace-filter-bar'
 
 // URL search params schema
 const tracesSearchSchema = z.object({
@@ -31,6 +32,16 @@ const tracesSearchSchema = z.object({
     panelCollapsed: z.string().optional(), // Left panel collapsed state
     treeExpanded: z.string().optional(), // Tree fully expanded state
     timeline: z.string().optional(), // Show timeline view
+    // Multi-dimension filters (P0.3)
+    statusCode: z.string().optional(), // OK, ERROR
+    userId: z.string().optional(),
+    sessionId: z.string().optional(),
+    environment: z.string().optional(),
+    tags: z.string().optional(), // Comma-separated tags
+    minCost: z.string().optional(),
+    maxCost: z.string().optional(),
+    minDuration: z.string().optional(), // in ms
+    maxDuration: z.string().optional(), // in ms
 })
 
 export const Route = createFileRoute('/observability/traces')({
@@ -143,6 +154,19 @@ function Traces() {
 
     // Use streaming query hook
     // Use stableFrom/stableTo for query key to prevent cancellations in live mode
+    // Memoize filter params for stable query key
+    const filterParams = useMemo(() => ({
+        statusCode: search.statusCode,
+        userId: search.userId,
+        sessionId: search.sessionId,
+        environment: search.environment,
+        tags: search.tags,
+        minCost: search.minCost,
+        maxCost: search.maxCost,
+        minDuration: search.minDuration,
+        maxDuration: search.maxDuration,
+    }), [search.statusCode, search.userId, search.sessionId, search.environment, search.tags, search.minCost, search.maxCost, search.minDuration, search.maxDuration])
+
     const { data: traces = [], isLoading, isFetching, error, refetch, fetchNextPage, hasMore, isFetchingMore } = useStreamingQuery<Trace>({
         queryKeyPrefix: 'traces',
         from: stableFrom,
@@ -150,6 +174,7 @@ function Traces() {
         isLiveMode,
         enableInfiniteScroll: true,
         pageSize: 500,
+        queryKeyExtra: filterParams,
         streamFn: async function* (signal, offset = 0, limit = 500) {
             // Always respect the specified time range
             // Don't pass correlationId to backend - we'll filter client-side to show all traces in range
@@ -169,8 +194,16 @@ function Traces() {
                 tenantId: '',
                 model: '',
                 provider: '',
-                statusCode: '',
+                statusCode: search.statusCode || '',
                 correlationId: '', // Don't filter by correlationId - fetch all traces in range
+                userId: search.userId || '',
+                sessionId: search.sessionId || '',
+                environment: search.environment || '',
+                tags: search.tags ? search.tags.split(',').map(t => t.trim()).filter(Boolean) : [],
+                minCost: search.minCost ? parseFloat(search.minCost) : undefined,
+                maxCost: search.maxCost ? parseFloat(search.maxCost) : undefined,
+                minDurationNs: search.minDuration ? BigInt(Math.round(parseFloat(search.minDuration) * 1_000_000)) : undefined,
+                maxDurationNs: search.maxDuration ? BigInt(Math.round(parseFloat(search.maxDuration) * 1_000_000)) : undefined,
             })
 
             for await (const trace of streamTraces(request, { signal })) {
@@ -309,6 +342,7 @@ function Traces() {
             <TracesControls isLoading={showLoading} onRefresh={() => {
                 refetch({ cancelRefetch: false })
             }} />
+            <TraceFilterBar />
             {/* Traces chart accordion */}
             <div className="flex-1 min-h-0 h-full  overflow-hidden flex flex-col">
                 <TracesTable

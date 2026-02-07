@@ -37,19 +37,24 @@ type RateLimitInfo struct {
 type Monitor struct {
 	mu              sync.RWMutex
 	providers       map[string]*RateLimitInfo
-	subscribers     []func(RateLimitInfo)
+	subscribers     map[int]func(RateLimitInfo)
+	nextSubID       int
 	providerCatalog *catalog.Catalog
 }
 
 // Global instance
 var GlobalMonitor = NewMonitor()
 
+// DebugHeaderDiscovery enables scanning every response for unknown rate-limit headers.
+// Disabled by default since it runs on every API call. Enable for development only.
+var DebugHeaderDiscovery = false
+
 func NewMonitor() *Monitor {
 	// Try to load provider catalog, but don't fail if it's not available
 	cat, _ := catalog.New()
 	return &Monitor{
 		providers:       make(map[string]*RateLimitInfo),
-		subscribers:     make([]func(RateLimitInfo), 0),
+		subscribers:     make(map[int]func(RateLimitInfo)),
 		providerCatalog: cat,
 	}
 }
@@ -79,10 +84,20 @@ func (m *Monitor) GetKnownProviders() []string {
 	return m.providerCatalog.GetAllProviderNames()
 }
 
-// Subscribe to rate limit updates
-func (m *Monitor) Subscribe(callback func(RateLimitInfo)) {
+// Subscribe to rate limit updates. Returns an unsubscribe function that must be
+// called when the subscriber is done (e.g., when an SSE connection closes).
+func (m *Monitor) Subscribe(callback func(RateLimitInfo)) func() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	id := m.nextSubID
+	m.nextSubID++
+	m.subscribers[id] = callback
+	m.mu.Unlock()
+
+	return func() {
+		m.mu.Lock()
+		delete(m.subscribers, id)
+		m.mu.Unlock()
+	}
 }
 
 // Update rate limit info for a provider or specific API key
@@ -95,8 +110,12 @@ func (m *Monitor) Update(info RateLimitInfo) {
 
 	m.mu.Lock()
 	m.providers[key] = &info
-	subscribers := make([]func(RateLimitInfo), len(m.subscribers))
-	copy(subscribers, m.subscribers)
+	// Periodically evict stale entries to prevent unbounded growth
+	m.evictStaleProviders()
+	subscribers := make([]func(RateLimitInfo), 0, len(m.subscribers))
+	for _, cb := range m.subscribers {
+		subscribers = append(subscribers, cb)
+	}
 	m.mu.Unlock()
 
 	// Log rate limit status
@@ -111,13 +130,13 @@ func (m *Monitor) Update(info RateLimitInfo) {
 	if info.KeyID != "" {
 		logFields["key_id"] = info.KeyID
 	}
-
+	
 	// Build structured payload for rate limit update
 	payload := logger.NewPayload().
 		WithRateLimit(int64(info.RequestRemaining), int64(info.TokenRemaining), info.IsRateLimited).
 		WithProvider(info.Provider, info.Model, "", 0, 0).
 		Build()
-
+	
 	logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventRateLimitUpdated).
 		WithPayload(payload).
@@ -232,48 +251,13 @@ func ParseHeaders(headers http.Header, provider, model string) RateLimitInfo {
 		info.RetryAfter = n
 	}
 
-	// Discovery: log unknown rate-limit style headers to refine mappings later
-	if unknown := discoverUnknownRateLimitHeaders(headers, m); len(unknown) > 0 {
-		logger.WithFields("provider", provider, "unknown_headers", strings.Join(unknown, ",")).Debug("ratelimit: discovered provider headers")
+	// Discovery: log unknown rate-limit style headers (gated behind debug flag to avoid hot-path overhead)
+	if DebugHeaderDiscovery {
+		if unknown := discoverUnknownRateLimitHeaders(headers, m); len(unknown) > 0 {
+			logger.WithFields("provider", provider, "unknown_headers", strings.Join(unknown, ",")).Debug("ratelimit: discovered provider headers")
+		}
 	}
 	return info
-}
-
-// ForwardHeaders adds rate limit headers to the client response (copies any known header present)
-func ForwardHeaders(clientHeaders http.Header, providerHeaders http.Header) {
-	// Collect all known keys from provider-specific maps and standard map
-	collect := func(m rateLimitHeaderMap) []string {
-		var out []string
-		out = append(out, m.ReqLimit...)
-		out = append(out, m.ReqRemaining...)
-		out = append(out, m.ReqReset...)
-		out = append(out, m.TokenLimit...)
-		out = append(out, m.TokenRemaining...)
-		out = append(out, m.TokenReset...)
-		out = append(out, m.RetryAfter...)
-		return out
-	}
-
-	keys := collect(stdHeaderMap)
-	for _, pm := range providerHeaderMaps {
-		keys = append(keys, collect(pm)...)
-	}
-
-	// Deduplicate keys
-	seen := make(map[string]struct{}, len(keys))
-	unique := make([]string, 0, len(keys))
-	for _, k := range keys {
-		if _, ok := seen[k]; !ok {
-			seen[k] = struct{}{}
-			unique = append(unique, k)
-		}
-	}
-
-	for _, k := range unique {
-		if v := providerHeaders.Get(k); v != "" {
-			clientHeaders.Set(k, v)
-		}
-	}
 }
 
 // discoverUnknownRateLimitHeaders returns present header keys that look like rate-limit headers
@@ -335,4 +319,18 @@ func (m *Monitor) ShouldBackoff(provider string) (bool, time.Duration) {
 	}
 
 	return false, 0
+}
+
+// providerEntryTTL is how long a provider's rate limit info is kept after the last update.
+const providerEntryTTL = 1 * time.Hour
+
+// evictStaleProviders removes provider entries that haven't been updated within the TTL.
+// Called periodically from Update to prevent unbounded growth.
+func (m *Monitor) evictStaleProviders() {
+	cutoff := time.Now().Add(-providerEntryTTL)
+	for key, info := range m.providers {
+		if info.Timestamp.Before(cutoff) {
+			delete(m.providers, key)
+		}
+	}
 }

@@ -19,7 +19,7 @@ type AgentsCommandHandler struct{}
 func NewAgentsCommandHandler() *AgentsCommandHandler { return &AgentsCommandHandler{} }
 
 func (h *AgentsCommandHandler) CommandType() string {
-	return "CreateAgent|UpdateAgent|DeleteAgent|CreateAgentSession|RunAgentTurn|CancelAgentSession|CompleteAgentTurn|RequestApproval"
+	return "CreateAgent|UpdateAgent|DeleteAgent|CreateAgentSession|RunAgentTurn|CancelAgentSession|CompleteAgentSession|CompleteAgentTurn|RequestApproval"
 }
 
 func (h *AgentsCommandHandler) Handle(ctx context.Context, cmd commands.Command) ([]database.Event, error) {
@@ -36,6 +36,8 @@ func (h *AgentsCommandHandler) Handle(ctx context.Context, cmd commands.Command)
 		return h.handleRunTurn(ctx, c)
 	case *CancelSessionCommand:
 		return h.handleCancelSession(ctx, c)
+	case *CompleteSessionCommand:
+		return h.handleCompleteSession(ctx, c)
 	case *CompleteTurnCommand:
 		return h.handleCompleteTurn(ctx, c)
 	case *RequestApprovalCommand:
@@ -74,8 +76,9 @@ func (h *AgentsCommandHandler) handleCreateAgent(ctx context.Context, cmd *Creat
 	).Debug("processing agent create command")
 
 	maxTurns := cmd.MaxTurns
-	if maxTurns <= 0 {
-		maxTurns = 25
+	// 0 means unlimited — only apply a default when explicitly negative
+	if maxTurns < 0 {
+		maxTurns = 0
 	}
 	maxToolCalls := cmd.MaxToolCallsPerTurn
 	if maxToolCalls <= 0 {
@@ -237,7 +240,7 @@ func (h *AgentsCommandHandler) handleCreateSession(ctx context.Context, cmd *Cre
 	}
 
 	payload := map[string]interface{}{
-		"id":             uuid.New().String(),
+		"id":             cmd.ID,
 		"tenant_id":      tenantID,
 		"agent_id":       cmd.AgentID,
 		"status":         "created",
@@ -311,6 +314,34 @@ func (h *AgentsCommandHandler) handleCancelSession(_ context.Context, cmd *Cance
 	}}, nil
 }
 
+func (h *AgentsCommandHandler) handleCompleteSession(_ context.Context, cmd *CompleteSessionCommand) ([]database.Event, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	tenantID, err := requireTenant(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
+
+	payload := map[string]interface{}{
+		"session_id":   cmd.SessionID,
+		"tenant_id":    tenantID,
+		"status":       "completed",
+		"updated_at":   now.Format(time.RFC3339),
+		"completed_at": now.Format(time.RFC3339),
+	}
+
+	data, _ := json.Marshal(payload)
+	return []database.Event{{
+		ID:        uuid.New().String(),
+		Type:      "agent.session.completed",
+		Stream:    "agent-sessions",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
+}
+
 func (h *AgentsCommandHandler) handleCompleteTurn(_ context.Context, cmd *CompleteTurnCommand) ([]database.Event, error) {
 	if err := cmd.Validate(); err != nil {
 		return nil, err
@@ -349,8 +380,8 @@ func (h *AgentsCommandHandler) handleCompleteTurn(_ context.Context, cmd *Comple
 		CreatedAt: now.Unix(),
 	}}
 
-	// If session status changed (completed/failed), emit session event
-	if cmd.SessionStatus == "completed" || cmd.SessionStatus == "failed" {
+	// If session status changed, emit session event
+	if cmd.SessionStatus == "completed" || cmd.SessionStatus == "failed" || cmd.SessionStatus == "waiting_for_input" {
 		sessionPayload := map[string]interface{}{
 			"session_id":   cmd.SessionID,
 			"status":       cmd.SessionStatus,

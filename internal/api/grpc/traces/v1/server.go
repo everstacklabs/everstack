@@ -15,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	"github.com/everstacklabs/everstack/internal/query/handlers/traces/enhanced"
+	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	tracespb "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
 	tracesconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -23,12 +24,18 @@ import (
 
 // Server implements the TracesService gRPC server
 type Server struct {
-	ctx context.Context
+	ctx           context.Context
+	scoreRecorder *scores.Recorder
 }
 
 // CreateServerWithContext creates a new traces gRPC server with context
 func CreateServerWithContext(ctx context.Context) *Server {
 	return &Server{ctx: ctx}
+}
+
+// SetScoreRecorder sets the score recorder for scoring RPCs
+func (s *Server) SetScoreRecorder(recorder *scores.Recorder) {
+	s.scoreRecorder = recorder
 }
 
 // FileDescriptor returns the file descriptor for this service
@@ -101,6 +108,32 @@ func (s *Server) ListTraces(
 	)
 	listQuery.Limit = limit
 	listQuery.Offset = offset
+
+	// Apply multi-dimension filters (P0.3)
+	if req.Msg.UserId != nil {
+		listQuery.FilterUserID = *req.Msg.UserId
+	}
+	if req.Msg.SessionId != nil {
+		listQuery.FilterSessionID = *req.Msg.SessionId
+	}
+	if req.Msg.Environment != nil {
+		listQuery.Environment = *req.Msg.Environment
+	}
+	if len(req.Msg.Tags) > 0 {
+		listQuery.Tags = req.Msg.Tags
+	}
+	if req.Msg.MinCost != nil {
+		listQuery.MinCost = req.Msg.MinCost
+	}
+	if req.Msg.MaxCost != nil {
+		listQuery.MaxCost = req.Msg.MaxCost
+	}
+	if req.Msg.MinDurationNs != nil {
+		listQuery.MinDurationNs = req.Msg.MinDurationNs
+	}
+	if req.Msg.MaxDurationNs != nil {
+		listQuery.MaxDurationNs = req.Msg.MaxDurationNs
+	}
 
 	result, err := sys.QueryBus.Execute(ctx, listQuery)
 	if err == nil {
@@ -941,4 +974,139 @@ func (s *Server) GetResourceUtilization(
 	// TODO: Query resource metrics over time
 	logger.Warn("GetResourceUtilization not yet fully implemented")
 	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("GetResourceUtilization not yet implemented"))
+}
+
+// ============================================================================
+// Score Management Endpoints (P0.5)
+// ============================================================================
+
+// GetTraceScores retrieves all scores for a trace
+func (s *Server) GetTraceScores(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetTraceScoresRequest],
+) (*connect.Response[tracespb.GetTraceScoresResponse], error) {
+	if s.scoreRecorder == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("score recorder not configured"))
+	}
+
+	traceID := req.Msg.GetTraceId()
+	if traceID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("trace_id is required"))
+	}
+
+	scoresList, err := s.scoreRecorder.GetScoresByTrace(ctx, traceID)
+	if err != nil {
+		logger.WithFields("trace_id", traceID, "error", err.Error()).Error("failed to get scores")
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get scores: %w", err))
+	}
+
+	pbScores := make([]*tracespb.Score, 0, len(scoresList))
+	for _, score := range scoresList {
+		pbScores = append(pbScores, toProtoScore(score))
+	}
+
+	return connect.NewResponse(&tracespb.GetTraceScoresResponse{
+		Scores: pbScores,
+	}), nil
+}
+
+// CreateScore creates a new score for a trace
+func (s *Server) CreateScore(
+	ctx context.Context,
+	req *connect.Request[tracespb.CreateScoreRequest],
+) (*connect.Response[tracespb.CreateScoreResponse], error) {
+	if s.scoreRecorder == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("score recorder not configured"))
+	}
+
+	traceID := req.Msg.GetTraceId()
+	if traceID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("trace_id is required"))
+	}
+	if req.Msg.GetName() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("name is required"))
+	}
+
+	// Build score from request
+	score := &scores.Score{
+		TraceID:  traceID,
+		Name:     req.Msg.GetName(),
+		Source:   scores.ScoreSource(req.Msg.GetSource()),
+		DataType: scores.ScoreDataType(req.Msg.GetDataType()),
+	}
+
+	if req.Msg.ObservationId != nil {
+		score.ObservationID = *req.Msg.ObservationId
+	}
+	if req.Msg.NumericValue != nil {
+		score.NumericValue = req.Msg.NumericValue
+	}
+	if req.Msg.StringValue != nil {
+		score.StringValue = req.Msg.StringValue
+	}
+	if req.Msg.BooleanValue != nil {
+		score.BooleanValue = req.Msg.BooleanValue
+		// Also set numeric value for boolean scores
+		numVal := 0.0
+		if *req.Msg.BooleanValue {
+			numVal = 1.0
+		}
+		score.NumericValue = &numVal
+	}
+	if req.Msg.Comment != nil {
+		score.Comment = *req.Msg.Comment
+	}
+
+	if err := s.scoreRecorder.Record(ctx, score); err != nil {
+		logger.WithFields("trace_id", traceID, "error", err.Error()).Error("failed to create score")
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create score: %w", err))
+	}
+
+	return connect.NewResponse(&tracespb.CreateScoreResponse{
+		Score: toProtoScore(score),
+	}), nil
+}
+
+// DeleteScore deletes a score
+func (s *Server) DeleteScore(
+	ctx context.Context,
+	req *connect.Request[tracespb.DeleteScoreRequest],
+) (*connect.Response[tracespb.DeleteScoreResponse], error) {
+	// Score deletion is not yet supported by the recorder
+	// For now, return unimplemented
+	logger.Warn("DeleteScore not yet fully implemented")
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("DeleteScore not yet implemented"))
+}
+
+// toProtoScore converts a score to protobuf Score
+func toProtoScore(score *scores.Score) *tracespb.Score {
+	pbScore := &tracespb.Score{
+		Id:        score.ID,
+		TraceId:   score.TraceID,
+		Timestamp: timestamppb.New(score.Timestamp),
+		CreatedAt: timestamppb.New(score.CreatedAt),
+		UpdatedAt: timestamppb.New(score.UpdatedAt),
+		Name:      score.Name,
+		Source:    string(score.Source),
+		DataType:  string(score.DataType),
+	}
+	if score.ObservationID != "" {
+		pbScore.ObservationId = &score.ObservationID
+	}
+	if score.NumericValue != nil {
+		pbScore.NumericValue = score.NumericValue
+	}
+	if score.StringValue != nil {
+		pbScore.StringValue = score.StringValue
+	}
+	if score.BooleanValue != nil {
+		pbScore.BooleanValue = score.BooleanValue
+	}
+	if score.Comment != "" {
+		pbScore.Comment = &score.Comment
+	}
+	if score.AuthorUserID != "" {
+		pbScore.AuthorUserId = &score.AuthorUserID
+	}
+	return pbScore
 }

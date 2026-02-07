@@ -24,6 +24,22 @@ const (
 	EventApprovalResolved  EventType = "approval.resolved"
 	EventApprovalHeartbeat EventType = "approval.heartbeat"
 	EventApprovalCancelled EventType = "approval.cancelled"
+	EventSpawnStart        EventType = "spawn.start"
+	EventSpawnEnd          EventType = "spawn.end"
+	EventSpawnError        EventType = "spawn.error"
+
+	// Sandbox lifecycle events
+	EventSandboxCreate  EventType = "sandbox.create"
+	EventSandboxReady   EventType = "sandbox.ready"
+	EventSandboxExec    EventType = "sandbox.exec"
+	EventSandboxResult  EventType = "sandbox.result"
+	EventSandboxError   EventType = "sandbox.error"
+	EventSandboxDestroy EventType = "sandbox.destroy"
+
+	// Fallback lifecycle events
+	EventFallbackTriggered EventType = "fallback.triggered"
+	EventFallbackSucceeded EventType = "fallback.succeeded"
+	EventFallbackFailed    EventType = "fallback.failed"
 )
 
 // Event represents a single runtime lifecycle event.
@@ -49,6 +65,16 @@ type Event struct {
 	Reason       string      `json:"reason,omitempty"`
 	Usage        *UsageDelta `json:"usage,omitempty"`
 	Error        string      `json:"error,omitempty"`
+
+	// Sandbox hot-path fields
+	SandboxID        string `json:"sandbox_id,omitempty"`
+	SandboxExitCode  int    `json:"sandbox_exit_code,omitempty"`
+	SandboxDurationMs int64 `json:"sandbox_duration_ms,omitempty"`
+
+	// Fallback hot-path fields
+	FallbackFromModel string `json:"fallback_from_model,omitempty"`
+	FallbackToModel   string `json:"fallback_to_model,omitempty"`
+	FallbackAttempt   int32  `json:"fallback_attempt,omitempty"`
 }
 
 // UsageDelta tracks token usage for a single LLM call.

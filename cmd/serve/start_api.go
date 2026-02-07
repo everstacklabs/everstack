@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"encoding/base64"
 	"fmt"
 	"log"
@@ -45,14 +46,18 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/memory"
 	"github.com/everstacklabs/everstack/internal/net"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	"github.com/everstacklabs/everstack/internal/telemetry"
+	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
@@ -453,6 +458,39 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			allowedHeaders = append([]string{}, append(config.Server.CORS.AllowedHeaders, config.Server.Config.InstanceHostHeaders...)...)
 		}
 	}
+
+	// Pre-register sandbox WebSocket/SSE routes directly on the gorilla mux.
+	// These MUST be registered BEFORE the /v1 prefix handler (set up by NewAPI)
+	// because WebSocket connections cannot send custom HTTP headers (like API keys)
+	// and SSE streams from the admin UI don't include API key headers.
+	// Gorilla mux matches routes in registration order, so these specific routes
+	// take priority over the generic /v1 prefix handler.
+	var sandboxShellHandler, sandboxLogsHandler, sandboxStatsHandler http.Handler
+	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
+	})
+	router.HandleFunc("/v1/sandbox/{session_id}/shell", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxShellHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	})
+	router.HandleFunc("/v1/sandbox/{session_id}/logs/stream", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxLogsHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	})
+	router.HandleFunc("/v1/sandbox/{session_id}/stats/stream", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxStatsHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	})
+
 	if err != nil {
 		return nil, err
 	}
@@ -793,13 +831,57 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		agentsDB = initRes.Primary.RW
 	}
-	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(), gwServer.GetRouter(), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB)
+	// Pass the shared Redis client (if available) to enable cross-instance
+	// session routing and approval delivery.
+	var agentsRedis *redis.Client
+	if redisClient != nil {
+		agentsRedis = redisClient.Client()
+	}
+	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(), gwServer.GetRouter(), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
+
+	// Initialize sandbox backend if Docker or Firecracker is available
+	sandboxMgr := initSandboxManager()
+	if sandboxMgr != nil {
+		if agentsDB != nil {
+			sandboxMgr.SetDB(agentsDB)
+		}
+		agentsServer.SetSandboxManager(sandboxMgr)
+		// Wire sandbox cleanup into session manager
+		if mgr := agentsServer.GetSessionManager(); mgr != nil {
+			mgr.SetSandboxCleanup(sandboxMgr.Destroy)
+		}
+		// Wire sandbox HTTP handlers (pre-registered on router before /v1 middleware chain)
+		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
+		sandboxLogsHandler = http.HandlerFunc(agentsServer.HandleSandboxLogsHTTP)
+		sandboxStatsHandler = http.HandlerFunc(agentsServer.HandleSandboxStatsHTTP)
+	}
+
+	// Initialize memory backend (pgvector + embedder) if database is available
+	if agentsDB != nil {
+		memStore, memErr := memory.NewPgVectorStore(agentsDB)
+		if memErr != nil {
+			logger.WithFields("error", memErr.Error()).Warn("memory backend unavailable (pgvector extension not installed) — memory tools disabled")
+		} else {
+			memEmbedder := memory.NewEmbedder(gwServer.GetRegistry(), gwServer.GetRouter())
+			agentsServer.SetMemoryBackend(memStore, memEmbedder)
+			logger.Info("memory backend initialized (pgvector)")
+		}
+	}
+
 	if err := apis.RegisterService(ctx, agentsServer); err != nil {
 		return nil, err
 	}
-	// Register graceful shutdown for agent sessions
+
+	// Register graceful shutdown for agent sessions and sandboxes
 	if mgr := agentsServer.GetSessionManager(); mgr != nil {
-		globalAgentsShutdown = mgr.GracefulShutdown
+		origShutdown := mgr.GracefulShutdown
+		globalAgentsShutdown = func(shutdownCtx context.Context) error {
+			err := origShutdown(shutdownCtx)
+			if sandboxMgr != nil {
+				_ = sandboxMgr.DestroyAll(shutdownCtx)
+			}
+			return err
+		}
 	}
 
 	// Register Events gRPC service (Connect)
@@ -882,6 +964,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Register Traces gRPC service (Connect)
 	tracesServer := traces.CreateServerWithContext(ctx)
+	// Wire score recorder if ClickHouse is available
+	if config != nil && config.Database != nil && config.Database.ClickHouse.DSN != "" {
+		chScoreDB, err := sql.Open("clickhouse", config.Database.ClickHouse.DSN)
+		if err != nil {
+			logger.WithError(err).Warn("Failed to open ClickHouse for score recorder")
+		} else {
+			tracesServer.SetScoreRecorder(scores.NewRecorder(chScoreDB))
+		}
+	}
 	if err := apis.RegisterService(ctx, tracesServer); err != nil {
 		return nil, err
 	}
@@ -1090,4 +1181,26 @@ func shutdownServer(ctx context.Context, server *http.Server) error {
 	}
 	logger.New().Info("server shutdown gracefully")
 	return nil
+}
+
+// initSandboxManager tries to create a sandbox manager backed by Docker.
+// Returns nil if Docker is not available (sandbox feature is disabled).
+func initSandboxManager() *sandbox.SandboxManager {
+	backend, err := sandboxdocker.New(sandboxdocker.DockerConfig{
+		LabelPrefix: "everstack.sandbox",
+		AutoPull:    true,
+		AutoBuild:   true,
+	})
+	if err != nil {
+		log.Printf("[sandbox] Docker sandbox backend unavailable: %v — sandbox feature disabled", err)
+		return nil
+	}
+
+	globalCfg := sandbox.DefaultGlobalSandboxConfig()
+	globalCfg.Enabled = true
+	globalCfg.Backend = "docker"
+
+	mgr := sandbox.NewManager(backend, globalCfg)
+	log.Printf("[sandbox] Sandbox manager initialized (backend=docker, max=%d)", globalCfg.MaxSandboxes)
+	return mgr
 }

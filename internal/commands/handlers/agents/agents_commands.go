@@ -271,6 +271,35 @@ func (c CompleteTurnCommand) Validate() error {
 	return nil
 }
 
+// CompleteSessionCommand explicitly completes a session (user/API requested).
+type CompleteSessionCommand struct {
+	commands.BaseCommand
+	TenantID  string `json:"tenant_id"`
+	SessionID string `json:"session_id"`
+}
+
+func NewCompleteSessionCommand(tenantID, sessionID, userID, traceID string) *CompleteSessionCommand {
+	return &CompleteSessionCommand{
+		BaseCommand: commands.BaseCommand{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceID,
+		},
+		TenantID:  tenantID,
+		SessionID: sessionID,
+	}
+}
+
+func (c CompleteSessionCommand) AggregateID() string { return c.SessionID }
+func (c CompleteSessionCommand) CommandType() string  { return "CompleteAgentSession" }
+func (c CompleteSessionCommand) Validate() error {
+	if c.SessionID == "" {
+		return fmt.Errorf("session_id cannot be empty")
+	}
+	return nil
+}
+
 // RequestApprovalCommand creates a HITL approval review for tool calls.
 type RequestApprovalCommand struct {
 	commands.BaseCommand

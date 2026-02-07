@@ -681,6 +681,12 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	eng.RegisterExecutor(&executors.WebhookExecutor{})
 	eng.RegisterExecutor(&executors.IfElseExecutor{})
 	eng.RegisterExecutor(&executors.ResponseExecutor{})
+	eng.RegisterExecutor(&executors.AgentExecutor{
+		ServerCtx: s.ctx,
+		Registry:  s.registry,
+		Router:    s.router,
+		ToolLoop:  s.toolLoop,
+	})
 
 	// 6. Execute — ensure tenant ID is on the context for downstream executors
 	if tenantID != "" {

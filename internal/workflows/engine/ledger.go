@@ -149,7 +149,7 @@ func (l *ExecutionLedger) DataOutputsSinceLastProvider() []*NodeOutput {
 	// Walk backward to find the last provider entry.
 	startIdx := 0
 	for i := len(l.entries) - 1; i >= 0; i-- {
-		if l.entries[i].NodeType == "provider" {
+		if l.entries[i].NodeType == "provider" || l.entries[i].NodeType == "agent" {
 			startIdx = i + 1
 			break
 		}

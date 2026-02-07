@@ -10,6 +10,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/retrypolicy"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // LoopConfig controls the agent loop behavior.
@@ -19,7 +23,10 @@ type LoopConfig struct {
 	MaxHistoryMessages  int32         // Max conversation messages to include in LLM context (0 = unlimited, default: 100)
 	EnableStreaming      bool          // Stream text deltas to EventSink (default: true)
 	TurnTimeout         time.Duration // Per-turn timeout including all iterations (default: 5m)
+	SessionTokenBudget  int64         // Maximum total tokens per session (0 = unlimited)
 }
+
+const maxToolArgSize = 64 * 1024 // 64KB per tool argument
 
 // DefaultLoopConfig returns sensible defaults.
 func DefaultLoopConfig() LoopConfig {
@@ -32,6 +39,13 @@ func DefaultLoopConfig() LoopConfig {
 	}
 }
 
+// ToolResultMeta stores tool call result metadata for persistence.
+type ToolResultMeta struct {
+	Result     string `json:"result"`
+	Success    bool   `json:"success"`
+	DurationMs int64  `json:"duration_ms"`
+}
+
 // LoopState tracks the state of the agent loop across iterations.
 type LoopState struct {
 	Messages          []gw.Message // Full conversation including tool results
@@ -42,6 +56,7 @@ type LoopState struct {
 	FinishReason      string
 	LastAssistantText string
 	Done              bool
+	ToolResults       map[string]ToolResultMeta // Tool call results keyed by tool_call_id (reset per turn)
 }
 
 // SteerMessage allows injecting messages between loop iterations.
@@ -66,6 +81,17 @@ type LoopInput struct {
 	HITLConfig *HITLConfig
 	ApprovalCh chan<- ApprovalRequest  // loop sends requests to SessionManager
 	DecisionCh <-chan ApprovalDecision // loop receives decisions from SessionManager
+
+	// Model fallback configuration (nil = disabled)
+	FallbackConfig *FallbackConfig
+	// API type: "chat_completions" or "responses"
+	APIType string
+
+	// Synthetic tool interceptor (nil = no synthetic tools)
+	Interceptor interface {
+		IsSyntheticTool(name string) bool
+		ExecuteSyntheticTool(ctx context.Context, name string, argsJSON string) (string, error)
+	}
 }
 
 // Loop orchestrates the agentic loop: LLM call -> detect tool calls -> execute tools -> repeat.
@@ -118,9 +144,26 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		return state, err
 	}
 
-	// Build tool definitions ONCE from DB
+	// Build tool definitions ONCE from DB.
+	// If an interceptor is attached, use its BuildToolDefinitions which
+	// includes both regular DB-backed tools and synthetic tools.
 	var toolDefs []gw.ToolDefinition
-	if l.toolLoop != nil && l.toolLoop.IsEnabled() && len(input.Tools) > 0 {
+	type toolDefBuilder interface {
+		BuildToolDefinitions(ctx context.Context, tenantID string, functionNames []string) ([]gw.ToolDefinition, error)
+	}
+	if input.Interceptor != nil {
+		if builder, ok := input.Interceptor.(toolDefBuilder); ok {
+			toolDefs, err = builder.BuildToolDefinitions(turnCtx, input.TenantID, input.Tools)
+			if err != nil {
+				logger.WithFields(
+					"agent_id", input.AgentID,
+					"session_id", input.SessionID,
+					"error", err.Error(),
+				).Warn("failed to build tool definitions via interceptor, continuing without tools")
+			}
+		}
+	}
+	if len(toolDefs) == 0 && l.toolLoop != nil && l.toolLoop.IsEnabled() && len(input.Tools) > 0 {
 		toolDefs, err = l.toolLoop.BuildToolDefinitions(turnCtx, input.TenantID, input.Tools)
 		if err != nil {
 			logger.WithFields(
@@ -130,6 +173,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			).Warn("failed to build tool definitions, continuing without tools")
 		}
 	}
+	hasTools := len(toolDefs) > 0
 
 	// Append system prompt if not already present
 	if input.SystemPrompt != "" && len(state.Messages) == 0 {
@@ -147,6 +191,23 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 
 	state.TurnNumber++
 	state.IterationCount = 0
+	state.ToolResults = nil // Reset per turn; populated during tool execution
+
+	// Start OTEL turn span
+	turnCtxSpan, turnSpan := telemetry.StartAgentTurnSpan(turnCtx, input.SessionID, int(state.TurnNumber))
+	defer func() {
+		attrs.SetAgentTurnMetrics(turnSpan,
+			int(state.IterationCount),
+			int(state.TotalToolCalls),
+			int64(state.CumulativeUsage.PromptTokens),
+			int64(state.CumulativeUsage.CompletionTokens),
+			int64(state.CumulativeUsage.TotalTokens),
+			0,
+		)
+		turnSpan.End()
+	}()
+	// Replace turnCtx with span context so child spans are nested under the turn
+	turnCtx = turnCtxSpan
 
 	l.emitter.Emit(Event{
 		Type:       EventTurnStart,
@@ -199,6 +260,20 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			break
 		}
 
+		// Check session-level token budget
+		if l.config.SessionTokenBudget > 0 && int64(state.CumulativeUsage.TotalTokens) >= l.config.SessionTokenBudget {
+			state.FinishReason = "token_budget_exhausted"
+			state.Done = true
+			l.emitter.Emit(Event{
+				Type:       EventTermination,
+				SessionID:  input.SessionID,
+				TurnNumber: state.TurnNumber,
+				Timestamp:  time.Now(),
+				Reason:     "token_budget_exhausted",
+			})
+			break
+		}
+
 		state.IterationCount++
 
 		// Truncate conversation history to fit within the configured limit.
@@ -232,27 +307,25 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			},
 		})
 
-		// Execute LLM call
+		// Execute LLM call (with optional fallback)
 		llmStart := time.Now()
 		var resp *gw.ChatCompletionResponse
 
-		if l.config.EnableStreaming {
-			resp, err = l.engine.ExecuteTurnStream(turnCtx, chatProvider, req, func(textDelta string) error {
-				l.emitter.Emit(Event{
-					Type:       EventLLMChunk,
-					SessionID:  input.SessionID,
-					TurnNumber: state.TurnNumber,
-					Timestamp:  time.Now(),
-					TextDelta:  textDelta,
-				})
-				return nil
+		onChunk := func(textDelta string) error {
+			l.emitter.Emit(Event{
+				Type:       EventLLMChunk,
+				SessionID:  input.SessionID,
+				TurnNumber: state.TurnNumber,
+				Timestamp:  time.Now(),
+				TextDelta:  textDelta,
 			})
-		} else {
-			var chatResp gw.ChatCompletionResponse
-			chatResp, err = chatProvider.Chat(turnCtx, req)
-			if err == nil {
-				resp = &chatResp
-			}
+			return nil
+		}
+
+		var usedProvider gw.ChatProvider
+		resp, usedProvider, err = l.callWithFallback(turnCtx, chatProvider, input.Model, req, input, state, onChunk)
+		if usedProvider != nil {
+			chatProvider = usedProvider
 		}
 
 		llmDuration := time.Since(llmStart).Milliseconds()
@@ -290,8 +363,18 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			},
 		})
 
-		// Check if tool execution is needed
-		shouldLoop := l.toolLoop != nil && l.toolLoop.IsEnabled() && l.toolLoop.ShouldExecuteToolLoop(resp)
+		// Check if tool execution is needed.
+		// Enter the tool loop when:
+		// 1. Regular tools are configured and toolLoop indicates tool calls, OR
+		// 2. Synthetic tools exist (via interceptor) and response has tool calls
+		// Without this guard, a model that returns finish_reason "tool_calls"
+		// (e.g. via streaming artefacts) will spin for max_iterations doing nothing.
+		hasRegularTools := l.toolLoop != nil && l.toolLoop.IsEnabled()
+		regularToolsNeeded := hasRegularTools && l.toolLoop.ShouldExecuteToolLoop(resp)
+		responseHasToolCalls := len(resp.Choices) > 0 && len(resp.Choices[0].Message.ToolCalls) > 0
+		syntheticToolsNeeded := input.Interceptor != nil && responseHasToolCalls
+
+		shouldLoop := hasTools && (regularToolsNeeded || syntheticToolsNeeded)
 
 		if !shouldLoop {
 			// Extract final assistant text
@@ -310,9 +393,73 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			break
 		}
 
-		// Tool execution phase
-		toolCalls := l.toolLoop.ExtractToolCalls(resp)
+		// Tool execution phase - extract tool calls from response
+		var toolCalls []toolloop.ToolCallMessage
+		if l.toolLoop != nil {
+			toolCalls = l.toolLoop.ExtractToolCalls(resp)
+		} else if len(resp.Choices) > 0 && len(resp.Choices[0].Message.ToolCalls) > 0 {
+			// Fallback for synthetic-only tools: extract directly from response
+			for _, tc := range resp.Choices[0].Message.ToolCalls {
+				toolCalls = append(toolCalls, toolloop.ToolCallMessage{
+					ID:   tc.ID,
+					Type: tc.Type,
+					Function: toolloop.ToolCallFunction{
+						Name:      tc.Function.Name,
+						Arguments: tc.Function.Arguments,
+					},
+				})
+			}
+		}
+
+		// Defensive guard: if finish_reason indicated tool calls but none could
+		// be extracted (e.g. streaming parser did not assemble ToolCalls), treat
+		// the response as a final text reply to avoid an infinite empty loop.
+		if len(toolCalls) == 0 {
+			logger.WithFields(
+				"session_id", input.SessionID,
+				"iteration", state.IterationCount,
+				"finish_reason", resp.Choices[0].FinishReason,
+			).Warn("tool loop: finish_reason indicates tool_calls but none could be extracted, breaking")
+
+			if len(resp.Choices) > 0 {
+				state.FinishReason = resp.Choices[0].FinishReason
+				for _, part := range resp.Choices[0].Message.Content {
+					if part.Text != nil {
+						state.LastAssistantText = *part.Text
+						break
+					}
+				}
+				state.Messages = append(state.Messages, resp.Choices[0].Message)
+			}
+			state.Done = true
+			break
+		}
+
 		state.TotalToolCalls += int32(len(toolCalls))
+
+		// Validate tool argument sizes
+		for i, tc := range toolCalls {
+			if len(tc.Function.Arguments) > maxToolArgSize {
+				logger.WithFields(
+					"session_id", input.SessionID,
+					"tool_name", tc.Function.Name,
+					"arg_size", len(tc.Function.Arguments),
+				).Warn("tool argument exceeds size limit, truncating")
+				// Replace with error result instead of executing
+				errText := fmt.Sprintf("Tool call rejected: arguments exceed maximum size of %d bytes", maxToolArgSize)
+				state.Messages = append(state.Messages, resp.Choices[0].Message)
+				state.Messages = append(state.Messages, gw.Message{
+					Role:       gw.RoleTool,
+					ToolCallID: tc.ID,
+					Content:    []gw.ContentPart{{Type: "text", Text: strPtr(errText)}},
+				})
+				// Remove the oversized tool call so it doesn't get executed
+				toolCalls = append(toolCalls[:i], toolCalls[i+1:]...)
+				if len(toolCalls) == 0 {
+					continue
+				}
+			}
+		}
 
 		// ================================================================
 		// HITL Approval Gate: check if any tool calls need human approval
@@ -448,8 +595,71 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			}
 		}
 
-		// Emit tool call start events
-		for _, tc := range toolCalls {
+		// Intercept synthetic tool calls (spawn_agent, etc.) before gateway
+		var syntheticResults []gw.Message
+		var regularToolCalls []toolloop.ToolCallMessage
+		if input.Interceptor != nil {
+			for _, tc := range toolCalls {
+				if input.Interceptor.IsSyntheticTool(tc.Function.Name) {
+					l.emitter.Emit(Event{
+						Type:       EventToolCallStart,
+						SessionID:  input.SessionID,
+						TurnNumber: state.TurnNumber,
+						Timestamp:  time.Now(),
+						ToolCallID: tc.ID,
+						ToolName:   tc.Function.Name,
+						ToolArgs:   tc.Function.Arguments,
+					})
+					synthStart := time.Now()
+					result, synthErr := input.Interceptor.ExecuteSyntheticTool(turnCtx, tc.Function.Name, tc.Function.Arguments)
+					synthDuration := time.Since(synthStart).Milliseconds()
+					success := synthErr == nil
+					if synthErr != nil {
+						result = fmt.Sprintf("Error: %s", synthErr.Error())
+					}
+					l.emitter.Emit(Event{
+						Type:         EventToolCallEnd,
+						SessionID:    input.SessionID,
+						TurnNumber:   state.TurnNumber,
+						Timestamp:    time.Now(),
+						ToolCallID:   tc.ID,
+						ToolName:     tc.Function.Name,
+						ToolResult:   result,
+						ToolSuccess:  success,
+						ToolDuration: synthDuration,
+					})
+					// Track result for persistence
+					if state.ToolResults == nil {
+						state.ToolResults = make(map[string]ToolResultMeta)
+					}
+					state.ToolResults[tc.ID] = ToolResultMeta{
+						Result:     result,
+						Success:    success,
+						DurationMs: synthDuration,
+					}
+					syntheticResults = append(syntheticResults, gw.Message{
+						Role:       gw.RoleTool,
+						ToolCallID: tc.ID,
+						Content:    []gw.ContentPart{{Type: "text", Text: strPtr(result)}},
+					})
+				} else {
+					regularToolCalls = append(regularToolCalls, tc)
+				}
+			}
+		} else {
+			regularToolCalls = toolCalls
+		}
+
+		// Start OTEL spans for each regular tool call and emit start events
+		type toolSpanEntry struct {
+			span  trace.Span
+			start time.Time
+		}
+		toolSpans := make(map[string]toolSpanEntry, len(regularToolCalls))
+		for _, tc := range regularToolCalls {
+			_, tcSpan := telemetry.StartAgentToolCallSpan(turnCtx, tc.ID, tc.Function.Name)
+			toolSpans[tc.ID] = toolSpanEntry{span: tcSpan, start: time.Now()}
+
 			l.emitter.Emit(Event{
 				Type:       EventToolCallStart,
 				SessionID:  input.SessionID,
@@ -461,16 +671,30 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			})
 		}
 
-		// Execute tool calls via the tool loop manager
+		// Execute regular tool calls via the tool loop manager
+		var resultMessages []gw.Message
+		var toolErr error
+		var toolDuration int64
 		execCtx := &toolloop.ExecutionContext{
 			RequestID:     uuid.New().String(),
 			TenantID:      input.TenantID,
 			CorrelationID: input.SessionID,
 		}
 
-		toolStart := time.Now()
-		resultMessages, toolErr := l.toolLoop.ExecuteToolLoop(turnCtx, execCtx, resp)
-		toolDuration := time.Since(toolStart).Milliseconds()
+		if len(regularToolCalls) > 0 {
+			toolStart := time.Now()
+			resultMessages, toolErr = l.toolLoop.ExecuteToolLoop(turnCtx, execCtx, resp)
+			toolDuration = time.Since(toolStart).Milliseconds()
+		}
+
+		// Merge synthetic results with regular results
+		if len(syntheticResults) > 0 {
+			// The assistant message with tool_calls must be appended first
+			state.Messages = append(state.Messages, resp.Choices[0].Message)
+			state.Messages = append(state.Messages, syntheticResults...)
+			// Append regular tool results
+			state.Messages = append(state.Messages, resultMessages...)
+		}
 
 		if toolErr != nil {
 			logger.WithFields(
@@ -479,8 +703,8 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			).Warn("tool execution had errors")
 		}
 
-		// Emit tool call end events
-		for _, tc := range toolCalls {
+		// Emit tool call end events and close OTEL spans for regular tools
+		for _, tc := range regularToolCalls {
 			// Find result for this tool call
 			var resultContent string
 			var success bool
@@ -501,6 +725,17 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 				eventType = EventToolCallError
 			}
 
+			// Compute per-tool duration and end OTEL span
+			var perToolDuration int64
+			if entry, ok := toolSpans[tc.ID]; ok {
+				perToolDuration = time.Since(entry.start).Milliseconds()
+				attrs.SetAgentToolCallResult(entry.span, success, perToolDuration, len(resultContent))
+				if !success && toolErr != nil {
+					telemetry.RecordError(entry.span, toolErr)
+				}
+				entry.span.End()
+			}
+
 			l.emitter.Emit(Event{
 				Type:         eventType,
 				SessionID:    input.SessionID,
@@ -512,10 +747,22 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 				ToolSuccess:  success,
 				ToolDuration: toolDuration,
 			})
+
+			// Track result for persistence
+			if state.ToolResults == nil {
+				state.ToolResults = make(map[string]ToolResultMeta)
+			}
+			state.ToolResults[tc.ID] = ToolResultMeta{
+				Result:     resultContent,
+				Success:    success,
+				DurationMs: perToolDuration,
+			}
 		}
 
-		// Append tool messages to conversation
-		state.Messages = append(state.Messages, resultMessages...)
+		// Append tool messages to conversation (skip if synthetic results already appended)
+		if len(syntheticResults) == 0 {
+			state.Messages = append(state.Messages, resultMessages...)
+		}
 
 		// Check steer channel (non-blocking)
 		if input.SteerCh != nil {
@@ -578,4 +825,120 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 	})
 
 	return state, nil
+}
+
+// callWithFallback attempts the primary LLM call and, on retriable failure,
+// tries each fallback model in order. Returns the response, the provider that
+// succeeded (so callers can reuse it), and any error.
+func (l *Loop) callWithFallback(
+	ctx context.Context,
+	primaryProvider gw.ChatProvider,
+	primaryModel string,
+	req gw.ChatCompletionRequest,
+	input *LoopInput,
+	state *LoopState,
+	onChunk func(string) error,
+) (*gw.ChatCompletionResponse, gw.ChatProvider, error) {
+	// Try the primary model first
+	resp, err := l.executeLLMCall(ctx, primaryProvider, req, onChunk)
+	if err == nil {
+		return resp, primaryProvider, nil
+	}
+
+	// If no fallback configured or error is not retriable, return immediately
+	if input.FallbackConfig == nil || !retrypolicy.IsRetryable(err) {
+		return nil, nil, err
+	}
+
+	primaryErr := err
+	logger.WithFields(
+		"session_id", input.SessionID,
+		"primary_model", primaryModel,
+		"error", primaryErr.Error(),
+	).Warn("primary model failed, attempting fallback")
+
+	// Try each fallback model in order
+	for _, fbModel := range input.FallbackConfig.Models {
+		for attempt := 1; attempt <= input.FallbackConfig.MaxAttempts; attempt++ {
+			l.emitter.Emit(Event{
+				Type:              EventFallbackTriggered,
+				SessionID:         input.SessionID,
+				TurnNumber:        state.TurnNumber,
+				Timestamp:         time.Now(),
+				FallbackFromModel: primaryModel,
+				FallbackToModel:   fbModel,
+				FallbackAttempt:   int32(attempt),
+			})
+
+			// Resolve the fallback provider
+			fbProvider, _, resolveErr := l.engine.ResolveProvider(ctx, fbModel)
+			if resolveErr != nil {
+				logger.WithFields(
+					"session_id", input.SessionID,
+					"fallback_model", fbModel,
+					"error", resolveErr.Error(),
+				).Warn("failed to resolve fallback model, trying next")
+				break // Skip to next model
+			}
+
+			// Update the model in the request
+			fbReq := req
+			fbReq.Model = fbModel
+
+			// Backoff before retry (skip on first attempt)
+			if attempt > 1 && input.FallbackConfig.BackoffMs > 0 {
+				select {
+				case <-ctx.Done():
+					return nil, nil, ctx.Err()
+				case <-time.After(time.Duration(input.FallbackConfig.BackoffMs) * time.Millisecond):
+				}
+			}
+
+			resp, err = l.executeLLMCall(ctx, fbProvider, fbReq, onChunk)
+			if err == nil {
+				l.emitter.Emit(Event{
+					Type:              EventFallbackSucceeded,
+					SessionID:         input.SessionID,
+					TurnNumber:        state.TurnNumber,
+					Timestamp:         time.Now(),
+					FallbackFromModel: primaryModel,
+					FallbackToModel:   fbModel,
+					FallbackAttempt:   int32(attempt),
+				})
+				return resp, fbProvider, nil
+			}
+
+			if !retrypolicy.IsRetryable(err) {
+				break // Non-retriable error, try next model
+			}
+		}
+	}
+
+	// All fallbacks exhausted
+	l.emitter.Emit(Event{
+		Type:              EventFallbackFailed,
+		SessionID:         input.SessionID,
+		TurnNumber:        state.TurnNumber,
+		Timestamp:         time.Now(),
+		FallbackFromModel: primaryModel,
+		Error:             err.Error(),
+	})
+	return nil, nil, fmt.Errorf("all fallback models exhausted, last error: %w", err)
+}
+
+// executeLLMCall runs a single LLM call in streaming or unary mode.
+func (l *Loop) executeLLMCall(
+	ctx context.Context,
+	provider gw.ChatProvider,
+	req gw.ChatCompletionRequest,
+	onChunk func(string) error,
+) (*gw.ChatCompletionResponse, error) {
+	if l.config.EnableStreaming {
+		return l.engine.ExecuteTurnStream(ctx, provider, req, onChunk)
+	}
+	chatResp, err := provider.Chat(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return &chatResp, nil
 }

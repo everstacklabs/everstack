@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
 // ---- Adaptive pool tuning based on ingress ----
@@ -46,15 +47,39 @@ func startAdaptivePoolTuner(pg *sqlx.DB, ch *sqlx.DB, capPG int, capCH int) {
 		return
 	}
 	const (
-		minOpen  = 10
-		headroom = 12 // 1.2x represented as /10 factor
+		minOpen  = 25 // raised from 10 — agent runtime has many concurrent DB consumers
+		headroom = 15 // 1.5x represented as /10 factor (raised from 1.2x for bursty agent workloads)
 	)
 	if capPG <= 0 {
-		capPG = 50
+		capPG = 100 // raised from 50 — sessions, heartbeats, projections, checkpoints all need connections
 	}
 	if capCH <= 0 {
 		capCH = 100
 	}
+
+	// Log pool stats periodically so pool exhaustion can be detected
+	statsInterval := 0
+	logPoolStats := func(pg *sqlx.DB, target int) {
+		statsInterval++
+		if statsInterval%15 != 0 { // every 30s (15 × 2s tick)
+			return
+		}
+		if pg == nil {
+			return
+		}
+		stats := pg.Stats()
+		logger.WithFields(
+			"pool_target", target,
+			"open", stats.OpenConnections,
+			"in_use", stats.InUse,
+			"idle", stats.Idle,
+			"wait_count", stats.WaitCount,
+			"wait_duration_ms", stats.WaitDuration.Milliseconds(),
+			"max_idle_closed", stats.MaxIdleClosed,
+			"max_lifetime_closed", stats.MaxLifetimeClosed,
+		).Info("adaptive_pool: pg stats")
+	}
+
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
@@ -84,6 +109,7 @@ func startAdaptivePoolTuner(pg *sqlx.DB, ch *sqlx.DB, capPG int, capCH int) {
 			if pg != nil {
 				pg.SetMaxOpenConns(target)
 				pg.SetMaxIdleConns(target)
+				logPoolStats(pg, target)
 			}
 			chTarget := target
 			if chTarget > capCH {

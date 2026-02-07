@@ -46,6 +46,8 @@ type AgentSessionReadModel struct {
 	CreatedAt   string         `db:"created_at" json:"created_at"`
 	UpdatedAt   string         `db:"updated_at" json:"updated_at"`
 	CompletedAt sql.NullString `db:"completed_at" json:"completed_at"`
+	InstanceID  sql.NullString `db:"instance_id" json:"instance_id"`
+	HeartbeatAt sql.NullString `db:"heartbeat_at" json:"heartbeat_at"`
 }
 
 // AgentSessionTurnReadModel maps to everstack.agent_session_turns table.
@@ -545,4 +547,164 @@ func (h *ListApprovalReviewsQueryHandler) Handle(ctx context.Context, q query.Qu
 type ApprovalReviewsResult struct {
 	Reviews []ApprovalReviewReadModel `json:"reviews"`
 	Total   int                       `json:"total"`
+}
+
+// ============================================================================
+// Spawn Tree Queries
+// ============================================================================
+
+// SpawnTreeNodeReadModel maps to everstack.agent_spawn_trees table.
+type SpawnTreeNodeReadModel struct {
+	ID               string         `db:"id" json:"id"`
+	TreeID           string         `db:"tree_id" json:"tree_id"`
+	ParentNodeID     sql.NullString `db:"parent_node_id" json:"parent_node_id"`
+	AgentID          sql.NullString `db:"agent_id" json:"agent_id"`
+	Depth            int32          `db:"depth" json:"depth"`
+	Status           string         `db:"status" json:"status"`
+	Task             sql.NullString `db:"task" json:"task"`
+	Result           sql.NullString `db:"result" json:"result"`
+	PromptTokens     int32          `db:"prompt_tokens" json:"prompt_tokens"`
+	CompletionTokens int32          `db:"completion_tokens" json:"completion_tokens"`
+	TotalTokens      int32          `db:"total_tokens" json:"total_tokens"`
+	StartedAt        string         `db:"started_at" json:"started_at"`
+	CompletedAt      sql.NullString `db:"completed_at" json:"completed_at"`
+	ExecutionID      sql.NullString `db:"execution_id" json:"execution_id"`
+	TenantID         string         `db:"tenant_id" json:"tenant_id"`
+}
+
+// GetSpawnTreeQuery retrieves all spawn nodes for a tree by tree_id.
+type GetSpawnTreeQuery struct {
+	query.BaseQuery
+	TreeID   string `json:"tree_id"`
+	TenantID string `json:"tenant_id"`
+}
+
+func NewGetSpawnTreeQuery(treeID, tenantID string) *GetSpawnTreeQuery {
+	return &GetSpawnTreeQuery{TreeID: treeID, TenantID: tenantID}
+}
+
+func (q GetSpawnTreeQuery) QueryType() string { return "GetSpawnTree" }
+func (q GetSpawnTreeQuery) Validate() error {
+	if q.TreeID == "" {
+		return fmt.Errorf("tree_id cannot be empty")
+	}
+	return nil
+}
+
+// ListSpawnNodesQuery retrieves spawn nodes for a session (session_id == tree_id).
+type ListSpawnNodesQuery struct {
+	query.BaseQuery
+	SessionID string `json:"session_id"`
+	TenantID  string `json:"tenant_id"`
+	QLimit    int    `json:"limit,omitempty"`
+	QOffset   int    `json:"offset,omitempty"`
+}
+
+func NewListSpawnNodesQuery(sessionID, tenantID string, limit, offset int) *ListSpawnNodesQuery {
+	return &ListSpawnNodesQuery{SessionID: sessionID, TenantID: tenantID, QLimit: limit, QOffset: offset}
+}
+
+func (q ListSpawnNodesQuery) QueryType() string { return "ListSpawnNodes" }
+func (q ListSpawnNodesQuery) Validate() error {
+	if q.SessionID == "" {
+		return fmt.Errorf("session_id cannot be empty")
+	}
+	return nil
+}
+
+// GetSpawnTreeQueryHandler handles GetSpawnTree queries.
+type GetSpawnTreeQueryHandler struct{ db *sqlx.DB }
+
+func NewGetSpawnTreeQueryHandler(db *sqlx.DB) *GetSpawnTreeQueryHandler {
+	return &GetSpawnTreeQueryHandler{db: db}
+}
+
+func (h *GetSpawnTreeQueryHandler) QueryType() string { return "GetSpawnTree" }
+
+func (h *GetSpawnTreeQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*GetSpawnTreeQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected GetSpawnTreeQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"tree_id", qry.TreeID,
+		"tenant_id", qry.TenantID,
+		"correlation_id", correlationID,
+	).Debug("executing get spawn tree query")
+
+	var out []SpawnTreeNodeReadModel
+	err := h.db.SelectContext(ctx, &out, `
+		SELECT * FROM everstack.agent_spawn_trees
+		WHERE tree_id = $1::uuid AND tenant_id = $2::uuid
+		ORDER BY depth ASC, started_at ASC
+	`, qry.TreeID, qry.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get spawn tree: %w", err)
+	}
+
+	return &SpawnTreeResult{Nodes: out, Total: len(out)}, nil
+}
+
+// ListSpawnNodesQueryHandler handles ListSpawnNodes queries.
+type ListSpawnNodesQueryHandler struct{ db *sqlx.DB }
+
+func NewListSpawnNodesQueryHandler(db *sqlx.DB) *ListSpawnNodesQueryHandler {
+	return &ListSpawnNodesQueryHandler{db: db}
+}
+
+func (h *ListSpawnNodesQueryHandler) QueryType() string { return "ListSpawnNodes" }
+
+func (h *ListSpawnNodesQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*ListSpawnNodesQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected ListSpawnNodesQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"session_id", qry.SessionID,
+		"tenant_id", qry.TenantID,
+		"correlation_id", correlationID,
+	).Debug("executing list spawn nodes query")
+
+	queryStr := `SELECT * FROM everstack.agent_spawn_trees WHERE tree_id = $1::uuid AND tenant_id = $2::uuid`
+	args := []interface{}{qry.SessionID, qry.TenantID}
+	argIndex := 3
+
+	queryStr += " ORDER BY depth ASC, started_at ASC"
+
+	if qry.QLimit > 0 {
+		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
+		args = append(args, qry.QLimit)
+		argIndex++
+	}
+
+	if qry.QOffset > 0 {
+		queryStr += fmt.Sprintf(" OFFSET $%d", argIndex)
+		args = append(args, qry.QOffset)
+	}
+
+	var out []SpawnTreeNodeReadModel
+	if err := h.db.SelectContext(ctx, &out, queryStr, args...); err != nil {
+		return nil, fmt.Errorf("failed to list spawn nodes: %w", err)
+	}
+
+	// Get total count
+	var total int
+	_ = h.db.GetContext(ctx, &total, `
+		SELECT COUNT(*) FROM everstack.agent_spawn_trees
+		WHERE tree_id = $1::uuid AND tenant_id = $2::uuid
+	`, qry.SessionID, qry.TenantID)
+
+	return &SpawnTreeResult{Nodes: out, Total: total}, nil
+}
+
+// SpawnTreeResult wraps spawn tree query results.
+type SpawnTreeResult struct {
+	Nodes []SpawnTreeNodeReadModel `json:"nodes"`
+	Total int                      `json:"total"`
 }

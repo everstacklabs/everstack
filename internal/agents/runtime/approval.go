@@ -32,11 +32,12 @@ type ApprovalRequest struct {
 
 // ApprovalDecision is sent from SessionManager back to the loop.
 type ApprovalDecision struct {
-	ReviewID   string
-	Action     string // "approve" or "deny"
-	Decisions  []PerToolDecision
-	Reason     string
-	ResolvedBy string
+	ReviewID         string            `json:"review_id"`
+	Action           string            `json:"action"` // "approve" or "deny"
+	Decisions        []PerToolDecision `json:"decisions,omitempty"`
+	Reason           string            `json:"reason,omitempty"`
+	ResolvedBy       string            `json:"resolved_by,omitempty"`
+	TargetInstanceID string            `json:"target_instance_id,omitempty"` // set by SubmitReview for cross-instance routing
 }
 
 // PerToolDecision is a per-tool approval decision (v2: per-tool overrides).

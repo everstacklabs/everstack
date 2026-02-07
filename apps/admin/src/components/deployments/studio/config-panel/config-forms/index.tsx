@@ -13,6 +13,7 @@ import { HttpRequestConfigForm } from './http-request-config'
 import { WebhookConfigForm } from './webhook-config'
 import { IfElseConfigForm } from './if-else-config'
 import { ResponseConfigForm } from './response-config'
+import { AgentConfigForm } from './agent-config-form'
 
 interface ConfigFormProps {
     nodeType: StudioNodeType
@@ -48,6 +49,8 @@ export function ConfigFormForType({ nodeType, config, onChange }: ConfigFormProp
             return <WebhookConfigForm config={config as any} onChange={onChange as any} />
         case 'ifElse':
             return <IfElseConfigForm config={config as any} onChange={onChange as any} />
+        case 'agent':
+            return <AgentConfigForm config={config as any} onChange={onChange as any} />
         case 'response':
             return <ResponseConfigForm config={config as any} onChange={onChange as any} />
         default:

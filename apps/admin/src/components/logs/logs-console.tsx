@@ -1,14 +1,9 @@
-import { type RequestLog, type FunctionExecution } from '@everstack/proto/everstack/logs/v1/logs_pb'
+import { type RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { Iconify, Loader2, ui } from '@everstack/ui'
-import { toast } from '@everstack/ui/components'
-import { copyToClipboard } from '@everstack/utils/functions/clipboard'
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, memo } from 'react'
 import { cn } from '@everstack/utils/functions/cn'
-import { Check, ExternalLink } from 'lucide-react'
-import { NavigationButtons } from '../common/navigation-buttons'
 import { Route } from '@/routes/observability/logs'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
-import { useNavigate } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
 	safeBigIntToNumber,
@@ -20,42 +15,15 @@ import {
 	getStatusIcon,
 } from '@/utils/trace-formatters'
 import { ProviderDisplay } from '../providers/provider-icon'
-import dayjs from 'dayjs'
-import { ChatType, getChatTypeLabel } from '@/lib/chat-type'
 import { capitalize } from '@everstack/utils/functions/capitalize'
-import { JsonViewer } from '@/ui/json-viewer'
+import { LogDetailSheet } from './log-detail-sheet'
 
-// Try to parse JSON from a string, returns null if not valid JSON
-function tryParseJson(str: string): Record<string, unknown> | null {
-	try {
-		const parsed = JSON.parse(str)
-		if (typeof parsed === 'object' && parsed !== null) {
-			return parsed as Record<string, unknown>
-		}
-		return null
-	} catch {
-		return null
-	}
-}
+const { Badge } = ui
 
-const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle, Badge, Button, Tooltip, TooltipProvider, Collapsible, CollapsibleTrigger, CollapsibleContent } = ui
-
-// Format cost in USD
-function formatCost(cost: number): string {
-	return `$${cost.toFixed(4)}`
-}
-
-// Format tokens with comma separators
+// Format tokens with comma separators (used in tooltip)
 function formatTokens(tokens: number | bigint): string {
 	const num = typeof tokens === 'bigint' ? safeBigIntToNumber(tokens) : tokens
 	return num.toLocaleString()
-}
-
-// Format latency for detail sheet
-function formatLatency(ms: number | bigint): string {
-	const num = typeof ms === 'bigint' ? safeBigIntToNumber(ms) : ms
-	if (num < 1000) return `${num}ms`
-	return `${(num / 1000).toFixed(2)}s`
 }
 
 // Format streaming metrics for display
@@ -81,7 +49,7 @@ interface LogLineProps {
 	onHoverEnd: () => void
 }
 
-const LogLine = ({ log, isSelected, onClick, rowRef, onHover, onHoverEnd }: LogLineProps) => {
+const LogLine = memo(({ log, isSelected, onClick, rowRef, onHover, onHoverEnd }: LogLineProps) => {
 	const timestamp = formatTimeHHMMSS(log.timestamp)
 	const provider = capitalize(log.provider) || 'N/A'
 	const commandType = log.commandType || 'N/A'
@@ -149,7 +117,7 @@ const LogLine = ({ log, isSelected, onClick, rowRef, onHover, onHoverEnd }: LogL
 			{preview && <span className='text-brand-main-100 ml-4 italic text-xs flex-shrink-0'>"{preview}"</span>}
 		</div>
 	)
-}
+})
 
 export const LogsConsole = ({
 	pageLogs,
@@ -166,14 +134,11 @@ export const LogsConsole = ({
 	selectedLogId?: string
 	hasInstanceData?: boolean
 	fetchNextPage?: () => void
-	hasMore?: boolean
 	isFetchingMore?: boolean
 }) => {
 	const navigate = Route.useNavigate()
-	const navigateToTraces = useNavigate()
 	const selectedLogId = selectedLogIdProp || null
 	const isExpanded = !!selectedLogId
-	const [isCopied, setIsCopied] = useState(false)
 	const [hoveredLog, setHoveredLog] = useState<RequestLog | null>(null)
 	const [tooltipPosition, setTooltipPosition] = useState({ top: 0, left: 0 })
 
@@ -234,42 +199,6 @@ export const LogsConsole = ({
 		})
 	}
 
-	const handleCopy = async (text: string) => {
-		await copyToClipboard(text)
-		toast.success(`Log ID copied to clipboard`)
-		setIsCopied(true)
-		setTimeout(() => setIsCopied(false), 2000)
-	}
-
-	const handleViewTrace = () => {
-		if (currentLog?.correlationId) {
-			const logStart = currentLog.firstTimestamp
-				? new Date(currentLog.firstTimestamp)
-				: currentLog.timestamp
-					? new Date((typeof currentLog.timestamp.seconds === 'bigint' ? safeBigIntToNumber(currentLog.timestamp.seconds) : Number(currentLog.timestamp.seconds)) * 1000)
-					: new Date()
-
-			const logEnd = currentLog.timestamp
-				? new Date((typeof currentLog.timestamp.seconds === 'bigint' ? safeBigIntToNumber(currentLog.timestamp.seconds) : Number(currentLog.timestamp.seconds)) * 1000)
-				: new Date()
-
-			const bufferMs = 5 * 60 * 1000
-			const from = new Date(logStart.getTime() - bufferMs).toISOString()
-			const to = new Date(logEnd.getTime() + bufferMs).toISOString()
-
-			navigateToTraces({
-				to: '/observability/traces',
-				search: {
-					live: 'false',
-					range: 'custom',
-					from,
-					to,
-					correlationId: currentLog.correlationId
-				}
-			})
-		}
-	}
-
 	// Keyboard navigation
 	useKeyboardKeys(
 		['ArrowUp', 'ArrowDown'],
@@ -324,19 +253,13 @@ export const LogsConsole = ({
 			const rect = event.currentTarget.getBoundingClientRect()
 			const parentRect = parentRef.current?.getBoundingClientRect()
 			if (parentRect) {
-				// Position the tooltip 320px to the left of the logs area
-				// Using fixed positioning to escape overflow-hidden
 				let top = rect.top
 
-				// Estimate tooltip height based on content
-				// Base height ~300px, can vary based on content
 				const estimatedTooltipHeight = 270
 				const viewportHeight = window.innerHeight
-				const padding = 16 // Bottom padding from viewport edge
+				const padding = 16
 
-				// Check if tooltip would overflow below viewport
 				if (top + estimatedTooltipHeight > viewportHeight - padding) {
-					// Reposition to stay within viewport
 					top = Math.max(padding, viewportHeight - estimatedTooltipHeight - padding)
 				}
 
@@ -399,14 +322,6 @@ export const LogsConsole = ({
 							className='fixed w-[280px] transition-all duration-100 z-50'
 							style={{ top: `${tooltipPosition.top}px`, left: `${tooltipPosition.left + 35}px` }}
 						>
-							{
-								isLoading ? (
-									<div className='fixed w-[280px] transition-all duration-100 z-50'>
-										<Loader2 className='w-4 h-4 animate-spin text-brand-main-100' />
-										<span className='text-brand-main-100 text-sm'>Loading...</span>
-									</div>
-								) : null
-							}
 							<div className='bg-brand-main-600 border border-white/5 rounded shadow-lg p-1 text-xs space-y-1.5'>
 								<div className='flex gap-3 border-b border-white/10 pb-1'>
 									<span className='text-brand-main-100 w-20 flex-shrink-0'>Timestamp:</span>
@@ -527,460 +442,15 @@ export const LogsConsole = ({
 				</div>
 			)}
 
-			{/* Detail Sheet - Reused from LogsTable */}
-			<Sheet open={isExpanded} onOpenChange={handleSheetClose}>
-				<SheetContent side='right' className='min-w-1/2 max-h-[100vh] overflow-y-auto scrollbar-macos'>
-					<SheetHeader className='w-full'>
-						<div className='flex items-center justify-between w-full'>
-							<SheetTitle className='w-full'>
-								<TooltipProvider>
-									{currentLog && (
-										<div className='flex items-center justify-between w-full'>
-											<div className='flex items-center justify-start py-2.5 text-sm text-brand-main-100-semibold'>
-												<div className='flex items-center gap-2 mr-2'>
-													<NavigationButtons
-														canGoPrevious={canGoPrevious}
-														canGoNext={canGoNext}
-														onPrevious={handlePrevious}
-														onNext={handleNext}
-														previousLabel='Previous Log'
-														nextLabel='Next Log'
-														iconClassName='size-3'
-													/>
-												</div>
-												{currentLog?.correlationId && (
-													<Tooltip content={
-														<div className='flex items-center gap-2 px-2 py-1'>
-															<span className='text-brand-main-100 text-xs'>Copy Log ID</span>
-														</div>
-													}>
-														<div className='flex items-center gap-2'>
-															<Badge variant='secondary' className='text-xs rounded-sm py-1.5 cursor-pointer' onClick={() => handleCopy(currentLog.correlationId)}>
-																<span className='text-brand-main-100 text-xs'>{currentLog.correlationId}</span>
-															</Badge>
-															{isCopied && (
-																<Check className='size-3 text-green-500' />
-															)}
-														</div>
-													</Tooltip>
-												)}
-											</div>
-											<Tooltip content={
-												<div className='flex items-center gap-2 px-2 py-1'>
-													<span className='text-brand-main-100 text-xs'>View Full Trace</span>
-												</div>
-											}>
-												{currentLog?.correlationId && (
-													<Button
-														variant='secondary'
-														size='sm'
-														onClick={handleViewTrace}
-														className='flex items-center gap-2 mr-2'
-													>
-														<ExternalLink className='size-3' />
-													</Button>
-												)}
-											</Tooltip>
-										</div>
-									)}
-								</TooltipProvider>
-							</SheetTitle>
-						</div>
-					</SheetHeader>
-					<SheetBody>
-						{currentLog && (
-							<div className='space-y-4 mt-4'>
-								{/* Status Section */}
-								<div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-									<h3 className='text-sm font-semibold text-brand-main-100'>Request Details</h3>
-									<div className='grid grid-cols-3 gap-3 text-sm'>
-										<div className='space-y-1'>
-											<div className='text-brand-main-100 text-xs'>Provider</div>
-											<div className='border border-white/10 rounded-sm px-2 py-1 flex items-center gap-2 w-fit'>
-												<div className='size-4 flex items-center justify-center'>
-													<ProviderDisplay isActive={currentLog.status === 'success'} providerName={currentLog.provider || 'UNKNOWN'} />
-												</div>
-												<div className='text-brand-main-100 text-xs'>
-													{currentLog.provider.toUpperCase() || 'UNKNOWN'}
-												</div>
-											</div>
-										</div>
-										<div className='space-y-1'>
-											<div className='text-brand-main-100 text-xs'>Model</div>
-											<div className='text-brand-main-100 text-xs'>
-												{currentLog.model || 'UNKNOWN'}
-											</div>
-										</div>
-										<div className='space-y-1'>
-											<div className='text-brand-main-100 text-xs'>Type</div>
-											<Badge variant='chatType'>
-												{(() => {
-													if (currentLog.stream && currentLog.commandType === 'ChatCompletion') {
-														return getChatTypeLabel(ChatType.CHAT_STREAMING).label
-													}
-													return getChatTypeLabel(currentLog.commandType as ChatType).label
-												})()}
-											</Badge>
-										</div>
-										<div className='space-y-1'>
-											<div className='text-brand-main-100 text-xs'>Status</div>
-											<Badge variant={currentLog.status === 'success' ? 'success' : currentLog.status === 'error' ? 'error' : 'warning'}>
-												{currentLog.status.toUpperCase()}
-											</Badge>
-										</div>
-										<div className='space-y-1'>
-											<div className='text-brand-main-100 text-xs'>Cost</div>
-											<div className='text-brand-main-100 text-sm font-bold'>
-												{formatCost(currentLog.cost)}
-											</div>
-										</div>
-										<div className='space-y-1'>
-											<div className='text-brand-main-100 text-xs'>Severity</div>
-											<div className={cn(currentLog.severity === 'error' ? 'text-red-400' : currentLog.severity === 'warn' ? 'text-yellow-400' : 'text-brand-main-100')}>
-												{currentLog.severity || 'N/A'}
-											</div>
-										</div>
-									</div>
-								</div>
-
-								{/* Timings Section */}
-								<div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-									<h3 className='text-sm font-semibold text-brand-main-100'>Timings</h3>
-									<div className='grid grid-cols-3 gap-3 text-sm'>
-										<div className='space-y-1'>
-											<div className='text-brand-main-100 text-xs'>Start</div>
-											<div className='text-brand-main-100 text-xs'>
-												{dayjs(currentLog.firstTimestamp).format('YYYY-MM-DD HH:mm:ss') || 'N/A'}
-											</div>
-										</div>
-										<div className='space-y-1'>
-											<div className='text-brand-main-100 text-xs'>End</div>
-											<div className='text-brand-main-100 text-xs'>
-												{currentLog.timestamp ?
-													dayjs(new Date((typeof currentLog.timestamp.seconds === 'bigint' ? safeBigIntToNumber(currentLog.timestamp.seconds) : Number(currentLog.timestamp.seconds)) * 1000).toISOString()).format('YYYY-MM-DD HH:mm:ss')
-													: 'N/A'}
-											</div>
-										</div>
-										<div className='space-y-1'>
-											<div className='text-brand-main-100 text-xs'>Latency</div>
-											<div className='text-brand-main-100 font-mono'>{formatLatency(currentLog.latencyMs)}</div>
-										</div>
-									</div>
-								</div>
-
-								{/* Streaming Performance Section */}
-								{currentLog.stream && currentLog.streamingMetrics && (safeBigIntToNumber(currentLog.streamingMetrics.ttftMs) > 0 || currentLog.streamingMetrics.chunkCount > 0) && (
-									<div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-										<h3 className='text-sm font-semibold text-brand-main-100'>Streaming Performance</h3>
-										<div className='grid grid-cols-3 gap-3 text-sm'>
-											<div className='space-y-1'>
-												<div className='text-brand-main-100 text-xs'>Time to First Token</div>
-												<div className='text-brand-main-100 font-semibold'>
-													{formatTtft(currentLog.streamingMetrics.ttftMs)}
-												</div>
-											</div>
-											<div className='space-y-1'>
-												<div className='text-brand-main-100 text-xs'>Tokens/Second</div>
-												<div className='text-brand-main-100 font-semibold'>
-													{formatTokensPerSec(currentLog.streamingMetrics.tokensPerSecond)}
-												</div>
-											</div>
-											<div className='space-y-1'>
-												<div className='text-brand-main-100 text-xs'>Chunk Count</div>
-												<div className='text-brand-main-100 font-mono'>
-													{currentLog.streamingMetrics.chunkCount}
-												</div>
-											</div>
-											<div className='space-y-1'>
-												<div className='text-brand-main-100 text-xs'>Avg Chunk Latency</div>
-												<div className='text-brand-main-100 font-mono'>
-													{currentLog.streamingMetrics.avgChunkLatencyMs > 0
-														? `${currentLog.streamingMetrics.avgChunkLatencyMs.toFixed(1)}ms`
-														: '-'}
-												</div>
-											</div>
-											<div className='space-y-1'>
-												<div className='text-brand-main-100 text-xs'>Max Chunk Latency</div>
-												<div className={cn(
-													'font-mono',
-													safeBigIntToNumber(currentLog.streamingMetrics.maxChunkLatencyMs) > 500
-														? 'text-yellow-400'
-														: 'text-brand-main-100'
-												)}>
-													{safeBigIntToNumber(currentLog.streamingMetrics.maxChunkLatencyMs) > 0
-														? `${safeBigIntToNumber(currentLog.streamingMetrics.maxChunkLatencyMs)}ms`
-														: '-'}
-												</div>
-											</div>
-											<div className='space-y-1'>
-												<div className='text-brand-main-100 text-xs'>Stream Duration</div>
-												<div className='text-brand-main-100 font-mono'>
-													{safeBigIntToNumber(currentLog.streamingMetrics.streamDurationMs) > 0
-														? formatLatency(currentLog.streamingMetrics.streamDurationMs)
-														: '-'}
-												</div>
-											</div>
-										</div>
-										{/* Partial response captured on error */}
-										{currentLog.status === 'error' && currentLog.streamingMetrics.partialResponseOnError && (
-											<div className='mt-3'>
-												<div className='text-brand-main-100 text-xs mb-1'>Partial Response Before Error</div>
-												<div className='text-yellow-400/80 text-sm bg-yellow-500/10 p-2 rounded border border-yellow-500/20 whitespace-pre-wrap max-h-[100px] overflow-y-auto scrollbar-macos'>
-													{currentLog.streamingMetrics.partialResponseOnError}
-												</div>
-											</div>
-										)}
-									</div>
-								)}
-
-								{/* Token Usage Section */}
-								{currentLog.totalTokens > 0 && (
-									<div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-										<h3 className='text-sm font-semibold text-brand-main-100'>Token Usage</h3>
-										<div className='grid grid-cols-3 gap-3 text-sm'>
-											<div>
-												<div className='text-brand-main-100 text-xs'>Input</div>
-												<div className='text-brand-main-100 font-mono'>{formatTokens(currentLog.promptTokens)}</div>
-											</div>
-											<div>
-												<div className='text-brand-main-100 text-xs'>Output</div>
-												<div className='text-brand-main-100 font-mono'>{formatTokens(currentLog.completionTokens)}</div>
-											</div>
-											<div className='space-y-1'>
-												<div className='text-brand-main-100 text-xs'>Total Tokens</div>
-												<div className='text-brand-main-100 font-mono'>
-													{currentLog.totalTokens > 0 ? formatTokens(currentLog.totalTokens) : 'N/A'}
-												</div>
-											</div>
-										</div>
-									</div>
-								)}
-
-								{/* Request Journey - Multi-Model Fallback Tracking */}
-								{currentLog.attemptedModels && currentLog.attemptedModels.length > 0 && (
-									<div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-										<h3 className='text-sm font-semibold text-brand-main-100'>Request Journey</h3>
-										<div className='space-y-2'>
-											<div className='space-y-1.5'>
-												<div className='flex items-center gap-2 text-xs'>
-													<span className='text-brand-main-100 min-w-[80px]'>Models Tried:</span>
-													<span className='text-brand-main-100'>
-														{new Set(currentLog.attemptedModels).size} unique model{new Set(currentLog.attemptedModels).size !== 1 ? 's' : ''}
-													</span>
-												</div>
-												<div className='flex items-center gap-2 text-xs'>
-													<span className='text-brand-main-100 min-w-[80px]'>Total Attempts:</span>
-													<span className='text-brand-main-100'>{currentLog.attemptCount || 0} (includes retries)</span>
-												</div>
-											</div>
-											<div className='space-y-2'>
-												<div className='text-xs text-brand-main-100 mb-1.5'>Model Attempts (chronological):</div>
-												{currentLog.attemptedModels.map((model, idx) => (
-													<div key={idx} className='flex items-center gap-2 text-xs bg-white/5 p-2 rounded border border-white/10'>
-														<Badge variant='default' className='text-[10px] px-1.5 py-0 min-w-[35px] text-center'>
-															#{idx + 1}
-														</Badge>
-														<span className='text-brand-main-100 flex-1'>{model}</span>
-														{idx === currentLog.attemptedModels.length - 1 && (
-															<Badge
-																variant={currentLog.status === 'success' ? 'success' : currentLog.status === 'error' ? 'error' : 'warning'}
-																className='text-[10px] px-1.5 py-0'
-															>
-																{currentLog.status === 'success' ? 'SERVED' : currentLog.status === 'error' ? 'FAILED' : 'PENDING'}
-															</Badge>
-														)}
-														{idx < currentLog.attemptedModels.length - 1 && (
-															<Badge variant='warning' className='text-[10px] px-1.5 py-0'>
-																PENDING
-															</Badge>
-														)}
-													</div>
-												))}
-											</div>
-										</div>
-									</div>
-								)}
-
-								{/* Function Executions Section */}
-								{currentLog.functionExecutions && currentLog.functionExecutions.length > 0 && (
-									<div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-										<h3 className='text-sm font-semibold text-brand-main-100'>Function Executions</h3>
-										<div className='space-y-2'>
-											{currentLog.functionExecutions.map((exec: FunctionExecution, idx: number) => (
-												<Collapsible key={idx}>
-													<div className='bg-white/5 rounded border border-white/10'>
-														<CollapsibleTrigger className='w-full'>
-															<div className='flex items-center justify-between p-3 cursor-pointer hover:bg-white/5'>
-																<div className='flex items-center gap-2'>
-																	<Badge
-																		variant={exec.success ? 'success' : 'error'}
-																		className='text-[10px] px-1.5 py-0'
-																	>
-																		{exec.executionMode?.toUpperCase() || 'COLD'}
-																	</Badge>
-																	<span className='text-sm text-brand-main-100 font-mono'>
-																		{exec.functionName || exec.functionId}
-																	</span>
-																</div>
-																<div className='flex items-center gap-3 text-xs text-brand-main-100'>
-																	<span>{exec.runtime}</span>
-																	<span>{typeof exec.durationMs === 'bigint' ? safeBigIntToNumber(exec.durationMs) : exec.durationMs}ms</span>
-																	<Iconify.Icon icon="tabler:chevron-down" className='size-4' />
-																</div>
-															</div>
-														</CollapsibleTrigger>
-														<CollapsibleContent>
-															<div className='px-3 pb-3 space-y-3 border-t border-white/10'>
-																{/* Execution Details */}
-																<div className='grid grid-cols-4 gap-2 pt-3 text-xs'>
-																	<div>
-																		<div className='text-brand-main-100/50'>Backend</div>
-																		<div className='text-brand-main-100'>{exec.backend || 'docker'}</div>
-																	</div>
-																	<div>
-																		<div className='text-brand-main-100/50'>Runtime</div>
-																		<div className='text-brand-main-100'>{exec.runtime}</div>
-																	</div>
-																	<div>
-																		<div className='text-brand-main-100/50'>Duration</div>
-																		<div className='text-brand-main-100 font-mono'>{typeof exec.durationMs === 'bigint' ? safeBigIntToNumber(exec.durationMs) : exec.durationMs}ms</div>
-																	</div>
-																	<div>
-																		<div className='text-brand-main-100/50'>Status</div>
-																		<Badge variant={exec.success ? 'success' : 'error'} className='text-[10px]'>
-																			{exec.success ? 'SUCCESS' : 'FAILED'}
-																		</Badge>
-																	</div>
-																</div>
-
-																{/* Error if present */}
-																{exec.error && (
-																	<div>
-																		<div className='text-xs text-red-400 mb-1'>Error ({exec.errorType || 'unknown'})</div>
-																		<pre className='text-xs text-red-300 bg-red-500/10 p-2 rounded overflow-x-auto'>
-																			{exec.error}
-																		</pre>
-																	</div>
-																)}
-
-																{/* Stdout */}
-																{exec.stdout && (
-																	<div>
-																		<div className='text-xs text-brand-main-100/50 mb-1'>Output (stdout)</div>
-																		{(() => {
-																			const parsedJson = tryParseJson(exec.stdout)
-																			if (parsedJson) {
-																				return (
-																					<div className='bg-white/5 p-2 rounded overflow-x-auto max-h-48 overflow-y-auto scrollbar-macos'>
-																						<JsonViewer data={parsedJson} collapsed={false} showControls={true} />
-																					</div>
-																				)
-																			}
-																			return (
-																				<pre className='text-xs text-brand-main-100 bg-white/5 p-2 rounded overflow-x-auto max-h-32'>
-																					{exec.stdout}
-																				</pre>
-																			)
-																		})()}
-																	</div>
-																)}
-
-																{/* Stderr */}
-																{exec.stderr && (
-																	<div>
-																		<div className='text-xs text-yellow-400 mb-1'>Stderr</div>
-																		{(() => {
-																			const parsedJson = tryParseJson(exec.stderr)
-																			if (parsedJson) {
-																				return (
-																					<div className='bg-yellow-500/10 p-2 rounded overflow-x-auto max-h-48 overflow-y-auto scrollbar-macos'>
-																						<JsonViewer data={parsedJson} collapsed={false} showControls={true} />
-																					</div>
-																				)
-																			}
-																			return (
-																				<pre className='text-xs text-yellow-300 bg-yellow-500/10 p-2 rounded overflow-x-auto max-h-32'>
-																					{exec.stderr}
-																				</pre>
-																			)
-																		})()}
-																	</div>
-																)}
-															</div>
-														</CollapsibleContent>
-													</div>
-												</Collapsible>
-											))}
-										</div>
-									</div>
-								)}
-
-								{/* Trace Information */}
-								{(currentLog.traceId || currentLog.correlationId) && (
-									<div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
-										<div className='flex items-center justify-between'>
-											<h3 className='text-sm font-semibold text-brand-main-100'>Trace Information</h3>
-										</div>
-										<div className='space-y-2 text-sm'>
-											{currentLog.traceId && (
-												<div>
-													<div className='text-brand-main-100 text-xs'>Trace ID</div>
-													<div className='text-brand-main-100 text-xs break-all'>{currentLog.traceId}</div>
-												</div>
-											)}
-											{currentLog.spanId && (
-												<div>
-													<div className='text-brand-main-100 text-xs'>Span ID</div>
-													<div className='text-brand-main-100 text-xs break-all'>{currentLog.spanId}</div>
-												</div>
-											)}
-											{currentLog.correlationId && (
-												<div>
-													<div className='text-brand-main-100 text-xs'>Correlation ID</div>
-													<div className='text-brand-main-100 text-xs break-all'>{currentLog.correlationId}</div>
-												</div>
-											)}
-										</div>
-									</div>
-								)}
-
-								{/* Request Input */}
-								{currentLog.requestText && (
-									<div className='space-y-2'>
-										<h3 className='text-sm font-semibold text-brand-main-100'>
-											{currentLog.commandType === 'Embeddings' || currentLog.commandType === 'ProcessEmbedding'
-												? 'Input Text'
-												: 'User Message'}
-										</h3>
-										<div className='text-sm text-brand-main-100 bg-white/5 p-3 rounded border border-white/10 whitespace-pre-wrap'>
-											{currentLog.requestText}
-										</div>
-									</div>
-								)}
-
-								{/* Response / Error */}
-								{currentLog.responseText && (
-									<div className='space-y-2'>
-										<h3 className='text-sm font-semibold text-brand-main-100'>
-											{currentLog.status === 'error'
-												? 'Error'
-												: (currentLog.commandType === 'Embeddings' || currentLog.commandType === 'ProcessEmbedding'
-													? 'Embedding Output'
-													: 'Chat Response')}
-										</h3>
-										<div className={`text-sm prose prose-invert max-w-none w-full whitespace-pre-wrap p-3 max-h-[200px] overflow-y-auto scrollbar-macos rounded border ${currentLog.status === 'error'
-											? 'text-red-400 bg-red-500/10 border-red-500/20'
-											: 'text-brand-main-100 bg-white/5 border-white/10'
-											}`}>
-											{currentLog.responseText}
-										</div>
-									</div>
-								)}
-							</div>
-						)}
-					</SheetBody>
-				</SheetContent>
-			</Sheet>
+			<LogDetailSheet
+				log={currentLog}
+				open={isExpanded}
+				onClose={handleSheetClose}
+				onPrevious={handlePrevious}
+				onNext={handleNext}
+				canGoPrevious={canGoPrevious}
+				canGoNext={canGoNext}
+			/>
 		</div>
 	)
 }

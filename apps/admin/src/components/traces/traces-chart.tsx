@@ -1,6 +1,6 @@
 import { recharts } from '@everstack/ui'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useRef } from 'react'
 import dayjs from 'dayjs'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
@@ -210,24 +210,59 @@ export function TracesChart({ traces, from, to, activeChart = 'total', onZoom, i
 
     const [refAreaLeft, setRefAreaLeft] = useState<number | null>(null)
     const [refAreaRight, setRefAreaRight] = useState<number | null>(null)
+    const dragStartRef = useRef<number | null>(null)
+    const isDraggingRef = useRef(false)
+    const justDraggedRef = useRef(false)
 
     const onMouseDown = (e: any) => {
-        if (!e || !e.activeLabel) return
+        if (!e?.activeLabel) return
+        dragStartRef.current = e.activeLabel
+        isDraggingRef.current = false
+        justDraggedRef.current = false
         setRefAreaLeft(e.activeLabel)
+        setRefAreaRight(null)
     }
 
     const onMouseMove = (e: any) => {
-        if (!refAreaLeft || !e || !e.activeLabel) return
-        setRefAreaRight(e.activeLabel)
+        if (dragStartRef.current === null || !e?.activeLabel) return
+        // Only mark as dragging when the mouse moves to a different data point
+        if (e.activeLabel !== dragStartRef.current) {
+            isDraggingRef.current = true
+            setRefAreaRight(e.activeLabel)
+        }
     }
 
     const onMouseUp = () => {
-        if (refAreaLeft && refAreaRight) {
+        if (isDraggingRef.current && refAreaLeft !== null && refAreaRight !== null) {
             const [left, right] = [refAreaLeft, refAreaRight].sort((a, b) => a - b)
             if (left !== right && onZoom) {
-                onZoom(new Date(left).toISOString(), new Date(right).toISOString())
+                // Include the full last bucket by adding intervalMs to the right boundary
+                onZoom(new Date(left).toISOString(), new Date(right + intervalMs).toISOString())
             }
+            justDraggedRef.current = true
         }
+        dragStartRef.current = null
+        isDraggingRef.current = false
+        setRefAreaLeft(null)
+        setRefAreaRight(null)
+    }
+
+    const handleBarClick = (data: any) => {
+        // Suppress click if it fired right after a drag-zoom
+        if (justDraggedRef.current) {
+            justDraggedRef.current = false
+            return
+        }
+        if (!data?.payload?.timestamp || !onZoom) return
+        const start = data.payload.timestamp
+        const end = start + intervalMs
+        onZoom(new Date(start).toISOString(), new Date(end).toISOString())
+    }
+
+    const resetDragState = () => {
+        dragStartRef.current = null
+        isDraggingRef.current = false
+        justDraggedRef.current = false
         setRefAreaLeft(null)
         setRefAreaRight(null)
     }
@@ -247,6 +282,7 @@ export function TracesChart({ traces, from, to, activeChart = 'total', onZoom, i
                 height={height}
                 fill="oklch(0.25 0.138 281.71)"
                 opacity={0.5}
+                style={{ pointerEvents: 'none' }}
             />
         )
     }
@@ -261,10 +297,7 @@ export function TracesChart({ traces, from, to, activeChart = 'total', onZoom, i
                         onMouseDown={onMouseDown}
                         onMouseMove={onMouseMove}
                         onMouseUp={onMouseUp}
-                        onMouseLeave={() => {
-                            setRefAreaLeft(null)
-                            setRefAreaRight(null)
-                        }}
+                        onMouseLeave={resetDragState}
                     >
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--color-brand-main-600)" />
                         <XAxis
@@ -294,13 +327,7 @@ export function TracesChart({ traces, from, to, activeChart = 'total', onZoom, i
                                     fill={chartConfig.success.color}
                                     radius={[0, 0, 0, 0]}
                                     barSize={8}
-                                    onClick={(data: any) => {
-                                        if (onZoom && data?.payload?.timestamp) {
-                                            const start = data.payload.timestamp
-                                            const end = start + intervalMs
-                                            onZoom(new Date(start).toISOString(), new Date(end).toISOString())
-                                        }
-                                    }}
+                                    onClick={handleBarClick}
                                     className='cursor-pointer'
                                 />
                                 <Bar
@@ -309,13 +336,7 @@ export function TracesChart({ traces, from, to, activeChart = 'total', onZoom, i
                                     fill={chartConfig.error.color}
                                     radius={[4, 4, 4, 4]}
                                     barSize={8}
-                                    onClick={(data: any) => {
-                                        if (onZoom && data?.payload?.timestamp) {
-                                            const start = data.payload.timestamp
-                                            const end = start + intervalMs
-                                            onZoom(new Date(start).toISOString(), new Date(end).toISOString())
-                                        }
-                                    }}
+                                    onClick={handleBarClick}
                                     className='cursor-pointer'
                                 />
                             </>
@@ -325,13 +346,7 @@ export function TracesChart({ traces, from, to, activeChart = 'total', onZoom, i
                                 fill={chartConfig[activeChart].color}
                                 radius={[0, 0, 0, 0]}
                                 barSize={8}
-                                onClick={(data: any) => {
-                                    if (onZoom && data?.payload?.timestamp) {
-                                        const start = data.payload.timestamp
-                                        const end = start + intervalMs
-                                        onZoom(new Date(start).toISOString(), new Date(end).toISOString())
-                                    }
-                                }}
+                                onClick={handleBarClick}
                                 className='cursor-pointer'
                             />
                         )}

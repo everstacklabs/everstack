@@ -241,4 +241,19 @@ code {
   .json-view .json-view--string .json-view--copy {
     display: none !important;
   }
+
+  /* Streaming cursor blink for agent chat */
+  .streaming-cursor p:last-child::after,
+  .streaming-cursor li:last-child::after,
+  .streaming-cursor pre:last-child code::after {
+    content: '▍';
+    animation: cursor-blink 1s steps(2) infinite;
+    color: var(--color-brand-secondary-400);
+    font-weight: normal;
+  }
+
+  @keyframes cursor-blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0; }
+  }
 }

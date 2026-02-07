@@ -113,6 +113,16 @@ type oaStreamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
 }
 
+// oaStreamToolCall represents a tool call delta in a streaming response.
+// Unlike oaToolCall, it includes an Index field used by OpenAI to correlate
+// argument-continuation chunks with their originating tool call.
+type oaStreamToolCall struct {
+	Index    int                `json:"index"`
+	ID       string             `json:"id,omitempty"`
+	Type     string             `json:"type,omitempty"`
+	Function oaToolCallFunction `json:"function"`
+}
+
 type oaChatChoice struct {
 	Index   int `json:"index"`
 	Message struct {
@@ -353,7 +363,8 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				Choices []struct {
 					Index int `json:"index"`
 					Delta struct {
-						Content interface{} `json:"content"`
+						Content   interface{}       `json:"content"`
+						ToolCalls []oaStreamToolCall `json:"tool_calls,omitempty"`
 					} `json:"delta"`
 					FinishReason string `json:"finish_reason"`
 				} `json:"choices"`
@@ -417,7 +428,27 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 						}
 					}
 				}
-				chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{Index: ch.Index, Delta: gw.Message{Role: gw.RoleAssistant, Content: parts}, FinishReason: ch.FinishReason})
+				// Convert streaming tool call deltas to gateway ToolCall
+				var toolCalls []gw.ToolCall
+				for _, tc := range ch.Delta.ToolCalls {
+					toolCalls = append(toolCalls, gw.ToolCall{
+						ID:   tc.ID,
+						Type: tc.Type,
+						Function: gw.ToolCallFunction{
+							Name:      tc.Function.Name,
+							Arguments: tc.Function.Arguments,
+						},
+					})
+				}
+				chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
+					Index: ch.Index,
+					Delta: gw.Message{
+						Role:      gw.RoleAssistant,
+						Content:   parts,
+						ToolCalls: toolCalls,
+					},
+					FinishReason: ch.FinishReason,
+				})
 			}
 			if err := onChunk(chunk); err != nil {
 				return err

@@ -52,6 +52,17 @@ service TracesService {
   
   // GetResourceUtilization retrieves resource usage over time
   rpc GetResourceUtilization(GetResourceUtilizationRequest) returns (GetResourceUtilizationResponse);
+
+  // Score management RPCs (P0.5)
+
+  // GetTraceScores retrieves all scores for a trace
+  rpc GetTraceScores(GetTraceScoresRequest) returns (GetTraceScoresResponse);
+
+  // CreateScore creates a new score for a trace
+  rpc CreateScore(CreateScoreRequest) returns (CreateScoreResponse);
+
+  // DeleteScore deletes a score
+  rpc DeleteScore(DeleteScoreRequest) returns (DeleteScoreResponse);
 }
 
 // ListTracesRequest filters traces by various criteria
@@ -65,7 +76,66 @@ message ListTracesRequest {
   string correlation_id = 9; // Filter by correlation_id from SpanAttributes
   int32 limit = 7;
   int32 offset = 8;
+
+  // Multi-dimension filters (P0.3)
+  optional string user_id = 10;
+  optional string session_id = 11;
+  optional string environment = 12;
+  repeated string tags = 13;
+  optional double min_cost = 14;
+  optional double max_cost = 15;
+  optional int64 min_duration_ns = 16;
+  optional int64 max_duration_ns = 17;
 }
+
+// Score represents a quality/evaluation score for a trace or observation
+message Score {
+  string id = 1;
+  string trace_id = 2;
+  optional string observation_id = 3;
+  google.protobuf.Timestamp timestamp = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp updated_at = 6;
+  string name = 7;
+  string source = 8; // ANNOTATION, API, EVAL
+  string data_type = 9; // NUMERIC, CATEGORICAL, BOOLEAN
+  optional double numeric_value = 10;
+  optional string string_value = 11;
+  optional bool boolean_value = 12;
+  optional string comment = 13;
+  optional string author_user_id = 14;
+}
+
+message GetTraceScoresRequest {
+  string trace_id = 1;
+}
+
+message GetTraceScoresResponse {
+  repeated Score scores = 1;
+}
+
+message CreateScoreRequest {
+  string trace_id = 1;
+  optional string observation_id = 2;
+  string name = 3;
+  string source = 4; // ANNOTATION, API, EVAL
+  string data_type = 5; // NUMERIC, CATEGORICAL, BOOLEAN
+  optional double numeric_value = 6;
+  optional string string_value = 7;
+  optional bool boolean_value = 8;
+  optional string comment = 9;
+}
+
+message CreateScoreResponse {
+  Score score = 1;
+}
+
+message DeleteScoreRequest {
+  string score_id = 1;
+  string trace_id = 2;
+}
+
+message DeleteScoreResponse {}
 
 // GetTraceByIDRequest requests all spans for a specific trace
 message GetTraceByIDRequest {

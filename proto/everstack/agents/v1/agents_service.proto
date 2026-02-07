@@ -127,6 +127,19 @@ service AgentsService {
     };
   }
 
+  rpc CompleteSession(CompleteSessionRequest) returns (CompleteSessionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Explicitly complete a session"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/sessions/{session_id}/complete"
+      body: "*"
+    };
+  }
+
   // Streaming runtime
   rpc RunTurnStream(RunTurnStreamRequest) returns (stream AgentEvent) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
@@ -186,5 +199,97 @@ service AgentsService {
       }
     };
     option (google.api.http) = {get: "/v1/agents/reviews"};
+  }
+
+  // Sandbox Management
+  rpc CreateSandbox(CreateSandboxRequest) returns (CreateSandboxResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a new sandbox instance"}
+      }
+    };
+    option (google.api.http) = {post: "/v1/sandbox" body: "*"};
+  }
+
+  rpc GetSandboxOverview(GetSandboxOverviewRequest) returns (GetSandboxOverviewResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get sandbox subsystem overview"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/sandbox/overview"};
+  }
+
+  rpc ListSandboxInstances(ListSandboxInstancesRequest) returns (ListSandboxInstancesResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List sandbox instances"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/sandbox/instances"};
+  }
+
+  rpc GetSandboxInstance(GetSandboxInstanceRequest) returns (GetSandboxInstanceResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get a sandbox instance by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/sandbox/instances/{sandbox_id}"};
+  }
+
+  rpc DestroySandbox(DestroySandboxRequest) returns (DestroySandboxResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Destroy a sandbox instance"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/sandbox/{session_id}"};
+  }
+
+  rpc ListSandboxExecutions(ListSandboxExecutionsRequest) returns (ListSandboxExecutionsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List executions for a sandbox"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/sandbox/{sandbox_id}/executions"};
+  }
+
+  rpc GetSandboxStats(GetSandboxStatsRequest) returns (GetSandboxStatsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get live stats for a sandbox"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/sandbox/{session_id}/stats"};
+  }
+
+  // Spawn Tree
+  rpc GetSpawnTree(GetSpawnTreeRequest) returns (GetSpawnTreeResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get all nodes in a spawn tree"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/spawn-trees/{tree_id}"};
+  }
+
+  rpc ListSpawnNodes(ListSpawnNodesRequest) returns (ListSpawnNodesResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List spawn nodes for a session"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/sessions/{session_id}/spawn-nodes"};
   }
 }

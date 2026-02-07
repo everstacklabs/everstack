@@ -2,6 +2,7 @@ import { useLocation } from '@tanstack/react-router'
 import { useState, useCallback, useMemo } from 'react'
 import { CreateApiKeyDialog } from '@/components/keys'
 import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
+import { AgentFormDialog } from '@/components/deployments/agents'
 import { type TopbarAction } from './types'
 import { SearchAction, FilterAction, ButtonAction, CustomAction } from './action-components'
 import { routeActions } from './routes'
@@ -118,6 +119,13 @@ export function TopbarActions() {
 
             {pathname === '/deployments/functions' && (
                 <CreateFunctionDialog
+                    open={isCreateDialogOpen}
+                    onOpenChange={setIsCreateDialogOpen}
+                />
+            )}
+
+            {pathname === '/deployments/agents' && (
+                <AgentFormDialog
                     open={isCreateDialogOpen}
                     onOpenChange={setIsCreateDialogOpen}
                 />

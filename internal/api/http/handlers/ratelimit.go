@@ -47,14 +47,15 @@ func RateLimitSubscribeHandler(w http.ResponseWriter, r *http.Request) {
 	// Create a channel for rate limit updates
 	updates := make(chan ratelimit.RateLimitInfo, 10)
 
-	// Subscribe to rate limit updates
-	ratelimit.GlobalMonitor.Subscribe(func(info ratelimit.RateLimitInfo) {
+	// Subscribe to rate limit updates and defer cleanup
+	unsubscribe := ratelimit.GlobalMonitor.Subscribe(func(info ratelimit.RateLimitInfo) {
 		select {
 		case updates <- info:
 		default:
 			// Drop update if channel is full
 		}
 	})
+	defer unsubscribe()
 
 	// Send initial status
 	providers := ratelimit.GlobalMonitor.GetKnownProviders()

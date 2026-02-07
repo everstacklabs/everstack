@@ -177,9 +177,10 @@ func CalculateCacheEfficiency(cachedLatencyMs, normalLatencyMs float64) float64 
 	return efficiency
 }
 
-// fallbackCalculateCost provides hardcoded pricing if catalog lookup fails
+// fallbackCalculateCost provides hardcoded pricing if catalog lookup fails.
+// Prices per 1K tokens, updated to approximate current rates (2025).
 func fallbackCalculateCost(model string, inputTokens, outputTokens, cachedTokens int) CostDetails {
-	// Simple hardcoded defaults (prices per 1k tokens)
+	// Default pricing (mid-range model estimate)
 	inputPrice := 0.002  // $2 per 1M tokens = $0.002 per 1k
 	outputPrice := 0.006 // $6 per 1M tokens = $0.006 per 1k
 	cachedPrice := 0.001 // 50% discount
@@ -187,22 +188,38 @@ func fallbackCalculateCost(model string, inputTokens, outputTokens, cachedTokens
 	// Model-specific overrides
 	modelLower := strings.ToLower(model)
 	switch {
-	case strings.Contains(modelLower, "gpt-4"):
-		inputPrice = 0.03
-		outputPrice = 0.06
-		cachedPrice = 0.015
+	case strings.Contains(modelLower, "gpt-4o-mini"):
+		inputPrice = 0.00015
+		outputPrice = 0.0006
+		cachedPrice = 0.000075
+	case strings.Contains(modelLower, "gpt-4o"):
+		inputPrice = 0.0025
+		outputPrice = 0.01
+		cachedPrice = 0.00125
+	case strings.Contains(modelLower, "gpt-4-turbo"), strings.Contains(modelLower, "gpt-4"):
+		inputPrice = 0.01
+		outputPrice = 0.03
+		cachedPrice = 0.005
 	case strings.Contains(modelLower, "gpt-3.5"):
 		inputPrice = 0.0005
 		outputPrice = 0.0015
 		cachedPrice = 0.00025
-	case strings.Contains(modelLower, "claude-3-opus"):
+	case strings.Contains(modelLower, "claude-3-opus"), strings.Contains(modelLower, "claude-opus"):
 		inputPrice = 0.015
 		outputPrice = 0.075
 		cachedPrice = 0.0075
-	case strings.Contains(modelLower, "claude-3-sonnet"):
+	case strings.Contains(modelLower, "claude-3.5-sonnet"), strings.Contains(modelLower, "claude-sonnet"):
 		inputPrice = 0.003
 		outputPrice = 0.015
 		cachedPrice = 0.0015
+	case strings.Contains(modelLower, "claude-3-haiku"), strings.Contains(modelLower, "claude-haiku"):
+		inputPrice = 0.00025
+		outputPrice = 0.00125
+		cachedPrice = 0.000125
+	case strings.Contains(modelLower, "o1"), strings.Contains(modelLower, "o3"):
+		inputPrice = 0.015
+		outputPrice = 0.06
+		cachedPrice = 0.0075
 	}
 
 	nonCachedInputTokens := inputTokens - cachedTokens

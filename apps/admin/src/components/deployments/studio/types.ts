@@ -11,6 +11,7 @@ export type StudioNodeType =
   | 'inputGuardrails'
   | 'outputGuardrails'
   | 'provider'
+  | 'agent'
   | 'function'
   | 'httpRequest'
   | 'webhook'
@@ -81,6 +82,38 @@ export interface ProviderConfig {
   maxTokens: number
 }
 
+export interface SandboxConfig {
+  enabled: boolean
+  image: string
+  cpuLimit: number
+  memoryMb: number
+  diskMb: number
+  timeoutSeconds: number
+  networkMode: 'deny' | 'whitelist' | 'allow'
+  allowedHosts: string[]
+  envVars: Record<string, string>
+  tools: string[]
+}
+
+export interface AgentConfig {
+  agentId: string
+  agentName: string
+  useInline: boolean
+  inlineAgent: {
+    name: string
+    model: string
+    systemPrompt: string
+    tools: string[]
+    temperature: number
+    maxTokens: number
+  }
+  maxIterations: number
+  maxToolCallsPerTurn: number
+  turnTimeout: string
+  contextMode: 'inherit' | 'isolated' | 'custom'
+  sandbox?: SandboxConfig
+}
+
 export interface FunctionConfig {
   functionId: string
   functionName: string
@@ -130,6 +163,7 @@ export type NodeConfig =
   | InputGuardrailsConfig
   | OutputGuardrailsConfig
   | ProviderConfig
+  | AgentConfig
   | FunctionConfig
   | ResponseConfig
   | HttpRequestConfig

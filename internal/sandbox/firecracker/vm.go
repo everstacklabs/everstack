@@ -1,0 +1,319 @@
+package firecracker
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+)
+
+// MicroVM represents a running Firecracker microVM instance.
+type MicroVM struct {
+	ID         string
+	SocketPath string // Unix socket for Firecracker API
+	Process    *os.Process
+	VsockPath  string // Unix socket for vsock host-side
+	RootfsPath string // Copy-on-write overlay of base rootfs
+	Status     sandbox.Status
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	VCPUs      int
+	MemoryMB   int64
+	Vsock      *VsockClient
+	Network    *NetworkConfig
+	workDir    string
+}
+
+// vmAPIClient wraps HTTP calls to the Firecracker REST API over a Unix socket.
+type vmAPIClient struct {
+	socketPath string
+	httpClient *http.Client
+}
+
+func newVMAPIClient(socketPath string) *vmAPIClient {
+	return &vmAPIClient{
+		socketPath: socketPath,
+		httpClient: &http.Client{
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return net.DialTimeout("unix", socketPath, 5*time.Second)
+				},
+			},
+		},
+	}
+}
+
+func (c *vmAPIClient) put(ctx context.Context, path string, body interface{}) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, "PUT", "http://localhost"+path, strings.NewReader(string(data)))
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("API call failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("API returned status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// CreateVM creates a new Firecracker microVM with the given configuration.
+func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConfig) (*MicroVM, error) {
+	vmWorkDir := filepath.Join(cfg.WorkDir, id)
+	if err := os.MkdirAll(vmWorkDir, 0750); err != nil {
+		return nil, fmt.Errorf("failed to create VM work directory: %w", err)
+	}
+
+	socketPath := filepath.Join(vmWorkDir, "firecracker.sock")
+	vsockPath := filepath.Join(vmWorkDir, "vsock.sock")
+
+	// Create copy-on-write rootfs overlay
+	rootfsPath, err := createRootfsOverlay(cfg.RootfsDir, vmWorkDir, instanceCfg.Image)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create rootfs overlay: %w", err)
+	}
+
+	// Start Firecracker process
+	cmd := exec.Command(cfg.BinaryPath,
+		"--api-sock", socketPath,
+		"--level", "Warning",
+	)
+	cmd.Dir = vmWorkDir
+
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("failed to start Firecracker: %w", err)
+	}
+
+	// Wait for socket to become available
+	if err := waitForSocket(socketPath, 5*time.Second); err != nil {
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("Firecracker socket not ready: %w", err)
+	}
+
+	apiClient := newVMAPIClient(socketPath)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	vcpus := cfg.VM.VCPUs
+	memoryMB := cfg.VM.MemoryMB
+	if instanceCfg.CPULimit > 0 {
+		vcpus = int(instanceCfg.CPULimit)
+	}
+	if instanceCfg.MemoryMB > 0 {
+		memoryMB = instanceCfg.MemoryMB
+	}
+
+	// Configure VM via Firecracker API
+	if err := apiClient.put(ctx, "/machine-config", map[string]interface{}{
+		"vcpu_count":  vcpus,
+		"mem_size_mib": memoryMB,
+	}); err != nil {
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("failed to configure machine: %w", err)
+	}
+
+	bootArgs := "console=ttyS0 reboot=k panic=1 pci=off"
+	if err := apiClient.put(ctx, "/boot-source", map[string]interface{}{
+		"kernel_image_path": cfg.KernelPath,
+		"boot_args":         bootArgs,
+	}); err != nil {
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("failed to configure boot source: %w", err)
+	}
+
+	if err := apiClient.put(ctx, "/drives/rootfs", map[string]interface{}{
+		"drive_id":       "rootfs",
+		"path_on_host":   rootfsPath,
+		"is_root_device": true,
+		"is_read_only":   false,
+	}); err != nil {
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("failed to configure rootfs drive: %w", err)
+	}
+
+	// Configure vsock for host↔guest communication
+	guestCID := allocateCID()
+	if err := apiClient.put(ctx, "/vsock", map[string]interface{}{
+		"guest_cid": guestCID,
+		"uds_path":  vsockPath,
+	}); err != nil {
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("failed to configure vsock: %w", err)
+	}
+
+	// Configure network if not denied
+	var netCfg *NetworkConfig
+	if instanceCfg.NetworkMode != sandbox.NetworkDeny {
+		netCfg, err = SetupNetwork(id, instanceCfg.NetworkMode, instanceCfg.AllowedHosts)
+		if err != nil {
+			logger.WithFields("sandbox_id", id, "error", err.Error()).
+				Warn("firecracker_vm: failed to setup network, continuing without")
+		} else {
+			if err := apiClient.put(ctx, "/network-interfaces/eth0", map[string]interface{}{
+				"iface_id":      "eth0",
+				"host_dev_name": netCfg.TapDevice,
+				"guest_mac":     netCfg.GuestMAC,
+			}); err != nil {
+				CleanupNetwork(netCfg)
+				logger.WithFields("sandbox_id", id, "error", err.Error()).
+					Warn("firecracker_vm: failed to attach network interface")
+				netCfg = nil
+			}
+		}
+	}
+
+	// Start the VM
+	if err := apiClient.put(ctx, "/actions", map[string]interface{}{
+		"action_type": "InstanceStart",
+	}); err != nil {
+		_ = cmd.Process.Kill()
+		if netCfg != nil {
+			CleanupNetwork(netCfg)
+		}
+		return nil, fmt.Errorf("failed to start VM: %w", err)
+	}
+
+	// Create vsock client and wait for guest agent readiness
+	vsockClient := NewVsockClient(guestCID, vsockPath)
+	if err := vsockClient.WaitReady(ctx, 10*time.Second); err != nil {
+		_ = cmd.Process.Kill()
+		if netCfg != nil {
+			CleanupNetwork(netCfg)
+		}
+		return nil, fmt.Errorf("guest agent not ready: %w", err)
+	}
+
+	return &MicroVM{
+		ID:         id,
+		SocketPath: socketPath,
+		Process:    cmd.Process,
+		VsockPath:  vsockPath,
+		RootfsPath: rootfsPath,
+		Status:     sandbox.StatusRunning,
+		CreatedAt:  time.Now(),
+		VCPUs:      vcpus,
+		MemoryMB:   memoryMB,
+		Vsock:      vsockClient,
+		Network:    netCfg,
+		workDir:    vmWorkDir,
+	}, nil
+}
+
+// Destroy halts the VM and cleans up all resources.
+func (vm *MicroVM) Destroy(ctx context.Context) error {
+	vm.Status = sandbox.StatusStopped
+
+	// Try graceful halt first
+	apiClient := newVMAPIClient(vm.SocketPath)
+	haltCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_ = apiClient.put(haltCtx, "/actions", map[string]interface{}{
+		"action_type": "InstanceHalt",
+	})
+
+	// Kill the process if still running
+	if vm.Process != nil {
+		_ = vm.Process.Kill()
+		_, _ = vm.Process.Wait()
+	}
+
+	// Clean up network
+	if vm.Network != nil {
+		CleanupNetwork(vm.Network)
+	}
+
+	// Clean up work directory
+	if vm.workDir != "" {
+		_ = os.RemoveAll(vm.workDir)
+	}
+
+	return nil
+}
+
+// createRootfsOverlay creates a copy-on-write rootfs for the VM.
+func createRootfsOverlay(rootfsDir, vmWorkDir, imageName string) (string, error) {
+	// Determine base rootfs image name
+	baseRootfs := "base"
+	if imageName != "" {
+		// Map image name to rootfs file
+		parts := strings.Split(imageName, ":")
+		if len(parts) > 1 {
+			baseRootfs = parts[len(parts)-1]
+		}
+	}
+
+	srcPath := filepath.Join(rootfsDir, baseRootfs+".ext4")
+	if _, err := os.Stat(srcPath); err != nil {
+		return "", fmt.Errorf("rootfs image not found: %s", srcPath)
+	}
+
+	// Create a copy for this VM (in production, use device-mapper thin provisioning)
+	dstPath := filepath.Join(vmWorkDir, "rootfs.ext4")
+	data, err := os.ReadFile(srcPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to read rootfs: %w", err)
+	}
+	if err := os.WriteFile(dstPath, data, 0640); err != nil {
+		return "", fmt.Errorf("failed to write rootfs overlay: %w", err)
+	}
+
+	return dstPath, nil
+}
+
+// waitForSocket waits for a Unix socket to become available.
+func waitForSocket(path string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("unix", path, 100*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return fmt.Errorf("socket %s not available after %v", path, timeout)
+}
+
+// validateBinaryExists checks that the Firecracker binary is accessible.
+func validateBinaryExists(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("binary not found: %s", path)
+	}
+	return nil
+}
+
+// validateKVMAccess checks that /dev/kvm is accessible.
+func validateKVMAccess() error {
+	if _, err := os.Stat("/dev/kvm"); err != nil {
+		return fmt.Errorf("/dev/kvm not accessible: %w", err)
+	}
+	return nil
+}
+
+// cidCounter is a simple monotonic counter for guest CIDs.
+// In production, use a proper allocator with persistence.
+var cidCounter uint32 = 3 // Start at 3 (0, 1, 2 are reserved)
+
+func allocateCID() uint32 {
+	cidCounter++
+	return cidCounter
+}

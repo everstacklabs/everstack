@@ -1,0 +1,214 @@
+import { Route } from '@/routes/observability/traces'
+import { ui } from '@everstack/ui'
+import { cn } from '@everstack/utils/functions/cn'
+import { Filter, X } from 'lucide-react'
+import { useState } from 'react'
+
+const { Badge, Button } = ui
+
+export function TraceFilterBar() {
+    const search = Route.useSearch()
+    const navigate = Route.useNavigate()
+    const [expanded, setExpanded] = useState(false)
+
+    const activeFilters = [
+        search.statusCode && { key: 'statusCode', label: `Status: ${search.statusCode}` },
+        search.userId && { key: 'userId', label: `User: ${search.userId}` },
+        search.sessionId && { key: 'sessionId', label: `Session: ${search.sessionId}` },
+        search.environment && { key: 'environment', label: `Env: ${search.environment}` },
+        search.tags && { key: 'tags', label: `Tags: ${search.tags}` },
+        search.minCost && { key: 'minCost', label: `Cost >= $${search.minCost}` },
+        search.maxCost && { key: 'maxCost', label: `Cost <= $${search.maxCost}` },
+        search.minDuration && { key: 'minDuration', label: `Duration >= ${search.minDuration}ms` },
+        search.maxDuration && { key: 'maxDuration', label: `Duration <= ${search.maxDuration}ms` },
+    ].filter(Boolean) as { key: string; label: string }[]
+
+    const clearFilter = (key: string) => {
+        navigate({
+            search: (prev) => ({ ...prev, [key]: undefined }),
+            replace: true,
+        })
+    }
+
+    const clearAll = () => {
+        navigate({
+            search: (prev) => ({
+                ...prev,
+                statusCode: undefined,
+                userId: undefined,
+                sessionId: undefined,
+                environment: undefined,
+                tags: undefined,
+                minCost: undefined,
+                maxCost: undefined,
+                minDuration: undefined,
+                maxDuration: undefined,
+            }),
+            replace: true,
+        })
+    }
+
+    const setFilter = (key: string, value: string) => {
+        navigate({
+            search: (prev) => ({ ...prev, [key]: value || undefined }),
+            replace: true,
+        })
+    }
+
+    return (
+        <div className="border-b border-brand-main-600 bg-brand-main-950">
+            <div className="flex items-center gap-2 px-4 py-1.5">
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className={cn(
+                        'h-7 text-xs gap-1.5',
+                        expanded || activeFilters.length > 0
+                            ? 'text-brand-secondary-500'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                    )}
+                    onClick={() => setExpanded(!expanded)}
+                >
+                    <Filter className="h-3 w-3" />
+                    Filters
+                    {activeFilters.length > 0 && (
+                        <Badge className="h-4 px-1 text-[10px] bg-brand-secondary-500/20 text-brand-secondary-500 border-brand-secondary-500/30">
+                            {activeFilters.length}
+                        </Badge>
+                    )}
+                </Button>
+
+                {activeFilters.length > 0 && (
+                    <>
+                        <div className="h-4 w-px bg-brand-main-600" />
+                        <div className="flex items-center gap-1 flex-wrap">
+                            {activeFilters.map(({ key, label }) => (
+                                <Badge
+                                    key={key}
+                                    variant="outline"
+                                    className="h-5 text-[10px] px-1.5 gap-1 text-zinc-300 border-brand-main-500 bg-brand-main-700/50"
+                                >
+                                    {label}
+                                    <button
+                                        type="button"
+                                        onClick={() => clearFilter(key)}
+                                        className="text-zinc-500 hover:text-zinc-300"
+                                    >
+                                        <X className="h-2.5 w-2.5" />
+                                    </button>
+                                </Badge>
+                            ))}
+                            <button
+                                type="button"
+                                onClick={clearAll}
+                                className="text-[10px] text-zinc-500 hover:text-zinc-300 ml-1"
+                            >
+                                Clear all
+                            </button>
+                        </div>
+                    </>
+                )}
+            </div>
+
+            {expanded && (
+                <div className="px-4 pb-3 pt-1 grid grid-cols-4 gap-2">
+                    <div>
+                        <label className="text-[10px] text-zinc-400 mb-1 block">Status</label>
+                        <select
+                            value={search.statusCode || ''}
+                            onChange={(e) => setFilter('statusCode', e.target.value)}
+                            className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        >
+                            <option value="">All</option>
+                            <option value="OK">OK</option>
+                            <option value="ERROR">Error</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label className="text-[10px] text-zinc-400 mb-1 block">User ID</label>
+                        <input
+                            type="text"
+                            value={search.userId || ''}
+                            onChange={(e) => setFilter('userId', e.target.value)}
+                            placeholder="Filter by user..."
+                            className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-[10px] text-zinc-400 mb-1 block">Session ID</label>
+                        <input
+                            type="text"
+                            value={search.sessionId || ''}
+                            onChange={(e) => setFilter('sessionId', e.target.value)}
+                            placeholder="Filter by session..."
+                            className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-[10px] text-zinc-400 mb-1 block">Environment</label>
+                        <input
+                            type="text"
+                            value={search.environment || ''}
+                            onChange={(e) => setFilter('environment', e.target.value)}
+                            placeholder="e.g., production"
+                            className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-[10px] text-zinc-400 mb-1 block">Tags</label>
+                        <input
+                            type="text"
+                            value={search.tags || ''}
+                            onChange={(e) => setFilter('tags', e.target.value)}
+                            placeholder="tag1, tag2..."
+                            className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-[10px] text-zinc-400 mb-1 block">Min Cost ($)</label>
+                        <input
+                            type="number"
+                            step="any"
+                            value={search.minCost || ''}
+                            onChange={(e) => setFilter('minCost', e.target.value)}
+                            placeholder="0.00"
+                            className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-[10px] text-zinc-400 mb-1 block">Max Cost ($)</label>
+                        <input
+                            type="number"
+                            step="any"
+                            value={search.maxCost || ''}
+                            onChange={(e) => setFilter('maxCost', e.target.value)}
+                            placeholder="10.00"
+                            className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-[10px] text-zinc-400 mb-1 block">Duration (ms)</label>
+                        <div className="flex gap-1">
+                            <input
+                                type="number"
+                                step="any"
+                                value={search.minDuration || ''}
+                                onChange={(e) => setFilter('minDuration', e.target.value)}
+                                placeholder="Min"
+                                className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                            />
+                            <input
+                                type="number"
+                                step="any"
+                                value={search.maxDuration || ''}
+                                onChange={(e) => setFilter('maxDuration', e.target.value)}
+                                placeholder="Max"
+                                className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                            />
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    )
+}

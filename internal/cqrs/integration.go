@@ -229,6 +229,12 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSessionsQueryHandler(db))
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewApprovalReviewByIDQueryHandler(db))
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListApprovalReviewsQueryHandler(db))
+			// Sandbox query handlers
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSandboxInstancesQueryHandler(db))
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSandboxExecutionsQueryHandler(db))
+			// Spawn tree query handlers
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewGetSpawnTreeQueryHandler(db))
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSpawnNodesQueryHandler(db))
 			// Version history reads from the events table which lives in the writer's DB
 			// (ClickHouse in hybrid mode, Postgres otherwise)
 			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewWorkflowVersionHistoryQueryHandler(analyticsDB, analyticsDialect))

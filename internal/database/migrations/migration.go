@@ -410,8 +410,12 @@ type execer interface {
 }
 
 func execSQL(ctx context.Context, db *sqlx.DB, sqlStr string) error {
-	// Split on ";\n" boundaries to avoid multi-statement driver issues while allowing simple files
-	parts := splitStatements(sqlStr)
+	// Strip comments BEFORE splitting so that semicolons inside comments
+	// (e.g. "-- skipped; users who ...") are not treated as statement
+	// delimiters. Dollar-quoted blocks are preserved by the comment
+	// stripper so PL/pgSQL bodies stay intact.
+	stripped := stripSQLComments(sqlStr)
+	parts := splitStatements(stripped)
 	tx, _ := db.BeginTxx(ctx, nil)
 	useTx := tx != nil
 	var e execer
@@ -424,12 +428,8 @@ func execSQL(ctx context.Context, db *sqlx.DB, sqlStr string) error {
 		if strings.TrimSpace(p) == "" {
 			continue
 		}
-		cleaned := stripSQLComments(p)
-		if strings.TrimSpace(cleaned) == "" {
-			continue
-		}
-		logger.Debugf("migrations: executing statement\n%s", cleaned)
-		if _, err := e.ExecContext(ctx, cleaned); err != nil {
+		logger.Debugf("migrations: executing statement\n%s", p)
+		if _, err := e.ExecContext(ctx, p); err != nil {
 			if useTx {
 				_ = tx.Rollback()
 			}
@@ -443,45 +443,141 @@ func execSQL(ctx context.Context, db *sqlx.DB, sqlStr string) error {
 }
 
 func splitStatements(sql string) []string {
-	// Split on ';' and trim whitespace to handle both ';' and ';\n' styles
-	raw := strings.Split(sql, ";")
-	out := make([]string, 0, len(raw))
-	for _, part := range raw {
-		p := strings.TrimSpace(part)
-		if p == "" {
+	// Split on ';' boundaries while respecting dollar-quoted blocks
+	// (e.g. DO $$ ... END $$;) so that PL/pgSQL bodies are not broken up.
+	var out []string
+	var buf strings.Builder
+	inDollarQuote := false
+	tag := ""     // the dollar-quote tag (e.g. "$$" or "$fn$")
+	i := 0
+	runes := []rune(sql)
+	for i < len(runes) {
+		ch := runes[i]
+
+		if !inDollarQuote && ch == '$' {
+			// Try to read a dollar-quote tag: $<optional_tag>$
+			if t, end, ok := readDollarTag(runes, i); ok {
+				inDollarQuote = true
+				tag = t
+				buf.WriteString(tag)
+				i = end
+				continue
+			}
+		} else if inDollarQuote && ch == '$' {
+			// Check for closing dollar-quote tag
+			if t, end, ok := readDollarTag(runes, i); ok && t == tag {
+				buf.WriteString(tag)
+				i = end
+				inDollarQuote = false
+				tag = ""
+				continue
+			}
+		}
+
+		if !inDollarQuote && ch == ';' {
+			if s := strings.TrimSpace(buf.String()); s != "" {
+				out = append(out, s)
+			}
+			buf.Reset()
+			i++
 			continue
 		}
-		out = append(out, p)
+
+		buf.WriteRune(ch)
+		i++
+	}
+	if s := strings.TrimSpace(buf.String()); s != "" {
+		out = append(out, s)
 	}
 	return out
 }
 
-// stripSQLComments removes simple line (--) and block (/* */) comments.
+// readDollarTag tries to read a dollar-quote tag starting at position pos.
+// Returns the full tag string (e.g. "$$" or "$fn$"), the index after the tag,
+// and whether a valid tag was found.
+func readDollarTag(runes []rune, pos int) (string, int, bool) {
+	if pos >= len(runes) || runes[pos] != '$' {
+		return "", 0, false
+	}
+	j := pos + 1
+	// Scan optional tag identifier (letters, digits, underscore)
+	for j < len(runes) && (runes[j] == '_' || (runes[j] >= 'a' && runes[j] <= 'z') ||
+		(runes[j] >= 'A' && runes[j] <= 'Z') || (runes[j] >= '0' && runes[j] <= '9')) {
+		j++
+	}
+	if j >= len(runes) || runes[j] != '$' {
+		return "", 0, false
+	}
+	j++ // consume closing '$'
+	return string(runes[pos:j]), j, true
+}
+
+// stripSQLComments removes line (--) and block (/* */) comments while
+// preserving the contents of dollar-quoted strings (e.g. DO $$ ... END $$).
 func stripSQLComments(s string) string {
-	// remove line comments
-	lines := strings.Split(s, "\n")
-	kept := make([]string, 0, len(lines))
-	for _, ln := range lines {
-		if idx := strings.Index(ln, "--"); idx >= 0 {
-			ln = ln[:idx]
+	runes := []rune(s)
+	var buf strings.Builder
+	buf.Grow(len(s))
+	inDollarQuote := false
+	dollarTag := ""
+	i := 0
+
+	for i < len(runes) {
+		// --- dollar-quote tracking ---
+		if runes[i] == '$' {
+			if !inDollarQuote {
+				if t, end, ok := readDollarTag(runes, i); ok {
+					inDollarQuote = true
+					dollarTag = t
+					buf.WriteString(t)
+					i = end
+					continue
+				}
+			} else {
+				if t, end, ok := readDollarTag(runes, i); ok && t == dollarTag {
+					buf.WriteString(t)
+					i = end
+					inDollarQuote = false
+					dollarTag = ""
+					continue
+				}
+			}
 		}
-		kept = append(kept, ln)
+
+		// Inside dollar-quoted body → pass through unchanged
+		if inDollarQuote {
+			buf.WriteRune(runes[i])
+			i++
+			continue
+		}
+
+		// --- line comment (--) ---
+		if runes[i] == '-' && i+1 < len(runes) && runes[i+1] == '-' {
+			// skip to end of line
+			for i < len(runes) && runes[i] != '\n' {
+				i++
+			}
+			continue
+		}
+
+		// --- block comment (/* ... */) ---
+		if runes[i] == '/' && i+1 < len(runes) && runes[i+1] == '*' {
+			i += 2
+			for i < len(runes) {
+				if runes[i] == '*' && i+1 < len(runes) && runes[i+1] == '/' {
+					i += 2
+					break
+				}
+				i++
+			}
+			continue
+		}
+
+		buf.WriteRune(runes[i])
+		i++
 	}
-	out := strings.Join(kept, "\n")
-	// remove block comments (naive)
-	for {
-		start := strings.Index(out, "/*")
-		if start < 0 {
-			break
-		}
-		end := strings.Index(out[start+2:], "*/")
-		if end < 0 {
-			out = out[:start]
-			break
-		}
-		out = out[:start] + out[start+2+end+2:]
-	}
-	return out
+
+	return buf.String()
 }
 
 func ensureMigrationsTable(ctx context.Context, db *sqlx.DB, dialect string) error {

@@ -10,6 +10,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-brand-secondary-200 border border-brand-secondary-500 font-medium text-brand-secondary-800 hover:bg-brand-secondary-400",
+        transparent: "bg-transparent border border-transparent hover:bg-transparent hover:text-brand-main-100 hover:border-transparent hover:bg-brand-main-800/50 transition-colors",
         destructive:
           "bg-destructive/60 text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 focus-visible:ring-destructive/40",
         outline:
@@ -24,8 +25,8 @@ const buttonVariants = cva(
       },
       size: {
         default: "h-auto px-4 py-1.5 has-[>svg]:px-3",
-        sm: "h-8 rounded gap-1.5 px-3 has-[>svg]:px-2.5",
-        lg: "h-10 rounded px-6 has-[>svg]:px-4",
+        sm: "rounded gap-1.5 px-3 has-[>svg]:px-2.5",
+        lg: "rounded px-6 has-[>svg]:px-4",
         xs: "rounded px-0.5 py-1 has-[>svg]:px-1.5",
         icon: "size-9",
       },

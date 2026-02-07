@@ -137,7 +137,7 @@ features:
     isolated_functions:
       pool:
         enabled: true              # Enable warm container pooling
-        min_per_runtime: 2         # Minimum warm containers per runtime
+        min_per_runtime: 1         # Minimum warm containers per runtime
         max_per_runtime: 10        # Maximum containers per runtime
         idle_timeout_seconds: 300  # Remove idle containers after 5 min
         max_uses: 100              # Recycle after 100 executions

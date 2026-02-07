@@ -211,6 +211,16 @@ message CancelSessionResponse {
   string message = 2;
 }
 
+message CompleteSessionRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+}
+
+message CompleteSessionResponse {
+  bool success = 1;
+  string message = 2;
+}
+
 // --- Streaming Runtime ---
 
 message RunTurnStreamRequest {
@@ -242,6 +252,16 @@ message AgentEvent {
   string review_id = 17;
   repeated PendingToolCall pending_tool_calls = 18;
   string approval_action = 19;
+
+  // Sandbox execution fields
+  string sandbox_id = 20;
+  int32 sandbox_exit_code = 21;
+  int64 sandbox_duration_ms = 22;
+
+  // Fallback fields
+  string fallback_from_model = 23;
+  string fallback_to_model = 24;
+  int32 fallback_attempt = 25;
 }
 
 message SteerSessionRequest {
@@ -343,5 +363,198 @@ message ListReviewsRequest {
 
 message ListReviewsResponse {
   repeated ApprovalReview reviews = 1;
+  int32 total = 2;
+}
+
+// --- Sandbox Management ---
+
+// SandboxStatus tracks the lifecycle of a sandbox instance.
+enum SandboxStatus {
+  SANDBOX_STATUS_UNSPECIFIED = 0;
+  SANDBOX_STATUS_PENDING = 1;
+  SANDBOX_STATUS_RUNNING = 2;
+  SANDBOX_STATUS_STOPPED = 3;
+  SANDBOX_STATUS_FAILED = 4;
+}
+
+// SandboxInstance represents a running sandbox environment.
+message SandboxInstance {
+  string id = 1;
+  string session_id = 2;
+  string tenant_id = 3;
+  string backend = 4;
+  string container_id = 5;
+  string image = 6;
+  SandboxStatus status = 7;
+  google.protobuf.Struct config = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp expires_at = 10;
+}
+
+// SandboxExecution represents a single command execution within a sandbox.
+message SandboxExecution {
+  string id = 1;
+  string sandbox_id = 2;
+  string session_id = 3;
+  string tool_name = 4;
+  string tool_call_id = 5;
+  string language = 6;
+  string command = 7;
+  int32 exit_code = 8;
+  string stdout = 9;
+  string stderr = 10;
+  int64 duration_ms = 11;
+  bool timed_out = 12;
+  google.protobuf.Timestamp created_at = 13;
+}
+
+// SandboxStats holds a point-in-time resource usage snapshot.
+message SandboxStats {
+  double cpu_percent = 1;
+  int64 memory_usage = 2;
+  int64 memory_limit = 3;
+  double memory_percent = 4;
+  int64 network_rx_bytes = 5;
+  int64 network_tx_bytes = 6;
+  int64 block_read = 7;
+  int64 block_write = 8;
+  int32 pids = 9;
+  google.protobuf.Timestamp timestamp = 10;
+}
+
+// SandboxOverview provides a summary of the sandbox subsystem.
+message SandboxOverview {
+  int32 total_instances = 1;
+  int32 running_instances = 2;
+  int32 max_sandboxes = 3;
+  string backend = 4;
+  double max_cpu = 5;
+  int64 max_memory_mb = 6;
+  bool healthy = 7;
+}
+
+message CreateSandboxRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+  string image = 3;
+  double cpu_limit = 4;
+  int64 memory_mb = 5;
+  int64 disk_mb = 6;
+  int32 timeout_seconds = 7;
+  string network_mode = 8;
+}
+
+message CreateSandboxResponse {
+  string id = 1;
+  string session_id = 2;
+  string tenant_id = 3;
+  string container_id = 4;
+  string status = 5;
+  string backend = 6;
+  string image = 7;
+  string created_at = 8;
+  string expires_at = 9;
+}
+
+message GetSandboxOverviewRequest {
+  string tenant_id = 1;
+}
+
+message GetSandboxOverviewResponse {
+  SandboxOverview overview = 1;
+}
+
+message ListSandboxInstancesRequest {
+  string tenant_id = 1;
+  optional SandboxStatus status = 2;
+  optional int32 limit = 3;
+  optional int32 offset = 4;
+}
+
+message ListSandboxInstancesResponse {
+  repeated SandboxInstance instances = 1;
+  int32 total = 2;
+}
+
+message GetSandboxInstanceRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+}
+
+message GetSandboxInstanceResponse {
+  SandboxInstance instance = 1;
+}
+
+message DestroySandboxRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+}
+
+message DestroySandboxResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message ListSandboxExecutionsRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+  optional int32 limit = 3;
+  optional int32 offset = 4;
+}
+
+message ListSandboxExecutionsResponse {
+  repeated SandboxExecution executions = 1;
+  int32 total = 2;
+}
+
+message GetSandboxStatsRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+}
+
+message GetSandboxStatsResponse {
+  SandboxStats stats = 1;
+}
+
+// --- Spawn Tree ---
+
+// SpawnTreeNode represents a node in an agent spawn hierarchy.
+message SpawnTreeNode {
+  string id = 1;
+  string tree_id = 2;
+  string parent_node_id = 3;
+  string agent_id = 4;
+  int32 depth = 5;
+  string status = 6;
+  string task = 7;
+  string result = 8;
+  int32 prompt_tokens = 9;
+  int32 completion_tokens = 10;
+  int32 total_tokens = 11;
+  google.protobuf.Timestamp started_at = 12;
+  google.protobuf.Timestamp completed_at = 13;
+  string execution_id = 14;
+  string tenant_id = 15;
+}
+
+message GetSpawnTreeRequest {
+  string tenant_id = 1;
+  string tree_id = 2;
+}
+
+message GetSpawnTreeResponse {
+  repeated SpawnTreeNode nodes = 1;
+  int32 total = 2;
+}
+
+message ListSpawnNodesRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+  optional int32 limit = 3;
+  optional int32 offset = 4;
+}
+
+message ListSpawnNodesResponse {
+  repeated SpawnTreeNode nodes = 1;
   int32 total = 2;
 }

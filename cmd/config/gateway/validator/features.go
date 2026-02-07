@@ -9,6 +9,22 @@ type FeaturesConfig struct {
 	Gateway           GatewayFeaturesConfig           `mapstructure:"gateway"`
 	FastPath          FastPathFeaturesConfig          `mapstructure:"fastpath"`
 	IsolatedFunctions IsolatedFunctionsFeaturesConfig `mapstructure:"isolated_functions"`
+
+	// Edge feature distribution
+	Edge EdgeFeaturesConfig `mapstructure:"edge"`
+}
+
+// EdgeFeaturesConfig configures edge-distributed feature flags via Cloudflare KV
+type EdgeFeaturesConfig struct {
+	URL string `mapstructure:"url"`
+
+	// PollInterval is how often to fetch feature manifests from the edge.
+	// Default: 60s
+	PollInterval time.Duration `mapstructure:"poll_interval"`
+
+	// CacheDir is where to cache feature manifests locally.
+	// Default: ~/.everstack/
+	CacheDir string `mapstructure:"cache_dir"`
 }
 
 // IsolatedFunctionsFeaturesConfig configures isolated function execution.
@@ -47,7 +63,7 @@ type ContainerPoolFeaturesConfig struct {
 	// When enabled, containers are reused for multiple function executions.
 	Enabled bool `mapstructure:"enabled"`
 
-	// MinContainersPerRuntime is the minimum warm containers per runtime (default: 2)
+	// MinContainersPerRuntime is the minimum warm containers per runtime (default: 1)
 	// Containers are pre-warmed at startup and maintained at this level.
 	MinContainersPerRuntime int `mapstructure:"min_per_runtime"`
 
@@ -63,15 +79,16 @@ type ContainerPoolFeaturesConfig struct {
 	// Set to 0 for unlimited reuse (containers only removed on idle timeout).
 	MaxUses int `mapstructure:"max_uses"`
 
-	// WarmupOnStart pre-creates minimum containers at startup (default: true)
-	// Reduces cold start latency for first requests.
+	// WarmupOnStart pre-creates minimum containers at startup (default: false)
+	// When true, reduces cold start latency for first requests at the cost of
+	// creating MinContainersPerRuntime * len(runtimes) Docker containers on startup.
 	WarmupOnStart *bool `mapstructure:"warmup_on_start"`
 }
 
-// IsWarmupOnStartEnabled returns whether warmup on start is enabled (default: true)
+// IsWarmupOnStartEnabled returns whether warmup on start is enabled (default: false)
 func (c *ContainerPoolFeaturesConfig) IsWarmupOnStartEnabled() bool {
 	if c.WarmupOnStart == nil {
-		return true
+		return false
 	}
 	return *c.WarmupOnStart
 }

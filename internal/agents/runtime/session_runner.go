@@ -6,13 +6,16 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 )
 
 // SessionRunnerConfig configures a session runner.
 type SessionRunnerConfig struct {
 	LoopConfig      LoopConfig
 	CheckpointFunc  func(ctx context.Context, state *LoopState) error
-	SteerBufferSize int // default: 8
+	SteerBufferSize int        // default: 8
+	InitialState    *LoopState // optional; if nil a zero-value state is used
 }
 
 // SessionRunner manages the goroutine lifecycle for a single session.
@@ -67,7 +70,10 @@ func NewSessionRunner(
 // Start spawns the session goroutine. It runs the agentic loop and
 // checkpoints the result on completion.
 func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
+	logger.WithFields("session_id", sr.sessionID, "already_running", sr.running.Load()).
+		Info("session_runner: Start called")
 	if sr.running.Load() {
+		logger.WithFields("session_id", sr.sessionID).Warn("session_runner: already running, returning early")
 		return
 	}
 	sr.running.Store(true)
@@ -82,6 +88,13 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 		defer close(sr.doneCh)
 		defer sr.running.Store(false)
 
+		logger.WithFields("session_id", sr.sessionID, "user_input", input.UserInput).
+			Info("session_runner: goroutine started, about to emit session start")
+
+		// Start OTEL session span
+		spanCtx, sessionSpan := telemetry.StartAgentSessionSpan(runCtx, sr.agentID, sr.sessionID, sr.tenantID)
+		defer sessionSpan.End()
+
 		sr.emitter.Emit(Event{
 			Type:      EventSessionStart,
 			SessionID: sr.sessionID,
@@ -92,16 +105,33 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 			},
 		})
 
-		// Run the agentic loop
-		newState, err := sr.loop.Run(runCtx, sr.state, input)
+		logger.WithFields("session_id", sr.sessionID).Info("session_runner: calling loop.Run")
+
+		// Run the agentic loop (use span context so child spans are nested)
+		newState, err := sr.loop.Run(spanCtx, sr.state, input)
+		logger.WithFields(
+			"session_id", sr.sessionID,
+			"finish_reason", newState.FinishReason,
+			"turn_number", newState.TurnNumber,
+			"has_error", err != nil,
+		).Info("session_runner: loop.Run completed")
 		if err != nil {
 			sr.lastErr.Store(err)
+			telemetry.RecordError(sessionSpan, err)
 			logger.WithFields(
 				"session_id", sr.sessionID,
 				"error", err.Error(),
 			).Error("session runner: loop failed")
 		}
 		sr.state = newState
+
+		// Set session-level metrics on the span
+		attrs.SetAgentSessionMetrics(sessionSpan,
+			int(sr.state.TurnNumber),
+			int(sr.state.TotalToolCalls),
+			int(sr.state.CumulativeUsage.TotalTokens),
+			sr.state.FinishReason,
+		)
 
 		// Cancel the run context now that the loop is done, before checkpointing.
 		// Checkpoint uses its own independent context so it can persist even after

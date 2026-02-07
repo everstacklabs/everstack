@@ -28,10 +28,53 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 			return nil
 		}
 
-		// Build tool calls JSON
+		// Build tool calls JSON, enriched with execution results.
+		// Collect all tool calls that have corresponding results in this turn.
 		toolCallsJSON := "[]"
-		if len(state.Messages) > 0 {
-			// Find the last assistant message with tool calls
+		if len(state.ToolResults) > 0 {
+			type enrichedToolCall struct {
+				ID       string `json:"id"`
+				Type     string `json:"type"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+				Result     string `json:"result,omitempty"`
+				Success    *bool  `json:"success,omitempty"`
+				DurationMs int64  `json:"duration_ms,omitempty"`
+			}
+			var enriched []enrichedToolCall
+			seen := make(map[string]bool)
+			for _, msg := range state.Messages {
+				for _, tc := range msg.ToolCalls {
+					if _, ok := state.ToolResults[tc.ID]; !ok {
+						continue // skip tool calls from earlier turns without results
+					}
+					if seen[tc.ID] {
+						continue
+					}
+					seen[tc.ID] = true
+					etc := enrichedToolCall{
+						ID:   tc.ID,
+						Type: tc.Type,
+					}
+					etc.Function.Name = tc.Function.Name
+					etc.Function.Arguments = tc.Function.Arguments
+					meta := state.ToolResults[tc.ID]
+					etc.Result = meta.Result
+					s := meta.Success
+					etc.Success = &s
+					etc.DurationMs = meta.DurationMs
+					enriched = append(enriched, etc)
+				}
+			}
+			if len(enriched) > 0 {
+				if data, err := json.Marshal(enriched); err == nil {
+					toolCallsJSON = string(data)
+				}
+			}
+		} else if len(state.Messages) > 0 {
+			// Fallback: no results tracked (e.g. no tool calls this turn)
 			for i := len(state.Messages) - 1; i >= 0; i-- {
 				if len(state.Messages[i].ToolCalls) > 0 {
 					if data, err := json.Marshal(state.Messages[i].ToolCalls); err == nil {
@@ -46,12 +89,17 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 		sessionStatus := "running"
 		if state.Done {
 			switch state.FinishReason {
-			case "stop", "end_turn":
-				sessionStatus = "completed"
 			case "error":
 				sessionStatus = "failed"
-			default:
+			case "max_iterations", "max_tool_calls", "timeout", "cancelled":
+				sessionStatus = "completed" // abnormal termination
+			case "explicit_complete":
+				sessionStatus = "completed" // user/API requested completion
+			case "token_budget_exhausted":
 				sessionStatus = "completed"
+			default:
+				// "stop", "end_turn" = normal turn completion, session stays open
+				sessionStatus = "waiting_for_input"
 			}
 		}
 

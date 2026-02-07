@@ -468,6 +468,86 @@ func (e *Engine) GetToolLoop() *toolloop.LoopManager {
 	return e.toolLoop
 }
 
+// GetRegistry returns the engine's gateway registry.
+func (e *Engine) GetRegistry() *gw.Registry {
+	return e.registry
+}
+
+// GetRouter returns the engine's gateway router.
+func (e *Engine) GetRouter() *gw.Router {
+	return e.router
+}
+
+// FallbackConfig holds agent-level model fallback configuration.
+// Nested under the existing agent config JSONB column as config.fallback.
+type FallbackConfig struct {
+	Enabled     bool
+	Models      []string // Ordered fallback model names
+	MaxAttempts int      // Retries per model (default: 1)
+	BackoffMs   int      // Backoff between retries (default: 0)
+}
+
+// ParseFallbackConfig extracts fallback configuration from the agent config map.
+// Returns nil if fallback is not configured or not enabled.
+func ParseFallbackConfig(config map[string]interface{}) *FallbackConfig {
+	if config == nil {
+		return nil
+	}
+	fbRaw, ok := config["fallback"]
+	if !ok {
+		return nil
+	}
+	fbMap, ok := fbRaw.(map[string]interface{})
+	if !ok {
+		return nil
+	}
+
+	enabled, _ := fbMap["enabled"].(bool)
+	if !enabled {
+		return nil
+	}
+
+	cfg := &FallbackConfig{
+		Enabled:     true,
+		MaxAttempts: 1,
+		BackoffMs:   0,
+	}
+
+	if models, ok := fbMap["models"].([]interface{}); ok {
+		for _, m := range models {
+			if ms, ok := m.(string); ok && ms != "" {
+				cfg.Models = append(cfg.Models, ms)
+			}
+		}
+	}
+	if len(cfg.Models) == 0 {
+		return nil
+	}
+
+	if maxAttempts, ok := fbMap["max_attempts"].(float64); ok && maxAttempts > 0 {
+		cfg.MaxAttempts = int(maxAttempts)
+	}
+	if backoffMs, ok := fbMap["backoff_ms"].(float64); ok && backoffMs >= 0 {
+		cfg.BackoffMs = int(backoffMs)
+	}
+
+	return cfg
+}
+
+// ParseAPIType extracts the API type from the agent config map.
+// Returns "chat_completions" (default) or "responses".
+func ParseAPIType(config map[string]interface{}) string {
+	if config == nil {
+		return "chat_completions"
+	}
+	if apiType, ok := config["api_type"].(string); ok {
+		if apiType == "responses" {
+			return "responses"
+		}
+	}
+	return "chat_completions"
+}
+
 func strPtr(s string) *string {
 	return &s
 }

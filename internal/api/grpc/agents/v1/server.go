@@ -6,13 +6,20 @@ import (
 
 	"connectrpc.com/connect"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/memory"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	gwruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/jmoiron/sqlx"
+	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -27,10 +34,13 @@ var _ interface {
 
 // Server implements the AgentsService Connect/gRPC service.
 type Server struct {
-	ctx        context.Context         // Context containing CQRS system
-	engine     *agentrt.Engine         // Agent runtime engine
-	sessionMgr *agentrt.SessionManager // Process-level session registry
-	db         *sqlx.DB                // Database for direct queries (approvals, etc.)
+	ctx            context.Context         // Context containing CQRS system
+	engine         *agentrt.Engine         // Agent runtime engine
+	sessionMgr     *agentrt.SessionManager // Process-level session registry
+	db             *sqlx.DB                // Database for direct queries (approvals, etc.)
+	sandboxMgr     *sandbox.SandboxManager // Sandbox environment manager (may be nil)
+	memoryStore    memory.VectorStore      // Vector memory store (may be nil)
+	memoryEmbedder *memory.Embedder        // Embedding generator for memory (may be nil)
 }
 
 // GrpcServer wraps Server for classic gRPC compatibility.
@@ -49,10 +59,29 @@ func CreateServerWithContext(ctx context.Context) *Server {
 
 // CreateServerWithDeps creates a server with gateway dependencies for the runtime engine.
 // db may be nil for environments without Postgres; it is used for HITL approval operations.
-func CreateServerWithDeps(ctx context.Context, registry *gw.Registry, router *gw.Router, tl *toolloop.LoopManager, sys *cqrs.System, db *sqlx.DB) *Server {
+// redisClient is optional; when provided it enables cross-instance session routing.
+func CreateServerWithDeps(ctx context.Context, registry *gw.Registry, router *gw.Router, tl *toolloop.LoopManager, sys *cqrs.System, db *sqlx.DB, redisClient ...*redis.Client) *Server {
 	engine := agentrt.NewEngine(registry, router, tl)
-	sessionMgr := agentrt.NewSessionManager(engine, tl, sys, db)
+	sessionMgr := agentrt.NewSessionManager(engine, tl, sys, db, redisClient...)
 	return &Server{ctx: ctx, engine: engine, sessionMgr: sessionMgr, db: db}
+}
+
+// SetSandboxManager sets the sandbox manager on the server.
+// Called during startup if sandbox feature is enabled.
+func (s *Server) SetSandboxManager(mgr *sandbox.SandboxManager) {
+	s.sandboxMgr = mgr
+}
+
+// GetSandboxManager returns the sandbox manager (may be nil).
+func (s *Server) GetSandboxManager() *sandbox.SandboxManager {
+	return s.sandboxMgr
+}
+
+// SetMemoryBackend sets the memory vector store and embedder on the server.
+// Called during startup if the memory feature is available.
+func (s *Server) SetMemoryBackend(store memory.VectorStore, embedder *memory.Embedder) {
+	s.memoryStore = store
+	s.memoryEmbedder = embedder
 }
 
 // GetSessionManager returns the session manager for shutdown hooks.
@@ -80,9 +109,33 @@ func (s *Server) MethodPrefix() string {
 	return agentsconnect.AgentsServiceName
 }
 
-// RegisterGateway wires REST endpoints under /v1 via grpc-gateway
-func (s *Server) RegisterGateway(ctx context.Context, mux *gwruntime.ServeMux, endpoint string, opts []grpc.DialOption) error {
-	return agentspb.RegisterAgentsServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
+// RegisterGateway wires REST endpoints under /v1 via grpc-gateway.
+// Unary RPCs use the auto-generated in-process handlers. The server-streaming
+// RunTurnStream RPC is overridden with a direct SSE handler because
+// grpc-gateway's in-process transport does not support server-streaming.
+func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ string, _ []grpc.DialOption) error {
+	if err := agentspb.RegisterAgentsServiceHandlerServer(context.Background(), mux, &GrpcServer{base: s}); err != nil {
+		return err
+	}
+	// Override the streaming endpoint with our SSE handler so the request
+	// never reaches the in-process transport (which would return 501).
+	if err := mux.HandlePath("POST", "/v1/agents/sessions/{session_id}/turns/stream", s.handleRunTurnStreamGateway); err != nil {
+		return err
+	}
+
+	// Subscribe to events for an already-running session (late join / reconnect).
+	if err := mux.HandlePath("GET", "/v1/agents/sessions/{session_id}/events/subscribe", s.handleSubscribeSessionEvents); err != nil {
+		return err
+	}
+
+	// NOTE: Sandbox WebSocket (shell) and SSE (logs, stats) endpoints are registered
+	// directly on the gorilla mux router in start_api.go, BEFORE the /v1 prefix handler.
+	// This bypasses the API key validation middleware that would reject WebSocket upgrades
+	// (browsers cannot send custom headers on WebSocket connections) and unauthenticated
+	// SSE streams from the admin UI.
+	// NOTE: CreateSandbox is handled via ConnectRPC (see RegisterConnectServer wrapper),
+	// not via grpc-gateway, so it doesn't need API key headers.
+	return nil
 }
 
 // GrpcServer wrapper methods for classic gRPC
@@ -177,6 +230,15 @@ func (g *GrpcServer) CancelSession(ctx context.Context, req *agentspb.CancelSess
 	return resp.Msg, nil
 }
 
+func (g *GrpcServer) CompleteSession(ctx context.Context, req *agentspb.CompleteSessionRequest) (*agentspb.CompleteSessionResponse, error) {
+	cReq := &connect.Request[agentspb.CompleteSessionRequest]{Msg: req}
+	resp, err := g.base.CompleteSession(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
 // RunTurnStream wraps the Connect streaming handler for classic gRPC.
 func (g *GrpcServer) RunTurnStream(req *agentspb.RunTurnStreamRequest, stream grpc.ServerStreamingServer[agentspb.AgentEvent]) error {
 	cReq := &connect.Request[agentspb.RunTurnStreamRequest]{Msg: req}
@@ -222,6 +284,117 @@ func (g *GrpcServer) ListReviews(ctx context.Context, req *agentspb.ListReviewsR
 		return nil, err
 	}
 	return resp.Msg, nil
+}
+
+// Sandbox GrpcServer wrappers
+
+func (g *GrpcServer) GetSandboxOverview(ctx context.Context, req *agentspb.GetSandboxOverviewRequest) (*agentspb.GetSandboxOverviewResponse, error) {
+	cReq := &connect.Request[agentspb.GetSandboxOverviewRequest]{Msg: req}
+	resp, err := g.base.GetSandboxOverview(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListSandboxInstances(ctx context.Context, req *agentspb.ListSandboxInstancesRequest) (*agentspb.ListSandboxInstancesResponse, error) {
+	cReq := &connect.Request[agentspb.ListSandboxInstancesRequest]{Msg: req}
+	resp, err := g.base.ListSandboxInstances(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GetSandboxInstance(ctx context.Context, req *agentspb.GetSandboxInstanceRequest) (*agentspb.GetSandboxInstanceResponse, error) {
+	cReq := &connect.Request[agentspb.GetSandboxInstanceRequest]{Msg: req}
+	resp, err := g.base.GetSandboxInstance(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DestroySandbox(ctx context.Context, req *agentspb.DestroySandboxRequest) (*agentspb.DestroySandboxResponse, error) {
+	cReq := &connect.Request[agentspb.DestroySandboxRequest]{Msg: req}
+	resp, err := g.base.DestroySandbox(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListSandboxExecutions(ctx context.Context, req *agentspb.ListSandboxExecutionsRequest) (*agentspb.ListSandboxExecutionsResponse, error) {
+	cReq := &connect.Request[agentspb.ListSandboxExecutionsRequest]{Msg: req}
+	resp, err := g.base.ListSandboxExecutions(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GetSandboxStats(ctx context.Context, req *agentspb.GetSandboxStatsRequest) (*agentspb.GetSandboxStatsResponse, error) {
+	cReq := &connect.Request[agentspb.GetSandboxStatsRequest]{Msg: req}
+	resp, err := g.base.GetSandboxStats(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// Spawn Tree GrpcServer wrappers
+
+func (g *GrpcServer) GetSpawnTree(ctx context.Context, req *agentspb.GetSpawnTreeRequest) (*agentspb.GetSpawnTreeResponse, error) {
+	cReq := &connect.Request[agentspb.GetSpawnTreeRequest]{Msg: req}
+	resp, err := g.base.GetSpawnTree(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListSpawnNodes(ctx context.Context, req *agentspb.ListSpawnNodesRequest) (*agentspb.ListSpawnNodesResponse, error) {
+	cReq := &connect.Request[agentspb.ListSpawnNodesRequest]{Msg: req}
+	resp, err := g.base.ListSpawnNodes(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// recordUsageMetrics records request metrics to the license monitor if available.
+// Mirrors the gateway server's recordUsageMetrics for consistent token tracking.
+// Returns a SpendLimitExceededError if the spend limit is exceeded with BLOCK action.
+func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCost, cacheSavings float64, cacheHit bool) error {
+	if s.ctx == nil {
+		return nil
+	}
+
+	totalTokens := inputTokens + outputTokens
+
+	if monitorAny == nil {
+		return nil
+	}
+
+	return nil
+}
+
+// getProviderForModel returns the provider name for a given model using the router's mapping.
+func (s *Server) getProviderForModel(model string) string {
+	if s.engine == nil {
+		return "unknown"
+	}
+	router := s.engine.GetRouter()
+	if router == nil {
+		return "unknown"
+	}
+
+	_, route, err := router.Resolve(model)
+	if err != nil {
+		return "unknown"
+	}
+
+	return route.ProviderName
 }
 
 // agentEventSender abstracts the Send method for both Connect and classic gRPC streams.

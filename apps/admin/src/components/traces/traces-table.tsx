@@ -5,7 +5,7 @@ import { Loader, toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { useState, useRef, useEffect } from 'react'
-import { Check, AlertCircle, CheckCircle2 } from 'lucide-react'
+import { Check, AlertCircle, CheckCircle2, Layers, Zap } from 'lucide-react'
 import { Route } from '@/routes/observability/traces'
 import { NavigationButtons } from '../common/navigation-buttons'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
@@ -15,6 +15,7 @@ import { getTrace } from '@/server/traces'
 import {
     formatDuration,
     formatCost,
+    formatTokensCompact,
     truncateText,
     safeJsonParse
 } from '@/utils/trace-formatters'
@@ -38,34 +39,6 @@ function getMethod(trace: Trace): string {
 
     // Default to Chat for most LLM requests
     return 'Chat'
-}
-
-// Get syntax type indicator for content
-function getSyntaxIndicator(content: string): string {
-    if (!content) return ''
-
-    const parsed = safeJsonParse<any>(content, null)
-    if (parsed) {
-        if (Array.isArray(parsed)) return '[Array]'
-        if (typeof parsed === 'object') return '[JSON]'
-    }
-    return '[Text]'
-}
-
-// Get tags from metadata
-function getTags(trace: Trace): string[] {
-    if (!trace.metadata) return []
-
-    // Look for common tag fields
-    const tags: string[] = []
-    if (trace.metadata.tags) {
-        const parsedTags = safeJsonParse<string[]>(trace.metadata.tags, [])
-        tags.push(...parsedTags)
-    }
-    if (trace.metadata.environment) {
-        tags.push(trace.metadata.environment)
-    }
-    return tags.slice(0, 3) // Limit to 3 tags
 }
 
 // Extract first message from input JSON
@@ -374,14 +347,8 @@ export const TracesTable = ({
             resizable: true,
             render: (trace: Trace) => {
                 const preview = getInputPreview(trace.traceInput)
-                const indicator = getSyntaxIndicator(trace.traceInput)
                 return (
-                    <div className='flex flex-col gap-0.5 max-w-full overflow-hidden'>
-                        {indicator && (
-                            <span className='text-[10px] text-white/40 font-mono truncate'>{indicator}</span>
-                        )}
-                        <span className='text-xs text-white/70 truncate block'>{preview}</span>
-                    </div>
+                    <span className='text-xs text-white/70 truncate block'>{preview}</span>
                 )
             },
         },
@@ -394,14 +361,8 @@ export const TracesTable = ({
             resizable: true,
             render: (trace: Trace) => {
                 const preview = getOutputPreview(trace.traceOutput)
-                const indicator = getSyntaxIndicator(trace.traceOutput)
                 return (
-                    <div className='flex flex-col gap-0.5 max-w-full overflow-hidden'>
-                        {indicator && (
-                            <span className='text-[10px] text-white/40 font-mono truncate'>{indicator}</span>
-                        )}
-                        <span className='text-xs text-white/70 truncate block'>{preview}</span>
-                    </div>
+                    <span className='text-xs text-white/70 truncate block'>{preview}</span>
                 )
             },
         },
@@ -417,41 +378,31 @@ export const TracesTable = ({
             ),
         },
         {
-            id: 'tags',
-            header: 'Tags',
-            width: 180,
-            minWidth: 150,
-            maxWidth: 250,
+            id: 'tokens',
+            header: 'Tokens',
+            width: 120,
+            minWidth: 90,
             render: (trace: Trace) => {
-                const tags = getTags(trace)
-                if (tags.length === 0) return <span className='text-xs text-white/40'>-</span>
-
+                const total = trace.tokenBreakdown?.totalTokens
+                const formatted = formatTokensCompact(total)
+                if (formatted === '-') return <span className='text-xs text-white/40'>-</span>
                 return (
-                    <div className='flex gap-1 flex-wrap'>
-                        {tags.slice(0, 2).map((tag, idx) => (
-                            <Badge key={idx} variant='outline' className='text-[10px] py-0 px-1.5 bg-brand-main-600/20 text-white/70 border-brand-main-500'>
-                                {tag}
-                            </Badge>
-                        ))}
-                        {tags.length > 2 && (
-                            <Tooltip content={tags.slice(2).join(', ')}>
-                                <Badge variant='outline' className='text-[10px] py-0 px-1.5 bg-brand-main-600/20 text-white/70 border-brand-main-500'>
-                                    +{tags.length - 2}
-                                </Badge>
-                            </Tooltip>
-                        )}
-                    </div>
+                    <span className='font-mono text-xs text-white/90 flex items-center gap-1'>
+                        <Zap className='w-3 h-3 text-amber-400/70' />
+                        {formatted}
+                    </span>
                 )
             },
         },
         {
-            id: 'userId',
-            header: 'User ID',
-            width: 140,
-            minWidth: 120,
+            id: 'spans',
+            header: 'Spans',
+            width: 80,
+            minWidth: 60,
             render: (trace: Trace) => (
-                <span className='font-mono text-xs text-white/70 truncate'>
-                    {trace.userId || '-'}
+                <span className='font-mono text-xs text-white/70 flex items-center gap-1'>
+                    <Layers className='w-3 h-3 text-white/40' />
+                    {trace.spanCount || '-'}
                 </span>
             ),
         },

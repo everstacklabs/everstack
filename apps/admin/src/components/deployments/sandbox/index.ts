@@ -1,0 +1,5 @@
+export { OverviewTab } from './overview-tab'
+export { InstancesTab } from './instances-tab'
+export { ShellTab } from './shell-tab'
+export { LogsTab } from './logs-tab'
+export { MetricsTab } from './metrics-tab'

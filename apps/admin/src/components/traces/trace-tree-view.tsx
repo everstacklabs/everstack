@@ -7,9 +7,11 @@ import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
 import { useState, useRef, useEffect, useCallback, useImperativeHandle, forwardRef, useMemo } from 'react'
 import { cn } from '@everstack/utils/functions/cn'
 import { useTracesStore } from '@/stores/traces-store'
-import { formatDuration, calculatePercentage } from '@/utils/trace-formatters'
+import { formatDuration, formatCost, calculatePercentage } from '@/utils/trace-formatters'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { categoryIcons, categoryColors, categoryLabels } from '@/utils/span-display-helpers'
+import { getAttr } from '@/utils/traces-common'
+import { DollarSign } from 'lucide-react'
 
 const { Badge, Collapsible, CollapsibleTrigger, CollapsibleContent } = ui
 
@@ -164,6 +166,17 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                                 )}
                             </div>
                             <div className="flex items-center gap-2 flex-shrink-0">
+                                {/* Cost badge (P0.4) */}
+                                {(() => {
+                                    const costTotal = Number(getAttr(span, 'llm.cost.total') || 0)
+                                    if (costTotal <= 0) return null
+                                    return (
+                                        <Badge className="text-[10px] px-1.5 py-0 h-4 font-normal bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 gap-0.5">
+                                            <DollarSign className="h-2.5 w-2.5" />
+                                            {formatCost(costTotal)}
+                                        </Badge>
+                                    )
+                                })()}
                                 {/* Category badge */}
                                 <Badge className={cn("text-[10px] px-1.5 py-0 h-4 font-normal", colors.bg, colors.text, "border", colors.border)}>
                                     {categoryLabels[displayConfig.category]}

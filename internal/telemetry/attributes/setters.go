@@ -1327,3 +1327,61 @@ func SetResponseToolCallDetails(span trace.Span, hasToolCalls, hasFunctionCall b
 
 	span.SetAttributes(attrs...)
 }
+
+// SetAgentSessionMetrics sets summary metrics on an agent session span.
+func SetAgentSessionMetrics(span trace.Span, turnCount, totalToolCalls, totalTokens int, finishReason string) {
+	attrs := []attribute.KeyValue{
+		attribute.Int(AgentTotalTurns, turnCount),
+		attribute.Int(AgentTotalToolCalls, totalToolCalls),
+		attribute.Int(AgentTotalTokens, totalTokens),
+	}
+	if finishReason != "" {
+		attrs = append(attrs, attribute.String(AgentFinishReason, finishReason))
+	}
+	span.SetAttributes(attrs...)
+}
+
+// SetAgentTurnMetrics sets per-turn metrics on an agent turn span.
+func SetAgentTurnMetrics(span trace.Span, iteration, toolCallCount int, promptTokens, completionTokens, totalTokens int64, latencyMs int64) {
+	attrs := []attribute.KeyValue{
+		attribute.Int(AgentIteration, iteration),
+		attribute.Int(AgentToolsCount, toolCallCount),
+		attribute.Int64(LLMTokensInput, promptTokens),
+		attribute.Int64(LLMTokensOutput, completionTokens),
+		attribute.Int64(LLMTokensTotal, totalTokens),
+		attribute.Int64(LatencyMs, latencyMs),
+	}
+	span.SetAttributes(attrs...)
+}
+
+// SetAgentToolCallResult sets result attributes on an agent tool call span.
+func SetAgentToolCallResult(span trace.Span, success bool, durationMs int64, resultSize int) {
+	attrs := []attribute.KeyValue{
+		attribute.Bool(AgentToolCallSuccess, success),
+		attribute.Int64(AgentToolCallDurationMs, durationMs),
+	}
+	if resultSize > 0 {
+		attrs = append(attrs, attribute.Int(HTTPResponseBodySize, resultSize))
+	}
+	span.SetAttributes(attrs...)
+}
+
+// SetSandboxExecResult sets sandbox execution result attributes on a span.
+func SetSandboxExecResult(span trace.Span, sandboxID, backend, image, language string, exitCode int, durationMs int64, timedOut bool) {
+	attrs := []attribute.KeyValue{
+		attribute.String(SandboxID, sandboxID),
+		attribute.Int(SandboxExitCode, exitCode),
+		attribute.Int64(SandboxDurationMs, durationMs),
+		attribute.Bool(SandboxTimedOut, timedOut),
+	}
+	if backend != "" {
+		attrs = append(attrs, attribute.String(SandboxBackend, backend))
+	}
+	if image != "" {
+		attrs = append(attrs, attribute.String(SandboxImage, image))
+	}
+	if language != "" {
+		attrs = append(attrs, attribute.String(SandboxLanguage, language))
+	}
+	span.SetAttributes(attrs...)
+}

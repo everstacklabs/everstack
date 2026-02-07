@@ -1,0 +1,238 @@
+package firecracker
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/sandbox"
+)
+
+// VsockClient communicates with the guest agent running inside a Firecracker VM.
+// The guest agent listens on vsock port 1024 and accepts JSON-RPC commands.
+type VsockClient struct {
+	guestCID uint32
+	udsPath  string // Unix domain socket path for vsock
+}
+
+// JSON-RPC message types for host↔guest communication.
+
+// ExecCommand requests the guest agent to execute a command.
+type ExecCommand struct {
+	ID      string            `json:"id"`
+	Command []string          `json:"command"`
+	WorkDir string            `json:"work_dir"`
+	Env     map[string]string `json:"env"`
+	Timeout int               `json:"timeout_ms"`
+}
+
+// ExecResponse is the guest agent's response to an exec command.
+type ExecResponse struct {
+	ID       string `json:"id"`
+	ExitCode int    `json:"exit_code"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	Duration int64  `json:"duration_ms"`
+	TimedOut bool   `json:"timed_out"`
+}
+
+// WriteFileCommand requests the guest agent to write a file.
+type WriteFileCommand struct {
+	Path    string `json:"path"`
+	Content string `json:"content"` // base64 encoded
+}
+
+// ReadFileCommand requests the guest agent to read a file.
+type ReadFileCommand struct {
+	Path string `json:"path"`
+}
+
+// ReadFileResponse is the guest agent's response to a read file command.
+type ReadFileResponse struct {
+	Content string `json:"content"` // base64 encoded
+	Size    int64  `json:"size"`
+}
+
+// ListFilesCommand requests the guest agent to list a directory.
+type ListFilesCommand struct {
+	Path      string `json:"path"`
+	Recursive bool   `json:"recursive"`
+}
+
+// ListFilesResponse is the guest agent's response to a list files command.
+type ListFilesResponse struct {
+	Files []sandbox.FileInfo `json:"files"`
+}
+
+// rpcRequest wraps a command for the JSON-RPC protocol.
+type rpcRequest struct {
+	Method string      `json:"method"`
+	Params interface{} `json:"params"`
+}
+
+// rpcResponse wraps a response from the JSON-RPC protocol.
+type rpcResponse struct {
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+
+// NewVsockClient creates a new vsock client for the given guest CID.
+func NewVsockClient(guestCID uint32, udsPath string) *VsockClient {
+	return &VsockClient{
+		guestCID: guestCID,
+		udsPath:  udsPath,
+	}
+}
+
+// WaitReady waits for the guest agent to signal readiness via vsock.
+func (c *VsockClient) WaitReady(ctx context.Context, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		conn, err := c.connect(1 * time.Second)
+		if err != nil {
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+
+		// Send ping
+		req := rpcRequest{Method: "ping"}
+		encoder := json.NewEncoder(conn)
+		decoder := json.NewDecoder(conn)
+
+		if err := encoder.Encode(req); err != nil {
+			conn.Close()
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+
+		var resp rpcResponse
+		if err := decoder.Decode(&resp); err != nil {
+			conn.Close()
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+
+		conn.Close()
+
+		if resp.Error == "" {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return fmt.Errorf("guest agent not ready after %v", timeout)
+}
+
+// Exec executes a command in the guest VM.
+func (c *VsockClient) Exec(ctx context.Context, cmd ExecCommand) (*sandbox.ExecResult, error) {
+	resp, err := c.call(ctx, "exec", cmd)
+	if err != nil {
+		return nil, err
+	}
+
+	var execResp ExecResponse
+	if err := json.Unmarshal(resp, &execResp); err != nil {
+		return nil, fmt.Errorf("failed to decode exec response: %w", err)
+	}
+
+	return &sandbox.ExecResult{
+		ExitCode:   execResp.ExitCode,
+		Stdout:     execResp.Stdout,
+		Stderr:     execResp.Stderr,
+		DurationMs: execResp.Duration,
+		TimedOut:   execResp.TimedOut,
+	}, nil
+}
+
+// WriteFile writes content to a file in the guest VM.
+func (c *VsockClient) WriteFile(ctx context.Context, path string, content []byte) error {
+	_, err := c.call(ctx, "write_file", WriteFileCommand{
+		Path:    path,
+		Content: base64.StdEncoding.EncodeToString(content),
+	})
+	return err
+}
+
+// ReadFile reads content from a file in the guest VM.
+func (c *VsockClient) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	resp, err := c.call(ctx, "read_file", ReadFileCommand{Path: path})
+	if err != nil {
+		return nil, err
+	}
+
+	var fileResp ReadFileResponse
+	if err := json.Unmarshal(resp, &fileResp); err != nil {
+		return nil, fmt.Errorf("failed to decode read_file response: %w", err)
+	}
+
+	content, err := base64.StdEncoding.DecodeString(fileResp.Content)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode file content: %w", err)
+	}
+
+	return content, nil
+}
+
+// ListFiles lists directory contents in the guest VM.
+func (c *VsockClient) ListFiles(ctx context.Context, path string) ([]sandbox.FileInfo, error) {
+	resp, err := c.call(ctx, "list_files", ListFilesCommand{Path: path})
+	if err != nil {
+		return nil, err
+	}
+
+	var listResp ListFilesResponse
+	if err := json.Unmarshal(resp, &listResp); err != nil {
+		return nil, fmt.Errorf("failed to decode list_files response: %w", err)
+	}
+
+	return listResp.Files, nil
+}
+
+// call makes a JSON-RPC call to the guest agent over vsock.
+func (c *VsockClient) call(ctx context.Context, method string, params interface{}) (json.RawMessage, error) {
+	conn, err := c.connect(5 * time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to guest agent: %w", err)
+	}
+	defer conn.Close()
+
+	// Set deadline from context
+	if deadline, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(deadline)
+	}
+
+	req := rpcRequest{Method: method, Params: params}
+	encoder := json.NewEncoder(conn)
+	decoder := json.NewDecoder(conn)
+
+	if err := encoder.Encode(req); err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+
+	var resp rpcResponse
+	if err := decoder.Decode(&resp); err != nil {
+		return nil, fmt.Errorf("failed to read response: %w", err)
+	}
+
+	if resp.Error != "" {
+		return nil, fmt.Errorf("guest agent error: %s", resp.Error)
+	}
+
+	return resp.Result, nil
+}
+
+// connect establishes a connection to the guest agent via vsock Unix socket.
+func (c *VsockClient) connect(timeout time.Duration) (net.Conn, error) {
+	// In Firecracker, the vsock UDS path is: {uds_path}_{port}
+	// Port 1024 is the guest agent's listening port
+	sockAddr := fmt.Sprintf("%s_%d", c.udsPath, 1024)
+	return net.DialTimeout("unix", sockAddr, timeout)
+}

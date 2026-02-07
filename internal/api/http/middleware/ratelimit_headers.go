@@ -74,28 +74,34 @@ func (w *rateLimitResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) 
 }
 
 func (w *rateLimitResponseWriter) forwardRateLimitHeaders() {
-	// Get current rate limit status for known providers
+	// Find the most recently updated provider status (by timestamp)
+	// to avoid returning stale headers from the wrong provider.
 	providers := ratelimit.GlobalMonitor.GetKnownProviders()
 
+	var mostRecent *ratelimit.RateLimitInfo
 	for _, provider := range providers {
 		if info := ratelimit.GlobalMonitor.GetStatus(provider); info != nil {
-			// Add summary headers for the provider that was likely used
-			if info.RequestLimit > 0 {
-				w.ResponseWriter.Header().Set("X-RateLimit-Limit-Requests", fmt.Sprintf("%d", info.RequestLimit))
-				w.ResponseWriter.Header().Set("X-RateLimit-Remaining-Requests", fmt.Sprintf("%d", info.RequestRemaining))
-				w.ResponseWriter.Header().Set("X-RateLimit-Reset-Requests", fmt.Sprintf("%d", info.RequestReset))
+			if mostRecent == nil || info.Timestamp.After(mostRecent.Timestamp) {
+				mostRecent = info
 			}
-			if info.TokenLimit > 0 {
-				w.ResponseWriter.Header().Set("X-RateLimit-Limit-Tokens", fmt.Sprintf("%d", info.TokenLimit))
-				w.ResponseWriter.Header().Set("X-RateLimit-Remaining-Tokens", fmt.Sprintf("%d", info.TokenRemaining))
-				w.ResponseWriter.Header().Set("X-RateLimit-Reset-Tokens", fmt.Sprintf("%d", info.TokenReset))
-			}
-			if info.IsRateLimited && info.RetryAfter > 0 {
-				w.ResponseWriter.Header().Set("Retry-After", fmt.Sprintf("%d", info.RetryAfter))
-			}
-
-			// Only add headers from the most recent provider response
-			break
 		}
+	}
+
+	if mostRecent == nil {
+		return
+	}
+
+	if mostRecent.RequestLimit > 0 {
+		w.ResponseWriter.Header().Set("X-RateLimit-Limit-Requests", fmt.Sprintf("%d", mostRecent.RequestLimit))
+		w.ResponseWriter.Header().Set("X-RateLimit-Remaining-Requests", fmt.Sprintf("%d", mostRecent.RequestRemaining))
+		w.ResponseWriter.Header().Set("X-RateLimit-Reset-Requests", fmt.Sprintf("%d", mostRecent.RequestReset))
+	}
+	if mostRecent.TokenLimit > 0 {
+		w.ResponseWriter.Header().Set("X-RateLimit-Limit-Tokens", fmt.Sprintf("%d", mostRecent.TokenLimit))
+		w.ResponseWriter.Header().Set("X-RateLimit-Remaining-Tokens", fmt.Sprintf("%d", mostRecent.TokenRemaining))
+		w.ResponseWriter.Header().Set("X-RateLimit-Reset-Tokens", fmt.Sprintf("%d", mostRecent.TokenReset))
+	}
+	if mostRecent.IsRateLimited && mostRecent.RetryAfter > 0 {
+		w.ResponseWriter.Header().Set("Retry-After", fmt.Sprintf("%d", mostRecent.RetryAfter))
 	}
 }
