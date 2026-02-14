@@ -2,8 +2,8 @@
 # Auto-generated - DO NOT EDIT MANUALLY
 # Run: ./scripts/generate-manifest.sh to regenerate
 
-version: "2.1.1"
-generated_at: "2026-02-14T12:33:56Z"
+version: "2.1.2"
+generated_at: "2026-02-14T12:37:37Z"
 schema_version: "1.0"
 
 providers:
@@ -93,7 +93,7 @@ providers:
       - providers/ollama/categories.yaml
       - providers/ollama/templates.yaml
     models:
-      # Dynamic models discovered at runtime
+      # No models directory
 
   - name: openai
     files:
