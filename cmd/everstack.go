@@ -9,8 +9,10 @@ import (
 
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/cmd/memory"
 	"github.com/everstacklabs/everstack/cmd/migrate"
 	"github.com/everstacklabs/everstack/cmd/otel"
+	"github.com/everstacklabs/everstack/cmd/sandbox"
 	"github.com/everstacklabs/everstack/cmd/serve"
 	"github.com/everstacklabs/everstack/cmd/version"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -103,6 +105,9 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(migrate.New())
 	rootCmd.AddCommand(version.New())
 	rootCmd.AddCommand(otel.New())
+	rootCmd.AddCommand(memory.New())
+	rootCmd.AddCommand(sandbox.New())
+	registerInternalCommands(rootCmd)
 	return rootCmd
 }
 

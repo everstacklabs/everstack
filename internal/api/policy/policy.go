@@ -24,6 +24,19 @@ func NewDefaultPolicy() *Policy {
 		},
 		BypassPrefixes: []string{
 			"/v1/auth/", // REST auth endpoints (grpc-gateway)
+
+			"/everstack.gateway.v1.GatewayService/GetGatewayInstanceStatus",
+			"/everstack.gateway.v1.GatewayService/ActivateGatewayInstance",
+			"/everstack.gateway.v1.GatewayService/GetPlans",
+			"/everstack.gateway.v1.GatewayService/GetUpgradeCallbackSecret",
+			"/everstack.gateway.v1.GatewayService/StoreUpgradeCallbackSecret",
+			"/everstack.gateway.v1.GatewayService/ActivationCallback",
+			"/everstack.gateway.v1.GatewayService/SubscriptionStatusCallback",
+
+			// REST equivalents (grpc-gateway) for the above
+			"/v1/gateway/instance/",
+			"/v1/gateway/activation-callback",
+			"/v1/gateway/subscription-status-callback",
 		},
 		MeteredPathPrefixes: []string{
 			// Only these AI Gateway proxy paths count against trial/usage limits.

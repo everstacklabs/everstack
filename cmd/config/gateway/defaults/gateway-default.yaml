@@ -142,6 +142,7 @@ auth:
   #   session_secret: ""          # Required for persistent sessions across restarts
   #   session_max_age: 604800     # Session duration in seconds (default: 7 days)
   #   session_secure: true        # Set to false for local dev over HTTP (not HTTPS)
+  #   session_same_site: "lax"    # Cookie SameSite: lax, strict, none (use none for cross-origin UI/API)
   #   seat_limit: 0               # Max users allowed (0 = unlimited)
 
   # OpenID Connect Authentication (mode: "oidc")

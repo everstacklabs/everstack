@@ -17,16 +17,19 @@ interface ToolCall {
     result?: string
     success?: boolean
     duration_ms?: number
+    sandbox_parent_duration_ms?: number
 }
 
 interface TurnCardProps {
     turn: AgentSessionTurn
     sessionId?: string
     /** Cached tool results from streaming events so execution output survives turn persistence */
-    toolResultsCache?: Map<string, ToolResultCacheEntry>
+    toolResultsCache?: Record<string, ToolResultCacheEntry>
+    /** When true, sandbox tool calls are hidden from inline rendering (shown in the sandbox sheet instead) */
+    hideSandboxTools?: boolean
 }
 
-export function TurnCard({ turn, sessionId, toolResultsCache }: TurnCardProps) {
+export function TurnCard({ turn, sessionId, toolResultsCache, hideSandboxTools }: TurnCardProps) {
     const toolCalls = useMemo<ToolCall[]>(() => {
         if (!turn.toolCalls) return []
         try {
@@ -35,6 +38,11 @@ export function TurnCard({ turn, sessionId, toolResultsCache }: TurnCardProps) {
             return []
         }
     }, [turn.toolCalls])
+
+    const visibleToolCalls = useMemo(() => {
+        if (!hideSandboxTools) return toolCalls
+        return toolCalls.filter((tc) => !SANDBOX_TOOLS.has(tc.function.name))
+    }, [toolCalls, hideSandboxTools])
 
     const latencyMs = typeof turn.latencyMs === 'bigint' ? safeBigIntToNumber(turn.latencyMs) : Number(turn.latencyMs)
 
@@ -50,10 +58,10 @@ export function TurnCard({ turn, sessionId, toolResultsCache }: TurnCardProps) {
             )}
 
             {/* Tool calls */}
-            {toolCalls.length > 0 && (
+            {visibleToolCalls.length > 0 && (
                 <div className="space-y-1.5">
-                    {toolCalls.map((tc) => {
-                        const cached = toolResultsCache?.get(tc.id)
+                    {visibleToolCalls.map((tc) => {
+                        const cached = toolResultsCache?.[tc.id]
                         // Prefer persisted result fields from enriched JSON, fall back to in-memory cache
                         const toolResult = tc.result ?? cached?.toolResult
                         const toolSuccess = tc.success ?? cached?.toolSuccess
@@ -73,6 +81,7 @@ export function TurnCard({ turn, sessionId, toolResultsCache }: TurnCardProps) {
                                     sandboxId: cached?.sandboxId,
                                     sandboxExitCode: cached?.sandboxExitCode,
                                     sandboxDurationMs: cached?.sandboxDurationMs,
+                                    sandboxParentDurationMs: tc.sandbox_parent_duration_ms ?? cached?.sandboxParentDurationMs,
                                     ...(sessionId ? { sessionId } : {}),
                                 } : {})}
                             />

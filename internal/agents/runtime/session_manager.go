@@ -23,17 +23,25 @@ type approvalGate struct {
 	decisionCh chan ApprovalDecision // buffered(1), bridges SubmitReview → loop
 }
 
+// userInputGate tracks an in-memory user input wait for a single ask_user call.
+type userInputGate struct {
+	sessionID  string
+	inputID    string
+	responseCh chan UserInputResponse // buffered(1), bridges SubmitUserInput → tool
+}
+
 // SessionManager is a process-level registry of active session runners.
 // It handles lookup, steering, cancellation, graceful shutdown, and
 // HITL approval gate coordination.
 type SessionManager struct {
-	runners   map[string]*SessionRunner
-	approvals map[string]*approvalGate // keyed by reviewID
-	mu        sync.RWMutex
-	engine    *Engine
-	toolLoop  *toolloop.LoopManager
-	sys       *cqrs.System
-	db        *sqlx.DB // for direct approval operations (startup sweep, reaper, submit)
+	runners    map[string]*SessionRunner
+	approvals  map[string]*approvalGate  // keyed by reviewID
+	userInputs map[string]*userInputGate // keyed by inputID
+	mu         sync.RWMutex
+	engine     *Engine
+	toolLoop   *toolloop.LoopManager
+	sys        *cqrs.System
+	db         *sqlx.DB // for direct approval operations (startup sweep, reaper, submit)
 
 	reaperCancel context.CancelFunc
 	reaperDone   chan struct{}
@@ -47,9 +55,6 @@ type SessionManager struct {
 	bridgeCh      <-chan ApprovalDecision
 	bridgeCancel  context.CancelFunc
 	bridgeDone    chan struct{}
-
-	// Sandbox cleanup callback (set by server if sandbox is enabled)
-	sandboxCleanup func(ctx context.Context, sessionID string) error
 }
 
 // NewSessionManager creates a new session manager.
@@ -62,6 +67,7 @@ func NewSessionManager(engine *Engine, toolLoop *toolloop.LoopManager, sys *cqrs
 	m := &SessionManager{
 		runners:    make(map[string]*SessionRunner),
 		approvals:  make(map[string]*approvalGate),
+		userInputs: make(map[string]*userInputGate),
 		engine:     engine,
 		toolLoop:   toolLoop,
 		sys:        sys,
@@ -121,11 +127,11 @@ func (m *SessionManager) startupSweep() {
 		logger.WithFields("expired_reviews", n).Info("session_manager: startup sweep expired stale reviews")
 	}
 
-	// Fail any sessions stuck in waiting_for_approval
+	// Fail any sessions stuck in waiting_for_approval or waiting_for_user_input
 	res, err = m.db.ExecContext(ctx,
 		`UPDATE everstack.agent_sessions
 		 SET status = 'failed'
-		 WHERE status = 'waiting_for_approval'`)
+		 WHERE status IN ('waiting_for_approval', 'waiting_for_user_input')`)
 	if err != nil {
 		logger.WithError(err).Warn("session_manager: startup sweep failed to expire stale sessions")
 	} else if n, _ := res.RowsAffected(); n > 0 {
@@ -251,10 +257,21 @@ func (m *SessionManager) PrepareSession(
 	if input.HITLConfig != nil {
 		approvalCh := make(chan ApprovalRequest, 1)
 		decisionCh := make(chan ApprovalDecision, 1)
-		input.ApprovalCh = approvalCh  // loop writes here (send-only view)
-		input.DecisionCh = decisionCh  // loop reads here (receive-only view)
+		input.ApprovalCh = approvalCh      // loop writes here (send-only view)
+		input.DecisionCh = decisionCh      // loop reads here (receive-only view)
 		runner.approvalRecvCh = approvalCh // approval handler reads requests
 		runner.loopDecisionCh = decisionCh // approval handler forwards decisions
+	}
+
+	// Wire user input (ask_user) channels — always created so the ask_user
+	// tool handler can be registered dynamically based on interceptor config.
+	{
+		userInputReqCh := make(chan UserInputRequest, 1)
+		userInputRespCh := make(chan UserInputResponse, 1)
+		input.UserInputReqCh = userInputReqCh        // ask_user handler sends here
+		input.UserInputRespCh = userInputRespCh      // ask_user handler reads here
+		runner.userInputRecvCh = userInputReqCh      // user input handler reads requests
+		runner.loopUserInputRespCh = userInputRespCh // user input handler forwards responses
 	}
 
 	m.runners[sessionID] = runner
@@ -290,12 +307,24 @@ func (m *SessionManager) LaunchSession(ctx context.Context, sessionID string, in
 		return fmt.Errorf("session %s is already running", sessionID)
 	}
 
+	// Detach the runner context from the caller's HTTP request context.
+	// The session runner must outlive the SSE stream — if the client
+	// disconnects or navigates away the loop should continue running.
+	// context.WithoutCancel preserves values (tenant ID, CQRS system, etc.)
+	// but does not propagate cancellation from the parent.
+	runCtx := context.WithoutCancel(ctx)
+
 	// Spawn approval handler goroutine if HITL is configured
 	if input.HITLConfig != nil && input.ApprovalCh != nil {
-		go m.approvalHandler(ctx, sessionID, input)
+		go m.approvalHandler(runCtx, sessionID, input)
 	}
 
-	runner.Start(ctx, input)
+	// Spawn user input handler goroutine (always — channels are always wired)
+	if runner.userInputRecvCh != nil {
+		go m.userInputHandler(runCtx, sessionID)
+	}
+
+	runner.Start(runCtx, input)
 
 	// Clean up when done
 	emitter := runner.emitter
@@ -341,21 +370,13 @@ func (m *SessionManager) LaunchSession(ctx context.Context, sessionID string, in
 			dbCancel()
 		}
 
-		// Only destroy sandbox if session reached a terminal state.
-		// Sessions with finish_reason="stop" or "end_turn" remain in waiting_for_input
-		// and may continue with more turns — keep the sandbox alive for reuse.
-		// The sandbox reaper will clean up abandoned sandboxes via ExpiresAt.
-		if m.sandboxCleanup != nil {
-			if isTerminalFinishReason(state.FinishReason) {
-				if err := m.sandboxCleanup(context.Background(), sessionID); err != nil {
-					logger.WithFields("session_id", sessionID, "error", err.Error()).
-						Debug("session_manager: failed to cleanup sandbox")
-				}
-			} else {
-				logger.WithFields("session_id", sessionID, "finish_reason", state.FinishReason).
-					Debug("session_manager: keeping sandbox alive for session continuation")
-			}
-		}
+		// Never destroy sandboxes on session end — regardless of finish reason.
+		// Sandboxes are independent of sessions: users may access exposed ports,
+		// open the shell tab, or start a new session against the same sandbox.
+		// The sandbox reaper handles cleanup via idle retention (e.g., 24h for
+		// free tier, never for pro/enterprise).
+		logger.WithFields("session_id", sessionID, "finish_reason", state.FinishReason).
+			Debug("session_manager: session ended, sandbox kept alive for idle retention")
 	}()
 
 	return nil
@@ -445,6 +466,21 @@ func (m *SessionManager) CancelSession(sessionID string) error {
 	return nil
 }
 
+// InterruptSession stops only the currently running turn for a session.
+// The session remains reusable for subsequent turns.
+func (m *SessionManager) InterruptSession(sessionID string) error {
+	m.mu.RLock()
+	runner, ok := m.runners[sessionID]
+	m.mu.RUnlock()
+
+	if !ok || !runner.IsRunning() {
+		return fmt.Errorf("session %s is not running", sessionID)
+	}
+
+	runner.Interrupt()
+	return nil
+}
+
 // ActiveCount returns the number of active session runners.
 func (m *SessionManager) ActiveCount() int {
 	m.mu.RLock()
@@ -505,11 +541,9 @@ func (m *SessionManager) GracefulShutdown(ctx context.Context) error {
 		}
 	}
 
-	// Destroy all sandbox environments
-	if m.sandboxCleanup != nil {
-		// The sandbox manager's DestroyAll handles this at the manager level;
-		// per-session cleanup happens via the runner Done() goroutine.
-	}
+	// Sandbox environments are NOT destroyed on shutdown — the sandbox manager's
+	// DestroyAll is called separately from the server shutdown path. Sandboxes
+	// persist independently of sessions and are reaped via idle retention.
 
 	if len(runners) == 0 {
 		return nil
@@ -739,9 +773,115 @@ func (m *SessionManager) SubmitReview(ctx context.Context, reviewID string, deci
 	return nil
 }
 
-// SetSandboxCleanup registers a callback to destroy sandbox environments on session end.
+// userInputHandler runs in a goroutine for each session. It receives
+// UserInputRequest from the ask_user tool handler, registers an in-memory
+// gate, and bridges the response back to the tool handler.
+func (m *SessionManager) userInputHandler(ctx context.Context, sessionID string) {
+	runner := m.GetRunner(sessionID)
+	if runner == nil || runner.userInputRecvCh == nil {
+		return
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case req, ok := <-runner.userInputRecvCh:
+			if !ok {
+				return
+			}
+			m.handleUserInputRequest(ctx, sessionID, req, runner)
+		case <-runner.Done():
+			return
+		}
+	}
+}
+
+// handleUserInputRequest registers an in-memory gate and bridges the response
+// to the ask_user tool handler when SubmitUserInput is called.
+func (m *SessionManager) handleUserInputRequest(ctx context.Context, sessionID string, req UserInputRequest, runner *SessionRunner) {
+	// Update session status to waiting_for_input
+	if m.db != nil {
+		if _, err := m.db.ExecContext(ctx,
+			`UPDATE everstack.agent_sessions SET status = 'waiting_for_user_input' WHERE id = $1`,
+			sessionID); err != nil {
+			logger.WithFields(
+				"session_id", sessionID,
+				"error", err.Error(),
+			).Warn("session_manager: failed to update session status to waiting_for_user_input")
+		}
+	}
+
+	// Register in-memory gate so SubmitUserInput can deliver the response
+	responseCh := make(chan UserInputResponse, 1)
+	m.mu.Lock()
+	m.userInputs[req.InputID] = &userInputGate{
+		sessionID:  sessionID,
+		inputID:    req.InputID,
+		responseCh: responseCh,
+	}
+	m.mu.Unlock()
+
+	// Bridge: wait for response on gate.responseCh, then forward to the runner
+	go func() {
+		select {
+		case resp := <-responseCh:
+			// Forward to the ask_user tool handler
+			select {
+			case runner.loopUserInputRespCh <- resp:
+			default:
+			}
+			// Clean up gate
+			m.mu.Lock()
+			delete(m.userInputs, req.InputID)
+			m.mu.Unlock()
+
+			// Update session status back to running
+			if m.db != nil {
+				dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer dbCancel()
+				if _, err := m.db.ExecContext(dbCtx,
+					`UPDATE everstack.agent_sessions SET status = 'running' WHERE id = $1 AND status = 'waiting_for_user_input'`,
+					sessionID); err != nil {
+					logger.WithFields("session_id", sessionID, "error", err.Error()).
+						Warn("session_manager: failed to update session status back to running after user input")
+				}
+			}
+		case <-runner.Done():
+			// Session ended while waiting; clean up gate
+			m.mu.Lock()
+			delete(m.userInputs, req.InputID)
+			m.mu.Unlock()
+		}
+	}()
+}
+
+// SubmitUserInput delivers a user's response to a pending ask_user call.
+func (m *SessionManager) SubmitUserInput(ctx context.Context, inputID string, text string) error {
+	m.mu.RLock()
+	gate, ok := m.userInputs[inputID]
+	m.mu.RUnlock()
+
+	if !ok {
+		return fmt.Errorf("user input %s is not pending (already resolved, expired, or not found)", inputID)
+	}
+
+	select {
+	case gate.responseCh <- UserInputResponse{InputID: inputID, Text: text}:
+		logger.WithFields("input_id", inputID).Info("session_manager: user input response delivered")
+	default:
+		logger.WithFields("input_id", inputID).Warn("session_manager: user input response channel full (defensive)")
+	}
+
+	return nil
+}
+
+// SetSandboxCleanup is a no-op retained for backward compatibility.
+// Sandboxes are no longer destroyed on session end — the reaper handles
+// cleanup via idle retention (24h free, 7d basic, never for pro/enterprise).
+// Deprecated: this method will be removed in a future release.
 func (m *SessionManager) SetSandboxCleanup(fn func(ctx context.Context, sessionID string) error) {
-	m.sandboxCleanup = fn
+	// Intentionally does nothing. Sandbox lifecycle is decoupled from sessions.
 }
 
 // GetToolLoop returns the session manager's tool loop manager.
@@ -820,7 +960,7 @@ func isTerminalFinishReason(reason string) bool {
 		"cancelled", "explicit_complete", "token_budget_exhausted":
 		return true
 	default:
-		// "stop", "end_turn", "" (empty) = session may continue
+		// "stop", "end_turn", "interrupted", "" (empty) = session may continue
 		return false
 	}
 }

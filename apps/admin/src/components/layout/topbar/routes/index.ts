@@ -4,7 +4,7 @@ import { ObservabilityLogsActions, ObservabilityTracesActions, ObservabilityMetr
 import { LicenseStatusAndUsageActions } from './license'
 import { AccountProfileActions } from './account'
 import { GatewayConfigActions, GatewayMcpGatewayActions } from './gateway'
-import { DeploymentsFunctionsActions, DeploymentsStudioActions, DeploymentsStudioNewActions, DeploymentsSandboxesActions, DeploymentsAgentsActions, DeploymentsAgentsDetailActions, DeploymentsAgentsSessionDetailActions } from './deployments'
+import { DeploymentsFunctionsActions, DeploymentsStudioActions, DeploymentsStudioNewActions, DeploymentsSandboxesActions, DeploymentsSandboxesNewActions, DeploymentsAgentsActions, DeploymentsAgentsDetailActions, DeploymentsAgentsSessionDetailActions, DeploymentsMemoryActions, DeploymentsMemoryDetailActions } from './deployments'
 export const routeActions: RouteActions = {
     '/vault': {
         "/api-keys": VaultApiKeysActions,
@@ -21,6 +21,7 @@ export const routeActions: RouteActions = {
     },
     '/settings': {
         "/events": SettingsEventsActions,
+        "/integrations": IntegrationsActions
     },
     '/license': {
     },
@@ -39,6 +40,9 @@ export const routeActions: RouteActions = {
         "/studio": DeploymentsStudioActions,
         "/studio/new": DeploymentsStudioNewActions,
         "/sandboxes": DeploymentsSandboxesActions,
+        "/sandboxes/new": DeploymentsSandboxesNewActions,
+        "/memory": DeploymentsMemoryActions,
+        "/memory/*": DeploymentsMemoryDetailActions,
     }
 }
 

@@ -4,14 +4,40 @@ import {
     listSandboxInstances,
     destroySandbox,
     createSandbox,
+    recreateSandbox,
     listSandboxExecutions,
+    listSandboxTemplates,
+    listSandboxEvents,
+    exposePort,
+    unexposePort,
+    listExposedPorts,
+    createCron,
+    updateCron,
+    deleteCron,
+    listCrons,
+    createWebhook,
+    deleteWebhook,
+    listWebhooks,
+    stopSandbox,
+    reviveSandbox,
+    terminateSandbox,
+    listSandboxFiles,
     snakeToCamel,
     type SandboxOverview,
     type SandboxInstance,
     type SandboxExecution,
     type SandboxStats,
+    type SandboxTemplate,
+    type SandboxEvent,
+    type SandboxPortMapping,
+    type SandboxCron,
+    type SandboxWebhookDef,
+    type SandboxFileInfo,
     type CreateSandboxParams,
     type CreateSandboxResponse,
+    type RecreateSandboxParams,
+    type CreateCronParams,
+    type CreateWebhookParams,
 } from '@/server/sandbox'
 import { useSession } from '@/hooks/auth/use-auth'
 import { useState, useCallback, useRef, useEffect } from 'react'
@@ -20,6 +46,7 @@ import { getApiBaseUrl } from '@/lib/api-url'
 const SANDBOX_OVERVIEW_KEY = ['sandbox-overview']
 const SANDBOX_INSTANCES_KEY = ['sandbox-instances']
 const SANDBOX_EXECUTIONS_KEY = ['sandbox-executions']
+const SANDBOX_TEMPLATES_KEY = ['sandbox-templates']
 
 function useOrganizationId(): string {
     const { data: session } = useSession()
@@ -91,6 +118,329 @@ export function useCreateSandbox(): UseMutationResult<CreateSandboxResponse, Err
             queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
             queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
         },
+    })
+}
+
+export function useRecreateSandbox(): UseMutationResult<CreateSandboxResponse, Error, RecreateSandboxParams> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (params: RecreateSandboxParams) =>
+            recreateSandbox({ ...params, tenantId: params.tenantId ?? orgId }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
+            queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+        },
+    })
+}
+
+// ─── Lifecycle Mutation Hooks ───────────────────────────────────────
+
+export function useStopSandbox(): UseMutationResult<void, Error, string> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (sandboxId: string) => stopSandbox(orgId, sandboxId),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
+            queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+        },
+    })
+}
+
+export function useReviveSandbox(): UseMutationResult<SandboxInstance, Error, string> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (sandboxId: string) => reviveSandbox(orgId, sandboxId),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
+            queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+        },
+    })
+}
+
+export function useTerminateSandbox(): UseMutationResult<void, Error, string> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (sandboxId: string) => terminateSandbox(orgId, sandboxId),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
+            queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+        },
+    })
+}
+
+// ─── Template Hooks ─────────────────────────────────────────────────
+
+export function useSandboxTemplates(): UseQueryResult<SandboxTemplate[], Error> {
+    return useQuery({
+        queryKey: SANDBOX_TEMPLATES_KEY,
+        queryFn: () => listSandboxTemplates(),
+        // Templates are code-defined on the server — rarely change, cache aggressively
+        staleTime: 5 * 60 * 1000,
+    })
+}
+
+// ─── Events Hooks ───────────────────────────────────────────────────
+
+const SANDBOX_EVENTS_KEY = ['sandbox-events']
+const SANDBOX_PORTS_KEY = ['sandbox-ports']
+const SANDBOX_CRONS_KEY = ['sandbox-crons']
+const SANDBOX_WEBHOOKS_KEY = ['sandbox-webhooks']
+
+export function useSandboxEvents(
+    sandboxId: string | undefined,
+    opts?: { eventType?: string; limit?: number; offset?: number }
+): UseQueryResult<{ events: SandboxEvent[]; totalCount: number }, Error> {
+    const orgId = useOrganizationId()
+
+    return useQuery({
+        queryKey: [...SANDBOX_EVENTS_KEY, orgId, sandboxId, opts],
+        queryFn: () => listSandboxEvents(orgId, sandboxId!, opts),
+        enabled: !!orgId && !!sandboxId,
+        refetchInterval: 5000,
+    })
+}
+
+// ─── Port Exposure Hooks ────────────────────────────────────────────
+
+export function useSandboxPorts(
+    sessionId: string | undefined
+): UseQueryResult<{ mappings: SandboxPortMapping[] }, Error> {
+    const orgId = useOrganizationId()
+
+    return useQuery({
+        queryKey: [...SANDBOX_PORTS_KEY, orgId, sessionId],
+        queryFn: () => listExposedPorts(orgId, sessionId!),
+        enabled: !!orgId && !!sessionId,
+        refetchInterval: 5000,
+    })
+}
+
+export function useExposePort(): UseMutationResult<{ mapping: SandboxPortMapping }, Error, { sessionId: string; port: number; protocol?: string }> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: ({ sessionId, port, protocol }: { sessionId: string; port: number; protocol?: string }) =>
+            exposePort(orgId, sessionId, port, protocol),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SANDBOX_PORTS_KEY })
+        },
+    })
+}
+
+export function useUnexposePort(): UseMutationResult<{ success: boolean }, Error, { sessionId: string; port: number }> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: ({ sessionId, port }: { sessionId: string; port: number }) =>
+            unexposePort(orgId, sessionId, port),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SANDBOX_PORTS_KEY })
+        },
+    })
+}
+
+// ─── Cron Hooks ─────────────────────────────────────────────────────
+
+export function useSandboxCrons(
+    sessionId: string | undefined
+): UseQueryResult<{ crons: SandboxCron[] }, Error> {
+    const orgId = useOrganizationId()
+
+    return useQuery({
+        queryKey: [...SANDBOX_CRONS_KEY, orgId, sessionId],
+        queryFn: () => listCrons(orgId, sessionId!),
+        enabled: !!orgId && !!sessionId,
+        refetchInterval: 5000,
+    })
+}
+
+export function useCreateCron(): UseMutationResult<{ cron: SandboxCron }, Error, CreateCronParams> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (params: CreateCronParams) =>
+            createCron({ ...params, tenantId: params.tenantId ?? orgId }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SANDBOX_CRONS_KEY })
+        },
+    })
+}
+
+export function useUpdateCron(): UseMutationResult<{ cron: SandboxCron }, Error, { cronId: string; enabled?: boolean; name?: string; schedule?: string; command?: string }> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (params: { cronId: string; enabled?: boolean; name?: string; schedule?: string; command?: string }) =>
+            updateCron({ ...params, tenantId: orgId }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SANDBOX_CRONS_KEY })
+        },
+    })
+}
+
+export function useDeleteCron(): UseMutationResult<{ success: boolean }, Error, string> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (cronId: string) => deleteCron(orgId, cronId),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SANDBOX_CRONS_KEY })
+        },
+    })
+}
+
+// ─── Webhook Hooks ──────────────────────────────────────────────────
+
+export function useSandboxWebhooks(
+    sessionId: string | undefined
+): UseQueryResult<{ webhooks: SandboxWebhookDef[] }, Error> {
+    const orgId = useOrganizationId()
+
+    return useQuery({
+        queryKey: [...SANDBOX_WEBHOOKS_KEY, orgId, sessionId],
+        queryFn: () => listWebhooks(orgId, sessionId!),
+        enabled: !!orgId && !!sessionId,
+        refetchInterval: 5000,
+    })
+}
+
+export function useCreateWebhook(): UseMutationResult<{ webhook: SandboxWebhookDef; secret: string }, Error, CreateWebhookParams> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (params: CreateWebhookParams) =>
+            createWebhook({ ...params, tenantId: params.tenantId ?? orgId }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SANDBOX_WEBHOOKS_KEY })
+        },
+    })
+}
+
+export function useDeleteWebhook(): UseMutationResult<{ success: boolean }, Error, string> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (webhookId: string) => deleteWebhook(orgId, webhookId),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SANDBOX_WEBHOOKS_KEY })
+        },
+    })
+}
+
+// ─── Events SSE Hook ────────────────────────────────────────────────
+
+export function useSandboxEventsStream(sandboxId: string | undefined) {
+    const [events, setEvents] = useState<SandboxEvent[]>([])
+    const [isStreaming, setIsStreaming] = useState(false)
+    const abortRef = useRef<AbortController | null>(null)
+
+    const start = useCallback(() => {
+        if (!sandboxId || isStreaming) return
+
+        setIsStreaming(true)
+        const baseUrl = getApiBaseUrl()
+        const url = `${baseUrl}/v1/sandbox/${sandboxId}/events/stream`
+        const controller = new AbortController()
+        abortRef.current = controller
+
+        ;(async () => {
+            try {
+                const response = await fetch(url, { signal: controller.signal })
+                if (!response.ok || !response.body) {
+                    setIsStreaming(false)
+                    return
+                }
+
+                const reader = response.body.getReader()
+                const decoder = new TextDecoder()
+                let buffer = ''
+
+                while (true) {
+                    const { done, value } = await reader.read()
+                    if (done) break
+
+                    buffer += decoder.decode(value, { stream: true })
+                    const lines = buffer.split('\n')
+                    buffer = lines.pop() ?? ''
+
+                    let currentEvent = ''
+                    for (const line of lines) {
+                        if (line.startsWith('event: ')) {
+                            currentEvent = line.slice(7).trim()
+                            continue
+                        }
+                        if (!line.startsWith('data: ')) continue
+                        if (currentEvent === 'error') {
+                            currentEvent = ''
+                            continue
+                        }
+                        currentEvent = ''
+                        const jsonStr = line.slice(6).trim()
+                        if (!jsonStr) continue
+
+                        try {
+                            const parsed = snakeToCamel<SandboxEvent>(JSON.parse(jsonStr))
+                            if (parsed.eventType) {
+                                setEvents((prev) => [...prev, parsed])
+                            }
+                        } catch {
+                            // skip malformed
+                        }
+                    }
+                }
+            } catch (err) {
+                if ((err as Error).name !== 'AbortError') {
+                    console.error('Sandbox events stream error:', err)
+                }
+            } finally {
+                setIsStreaming(false)
+                abortRef.current = null
+            }
+        })()
+    }, [sandboxId, isStreaming])
+
+    const stop = useCallback(() => {
+        abortRef.current?.abort()
+    }, [])
+
+    useEffect(() => {
+        return () => {
+            abortRef.current?.abort()
+        }
+    }, [])
+
+    return { events, isStreaming, start, stop }
+}
+
+// ─── File Browsing ──────────────────────────────────────────────────
+
+const SANDBOX_FILES_KEY = ['sandbox-files']
+
+export function useSandboxFiles(
+    sessionId: string | undefined,
+    path: string,
+    enabled = true
+): UseQueryResult<SandboxFileInfo[], Error> {
+    return useQuery({
+        queryKey: [...SANDBOX_FILES_KEY, sessionId, path],
+        queryFn: () => listSandboxFiles(sessionId!, path),
+        enabled: !!sessionId && enabled,
+        staleTime: 30_000,
     })
 }
 
@@ -195,11 +545,16 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
     const [stats, setStats] = useState<SandboxStats[]>([])
     const [isStreaming, setIsStreaming] = useState(false)
     const abortRef = useRef<AbortController | null>(null)
+    // Use a ref to track streaming state so `start` never reads a stale
+    // React state value from its closure (state updates are batched).
+    const streamingRef = useRef(false)
 
     const start = useCallback(() => {
-        if (!sessionId || isStreaming) return
+        if (!sessionId || streamingRef.current) return
 
+        streamingRef.current = true
         setIsStreaming(true)
+        setStats([])
         const baseUrl = getApiBaseUrl()
         const url = `${baseUrl}/v1/sandbox/${sessionId}/stats/stream`
         const controller = new AbortController()
@@ -209,6 +564,7 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
             try {
                 const response = await fetch(url, { signal: controller.signal })
                 if (!response.ok || !response.body) {
+                    streamingRef.current = false
                     setIsStreaming(false)
                     return
                 }
@@ -260,19 +616,23 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
                     console.error('Sandbox stats stream error:', err)
                 }
             } finally {
+                streamingRef.current = false
                 setIsStreaming(false)
                 abortRef.current = null
             }
         })()
-    }, [sessionId, isStreaming])
+    }, [sessionId])
 
     const stop = useCallback(() => {
         abortRef.current?.abort()
+        // Synchronously clear the ref so a subsequent start() won't be blocked.
+        streamingRef.current = false
     }, [])
 
     useEffect(() => {
         return () => {
             abortRef.current?.abort()
+            streamingRef.current = false
         }
     }, [])
 

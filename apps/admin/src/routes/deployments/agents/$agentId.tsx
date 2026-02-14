@@ -1,11 +1,8 @@
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
-import { useAgent, useSessions, useCreateSession } from '@/hooks/deployments/use-agents'
-import { AgentFormDialog, SessionsList } from '@/components/deployments/agents'
+import { createFileRoute, Link } from '@tanstack/react-router'
+import { useAgent, useSessions } from '@/hooks/deployments/use-agents'
+import { SessionsList } from '@/components/deployments/agents'
 import { Loader } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-const { Button } = ui
 
 export const Route = createFileRoute('/deployments/agents/$agentId')({
     component: AgentDetailPage,
@@ -15,23 +12,6 @@ function AgentDetailPage() {
     const { agentId } = Route.useParams()
     const { data: agent, isLoading, error } = useAgent(agentId)
     const { data: sessions = [] } = useSessions({ agentId })
-    const createSessionMutation = useCreateSession()
-    const navigate = useNavigate()
-    const [editOpen, setEditOpen] = useState(false)
-
-    const handleNewSession = () => {
-        createSessionMutation.mutate(
-            { agentId },
-            {
-                onSuccess: (response) => {
-                    const newSessionId = response.session?.id
-                    if (newSessionId) {
-                        navigate({ to: '/deployments/agents/sessions/$sessionId', params: { sessionId: newSessionId } })
-                    }
-                },
-            },
-        )
-    }
 
     if (isLoading) {
         return (
@@ -55,26 +35,12 @@ function AgentDetailPage() {
     return (
         <div className="flex flex-col h-full w-full">
             <div className="flex-1 overflow-y-auto p-4 space-y-6">
-                {/* Header actions */}
-                <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                        <span className="text-sm font-medium text-white">{agent.name}</span>
-                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${agent.enabled ? 'bg-green-500/20 text-green-300' : 'bg-gray-500/20 text-gray-400'}`}>
-                            {agent.enabled ? 'Enabled' : 'Disabled'}
-                        </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <Button
-                            size="sm"
-                            onClick={handleNewSession}
-                            disabled={createSessionMutation.isPending || !agent.enabled}
-                        >
-                            {createSessionMutation.isPending ? 'Creating...' : 'New Session'}
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
-                            Edit
-                        </Button>
-                    </div>
+                {/* Agent status */}
+                <div className="flex items-center gap-3">
+                    <span className="text-sm font-medium text-white">{agent.name}</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${agent.enabled ? 'bg-green-500/20 text-green-300' : 'bg-gray-500/20 text-gray-400'}`}>
+                        {agent.enabled ? 'Enabled' : 'Disabled'}
+                    </span>
                 </div>
                 {/* Config panel */}
                 <div className="grid grid-cols-2 gap-4">
@@ -118,12 +84,6 @@ function AgentDetailPage() {
                     )}
                 </div>
             </div>
-
-            <AgentFormDialog
-                open={editOpen}
-                onOpenChange={setEditOpen}
-                agent={agent}
-            />
         </div>
     )
 }

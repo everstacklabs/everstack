@@ -10,7 +10,22 @@ const { Collapsible, CollapsibleContent, CollapsibleTrigger } = ui
 export const SANDBOX_TOOLS = new Set([
     'sandbox_execute', 'sandbox_shell',
     'sandbox_write_file', 'sandbox_read_file', 'sandbox_list_files',
+    'sandbox_expose_port', 'sandbox_unexpose_port', 'sandbox_list_ports',
+    'sandbox_list_templates', 'sandbox_set_template',
 ])
+
+export const SANDBOX_TOOL_LABELS: Record<string, string> = {
+    sandbox_execute: 'Terminal',
+    sandbox_shell: 'Terminal',
+    sandbox_write_file: 'Write File',
+    sandbox_read_file: 'Read File',
+    sandbox_list_files: 'List Files',
+    sandbox_expose_port: 'Expose Port',
+    sandbox_unexpose_port: 'Close Port',
+    sandbox_list_ports: 'List Ports',
+    sandbox_list_templates: 'List Templates',
+    sandbox_set_template: 'Set Template',
+}
 
 const SPAWN_TOOLS = new Set(['spawn_agent'])
 const MEMORY_TOOLS = new Set(['memory_store', 'memory_query', 'memory_search'])
@@ -26,6 +41,7 @@ interface ToolCallCardProps {
     sandboxId?: string
     sandboxExitCode?: number
     sandboxDurationMs?: number
+    sandboxParentDurationMs?: number
     sessionId?: string
 }
 
@@ -65,12 +81,14 @@ function SandboxBanner({
     sandboxId,
     sandboxExitCode,
     sandboxDurationMs,
+    sandboxParentDurationMs,
     sessionId,
     status,
 }: {
     sandboxId: string
     sandboxExitCode?: number
     sandboxDurationMs?: number
+    sandboxParentDurationMs?: number
     sessionId?: string
     status?: 'running' | 'done' | 'failed'
 }) {
@@ -96,10 +114,14 @@ function SandboxBanner({
             {sandboxDurationMs != null && sandboxDurationMs > 0 && (
                 <span className="text-white/30">{sandboxDurationMs}ms</span>
             )}
+            {sandboxParentDurationMs != null && sandboxParentDurationMs > 0 && (
+                <span className="text-white/30">total {sandboxParentDurationMs}ms</span>
+            )}
             {sessionId && (
                 <Link
                     to="/deployments/sandboxes"
                     search={{ tab: 'logs', sessionId }}
+                    target="_blank"
                     className="ml-auto flex items-center gap-1 text-cyan-400/70 hover:text-cyan-300 transition-colors"
                 >
                     View Sandbox <ExternalLink className="w-2.5 h-2.5" />
@@ -192,6 +214,65 @@ function SandboxArgs({ args, toolName }: { args: string; toolName: string }) {
             {Object.keys(rest).length > 0 && (
                 <GenericJson text={JSON.stringify(rest, null, 2)} label="Options" />
             )}
+        </div>
+    )
+}
+
+/** Render port tool arguments: show port number and protocol */
+function PortArgs({ args, toolName }: { args: string; toolName: string }) {
+    const parsed = tryParseJson(args)
+    if (!parsed) return <GenericJson text={args} />
+
+    const port = parsed.port
+    const protocol = parsed.protocol
+
+    return (
+        <div className="space-y-2">
+            {port != null && (
+                <div className="flex items-center gap-2">
+                    <span className="text-[10px] uppercase tracking-wider text-white/30">Port</span>
+                    <code className="text-[11px] font-mono text-cyan-300/90 px-1.5 py-0.5 rounded bg-cyan-500/10">{port}</code>
+                    {protocol && protocol !== 'tcp' && (
+                        <span className="text-[10px] font-mono text-white/30">{protocol}</span>
+                    )}
+                </div>
+            )}
+            {toolName === 'sandbox_list_ports' && (
+                <p className="text-[11px] text-white/40">Listing all exposed ports</p>
+            )}
+        </div>
+    )
+}
+
+/** Render port exposure result: show URL as clickable link */
+function PortResult({ result }: { result: string }) {
+    const urlMatch = result.match(/(https?:\/\/\S+)/)
+    if (urlMatch) {
+        return (
+            <div>
+                <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Exposed URL</div>
+                <div className="flex items-center gap-2 rounded-md bg-cyan-500/8 border border-cyan-500/15 px-3 py-2">
+                    <ExternalLink className="w-3.5 h-3.5 text-cyan-400/70 shrink-0" />
+                    <a
+                        href={urlMatch[1]}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-mono text-cyan-300 hover:text-cyan-200 underline underline-offset-2 decoration-cyan-500/30 hover:decoration-cyan-400/50 transition-colors break-all"
+                    >
+                        {urlMatch[1]}
+                    </a>
+                </div>
+            </div>
+        )
+    }
+
+    // Fallback: plain text result (e.g. unexpose confirmation, list output)
+    return (
+        <div>
+            <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Result</div>
+            <div className="rounded-md bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
+                <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all">{result}</pre>
+            </div>
         </div>
     )
 }
@@ -430,11 +511,13 @@ export function ToolCallCard({
     sandboxId,
     sandboxExitCode,
     sandboxDurationMs,
+    sandboxParentDurationMs,
     sessionId,
 }: ToolCallCardProps) {
     const [open, setOpen] = useState(false)
 
     const isSandbox = SANDBOX_TOOLS.has(toolName)
+    const isPortTool = toolName === 'sandbox_expose_port' || toolName === 'sandbox_unexpose_port' || toolName === 'sandbox_list_ports'
     const isSpawn = SPAWN_TOOLS.has(toolName)
     const isMemory = MEMORY_TOOLS.has(toolName)
 
@@ -482,7 +565,7 @@ export function ToolCallCard({
                 >
                     {statusIndicator}
                     {toolIcon}
-                    <span className="text-xs font-mono text-white/40">{toolName}</span>
+                    <span className="text-xs font-mono text-white/40">{SANDBOX_TOOL_LABELS[toolName] ?? toolName}</span>
                     {toolDurationMs != null && toolDurationMs > 0 && (
                         <span className="text-[10px] text-white/20 ml-auto">{toolDurationMs}ms</span>
                     )}
@@ -501,6 +584,7 @@ export function ToolCallCard({
                     sandboxId={sandboxId}
                     sandboxExitCode={sandboxExitCode}
                     sandboxDurationMs={sandboxDurationMs}
+                    sandboxParentDurationMs={sandboxParentDurationMs}
                     sessionId={sessionId}
                     status={status}
                 />
@@ -509,6 +593,7 @@ export function ToolCallCard({
                 <div className="mt-1 rounded-md bg-brand-main-900/40 border border-brand-main-800/20 p-3 space-y-3 text-xs">
                     {/* Arguments */}
                     {toolArgs && (
+                        isPortTool ? <PortArgs args={toolArgs} toolName={toolName} /> :
                         isSandbox ? <SandboxArgs args={toolArgs} toolName={toolName} /> :
                         isSpawn ? <SpawnArgs args={toolArgs} /> :
                         isMemory ? <MemoryArgs args={toolArgs} /> :
@@ -517,6 +602,7 @@ export function ToolCallCard({
 
                     {/* Result */}
                     {toolResult && (
+                        isPortTool ? <PortResult result={toolResult} /> :
                         isSandbox ? <SandboxResult result={toolResult} /> :
                         isSpawn ? <SpawnResult result={toolResult} /> :
                         isMemory ? <MemoryResult result={toolResult} /> :

@@ -4,8 +4,8 @@ family: "claude-3"
 status: "stable"
 
 cost:
-  input_per_1k: 0.003
-  output_per_1k: 0.015
+  input_per_1k: 0.015
+  output_per_1k: 0.075
 
 limits:
   max_tokens: 200000

@@ -18,6 +18,30 @@ export function getApiBaseUrl(): string {
     // In development, always use explicit env var if provided
     const explicit = env.VITE_API_BASE_URL
     if (explicit) {
+        // Guard against cross-site cookie auth breakage:
+        // when the app is opened on a remote host but API is hardcoded to localhost.
+        if (typeof window !== "undefined" && window.location) {
+            try {
+                const explicitUrl = new URL(explicit)
+                const pageHost = window.location.hostname.toLowerCase()
+                const explicitHost = explicitUrl.hostname.toLowerCase()
+                const explicitIsLocal =
+                    explicitHost === "localhost" ||
+                    explicitHost === "127.0.0.1" ||
+                    explicitHost === "::1"
+                const pageIsLocal =
+                    pageHost === "localhost" ||
+                    pageHost === "127.0.0.1" ||
+                    pageHost === "::1"
+
+                if (explicitIsLocal && !pageIsLocal) {
+                    return `${window.location.protocol}//${window.location.host}`
+                }
+            } catch {
+                // If explicit isn't a valid URL, keep existing behavior and return it.
+            }
+        }
+
         return explicit
     }
 

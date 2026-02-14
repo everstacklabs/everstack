@@ -12,6 +12,7 @@ dayjs.extend(relativeTime)
 
 export function UsagePage() {
     const refreshMutation = useRefreshLicense()
+    const { isLocked, isSpendBlocked, isExpiringSoon, isTrialExpiringSoon } = useLicenseInfo()
 
     const handleRefresh = () => {
         refreshMutation.mutate()

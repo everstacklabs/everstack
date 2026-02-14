@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -34,8 +35,14 @@ func (e *Embedder) Embed(ctx context.Context, model, text string) ([]float32, er
 	return texts[0], nil
 }
 
-// EmbedBatch generates embeddings for multiple texts.
+// EmbedBatch generates embeddings for multiple texts concurrently.
+// It fans out up to 10 concurrent embedding requests to maximize throughput
+// while preserving the order of results.
 func (e *Embedder) EmbedBatch(ctx context.Context, model string, texts []string) ([][]float32, error) {
+	if len(texts) == 0 {
+		return nil, nil
+	}
+
 	// Resolve provider via router
 	provider, route, err := e.router.Resolve(model)
 	if err != nil {
@@ -47,29 +54,62 @@ func (e *Embedder) EmbedBatch(ctx context.Context, model string, texts []string)
 		resolvedModel = route.ModelName
 	}
 
-	// Generate embeddings for each text via the provider's Embed method.
-	// The gateway EmbeddingsRequest accepts a single input string, so we
-	// call Embed once per text.
-	embeddings := make([][]float32, 0, len(texts))
+	// Pre-allocate results slice to preserve ordering.
+	embeddings := make([][]float32, len(texts))
 
-	for _, text := range texts {
-		req := gw.EmbeddingsRequest{
-			Model: resolvedModel,
-			Input: text,
-		}
+	// Use a cancelable context so we can abort remaining goroutines on first error.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
-		resp, err := provider.Embed(ctx, req)
-		if err != nil {
-			return nil, fmt.Errorf("embedding request failed: %w", err)
-		}
+	// Channel-based semaphore limits concurrency to 10.
+	sem := make(chan struct{}, 10)
 
-		// Convert []float64 to []float32
-		f32 := make([]float32, len(resp.Embedding))
-		for j, v := range resp.Embedding {
-			f32[j] = float32(v)
-		}
+	var wg sync.WaitGroup
+	var firstErr error
+	var errOnce sync.Once
 
-		embeddings = append(embeddings, f32)
+	for i, text := range texts {
+		wg.Add(1)
+		go func(idx int, t string) {
+			defer wg.Done()
+
+			// Acquire semaphore slot.
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				errOnce.Do(func() { firstErr = ctx.Err() })
+				return
+			}
+
+			req := gw.EmbeddingsRequest{
+				Model: resolvedModel,
+				Input: t,
+			}
+
+			resp, err := provider.Embed(ctx, req)
+			if err != nil {
+				errOnce.Do(func() {
+					firstErr = fmt.Errorf("embedding request failed: %w", err)
+					cancel()
+				})
+				return
+			}
+
+			// Convert []float64 to []float32
+			f32 := make([]float32, len(resp.Embedding))
+			for j, v := range resp.Embedding {
+				f32[j] = float32(v)
+			}
+
+			embeddings[idx] = f32
+		}(i, text)
+	}
+
+	wg.Wait()
+
+	if firstErr != nil {
+		return nil, firstErr
 	}
 
 	if len(embeddings) > 0 {

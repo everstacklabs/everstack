@@ -68,3 +68,22 @@ export {
     parseModelId,
     providers,
 } from "./models.js";
+
+// Memory types
+export type {
+    AddDocumentsParams,
+    AddDocumentsResponse,
+    AnalyticsBucket,
+    AnalyticsSummary,
+    CollectionStat,
+    CreateCollectionParams,
+    CreateCollectionResponse,
+    DeleteCollectionResponse,
+    DeleteDocumentResponse,
+    DocumentInput,
+    ListCollectionsResponse,
+    MemoryCollection,
+    QueryParams,
+    QueryResponse,
+    SearchResult,
+} from "./memory.js";

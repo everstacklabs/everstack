@@ -262,6 +262,9 @@ message AgentEvent {
   string fallback_from_model = 23;
   string fallback_to_model = 24;
   int32 fallback_attempt = 25;
+
+  // User input (ask_user) fields
+  string user_input_id = 26;
 }
 
 message SteerSessionRequest {
@@ -389,6 +392,23 @@ message SandboxInstance {
   google.protobuf.Struct config = 8;
   google.protobuf.Timestamp created_at = 9;
   google.protobuf.Timestamp expires_at = 10;
+  // destroy_reason indicates why the sandbox was destroyed: manual, expired, error, system.
+  string destroy_reason = 11;
+  // Friendly name for the sandbox (if set).
+  string name = 12;
+
+  // Git source info (Phase 2)
+  string git_repo_url = 20;
+  string git_branch = 21;
+  string git_commit_sha = 22;
+
+  // Lifecycle state (Phase 3): running, stopping, stopped, reviving, terminating, terminated, failed
+  string lifecycle_state = 30;
+  google.protobuf.Timestamp revivable_until = 31;
+  google.protobuf.Timestamp stopped_at = 32;
+
+  // SSH info (Phase 4)
+  bool ssh_enabled = 40;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -431,6 +451,19 @@ message SandboxOverview {
   double max_cpu = 5;
   int64 max_memory_mb = 6;
   bool healthy = 7;
+  // Aggregate resource usage across all running instances.
+  double aggregate_cpu_percent = 8;
+  int64 aggregate_memory_usage = 9;
+  int64 aggregate_memory_limit = 10;
+  double aggregate_memory_percent = 11;
+  int64 aggregate_network_rx_bytes = 12;
+  int64 aggregate_network_tx_bytes = 13;
+  int64 aggregate_block_read = 14;
+  int64 aggregate_block_write = 15;
+  int32 aggregate_pids = 16;
+  // Execution metrics from the database.
+  int32 total_executions = 17;
+  double avg_execution_duration_ms = 18;
 }
 
 message CreateSandboxRequest {
@@ -442,6 +475,21 @@ message CreateSandboxRequest {
   int64 disk_mb = 6;
   int32 timeout_seconds = 7;
   string network_mode = 8;
+  // Idle retention in seconds. 0 means no expiration (pro/enterprise).
+  // When omitted, the server resolves retention from the tenant's plan tier.
+  int32 idle_retention_seconds = 9;
+  // If set, use template config as base. Individual fields override template defaults.
+  string template_id = 10;
+  // Optional friendly name for the sandbox.
+  string name = 11;
+
+  // Git import fields (Phase 2)
+  string git_repo_url = 20;
+  string git_branch = 21;
+  int64 git_installation_id = 22;
+
+  // SSH toggle (Phase 4)
+  bool ssh_enabled = 30;
 }
 
 message CreateSandboxResponse {
@@ -454,6 +502,8 @@ message CreateSandboxResponse {
   string image = 7;
   string created_at = 8;
   string expires_at = 9;
+  // Friendly name for the sandbox (if set).
+  string name = 10;
 }
 
 message GetSandboxOverviewRequest {
@@ -557,4 +607,515 @@ message ListSpawnNodesRequest {
 message ListSpawnNodesResponse {
   repeated SpawnTreeNode nodes = 1;
   int32 total = 2;
+}
+
+// --- Sandbox Recreate ---
+
+message RecreateSandboxRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;  // ID of the expired sandbox to clone config from
+  string session_id = 3;  // New session ID (optional, auto-generated if empty)
+}
+
+// --- Sandbox Templates (read-only, code-defined catalog) ---
+
+message SandboxTemplate {
+  string id = 1;
+  string name = 2;
+  string slug = 3;
+  string description = 4;
+  string icon = 5;
+  string icon_color = 6;
+  string image = 7;
+  double cpu_limit = 8;
+  int64 memory_mb = 9;
+  int64 disk_mb = 10;
+  int32 timeout_seconds = 11;
+  string network_mode = 12;
+  map<string, string> env_vars = 13;
+  string work_dir = 14;
+  repeated string tags = 15;
+}
+
+message ListSandboxTemplatesRequest {}
+
+message ListSandboxTemplatesResponse {
+  repeated SandboxTemplate templates = 1;
+}
+
+message GetSandboxTemplateRequest {
+  string template_id = 1;  // ID or slug
+}
+
+message GetSandboxTemplateResponse {
+  SandboxTemplate template = 1;
+}
+
+// --- Sandbox Events (Timeline) ---
+
+message SandboxEvent {
+  int64 id = 1;
+  string sandbox_id = 2;
+  string session_id = 3;
+  string tenant_id = 4;
+  string event_type = 5;
+  string message = 6;
+  google.protobuf.Struct metadata = 7;
+  int64 duration_ms = 8;
+  string error = 9;
+  google.protobuf.Timestamp created_at = 10;
+}
+
+message ListSandboxEventsRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+  optional string event_type = 3;
+  optional int32 limit = 4;
+  optional int32 offset = 5;
+}
+
+message ListSandboxEventsResponse {
+  repeated SandboxEvent events = 1;
+  int32 total = 2;
+}
+
+// --- Sandbox Port Exposure ---
+
+message SandboxPortMapping {
+  int64 id = 1;
+  string sandbox_id = 2;
+  int32 port = 3;
+  string protocol = 4;
+  string subdomain = 5;
+  string url = 6;
+  string status = 7;
+  google.protobuf.Timestamp created_at = 8;
+}
+
+message ExposePortRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+  int32 port = 3;
+  string protocol = 4;
+}
+
+message ExposePortResponse {
+  SandboxPortMapping mapping = 1;
+}
+
+message UnexposePortRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+  int32 port = 3;
+}
+
+message UnexposePortResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message ListExposedPortsRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+}
+
+message ListExposedPortsResponse {
+  repeated SandboxPortMapping ports = 1;
+}
+
+// --- Sandbox Crons ---
+
+message SandboxCron {
+  int64 id = 1;
+  string tenant_id = 2;
+  string sandbox_id = 3;
+  string session_id = 4;
+  string name = 5;
+  string schedule = 6;
+  string command = 7;
+  string work_dir = 8;
+  int32 timeout_seconds = 9;
+  bool enabled = 10;
+  google.protobuf.Timestamp last_run_at = 11;
+  google.protobuf.Timestamp next_run_at = 12;
+  int32 run_count = 13;
+  int32 error_count = 14;
+  string last_error = 15;
+  bool auto_recreate = 16;
+  google.protobuf.Struct sandbox_config = 17;
+  google.protobuf.Timestamp created_at = 18;
+  google.protobuf.Timestamp updated_at = 19;
+}
+
+message CreateCronRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+  string session_id = 3;
+  string name = 4;
+  string schedule = 5;
+  string command = 6;
+  string work_dir = 7;
+  int32 timeout_seconds = 8;
+  bool auto_recreate = 9;
+  google.protobuf.Struct sandbox_config = 10;
+}
+
+message CreateCronResponse {
+  SandboxCron cron = 1;
+}
+
+message UpdateCronRequest {
+  string tenant_id = 1;
+  int64 id = 2;
+  optional string name = 3;
+  optional string schedule = 4;
+  optional string command = 5;
+  optional bool enabled = 6;
+  optional int32 timeout_seconds = 7;
+}
+
+message UpdateCronResponse {
+  SandboxCron cron = 1;
+}
+
+message DeleteCronRequest {
+  string tenant_id = 1;
+  int64 id = 2;
+}
+
+message DeleteCronResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message ListCronsRequest {
+  string tenant_id = 1;
+  optional string sandbox_id = 2;
+  optional int32 limit = 3;
+  optional int32 offset = 4;
+}
+
+message ListCronsResponse {
+  repeated SandboxCron crons = 1;
+  int32 total = 2;
+}
+
+// --- Sandbox Webhooks ---
+
+message SandboxWebhookDef {
+  int64 id = 1;
+  string tenant_id = 2;
+  string sandbox_id = 3;
+  string session_id = 4;
+  string name = 5;
+  string path = 6;
+  string url = 7;
+  string command = 8;
+  string work_dir = 9;
+  int32 timeout_seconds = 10;
+  bool enabled = 11;
+  int32 rate_limit_rpm = 12;
+  google.protobuf.Timestamp last_triggered_at = 13;
+  int32 trigger_count = 14;
+  int32 error_count = 15;
+  string last_error = 16;
+  bool auto_recreate = 17;
+  google.protobuf.Struct sandbox_config = 18;
+  google.protobuf.Timestamp created_at = 19;
+  google.protobuf.Timestamp updated_at = 20;
+}
+
+message CreateWebhookRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+  string session_id = 3;
+  string name = 4;
+  string path = 5;
+  string command = 6;
+  string work_dir = 7;
+  int32 timeout_seconds = 8;
+  int32 rate_limit_rpm = 9;
+  bool auto_recreate = 10;
+  google.protobuf.Struct sandbox_config = 11;
+}
+
+message CreateWebhookResponse {
+  SandboxWebhookDef webhook = 1;
+  string secret = 2;
+}
+
+message DeleteWebhookRequest {
+  string tenant_id = 1;
+  int64 id = 2;
+}
+
+message DeleteWebhookResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message ListWebhooksRequest {
+  string tenant_id = 1;
+  optional string sandbox_id = 2;
+  optional int32 limit = 3;
+  optional int32 offset = 4;
+}
+
+message ListWebhooksResponse {
+  repeated SandboxWebhookDef webhooks = 1;
+  int32 total = 2;
+}
+
+// --- Sandbox Triggers (shared history for cron + webhook) ---
+
+message SandboxTrigger {
+  int64 id = 1;
+  string trigger_type = 2;
+  int64 trigger_id = 3;
+  string sandbox_id = 4;
+  string execution_id = 5;
+  string status = 6;
+  string error = 7;
+  int64 duration_ms = 8;
+  string webhook_method = 9;
+  google.protobuf.Struct webhook_headers = 10;
+  string webhook_body = 11;
+  google.protobuf.Timestamp created_at = 12;
+}
+
+message ListTriggersRequest {
+  string tenant_id = 1;
+  optional string sandbox_id = 2;
+  optional string trigger_type = 3;
+  optional int32 limit = 4;
+  optional int32 offset = 5;
+}
+
+message ListTriggersResponse {
+  repeated SandboxTrigger triggers = 1;
+  int32 total = 2;
+}
+
+// --- Sandbox Port Detection ---
+
+message DetectedPort {
+  int32 port = 1;
+  string protocol = 2;   // "tcp" or "tcp6"
+  string address = 3;    // "0.0.0.0", "127.0.0.1", "::"
+  int32 pid = 4;
+  string process = 5;
+  bool is_exposed = 6;   // true if already exposed via ExposePort
+}
+
+message DetectListeningPortsRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+}
+
+message DetectListeningPortsResponse {
+  repeated DetectedPort ports = 1;
+}
+
+// --- Memory Setup ---
+
+message SetupMemoryRequest {}
+
+message SetupMemoryResponse {
+  bool success = 1;
+  string message = 2;
+  string backend = 3;
+}
+
+// --- GitHub Integration ---
+
+message GitHubInstallation {
+  int64 id = 1;
+  string tenant_id = 2;
+  int64 installation_id = 3;
+  string account_login = 4;
+  string account_type = 5;
+  int64 app_id = 6;
+  string repository_selection = 7;
+  string status = 8;
+  string installed_by = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+message ListGitHubInstallationsRequest {
+  string tenant_id = 1;
+}
+
+message ListGitHubInstallationsResponse {
+  repeated GitHubInstallation installations = 1;
+}
+
+message RemoveGitHubInstallationRequest {
+  string tenant_id = 1;
+  int64 installation_id = 2;
+}
+
+message RemoveGitHubInstallationResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message LinkGitHubInstallationRequest {
+  string tenant_id = 1;
+  int64 installation_id = 2;
+}
+
+message LinkGitHubInstallationResponse {
+  GitHubInstallation installation = 1;
+}
+
+message GitHubRepository {
+  int64 id = 1;
+  string name = 2;
+  string full_name = 3;
+  string description = 4;
+  bool private = 5;
+  string default_branch = 6;
+  string language = 7;
+  int32 size_kb = 8;
+  string html_url = 9;
+}
+
+message ListGitHubRepositoriesRequest {
+  string tenant_id = 1;
+  int64 installation_id = 2;
+  optional string query = 3;
+  optional int32 page = 4;
+  optional int32 per_page = 5;
+}
+
+message ListGitHubRepositoriesResponse {
+  repeated GitHubRepository repositories = 1;
+  int32 total = 2;
+}
+
+message GitHubBranch {
+  string name = 1;
+  bool protected = 2;
+  string commit_sha = 3;
+}
+
+message ListGitHubBranchesRequest {
+  string tenant_id = 1;
+  int64 installation_id = 2;
+  string owner = 3;
+  string repo = 4;
+  optional int32 page = 5;
+  optional int32 per_page = 6;
+}
+
+message ListGitHubBranchesResponse {
+  repeated GitHubBranch branches = 1;
+}
+
+// --- Sandbox Lifecycle ---
+
+message StopSandboxRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+}
+
+message StopSandboxResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message ReviveSandboxRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+}
+
+message ReviveSandboxResponse {
+  SandboxInstance instance = 1;
+}
+
+message TerminateSandboxRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+}
+
+message TerminateSandboxResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// --- SSH Key Management ---
+
+message SSHKey {
+  int64 id = 1;
+  string user_id = 2;
+  string name = 3;
+  string fingerprint = 4;
+  string key_type = 5;
+  google.protobuf.Timestamp last_used_at = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+message AddSSHKeyRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  string name = 3;
+  string public_key = 4;
+}
+
+message AddSSHKeyResponse {
+  SSHKey key = 1;
+}
+
+message ListSSHKeysRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+}
+
+message ListSSHKeysResponse {
+  repeated SSHKey keys = 1;
+}
+
+message DeleteSSHKeyRequest {
+  string tenant_id = 1;
+  int64 key_id = 2;
+}
+
+message DeleteSSHKeyResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message GrantSandboxSSHAccessRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+  string user_id = 3;
+  string granted_by = 4;
+}
+
+message GrantSandboxSSHAccessResponse {
+  bool success = 1;
+}
+
+message RevokeSandboxSSHAccessRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+  string user_id = 3;
+}
+
+message RevokeSandboxSSHAccessResponse {
+  bool success = 1;
+}
+
+message GetSandboxSSHInfoRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+}
+
+message GetSandboxSSHInfoResponse {
+  bool enabled = 1;
+  string connection_string = 2;
+  string host = 3;
+  int32 port = 4;
+  string host_fingerprint = 5;
 }

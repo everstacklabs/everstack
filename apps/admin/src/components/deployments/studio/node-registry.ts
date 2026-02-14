@@ -69,6 +69,11 @@ export const defaultAgentConfig = () => ({
   maxToolCallsPerTurn: 10,
   turnTimeout: '5m',
   contextMode: 'inherit' as const,
+  memoryEnabled: false,
+  memoryCollection: 'default',
+  memoryTopK: 5,
+  memoryMinScore: 0,
+  memoryStoreResponses: false,
 })
 
 export const defaultFunctionConfig = () => ({
@@ -107,6 +112,16 @@ export const defaultWebhookConfig = () => ({
 export const defaultIfElseConfig = () => ({
   conditionType: 'expression' as const,
   conditionExpression: '',
+})
+
+export const defaultMemoryConfig = () => ({
+  operation: 'query' as const,
+  collection: 'default',
+  contentSource: 'input' as const,
+  chunkSize: 512,
+  topK: 5,
+  minScore: 0,
+  outputVariable: 'memory_results',
 })
 
 // Node type metadata registry - all 14 types
@@ -270,6 +285,18 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     ],
     defaultConfig: defaultWebhookConfig(),
   },
+  memory: {
+    type: 'memory',
+    label: 'Memory',
+    category: 'ai',
+    color: '#6366f1', // indigo-500
+    icon: 'lucide:brain',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultMemoryConfig(),
+  },
   ifElse: {
     type: 'ifElse',
     label: 'If/Else',
@@ -354,6 +381,7 @@ export function getDefaultConfig(type: StudioNodeType) {
     httpRequest: defaultHttpRequestConfig,
     webhook: defaultWebhookConfig,
     ifElse: defaultIfElseConfig,
+    memory: defaultMemoryConfig,
     response: defaultResponseConfig,
   }
   return fns[type]()

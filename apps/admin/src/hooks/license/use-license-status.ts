@@ -57,6 +57,8 @@ export interface NormalizedLicenseStatus {
             required_tier: string
             locked_reason: string
         }>
+        spend_blocked: boolean
+        spend_blocked_reason: string
     }
     // Available features from license service (tier-evaluated)
     availableFeatures: AvailableFeatures
@@ -143,6 +145,7 @@ export function useLicenseInfo() {
 
     // Compute helpful derived values
     const isLocked = data?.gateway?.locked ?? false
+    const isSpendBlocked = data?.gateway?.spend_blocked ?? false
 
     const expiresAtMs = data?.license?.expires_at
         ? new Date(data.license.expires_at).getTime()
@@ -165,6 +168,7 @@ export function useLicenseInfo() {
         ...query,
         // Computed properties
         isLocked,
+        isSpendBlocked,
         isExpiringSoon,
         isTrialExpiringSoon,
         usagePercentages,

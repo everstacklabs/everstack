@@ -10,7 +10,7 @@ export interface TopbarActionBase {
 // Button action - simple onClick handlers
 export interface ButtonAction extends TopbarActionBase {
     type: 'button'
-    icon: Icon | React.ReactNode
+    icon?: Icon | React.ReactNode
     variant: string
     onClick: (setDialogOpen: (open: boolean) => void) => () => void
 }

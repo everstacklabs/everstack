@@ -20,6 +20,19 @@ export interface SandboxOverview {
     maxCpu: number
     maxMemoryMb: number
     healthy: boolean
+    // Aggregate resource usage across all running instances
+    aggregateCpuPercent: number
+    aggregateMemoryUsage: number
+    aggregateMemoryLimit: number
+    aggregateMemoryPercent: number
+    aggregateNetworkRxBytes: number
+    aggregateNetworkTxBytes: number
+    aggregateBlockRead: number
+    aggregateBlockWrite: number
+    aggregatePids: number
+    // Execution metrics
+    totalExecutions: number
+    avgExecutionDurationMs: number
 }
 
 export interface SandboxInstance {
@@ -33,6 +46,36 @@ export interface SandboxInstance {
     config?: Record<string, unknown>
     createdAt: string
     expiresAt: string
+    destroyReason?: string
+    name?: string
+    // Git source info (Phase 2)
+    gitRepoUrl?: string
+    gitBranch?: string
+    gitCommitSha?: string
+    // Lifecycle state (Phase 3)
+    lifecycleState?: string
+    revivableUntil?: string
+    stoppedAt?: string
+    // SSH info (Phase 4)
+    sshEnabled?: boolean
+}
+
+export interface SandboxTemplate {
+    id: string
+    name: string
+    slug: string
+    description: string
+    icon: string
+    iconColor: string
+    image: string
+    cpuLimit: number
+    memoryMb: number
+    diskMb: number
+    timeoutSeconds: number
+    networkMode: string
+    envVars?: Record<string, string>
+    workDir: string
+    tags?: string[]
 }
 
 export interface SandboxExecution {
@@ -62,6 +105,28 @@ export interface SandboxStats {
     blockWrite: number
     pids: number
     timestamp: string
+}
+
+// ─── Sandbox File Browsing ───────────────────────────────────────────
+
+export interface SandboxFileInfo {
+    name: string
+    path: string
+    size: number
+    isDir: boolean
+}
+
+export async function listSandboxFiles(sessionId: string, path: string): Promise<SandboxFileInfo[]> {
+    const res = await fetch(
+        `${baseUrl}/v1/sandbox/${sessionId}/files?path=${encodeURIComponent(path)}`,
+        { credentials: 'include' }
+    )
+    if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data?.error?.message ?? `Failed to list files: ${res.status}`)
+    }
+    const data = await res.json()
+    return data.files ?? []
 }
 
 // ─── snake_case → camelCase (for SSE endpoints that use Go JSON) ────
@@ -113,6 +178,17 @@ function withOverviewDefaults(o: Partial<SandboxOverview> | undefined): SandboxO
         maxCpu: o?.maxCpu ?? 0,
         maxMemoryMb: o?.maxMemoryMb ?? 0,
         healthy: o?.healthy ?? false,
+        aggregateCpuPercent: o?.aggregateCpuPercent ?? 0,
+        aggregateMemoryUsage: o?.aggregateMemoryUsage ?? 0,
+        aggregateMemoryLimit: o?.aggregateMemoryLimit ?? 0,
+        aggregateMemoryPercent: o?.aggregateMemoryPercent ?? 0,
+        aggregateNetworkRxBytes: o?.aggregateNetworkRxBytes ?? 0,
+        aggregateNetworkTxBytes: o?.aggregateNetworkTxBytes ?? 0,
+        aggregateBlockRead: o?.aggregateBlockRead ?? 0,
+        aggregateBlockWrite: o?.aggregateBlockWrite ?? 0,
+        aggregatePids: o?.aggregatePids ?? 0,
+        totalExecutions: o?.totalExecutions ?? 0,
+        avgExecutionDurationMs: o?.avgExecutionDurationMs ?? 0,
     }
 }
 
@@ -213,6 +289,20 @@ export interface CreateSandboxParams {
     diskMb?: number
     timeoutSeconds?: number
     networkMode?: string
+    /** Idle retention in seconds. -1 = no expiration, 0 = use plan default. */
+    idleRetentionSeconds?: number
+    /** If set, use template config as base. Individual fields override template defaults. */
+    templateId?: string
+    /** Optional friendly name for the sandbox. */
+    name?: string
+    /** Git repo URL to import (e.g. https://github.com/owner/repo). */
+    gitRepoUrl?: string
+    /** Git branch to clone. */
+    gitBranch?: string
+    /** GitHub installation ID for private repo access. */
+    gitInstallationId?: number
+    /** Enable SSH access for this sandbox. */
+    sshEnabled?: boolean
 }
 
 export interface CreateSandboxResponse {
@@ -225,8 +315,302 @@ export interface CreateSandboxResponse {
     image: string
     createdAt: string
     expiresAt: string
+    name?: string
 }
 
 export async function createSandbox(params: CreateSandboxParams): Promise<CreateSandboxResponse> {
     return connectRPC<CreateSandboxParams, CreateSandboxResponse>('CreateSandbox', params)
+}
+
+// ─── RecreateSandbox ─────────────────────────────────────────────────
+
+export interface RecreateSandboxParams {
+    tenantId?: string
+    sandboxId: string
+    sessionId?: string
+}
+
+export async function recreateSandbox(params: RecreateSandboxParams): Promise<CreateSandboxResponse> {
+    return connectRPC<RecreateSandboxParams, CreateSandboxResponse>('RecreateSandbox', params)
+}
+
+// ─── Sandbox Templates (read-only catalog) ───────────────────────────
+
+export async function listSandboxTemplates(): Promise<SandboxTemplate[]> {
+    const resp = await connectRPC<Record<string, never>, { templates?: SandboxTemplate[] }>(
+        'ListSandboxTemplates',
+        {}
+    )
+    return resp.templates ?? []
+}
+
+export async function getSandboxTemplate(templateId: string): Promise<SandboxTemplate> {
+    const resp = await connectRPC<
+        { templateId: string },
+        { template: SandboxTemplate }
+    >('GetSandboxTemplate', { templateId })
+    return resp.template
+}
+
+// ─── Sandbox Events ──────────────────────────────────────────────────
+
+export interface SandboxEvent {
+    id: string
+    sandboxId: string
+    sessionId: string
+    tenantId: string
+    eventType: string
+    message: string
+    metadata: Record<string, unknown>
+    durationMs?: number
+    error?: string
+    createdAt: string
+}
+
+export async function listSandboxEvents(
+    tenantId: string,
+    sandboxId: string,
+    opts?: { eventType?: string; limit?: number; offset?: number }
+): Promise<{ events: SandboxEvent[]; totalCount: number }> {
+    const resp = await connectRPC<
+        { tenantId?: string; sandboxId?: string; eventType?: string; limit?: number; offset?: number },
+        { events?: SandboxEvent[]; totalCount?: number }
+    >('ListSandboxEvents', { tenantId, sandboxId, ...opts })
+    return {
+        events: resp.events ?? [],
+        totalCount: resp.totalCount ?? 0,
+    }
+}
+
+// ─── Port Exposure ──────────────────────────────────────────────────
+
+export interface SandboxPortMapping {
+    sandboxId: string
+    port: number
+    protocol: string
+    subdomain: string
+    url: string
+    status: string
+    createdAt: string
+}
+
+export async function exposePort(
+    tenantId: string,
+    sessionId: string,
+    port: number,
+    protocol?: string
+): Promise<{ mapping: SandboxPortMapping }> {
+    return connectRPC<
+        { tenantId?: string; sessionId?: string; port?: number; protocol?: string },
+        { mapping: SandboxPortMapping }
+    >('ExposePort', { tenantId, sessionId, port, protocol: protocol ?? 'tcp' })
+}
+
+export async function unexposePort(
+    tenantId: string,
+    sessionId: string,
+    port: number
+): Promise<{ success: boolean }> {
+    return connectRPC<
+        { tenantId?: string; sessionId?: string; port?: number },
+        { success: boolean }
+    >('UnexposePort', { tenantId, sessionId, port })
+}
+
+export async function listExposedPorts(
+    tenantId: string,
+    sessionId: string
+): Promise<{ mappings: SandboxPortMapping[] }> {
+    const resp = await connectRPC<
+        { tenantId?: string; sessionId?: string },
+        { mappings?: SandboxPortMapping[] }
+    >('ListExposedPorts', { tenantId, sessionId })
+    return { mappings: resp.mappings ?? [] }
+}
+
+// ─── Crons ──────────────────────────────────────────────────────────
+
+export interface SandboxCron {
+    id: string
+    tenantId: string
+    sandboxId: string
+    sessionId: string
+    name: string
+    schedule: string
+    command: string
+    workDir: string
+    timeoutSeconds: number
+    enabled: boolean
+    lastRunAt?: string
+    nextRunAt?: string
+    runCount: number
+    errorCount: number
+    lastError?: string
+    autoRecreate: boolean
+    createdAt: string
+    updatedAt: string
+}
+
+export interface CreateCronParams {
+    tenantId?: string
+    sessionId: string
+    name: string
+    schedule: string
+    command: string
+    workDir?: string
+    timeoutSeconds?: number
+    autoRecreate?: boolean
+}
+
+export async function createCron(params: CreateCronParams): Promise<{ cron: SandboxCron }> {
+    return connectRPC<CreateCronParams, { cron: SandboxCron }>('CreateCron', params)
+}
+
+export async function updateCron(params: {
+    tenantId?: string
+    cronId: string
+    name?: string
+    schedule?: string
+    command?: string
+    workDir?: string
+    timeoutSeconds?: number
+    enabled?: boolean
+    autoRecreate?: boolean
+}): Promise<{ cron: SandboxCron }> {
+    return connectRPC<typeof params, { cron: SandboxCron }>('UpdateCron', params)
+}
+
+export async function deleteCron(
+    tenantId: string,
+    cronId: string
+): Promise<{ success: boolean }> {
+    return connectRPC<
+        { tenantId?: string; cronId?: string },
+        { success: boolean }
+    >('DeleteCron', { tenantId, cronId })
+}
+
+export async function listCrons(
+    tenantId: string,
+    sessionId: string
+): Promise<{ crons: SandboxCron[] }> {
+    const resp = await connectRPC<
+        { tenantId?: string; sessionId?: string },
+        { crons?: SandboxCron[] }
+    >('ListCrons', { tenantId, sessionId })
+    return { crons: resp.crons ?? [] }
+}
+
+// ─── Webhooks ───────────────────────────────────────────────────────
+
+export interface SandboxWebhookDef {
+    id: string
+    tenantId: string
+    sandboxId: string
+    sessionId: string
+    name: string
+    path: string
+    command: string
+    workDir: string
+    timeoutSeconds: number
+    enabled: boolean
+    rateLimitRpm: number
+    lastTriggeredAt?: string
+    triggerCount: number
+    errorCount: number
+    lastError?: string
+    autoRecreate: boolean
+    createdAt: string
+    updatedAt: string
+}
+
+export interface CreateWebhookParams {
+    tenantId?: string
+    sessionId: string
+    name: string
+    path: string
+    command: string
+    workDir?: string
+    timeoutSeconds?: number
+    rateLimitRpm?: number
+    autoRecreate?: boolean
+}
+
+export async function createWebhook(params: CreateWebhookParams): Promise<{ webhook: SandboxWebhookDef; secret: string }> {
+    return connectRPC<CreateWebhookParams, { webhook: SandboxWebhookDef; secret: string }>('CreateWebhook', params)
+}
+
+export async function deleteWebhook(
+    tenantId: string,
+    webhookId: string
+): Promise<{ success: boolean }> {
+    return connectRPC<
+        { tenantId?: string; webhookId?: string },
+        { success: boolean }
+    >('DeleteWebhook', { tenantId, webhookId })
+}
+
+export async function listWebhooks(
+    tenantId: string,
+    sessionId: string
+): Promise<{ webhooks: SandboxWebhookDef[] }> {
+    const resp = await connectRPC<
+        { tenantId?: string; sessionId?: string },
+        { webhooks?: SandboxWebhookDef[] }
+    >('ListWebhooks', { tenantId, sessionId })
+    return { webhooks: resp.webhooks ?? [] }
+}
+
+// ─── Triggers ───────────────────────────────────────────────────────
+
+export interface SandboxTrigger {
+    id: string
+    triggerType: string
+    triggerId: string
+    sandboxId: string
+    executionId?: string
+    status: string
+    error?: string
+    durationMs: number
+    webhookMethod?: string
+    webhookHeaders?: Record<string, unknown>
+    webhookBody?: string
+    createdAt: string
+}
+
+export async function listTriggers(
+    tenantId: string,
+    sandboxId: string,
+    opts?: { triggerType?: string; limit?: number; offset?: number }
+): Promise<{ triggers: SandboxTrigger[]; totalCount: number }> {
+    const resp = await connectRPC<
+        { tenantId?: string; sandboxId?: string; triggerType?: string; limit?: number; offset?: number },
+        { triggers?: SandboxTrigger[]; totalCount?: number }
+    >('ListTriggers', { tenantId, sandboxId, ...opts })
+    return {
+        triggers: resp.triggers ?? [],
+        totalCount: resp.totalCount ?? 0,
+    }
+}
+
+// ─── Sandbox Lifecycle (Phase 3) ────────────────────────────────────
+
+export async function stopSandbox(tenantId: string, sandboxId: string): Promise<void> {
+    await connectRPC<{ tenantId: string; sandboxId: string }, { success: boolean }>(
+        'StopSandbox', { tenantId, sandboxId }
+    )
+}
+
+export async function reviveSandbox(tenantId: string, sandboxId: string): Promise<SandboxInstance> {
+    const resp = await connectRPC<
+        { tenantId: string; sandboxId: string },
+        { instance: SandboxInstance }
+    >('ReviveSandbox', { tenantId, sandboxId })
+    return resp.instance
+}
+
+export async function terminateSandbox(tenantId: string, sandboxId: string): Promise<void> {
+    await connectRPC<{ tenantId: string; sandboxId: string }, { success: boolean }>(
+        'TerminateSandbox', { tenantId, sandboxId }
+    )
 }

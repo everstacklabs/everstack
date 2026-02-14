@@ -7,9 +7,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/coder/websocket"
+
 	"github.com/gorilla/mux"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
-	"nhooyr.io/websocket"
 )
 
 // shellMessage is the JSON envelope for WebSocket messages from the client.

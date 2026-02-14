@@ -2,6 +2,8 @@ package v1
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 
 	"connectrpc.com/connect"
@@ -9,12 +11,14 @@ import (
 	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
+	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	gwruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -22,6 +26,13 @@ import (
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
+)
+
+var (
+	ErrGitHubNotConfigured  = errors.New("GitHub App integration is not configured")
+	ErrSandboxNotConfigured = errors.New("sandbox feature is not configured")
+	ErrSandboxIDRequired    = errors.New("sandbox_id is required")
+	ErrSSHNotConfigured     = errors.New("SSH feature is not configured")
 )
 
 var _ agentspb.AgentsServiceServer = (*GrpcServer)(nil)
@@ -34,13 +45,29 @@ var _ interface {
 
 // Server implements the AgentsService Connect/gRPC service.
 type Server struct {
-	ctx            context.Context         // Context containing CQRS system
-	engine         *agentrt.Engine         // Agent runtime engine
-	sessionMgr     *agentrt.SessionManager // Process-level session registry
-	db             *sqlx.DB                // Database for direct queries (approvals, etc.)
-	sandboxMgr     *sandbox.SandboxManager // Sandbox environment manager (may be nil)
-	memoryStore    memory.VectorStore      // Vector memory store (may be nil)
-	memoryEmbedder *memory.Embedder        // Embedding generator for memory (may be nil)
+	ctx                      context.Context          // Context containing CQRS system
+	engine                   *agentrt.Engine          // Agent runtime engine
+	sessionMgr               *agentrt.SessionManager  // Process-level session registry
+	db                       *sqlx.DB                 // Database for direct queries (approvals, etc.)
+	sandboxMgr               *sandbox.SandboxManager  // Sandbox environment manager (may be nil)
+	memoryStore              memory.VectorStore       // Vector memory store (may be nil)
+	memoryEmbedder           memory.EmbedderInterface // Embedding generator for memory (may be nil)
+	memoryEmbeddingModel     string                   // Configured embedding model name
+	memoryEmbeddingDimension int                      // Configured embedding dimension
+
+	portExposureBaseDomain string // Base domain for sandbox port URLs (e.g., "sandbox.everstack.run")
+	portExposureTLSEnabled bool   // Whether port exposure proxy uses TLS
+	portExposureListenPort string // Port the sandbox proxy listens on (e.g., "8443"); empty = default 80/443
+
+	// GitHub App integration (may be nil if not configured)
+	githubApp   *ghpkg.App
+	githubStore *ghpkg.Store
+
+	// SSH integration (may be nil if not configured)
+	sshKeyStore *sshpkg.KeyStore
+	sshProxy    *sshpkg.Proxy
+	sshHost     string
+	sshPort     int
 }
 
 // GrpcServer wraps Server for classic gRPC compatibility.
@@ -79,9 +106,45 @@ func (s *Server) GetSandboxManager() *sandbox.SandboxManager {
 
 // SetMemoryBackend sets the memory vector store and embedder on the server.
 // Called during startup if the memory feature is available.
-func (s *Server) SetMemoryBackend(store memory.VectorStore, embedder *memory.Embedder) {
+func (s *Server) SetMemoryBackend(store memory.VectorStore, embedder memory.EmbedderInterface) {
 	s.memoryStore = store
 	s.memoryEmbedder = embedder
+}
+
+// SetMemoryConfig sets the embedding model and dimension for memory tools.
+func (s *Server) SetMemoryConfig(model string, dimension int) {
+	s.memoryEmbeddingModel = model
+	s.memoryEmbeddingDimension = dimension
+}
+
+// SetPortExposureConfig sets the base domain, TLS flag, and listen port for constructing port URLs.
+func (s *Server) SetPortExposureConfig(baseDomain string, tlsEnabled bool, listenPort string) {
+	s.portExposureBaseDomain = baseDomain
+	s.portExposureTLSEnabled = tlsEnabled
+	s.portExposureListenPort = listenPort
+}
+
+// buildPortURL constructs the subdomain URL for an exposed sandbox port.
+// All traffic is routed through the SandboxProxy. If no base domain is
+// configured, defaults to everstack.localhost.
+func (s *Server) buildPortURL(subdomain string) string {
+	baseDomain := s.portExposureBaseDomain
+	if baseDomain == "" {
+		baseDomain = "everstack.localhost"
+	}
+
+	scheme := "http"
+	if s.portExposureTLSEnabled {
+		scheme = "https"
+	}
+	defaultPort := "80"
+	if s.portExposureTLSEnabled {
+		defaultPort = "443"
+	}
+	if s.portExposureListenPort != "" && s.portExposureListenPort != defaultPort {
+		return fmt.Sprintf("%s://%s.%s:%s", scheme, subdomain, baseDomain, s.portExposureListenPort)
+	}
+	return fmt.Sprintf("%s://%s.%s", scheme, subdomain, baseDomain)
 }
 
 // GetSessionManager returns the session manager for shutdown hooks.
@@ -127,6 +190,26 @@ func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ s
 	if err := mux.HandlePath("GET", "/v1/agents/sessions/{session_id}/events/subscribe", s.handleSubscribeSessionEvents); err != nil {
 		return err
 	}
+	// Stop only the active turn, keeping the session open for future turns.
+	if err := mux.HandlePath("POST", "/v1/agents/sessions/{session_id}/turns/stop", s.handleStopSessionTurn); err != nil {
+		return err
+	}
+
+	// Sandbox template endpoints (read-only catalog)
+	if err := mux.HandlePath("GET", "/v1/sandbox/templates", s.handleListSandboxTemplatesGateway); err != nil {
+		return err
+	}
+	if err := mux.HandlePath("GET", "/v1/sandbox/templates/{template_id}", s.handleGetSandboxTemplateGateway); err != nil {
+		return err
+	}
+
+	// Memory setup endpoint (also handled via ConnectRPC wrapper, this provides REST access)
+	if err := mux.HandlePath("POST", "/v1/agents/memory/setup", s.handleMemorySetupGateway); err != nil {
+		return err
+	}
+
+	// NOTE: User input (ask_user) endpoint is registered directly on the gorilla mux
+	// router in start_api.go to bypass API key validation (admin UI doesn't send API keys).
 
 	// NOTE: Sandbox WebSocket (shell) and SSE (logs, stats) endpoints are registered
 	// directly on the gorilla mux router in start_api.go, BEFORE the /v1 prefix handler.
@@ -362,6 +445,180 @@ func (g *GrpcServer) ListSpawnNodes(ctx context.Context, req *agentspb.ListSpawn
 	return resp.Msg, nil
 }
 
+// Sandbox + Memory GrpcServer wrappers (delegates to ConnectRPC methods on Server)
+
+func (g *GrpcServer) CreateSandbox(ctx context.Context, req *agentspb.CreateSandboxRequest) (*agentspb.CreateSandboxResponse, error) {
+	cReq := &connect.Request[agentspb.CreateSandboxRequest]{Msg: req}
+	resp, err := g.base.CreateSandbox(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) RecreateSandbox(ctx context.Context, req *agentspb.RecreateSandboxRequest) (*agentspb.CreateSandboxResponse, error) {
+	cReq := &connect.Request[agentspb.RecreateSandboxRequest]{Msg: req}
+	resp, err := g.base.RecreateSandbox(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListSandboxTemplates(ctx context.Context, req *agentspb.ListSandboxTemplatesRequest) (*agentspb.ListSandboxTemplatesResponse, error) {
+	cReq := &connect.Request[agentspb.ListSandboxTemplatesRequest]{Msg: req}
+	resp, err := g.base.ListSandboxTemplates(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GetSandboxTemplate(ctx context.Context, req *agentspb.GetSandboxTemplateRequest) (*agentspb.GetSandboxTemplateResponse, error) {
+	cReq := &connect.Request[agentspb.GetSandboxTemplateRequest]{Msg: req}
+	resp, err := g.base.GetSandboxTemplate(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) SetupMemory(ctx context.Context, req *agentspb.SetupMemoryRequest) (*agentspb.SetupMemoryResponse, error) {
+	cReq := &connect.Request[agentspb.SetupMemoryRequest]{Msg: req}
+	resp, err := g.base.SetupMemory(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// Sandbox Events GrpcServer wrappers
+
+func (g *GrpcServer) ListSandboxEvents(ctx context.Context, req *agentspb.ListSandboxEventsRequest) (*agentspb.ListSandboxEventsResponse, error) {
+	cReq := &connect.Request[agentspb.ListSandboxEventsRequest]{Msg: req}
+	resp, err := g.base.ListSandboxEvents(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// Port Exposure GrpcServer wrappers
+
+func (g *GrpcServer) ExposePort(ctx context.Context, req *agentspb.ExposePortRequest) (*agentspb.ExposePortResponse, error) {
+	cReq := &connect.Request[agentspb.ExposePortRequest]{Msg: req}
+	resp, err := g.base.ExposePort(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) UnexposePort(ctx context.Context, req *agentspb.UnexposePortRequest) (*agentspb.UnexposePortResponse, error) {
+	cReq := &connect.Request[agentspb.UnexposePortRequest]{Msg: req}
+	resp, err := g.base.UnexposePort(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListExposedPorts(ctx context.Context, req *agentspb.ListExposedPortsRequest) (*agentspb.ListExposedPortsResponse, error) {
+	cReq := &connect.Request[agentspb.ListExposedPortsRequest]{Msg: req}
+	resp, err := g.base.ListExposedPorts(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DetectListeningPorts(ctx context.Context, req *agentspb.DetectListeningPortsRequest) (*agentspb.DetectListeningPortsResponse, error) {
+	cReq := &connect.Request[agentspb.DetectListeningPortsRequest]{Msg: req}
+	resp, err := g.base.DetectListeningPorts(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// Cron GrpcServer wrappers
+
+func (g *GrpcServer) CreateCron(ctx context.Context, req *agentspb.CreateCronRequest) (*agentspb.CreateCronResponse, error) {
+	cReq := &connect.Request[agentspb.CreateCronRequest]{Msg: req}
+	resp, err := g.base.CreateCron(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) UpdateCron(ctx context.Context, req *agentspb.UpdateCronRequest) (*agentspb.UpdateCronResponse, error) {
+	cReq := &connect.Request[agentspb.UpdateCronRequest]{Msg: req}
+	resp, err := g.base.UpdateCron(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DeleteCron(ctx context.Context, req *agentspb.DeleteCronRequest) (*agentspb.DeleteCronResponse, error) {
+	cReq := &connect.Request[agentspb.DeleteCronRequest]{Msg: req}
+	resp, err := g.base.DeleteCron(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListCrons(ctx context.Context, req *agentspb.ListCronsRequest) (*agentspb.ListCronsResponse, error) {
+	cReq := &connect.Request[agentspb.ListCronsRequest]{Msg: req}
+	resp, err := g.base.ListCrons(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// Webhook GrpcServer wrappers
+
+func (g *GrpcServer) CreateWebhook(ctx context.Context, req *agentspb.CreateWebhookRequest) (*agentspb.CreateWebhookResponse, error) {
+	cReq := &connect.Request[agentspb.CreateWebhookRequest]{Msg: req}
+	resp, err := g.base.CreateWebhook(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DeleteWebhook(ctx context.Context, req *agentspb.DeleteWebhookRequest) (*agentspb.DeleteWebhookResponse, error) {
+	cReq := &connect.Request[agentspb.DeleteWebhookRequest]{Msg: req}
+	resp, err := g.base.DeleteWebhook(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListWebhooks(ctx context.Context, req *agentspb.ListWebhooksRequest) (*agentspb.ListWebhooksResponse, error) {
+	cReq := &connect.Request[agentspb.ListWebhooksRequest]{Msg: req}
+	resp, err := g.base.ListWebhooks(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// Triggers GrpcServer wrapper
+
+func (g *GrpcServer) ListTriggers(ctx context.Context, req *agentspb.ListTriggersRequest) (*agentspb.ListTriggersResponse, error) {
+	cReq := &connect.Request[agentspb.ListTriggersRequest]{Msg: req}
+	resp, err := g.base.ListTriggers(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
 // recordUsageMetrics records request metrics to the license monitor if available.
 // Mirrors the gateway server's recordUsageMetrics for consistent token tracking.
 // Returns a SpendLimitExceededError if the spend limit is exceeded with BLOCK action.
@@ -398,8 +655,11 @@ func (s *Server) getProviderForModel(model string) string {
 }
 
 // agentEventSender abstracts the Send method for both Connect and classic gRPC streams.
+// The optional rawData parameter carries runtime Event.Data fields that cannot be
+// expressed in the proto message (e.g., template lists, port URLs). SSE senders
+// merge this into the JSON payload; gRPC senders ignore it.
 type agentEventSender interface {
-	Send(*agentspb.AgentEvent) error
+	Send(msg *agentspb.AgentEvent, rawData map[string]interface{}) error
 }
 
 // grpcAgentEventStreamAdapter adapts a classic gRPC server stream to the agentEventSender interface.
@@ -407,7 +667,7 @@ type grpcAgentEventStreamAdapter struct {
 	stream grpc.ServerStreamingServer[agentspb.AgentEvent]
 }
 
-func (a *grpcAgentEventStreamAdapter) Send(msg *agentspb.AgentEvent) error {
+func (a *grpcAgentEventStreamAdapter) Send(msg *agentspb.AgentEvent, _ map[string]interface{}) error {
 	return a.stream.Send(msg)
 }
 
@@ -416,6 +676,138 @@ type connectAgentEventStreamAdapter struct {
 	stream *connect.ServerStream[agentspb.AgentEvent]
 }
 
-func (a *connectAgentEventStreamAdapter) Send(msg *agentspb.AgentEvent) error {
+func (a *connectAgentEventStreamAdapter) Send(msg *agentspb.AgentEvent, _ map[string]interface{}) error {
 	return a.stream.Send(msg)
+}
+
+// GitHub GrpcServer wrappers
+
+func (g *GrpcServer) ListGitHubInstallations(ctx context.Context, req *agentspb.ListGitHubInstallationsRequest) (*agentspb.ListGitHubInstallationsResponse, error) {
+	cReq := &connect.Request[agentspb.ListGitHubInstallationsRequest]{Msg: req}
+	resp, err := g.base.ListGitHubInstallations(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) RemoveGitHubInstallation(ctx context.Context, req *agentspb.RemoveGitHubInstallationRequest) (*agentspb.RemoveGitHubInstallationResponse, error) {
+	cReq := &connect.Request[agentspb.RemoveGitHubInstallationRequest]{Msg: req}
+	resp, err := g.base.RemoveGitHubInstallation(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) LinkGitHubInstallation(ctx context.Context, req *agentspb.LinkGitHubInstallationRequest) (*agentspb.LinkGitHubInstallationResponse, error) {
+	cReq := &connect.Request[agentspb.LinkGitHubInstallationRequest]{Msg: req}
+	resp, err := g.base.LinkGitHubInstallation(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListGitHubRepositories(ctx context.Context, req *agentspb.ListGitHubRepositoriesRequest) (*agentspb.ListGitHubRepositoriesResponse, error) {
+	cReq := &connect.Request[agentspb.ListGitHubRepositoriesRequest]{Msg: req}
+	resp, err := g.base.ListGitHubRepositories(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListGitHubBranches(ctx context.Context, req *agentspb.ListGitHubBranchesRequest) (*agentspb.ListGitHubBranchesResponse, error) {
+	cReq := &connect.Request[agentspb.ListGitHubBranchesRequest]{Msg: req}
+	resp, err := g.base.ListGitHubBranches(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// Sandbox Lifecycle GrpcServer wrappers
+
+func (g *GrpcServer) StopSandbox(ctx context.Context, req *agentspb.StopSandboxRequest) (*agentspb.StopSandboxResponse, error) {
+	cReq := &connect.Request[agentspb.StopSandboxRequest]{Msg: req}
+	resp, err := g.base.StopSandbox(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ReviveSandbox(ctx context.Context, req *agentspb.ReviveSandboxRequest) (*agentspb.ReviveSandboxResponse, error) {
+	cReq := &connect.Request[agentspb.ReviveSandboxRequest]{Msg: req}
+	resp, err := g.base.ReviveSandbox(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) TerminateSandbox(ctx context.Context, req *agentspb.TerminateSandboxRequest) (*agentspb.TerminateSandboxResponse, error) {
+	cReq := &connect.Request[agentspb.TerminateSandboxRequest]{Msg: req}
+	resp, err := g.base.TerminateSandbox(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// SSH GrpcServer wrappers
+
+func (g *GrpcServer) AddSSHKey(ctx context.Context, req *agentspb.AddSSHKeyRequest) (*agentspb.AddSSHKeyResponse, error) {
+	cReq := &connect.Request[agentspb.AddSSHKeyRequest]{Msg: req}
+	resp, err := g.base.AddSSHKey(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListSSHKeys(ctx context.Context, req *agentspb.ListSSHKeysRequest) (*agentspb.ListSSHKeysResponse, error) {
+	cReq := &connect.Request[agentspb.ListSSHKeysRequest]{Msg: req}
+	resp, err := g.base.ListSSHKeys(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DeleteSSHKey(ctx context.Context, req *agentspb.DeleteSSHKeyRequest) (*agentspb.DeleteSSHKeyResponse, error) {
+	cReq := &connect.Request[agentspb.DeleteSSHKeyRequest]{Msg: req}
+	resp, err := g.base.DeleteSSHKey(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GrantSandboxSSHAccess(ctx context.Context, req *agentspb.GrantSandboxSSHAccessRequest) (*agentspb.GrantSandboxSSHAccessResponse, error) {
+	cReq := &connect.Request[agentspb.GrantSandboxSSHAccessRequest]{Msg: req}
+	resp, err := g.base.GrantSandboxSSHAccess(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) RevokeSandboxSSHAccess(ctx context.Context, req *agentspb.RevokeSandboxSSHAccessRequest) (*agentspb.RevokeSandboxSSHAccessResponse, error) {
+	cReq := &connect.Request[agentspb.RevokeSandboxSSHAccessRequest]{Msg: req}
+	resp, err := g.base.RevokeSandboxSSHAccess(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GetSandboxSSHInfo(ctx context.Context, req *agentspb.GetSandboxSSHInfoRequest) (*agentspb.GetSandboxSSHInfoResponse, error) {
+	cReq := &connect.Request[agentspb.GetSandboxSSHInfoRequest]{Msg: req}
+	resp, err := g.base.GetSandboxSSHInfo(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
 }

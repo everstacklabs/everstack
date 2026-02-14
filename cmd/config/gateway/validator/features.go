@@ -12,6 +12,13 @@ type FeaturesConfig struct {
 
 	// Edge feature distribution
 	Edge EdgeFeaturesConfig `mapstructure:"edge"`
+
+	// Memory (vector store) feature flag and configuration
+	EnableMemory bool                 `mapstructure:"enable_memory"`
+	Memory       MemoryFeaturesConfig `mapstructure:"memory"`
+
+	// Sandbox backend configuration
+	Sandbox SandboxFeaturesConfig `mapstructure:"sandbox"`
 }
 
 // EdgeFeaturesConfig configures edge-distributed feature flags via Cloudflare KV
@@ -136,6 +143,12 @@ type AuthBuiltinConfig struct {
 	// Set to false for local development over HTTP (not HTTPS).
 	SessionSecure *bool `mapstructure:"session_secure"`
 
+	// SessionSameSite controls the cookie SameSite attribute.
+	// Options: "lax" (default), "strict", "none".
+	// Use "none" when the admin UI and API are on different origins and cookies
+	// must be sent on cross-site requests.
+	SessionSameSite string `mapstructure:"session_same_site"`
+
 	// SeatLimit is the maximum number of users allowed (0 = unlimited).
 	SeatLimit int `mapstructure:"seat_limit"`
 }
@@ -202,6 +215,78 @@ type GatewayFeaturesConfig struct {
 	EnableExactCache    bool `mapstructure:"enable_exact_cache"`
 	EnableSemanticCache bool `mapstructure:"enable_semantic_cache"`
 	EnableBufferPooling bool `mapstructure:"enable_buffer_pooling"`
+}
+
+// MemoryFeaturesConfig configures the vector memory backend.
+type MemoryFeaturesConfig struct {
+	// Backend selects the vector store implementation.
+	// Options: "pgvector" (default), "qdrant", "pinecone", "weaviate"
+	Backend string `mapstructure:"backend"`
+
+	// EmbeddingModels lists the available embedding models and their dimensions.
+	// The first entry is used as the default when creating new collections.
+	// Each model must be routable via the gateway's provider configuration.
+	EmbeddingModels []EmbeddingModelConfig `mapstructure:"embedding_models"`
+
+	// Qdrant backend configuration (only used when backend = "qdrant")
+	Qdrant QdrantFeaturesConfig `mapstructure:"qdrant"`
+
+	// Pinecone backend configuration (only used when backend = "pinecone")
+	Pinecone PineconeFeaturesConfig `mapstructure:"pinecone"`
+
+	// Weaviate backend configuration (only used when backend = "weaviate")
+	Weaviate WeaviateFeaturesConfig `mapstructure:"weaviate"`
+}
+
+// DefaultEmbeddingModel returns the first configured embedding model (the default).
+// Returns empty strings and 0 if no models are configured.
+func (c *MemoryFeaturesConfig) DefaultEmbeddingModel() (model string, dimension int) {
+	if len(c.EmbeddingModels) == 0 {
+		return "", 0
+	}
+	return c.EmbeddingModels[0].Model, c.EmbeddingModels[0].Dimension
+}
+
+// EmbeddingModelConfig defines a single embedding model and its vector dimension.
+type EmbeddingModelConfig struct {
+	// Model is the model name (e.g., "text-embedding-3-small")
+	Model string `mapstructure:"model"`
+
+	// Dimension is the output vector dimension (e.g., 1536)
+	Dimension int `mapstructure:"dimension"`
+}
+
+// QdrantFeaturesConfig configures the Qdrant vector store backend.
+type QdrantFeaturesConfig struct {
+	// Address is the Qdrant server address (e.g., "localhost:6334")
+	Address string `mapstructure:"address"`
+
+	// APIKey is the optional Qdrant API key for authentication
+	APIKey string `mapstructure:"api_key"`
+}
+
+// PineconeFeaturesConfig configures the Pinecone vector store backend.
+type PineconeFeaturesConfig struct {
+	// APIKey is the Pinecone API key
+	APIKey string `mapstructure:"api_key"`
+
+	// Cloud is the cloud provider (e.g., "aws", "gcp", "azure"). Default: "aws"
+	Cloud string `mapstructure:"cloud"`
+
+	// Region is the cloud region (e.g., "us-east-1"). Default: "us-east-1"
+	Region string `mapstructure:"region"`
+
+	// Environment is the Pinecone environment (for pod-based indexes)
+	Environment string `mapstructure:"environment"`
+}
+
+// WeaviateFeaturesConfig configures the Weaviate vector store backend.
+type WeaviateFeaturesConfig struct {
+	// URL is the Weaviate server URL (e.g., "http://localhost:8080")
+	URL string `mapstructure:"url"`
+
+	// APIKey is the optional Weaviate API key for authentication
+	APIKey string `mapstructure:"api_key"`
 }
 
 // FastPathFeaturesConfig captures configuration for the fast-path engine.
@@ -285,6 +370,127 @@ type FastPathConnectionPoolConfig struct {
 	PrewarmConnections int `mapstructure:"prewarm_connections"`
 	// PrewarmOnStartup enables connection pre-warming at startup
 	PrewarmOnStartup bool `mapstructure:"prewarm_on_startup"`
+}
+
+// SandboxFeaturesConfig configures the sandbox backend for agent code execution.
+type SandboxFeaturesConfig struct {
+	Enabled bool   `mapstructure:"enabled"`
+	Backend string `mapstructure:"backend"` // "docker" (default) or "kubernetes"
+
+	Docker     SandboxDockerFeaturesConfig     `mapstructure:"docker"`
+	Kubernetes SandboxKubernetesFeaturesConfig `mapstructure:"kubernetes"`
+
+	// Port exposure configuration
+	PortExposure SandboxPortExposureConfig `mapstructure:"port_exposure"`
+
+	// Global resource limits (applied regardless of backend)
+	DefaultImage   string   `mapstructure:"default_image"`
+	AllowedImages  []string `mapstructure:"allowed_images"`
+	MaxCPU         float64  `mapstructure:"max_cpu"`
+	MaxMemoryMB    int64    `mapstructure:"max_memory_mb"`
+	MaxDiskMB      int64    `mapstructure:"max_disk_mb"`
+	MaxTimeoutSecs int      `mapstructure:"max_timeout_seconds"`
+	DNSServers     []string `mapstructure:"dns_servers"`
+}
+
+// SandboxPortExposureConfig configures subdomain-based port exposure for sandboxes.
+type SandboxPortExposureConfig struct {
+	Enabled            bool   `mapstructure:"enabled"`
+	BaseDomain         string `mapstructure:"base_domain"`           // e.g., "sandbox.everstack.run"
+	ListenAddr         string `mapstructure:"listen_addr"`           // e.g., ":8443"
+	MaxPortsPerSandbox int    `mapstructure:"max_ports_per_sandbox"` // default: 5
+
+	// TLS configuration for the port exposure proxy
+	TLS SandboxPortExposureTLS `mapstructure:"tls"`
+
+	// CORS configuration for the port exposure proxy
+	CORS SandboxPortExposureCORS `mapstructure:"cors"`
+
+	// RequestTimeoutSecs is the per-request timeout in seconds (default: 120).
+	// WebSocket upgrades are exempt from this timeout.
+	RequestTimeoutSecs int `mapstructure:"request_timeout_seconds"`
+
+	// MaxRequestBodyMB is the maximum request body size in MB (default: 50).
+	// WebSocket upgrades are exempt from this limit.
+	MaxRequestBodyMB int `mapstructure:"max_request_body_mb"`
+}
+
+// SandboxPortExposureTLS configures TLS for the sandbox port exposure proxy.
+type SandboxPortExposureTLS struct {
+	// Enabled enables TLS on the proxy listener.
+	Enabled bool `mapstructure:"enabled"`
+
+	// CertPath is the path to the TLS certificate (PEM). Used in manual mode.
+	CertPath string `mapstructure:"cert_path"`
+
+	// KeyPath is the path to the TLS private key (PEM). Used in manual mode.
+	KeyPath string `mapstructure:"key_path"`
+
+	// Autocert enables automatic certificate provisioning via Let's Encrypt (ACME HTTP-01).
+	// When enabled, CertPath and KeyPath are ignored and a separate :80 listener is started.
+	Autocert bool `mapstructure:"autocert"`
+
+	// AutocertDir is the directory for caching autocert certificates.
+	// Default: ~/.everstack/autocert
+	AutocertDir string `mapstructure:"autocert_dir"`
+}
+
+// SandboxPortExposureCORS configures CORS for the sandbox port exposure proxy.
+type SandboxPortExposureCORS struct {
+	// Enabled enables CORS headers on proxy responses (default: true).
+	Enabled *bool `mapstructure:"enabled"`
+
+	// AllowedOrigins is the list of allowed origins. Default: ["*"].
+	AllowedOrigins []string `mapstructure:"allowed_origins"`
+
+	// AllowedMethods is the list of allowed HTTP methods.
+	AllowedMethods []string `mapstructure:"allowed_methods"`
+
+	// AllowedHeaders is the list of allowed request headers.
+	AllowedHeaders []string `mapstructure:"allowed_headers"`
+
+	// MaxAgeSecs is the preflight cache duration in seconds (default: 3600).
+	MaxAgeSecs int `mapstructure:"max_age_seconds"`
+}
+
+// IsCORSEnabled returns whether CORS is enabled (default: true).
+func (c *SandboxPortExposureCORS) IsCORSEnabled() bool {
+	if c.Enabled == nil {
+		return true
+	}
+	return *c.Enabled
+}
+
+// SandboxDockerFeaturesConfig configures the Docker sandbox backend.
+type SandboxDockerFeaturesConfig struct {
+	Host      string `mapstructure:"host"`       // Docker socket (empty = auto-detect)
+	AutoPull  *bool  `mapstructure:"auto_pull"`  // Pull images if not present (default: true)
+	AutoBuild *bool  `mapstructure:"auto_build"` // Build from embedded Dockerfile if pull fails (default: true)
+}
+
+// IsAutoPullEnabled returns whether auto-pull is enabled (default: true).
+func (c *SandboxDockerFeaturesConfig) IsAutoPullEnabled() bool {
+	if c.AutoPull == nil {
+		return true
+	}
+	return *c.AutoPull
+}
+
+// IsAutoBuildEnabled returns whether auto-build is enabled (default: true).
+func (c *SandboxDockerFeaturesConfig) IsAutoBuildEnabled() bool {
+	if c.AutoBuild == nil {
+		return true
+	}
+	return *c.AutoBuild
+}
+
+// SandboxKubernetesFeaturesConfig configures the Kubernetes sandbox backend.
+type SandboxKubernetesFeaturesConfig struct {
+	Kubeconfig      string            `mapstructure:"kubeconfig"`        // Path to kubeconfig (empty = in-cluster)
+	Namespace       string            `mapstructure:"namespace"`         // Default: "everstack-sandboxes"
+	ImagePullPolicy string            `mapstructure:"image_pull_policy"` // Default: "IfNotPresent"
+	ServiceAccount  string            `mapstructure:"service_account"`   // Default: "default"
+	NodeSelector    map[string]string `mapstructure:"node_selector"`     // Optional node targeting
 }
 
 // DefaultFastPathFeaturesConfig returns sensible defaults for fast-path configuration.

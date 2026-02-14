@@ -682,11 +682,23 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	eng.RegisterExecutor(&executors.IfElseExecutor{})
 	eng.RegisterExecutor(&executors.ResponseExecutor{})
 	eng.RegisterExecutor(&executors.AgentExecutor{
-		ServerCtx: s.ctx,
-		Registry:  s.registry,
-		Router:    s.router,
-		ToolLoop:  s.toolLoop,
+		ServerCtx:      s.ctx,
+		Registry:       s.registry,
+		Router:         s.router,
+		ToolLoop:       s.toolLoop,
+		MemoryStore:    s.memoryStore,
+		MemoryEmbedder: s.memoryEmbedder,
+		MemoryModel:    s.memoryModel,
+		MemoryDim:      s.memoryDim,
 	})
+	if s.memoryStore != nil && s.memoryEmbedder != nil {
+		eng.RegisterExecutor(&executors.MemoryExecutor{
+			Store:            s.memoryStore,
+			Embedder:         s.memoryEmbedder,
+			DefaultModel:     s.memoryModel,
+			DefaultDimension: s.memoryDim,
+		})
+	}
 
 	// 6. Execute — ensure tenant ID is on the context for downstream executors
 	if tenantID != "" {

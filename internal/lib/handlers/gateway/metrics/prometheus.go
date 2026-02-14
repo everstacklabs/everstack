@@ -172,6 +172,21 @@ func (e *PrometheusExporter) Export() string {
 	output += fmt.Sprintf("everstack_cost_savings_dollars_total %.6f\n", float64(m.costSavingsMicros.Load())/1e6)
 	output += "\n"
 
+	// === AGENT CACHE METRICS ===
+	output += "# HELP everstack_agent_cache_events_total Agent runtime cache events\n"
+	output += "# TYPE everstack_agent_cache_events_total counter\n"
+	output += fmt.Sprintf("everstack_agent_cache_events_total{event=\"hit\",cache_type=\"exact\"} %d\n", snapshot.AgentCacheHitsExact)
+	output += fmt.Sprintf("everstack_agent_cache_events_total{event=\"hit\",cache_type=\"semantic\"} %d\n", snapshot.AgentCacheHitsSemantic)
+	output += fmt.Sprintf("everstack_agent_cache_events_total{event=\"miss\",cache_type=\"none\"} %d\n", snapshot.AgentCacheMisses)
+	output += fmt.Sprintf("everstack_agent_cache_events_total{event=\"store\",cache_type=\"exact\"} %d\n", snapshot.AgentCacheStores)
+	output += fmt.Sprintf("everstack_agent_cache_events_total{event=\"store\",cache_type=\"semantic\"} %d\n", snapshot.AgentSemanticStores)
+	output += "\n"
+
+	output += "# HELP everstack_agent_cache_hit_ratio Agent runtime cache hit ratio\n"
+	output += "# TYPE everstack_agent_cache_hit_ratio gauge\n"
+	output += fmt.Sprintf("everstack_agent_cache_hit_ratio %.4f\n", snapshot.AgentCacheHitRatio)
+	output += "\n"
+
 	// === PROVIDER HEALTH METRICS ===
 	healthResp := health.GetAllProviderHealth()
 	for _, ph := range healthResp.Providers {
@@ -247,6 +262,7 @@ func (e *PrometheusExporter) ExportJSON() map[string]interface{} {
 			"auth":   snapshot.AuthCacheHitRatio,
 			"router": snapshot.RouterCacheHitRatio,
 			"exact":  snapshot.ExactCacheHitRatio,
+			"agent":  snapshot.AgentCacheHitRatio,
 		},
 		"cache_counters": map[string]interface{}{
 			"auth": map[string]interface{}{
@@ -264,6 +280,13 @@ func (e *PrometheusExporter) ExportJSON() map[string]interface{} {
 			"semantic": map[string]interface{}{
 				"hits":   m.semanticCacheHits.Load(),
 				"misses": m.semanticCacheMisses.Load(),
+			},
+			"agent": map[string]interface{}{
+				"hits_exact":      snapshot.AgentCacheHitsExact,
+				"hits_semantic":   snapshot.AgentCacheHitsSemantic,
+				"misses":          snapshot.AgentCacheMisses,
+				"stores_exact":    snapshot.AgentCacheStores,
+				"stores_semantic": snapshot.AgentSemanticStores,
 			},
 		},
 		"requests": map[string]interface{}{

@@ -16,6 +16,7 @@ export type StudioNodeType =
   | 'httpRequest'
   | 'webhook'
   | 'ifElse'
+  | 'memory'
   | 'response'
 
 // Per-node-type config interfaces
@@ -112,6 +113,11 @@ export interface AgentConfig {
   turnTimeout: string
   contextMode: 'inherit' | 'isolated' | 'custom'
   sandbox?: SandboxConfig
+  memoryEnabled: boolean
+  memoryCollection: string
+  memoryTopK: number
+  memoryMinScore: number
+  memoryStoreResponses: boolean
 }
 
 export interface FunctionConfig {
@@ -152,6 +158,20 @@ export interface IfElseConfig {
   conditionExpression: string
 }
 
+export interface MemoryConfig {
+  operation: 'store' | 'query'
+  collection: string
+  contentSource: 'input' | 'variable' | 'previous' | 'static'
+  variableName?: string
+  staticContent?: string
+  source?: string
+  chunkSize: number
+  topK: number
+  minScore: number
+  embeddingModel?: string
+  outputVariable: string
+}
+
 // Union of all config types
 export type NodeConfig =
   | StartConfig
@@ -169,6 +189,7 @@ export type NodeConfig =
   | HttpRequestConfig
   | WebhookConfig
   | IfElseConfig
+  | MemoryConfig
 
 // Node data that React Flow uses
 export interface StudioNodeData {

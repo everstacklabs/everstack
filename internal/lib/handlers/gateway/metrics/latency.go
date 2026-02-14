@@ -137,6 +137,13 @@ type FastPathMetrics struct {
 	semanticCacheHits   atomic.Uint64
 	semanticCacheMisses atomic.Uint64
 
+	// Agent runtime cache counters
+	agentCacheHitsExact    atomic.Uint64
+	agentCacheHitsSemantic atomic.Uint64
+	agentCacheMisses       atomic.Uint64
+	agentCacheStores       atomic.Uint64
+	agentSemanticStores    atomic.Uint64
+
 	// Request counters
 	totalRequests      atomic.Uint64
 	fastPathRequests   atomic.Uint64
@@ -282,6 +289,7 @@ type MetricsSnapshot struct {
 	AuthCacheHitRatio   float64
 	RouterCacheHitRatio float64
 	ExactCacheHitRatio  float64
+	AgentCacheHitRatio  float64
 
 	// Request counts
 	TotalRequests      uint64
@@ -298,6 +306,13 @@ type MetricsSnapshot struct {
 	InputCostUSD   float64
 	OutputCostUSD  float64
 	CostSavingsUSD float64
+
+	// Agent runtime cache counters
+	AgentCacheHitsExact    uint64
+	AgentCacheHitsSemantic uint64
+	AgentCacheMisses       uint64
+	AgentCacheStores       uint64
+	AgentSemanticStores    uint64
 }
 
 // GetMetricsSnapshot returns a snapshot of all fast-path metrics.
@@ -310,34 +325,42 @@ func GetMetricsSnapshot() MetricsSnapshot {
 	routerMisses := m.routerCacheMisses.Load()
 	exactHits := m.exactCacheHits.Load()
 	exactMisses := m.exactCacheMisses.Load()
+	agentExactHits := m.agentCacheHitsExact.Load()
+	agentSemanticHits := m.agentCacheHitsSemantic.Load()
+	agentMisses := m.agentCacheMisses.Load()
 	total := m.totalRequests.Load()
 	fastPath := m.fastPathRequests.Load()
 	legacy := m.legacyRequests.Load()
 
 	snapshot := MetricsSnapshot{
-		AuthP50:            m.authHist.percentile(0.50),
-		AuthP99:            m.authHist.percentile(0.99),
-		AuthP999:           m.authHist.percentile(0.999),
-		RoutingP50:         m.routingHist.percentile(0.50),
-		RoutingP99:         m.routingHist.percentile(0.99),
-		CacheP50:           m.cacheHist.percentile(0.50),
-		CacheP99:           m.cacheHist.percentile(0.99),
-		StreamingP50:       m.streamingHist.percentile(0.50),
-		StreamingP99:       m.streamingHist.percentile(0.99),
-		TotalP50:           m.totalHist.percentile(0.50),
-		TotalP99:           m.totalHist.percentile(0.99),
-		TotalP999:          m.totalHist.percentile(0.999),
-		EmbeddingsP50:      m.embeddingsHist.percentile(0.50),
-		EmbeddingsP99:      m.embeddingsHist.percentile(0.99),
-		TotalRequests:      total,
-		FastPathRequests:   fastPath,
-		LegacyRequests:     legacy,
-		EmbeddingsRequests: m.embeddingsRequests.Load(),
-		InputTokens:        m.inputTokens.Load(),
-		OutputTokens:       m.outputTokens.Load(),
-		InputCostUSD:       float64(m.inputCostMicros.Load()) / 1e6,
-		OutputCostUSD:      float64(m.outputCostMicros.Load()) / 1e6,
-		CostSavingsUSD:     float64(m.costSavingsMicros.Load()) / 1e6,
+		AuthP50:                m.authHist.percentile(0.50),
+		AuthP99:                m.authHist.percentile(0.99),
+		AuthP999:               m.authHist.percentile(0.999),
+		RoutingP50:             m.routingHist.percentile(0.50),
+		RoutingP99:             m.routingHist.percentile(0.99),
+		CacheP50:               m.cacheHist.percentile(0.50),
+		CacheP99:               m.cacheHist.percentile(0.99),
+		StreamingP50:           m.streamingHist.percentile(0.50),
+		StreamingP99:           m.streamingHist.percentile(0.99),
+		TotalP50:               m.totalHist.percentile(0.50),
+		TotalP99:               m.totalHist.percentile(0.99),
+		TotalP999:              m.totalHist.percentile(0.999),
+		EmbeddingsP50:          m.embeddingsHist.percentile(0.50),
+		EmbeddingsP99:          m.embeddingsHist.percentile(0.99),
+		TotalRequests:          total,
+		FastPathRequests:       fastPath,
+		LegacyRequests:         legacy,
+		EmbeddingsRequests:     m.embeddingsRequests.Load(),
+		InputTokens:            m.inputTokens.Load(),
+		OutputTokens:           m.outputTokens.Load(),
+		InputCostUSD:           float64(m.inputCostMicros.Load()) / 1e6,
+		OutputCostUSD:          float64(m.outputCostMicros.Load()) / 1e6,
+		CostSavingsUSD:         float64(m.costSavingsMicros.Load()) / 1e6,
+		AgentCacheHitsExact:    agentExactHits,
+		AgentCacheHitsSemantic: agentSemanticHits,
+		AgentCacheMisses:       agentMisses,
+		AgentCacheStores:       m.agentCacheStores.Load(),
+		AgentSemanticStores:    m.agentSemanticStores.Load(),
 	}
 
 	// Calculate hit ratios
@@ -350,11 +373,37 @@ func GetMetricsSnapshot() MetricsSnapshot {
 	if exactTotal := exactHits + exactMisses; exactTotal > 0 {
 		snapshot.ExactCacheHitRatio = float64(exactHits) / float64(exactTotal)
 	}
+	if agentTotal := agentExactHits + agentSemanticHits + agentMisses; agentTotal > 0 {
+		snapshot.AgentCacheHitRatio = float64(agentExactHits+agentSemanticHits) / float64(agentTotal)
+	}
 	if total > 0 {
 		snapshot.FastPathRatio = float64(fastPath) / float64(total)
 	}
 
 	return snapshot
+}
+
+// RecordAgentCacheHit increments agent runtime cache hit counters.
+func RecordAgentCacheHit(cacheType string) {
+	switch cacheType {
+	case "semantic":
+		globalMetrics.agentCacheHitsSemantic.Add(1)
+	default:
+		globalMetrics.agentCacheHitsExact.Add(1)
+	}
+}
+
+// RecordAgentCacheMiss increments the agent runtime cache miss counter.
+func RecordAgentCacheMiss() {
+	globalMetrics.agentCacheMisses.Add(1)
+}
+
+// RecordAgentCacheStore increments agent runtime cache store counters.
+func RecordAgentCacheStore(semanticStored bool) {
+	globalMetrics.agentCacheStores.Add(1)
+	if semanticStored {
+		globalMetrics.agentSemanticStores.Add(1)
+	}
 }
 
 // ResetMetrics resets all metrics to zero.

@@ -196,19 +196,40 @@ func (p *ManifestPoller) resolve() {
 	for key, def := range p.currentManifest.Features {
 		available := false
 
-		// Base: feature must be enabled AND tier >= min_tier
-		if def.Enabled {
-			if def.MinTier == "" {
-				available = true
-			} else {
-				available = tierRank(tier) >= tierRank(def.MinTier)
+		// Status-aware resolution
+		switch def.Status {
+		case "deprecated":
+			// Never available, overrides ignored
+			continue
+
+		case "development":
+			// Only available via explicit tenant override
+			available = false
+
+		case "beta":
+			// Enterprise tier only, regardless of min_tier
+			if def.Enabled {
+				available = tierRank(tier) >= tierRank("enterprise")
 			}
+
+		case "released", "":
+			// Normal resolution: enabled + min_tier (empty = legacy data)
+			if def.Enabled {
+				if def.MinTier == "" {
+					available = true
+				} else {
+					available = tierRank(tier) >= tierRank(def.MinTier)
+				}
+			}
+
+		default:
+			// Unknown status treated as development (safe default)
+			available = false
 		}
 
-		// Apply tenant overlay
+		// Apply tenant overlay (deprecated already skipped via continue)
 		if overlay != nil {
 			if ov, ok := overlay.Overrides[key]; ok {
-				// Check if override has expired
 				if ov.ExpiresAt == nil || ov.ExpiresAt.After(time.Now()) {
 					available = ov.Enabled
 				}

@@ -242,14 +242,19 @@ code {
     display: none !important;
   }
 
-  /* Streaming cursor blink for agent chat */
-  .streaming-cursor p:last-child::after,
-  .streaming-cursor li:last-child::after,
-  .streaming-cursor pre:last-child code::after {
-    content: '▍';
+  /* Streaming cursor blink for agent chat — only one cursor on the very last element */
+  .streaming-cursor > p:last-child::after,
+  .streaming-cursor > ul:last-child > li:last-child::after,
+  .streaming-cursor > ol:last-child > li:last-child::after,
+  .streaming-cursor > pre:last-child code::after {
+    content: '';
+    display: inline-block;
+    width: 1.5px;
+    height: 1.1em;
+    vertical-align: text-bottom;
+    margin-left: 1px;
+    background-color: var(--color-brand-secondary-400);
     animation: cursor-blink 1s steps(2) infinite;
-    color: var(--color-brand-secondary-400);
-    font-weight: normal;
   }
 
   @keyframes cursor-blink {

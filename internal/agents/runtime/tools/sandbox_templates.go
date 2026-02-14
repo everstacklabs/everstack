@@ -1,0 +1,225 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+)
+
+// ============================================================================
+// sandbox_list_templates — lists available sandbox environment templates
+// ============================================================================
+
+type sandboxListTemplatesHandler struct {
+	ctx *SandboxSessionContext
+}
+
+func (h *sandboxListTemplatesHandler) Name() string { return "sandbox_list_templates" }
+
+func (h *sandboxListTemplatesHandler) wireEmitter(emitter *agentrt.Emitter) {
+	h.ctx.Emitter = emitter
+}
+
+func (h *sandboxListTemplatesHandler) Definition() gw.ToolDefinition {
+	return gw.ToolDefinition{
+		Type: "function",
+		Function: gw.ToolFunctionDef{
+			Name:        "sandbox_list_templates",
+			Description: "List available sandbox environment templates. Call this before creating a sandbox to show the user which environments are available (e.g., Node.js with npm access, Python with pip access). This helps the user choose the right environment for their project.",
+			Parameters: map[string]interface{}{
+				"type":       "object",
+				"properties": map[string]interface{}{},
+			},
+		},
+	}
+}
+
+func (h *sandboxListTemplatesHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	templates := sandbox.ListTemplates()
+	if len(templates) == 0 {
+		return "No templates available", nil
+	}
+
+	// Emit structured template data so the frontend can render interactive cards.
+	if h.ctx.Emitter != nil {
+		templateData := make([]map[string]interface{}, 0, len(templates))
+		for _, t := range templates {
+			templateData = append(templateData, map[string]interface{}{
+				"id":           t.ID,
+				"name":         t.Name,
+				"slug":         t.Slug,
+				"description":  t.Description,
+				"icon":         t.Icon,
+				"icon_color":   t.IconColor,
+				"image":        t.Image,
+				"network_mode": t.NetworkMode,
+			})
+		}
+		h.ctx.Emitter.Emit(agentrt.Event{
+			Type:      agentrt.EventSandboxTemplateSelect,
+			SessionID: h.ctx.SessionID,
+			Timestamp: time.Now(),
+			Data: map[string]interface{}{
+				"templates": templateData,
+			},
+		})
+	}
+
+	// Return text summary for the LLM — the user will select via interactive cards.
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("%d environment(s) available:\n\n", len(templates)))
+	for _, t := range templates {
+		network := t.NetworkMode
+		if network == "whitelist" && len(t.AllowedHosts) > 0 {
+			network = fmt.Sprintf("whitelist (%s)", strings.Join(t.AllowedHosts, ", "))
+		}
+		sb.WriteString(fmt.Sprintf("- **%s** (id: `%s`)\n", t.Name, t.Slug))
+		sb.WriteString(fmt.Sprintf("  %s | Image: %s | Network: %s\n", t.Description, t.Image, network))
+		sb.WriteString(fmt.Sprintf("  CPU: %.0f core, Memory: %dMB, Disk: %dMB\n\n", t.CPULimit, t.MemoryMB, t.DiskMB))
+	}
+	sb.WriteString("The user can see interactive environment cards. Wait for their selection before proceeding.")
+	return sb.String(), nil
+}
+
+// ============================================================================
+// sandbox_set_template — selects a template before sandbox provisioning
+// ============================================================================
+
+type sandboxSetTemplateHandler struct {
+	ctx *SandboxSessionContext
+}
+
+func (h *sandboxSetTemplateHandler) Name() string { return "sandbox_set_template" }
+
+func (h *sandboxSetTemplateHandler) wireEmitter(emitter *agentrt.Emitter) {
+	h.ctx.Emitter = emitter
+}
+
+func (h *sandboxSetTemplateHandler) Definition() gw.ToolDefinition {
+	return gw.ToolDefinition{
+		Type: "function",
+		Function: gw.ToolFunctionDef{
+			Name:        "sandbox_set_template",
+			Description: "Set or change the sandbox environment template. If a sandbox is already running, it will be destroyed and a new one created with the new template on the next command. Use sandbox_list_templates first to see available options, then ask the user which environment they want.",
+			Parameters: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"template": map[string]interface{}{
+						"type":        "string",
+						"description": "Template ID or slug (e.g., 'node-dev', 'python-dev', 'go-dev', 'rust-dev').",
+					},
+				},
+				"required": []string{"template"},
+			},
+		},
+	}
+}
+
+func (h *sandboxSetTemplateHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	templateID, _ := args["template"].(string)
+	if templateID == "" {
+		return "", fmt.Errorf("template is required")
+	}
+
+	tpl := sandbox.GetTemplate(templateID)
+	if tpl == nil {
+		return fmt.Sprintf("Template %q not found. Use sandbox_list_templates to see available options.", templateID), nil
+	}
+
+	targetCfg := sandbox.TemplateToSandboxConfig(tpl)
+	mergedCfg := applyTemplatePreservingSessionFields(targetCfg, h.ctx.Config)
+
+	// If a sandbox already exists and already matches the requested template,
+	// keep it. This avoids unnecessary state loss when the model re-selects the
+	// same template in later turns.
+	if inst, exists := h.ctx.Manager.GetInstance(h.ctx.SessionID); exists {
+		if instanceMatchesTemplate(inst, targetCfg) {
+			h.ctx.Config = mergedCfg
+			return fmt.Sprintf("Environment already set to **%s** (%s). Reusing existing sandbox.", tpl.Name, tpl.Description), nil
+		}
+	}
+
+	// If a sandbox already exists and the template actually changes, destroy it
+	// so the new template takes effect.
+	replaced := false
+	if _, exists := h.ctx.Manager.GetInstance(h.ctx.SessionID); exists {
+		if err := h.ctx.Manager.Destroy(ctx, h.ctx.SessionID); err != nil {
+			return fmt.Sprintf("Failed to destroy existing sandbox: %s", err.Error()), nil
+		}
+		if h.ctx.Emitter != nil {
+			h.ctx.Emitter.Emit(agentrt.Event{
+				Type:      agentrt.EventSandboxDestroy,
+				SessionID: h.ctx.SessionID,
+				Timestamp: time.Now(),
+			})
+		}
+		replaced = true
+	}
+
+	// Apply template to the session config
+	h.ctx.Config = mergedCfg
+
+	if replaced {
+		return fmt.Sprintf("Previous sandbox destroyed. Environment set to **%s** (%s). Network: %s. A new sandbox will be created with this configuration on the next command.", tpl.Name, tpl.Description, tpl.NetworkMode), nil
+	}
+	return fmt.Sprintf("Environment set to **%s** (%s). Network: %s. The sandbox will be created with this configuration on the next command.", tpl.Name, tpl.Description, tpl.NetworkMode), nil
+}
+
+func instanceMatchesTemplate(inst *sandbox.Instance, cfg sandbox.SandboxConfig) bool {
+	if inst == nil {
+		return false
+	}
+	instCfg := inst.Config
+
+	if instCfg.Image != cfg.Image ||
+		instCfg.CPULimit != cfg.CPULimit ||
+		instCfg.MemoryMB != cfg.MemoryMB ||
+		instCfg.DiskMB != cfg.DiskMB ||
+		instCfg.NetworkMode != sandbox.NetworkMode(cfg.NetworkMode) {
+		return false
+	}
+
+	if !slices.Equal(normalizeStrings(instCfg.AllowedHosts), normalizeStrings(cfg.AllowedHosts)) {
+		return false
+	}
+	return maps.Equal(instCfg.EnvVars, cfg.EnvVars)
+}
+
+func normalizeStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := append([]string(nil), in...)
+	slices.Sort(out)
+	return out
+}
+
+// applyTemplatePreservingSessionFields applies template runtime settings while
+// preserving per-session metadata configured outside template selection.
+func applyTemplatePreservingSessionFields(templateCfg, existing sandbox.SandboxConfig) sandbox.SandboxConfig {
+	cfg := templateCfg
+
+	// Preserve git integration settings configured by the user/agent definition.
+	cfg.GitRepoURL = existing.GitRepoURL
+	cfg.GitBranch = existing.GitBranch
+	cfg.GitInstallationID = existing.GitInstallationID
+
+	// Preserve session-level lifecycle/access settings that templates don't own.
+	cfg.IdleRetentionSeconds = existing.IdleRetentionSeconds
+	cfg.Name = existing.Name
+	cfg.SSHEnabled = existing.SSHEnabled
+
+	// Preserve explicit tool allowlist if configured.
+	if len(existing.Tools) > 0 {
+		cfg.Tools = append([]string(nil), existing.Tools...)
+	}
+
+	return cfg
+}

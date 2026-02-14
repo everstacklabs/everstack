@@ -1,26 +1,16 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { useSandboxLogs, useSandboxInstances } from '@/hooks/deployments/use-sandbox'
+import { useSandboxLogs } from '@/hooks/deployments/use-sandbox'
+import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { Iconify } from '@everstack/ui/icons'
 
-interface LogsTabProps {
-    sessionId?: string
-}
-
-export function LogsTab({ sessionId: initialSessionId }: LogsTabProps) {
-    const [selectedSessionId, setSelectedSessionId] = useState(initialSessionId ?? '')
+export function LogsTab() {
     const [filter, setFilter] = useState('')
     const [autoScroll, setAutoScroll] = useState(true)
     const logsEndRef = useRef<HTMLDivElement>(null)
     const containerRef = useRef<HTMLDivElement>(null)
 
-    const { data } = useSandboxInstances()
-    const runningInstances = (data?.instances ?? []).filter((i) => i.status === 'running')
-
-    // Only connect to sessions that are actually running
-    const runningSessionIds = new Set(runningInstances.map((i) => i.sessionId))
-    const validSelected = selectedSessionId && runningSessionIds.has(selectedSessionId) ? selectedSessionId : ''
-    const sessionId = validSelected || runningInstances[0]?.sessionId
-    const { logs, isStreaming, startStreaming, stopStreaming, clearLogs } = useSandboxLogs(sessionId)
+    const { activeSessionId } = useSandboxContext()
+    const { logs, isStreaming, startStreaming, stopStreaming, clearLogs } = useSandboxLogs(activeSessionId)
 
     const filteredLogs = filter
         ? logs.filter((line) => line.toLowerCase().includes(filter.toLowerCase()))
@@ -45,19 +35,7 @@ export function LogsTab({ sessionId: initialSessionId }: LogsTabProps) {
         <div className="flex flex-col h-full">
             {/* Controls */}
             <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
-                <label className="text-xs text-white/50">Session:</label>
-                <select
-                    value={sessionId ?? ''}
-                    onChange={(e) => setSelectedSessionId(e.target.value)}
-                    className="bg-brand-main-800 border border-brand-main-600 text-white text-sm rounded px-2 py-1 min-w-[200px]"
-                >
-                    <option value="">Select a session...</option>
-                    {runningInstances.map((inst) => (
-                        <option key={inst.sessionId} value={inst.sessionId}>
-                            {inst.sessionId} ({inst.image})
-                        </option>
-                    ))}
-                </select>
+                <SandboxSessionPicker />
 
                 <input
                     type="text"
@@ -80,7 +58,7 @@ export function LogsTab({ sessionId: initialSessionId }: LogsTabProps) {
                 ) : (
                     <button
                         onClick={startStreaming}
-                        disabled={!sessionId}
+                        disabled={!activeSessionId}
                         className="flex items-center gap-1 text-xs bg-green-500/20 text-green-400 border border-green-500/30 rounded px-2 py-1 hover:bg-green-500/30 disabled:opacity-50"
                     >
                         <Iconify.Icon icon="heroicons:play-solid" className="size-3" />
@@ -104,7 +82,7 @@ export function LogsTab({ sessionId: initialSessionId }: LogsTabProps) {
             >
                 {filteredLogs.length === 0 ? (
                     <div className="flex items-center justify-center h-full text-white/30">
-                        {sessionId ? 'No logs yet. Click Stream to start.' : 'Select a session to view logs.'}
+                        {activeSessionId ? 'No logs yet. Click Stream to start.' : 'Select a session to view logs.'}
                     </div>
                 ) : (
                     filteredLogs.map((line, i) => (

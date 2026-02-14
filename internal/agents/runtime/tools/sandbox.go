@@ -5,7 +5,11 @@ import (
 	"encoding/base64"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
@@ -16,23 +20,54 @@ import (
 // SandboxSessionContext provides shared state for all sandbox tool handlers
 // within a single agent session.
 type SandboxSessionContext struct {
-	Manager   *sandbox.SandboxManager
-	SessionID string
-	TenantID  string
-	Config    sandbox.SandboxConfig
-	Emitter   *agentrt.Emitter
+	Manager                *sandbox.SandboxManager
+	SessionID              string
+	TenantID               string
+	Config                 sandbox.SandboxConfig
+	Emitter                *agentrt.Emitter
+	PortExposureBaseDomain string // e.g., "sandbox.everstack.run"
+	PortExposureTLSEnabled bool
+	PortExposureListenPort string // e.g., "8443"; empty = default 80/443
+
+	// portURLs tracks URLs from explicitly exposed sandbox ports.
+	// Written by sandbox_expose_port and sandbox_shell auto-expose;
+	// read by the loop to announce "Available service URL(s)".
+	portURLsMu sync.Mutex
+	portURLs   map[string]struct{}
+}
+
+// AddPortURL records a sandbox port exposure URL.
+func (c *SandboxSessionContext) AddPortURL(url string) {
+	c.portURLsMu.Lock()
+	defer c.portURLsMu.Unlock()
+	if c.portURLs == nil {
+		c.portURLs = make(map[string]struct{})
+	}
+	c.portURLs[url] = struct{}{}
+}
+
+// GetPortURLs returns all recorded port URLs in sorted order.
+func (c *SandboxSessionContext) GetPortURLs() []string {
+	c.portURLsMu.Lock()
+	defer c.portURLsMu.Unlock()
+	if len(c.portURLs) == 0 {
+		return nil
+	}
+	urls := make([]string, 0, len(c.portURLs))
+	for u := range c.portURLs {
+		urls = append(urls, u)
+	}
+	sort.Strings(urls)
+	return urls
 }
 
 // WireSandboxEmitter sets the emitter on the SandboxSessionContext via the interceptor.
 // Called after PrepareSession returns the emitter.
 func WireSandboxEmitter(interceptor *ToolInterceptor, emitter *agentrt.Emitter) {
-	sandboxTools := []string{"sandbox_execute", "sandbox_shell", "sandbox_write_file", "sandbox_read_file", "sandbox_list_files"}
-	for _, name := range sandboxTools {
-		if handler, ok := interceptor.Handlers[name]; ok {
-			if se, ok := handler.(sandboxEmitterWirer); ok {
-				se.wireEmitter(emitter)
-				return // All handlers share the same context, only need to set once
-			}
+	for _, handler := range interceptor.Handlers {
+		if se, ok := handler.(sandboxEmitterWirer); ok {
+			se.wireEmitter(emitter)
+			return // All sandbox handlers share the same context, only need to set once
 		}
 	}
 }
@@ -42,7 +77,7 @@ type sandboxEmitterWirer interface {
 	wireEmitter(emitter *agentrt.Emitter)
 }
 
-// NewSandboxHandlers creates the 5 sandbox synthetic tool handlers.
+// NewSandboxHandlers creates the sandbox synthetic tool handlers.
 func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 	handlers := []SyntheticToolHandler{
 		&sandboxExecuteHandler{ctx: ctx},
@@ -50,6 +85,18 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 		&sandboxWriteFileHandler{ctx: ctx},
 		&sandboxReadFileHandler{ctx: ctx},
 		&sandboxListFilesHandler{ctx: ctx},
+		&sandboxExposePortHandler{ctx: ctx},
+		&sandboxUnexposePortHandler{ctx: ctx},
+		&sandboxListPortsHandler{ctx: ctx},
+		&sandboxListTemplatesHandler{ctx: ctx},
+		&sandboxSetTemplateHandler{ctx: ctx},
+	}
+
+	// If a repo is already configured on the session (from agent config / GitHub app
+	// installation), do not expose sandbox_git_clone. This keeps the configured repo
+	// as the single source of truth and prevents model-side overrides.
+	if strings.TrimSpace(ctx.Config.GitRepoURL) == "" {
+		handlers = append(handlers, &sandboxGitCloneHandler{ctx: ctx})
 	}
 
 	// Filter by configured tools if specified
@@ -136,7 +183,7 @@ func (h *sandboxExecuteHandler) Definition() gw.ToolDefinition {
 		Type: "function",
 		Function: gw.ToolFunctionDef{
 			Name:        "sandbox_execute",
-			Description: "Execute code in a sandboxed environment. The code runs in an isolated container with no access to the host system. The sandbox persists across calls within this session, so files written in one call are available in the next.",
+			Description: "Execute code in a sandboxed environment. The code runs in an isolated container with no access to the host system. The sandbox persists across calls within this session, so files written in one call are available in the next. For long-running bash server commands (e.g., `node index.js`, `npm run dev`), prefer `sandbox_shell` or ensure the command runs detached so the tool call does not block until timeout.",
 			Parameters: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -166,10 +213,32 @@ func (h *sandboxExecuteHandler) Execute(ctx context.Context, args map[string]int
 	if language == "" || code == "" {
 		return "", fmt.Errorf("language and code are required")
 	}
+	if isManualGitCloneBlocked(h.ctx.Config, language, code) {
+		repo := strings.TrimSpace(h.ctx.Config.GitRepoURL)
+		branch := strings.TrimSpace(h.ctx.Config.GitBranch)
+		return fmt.Sprintf("Repository is already provisioned for this session at /repo: %s (branch: %s). Do not run `git clone`; use /repo directly.", repo, branchOrDefault(branch)), nil
+	}
+	originalCode := code
 
 	timeout := 30
 	if t, ok := args["timeout_seconds"].(float64); ok && t > 0 && t <= 300 {
 		timeout = int(t)
+	}
+
+	autoDetached := false
+	logPath := ""
+	lang := strings.ToLower(strings.TrimSpace(language))
+	if (lang == "bash" || lang == "sh") && shouldAutoDetachDevServer(code) {
+		autoDetached = true
+		logPath = "/tmp/sandbox_exec_server.log"
+		code = fmt.Sprintf(
+			"nohup sh -lc '%s' >%s 2>&1 & echo $!",
+			escapeForSingleQuotedShell(code),
+			logPath,
+		)
+		if timeout > 20 {
+			timeout = 20
+		}
 	}
 
 	inst, err := ensureSandbox(ctx, h.ctx)
@@ -206,7 +275,7 @@ func (h *sandboxExecuteHandler) Execute(ctx context.Context, args map[string]int
 		Timeout: time.Duration(timeout) * time.Second,
 	})
 	if err != nil {
-		return fmt.Sprintf("Execution failed: %s", err.Error()), nil
+		return "", fmt.Errorf("execution failed: %w", err)
 	}
 
 	if h.ctx.Emitter != nil {
@@ -218,6 +287,30 @@ func (h *sandboxExecuteHandler) Execute(ctx context.Context, args map[string]int
 			SandboxExitCode:   result.ExitCode,
 			SandboxDurationMs: result.DurationMs,
 		})
+	}
+
+	if result.TimedOut || result.ExitCode != 0 {
+		return "", fmt.Errorf("%s", formatExecResult(result))
+	}
+
+	if autoDetached {
+		pid := strings.TrimSpace(result.Stdout)
+		if pid == "" {
+			pid = "unknown"
+		}
+		sh := &sandboxShellHandler{ctx: h.ctx}
+		autoExposeSummary := sh.tryAutoExposePort(ctx, inst, originalCode)
+		autoExposeBlock := ""
+		if autoExposeSummary != "" {
+			autoExposeBlock = "\n" + autoExposeSummary + "\n"
+		}
+		return fmt.Sprintf(
+			"Started server script in background.\nPID: %s\nLog: %s%s\n%s",
+			pid,
+			logPath,
+			autoExposeBlock,
+			formatExecResult(result),
+		), nil
 	}
 
 	return formatExecResult(result), nil
@@ -238,7 +331,7 @@ func (h *sandboxShellHandler) Definition() gw.ToolDefinition {
 		Type: "function",
 		Function: gw.ToolFunctionDef{
 			Name:        "sandbox_shell",
-			Description: "Execute a shell command in the sandbox environment. Use this for running CLI tools, installing packages, or file operations.",
+			Description: "Execute a shell command in the sandbox environment. Use this for running CLI tools, installing packages, or file operations. For frontend apps, always use Vite (never create-react-app). When starting Vite with npm, pass args after `--` (e.g., `npm run dev -- --host 0.0.0.0 --port 5173 --strictPort`). Long-lived server commands (`npm run dev`, `npm start`, `node server.js`, etc.) are treated as background workloads and should be detached (`nohup ... &`) so tool calls do not timeout. Avoid killing all Vite processes globally; in multi-app sandboxes, track app-local PID/port files and only restart that app. For Node backends in Vite projects (`package.json` has `type: module`), use ESM `import` syntax or a `.cjs` file instead of `require` in `.js`.",
 			Parameters: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -266,6 +359,14 @@ func (h *sandboxShellHandler) Execute(ctx context.Context, args map[string]inter
 	if command == "" {
 		return "", fmt.Errorf("command is required")
 	}
+	if isManualGitCloneBlocked(h.ctx.Config, "bash", command) {
+		repo := strings.TrimSpace(h.ctx.Config.GitRepoURL)
+		branch := strings.TrimSpace(h.ctx.Config.GitBranch)
+		return fmt.Sprintf("Repository is already provisioned for this session at /repo: %s (branch: %s). Do not run `git clone`; use /repo directly.", repo, branchOrDefault(branch)), nil
+	}
+	originalCommand := command
+	serverLikeCommand := isLongRunningServerCommand(originalCommand)
+	userDetachedCommand := isDetachedShellCommand(originalCommand)
 
 	workDir, _ := args["working_directory"].(string)
 	if workDir == "" {
@@ -275,6 +376,31 @@ func (h *sandboxShellHandler) Execute(ctx context.Context, args map[string]inter
 	timeout := 30
 	if t, ok := args["timeout_seconds"].(float64); ok && t > 0 && t <= 300 {
 		timeout = int(t)
+	}
+
+	// When the working directory is a subdirectory of /workspace, inline mkdir -p
+	// and cd into the shell command. Docker exec's WorkingDir requires the directory
+	// to already exist, but the workspace tmpfs starts empty so nested paths like
+	// /workspace/myapp/src won't exist yet.
+	if workDir != "/workspace" && strings.HasPrefix(workDir, "/workspace/") {
+		command = fmt.Sprintf("mkdir -p '%s' && cd '%s' && %s", workDir, workDir, command)
+		workDir = "/workspace"
+	}
+
+	autoDetached := false
+	logPath := ""
+	if shouldAutoDetachDevServer(command) {
+		autoDetached = true
+		logPath = "/tmp/sandbox_dev_server.log"
+		command = fmt.Sprintf(
+			"nohup sh -lc '%s' >%s 2>&1 & echo $!",
+			escapeForSingleQuotedShell(command),
+			logPath,
+		)
+		// Detached command returns immediately and should not run for full tool timeout.
+		if timeout > 20 {
+			timeout = 20
+		}
 	}
 
 	inst, err := ensureSandbox(ctx, h.ctx)
@@ -301,7 +427,7 @@ func (h *sandboxShellHandler) Execute(ctx context.Context, args map[string]inter
 		Timeout: time.Duration(timeout) * time.Second,
 	})
 	if err != nil {
-		return fmt.Sprintf("Shell execution failed: %s", err.Error()), nil
+		return "", fmt.Errorf("shell execution failed: %w", err)
 	}
 
 	if h.ctx.Emitter != nil {
@@ -315,7 +441,42 @@ func (h *sandboxShellHandler) Execute(ctx context.Context, args map[string]inter
 		})
 	}
 
-	return formatExecResult(result), nil
+	if autoDetached || (serverLikeCommand && userDetachedCommand && result.ExitCode == 0) {
+		pid := strings.TrimSpace(result.Stdout)
+		if pid == "" {
+			pid = "unknown"
+		}
+		if logPath == "" {
+			logPath = extractLogPathFromCommand(originalCommand)
+		}
+		if logPath == "" {
+			logPath = "(not detected)"
+		}
+		autoExposeSummary := h.tryAutoExposePort(ctx, inst, originalCommand)
+		autoExposeBlock := ""
+		if autoExposeSummary != "" {
+			autoExposeBlock = "\n" + autoExposeSummary + "\n"
+		}
+		statusLine := "Started dev server in background."
+		if !autoDetached && userDetachedCommand {
+			statusLine = "Detected already-detached server command."
+		}
+		return fmt.Sprintf(
+			"%s\nPID: %s\nLog: %s\nOriginal command: %s%s\n%s",
+			statusLine,
+			pid,
+			logPath,
+			originalCommand,
+			autoExposeBlock,
+			formatShellExecResult(command, result),
+		), nil
+	}
+
+	if result.TimedOut || result.ExitCode != 0 {
+		return "", fmt.Errorf("%s", formatShellExecResult(originalCommand, result))
+	}
+
+	return formatShellExecResult(originalCommand, result), nil
 }
 
 // ============================================================================
@@ -364,8 +525,15 @@ func (h *sandboxWriteFileHandler) Execute(ctx context.Context, args map[string]i
 		return "", fmt.Errorf("path and content are required")
 	}
 
+	// Defense-in-depth: deny writes to /repo (kernel-enforced read-only mount, but
+	// reject early with a clear error message rather than letting the EROFS surface).
+	cleanPath := filepath.Clean(path)
+	if strings.HasPrefix(cleanPath, "/repo") {
+		return "Error: /repo is a read-only mount and cannot be written to", nil
+	}
+
 	// Ensure path is within /workspace
-	if !strings.HasPrefix(filepath.Clean(path), "/workspace") && !strings.HasPrefix(filepath.Clean(path), "/tmp") {
+	if !strings.HasPrefix(cleanPath, "/workspace") && !strings.HasPrefix(cleanPath, "/tmp") {
 		return "Error: path must be under /workspace or /tmp", nil
 	}
 
@@ -563,4 +731,336 @@ func formatExecResult(result *sandbox.ExecResult) string {
 	}
 
 	return sb.String()
+}
+
+func formatShellExecResult(command string, result *sandbox.ExecResult) string {
+	out := formatExecResult(result)
+	hints := shellRemediationHints(command, result)
+	if len(hints) == 0 {
+		return out
+	}
+
+	var sb strings.Builder
+	sb.WriteString(out)
+	sb.WriteString("\n\n--- next fixes ---\n")
+	for _, h := range hints {
+		sb.WriteString("- ")
+		sb.WriteString(h)
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+func shellRemediationHints(command string, result *sandbox.ExecResult) []string {
+	text := strings.ToLower(result.Stdout + "\n" + result.Stderr)
+	cmd := strings.ToLower(command)
+	var hints []string
+
+	has := func(substr string) bool { return strings.Contains(text, substr) }
+	add := func(h string) {
+		for _, existing := range hints {
+			if existing == h {
+				return
+			}
+		}
+		hints = append(hints, h)
+	}
+
+	if result.TimedOut &&
+		(strings.Contains(cmd, "npm run dev") || strings.Contains(cmd, "vite") || strings.Contains(cmd, "next dev")) {
+		add("Long-running dev servers should be started detached: `nohup npm run dev -- --host 0.0.0.0 --port <port> --strictPort >/tmp/dev.log 2>&1 &`.")
+	}
+
+	if has("network: use --host to expose") ||
+		has("unknown cli config \"--host\"") ||
+		has("is being parsed as a normal command line argument") {
+		add("For npm scripts, pass args after `--` (example: `npm run dev -- --host 0.0.0.0 --port 5173 --strictPort`).")
+	}
+
+	if has("require is not defined in es module scope") || has("this file is being treated as an es module") {
+		add("This project uses ESM (`type: module`). Use `import ...` syntax in `.js` files, or rename backend files using `require(...)` to `.cjs`.")
+	}
+
+	if has("err_module_not_found") && has("cannot find package") {
+		re := regexp.MustCompile(`Cannot find package '([^']+)'`)
+		if m := re.FindStringSubmatch(result.Stderr); len(m) == 2 {
+			add(fmt.Sprintf("Missing dependency `%s`. Install it in the app directory (example: `cd /repo/<app> && npm i %s` or `cd /workspace/<app> && npm i %s`).", m[1], m[1], m[1]))
+		} else {
+			add("A dependency is missing. Install the missing package in the app directory with `npm i <package>`.")
+		}
+	}
+
+	if has("missing script: \"test\"") {
+		add("This project has no `test` script. Run `npm run` to inspect available scripts, or execute lint/build (`npm run lint`, `npm run build`) instead.")
+	}
+
+	if has("node-gyp") && has("find python") {
+		add("Native module build is blocked because Python is unavailable in this sandbox image. Prefer a pure-JS alternative package, use a prebuilt-compatible Node version/package, or switch to a sandbox template/image with Python installed.")
+	}
+
+	if strings.Contains(cmd, "pkill -f vite") {
+		add("Avoid `pkill -f vite` in multi-app sandboxes. Track per-app PID/port files and stop only that app.")
+	}
+
+	return hints
+}
+
+func shouldAutoDetachDevServer(command string) bool {
+	return isLongRunningServerCommand(command) && !isDetachedShellCommand(command)
+}
+
+var gitCloneCommandPattern = regexp.MustCompile(`(?i)\bgit\s+clone\b`)
+
+func isManualGitCloneBlocked(cfg sandbox.SandboxConfig, language, command string) bool {
+	if strings.TrimSpace(cfg.GitRepoURL) == "" {
+		return false
+	}
+	lang := strings.ToLower(strings.TrimSpace(language))
+	if lang != "bash" && lang != "sh" {
+		return false
+	}
+	return gitCloneCommandPattern.MatchString(command)
+}
+
+func escapeForSingleQuotedShell(s string) string {
+	// Close quote, emit escaped single quote, reopen quote.
+	return strings.ReplaceAll(s, "'", `'"'"'`)
+}
+
+func (h *sandboxShellHandler) tryAutoExposePort(ctx context.Context, inst *sandbox.Instance, command string) string {
+	if inst.Config.NetworkMode == sandbox.NetworkDeny {
+		return "Auto-expose skipped: sandbox network mode is 'deny'."
+	}
+
+	detected, detectErr := h.detectListeningPortsWithRetry(ctx)
+	if detectErr != nil {
+		return fmt.Sprintf("Auto-expose skipped: failed to detect listening ports: %v", detectErr)
+	}
+	if len(detected) == 0 {
+		return "Auto-expose skipped: no listening ports detected yet."
+	}
+
+	mappings, listErr := h.ctx.Manager.ListExposedPorts(ctx, h.ctx.SessionID)
+	if listErr != nil {
+		return fmt.Sprintf("Auto-expose skipped: failed to list existing exposed ports: %v", listErr)
+	}
+
+	exposed := make(map[int]bool, len(mappings))
+	for _, m := range mappings {
+		exposed[m.Port] = true
+	}
+
+	candidate, ok := pickAutoExposeCandidate(command, detected, exposed)
+	if !ok {
+		if len(mappings) > 0 {
+			return "Auto-expose skipped: detected ports are already exposed."
+		}
+		return "Auto-expose skipped: no suitable listening port found."
+	}
+
+	mapping, err := h.ctx.Manager.ExposePort(ctx, h.ctx.SessionID, candidate.Port, "tcp")
+	if err != nil {
+		return fmt.Sprintf("Auto-expose failed for port %d: %v", candidate.Port, err)
+	}
+
+	url := buildPortURL(h.ctx.PortExposureBaseDomain, h.ctx.PortExposureTLSEnabled, h.ctx.PortExposureListenPort, mapping.Subdomain)
+	h.ctx.AddPortURL(url)
+	if h.ctx.Emitter != nil {
+		h.ctx.Emitter.Emit(agentrt.Event{
+			Type:      agentrt.EventSandboxPortExpose,
+			SessionID: h.ctx.SessionID,
+			Timestamp: time.Now(),
+			SandboxID: inst.ID,
+			Data: map[string]interface{}{
+				"port":      candidate.Port,
+				"host_port": mapping.HostPort,
+				"protocol":  "tcp",
+				"url":       url,
+				"subdomain": mapping.Subdomain,
+				"auto":      true,
+			},
+		})
+	}
+
+	process := candidate.Process
+	if process == "" {
+		process = "unknown-process"
+	}
+	return fmt.Sprintf("Auto-exposed port %d (%s) at %s", candidate.Port, process, url)
+}
+
+func (h *sandboxShellHandler) detectListeningPortsWithRetry(ctx context.Context) ([]sandbox.ListeningPort, error) {
+	var lastErr error
+	for i := 0; i < 8; i++ {
+		ports, err := h.ctx.Manager.DetectListeningPorts(ctx, h.ctx.SessionID)
+		if err == nil && len(ports) > 0 {
+			return ports, nil
+		}
+		if err != nil {
+			lastErr = err
+		}
+		if i < 7 {
+			time.Sleep(1 * time.Second)
+		}
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, nil
+}
+
+func pickAutoExposeCandidate(command string, detected []sandbox.ListeningPort, exposed map[int]bool) (sandbox.ListeningPort, bool) {
+	commandPort := extractPortFromCommand(command)
+	var best sandbox.ListeningPort
+	bestScore := -1
+
+	for _, lp := range detected {
+		if lp.Protocol != "" && !strings.EqualFold(lp.Protocol, "tcp") {
+			continue
+		}
+		if exposed[lp.Port] {
+			continue
+		}
+		score := scoreListeningPort(command, commandPort, lp)
+		if score > bestScore {
+			bestScore = score
+			best = lp
+		}
+	}
+
+	if bestScore < 0 {
+		return sandbox.ListeningPort{}, false
+	}
+	return best, true
+}
+
+func scoreListeningPort(command string, commandPort int, lp sandbox.ListeningPort) int {
+	score := 0
+	c := strings.ToLower(command)
+	p := strings.ToLower(lp.Process)
+
+	if commandPort > 0 && lp.Port == commandPort {
+		score += 10000
+	}
+
+	if strings.Contains(c, fmt.Sprintf(":%d", lp.Port)) {
+		score += 2500
+	}
+
+	switch lp.Port {
+	case 5173, 5174, 4173:
+		score += 1800
+	case 3000, 3001:
+		score += 1600
+	case 4000:
+		score += 1400
+	case 8080, 8081:
+		score += 1200
+	default:
+		if lp.Port >= 1024 && lp.Port <= 65535 {
+			score += 200
+		}
+	}
+
+	if strings.Contains(p, "vite") ||
+		strings.Contains(p, "node") ||
+		strings.Contains(p, "next") ||
+		strings.Contains(p, "nuxt") ||
+		strings.Contains(p, "react") ||
+		strings.Contains(p, "python") ||
+		strings.Contains(p, "uvicorn") ||
+		strings.Contains(p, "gunicorn") ||
+		strings.Contains(p, "flask") ||
+		strings.Contains(p, "django") ||
+		strings.Contains(p, "rails") ||
+		strings.Contains(p, "go") ||
+		strings.Contains(p, "http") ||
+		strings.Contains(p, "server") {
+		score += 900
+	}
+
+	if lp.Address == "127.0.0.1" || lp.Address == "::1" {
+		score += 300
+	}
+
+	return score
+}
+
+func extractPortFromCommand(command string) int {
+	re := regexp.MustCompile(`(?i)(?:--port(?:=|\s+)|-p\s+)(\d{2,5})`)
+	m := re.FindStringSubmatch(command)
+	if len(m) != 2 {
+		return 0
+	}
+	p, err := strconv.Atoi(m[1])
+	if err != nil || p <= 0 || p > 65535 {
+		return 0
+	}
+	return p
+}
+
+func extractLogPathFromCommand(command string) string {
+	re := regexp.MustCompile(`>\s*(/tmp/[^\s]+)`)
+	m := re.FindStringSubmatch(command)
+	if len(m) != 2 {
+		return ""
+	}
+	return m[1]
+}
+
+func isDetachedShellCommand(command string) bool {
+	c := strings.ToLower(strings.TrimSpace(command))
+	if c == "" {
+		return false
+	}
+	return strings.Contains(c, "nohup ") ||
+		strings.HasSuffix(c, "&") ||
+		(strings.Contains(c, ">/tmp/") && strings.Contains(c, " 2>&1 &"))
+}
+
+func isLongRunningServerCommand(command string) bool {
+	c := strings.ToLower(strings.TrimSpace(command))
+	if c == "" {
+		return false
+	}
+
+	// Prefer explicit dev/start server intents first so compound commands like
+	// `npm install && npm run dev` are still treated as long-running servers.
+	if strings.Contains(c, "npm run dev") ||
+		strings.Contains(c, "pnpm dev") ||
+		strings.Contains(c, "yarn dev") ||
+		strings.Contains(c, "npm start") ||
+		strings.Contains(c, "npm run start") ||
+		strings.Contains(c, "pnpm start") ||
+		strings.Contains(c, "yarn start") ||
+		strings.Contains(c, "next dev") ||
+		strings.Contains(c, "nuxt dev") ||
+		strings.Contains(c, "uvicorn ") ||
+		strings.Contains(c, "flask run") ||
+		strings.Contains(c, "rails server") ||
+		strings.Contains(c, "go run .") ||
+		strings.Contains(c, "node server.js") ||
+		strings.Contains(c, "node index.js") ||
+		strings.Contains(c, "node app.js") {
+		return true
+	}
+
+	// Scaffolding/build commands may include "vite" in package names but are
+	// one-shot commands and must not be treated as long-running servers.
+	if strings.Contains(c, "npm create vite") ||
+		strings.Contains(c, "create-vite") ||
+		strings.Contains(c, "vite@latest") ||
+		strings.Contains(c, "vite build") ||
+		strings.Contains(c, "npm run build") ||
+		strings.Contains(c, "pnpm build") ||
+		strings.Contains(c, "yarn build") ||
+		strings.Contains(c, "npm test") ||
+		strings.Contains(c, "pnpm test") ||
+		strings.Contains(c, "yarn test") {
+		return false
+	}
+
+	// Generic vite command (e.g. `vite --host 0.0.0.0`) should still be treated
+	// as a long-running server once scaffolding/build cases are ruled out above.
+	return strings.Contains(c, "vite")
 }

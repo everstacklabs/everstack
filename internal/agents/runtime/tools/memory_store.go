@@ -11,10 +11,11 @@ import (
 
 // MemoryStoreHandler handles the memory_store synthetic tool.
 type MemoryStoreHandler struct {
-	Store                 memory.VectorStore
-	Embedder              *memory.Embedder
-	TenantID              string
-	DefaultEmbeddingModel string
+	Store                     memory.VectorStore
+	Embedder                  memory.EmbedderInterface
+	TenantID                  string
+	DefaultEmbeddingModel     string
+	DefaultEmbeddingDimension int
 }
 
 func (h *MemoryStoreHandler) Name() string { return "memory_store" }
@@ -75,7 +76,12 @@ func (h *MemoryStoreHandler) Execute(ctx context.Context, args map[string]interf
 
 	embeddingModel := h.DefaultEmbeddingModel
 	if embeddingModel == "" {
-		embeddingModel = "text-embedding-3-small"
+		return "", fmt.Errorf("no embedding model configured — set memory.embedding_model in gateway features config")
+	}
+
+	embeddingDimension := h.DefaultEmbeddingDimension
+	if embeddingDimension <= 0 {
+		return "", fmt.Errorf("no embedding dimension configured — set memory.embedding_dimension in gateway features config")
 	}
 
 	// Get or create collection
@@ -85,7 +91,7 @@ func (h *MemoryStoreHandler) Execute(ctx context.Context, args map[string]interf
 		collection, err = h.Store.CreateCollection(ctx, h.TenantID, memory.CollectionOptions{
 			Name:               collectionName,
 			EmbeddingModel:     embeddingModel,
-			EmbeddingDimension: 1536, // text-embedding-3-small default
+			EmbeddingDimension: embeddingDimension,
 			DistanceMetric:     memory.DistanceCosine,
 		})
 		if err != nil {

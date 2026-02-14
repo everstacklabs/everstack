@@ -203,6 +203,60 @@ export function AgentConfigForm({ config, onChange }: Props) {
                     </SelectContent>
                 </Select>
             </div>
+
+            <div className="text-xs font-medium text-brand-main-400 uppercase tracking-wider mt-6 mb-2">Memory (RAG)</div>
+
+            <div className="flex items-center justify-between">
+                <Label className="text-sm text-brand-main-200">Enable Memory</Label>
+                <Switch
+                    checked={config.memoryEnabled ?? false}
+                    onCheckedChange={(v) => onChange({ ...config, memoryEnabled: v })}
+                />
+            </div>
+
+            {config.memoryEnabled && (
+                <>
+                    <div className="space-y-1.5">
+                        <Label className="text-sm text-brand-main-200">Collection Name</Label>
+                        <Input
+                            value={config.memoryCollection ?? 'default'}
+                            onChange={(e) => onChange({ ...config, memoryCollection: e.target.value })}
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            placeholder="default"
+                        />
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label className="text-sm text-brand-main-200">Top K Results</Label>
+                        <Input
+                            type="number"
+                            value={config.memoryTopK ?? 5}
+                            onChange={(e) => onChange({ ...config, memoryTopK: Number(e.target.value) })}
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            min={1}
+                            max={100}
+                        />
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label className="text-sm text-brand-main-200">Min Score</Label>
+                        <Input
+                            type="number"
+                            step={0.05}
+                            value={config.memoryMinScore ?? 0}
+                            onChange={(e) => onChange({ ...config, memoryMinScore: Number(e.target.value) })}
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            min={0}
+                            max={1}
+                        />
+                    </div>
+                    <div className="flex items-center justify-between">
+                        <Label className="text-sm text-brand-main-200">Store Responses</Label>
+                        <Switch
+                            checked={config.memoryStoreResponses ?? false}
+                            onCheckedChange={(v) => onChange({ ...config, memoryStoreResponses: v })}
+                        />
+                    </div>
+                </>
+            )}
         </div>
     )
 }

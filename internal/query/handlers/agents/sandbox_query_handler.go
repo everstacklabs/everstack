@@ -31,7 +31,15 @@ type SandboxInstanceReadModel struct {
 	LastUsedAt        sql.NullString `db:"last_used_at" json:"last_used_at"`
 	IdleRetentionSecs sql.NullInt64  `db:"idle_retention_secs" json:"idle_retention_secs"`
 	DestroyedAt       sql.NullString `db:"destroyed_at" json:"destroyed_at"`
+	DestroyReason     sql.NullString `db:"destroy_reason" json:"destroy_reason"`
 	Error             sql.NullString `db:"error" json:"error"`
+	Name              string         `db:"name" json:"name"`
+	GitRepoURL        sql.NullString `db:"git_repo_url" json:"git_repo_url"`
+	GitBranch         sql.NullString `db:"git_branch" json:"git_branch"`
+	GitCommitSHA      sql.NullString `db:"git_commit_sha" json:"git_commit_sha"`
+	LifecycleState    sql.NullString `db:"lifecycle_state" json:"lifecycle_state"`
+	RevivableUntil    sql.NullString `db:"revivable_until" json:"revivable_until"`
+	StoppedAt         sql.NullString `db:"stopped_at" json:"stopped_at"`
 }
 
 // SandboxExecutionReadModel maps to everstack.sandbox_executions table.
@@ -113,7 +121,32 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 		"correlation_id", correlationID,
 	).Debug("executing list sandbox instances query")
 
-	queryStr := `SELECT * FROM everstack.sandbox_instances WHERE tenant_id = $1`
+	queryStr := `SELECT
+		id,
+		session_id,
+		tenant_id,
+		backend,
+		container_id,
+		image,
+		status,
+		config,
+		instance_id,
+		created_at,
+		expires_at,
+		last_used_at,
+		idle_retention_secs,
+		destroyed_at,
+		destroy_reason,
+		error,
+		name,
+		git_repo_url,
+		git_branch,
+		git_commit_sha,
+		lifecycle_state,
+		revivable_until,
+		stopped_at
+	FROM everstack.sandbox_instances
+	WHERE tenant_id = $1`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 
@@ -223,4 +256,200 @@ func (h *ListSandboxExecutionsQueryHandler) Handle(ctx context.Context, q query.
 type SandboxExecutionsResult struct {
 	Executions []SandboxExecutionReadModel `json:"executions"`
 	Total      int                         `json:"total"`
+}
+
+// ============================================================================
+// Sandbox Events Read Model & Query
+// ============================================================================
+
+// SandboxEventReadModel maps to everstack.sandbox_events table.
+type SandboxEventReadModel struct {
+	ID         int64          `db:"id" json:"id"`
+	SandboxID  string         `db:"sandbox_id" json:"sandbox_id"`
+	SessionID  string         `db:"session_id" json:"session_id"`
+	TenantID   string         `db:"tenant_id" json:"tenant_id"`
+	EventType  string         `db:"event_type" json:"event_type"`
+	Message    sql.NullString `db:"message" json:"message"`
+	Metadata   []byte         `db:"metadata" json:"metadata"`
+	DurationMs sql.NullInt64  `db:"duration_ms" json:"duration_ms"`
+	Error      sql.NullString `db:"error" json:"error"`
+	CreatedAt  string         `db:"created_at" json:"created_at"`
+}
+
+// ListSandboxEventsQuery retrieves lifecycle events for a sandbox.
+type ListSandboxEventsQuery struct {
+	query.BaseQuery
+	TenantID  string  `json:"tenant_id"`
+	SandboxID string  `json:"sandbox_id"`
+	EventType *string `json:"event_type,omitempty"`
+	QLimit    int     `json:"limit,omitempty"`
+	QOffset   int     `json:"offset,omitempty"`
+}
+
+func NewListSandboxEventsQuery(tenantID, sandboxID string, eventType *string, limit, offset int) *ListSandboxEventsQuery {
+	return &ListSandboxEventsQuery{TenantID: tenantID, SandboxID: sandboxID, EventType: eventType, QLimit: limit, QOffset: offset}
+}
+
+func (q ListSandboxEventsQuery) QueryType() string { return "ListSandboxEvents" }
+func (q ListSandboxEventsQuery) Validate() error   { return nil }
+
+// ListSandboxEventsQueryHandler handles ListSandboxEvents queries.
+type ListSandboxEventsQueryHandler struct{ db *sqlx.DB }
+
+func NewListSandboxEventsQueryHandler(db *sqlx.DB) *ListSandboxEventsQueryHandler {
+	return &ListSandboxEventsQueryHandler{db: db}
+}
+
+func (h *ListSandboxEventsQueryHandler) QueryType() string { return "ListSandboxEvents" }
+
+func (h *ListSandboxEventsQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*ListSandboxEventsQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected ListSandboxEventsQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"sandbox_id", qry.SandboxID,
+		"tenant_id", qry.TenantID,
+		"correlation_id", correlationID,
+	).Debug("executing list sandbox events query")
+
+	queryStr := `SELECT se.* FROM everstack.sandbox_events se
+		JOIN everstack.sandbox_instances si ON se.sandbox_id = si.id
+		WHERE si.tenant_id = $1 AND se.sandbox_id = $2`
+	args := []interface{}{qry.TenantID, qry.SandboxID}
+	argIndex := 3
+
+	if qry.EventType != nil {
+		queryStr += fmt.Sprintf(" AND se.event_type = $%d", argIndex)
+		args = append(args, *qry.EventType)
+		argIndex++
+	}
+
+	queryStr += " ORDER BY se.created_at DESC"
+
+	if qry.QLimit > 0 {
+		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
+		args = append(args, qry.QLimit)
+		argIndex++
+	}
+
+	if qry.QOffset > 0 {
+		queryStr += fmt.Sprintf(" OFFSET $%d", argIndex)
+		args = append(args, qry.QOffset)
+	}
+
+	var out []SandboxEventReadModel
+	if err := h.db.SelectContext(ctx, &out, queryStr, args...); err != nil {
+		return nil, fmt.Errorf("failed to list sandbox events: %w", err)
+	}
+
+	// Get total count
+	countQuery := `SELECT COUNT(*) FROM everstack.sandbox_events se
+		JOIN everstack.sandbox_instances si ON se.sandbox_id = si.id
+		WHERE si.tenant_id = $1 AND se.sandbox_id = $2`
+	countArgs := []interface{}{qry.TenantID, qry.SandboxID}
+	if qry.EventType != nil {
+		countQuery += " AND se.event_type = $3"
+		countArgs = append(countArgs, *qry.EventType)
+	}
+	var total int
+	_ = h.db.GetContext(ctx, &total, countQuery, countArgs...)
+
+	return &SandboxEventsResult{Events: out, Total: total}, nil
+}
+
+// SandboxEventsResult wraps event results with total count.
+type SandboxEventsResult struct {
+	Events []SandboxEventReadModel `json:"events"`
+	Total  int                     `json:"total"`
+}
+
+// ============================================================================
+// Sandbox Port Mappings Read Model & Query
+// ============================================================================
+
+// SandboxPortMappingReadModel maps to everstack.sandbox_ports table.
+type SandboxPortMappingReadModel struct {
+	ID            int64          `db:"id" json:"id"`
+	SandboxID     string         `db:"sandbox_id" json:"sandbox_id"`
+	SessionID     string         `db:"session_id" json:"session_id"`
+	TenantID      string         `db:"tenant_id" json:"tenant_id"`
+	Port          int            `db:"port" json:"port"`
+	Protocol      string         `db:"protocol" json:"protocol"`
+	Subdomain     string         `db:"subdomain" json:"subdomain"`
+	HostPort      sql.NullInt64  `db:"host_port" json:"host_port"`
+	BackendTarget sql.NullString `db:"backend_target" json:"backend_target"`
+	Status        string         `db:"status" json:"status"`
+	CreatedAt     string         `db:"created_at" json:"created_at"`
+	ClosedAt      sql.NullString `db:"closed_at" json:"closed_at"`
+}
+
+// ============================================================================
+// Sandbox Crons & Webhooks Read Models
+// ============================================================================
+
+// SandboxCronReadModel maps to everstack.sandbox_crons table.
+type SandboxCronReadModel struct {
+	ID             int64          `db:"id" json:"id"`
+	TenantID       string         `db:"tenant_id" json:"tenant_id"`
+	SandboxID      string         `db:"sandbox_id" json:"sandbox_id"`
+	SessionID      string         `db:"session_id" json:"session_id"`
+	Name           string         `db:"name" json:"name"`
+	Schedule       string         `db:"schedule" json:"schedule"`
+	Command        string         `db:"command" json:"command"`
+	WorkDir        string         `db:"work_dir" json:"work_dir"`
+	TimeoutSeconds int            `db:"timeout_seconds" json:"timeout_seconds"`
+	Enabled        bool           `db:"enabled" json:"enabled"`
+	LastRunAt      sql.NullString `db:"last_run_at" json:"last_run_at"`
+	NextRunAt      sql.NullString `db:"next_run_at" json:"next_run_at"`
+	RunCount       int            `db:"run_count" json:"run_count"`
+	ErrorCount     int            `db:"error_count" json:"error_count"`
+	LastError      sql.NullString `db:"last_error" json:"last_error"`
+	AutoRecreate   bool           `db:"auto_recreate" json:"auto_recreate"`
+	SandboxConfig  []byte         `db:"sandbox_config" json:"sandbox_config"`
+	CreatedAt      string         `db:"created_at" json:"created_at"`
+	UpdatedAt      string         `db:"updated_at" json:"updated_at"`
+}
+
+// SandboxWebhookReadModel maps to everstack.sandbox_webhooks table.
+type SandboxWebhookReadModel struct {
+	ID              int64          `db:"id" json:"id"`
+	TenantID        string         `db:"tenant_id" json:"tenant_id"`
+	SandboxID       string         `db:"sandbox_id" json:"sandbox_id"`
+	SessionID       string         `db:"session_id" json:"session_id"`
+	Name            string         `db:"name" json:"name"`
+	Path            string         `db:"path" json:"path"`
+	Secret          string         `db:"secret" json:"-"`
+	Command         string         `db:"command" json:"command"`
+	WorkDir         string         `db:"work_dir" json:"work_dir"`
+	TimeoutSeconds  int            `db:"timeout_seconds" json:"timeout_seconds"`
+	Enabled         bool           `db:"enabled" json:"enabled"`
+	RateLimitRPM    int            `db:"rate_limit_rpm" json:"rate_limit_rpm"`
+	LastTriggeredAt sql.NullString `db:"last_triggered_at" json:"last_triggered_at"`
+	TriggerCount    int            `db:"trigger_count" json:"trigger_count"`
+	ErrorCount      int            `db:"error_count" json:"error_count"`
+	LastError       sql.NullString `db:"last_error" json:"last_error"`
+	AutoRecreate    bool           `db:"auto_recreate" json:"auto_recreate"`
+	SandboxConfig   []byte         `db:"sandbox_config" json:"sandbox_config"`
+	CreatedAt       string         `db:"created_at" json:"created_at"`
+	UpdatedAt       string         `db:"updated_at" json:"updated_at"`
+}
+
+// SandboxTriggerReadModel maps to everstack.sandbox_triggers table.
+type SandboxTriggerReadModel struct {
+	ID             int64          `db:"id" json:"id"`
+	TriggerType    string         `db:"trigger_type" json:"trigger_type"`
+	TriggerID      int64          `db:"trigger_id" json:"trigger_id"`
+	SandboxID      string         `db:"sandbox_id" json:"sandbox_id"`
+	ExecutionID    sql.NullString `db:"execution_id" json:"execution_id"`
+	Status         string         `db:"status" json:"status"`
+	Error          sql.NullString `db:"error" json:"error"`
+	DurationMs     sql.NullInt64  `db:"duration_ms" json:"duration_ms"`
+	WebhookMethod  sql.NullString `db:"webhook_method" json:"webhook_method"`
+	WebhookHeaders []byte         `db:"webhook_headers" json:"webhook_headers"`
+	WebhookBody    sql.NullString `db:"webhook_body" json:"webhook_body"`
+	CreatedAt      string         `db:"created_at" json:"created_at"`
 }

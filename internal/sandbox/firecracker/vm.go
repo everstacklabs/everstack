@@ -163,7 +163,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	// Configure network if not denied
 	var netCfg *NetworkConfig
 	if instanceCfg.NetworkMode != sandbox.NetworkDeny {
-		netCfg, err = SetupNetwork(id, instanceCfg.NetworkMode, instanceCfg.AllowedHosts)
+		netCfg, err = SetupNetwork(id, instanceCfg.NetworkMode, instanceCfg.AllowedHosts, instanceCfg.DNSServers)
 		if err != nil {
 			logger.WithFields("sandbox_id", id, "error", err.Error()).
 				Warn("firecracker_vm: failed to setup network, continuing without")
@@ -200,6 +200,32 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 			CleanupNetwork(netCfg)
 		}
 		return nil, fmt.Errorf("guest agent not ready: %w", err)
+	}
+
+	// Configure guest networking: write /etc/resolv.conf with DNS servers
+	// and bring up the network interface. Firecracker VMs don't have DHCP,
+	// so the guest network must be configured explicitly after boot.
+	if netCfg != nil && len(instanceCfg.DNSServers) > 0 {
+		var resolv strings.Builder
+		for _, ns := range instanceCfg.DNSServers {
+			resolv.WriteString("nameserver " + ns + "\n")
+		}
+		if err := vsockClient.WriteFile(ctx, "/etc/resolv.conf", []byte(resolv.String())); err != nil {
+			logger.WithFields("sandbox_id", id, "error", err.Error()).
+				Warn("firecracker_vm: failed to write /etc/resolv.conf")
+		}
+
+		// Configure guest IP, default route, and bring up the interface
+		netCmd := fmt.Sprintf("ip addr add %s/30 dev eth0 && ip link set eth0 up && ip route add default via %s",
+			netCfg.GuestIP, netCfg.HostIP)
+		if _, err := vsockClient.Exec(ctx, ExecCommand{
+			ID:      "net-setup",
+			Command: []string{"sh", "-c", netCmd},
+			Timeout: 5000,
+		}); err != nil {
+			logger.WithFields("sandbox_id", id, "error", err.Error()).
+				Warn("firecracker_vm: failed to configure guest network")
+		}
 	}
 
 	return &MicroVM{

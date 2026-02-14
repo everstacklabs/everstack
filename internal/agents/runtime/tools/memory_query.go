@@ -12,7 +12,7 @@ import (
 // MemoryQueryHandler handles the memory_query synthetic tool.
 type MemoryQueryHandler struct {
 	Store    memory.VectorStore
-	Embedder *memory.Embedder
+	Embedder memory.EmbedderInterface
 	TenantID string
 }
 

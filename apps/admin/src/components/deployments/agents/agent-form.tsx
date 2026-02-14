@@ -1,17 +1,22 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { X, ChevronUp, ChevronDown } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { useCreateAgent, useUpdateAgent } from '@/hooks/deployments/use-agents'
 import { useFunctions } from '@/hooks/deployments/use-functions'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
+import { useGitHubInstallations, useGitHubRepositories, useGitHubBranches } from '@/hooks/integrations/use-github'
 import type { AgentDefinition } from '@/server/agents'
 
 const {
-    Dialog, DialogContent, DialogTitle, DialogDescription,
+    Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody,
     Button, Input, Label, Textarea, Switch,
     Select, SelectTrigger, SelectValue, SelectContent, SelectItem, SelectGroup, SelectLabel,
+    Tabs, TabsContent, TabsList, TabsTrigger,
 } = ui
+
+const brandSelectTriggerClass = 'w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200'
+const brandSelectContentClass = 'bg-brand-main-900 border-brand-main-600 text-zinc-200'
 
 interface AgentFormProps {
     open: boolean
@@ -40,18 +45,60 @@ function parseExistingSandboxConfig(agent?: AgentDefinition | null) {
     try {
         const cfg = agent?.config as Record<string, any> | undefined
         const sb = cfg?.sandbox as Record<string, any> | undefined
-        if (!sb) return { enabled: false, image: '', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'deny' }
+        if (!sb) {
+            return {
+                enabled: false,
+                image: '',
+                cpuLimit: 1,
+                memoryMb: 512,
+                diskMb: 1024,
+                timeoutSeconds: 300,
+                networkMode: 'deny',
+                gitRepoUrl: '',
+                gitBranch: '',
+                gitInstallationId: 0,
+            }
+        }
+
+        const cpuLimit = Number(sb.cpu_limit ?? sb.cpuLimit)
+        const memoryMb = Number(sb.memory_mb ?? sb.memoryMb)
+        const diskMb = Number(sb.disk_mb ?? sb.diskMb)
+        const timeoutSeconds = Number(sb.timeout_seconds ?? sb.timeoutSeconds)
+        const gitInstallationId = Number(sb.git_installation_id ?? sb.gitInstallationId)
+
         return {
             enabled: sb.enabled === true,
             image: typeof sb.image === 'string' ? sb.image : '',
-            cpuLimit: typeof sb.cpu_limit === 'number' ? sb.cpu_limit : 1,
-            memoryMb: typeof sb.memory_mb === 'number' ? sb.memory_mb : 512,
-            diskMb: typeof sb.disk_mb === 'number' ? sb.disk_mb : 1024,
-            timeoutSeconds: typeof sb.timeout_seconds === 'number' ? sb.timeout_seconds : 300,
-            networkMode: typeof sb.network_mode === 'string' ? sb.network_mode : 'deny',
+            cpuLimit: Number.isFinite(cpuLimit) && cpuLimit > 0 ? cpuLimit : 1,
+            memoryMb: Number.isFinite(memoryMb) && memoryMb > 0 ? memoryMb : 512,
+            diskMb: Number.isFinite(diskMb) && diskMb > 0 ? diskMb : 1024,
+            timeoutSeconds: Number.isFinite(timeoutSeconds) && timeoutSeconds > 0 ? timeoutSeconds : 300,
+            networkMode: typeof sb.network_mode === 'string'
+                ? sb.network_mode
+                : (typeof sb.networkMode === 'string' ? sb.networkMode : 'deny'),
+            gitRepoUrl: typeof sb.git_repo_url === 'string'
+                ? sb.git_repo_url
+                : (typeof sb.gitRepoUrl === 'string' ? sb.gitRepoUrl : ''),
+            gitBranch: typeof sb.git_branch === 'string'
+                ? sb.git_branch
+                : (typeof sb.gitBranch === 'string' ? sb.gitBranch : ''),
+            gitInstallationId: Number.isFinite(gitInstallationId) && gitInstallationId > 0
+                ? Math.trunc(gitInstallationId)
+                : 0,
         }
     } catch {
-        return { enabled: false, image: '', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'deny' }
+        return {
+            enabled: false,
+            image: '',
+            cpuLimit: 1,
+            memoryMb: 512,
+            diskMb: 1024,
+            timeoutSeconds: 300,
+            networkMode: 'deny',
+            gitRepoUrl: '',
+            gitBranch: '',
+            gitInstallationId: 0,
+        }
     }
 }
 
@@ -77,12 +124,33 @@ function parseExistingAPIType(agent?: AgentDefinition | null): string {
     return 'chat_completions'
 }
 
+function parseGitHubRepo(value: string): { owner: string; repo: string; fullName: string } | null {
+    const raw = value.trim()
+    if (!raw) return null
+
+    let normalized = raw
+    const githubPrefix = 'https://github.com/'
+    if (normalized.startsWith(githubPrefix)) {
+        normalized = normalized.slice(githubPrefix.length)
+    }
+    normalized = normalized.replace(/\.git$/, '').replace(/^\/+|\/+$/g, '')
+
+    const parts = normalized.split('/')
+    if (parts.length < 2) return null
+    const owner = parts[0]
+    const repo = parts[1]
+    if (!owner || !repo) return null
+
+    return { owner, repo, fullName: `${owner}/${repo}` }
+}
+
 export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     const isEditing = !!agent
     const createMutation = useCreateAgent()
     const updateMutation = useUpdateAgent()
     const { data: functions = [] } = useFunctions()
     const { data: gatewayModels = [], isLoading: modelsLoading } = useGatewayModels()
+    const { data: gitHubInstallations = [], isLoading: gitHubInstallationsLoading } = useGitHubInstallations()
 
     const [name, setName] = useState(agent?.name ?? '')
     const [model, setModel] = useState(agent?.model ?? '')
@@ -109,11 +177,18 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     const [sandboxDiskMb, setSandboxDiskMb] = useState(existingSandbox.diskMb)
     const [sandboxTimeoutSeconds, setSandboxTimeoutSeconds] = useState(existingSandbox.timeoutSeconds)
     const [sandboxNetworkMode, setSandboxNetworkMode] = useState(existingSandbox.networkMode)
+    const [sandboxGitRepoUrl, setSandboxGitRepoUrl] = useState(existingSandbox.gitRepoUrl)
+    const [sandboxGitBranch, setSandboxGitBranch] = useState(existingSandbox.gitBranch)
+    const [sandboxGitInstallationId, setSandboxGitInstallationId] = useState(
+        existingSandbox.gitInstallationId > 0 ? String(existingSandbox.gitInstallationId) : '',
+    )
 
     const existingFallback = parseExistingFallbackConfig(agent)
     const [fallbackEnabled, setFallbackEnabled] = useState(existingFallback.enabled)
     const [fallbackModels, setFallbackModels] = useState<string[]>(existingFallback.models)
     const [fallbackModelToAdd, setFallbackModelToAdd] = useState('')
+    const [activeTab, setActiveTab] = useState('basics')
+    const [gitRepoSearch, setGitRepoSearch] = useState('')
 
     // Determine if the selected model is from an OpenAI provider
     const isOpenAIModel = useMemo(() => {
@@ -133,6 +208,75 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     }, [gatewayModels, model, fallbackModels])
 
     const isPending = createMutation.isPending || updateMutation.isPending
+    const selectedGitInstallationId = Number(sandboxGitInstallationId)
+    const parsedSandboxRepo = useMemo(
+        () => parseGitHubRepo(sandboxGitRepoUrl),
+        [sandboxGitRepoUrl],
+    )
+    const repoQueryOptions = useMemo(
+        () => ({ query: gitRepoSearch || undefined, page: 1, perPage: 50 }),
+        [gitRepoSearch],
+    )
+    const { data: gitHubReposData, isLoading: gitHubReposLoading } = useGitHubRepositories(
+        Number.isFinite(selectedGitInstallationId) ? selectedGitInstallationId : 0,
+        repoQueryOptions,
+    )
+    const { data: gitHubBranches = [], isLoading: gitHubBranchesLoading } = useGitHubBranches(
+        Number.isFinite(selectedGitInstallationId) ? selectedGitInstallationId : 0,
+        parsedSandboxRepo?.owner ?? '',
+        parsedSandboxRepo?.repo ?? '',
+        { page: 1, perPage: 100 },
+    )
+    const gitHubRepos = gitHubReposData?.repositories ?? []
+    const selectedRepoIsInList = useMemo(
+        () => !!parsedSandboxRepo && gitHubRepos.some((repo) => repo.fullName === parsedSandboxRepo.fullName),
+        [gitHubRepos, parsedSandboxRepo],
+    )
+    const selectedGitInstallationExists = useMemo(
+        () => gitHubInstallations.some((inst) => String(inst.installationId) === sandboxGitInstallationId),
+        [gitHubInstallations, sandboxGitInstallationId],
+    )
+
+    useEffect(() => {
+        if (!open) return
+
+        const spawn = parseExistingSpawnConfig(agent)
+        const sb = parseExistingSandboxConfig(agent)
+        const fallback = parseExistingFallbackConfig(agent)
+
+        setName(agent?.name ?? '')
+        setModel(agent?.model ?? '')
+        setDescription(agent?.description ?? '')
+        setSystemPrompt(agent?.systemPrompt ?? '')
+        setMaxTurns(agent?.maxTurns ?? 25)
+        setMaxToolCallsPerTurn(agent?.maxToolCallsPerTurn ?? 10)
+        setEnabled(agent?.enabled ?? true)
+        setSelectedTools(agent?.tools ?? [])
+        setApiType(parseExistingAPIType(agent))
+
+        setSpawnEnabled(spawn.enabled)
+        setSpawnMaxDepth(spawn.maxDepth)
+        setSpawnMaxTotalSpawns(spawn.maxTotalSpawns)
+        setSpawnChildTimeout(spawn.childTimeout)
+        setSpawnTokenBudget(spawn.tokenBudget)
+
+        setSandboxEnabled(sb.enabled)
+        setSandboxImage(sb.image)
+        setSandboxCpuLimit(sb.cpuLimit)
+        setSandboxMemoryMb(sb.memoryMb)
+        setSandboxDiskMb(sb.diskMb)
+        setSandboxTimeoutSeconds(sb.timeoutSeconds)
+        setSandboxNetworkMode(sb.networkMode)
+        setSandboxGitRepoUrl(sb.gitRepoUrl)
+        setSandboxGitBranch(sb.gitBranch)
+        setSandboxGitInstallationId(sb.gitInstallationId > 0 ? String(sb.gitInstallationId) : '')
+
+        setFallbackEnabled(fallback.enabled)
+        setFallbackModels(fallback.models)
+        setFallbackModelToAdd('')
+        setActiveTab('basics')
+        setGitRepoSearch('')
+    }, [open, agent?.id])
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -175,8 +319,28 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         } else {
             delete config.spawn
         }
+
         if (sandboxEnabled) {
+            const gitRepoUrl = sandboxGitRepoUrl.trim()
+            const gitBranch = sandboxGitBranch.trim()
+            const gitInstallationId = Number(sandboxGitInstallationId)
+
+            if (gitRepoUrl && (!Number.isFinite(gitInstallationId) || gitInstallationId <= 0)) {
+                toast.error('GitHub installation is required when a repository is set')
+                return
+            }
+            if (!gitRepoUrl && gitBranch) {
+                toast.error('Repository is required when a git branch is set')
+                return
+            }
+
+            const existingSandboxConfig =
+                config.sandbox && typeof config.sandbox === 'object'
+                    ? (config.sandbox as Record<string, any>)
+                    : {}
+
             config.sandbox = {
+                ...existingSandboxConfig,
                 enabled: true,
                 image: sandboxImage || undefined,
                 cpu_limit: sandboxCpuLimit,
@@ -184,6 +348,24 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
                 disk_mb: sandboxDiskMb,
                 timeout_seconds: sandboxTimeoutSeconds,
                 network_mode: sandboxNetworkMode,
+            }
+
+            if (gitRepoUrl) {
+                config.sandbox.git_repo_url = gitRepoUrl
+            } else {
+                delete config.sandbox.git_repo_url
+            }
+
+            if (gitBranch) {
+                config.sandbox.git_branch = gitBranch
+            } else {
+                delete config.sandbox.git_branch
+            }
+
+            if (Number.isFinite(gitInstallationId) && gitInstallationId > 0) {
+                config.sandbox.git_installation_id = Math.trunc(gitInstallationId)
+            } else {
+                delete config.sandbox.git_installation_id
             }
         } else {
             delete config.sandbox
@@ -245,7 +427,7 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
             const next = [...prev]
             const swapIdx = direction === 'up' ? index - 1 : index + 1
             if (swapIdx < 0 || swapIdx >= next.length) return prev
-            ;[next[index], next[swapIdx]] = [next[swapIdx], next[index]]
+                ;[next[index], next[swapIdx]] = [next[swapIdx], next[index]]
             return next
         })
     }

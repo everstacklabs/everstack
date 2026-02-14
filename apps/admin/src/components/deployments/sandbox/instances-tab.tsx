@@ -1,33 +1,46 @@
-import { useSandboxInstances, useDestroySandbox } from '@/hooks/deployments/use-sandbox'
-import { Loader } from '@everstack/ui/components'
+import { useSandboxInstances, useDestroySandbox, useRecreateSandbox, useStopSandbox, useReviveSandbox, useTerminateSandbox } from '@/hooks/deployments/use-sandbox'
+import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { ui } from '@everstack/ui'
 import type { SandboxInstance } from '@/server/sandbox'
+import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { useNavigate } from '@tanstack/react-router'
 
-const { Button } = ui
-
-function statusBadge(status: string) {
-    const colors: Record<string, string> = {
-        pending: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
-        running: 'bg-green-500/20 text-green-400 border-green-500/30',
-        stopped: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
-        failed: 'bg-red-500/20 text-red-400 border-red-500/30',
-    }
-    return (
-        <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border ${colors[status] ?? colors.stopped}`}>
-            {status}
-        </span>
-    )
+const STATUS_STYLES: Record<string, string> = {
+    pending: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+    running: 'bg-green-500/20 text-green-400 border-green-500/30',
+    stopped: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
+    failed: 'bg-red-500/20 text-red-400 border-red-500/30',
 }
 
-function truncateId(id: string): string {
-    return id.length > 12 ? id.slice(0, 12) + '...' : id
+const LIFECYCLE_STYLES: Record<string, string> = {
+    running: 'bg-green-500/20 text-green-400 border-green-500/30',
+    stopping: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+    stopped: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
+    reviving: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
+    terminating: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
+    terminated: 'bg-red-500/20 text-red-300 border-red-500/30',
+    failed: 'bg-red-500/20 text-red-400 border-red-500/30',
+}
+
+function formatTimeUntil(dateStr: string): string {
+    const target = new Date(dateStr).getTime()
+    const now = Date.now()
+    const diff = target - now
+    if (diff <= 0) return 'expired'
+    const days = Math.floor(diff / (1000 * 60 * 60 * 24))
+    const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60))
+    if (days > 0) return `${days}d ${hours}h`
+    const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60))
+    return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`
 }
 
 export function InstancesTab() {
     const { data, isLoading, error } = useSandboxInstances()
     const destroyMutation = useDestroySandbox()
+    const recreateMutation = useRecreateSandbox()
+    const stopMutation = useStopSandbox()
+    const reviveMutation = useReviveSandbox()
+    const terminateMutation = useTerminateSandbox()
     const navigate = useNavigate()
 
     if (isLoading) {
@@ -48,86 +61,226 @@ export function InstancesTab() {
 
     const instances = data?.instances ?? []
 
-    if (instances.length === 0) {
-        return (
-            <div className="flex-1 flex flex-col items-center justify-center text-white/50 gap-2">
-                <Iconify.Icon icon="heroicons:cube-transparent" className="size-10 text-white/30" />
-                <p>No sandbox instances</p>
-                <p className="text-sm text-white/30">Instances are created when agents with sandbox enabled run</p>
-                <Button variant="outline" size="sm" className="mt-2" onClick={() => navigate({ to: '/deployments/sandboxes/new' })}>
-                    Create Sandbox
-                </Button>
-            </div>
-        )
-    }
+    const columns: ColumnConfig<SandboxInstance>[] = [
+        {
+            id: 'name',
+            header: 'Name',
+            width: 150,
+            minWidth: 100,
+            render: (inst) => (
+                <span className="text-sm text-white/80">
+                    {inst.name?.trim() || '--'}
+                </span>
+            ),
+        },
+        {
+            id: 'id',
+            header: 'ID',
+            width: 150,
+            minWidth: 120,
+            render: (inst) => (
+                <span className="font-mono text-xs text-white/80" title={inst.id}>
+                    {inst.id.length > 12 ? inst.id.slice(0, 12) + '...' : inst.id}
+                </span>
+            ),
+        },
+        {
+            id: 'sessionId',
+            header: 'Session',
+            width: 150,
+            minWidth: 120,
+            render: (inst) => (
+                <span className="font-mono text-xs text-white/60" title={inst.sessionId}>
+                    {inst.sessionId.length > 12 ? inst.sessionId.slice(0, 12) + '...' : inst.sessionId}
+                </span>
+            ),
+        },
+        {
+            id: 'image',
+            header: 'Image',
+            width: 180,
+            minWidth: 120,
+            render: (inst) => (
+                <span className="text-sm text-white/70">{inst.image}</span>
+            ),
+        },
+        {
+            id: 'status',
+            header: 'Status',
+            width: 140,
+            minWidth: 100,
+            render: (inst) => {
+                const lifecycle = inst.lifecycleState
+                if (lifecycle && lifecycle !== 'running') {
+                    return (
+                        <div className="flex flex-col gap-0.5">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border ${LIFECYCLE_STYLES[lifecycle] ?? LIFECYCLE_STYLES.running}`}>
+                                {lifecycle}
+                            </span>
+                            {lifecycle === 'stopped' && inst.revivableUntil && (
+                                <span className="text-[10px] text-white/40" title={`Revivable until ${new Date(inst.revivableUntil).toLocaleString()}`}>
+                                    revivable: {formatTimeUntil(inst.revivableUntil)}
+                                </span>
+                            )}
+                        </div>
+                    )
+                }
+                return (
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border ${STATUS_STYLES[inst.status] ?? STATUS_STYLES.stopped}`}>
+                        {inst.status}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'backend',
+            header: 'Backend',
+            width: 100,
+            minWidth: 80,
+            render: (inst) => (
+                <span className="text-sm text-white/60">{inst.backend}</span>
+            ),
+        },
+        {
+            id: 'createdAt',
+            header: 'Created',
+            width: 180,
+            minWidth: 140,
+            render: (inst) => (
+                <span className="text-sm text-white/50">
+                    {inst.createdAt ? new Date(inst.createdAt).toLocaleString() : '-'}
+                </span>
+            ),
+        },
+        {
+            id: 'actions',
+            header: '',
+            width: 170,
+            minWidth: 130,
+            maxWidth: 200,
+            resizable: false,
+            render: (inst) => {
+                const lifecycle = inst.lifecycleState ?? ''
+                const isRunning = lifecycle === 'running' || (!lifecycle && inst.status === 'running')
+                const isStopped = lifecycle === 'stopped'
+                const isFailed = lifecycle === 'failed'
+                const isIntermediate = ['stopping', 'reviving', 'terminating'].includes(lifecycle)
+
+                return (
+                    <div className="flex items-center gap-1" data-row-actions>
+                        {/* Shell — only when running */}
+                        {isRunning && (
+                            <button
+                                onClick={() => navigate({ to: '/deployments/sandboxes', search: { tab: 'shell', sessionId: inst.sessionId } })}
+                                className="p-1 rounded text-brand-secondary-400 hover:text-brand-secondary-300 hover:bg-brand-main-700/50 transition-colors"
+                                title="Open Shell"
+                            >
+                                <Iconify.Icon icon="heroicons:command-line" className="size-4" />
+                            </button>
+                        )}
+                        {/* Logs — running or stopped */}
+                        {(isRunning || isStopped) && (
+                            <button
+                                onClick={() => navigate({ to: '/deployments/sandboxes', search: { tab: 'logs', sessionId: inst.sessionId } })}
+                                className="p-1 rounded text-brand-secondary-400 hover:text-brand-secondary-300 hover:bg-brand-main-700/50 transition-colors"
+                                title="View Logs"
+                            >
+                                <Iconify.Icon icon="heroicons:document-text" className="size-4" />
+                            </button>
+                        )}
+                        {/* Stop — only when running */}
+                        {isRunning && (
+                            <button
+                                onClick={() =>
+                                    stopMutation.mutate(inst.id, {
+                                        onSuccess: () => toast.success('Sandbox stopped'),
+                                        onError: (e) => toast.error(`Failed to stop: ${e.message}`),
+                                    })
+                                }
+                                disabled={stopMutation.isPending}
+                                className="p-1 rounded text-yellow-400 hover:text-yellow-300 hover:bg-yellow-500/10 transition-colors disabled:opacity-50"
+                                title="Stop (preserves workspace)"
+                            >
+                                <Iconify.Icon icon="heroicons:pause" className="size-4" />
+                            </button>
+                        )}
+                        {/* Revive — only when stopped */}
+                        {isStopped && (
+                            <button
+                                onClick={() =>
+                                    reviveMutation.mutate(inst.id, {
+                                        onSuccess: () => toast.success('Sandbox revived'),
+                                        onError: (e) => toast.error(`Failed to revive: ${e.message}`),
+                                    })
+                                }
+                                disabled={reviveMutation.isPending}
+                                className="p-1 rounded text-green-400 hover:text-green-300 hover:bg-green-500/10 transition-colors disabled:opacity-50"
+                                title="Revive"
+                            >
+                                <Iconify.Icon icon="heroicons:play" className="size-4" />
+                            </button>
+                        )}
+                        {/* Terminate — running, stopped, or failed */}
+                        {(isRunning || isStopped || isFailed) && (
+                            <button
+                                onClick={() =>
+                                    terminateMutation.mutate(inst.id, {
+                                        onSuccess: () => toast.success('Sandbox terminated'),
+                                        onError: (e) => toast.error(`Failed to terminate: ${e.message}`),
+                                    })
+                                }
+                                disabled={terminateMutation.isPending}
+                                className="p-1 rounded text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+                                title="Terminate (permanent)"
+                            >
+                                <Iconify.Icon icon="heroicons:x-circle" className="size-4" />
+                            </button>
+                        )}
+                        {/* Legacy recreate — only for non-lifecycle stopped/failed */}
+                        {!lifecycle && (inst.status === 'stopped' || inst.status === 'failed') && (
+                            <button
+                                onClick={() =>
+                                    recreateMutation.mutate(
+                                        { sandboxId: inst.id },
+                                        {
+                                            onSuccess: () => toast.success('Sandbox recreated'),
+                                            onError: () => toast.error('Failed to recreate sandbox'),
+                                        }
+                                    )
+                                }
+                                disabled={recreateMutation.isPending}
+                                className="p-1 rounded text-brand-secondary-400 hover:text-brand-secondary-300 hover:bg-brand-main-700/50 transition-colors disabled:opacity-50"
+                                title="Recreate"
+                            >
+                                <Iconify.Icon icon="heroicons:arrow-path" className="size-4" />
+                            </button>
+                        )}
+                        {/* Intermediate states — show spinner */}
+                        {isIntermediate && (
+                            <span className="text-xs text-white/40 animate-pulse">{lifecycle}...</span>
+                        )}
+                    </div>
+                )
+            },
+        },
+    ]
 
     return (
-        <div className="p-4 overflow-y-auto">
-            <div className="flex items-center justify-between mb-3">
-                <span className="text-sm text-white/60">{instances.length} instance{instances.length !== 1 ? 's' : ''}</span>
-                <Button variant="outline" size="sm" onClick={() => navigate({ to: '/deployments/sandboxes/new' })}>
-                    Create Sandbox
-                </Button>
-            </div>
-            <table className="w-full text-sm text-left">
-                <thead>
-                    <tr className="text-white/50 text-xs uppercase border-b border-brand-main-600">
-                        <th className="py-2 px-3">ID</th>
-                        <th className="py-2 px-3">Session</th>
-                        <th className="py-2 px-3">Image</th>
-                        <th className="py-2 px-3">Status</th>
-                        <th className="py-2 px-3">Backend</th>
-                        <th className="py-2 px-3">Created</th>
-                        <th className="py-2 px-3">Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {instances.map((inst: SandboxInstance) => (
-                        <tr key={inst.id} className="border-b border-brand-main-700 hover:bg-brand-main-800/30">
-                            <td className="py-2 px-3 font-mono text-white/80" title={inst.id}>
-                                {truncateId(inst.id)}
-                            </td>
-                            <td className="py-2 px-3 font-mono text-white/60" title={inst.sessionId}>
-                                {truncateId(inst.sessionId)}
-                            </td>
-                            <td className="py-2 px-3 text-white/70">{inst.image}</td>
-                            <td className="py-2 px-3">{statusBadge(inst.status)}</td>
-                            <td className="py-2 px-3 text-white/60">{inst.backend}</td>
-                            <td className="py-2 px-3 text-white/50">
-                                {inst.createdAt ? new Date(inst.createdAt).toLocaleString() : '-'}
-                            </td>
-                            <td className="py-2 px-3">
-                                <div className="flex items-center gap-1">
-                                    <button
-                                        onClick={() => navigate({ to: '/deployments/sandboxes', search: { tab: 'shell', sessionId: inst.sessionId } })}
-                                        className="p-1 rounded text-brand-secondary-400 hover:text-brand-secondary-300 hover:bg-brand-main-700/50 transition-colors"
-                                        title="Open Shell"
-                                    >
-                                        <Iconify.Icon icon="heroicons:command-line" className="size-4" />
-                                    </button>
-                                    <button
-                                        onClick={() => navigate({ to: '/deployments/sandboxes', search: { tab: 'logs', sessionId: inst.sessionId } })}
-                                        className="p-1 rounded text-brand-secondary-400 hover:text-brand-secondary-300 hover:bg-brand-main-700/50 transition-colors"
-                                        title="View Logs"
-                                    >
-                                        <Iconify.Icon icon="heroicons:document-text" className="size-4" />
-                                    </button>
-                                    {inst.status === 'running' && (
-                                        <button
-                                            onClick={() => destroyMutation.mutate(inst.sessionId)}
-                                            disabled={destroyMutation.isPending}
-                                            className="p-1 rounded text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors disabled:opacity-50"
-                                            title="Destroy"
-                                        >
-                                            <Iconify.Icon icon="heroicons:trash" className="size-4" />
-                                        </button>
-                                    )}
-                                </div>
-                            </td>
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
+        <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
+            <ResponsiveTable
+                columns={columns}
+                data={instances}
+                enableResizing={true}
+                minTableWidth="100%"
+                emptyMessage={
+                    <div className="flex flex-col items-center gap-2 text-white/50">
+                        <Iconify.Icon icon="heroicons:cube-transparent" className="size-10 text-white/30" />
+                        <p>No sandbox instances</p>
+                        <p className="text-sm text-white/30">Instances are created when agents with sandbox enabled run</p>
+                    </div>
+                }
+                rowKey={(inst) => inst.id}
+            />
         </div>
     )
 }

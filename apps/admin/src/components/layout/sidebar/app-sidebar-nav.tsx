@@ -6,7 +6,10 @@ import {
     type SidebarNavGroups,
 } from './sidebar-nav'
 import { GatewayLockedBanner } from './gateway-locked-banner'
+import { SpendBlockedBanner } from './spend-blocked-banner'
 import { UserMenu } from './user-menu'
+import { useFeatureSet, type FeatureSet } from '@/hooks/use-features'
+import { FeatureKey } from '@/config/features'
 
 type SidebarNavData = {
     pathname: string
@@ -17,6 +20,7 @@ type SidebarNavData = {
     submittedBountiesCount?: number
     unreadMessagesCount?: number
     showConversionGuides?: boolean
+    featureSet?: FeatureSet
 }
 
 const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
@@ -188,42 +192,47 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         ],
     }),
 
-    deployments: ({ showNews }) => ({
-        title: 'Deployments',
-        showNews,
-        direction: 'left',
-        content: [
+    deployments: ({ showNews, featureSet }) => {
+        const items = [
             {
-                items: [
-                    {
-                        name: 'Studio',
-                        href: '/deployments/studio',
-                        icon: 'solar:atom-broken',
-                    },
-                    {
-                        name: 'Agents',
-                        href: '/deployments/agents',
-                        icon: 'ri:apps-ai-line',
-                    },
-                    {
-                        name: 'Sandboxes',
-                        href: '/deployments/sandboxes',
-                        icon: 'lucide:box',
-                    },
-                    {
-                        name: 'Functions',
-                        href: '/deployments/functions',
-                        icon: 'hugeicons:function-square',
-                    },
-                    {
-                        name: 'Models',
-                        href: '/deployments/models',
-                        icon: 'lucide:rocket',
-                    },
-                ]
-            }
-        ],
-    }),
+                name: 'Studio',
+                href: '/deployments/studio' as const,
+                icon: 'solar:atom-broken',
+            },
+            {
+                name: 'Agents',
+                href: '/deployments/agents' as const,
+                icon: 'ri:apps-ai-line',
+            },
+            {
+                name: 'Sandboxes',
+                href: '/deployments/sandboxes' as const,
+                icon: 'lucide:box',
+            },
+            {
+                name: 'Functions',
+                href: '/deployments/functions' as const,
+                icon: 'hugeicons:function-square',
+            },
+            {
+                name: 'Memory',
+                href: '/deployments/memory' as const,
+                icon: 'lucide:brain',
+            },
+            ...((featureSet?.has(FeatureKey.MODEL_MANAGEMENT)) ? [{
+                name: 'Models',
+                href: '/deployments/models' as const,
+                icon: 'lucide:rocket',
+            }] : []),
+        ]
+
+        return {
+            title: 'Deployments',
+            showNews,
+            direction: 'left' as const,
+            content: [{ items }],
+        }
+    },
 
     observability: ({ showNews }) => ({
         title: 'Observability',
@@ -372,12 +381,14 @@ export const AppSidebarNav = ({
     newsContent?: ReactNode
 }) => {
     const { pathname } = useLocation()
+    const featureSet = useFeatureSet()
 
 
 
     const data = {
         pathname,
         queryString: '',
+        featureSet,
     }
 
     const currentArea = useMemo(() => {

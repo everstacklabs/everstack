@@ -64,7 +64,7 @@ func (ti *ToolInterceptor) ExecuteSyntheticTool(ctx context.Context, name string
 
 	result, err := handler.Execute(ctx, args)
 	if err != nil {
-		return fmt.Sprintf("Tool error: %s", err.Error()), nil
+		return "", err
 	}
 
 	return result, nil
@@ -82,8 +82,23 @@ func (ti *ToolInterceptor) BuildToolDefinitions(ctx context.Context, tenantID st
 		}
 	}
 
+	// Build allowlist from requested function names (if provided). This keeps
+	// synthetic tools aligned with the agent's configured tools and reduces
+	// model confusion from seeing tools it cannot/should not use in this turn.
+	allowed := make(map[string]struct{}, len(functionNames))
+	if len(functionNames) > 0 {
+		for _, name := range functionNames {
+			allowed[name] = struct{}{}
+		}
+	}
+
 	// Append synthetic tool definitions
 	for _, handler := range ti.Handlers {
+		if len(allowed) > 0 {
+			if _, ok := allowed[handler.Name()]; !ok {
+				continue
+			}
+		}
 		tools = append(tools, handler.Definition())
 	}
 
@@ -128,4 +143,21 @@ func (ti *ToolInterceptor) ProcessToolCalls(
 	}
 
 	return syntheticResults, hasRegularTools
+}
+
+// portURLProvider is implemented by handlers that track exposed port URLs.
+type portURLProvider interface {
+	GetPortURLs() []string
+}
+
+// CollectExposedURLs returns all sandbox port URLs registered by handlers.
+func (ti *ToolInterceptor) CollectExposedURLs() []string {
+	for _, handler := range ti.Handlers {
+		// Sandbox handlers share a single SandboxSessionContext, so the first
+		// match has all the URLs. Check for a wrapper that exposes the context.
+		if p, ok := handler.(portURLProvider); ok {
+			return p.GetPortURLs()
+		}
+	}
+	return nil
 }

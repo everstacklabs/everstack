@@ -3,19 +3,56 @@ package sandbox
 // SandboxConfig is parsed from an agent definition's config JSONB.
 // Mirrors the pattern from tools.ParseSpawnConfig.
 type SandboxConfig struct {
-	Enabled        bool              `json:"enabled"`
-	Image          string            `json:"image"`
-	CPULimit       float64           `json:"cpu_limit"`
-	MemoryMB       int64             `json:"memory_mb"`
-	DiskMB         int64             `json:"disk_mb"`
-	TimeoutSeconds int               `json:"timeout_seconds"`
-	NetworkMode    string            `json:"network_mode"`
-	AllowedHosts   []string          `json:"allowed_hosts"`
-	EnvVars        map[string]string `json:"env_vars"`
-	Tools          []string          `json:"tools"`
+	Enabled              bool              `json:"enabled"`
+	Image                string            `json:"image"`
+	CPULimit             float64           `json:"cpu_limit"`
+	MemoryMB             int64             `json:"memory_mb"`
+	DiskMB               int64             `json:"disk_mb"`
+	TimeoutSeconds       int               `json:"timeout_seconds"`
+	NetworkMode          string            `json:"network_mode"`
+	AllowedHosts         []string          `json:"allowed_hosts"`
+	EnvVars              map[string]string `json:"env_vars"`
+	Tools                []string          `json:"tools"`
+	// IdleRetentionSeconds overrides the plan-tier retention when > 0.
+	// A value of -1 means no expiration (sandbox lives until manually destroyed).
+	// When 0 (default), the manager resolves retention from the tenant's plan tier.
+	IdleRetentionSeconds int               `json:"idle_retention_seconds"`
+	// Name is an optional friendly name for the sandbox instance.
+	Name                 string            `json:"name"`
+
+	// Git import fields
+	GitRepoURL         string `json:"git_repo_url"`
+	GitBranch          string `json:"git_branch"`
+	GitInstallationID  int64  `json:"git_installation_id"`
+
+	// SSH toggle
+	SSHEnabled bool `json:"ssh_enabled"`
+}
+
+// defaultAllowedHosts is the set of package registries whitelisted by default.
+// Covers npm, pip, cargo, and Go modules so agents can install dependencies
+// out of the box without requiring explicit network configuration.
+var defaultAllowedHosts = []string{
+	// npm / yarn
+	"registry.npmjs.org",
+	"*.npmjs.org",
+	"*.yarnpkg.com",
+	// pip / PyPI
+	"pypi.org",
+	"files.pythonhosted.org",
+	// cargo / crates.io
+	"crates.io",
+	"static.crates.io",
+	"index.crates.io",
+	// Go modules
+	"proxy.golang.org",
+	"sum.golang.org",
 }
 
 // DefaultSandboxConfig returns a SandboxConfig with safe defaults.
+// Uses whitelist network mode with common package registries so agents
+// can install dependencies (npm install, pip install, etc.) without
+// explicit network configuration.
 func DefaultSandboxConfig() SandboxConfig {
 	return SandboxConfig{
 		Enabled:        false,
@@ -23,11 +60,14 @@ func DefaultSandboxConfig() SandboxConfig {
 		MemoryMB:       512,
 		DiskMB:         1024,
 		TimeoutSeconds: 300,
-		NetworkMode:    "deny",
+		NetworkMode:    "whitelist",
+		AllowedHosts:   defaultAllowedHosts,
 	}
 }
 
 // ParseSandboxConfig extracts sandbox configuration from the agent config map.
+// If a "template" field is present (ID or slug), the template's values are used
+// as the base and any explicit fields in the config override them.
 func ParseSandboxConfig(config map[string]interface{}) SandboxConfig {
 	cfg := DefaultSandboxConfig()
 	if config == nil {
@@ -40,6 +80,13 @@ func ParseSandboxConfig(config map[string]interface{}) SandboxConfig {
 	sandboxMap, ok := sandboxRaw.(map[string]interface{})
 	if !ok {
 		return cfg
+	}
+
+	// Resolve template as base config if specified
+	if tplID, ok := sandboxMap["template"].(string); ok && tplID != "" {
+		if tpl := GetTemplate(tplID); tpl != nil {
+			cfg = TemplateToSandboxConfig(tpl)
+		}
 	}
 
 	if enabled, ok := sandboxMap["enabled"].(bool); ok {
@@ -62,11 +109,19 @@ func ParseSandboxConfig(config map[string]interface{}) SandboxConfig {
 	}
 	if netMode, ok := sandboxMap["network_mode"].(string); ok {
 		switch netMode {
-		case "deny", "whitelist", "allow":
-			cfg.NetworkMode = netMode
+		case "deny":
+			cfg.NetworkMode = "deny"
+			cfg.AllowedHosts = nil // explicit deny clears any default hosts
+		case "whitelist":
+			cfg.NetworkMode = "whitelist"
+		case "allow":
+			cfg.NetworkMode = "allow"
+			cfg.AllowedHosts = nil // full access, no whitelist needed
 		}
 	}
 	if hosts, ok := sandboxMap["allowed_hosts"].([]interface{}); ok {
+		// Explicit allowed_hosts replaces the defaults (not appends)
+		cfg.AllowedHosts = nil
 		for _, h := range hosts {
 			if s, ok := h.(string); ok {
 				cfg.AllowedHosts = append(cfg.AllowedHosts, s)
@@ -88,6 +143,24 @@ func ParseSandboxConfig(config map[string]interface{}) SandboxConfig {
 			}
 		}
 	}
+	if idleRetention, ok := sandboxMap["idle_retention_seconds"].(float64); ok {
+		cfg.IdleRetentionSeconds = int(idleRetention)
+	}
+	if name, ok := sandboxMap["name"].(string); ok {
+		cfg.Name = name
+	}
+	if gitRepoURL, ok := sandboxMap["git_repo_url"].(string); ok {
+		cfg.GitRepoURL = gitRepoURL
+	}
+	if gitBranch, ok := sandboxMap["git_branch"].(string); ok {
+		cfg.GitBranch = gitBranch
+	}
+	if installationID, ok := sandboxMap["git_installation_id"].(float64); ok {
+		cfg.GitInstallationID = int64(installationID)
+	}
+	if sshEnabled, ok := sandboxMap["ssh_enabled"].(bool); ok {
+		cfg.SSHEnabled = sshEnabled
+	}
 
 	return cfg
 }
@@ -103,8 +176,13 @@ type GlobalSandboxConfig struct {
 	MaxMemoryMB            int64    `json:"max_memory_mb"`
 	MaxDiskMB              int64    `json:"max_disk_mb"`
 	MaxTimeoutSecs         int      `json:"max_timeout_seconds"`
-	DefaultIdleRetentionSecs int    `json:"default_idle_retention_seconds"`
-	MaxIdleRetentionSecs     int    `json:"max_idle_retention_seconds"`
+	DefaultIdleRetentionSecs int      `json:"default_idle_retention_seconds"`
+	MaxIdleRetentionSecs     int      `json:"max_idle_retention_seconds"`
+	DNSServers               []string `json:"dns_servers"`
+
+	// DataDir is the host-side directory for sandbox data (repo clones, snapshots).
+	// Defaults to /var/lib/everstack/sandboxes/
+	DataDir string `json:"data_dir"`
 }
 
 // DefaultGlobalSandboxConfig returns global config with safe defaults.
@@ -118,7 +196,8 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 		MaxMemoryMB:              4096,
 		MaxDiskMB:                4096,
 		MaxTimeoutSecs:           3600,
-		DefaultIdleRetentionSecs: 30 * 24 * 60 * 60,  // 30 days
+		DefaultIdleRetentionSecs: 1 * 24 * 60 * 60,   // 1 day
 		MaxIdleRetentionSecs:     365 * 24 * 60 * 60,  // 1 year
+		DNSServers:               []string{"8.8.8.8", "1.1.1.1"},
 	}
 }

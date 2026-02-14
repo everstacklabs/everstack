@@ -1,57 +1,121 @@
-import { useState } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { useCreateSandbox } from '@/hooks/deployments/use-sandbox'
-import type { CreateSandboxParams } from '@/server/sandbox'
+import { useCreateSandbox, useSandboxTemplates } from '@/hooks/deployments/use-sandbox'
+import type { CreateSandboxParams, SandboxTemplate } from '@/server/sandbox'
 import { EnvironmentCard } from './environment-card'
 
 const { Button, Input, Label, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } = ui
 
-const ENVIRONMENT_PRESETS = [
-    { id: 'node', name: 'Node.js', description: 'JavaScript/TypeScript runtime', icon: 'simple-icons:nodedotjs', iconColor: '#5FA04E', imageTag: 'node:22-slim' },
-    { id: 'deno', name: 'Deno', description: 'Secure TypeScript runtime', icon: 'simple-icons:deno', iconColor: '#70FFAF', imageTag: 'denoland/deno:latest' },
-    { id: 'python', name: 'Python', description: 'Python 3 with pip', icon: 'simple-icons:python', iconColor: '#3776AB', imageTag: 'python:3.12-slim' },
-    { id: 'rust', name: 'Rust', description: 'Rust with cargo', icon: 'simple-icons:rust', iconColor: '#DEA584', imageTag: 'rust:1-slim' },
-    { id: 'custom', name: 'Custom', description: 'Use any Docker image', icon: 'heroicons:cube-transparent', iconColor: '#a78bfa', imageTag: '', isCustom: true },
-] as const
+/** TTL option: value is seconds sent to the API. -1 = no expiration. */
+interface TtlOption {
+    value: string // string for Select component
+    label: string
+    seconds: number // actual value: -1 = no expiration, >0 = seconds
+}
 
-type PresetId = (typeof ENVIRONMENT_PRESETS)[number]['id']
+/** Returns available TTL options based on the user's plan tier. */
+function getTtlOptionsForTier(tier: string): TtlOption[] {
+}
+
+// Fallback templates used when the API is unavailable (e.g. backend not yet rebuilt).
+// Mirrors the server-side TemplateCatalog in internal/sandbox/templates.go.
+const FALLBACK_TEMPLATES: SandboxTemplate[] = [
+    { id: 'tpl_node', name: 'Node.js', slug: 'node', description: 'JavaScript/TypeScript runtime', icon: 'simple-icons:nodedotjs', iconColor: '#5FA04E', image: 'node:24-slim', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'deny', workDir: '/workspace' },
+    { id: 'tpl_deno', name: 'Deno', slug: 'deno', description: 'Secure TypeScript runtime', icon: 'simple-icons:deno', iconColor: '#70FFAF', image: 'denoland/deno:latest', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'deny', workDir: '/workspace' },
+    { id: 'tpl_python', name: 'Python', slug: 'python', description: 'Python 3 with pip', icon: 'simple-icons:python', iconColor: '#3776AB', image: 'python:3.12-slim', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'deny', workDir: '/workspace' },
+    { id: 'tpl_rust', name: 'Rust', slug: 'rust', description: 'Rust with cargo', icon: 'simple-icons:rust', iconColor: '#DEA584', image: 'rust:1-slim', cpuLimit: 2, memoryMb: 1024, diskMb: 2048, timeoutSeconds: 600, networkMode: 'deny', workDir: '/workspace' },
+    { id: 'tpl_go', name: 'Go', slug: 'go', description: 'Go with modules', icon: 'simple-icons:go', iconColor: '#00ADD8', image: 'golang:1.23-bookworm', cpuLimit: 2, memoryMb: 1024, diskMb: 2048, timeoutSeconds: 600, networkMode: 'deny', workDir: '/workspace' },
+    { id: 'tpl_ubuntu', name: 'Ubuntu', slug: 'ubuntu', description: 'General-purpose Linux', icon: 'simple-icons:ubuntu', iconColor: '#E95420', image: 'ubuntu:24.04', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'deny', workDir: '/workspace' },
+]
+
+// Custom option appended to API templates
+const CUSTOM_OPTION = {
+    id: 'custom',
+    name: 'Custom',
+    slug: 'custom',
+    description: 'Use any Docker image',
+    icon: 'heroicons:cube-transparent',
+    iconColor: '#a78bfa',
+    image: '',
+} as const
 
 export function CreateSandboxPage() {
     const navigate = useNavigate()
     const createMutation = useCreateSandbox()
+    const { data: apiTemplates, isLoading: templatesLoading } = useSandboxTemplates()
+
+    // Use API templates when available, fall back to hardcoded list
+    const templates = apiTemplates && apiTemplates.length > 0 ? apiTemplates : FALLBACK_TEMPLATES
 
     const [step, setStep] = useState<1 | 2>(1)
-    const [selectedPreset, setSelectedPreset] = useState<PresetId | null>(null)
+    const [selectedId, setSelectedId] = useState<string | null>(null)
     const [customImage, setCustomImage] = useState('')
 
+    const [sandboxName, setSandboxName] = useState('')
     const [cpuLimit, setCpuLimit] = useState(1)
     const [memoryMb, setMemoryMb] = useState(512)
     const [timeoutSeconds, setTimeoutSeconds] = useState(300)
     const [networkMode, setNetworkMode] = useState('deny')
+    const [sshEnabled, setSshEnabled] = useState(false)
 
-    const resolvedImage = selectedPreset === 'custom'
+    const ttlOptions = useMemo(() => getTtlOptionsForTier(tier), [tier])
+    const [selectedTtl, setSelectedTtl] = useState<string>(ttlOptions[0]?.value ?? '1d')
+
+    useEffect(() => {
+        setSelectedTtl(ttlOptions[0]?.value ?? '1d')
+    }, [ttlOptions])
+
+    const isCustom = selectedId === 'custom'
+    const selectedTemplate = templates.find((t) => t.id === selectedId || t.slug === selectedId)
+
+    // Pre-fill resource fields when a template is selected
+    useEffect(() => {
+        if (selectedTemplate) {
+            setCpuLimit(selectedTemplate.cpuLimit || 1)
+            setMemoryMb(selectedTemplate.memoryMb || 512)
+            setTimeoutSeconds(selectedTemplate.timeoutSeconds || 300)
+            setNetworkMode(selectedTemplate.networkMode || 'deny')
+        }
+    }, [selectedTemplate])
+
+    const resolvedImage = isCustom
         ? customImage
-        : ENVIRONMENT_PRESETS.find((p) => p.id === selectedPreset)?.imageTag ?? ''
+        : selectedTemplate?.image ?? ''
 
-    const canContinue = selectedPreset !== null && (selectedPreset !== 'custom' || customImage.trim().length > 0)
+    const canContinue = selectedId !== null && (!isCustom || customImage.trim().length > 0)
+
+    // Resolve icon/name for header display
+    const selectedIcon = isCustom ? CUSTOM_OPTION.icon : selectedTemplate?.icon
+    const selectedIconColor = isCustom ? CUSTOM_OPTION.iconColor : selectedTemplate?.iconColor
+    const selectedName = isCustom ? 'Custom' : selectedTemplate?.name
 
     const handleCreate = () => {
+        const ttlOption = ttlOptions.find((o) => o.value === selectedTtl)
+        // When API templates are available, send templateId so the server resolves config.
+        // When using fallback templates, send the image directly.
+        const useTemplateId = !isCustom && apiTemplates && apiTemplates.length > 0
         const params: CreateSandboxParams = {
-            image: resolvedImage,
+            templateId: useTemplateId ? (selectedId ?? undefined) : undefined,
+            image: isCustom ? customImage : selectedTemplate?.image,
             cpuLimit: cpuLimit,
             memoryMb: memoryMb,
             timeoutSeconds: timeoutSeconds,
             networkMode: networkMode,
+            idleRetentionSeconds: ttlOption?.seconds,
+            name: sandboxName.trim() || undefined,
+            sshEnabled: sshEnabled || undefined,
         }
+        toast.info(`Creating sandbox with ${resolvedImage}...`)
         createMutation.mutate(params, {
-            onSuccess: () => toast.success('Sandbox created successfully'),
+            onSuccess: () => {
+                toast.success('Sandbox created successfully')
+                navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
+            },
             onError: () => toast.error('Failed to create sandbox'),
         })
-        toast.info(`Creating sandbox with ${resolvedImage}...`)
-        navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
     }
 
 }

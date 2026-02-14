@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createConnectTransport, connectQuery } from '@everstack/client'
+import { getApiBaseUrl } from '@/lib/api-url'
 
 export function getContext() {
   const queryClient = new QueryClient()
@@ -21,18 +22,7 @@ export function Provider({
       : undefined) ?? {}
   ) as Record<string, string | undefined>
 
-  // Force client-side API URL detection
-  const getBaseUrl = () => {
-    if (env.VITE_API_BASE_URL) {
-      return env.VITE_API_BASE_URL;
-    }
-
-
-    console.warn('[TanStack Provider] Window not available, using localhost fallback');
-    return 'http://localhost:8089';
-  };
-
-  const baseUrl = `${getBaseUrl()}${env.VITE_CONNECT_BASE_PATH ?? ''}`
+  const baseUrl = `${getApiBaseUrl()}${env.VITE_CONNECT_BASE_PATH ?? ''}`
   const apiKey = env.VITE_API_KEY
 
   const transport = createConnectTransport({

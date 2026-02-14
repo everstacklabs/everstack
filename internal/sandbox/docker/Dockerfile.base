@@ -1,5 +1,5 @@
 # Multi-language sandbox base image for agent code execution.
-# Provides Python 3.12, Node.js 20, Ruby, Go, and common utilities.
+# Provides Python 3.12, Node.js 24, Ruby, Go, and common utilities.
 # Designed to run as a long-lived container with read-only rootfs
 # and writable tmpfs at /workspace and /tmp.
 
@@ -33,8 +33,8 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages \
     pydantic \
     rich
 
-# Node.js 20
-RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+# Node.js 24
+RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && npm install -g tsx typescript \
     && rm -rf /var/lib/apt/lists/*
@@ -49,9 +49,10 @@ RUN ARCH=$(dpkg --print-architecture) \
     && curl -fsSL "https://go.dev/dl/go1.22.5.linux-${ARCH}.tar.gz" | tar -C /usr/local -xzf -
 ENV PATH="/usr/local/go/bin:${PATH}"
 
-# Rust (minimal)
+# Rust (minimal) — install to /usr/local so it's accessible to non-root user (UID 1000)
+ENV CARGO_HOME="/usr/local/cargo" RUSTUP_HOME="/usr/local/rustup"
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
-ENV PATH="/root/.cargo/bin:${PATH}"
+ENV PATH="/usr/local/cargo/bin:${PATH}"
 
 # Use the existing ubuntu user (UID/GID 1000) for sandbox execution
 # Workspace directory (will be tmpfs in production)

@@ -246,17 +246,27 @@ func (e *Engine) ExecuteTurnWithToolLoop(ctx context.Context, input *TurnInput) 
 		UserInput:    input.UserInput,
 	}
 
-	// Determine max tool calls (default 10)
+	// Determine loop limits from agent config.
 	maxToolCallsPerTurn := int32(10)
-	if mtc, ok := input.Config["max_tool_calls_per_turn"].(float64); ok {
+	if mtc, ok := numericConfigValue(input.Config, "max_tool_calls_per_turn"); ok && mtc > 0 {
 		maxToolCallsPerTurn = int32(mtc)
+	}
+	maxHistoryMessages := int32(100)
+	if mhm, ok := numericConfigValue(input.Config, "max_history_messages"); ok && mhm > 0 {
+		maxHistoryMessages = int32(mhm)
+	}
+	var sessionTokenBudget int64
+	if budget, ok := numericConfigValue(input.Config, "token_budget"); ok && budget > 0 {
+		sessionTokenBudget = int64(budget)
 	}
 
 	loopConfig := LoopConfig{
 		MaxIterations:       25,
 		MaxToolCallsPerTurn: maxToolCallsPerTurn,
-		EnableStreaming:      false, // Non-streaming mode
+		MaxHistoryMessages:  maxHistoryMessages,
+		EnableStreaming:     false, // Non-streaming mode
 		TurnTimeout:         5 * time.Minute,
+		SessionTokenBudget:  sessionTokenBudget,
 	}
 
 	// Create a no-op emitter (no sinks attached, events are discarded)
@@ -353,6 +363,36 @@ func (e *Engine) BuildChatRequest(model string, messages []gw.Message, tools []g
 		req.Tools = tools
 	}
 	return req
+}
+
+func numericConfigValue(config map[string]interface{}, key string) (float64, bool) {
+	if config == nil {
+		return 0, false
+	}
+	v, ok := config[key]
+	if !ok || v == nil {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case uint:
+		return float64(n), true
+	case uint32:
+		return float64(n), true
+	case uint64:
+		return float64(n), true
+	default:
+		return 0, false
+	}
 }
 
 // ExecuteTurnStream runs a single LLM call with streaming, emitting text deltas via callback.

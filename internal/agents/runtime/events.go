@@ -6,17 +6,20 @@ import "time"
 type EventType string
 
 const (
-	EventSessionStart  EventType = "session.start"
-	EventSessionEnd    EventType = "session.end"
-	EventSessionError  EventType = "session.error"
-	EventTurnStart     EventType = "turn.start"
-	EventTurnEnd       EventType = "turn.end"
-	EventLLMStart      EventType = "llm.start"
-	EventLLMChunk      EventType = "llm.chunk"
-	EventLLMEnd        EventType = "llm.end"
-	EventToolCallStart EventType = "tool_call.start"
-	EventToolCallEnd   EventType = "tool_call.end"
-	EventToolCallError EventType = "tool_call.error"
+	EventSessionStart      EventType = "session.start"
+	EventSessionEnd        EventType = "session.end"
+	EventSessionError      EventType = "session.error"
+	EventTurnStart         EventType = "turn.start"
+	EventTurnEnd           EventType = "turn.end"
+	EventLLMStart          EventType = "llm.start"
+	EventLLMChunk          EventType = "llm.chunk"
+	EventLLMEnd            EventType = "llm.end"
+	EventCacheHit          EventType = "cache.hit"
+	EventCacheMiss         EventType = "cache.miss"
+	EventCacheStore        EventType = "cache.store"
+	EventToolCallStart     EventType = "tool_call.start"
+	EventToolCallEnd       EventType = "tool_call.end"
+	EventToolCallError     EventType = "tool_call.error"
 	EventSteerReceived     EventType = "steer.received"
 	EventCheckpoint        EventType = "checkpoint"
 	EventTermination       EventType = "termination"
@@ -29,12 +32,21 @@ const (
 	EventSpawnError        EventType = "spawn.error"
 
 	// Sandbox lifecycle events
-	EventSandboxCreate  EventType = "sandbox.create"
-	EventSandboxReady   EventType = "sandbox.ready"
-	EventSandboxExec    EventType = "sandbox.exec"
-	EventSandboxResult  EventType = "sandbox.result"
-	EventSandboxError   EventType = "sandbox.error"
-	EventSandboxDestroy EventType = "sandbox.destroy"
+	EventSandboxCreate         EventType = "sandbox.create"
+	EventSandboxReady          EventType = "sandbox.ready"
+	EventSandboxExec           EventType = "sandbox.exec"
+	EventSandboxResult         EventType = "sandbox.result"
+	EventSandboxError          EventType = "sandbox.error"
+	EventSandboxDestroy        EventType = "sandbox.destroy"
+	EventSandboxPortExpose     EventType = "sandbox.port.expose"
+	EventSandboxPortUnexpose   EventType = "sandbox.port.unexpose"
+	EventSandboxTemplateSelect EventType = "sandbox.template.select"
+
+	// User input (ask_user) lifecycle events
+	EventUserInputRequested EventType = "user_input.requested"
+	EventUserInputReceived  EventType = "user_input.received"
+	EventUserInputHeartbeat EventType = "user_input.heartbeat"
+	EventUserInputCancelled EventType = "user_input.cancelled"
 
 	// Fallback lifecycle events
 	EventFallbackTriggered EventType = "fallback.triggered"
@@ -54,6 +66,9 @@ type Event struct {
 	// HITL approval gate
 	ReviewID string `json:"review_id,omitempty"`
 
+	// HITL user input (ask_user)
+	UserInputID string `json:"user_input_id,omitempty"`
+
 	// Hot-path typed fields for streaming
 	TextDelta    string      `json:"text_delta,omitempty"`
 	ToolCallID   string      `json:"tool_call_id,omitempty"`
@@ -67,9 +82,9 @@ type Event struct {
 	Error        string      `json:"error,omitempty"`
 
 	// Sandbox hot-path fields
-	SandboxID        string `json:"sandbox_id,omitempty"`
-	SandboxExitCode  int    `json:"sandbox_exit_code,omitempty"`
-	SandboxDurationMs int64 `json:"sandbox_duration_ms,omitempty"`
+	SandboxID         string `json:"sandbox_id,omitempty"`
+	SandboxExitCode   int    `json:"sandbox_exit_code,omitempty"`
+	SandboxDurationMs int64  `json:"sandbox_duration_ms,omitempty"`
 
 	// Fallback hot-path fields
 	FallbackFromModel string `json:"fallback_from_model,omitempty"`

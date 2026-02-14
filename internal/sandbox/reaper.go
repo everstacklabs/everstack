@@ -52,20 +52,93 @@ func (r *Reaper) sweep() {
 	// for expired instances. This runs at most once per sweep interval (60s).
 	r.manager.flushLastUsedTimestamps()
 
-	expired := r.manager.GetExpiredInstances()
-	if len(expired) == 0 {
-		return
-	}
-
-	logger.WithFields("count", len(expired)).Info("sandbox_reaper: cleaning up expired sandboxes")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	for _, sessionID := range expired {
-		if err := r.manager.Destroy(ctx, sessionID); err != nil {
-			logger.WithFields("session_id", sessionID, "error", err.Error()).
-				Warn("sandbox_reaper: failed to destroy expired sandbox")
+	// Pass 1: Idle running → stop (existing idle retention logic)
+	expired := r.manager.GetExpiredInstances()
+		if len(expired) > 0 {
+			logger.WithFields("count", len(expired)).Info("sandbox_reaper: stopping idle sandboxes")
+			for _, sessionID := range expired {
+				inst, ok := r.manager.GetInstance(sessionID)
+				if !ok {
+					continue
+				}
+				if err := r.manager.StopSandbox(ctx, inst.ID); err != nil {
+					// Only fallback to legacy destroy when lifecycle DB is unavailable.
+					if r.manager.db == nil {
+						if err2 := r.manager.DestroyWithReason(ctx, sessionID, "expired"); err2 != nil {
+							logger.WithFields("session_id", sessionID, "error", err2.Error()).
+								Warn("sandbox_reaper: failed to stop/destroy expired sandbox")
+						}
+						continue
+					}
+					logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
+						Warn("sandbox_reaper: failed to stop expired sandbox")
+				}
+			}
+		}
+
+	// Pass 2: Expired stopped → terminate (revivable_until < now)
+	if r.manager.db != nil {
+		var stoppedIDs []string
+		err := r.manager.db.SelectContext(ctx, &stoppedIDs, `
+			SELECT id FROM everstack.sandbox_instances
+			WHERE lifecycle_state = 'stopped'
+			  AND revivable_until IS NOT NULL
+			  AND revivable_until < NOW()
+			LIMIT 50`)
+		if err == nil && len(stoppedIDs) > 0 {
+			logger.WithFields("count", len(stoppedIDs)).Info("sandbox_reaper: terminating expired stopped sandboxes")
+			for _, sbxID := range stoppedIDs {
+				if err := r.manager.TerminateSandbox(ctx, sbxID); err != nil {
+					logger.WithFields("sandbox_id", sbxID, "error", err.Error()).
+						Warn("sandbox_reaper: failed to terminate expired stopped sandbox")
+				}
+			}
+		}
+
+		// Pass 3: Failed → terminate
+		var failedIDs []string
+		err = r.manager.db.SelectContext(ctx, &failedIDs, `
+			SELECT id FROM everstack.sandbox_instances
+			WHERE lifecycle_state = 'failed'
+			LIMIT 50`)
+		if err == nil && len(failedIDs) > 0 {
+			logger.WithFields("count", len(failedIDs)).Info("sandbox_reaper: terminating failed sandboxes")
+			for _, sbxID := range failedIDs {
+				if err := r.manager.TerminateSandbox(ctx, sbxID); err != nil {
+					logger.WithFields("sandbox_id", sbxID, "error", err.Error()).
+						Warn("sandbox_reaper: failed to terminate failed sandbox")
+				}
+			}
+		}
+
+		// Pass 4: Stuck intermediate states → force to failed (for >10min stuck)
+		var stuckIDs []string
+		err = r.manager.db.SelectContext(ctx, &stuckIDs, `
+			SELECT id FROM everstack.sandbox_instances
+			WHERE lifecycle_state IN ('stopping', 'reviving')
+			  AND updated_at < NOW() - INTERVAL '10 minutes'
+			LIMIT 50`)
+		if err == nil && len(stuckIDs) > 0 {
+				logger.WithFields("count", len(stuckIDs)).Info("sandbox_reaper: force-failing stuck intermediate sandboxes")
+				for _, sbxID := range stuckIDs {
+					r.manager.compensateLifecycle(ctx, sbxID, LifecycleFailed, LifecycleStopping, LifecycleReviving)
+				}
+			}
+
+		// Retry stuck terminating
+		var stuckTerminating []string
+		err = r.manager.db.SelectContext(ctx, &stuckTerminating, `
+			SELECT id FROM everstack.sandbox_instances
+			WHERE lifecycle_state = 'terminating'
+			  AND updated_at < NOW() - INTERVAL '10 minutes'
+			LIMIT 50`)
+		if err == nil && len(stuckTerminating) > 0 {
+			for _, sbxID := range stuckTerminating {
+				_ = r.manager.TerminateSandbox(ctx, sbxID)
+			}
 		}
 	}
 }

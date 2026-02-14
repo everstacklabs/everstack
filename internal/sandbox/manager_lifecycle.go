@@ -1,0 +1,433 @@
+package sandbox
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+)
+
+var (
+	// ErrLifecycleTransitionRejected indicates the state transition could not be
+	// claimed or finalized due to an invalid/raced current lifecycle state.
+	ErrLifecycleTransitionRejected = errors.New("sandbox lifecycle transition rejected")
+)
+
+// Lifecycle state constants.
+const (
+	LifecycleRunning     = "running"
+	LifecycleStopping    = "stopping"
+	LifecycleStopped     = "stopped"
+	LifecycleReviving    = "reviving"
+	LifecycleTerminating = "terminating"
+	LifecycleTerminated  = "terminated"
+	LifecycleFailed      = "failed"
+)
+
+// StopSandbox stops a running sandbox: snapshots /workspace, destroys the container,
+// but preserves the host-side data dir (repo clone + snapshot) for revival.
+func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) error {
+	if m.db == nil {
+		return fmt.Errorf("lifecycle operations require a database connection")
+	}
+
+	// Phase 1: Claim (running → stopping)
+	var id string
+	err := m.db.QueryRowxContext(ctx, `
+		UPDATE everstack.sandbox_instances
+		SET lifecycle_state = 'stopping', updated_at = NOW()
+		WHERE id = $1 AND lifecycle_state = 'running'
+		RETURNING id`, sandboxID).Scan(&id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: stop requires running state", ErrLifecycleTransitionRejected)
+		}
+		return fmt.Errorf("failed to claim stop transition: %w", err)
+	}
+
+	// Find the instance in memory to get session ID
+	inst := m.findInstanceBySandboxID(sandboxID)
+	if inst == nil {
+		// Compensate: revert to running
+		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
+		return fmt.Errorf("sandbox %s not found in memory", sandboxID)
+	}
+
+	sessionID := inst.Config.SessionID
+	tenantID := inst.Config.TenantID
+
+	// Phase 2a: Snapshot /workspace → <data-dir>/<sandbox-id>/workspace.tar.gz
+	snapshotPath := filepath.Join(m.dataDir(), sandboxID, "workspace.tar.gz")
+	if err := os.MkdirAll(filepath.Dir(snapshotPath), 0755); err != nil {
+		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
+		return fmt.Errorf("failed to create snapshot dir: %w", err)
+	}
+
+	snapshotCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+
+	// Use docker cp to extract /workspace, pipe to gzip
+	cpCmd := exec.CommandContext(snapshotCtx, "docker", "cp", inst.ContainerID+":/workspace", "-")
+	gzCmd := exec.CommandContext(snapshotCtx, "gzip")
+
+	outFile, err := os.Create(snapshotPath)
+	if err != nil {
+		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
+		return fmt.Errorf("failed to create snapshot file: %w", err)
+	}
+	defer outFile.Close()
+
+	pipe, err := cpCmd.StdoutPipe()
+	if err != nil {
+		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
+		return fmt.Errorf("failed to pipe docker cp: %w", err)
+	}
+	gzCmd.Stdin = pipe
+	gzCmd.Stdout = outFile
+
+	if err := cpCmd.Start(); err != nil {
+		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
+		return fmt.Errorf("failed to start docker cp: %w", err)
+	}
+	if err := gzCmd.Start(); err != nil {
+		_ = cpCmd.Process.Kill()
+		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
+		return fmt.Errorf("failed to start gzip: %w", err)
+	}
+
+	cpErr := cpCmd.Wait()
+	gzErr := gzCmd.Wait()
+	if cpErr != nil || gzErr != nil {
+		_ = os.Remove(snapshotPath)
+		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
+		return fmt.Errorf("snapshot failed: docker cp: %v, gzip: %v", cpErr, gzErr)
+	}
+
+	// Phase 2b: Destroy the Docker container
+	if err := m.backend.Destroy(ctx, sandboxID); err != nil {
+		// Container destroy failed but snapshot exists — retry destroy
+		retryErr := m.backend.Destroy(ctx, sandboxID)
+		if retryErr != nil {
+			// If backend no longer reports the sandbox, treat container as gone and
+			// continue finalization with the snapshot we already captured.
+			if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr != nil {
+				logger.WithFields("sandbox_id", sandboxID).
+					Warn("sandbox_manager: destroy retries failed but sandbox no longer exists; continuing stop finalization")
+			} else {
+				_ = os.Remove(snapshotPath)
+				m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
+				return fmt.Errorf("failed to destroy container (snapshot rolled back): %w", retryErr)
+			}
+		}
+	}
+
+	// Phase 3: Finalize (stopping → stopped)
+	revivableUntil := m.resolveRevivableUntil(tenantID)
+	res, err := m.db.ExecContext(ctx, `
+		UPDATE everstack.sandbox_instances
+		SET lifecycle_state = 'stopped', stopped_at = NOW(),
+		    workspace_snapshot_ref = $2, revivable_until = $3,
+		    updated_at = NOW()
+		WHERE id = $1 AND lifecycle_state = 'stopping'`,
+		sandboxID, snapshotPath, revivableUntil)
+	if err != nil {
+		return fmt.Errorf("failed to finalize stop: %w", err)
+	}
+	if rows, rowsErr := res.RowsAffected(); rowsErr != nil || rows == 0 {
+		return fmt.Errorf("%w: stop finalize rejected", ErrLifecycleTransitionRejected)
+	}
+
+	// Update in-memory state
+	m.mu.Lock()
+	if inst, ok := m.instances[sessionID]; ok {
+		inst.Status = StatusStopped
+		inst.LifecycleState = LifecycleStopped
+		inst.WorkspaceSnapshotRef = snapshotPath
+		inst.RevivableUntil = revivableUntil
+		inst.StoppedAt = time.Now()
+		m.instancesBySandbox[inst.ID] = inst
+	}
+	m.mu.Unlock()
+
+	// Close port mappings
+	m.closeAllPortMappings(sandboxID)
+
+	go m.recordEvent(sandboxID, sessionID, tenantID, EventSandboxStopped, "Sandbox stopped", map[string]interface{}{
+		"snapshot": snapshotPath,
+	}, nil, "")
+
+	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: sandbox stopped")
+	return nil
+}
+
+// ReviveSandbox restores a stopped sandbox from its workspace snapshot.
+func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*Instance, error) {
+	if m.db == nil {
+		return nil, fmt.Errorf("lifecycle operations require a database connection")
+	}
+
+	// Phase 1: Claim (stopped → reviving, also check revivable_until)
+	var snapshotRef string
+	err := m.db.QueryRowxContext(ctx, `
+		UPDATE everstack.sandbox_instances
+		SET lifecycle_state = 'reviving', updated_at = NOW()
+		WHERE id = $1 AND lifecycle_state = 'stopped'
+		  AND (revivable_until IS NULL OR revivable_until > NOW())
+		RETURNING workspace_snapshot_ref`, sandboxID).Scan(&snapshotRef)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("%w: revive requires stopped and non-expired state", ErrLifecycleTransitionRejected)
+		}
+		return nil, fmt.Errorf("failed to claim revive transition: %w", err)
+	}
+
+	// Get saved config from DB
+	savedConfig, sessionID, err := m.GetInstanceConfig(ctx, sandboxID)
+	if err != nil {
+		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
+		return nil, fmt.Errorf("failed to get saved config: %w", err)
+	}
+
+	// Phase 2a: Create new container with same config
+	inst, err := m.backend.Create(ctx, sandboxID, *savedConfig)
+	if err != nil {
+		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
+		return nil, fmt.Errorf("failed to create container for revive: %w", err)
+	}
+
+	// Phase 2b: Restore /workspace from snapshot tarball
+	if snapshotRef != "" {
+		restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+
+		// Use docker cp to restore the workspace
+		gunzipCmd := exec.CommandContext(restoreCtx, "gunzip", "-c", snapshotRef)
+		cpCmd := exec.CommandContext(restoreCtx, "docker", "cp", "-", inst.ContainerID+":/")
+
+		pipe, pipeErr := gunzipCmd.StdoutPipe()
+		if pipeErr != nil {
+			m.compensateRevive(ctx, sandboxID, inst)
+			return nil, fmt.Errorf("failed to pipe gunzip: %w", pipeErr)
+		}
+		cpCmd.Stdin = pipe
+
+		if startErr := gunzipCmd.Start(); startErr != nil {
+			m.compensateRevive(ctx, sandboxID, inst)
+			return nil, fmt.Errorf("failed to start gunzip: %w", startErr)
+		}
+		if startErr := cpCmd.Start(); startErr != nil {
+			_ = gunzipCmd.Process.Kill()
+			m.compensateRevive(ctx, sandboxID, inst)
+			return nil, fmt.Errorf("failed to start docker cp: %w", startErr)
+		}
+
+		gzErr := gunzipCmd.Wait()
+		cpErr := cpCmd.Wait()
+		if gzErr != nil || cpErr != nil {
+			m.compensateRevive(ctx, sandboxID, inst)
+			return nil, fmt.Errorf("restore failed: gunzip: %v, docker cp: %v", gzErr, cpErr)
+		}
+	}
+
+	// Phase 2c: If git-imported, verify repo still exists and SHA matches
+	if savedConfig.RepoHostPath != "" {
+		repoDir := savedConfig.RepoHostPath
+		if _, err := os.Stat(repoDir); os.IsNotExist(err) {
+			m.compensateRevive(ctx, sandboxID, inst)
+			return nil, fmt.Errorf("repo directory missing: %s", repoDir)
+		}
+
+		shaCmd := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD")
+		shaOutput, shaErr := shaCmd.Output()
+		if shaErr != nil {
+			m.compensateRevive(ctx, sandboxID, inst)
+			return nil, fmt.Errorf("failed to read HEAD SHA for verification: %w", shaErr)
+		}
+		actualSHA := strings.TrimSpace(string(shaOutput))
+		if savedConfig.GitCommitSHA != "" && actualSHA != savedConfig.GitCommitSHA {
+			m.compensateRevive(ctx, sandboxID, inst)
+			return nil, fmt.Errorf("repo SHA mismatch: expected %s, got %s", savedConfig.GitCommitSHA, actualSHA)
+		}
+	}
+
+	// Phase 3: Finalize (reviving → running)
+	res, err := m.db.ExecContext(ctx, `
+		UPDATE everstack.sandbox_instances
+		SET lifecycle_state = 'running', container_id = $2,
+		    stopped_at = NULL, workspace_snapshot_ref = NULL,
+		    updated_at = NOW()
+		WHERE id = $1 AND lifecycle_state = 'reviving'`,
+		sandboxID, inst.ContainerID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to finalize revive: %w", err)
+	}
+	if rows, rowsErr := res.RowsAffected(); rowsErr != nil || rows == 0 {
+		m.compensateRevive(ctx, sandboxID, inst)
+		return nil, fmt.Errorf("%w: revive finalize rejected", ErrLifecycleTransitionRejected)
+	}
+
+	// Update in-memory
+	inst.LifecycleState = LifecycleRunning
+	inst.Status = StatusRunning
+	inst.LastUsedAt = time.Now()
+	inst.Name = savedConfig.Name
+
+	m.mu.Lock()
+	m.instances[sessionID] = inst
+	m.instancesBySandbox[inst.ID] = inst
+	m.mu.Unlock()
+
+	go m.recordEvent(sandboxID, sessionID, savedConfig.TenantID, EventSandboxRevived, "Sandbox revived", nil, nil, "")
+
+	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: sandbox revived")
+	return inst, nil
+}
+
+// TerminateSandbox permanently destroys a sandbox and all its data.
+func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string) error {
+	if m.db == nil {
+		return fmt.Errorf("lifecycle operations require a database connection")
+	}
+
+	// Phase 1: Claim (running/stopped/failed → terminating)
+	var prevState string
+	tx, err := m.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin terminate transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	err = tx.QueryRowxContext(ctx, `
+		SELECT lifecycle_state
+		FROM everstack.sandbox_instances
+		WHERE id = $1
+		FOR UPDATE`, sandboxID).Scan(&prevState)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: sandbox not found", ErrLifecycleTransitionRejected)
+		}
+		return fmt.Errorf("failed to load lifecycle state for terminate: %w", err)
+	}
+	if prevState != LifecycleRunning && prevState != LifecycleStopped && prevState != LifecycleFailed {
+		return fmt.Errorf("%w: terminate requires running/stopped/failed state", ErrLifecycleTransitionRejected)
+	}
+
+	if _, err = tx.ExecContext(ctx, `
+		UPDATE everstack.sandbox_instances
+		SET lifecycle_state = 'terminating', updated_at = NOW()
+		WHERE id = $1 AND lifecycle_state = $2`, sandboxID, prevState); err != nil {
+		return fmt.Errorf("failed to claim terminate transition: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit terminate claim: %w", err)
+	}
+
+	// Phase 2: If was running, destroy container
+	if prevState == LifecycleRunning {
+		if destroyErr := m.backend.Destroy(ctx, sandboxID); destroyErr != nil {
+			logger.WithFields("sandbox_id", sandboxID, "error", destroyErr.Error()).
+				Warn("sandbox_manager: failed to destroy container during terminate; leaving state as terminating for retry")
+			return fmt.Errorf("terminate destroy failed: %w", destroyErr)
+		}
+	}
+
+	// Phase 3: Delete data directory
+	m.cleanupSandboxData(sandboxID)
+
+	// Phase 4: Finalize (terminating → terminated)
+	res, err := m.db.ExecContext(ctx, `
+		UPDATE everstack.sandbox_instances
+		SET lifecycle_state = 'terminated', destroyed_at = NOW(),
+		    destroy_reason = 'terminated', updated_at = NOW()
+		WHERE id = $1 AND lifecycle_state = 'terminating'`,
+		sandboxID)
+	if err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Warn("sandbox_manager: failed to finalize terminate (will retry on next sweep)")
+		return err
+	}
+	if rows, rowsErr := res.RowsAffected(); rowsErr != nil || rows == 0 {
+		return fmt.Errorf("%w: terminate finalize rejected", ErrLifecycleTransitionRejected)
+	}
+
+	// Clean up in-memory
+	m.mu.Lock()
+	for sid, inst := range m.instances {
+		if inst.ID == sandboxID {
+			delete(m.instances, sid)
+			delete(m.instancesBySandbox, sandboxID)
+			break
+		}
+	}
+	m.mu.Unlock()
+
+	m.closeAllPortMappings(sandboxID)
+
+	go m.recordEvent(sandboxID, "", "", EventSandboxTerminated, "Sandbox terminated", nil, nil, "")
+
+	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: sandbox terminated")
+	return nil
+}
+
+// GetBySandboxID returns the instance for a given sandbox ID.
+func (m *SandboxManager) GetBySandboxID(sandboxID string) (*Instance, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	inst, ok := m.instancesBySandbox[sandboxID]
+	return inst, ok
+}
+
+// findInstanceBySandboxID returns the instance for a sandbox ID (unlocked, for internal use).
+func (m *SandboxManager) findInstanceBySandboxID(sandboxID string) *Instance {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.instancesBySandbox[sandboxID]
+}
+
+// compensateLifecycle reverts a lifecycle state on failure.
+// When expectedCurrent is provided, compensation only applies if the current
+// lifecycle_state matches one of those values.
+func (m *SandboxManager) compensateLifecycle(ctx context.Context, sandboxID, targetState string, expectedCurrent ...string) {
+	q := `
+		UPDATE everstack.sandbox_instances
+		SET lifecycle_state = $2, updated_at = NOW()
+		WHERE id = $1`
+	args := []interface{}{sandboxID, targetState}
+	if len(expectedCurrent) > 0 {
+		q += ` AND lifecycle_state = ANY($3)`
+		args = append(args, expectedCurrent)
+	}
+
+	_, err := m.db.ExecContext(ctx, q, args...)
+	if err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "target_state", targetState, "error", err.Error()).
+			Error("sandbox_manager: lifecycle compensation failed")
+	}
+}
+
+// compensateRevive handles cleanup on revive failure: destroy new container, revert to stopped.
+func (m *SandboxManager) compensateRevive(ctx context.Context, sandboxID string, inst *Instance) {
+	if inst != nil {
+		_ = m.backend.Destroy(ctx, sandboxID)
+	}
+	m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
+}
+
+// resolveRevivableUntil calculates when a stopped sandbox should be auto-terminated.
+func (m *SandboxManager) resolveRevivableUntil(tenantID string) time.Time {
+	if resolver, ok := m.retentionResolver.(StopRetentionResolver); ok && resolver != nil {
+		if d := resolver.ResolveStopRetention(tenantID); d > 0 {
+			return time.Now().Add(d)
+		}
+	}
+	// Fallback to basic-tier default for self-hosted deployments without a
+	// stop-retention resolver.
+	return time.Now().Add(ResolveStopRetention("basic"))
+}

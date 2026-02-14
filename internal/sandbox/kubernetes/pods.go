@@ -1,0 +1,190 @@
+package kubernetes
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// podName converts a sandbox ID into a K8s-safe pod name.
+// K8s names: lowercase alphanumeric + hyphens, max 63 chars.
+func podName(id string) string {
+	name := strings.ReplaceAll(id, "_", "-")
+	name = strings.ToLower(name)
+	if len(name) > 63 {
+		name = name[:63]
+	}
+	return name
+}
+
+// buildPodSpec creates a Pod manifest for a sandbox instance.
+func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfig) *corev1.Pod {
+	prefix := b.config.LabelPrefix
+	name := podName(id)
+	now := time.Now()
+	expiresAt := now.Add(time.Duration(config.TimeoutSeconds) * time.Second)
+
+	// Marshal config for annotation (enables recreate from pod metadata)
+	configJSON, _ := json.Marshal(config)
+
+	labels := map[string]string{
+		prefix + "/id":         id,
+		prefix + "/session-id": config.SessionID,
+		prefix + "/tenant-id":  config.TenantID,
+		prefix + "/managed-by": "everstack",
+	}
+
+	annotations := map[string]string{
+		prefix + "/expires-at":     expiresAt.Format(time.RFC3339),
+		prefix + "/idle-retention": fmt.Sprintf("%d", config.TimeoutSeconds),
+		prefix + "/config":         string(configJSON),
+	}
+
+	// Environment variables — set sensible defaults for package managers so
+	// global installs and caches land on the writable workspace tmpfs instead
+	// of the read-only root filesystem.
+	var envVars []corev1.EnvVar
+	workDir := config.WorkDir
+	if workDir == "" {
+		workDir = "/workspace"
+	}
+	envVars = append(envVars,
+		corev1.EnvVar{Name: "HOME", Value: workDir},
+		corev1.EnvVar{Name: "TMPDIR", Value: "/workspace/.tmp"},
+		corev1.EnvVar{Name: "NPM_CONFIG_PREFIX", Value: "/workspace/.npm-global"},
+		corev1.EnvVar{Name: "NPM_CONFIG_CACHE", Value: "/workspace/.npm-cache"},
+		corev1.EnvVar{Name: "PIP_TARGET", Value: "/workspace/.pip-packages"},
+		corev1.EnvVar{Name: "CARGO_HOME", Value: "/workspace/.cargo"},
+		corev1.EnvVar{Name: "GOPATH", Value: "/workspace/.go"},
+		corev1.EnvVar{Name: "PATH", Value: "/workspace/.npm-global/bin:/workspace/.pip-packages/bin:/workspace/.cargo/bin:/workspace/.go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
+	)
+	// User/template env vars override defaults (K8s uses last-wins for dupes)
+	for k, v := range config.EnvVars {
+		envVars = append(envVars, corev1.EnvVar{Name: k, Value: v})
+	}
+
+	// Resource limits
+	cpuLimit := resource.MustParse(fmt.Sprintf("%dm", int64(config.CPULimit*1000)))
+	cpuRequest := resource.MustParse(fmt.Sprintf("%dm", int64(config.CPULimit*500)))
+	memLimit := resource.MustParse(fmt.Sprintf("%dMi", config.MemoryMB))
+	memRequest := resource.MustParse(fmt.Sprintf("%dMi", config.MemoryMB/2))
+
+	diskLimit := resource.MustParse(fmt.Sprintf("%dMi", config.DiskMB))
+	tmpLimit := resource.MustParse("256Mi")
+	runLimit := resource.MustParse("64Mi")
+
+	// Image pull policy
+	pullPolicy := corev1.PullIfNotPresent
+	switch b.config.ImagePullPolicy {
+	case "Always":
+		pullPolicy = corev1.PullAlways
+	case "Never":
+		pullPolicy = corev1.PullNever
+	}
+
+	imageName := config.Image
+	if imageName == "" {
+		imageName = "everstack/sandbox:base"
+	}
+
+	falseVal := false
+
+	// Configure explicit DNS when servers are provided. Use DNSNone to
+	// fully control nameservers (avoids cluster DNS issues in sandboxes)
+	// while keeping svc.cluster.local search domain so K8s service names
+	// still resolve.
+	var dnsPolicy corev1.DNSPolicy
+	var dnsConfig *corev1.PodDNSConfig
+	if len(config.DNSServers) > 0 {
+		dnsPolicy = corev1.DNSNone
+		dnsConfig = &corev1.PodDNSConfig{
+			Nameservers: config.DNSServers,
+			Searches:    []string{"svc.cluster.local", "cluster.local"},
+		}
+	}
+
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        name,
+			Namespace:   b.config.Namespace,
+			Labels:      labels,
+			Annotations: annotations,
+		},
+		Spec: corev1.PodSpec{
+			RestartPolicy:      corev1.RestartPolicyNever,
+			ServiceAccountName: b.config.ServiceAccount,
+			NodeSelector:       b.config.NodeSelector,
+			DNSPolicy:          dnsPolicy,
+			DNSConfig:          dnsConfig,
+			Containers: []corev1.Container{
+				{
+					Name:            "sandbox",
+					Image:           imageName,
+					ImagePullPolicy: pullPolicy,
+					Command:         []string{"sleep", "infinity"},
+					WorkingDir:      workDir,
+					Env:             envVars,
+					Resources: corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceCPU:    cpuRequest,
+							corev1.ResourceMemory: memRequest,
+						},
+						Limits: corev1.ResourceList{
+							corev1.ResourceCPU:    cpuLimit,
+							corev1.ResourceMemory: memLimit,
+						},
+					},
+					SecurityContext: &corev1.SecurityContext{
+						RunAsNonRoot:             &falseVal,
+						ReadOnlyRootFilesystem:   boolPtr(true),
+						AllowPrivilegeEscalation: &falseVal,
+						Capabilities: &corev1.Capabilities{
+							Drop: []corev1.Capability{"ALL"},
+						},
+					},
+					VolumeMounts: []corev1.VolumeMount{
+						{Name: "workspace", MountPath: workDir},
+						{Name: "tmp", MountPath: "/tmp"},
+						{Name: "run", MountPath: "/run"},
+					},
+				},
+			},
+			Volumes: []corev1.Volume{
+				{
+					Name: "workspace",
+					VolumeSource: corev1.VolumeSource{
+						EmptyDir: &corev1.EmptyDirVolumeSource{
+							SizeLimit: &diskLimit,
+						},
+					},
+				},
+				{
+					Name: "tmp",
+					VolumeSource: corev1.VolumeSource{
+						EmptyDir: &corev1.EmptyDirVolumeSource{
+							SizeLimit: &tmpLimit,
+						},
+					},
+				},
+				{
+					Name: "run",
+					VolumeSource: corev1.VolumeSource{
+						EmptyDir: &corev1.EmptyDirVolumeSource{
+							SizeLimit: &runLimit,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	return pod
+}
+
+func boolPtr(v bool) *bool { return &v }

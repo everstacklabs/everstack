@@ -349,6 +349,33 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				steps = append([]FallbackStep{{Aliases: []string{model}, Strategy: "priority"}}, steps...)
 			}
 		}
+
+		// Capture usage from the final streaming chunk for metrics recording
+		var streamUsage *gw.Usage
+		var streamModel string
+		captureSend := func(c gw.ChatResponseChunk) error {
+			if c.Usage != nil {
+				streamUsage = c.Usage
+			}
+			if c.Model != "" {
+				streamModel = c.Model
+			}
+			return send(toProtoResponseFromChunk(c))
+		}
+		recordStreamUsage := func() {
+			if streamUsage != nil {
+				streamProvider := base.getProviderForModel(streamModel)
+				costDetails := metrics.CalculateCost(streamProvider, streamModel, streamUsage.PromptTokens, streamUsage.CompletionTokens, 0)
+				base.recordUsageMetrics(
+					int64(streamUsage.PromptTokens),
+					int64(streamUsage.CompletionTokens),
+					costDetails.EstimatedUSD,
+					0,     // No cache savings
+					false, // Not a cache hit
+				)
+			}
+		}
+
 		var lastErr error
 		for _, step := range steps {
 			for _, alias := range step.Aliases {
@@ -365,7 +392,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					}
 					r := norm
 					r.Model = alias
-					err := gw.HandleChatStream(tx, base.router, r, func(c gw.ChatResponseChunk) error { return send(toProtoResponseFromChunk(c)) })
+					err := gw.HandleChatStream(tx, base.router, r, captureSend)
 					elapsed := time.Since(start)
 					if cancel != nil {
 						cancel()
@@ -383,6 +410,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							"api_key_hash", apiKeyHash,
 						).Info("chat completion succeeded")
 
+						recordStreamUsage()
 						return nil
 					}
 					lastErr = err
@@ -415,7 +443,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							}
 							r2 := norm
 							r2.Model = alias
-							err = gw.HandleChatStream(tx2, base.router, r2, func(c gw.ChatResponseChunk) error { return send(toProtoResponseFromChunk(c)) })
+							err = gw.HandleChatStream(tx2, base.router, r2, captureSend)
 							if cancel2 != nil {
 								cancel2()
 							}
@@ -425,6 +453,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 									base.clearFailedKey(currentKeyID)
 								}
 								logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream success after key rotation")
+								recordStreamUsage()
 								return nil
 							}
 

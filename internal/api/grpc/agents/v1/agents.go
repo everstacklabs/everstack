@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -19,9 +22,13 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // resolveTenantID extracts the tenant ID from context, request, headers, or
@@ -54,19 +61,32 @@ func (s *Server) resolveTenantID(ctx context.Context, requestTenantID string) (s
 // ============================================================================
 
 func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.CreateAgentRequest]) (*connect.Response[agentspb.CreateAgentResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.create_agent")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, err
 	}
 	userID := contextkeys.GetUserID(ctx)
+	span.SetAttributes(
+		attribute.String(attrs.TenantID, tenantID),
+		attribute.String(attrs.AgentName, req.Msg.GetName()),
+		attribute.String(attrs.AgentModel, req.Msg.GetModel()),
+		attribute.String(attrs.UserID, userID),
+	)
 
 	var config map[string]interface{}
 	if req.Msg.GetConfig() != nil {
@@ -75,6 +95,7 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 
 	// Validate HITL config if present
 	if err := agentrt.ValidateHITLConfig(config); err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
@@ -84,7 +105,9 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 		if checkErr := s.db.GetContext(ctx, &exists, `
 			SELECT EXISTS(SELECT 1 FROM everstack.agent_definitions WHERE tenant_id = $1 AND name = $2 AND deleted_at IS NULL)
 		`, tenantID, req.Msg.GetName()); checkErr == nil && exists {
-			return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("agent with name %q already exists", req.Msg.GetName()))
+			err := connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("agent with name %q already exists", req.Msg.GetName()))
+			telemetry.RecordError(span, err)
+			return nil, err
 		}
 	}
 
@@ -103,8 +126,11 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	span.SetAttributes(attribute.String(attrs.AgentID, cmd.ID))
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.CreateAgentResponse{
 		Agent: &agentspb.AgentDefinition{
@@ -118,26 +144,38 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 }
 
 func (s *Server) GetAgent(ctx context.Context, req *connect.Request[agentspb.GetAgentRequest]) (*connect.Response[agentspb.GetAgentResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.get_agent")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+	span.SetAttributes(attribute.String(attrs.AgentID, req.Msg.GetId()))
+
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, err
 	}
+	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 
 	q := agentsquery.NewGetAgentByIDQuery(req.Msg.GetId(), tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if res == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("agent not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("agent not found"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	var data interface{} = res
@@ -145,13 +183,22 @@ func (s *Server) GetAgent(ctx context.Context, req *connect.Request[agentspb.Get
 		data = resp.Data
 	}
 	if data == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("agent not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("agent not found"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	rm, ok := data.(*agentsquery.AgentDefinitionReadModel)
 	if !ok {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected data type"))
+		err := connect.NewError(connect.CodeInternal, errors.New("unexpected data type"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
+	span.SetAttributes(
+		attribute.String(attrs.AgentName, rm.Name),
+		attribute.String(attrs.AgentModel, rm.Model),
+	)
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.GetAgentResponse{
 		Agent: agentReadModelToProto(rm),
@@ -159,18 +206,30 @@ func (s *Server) GetAgent(ctx context.Context, req *connect.Request[agentspb.Get
 }
 
 func (s *Server) ListAgents(ctx context.Context, req *connect.Request[agentspb.ListAgentsRequest]) (*connect.Response[agentspb.ListAgentsResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.list_agents")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, err
 	}
+	span.SetAttributes(
+		attribute.String(attrs.TenantID, tenantID),
+		attribute.Int("list.limit", int(req.Msg.GetLimit())),
+		attribute.Int("list.offset", int(req.Msg.GetOffset())),
+	)
 
 	var enabled *bool
 	if req.Msg.Enabled != nil {
@@ -180,6 +239,7 @@ func (s *Server) ListAgents(ctx context.Context, req *connect.Request[agentspb.L
 	q := agentsquery.NewListAgentsQuery(tenantID, enabled, int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -195,24 +255,38 @@ func (s *Server) ListAgents(ctx context.Context, req *connect.Request[agentspb.L
 			}
 		}
 	}
+	span.SetAttributes(attribute.Int("agents.count", len(agents)))
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.ListAgentsResponse{Agents: agents}), nil
 }
 
 func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.UpdateAgentRequest]) (*connect.Response[agentspb.UpdateAgentResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.update_agent")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+	span.SetAttributes(attribute.String(attrs.AgentID, req.Msg.GetId()))
+
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, err
 	}
 	userID := contextkeys.GetUserID(ctx)
+	span.SetAttributes(
+		attribute.String(attrs.TenantID, tenantID),
+		attribute.String(attrs.UserID, userID),
+	)
 
 	cmd := agentscmd.NewUpdateAgentCommand(req.Msg.GetId(), tenantID, userID, "")
 
@@ -235,6 +309,7 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		cmd.Config = req.Msg.GetConfig().AsMap()
 		// Validate HITL config if present
 		if err := agentrt.ValidateHITLConfig(cmd.Config); err != nil {
+			telemetry.RecordError(span, err)
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 	}
@@ -249,8 +324,10 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.UpdateAgentResponse{
 		Agent: &agentspb.AgentDefinition{
@@ -261,24 +338,38 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 }
 
 func (s *Server) DeleteAgent(ctx context.Context, req *connect.Request[agentspb.DeleteAgentRequest]) (*connect.Response[agentspb.DeleteAgentResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.delete_agent")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+	span.SetAttributes(attribute.String(attrs.AgentID, req.Msg.GetId()))
+
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, err
 	}
 	userID := contextkeys.GetUserID(ctx)
+	span.SetAttributes(
+		attribute.String(attrs.TenantID, tenantID),
+		attribute.String(attrs.UserID, userID),
+	)
 
 	cmd := agentscmd.NewDeleteAgentCommand(req.Msg.GetId(), tenantID, userID, "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.DeleteAgentResponse{
 		Success: true,
@@ -291,19 +382,31 @@ func (s *Server) DeleteAgent(ctx context.Context, req *connect.Request[agentspb.
 // ============================================================================
 
 func (s *Server) CreateSession(ctx context.Context, req *connect.Request[agentspb.CreateSessionRequest]) (*connect.Response[agentspb.CreateSessionResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.create_session")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+	span.SetAttributes(attribute.String(attrs.AgentID, req.Msg.GetAgentId()))
+
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, err
 	}
 	userID := contextkeys.GetUserID(ctx)
+	span.SetAttributes(
+		attribute.String(attrs.TenantID, tenantID),
+		attribute.String(attrs.UserID, userID),
+	)
 
 	// Verify agent exists (retry briefly for CQRS eventual consistency)
 	agentQ := agentsquery.NewGetAgentByIDQuery(req.Msg.GetAgentId(), tenantID)
@@ -311,6 +414,7 @@ func (s *Server) CreateSession(ctx context.Context, req *connect.Request[agentsp
 	for attempt := 0; attempt < 5; attempt++ {
 		agentRes, qErr := sys.QueryBus.Execute(ctx, agentQ)
 		if qErr != nil {
+			telemetry.RecordError(span, qErr)
 			return nil, connect.NewError(connect.CodeInternal, qErr)
 		}
 		if resp, ok := agentRes.(*query.Response); ok {
@@ -322,7 +426,9 @@ func (s *Server) CreateSession(ctx context.Context, req *connect.Request[agentsp
 		time.Sleep(100 * time.Millisecond)
 	}
 	if agentData == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("agent not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("agent not found"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	var metadata map[string]interface{}
@@ -332,8 +438,11 @@ func (s *Server) CreateSession(ctx context.Context, req *connect.Request[agentsp
 
 	cmd := agentscmd.NewCreateSessionCommand(tenantID, req.Msg.GetAgentId(), metadata, userID, "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	span.SetAttributes(attribute.String(attrs.AgentSessionID, cmd.ID))
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.CreateSessionResponse{
 		Session: &agentspb.AgentSession{
@@ -346,26 +455,38 @@ func (s *Server) CreateSession(ctx context.Context, req *connect.Request[agentsp
 }
 
 func (s *Server) GetSession(ctx context.Context, req *connect.Request[agentspb.GetSessionRequest]) (*connect.Response[agentspb.GetSessionResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.get_session")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+	span.SetAttributes(attribute.String(attrs.AgentSessionID, req.Msg.GetId()))
+
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, err
 	}
+	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 
 	q := agentsquery.NewGetSessionByIDQuery(req.Msg.GetId(), tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if res == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	var data interface{} = res
@@ -373,35 +494,56 @@ func (s *Server) GetSession(ctx context.Context, req *connect.Request[agentspb.G
 		data = resp.Data
 	}
 	if data == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	swt, ok := data.(*agentsquery.SessionWithTurns)
 	if !ok {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected data type"))
+		err := connect.NewError(connect.CodeInternal, errors.New("unexpected data type"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	session := sessionReadModelToProto(&swt.Session)
 	for i := range swt.Turns {
 		session.Turns = append(session.Turns, turnReadModelToProto(&swt.Turns[i]))
 	}
+	span.SetAttributes(
+		attribute.String(attrs.AgentID, swt.Session.AgentID),
+		attribute.Int("session.turn_count", len(swt.Turns)),
+	)
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.GetSessionResponse{Session: session}), nil
 }
 
 func (s *Server) ListSessions(ctx context.Context, req *connect.Request[agentspb.ListSessionsRequest]) (*connect.Response[agentspb.ListSessionsResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.list_sessions")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, err
 	}
+	span.SetAttributes(
+		attribute.String(attrs.TenantID, tenantID),
+		attribute.Int("list.limit", int(req.Msg.GetLimit())),
+		attribute.Int("list.offset", int(req.Msg.GetOffset())),
+	)
 
 	var agentID *string
 	if req.Msg.AgentId != nil {
@@ -417,6 +559,7 @@ func (s *Server) ListSessions(ctx context.Context, req *connect.Request[agentspb
 	q := agentsquery.NewListSessionsQuery(tenantID, agentID, status, int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -432,6 +575,8 @@ func (s *Server) ListSessions(ctx context.Context, req *connect.Request[agentspb
 			}
 		}
 	}
+	span.SetAttributes(attribute.Int("sessions.count", len(sessions)))
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.ListSessionsResponse{Sessions: sessions}), nil
 }
@@ -440,23 +585,120 @@ func (s *Server) ListSessions(ctx context.Context, req *connect.Request[agentspb
 // Runtime
 // ============================================================================
 
+func numericConfigValue(config map[string]interface{}, key string) (float64, bool) {
+	if config == nil {
+		return 0, false
+	}
+	v, ok := config[key]
+	if !ok || v == nil {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case uint:
+		return float64(n), true
+	case uint32:
+		return float64(n), true
+	case uint64:
+		return float64(n), true
+	default:
+		return 0, false
+	}
+}
+
+func resolveAgentLoopLimits(config map[string]interface{}) (maxHistoryMessages int32, sessionTokenBudget int64) {
+	maxHistoryMessages = 100
+	if mhm, ok := numericConfigValue(config, "max_history_messages"); ok && mhm > 0 {
+		maxHistoryMessages = int32(mhm)
+	}
+	if budget, ok := numericConfigValue(config, "token_budget"); ok && budget > 0 {
+		sessionTokenBudget = int64(budget)
+	}
+	return maxHistoryMessages, sessionTokenBudget
+}
+
+func trimTurnsToHistoryBudget(
+	turns []agentsquery.AgentSessionTurnReadModel,
+	maxHistoryMessages int32,
+	hasSystemPrompt bool,
+	reservedNewMessages int,
+) []agentsquery.AgentSessionTurnReadModel {
+	if maxHistoryMessages <= 0 || len(turns) == 0 {
+		return turns
+	}
+
+	available := int(maxHistoryMessages) - reservedNewMessages
+	if hasSystemPrompt {
+		available--
+	}
+	if available <= 0 {
+		return nil
+	}
+
+	total := 0
+	start := len(turns)
+	for i := len(turns) - 1; i >= 0; i-- {
+		msgCount := 0
+		if turns[i].UserInput.Valid && turns[i].UserInput.String != "" {
+			msgCount++
+		}
+		if turns[i].AssistantOutput.Valid && turns[i].AssistantOutput.String != "" {
+			msgCount++
+		}
+		if msgCount == 0 {
+			start = i
+			continue
+		}
+		if total+msgCount > available {
+			break
+		}
+		total += msgCount
+		start = i
+	}
+
+	if start >= len(turns) {
+		return nil
+	}
+	return turns[start:]
+}
+
 func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunTurnRequest]) (*connect.Response[agentspb.RunTurnResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.run_turn")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+	span.SetAttributes(attribute.String(attrs.AgentSessionID, req.Msg.GetSessionId()))
+
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
 	if s.engine == nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("agent runtime engine not initialized"))
+		err := connect.NewError(connect.CodeInternal, errors.New("agent runtime engine not initialized"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, err
 	}
+	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 
 	// Look up session (retry briefly for CQRS eventual consistency)
 	sessionQ := agentsquery.NewGetSessionByIDQuery(req.Msg.GetSessionId(), tenantID)
@@ -464,6 +706,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	for attempt := 0; attempt < 5; attempt++ {
 		sessionRes, qErr := sys.QueryBus.Execute(ctx, sessionQ)
 		if qErr != nil {
+			telemetry.RecordError(span, qErr)
 			return nil, connect.NewError(connect.CodeInternal, qErr)
 		}
 		if resp, ok := sessionRes.(*query.Response); ok {
@@ -475,16 +718,26 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		time.Sleep(100 * time.Millisecond)
 	}
 	if sessionData == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 	swt, ok := sessionData.(*agentsquery.SessionWithTurns)
 	if !ok {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected session data type"))
+		err := connect.NewError(connect.CodeInternal, errors.New("unexpected session data type"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
+	span.SetAttributes(
+		attribute.String(attrs.AgentID, swt.Session.AgentID),
+		attribute.Int("session.turn_count", len(swt.Turns)),
+	)
 
 	// Check session status — allow restarting completed sessions, but not cancelled/failed
 	if swt.Session.Status == "cancelled" || swt.Session.Status == "failed" {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("session is "+swt.Session.Status+" and cannot be restarted"))
+		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("session is "+swt.Session.Status+" and cannot be restarted"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	// Look up agent definition
@@ -493,6 +746,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	for attempt := 0; attempt < 5; attempt++ {
 		agentRes, qErr := sys.QueryBus.Execute(ctx, agentQ)
 		if qErr != nil {
+			telemetry.RecordError(span, qErr)
 			return nil, connect.NewError(connect.CodeInternal, qErr)
 		}
 		if resp, ok := agentRes.(*query.Response); ok {
@@ -504,12 +758,20 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		time.Sleep(100 * time.Millisecond)
 	}
 	if agentData == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("agent definition not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("agent definition not found"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 	agent, ok := agentData.(*agentsquery.AgentDefinitionReadModel)
 	if !ok {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected agent data type"))
+		err := connect.NewError(connect.CodeInternal, errors.New("unexpected agent data type"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
+	span.SetAttributes(
+		attribute.String(attrs.AgentName, agent.Name),
+		attribute.String(attrs.AgentModel, agent.Model),
+	)
 
 	// Check max turns (0 = unlimited)
 	nextTurnNumber := int32(len(swt.Turns)) + 1
@@ -517,7 +779,9 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		// Auto-complete the session when max turns are reached
 		completeCmd := agentscmd.NewCompleteSessionCommand(tenantID, swt.Session.ID, contextkeys.GetUserID(ctx), "")
 		_ = sys.CommandBus.Dispatch(ctx, completeCmd)
-		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("maximum turns exceeded"))
+		err := connect.NewError(connect.CodeResourceExhausted, errors.New("maximum turns exceeded"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	// Parse agent config
@@ -525,16 +789,13 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	if len(agent.Config) > 0 {
 		_ = json.Unmarshal(agent.Config, &agentConfig)
 	}
+	maxHistoryMessages, _ := resolveAgentLoopLimits(agentConfig)
+	hasSystemPrompt := agent.SystemPrompt.Valid && agent.SystemPrompt.String != ""
 
 	// Build previous turns for conversation history.
-	// Limit to the most recent 50 turns to prevent unbounded memory growth
-	// and LLM context window overflow. The agentic loop also applies its own
-	// MaxHistoryMessages truncation at the message level.
-	turns := swt.Turns
-	const maxPrevTurns = 50
-	if len(turns) > maxPrevTurns {
-		turns = turns[len(turns)-maxPrevTurns:]
-	}
+	// Keep the newest turns that can still fit in the configured message budget
+	// after accounting for system prompt and the current user message.
+	turns := trimTurnsToHistoryBudget(swt.Turns, maxHistoryMessages, hasSystemPrompt, 1)
 	var prevTurns []agentrt.TurnHistory
 	for _, t := range turns {
 		th := agentrt.TurnHistory{}
@@ -563,8 +824,13 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 
 	result, err := s.engine.ExecuteTurnWithToolLoop(ctx, turnInput)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	telemetry.AddSpanEvent(span, attrs.EventAgentTurnEnd,
+		attribute.String(attrs.AgentFinishReason, result.FinishReason),
+		attribute.Int(attrs.AgentTotalTokens, int(result.TotalTokens)),
+	)
 
 	// Determine session status after turn
 	sessionStatus := "running"
@@ -574,7 +840,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		result.FinishReason == "timeout" || result.FinishReason == "cancelled" ||
 		result.FinishReason == "explicit_complete" || result.FinishReason == "token_budget_exhausted" {
 		sessionStatus = "completed"
-	} else if result.FinishReason == "stop" || result.FinishReason == "end_turn" {
+	} else if result.FinishReason == "stop" || result.FinishReason == "end_turn" || result.FinishReason == "interrupted" {
 		// Normal turn completion — session stays open for multi-turn conversations
 		sessionStatus = "waiting_for_input"
 	}
@@ -583,6 +849,11 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	toolCallsJSON := string(result.ToolCalls)
 	if toolCallsJSON == "" {
 		toolCallsJSON = "[]"
+	}
+	toolCallCount := 0
+	var toolCallsArr []json.RawMessage
+	if unmarshalErr := json.Unmarshal([]byte(toolCallsJSON), &toolCallsArr); unmarshalErr == nil {
+		toolCallCount = len(toolCallsArr)
 	}
 
 	// ExpectedTurnCount is the current session turn_count before this turn.
@@ -607,6 +878,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, completeTurnCmd); err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -622,6 +894,13 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	if result.Error != "" {
 		turnStatus = agentspb.TurnStatus_TURN_STATUS_FAILED
 	}
+	attrs.SetAgentTurnMetrics(span, 1, toolCallCount, int64(result.PromptTokens), int64(result.CompletionTokens), int64(result.TotalTokens), result.LatencyMs)
+	span.SetAttributes(
+		attribute.String(attrs.AgentFinishReason, result.FinishReason),
+		attribute.Int(attrs.AgentTotalTokens, int(result.TotalTokens)),
+		attribute.Int(attrs.AgentTurnNumber, int(nextTurnNumber)),
+	)
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.RunTurnResponse{
 		Turn: &agentspb.AgentSessionTurn{
@@ -643,11 +922,18 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 }
 
 func (s *Server) CancelSession(ctx context.Context, req *connect.Request[agentspb.CancelSessionRequest]) (*connect.Response[agentspb.CancelSessionResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.cancel_session")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+	span.SetAttributes(attribute.String(attrs.AgentSessionID, req.Msg.GetSessionId()))
+
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
@@ -656,23 +942,30 @@ func (s *Server) CancelSession(ctx context.Context, req *connect.Request[agentsp
 		tenantID = req.Msg.GetTenantId()
 	}
 	if tenantID == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("tenant_id is required"))
+		err := connect.NewError(connect.CodeInvalidArgument, errors.New("tenant_id is required"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
+	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 
 	// Verify session exists and belongs to this tenant before cancelling
 	sessionQ := agentsquery.NewGetSessionByIDQuery(req.Msg.GetSessionId(), tenantID)
 	sessionRes, err := sys.QueryBus.Execute(ctx, sessionQ)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if sessionRes == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := agentscmd.NewCancelSessionCommand(tenantID, req.Msg.GetSessionId(), userID, "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -685,6 +978,7 @@ func (s *Server) CancelSession(ctx context.Context, req *connect.Request[agentsp
 	if s.sandboxMgr != nil {
 		_ = s.sandboxMgr.Destroy(ctx, req.Msg.GetSessionId())
 	}
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.CancelSessionResponse{
 		Success: true,
@@ -693,27 +987,39 @@ func (s *Server) CancelSession(ctx context.Context, req *connect.Request[agentsp
 }
 
 func (s *Server) CompleteSession(ctx context.Context, req *connect.Request[agentspb.CompleteSessionRequest]) (*connect.Response[agentspb.CompleteSessionResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.complete_session")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+	span.SetAttributes(attribute.String(attrs.AgentSessionID, req.Msg.GetSessionId()))
+
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, err
 	}
+	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 
 	// Verify session exists and belongs to this tenant
 	sessionQ := agentsquery.NewGetSessionByIDQuery(req.Msg.GetSessionId(), tenantID)
 	sessionRes, err := sys.QueryBus.Execute(ctx, sessionQ)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if sessionRes == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	// Check the session isn't already in a terminal state
@@ -723,7 +1029,9 @@ func (s *Server) CompleteSession(ctx context.Context, req *connect.Request[agent
 	}
 	if swt, ok := sessionData.(*agentsquery.SessionWithTurns); ok {
 		if swt.Session.Status == "completed" || swt.Session.Status == "cancelled" || swt.Session.Status == "failed" {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("session is already "+swt.Session.Status))
+			err := connect.NewError(connect.CodeFailedPrecondition, errors.New("session is already "+swt.Session.Status))
+			telemetry.RecordError(span, err)
+			return nil, err
 		}
 	}
 
@@ -731,6 +1039,7 @@ func (s *Server) CompleteSession(ctx context.Context, req *connect.Request[agent
 
 	cmd := agentscmd.NewCompleteSessionCommand(tenantID, req.Msg.GetSessionId(), userID, "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -743,6 +1052,7 @@ func (s *Server) CompleteSession(ctx context.Context, req *connect.Request[agent
 	if s.sandboxMgr != nil {
 		_ = s.sandboxMgr.Destroy(ctx, req.Msg.GetSessionId())
 	}
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.CompleteSessionResponse{
 		Success: true,
@@ -761,6 +1071,15 @@ func (s *Server) RunTurnStream(ctx context.Context, req *connect.Request[agentsp
 
 // runTurnStreamInternal is the shared implementation for both Connect and classic gRPC.
 func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request[agentspb.RunTurnStreamRequest], stream agentEventSender) error {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.run_turn_stream")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+	span.SetAttributes(
+		attribute.String(attrs.AgentSessionID, req.Msg.GetSessionId()),
+		attribute.Int("agent.user_input_length", len(req.Msg.GetUserInput())),
+	)
+
 	logger.WithFields(
 		"session_id", req.Msg.GetSessionId(),
 		"user_input_len", len(req.Msg.GetUserInput()),
@@ -771,17 +1090,23 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+		err := connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+		telemetry.RecordError(span, err)
+		return err
 	}
 
 	if s.sessionMgr == nil {
-		return connect.NewError(connect.CodeInternal, errors.New("agent session manager not initialized"))
+		err := connect.NewError(connect.CodeInternal, errors.New("agent session manager not initialized"))
+		telemetry.RecordError(span, err)
+		return err
 	}
 
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return err
 	}
+	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 
 	// Look up session (retry briefly for CQRS eventual consistency)
 	sessionQ := agentsquery.NewGetSessionByIDQuery(req.Msg.GetSessionId(), tenantID)
@@ -807,20 +1132,30 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	}
 	if sessionData == nil {
 		logger.WithFields("session_id", req.Msg.GetSessionId()).Error("agents: session not found after retries")
-		return connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		telemetry.RecordError(span, err)
+		return err
 	}
 	swt, ok := sessionData.(*agentsquery.SessionWithTurns)
 	if !ok {
 		logger.Error("agents: unexpected session data type")
-		return connect.NewError(connect.CodeInternal, errors.New("unexpected session data type"))
+		err := connect.NewError(connect.CodeInternal, errors.New("unexpected session data type"))
+		telemetry.RecordError(span, err)
+		return err
 	}
+	span.SetAttributes(
+		attribute.String(attrs.AgentID, swt.Session.AgentID),
+		attribute.Int("session.turn_count", len(swt.Turns)),
+	)
 
 	logger.WithFields("session_id", swt.Session.ID, "status", swt.Session.Status).Debug("agents: session loaded")
 
 	// Check session status — allow restarting completed sessions, but not cancelled/failed
 	if swt.Session.Status == "cancelled" || swt.Session.Status == "failed" {
 		logger.WithFields("session_id", swt.Session.ID, "status", swt.Session.Status).Error("agents: session in terminal state")
-		return connect.NewError(connect.CodeFailedPrecondition, errors.New("session is "+swt.Session.Status+" and cannot be restarted"))
+		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("session is "+swt.Session.Status+" and cannot be restarted"))
+		telemetry.RecordError(span, err)
+		return err
 	}
 
 	// If session was completed or waiting, update status to running to indicate a new turn is starting
@@ -859,13 +1194,21 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	}
 	if agentData == nil {
 		logger.WithFields("agent_id", swt.Session.AgentID).Error("agents: agent definition not found after retries")
-		return connect.NewError(connect.CodeNotFound, errors.New("agent definition not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("agent definition not found"))
+		telemetry.RecordError(span, err)
+		return err
 	}
 	agent, ok := agentData.(*agentsquery.AgentDefinitionReadModel)
 	if !ok {
 		logger.Error("agents: unexpected agent data type")
-		return connect.NewError(connect.CodeInternal, errors.New("unexpected agent data type"))
+		err := connect.NewError(connect.CodeInternal, errors.New("unexpected agent data type"))
+		telemetry.RecordError(span, err)
+		return err
 	}
+	span.SetAttributes(
+		attribute.String(attrs.AgentName, agent.Name),
+		attribute.String(attrs.AgentModel, agent.Model),
+	)
 
 	logger.WithFields("agent_id", agent.ID, "agent_name", agent.Name).Debug("agents: agent loaded")
 
@@ -875,7 +1218,9 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		// Auto-complete the session when max turns are reached
 		completeCmd := agentscmd.NewCompleteSessionCommand(tenantID, swt.Session.ID, "", "")
 		_ = sys.CommandBus.Dispatch(ctx, completeCmd)
-		return connect.NewError(connect.CodeResourceExhausted, errors.New("maximum turns exceeded"))
+		err := connect.NewError(connect.CodeResourceExhausted, errors.New("maximum turns exceeded"))
+		telemetry.RecordError(span, err)
+		return err
 	}
 
 	// Build sampling params from agent config
@@ -925,6 +1270,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	spawnConfig := agenttools.ParseSpawnConfig(agentConfig)
 	sandboxConfig := sandbox.ParseSandboxConfig(agentConfig)
 	hasMemory := s.memoryStore != nil && s.memoryEmbedder != nil
+	braveAPIKey := os.Getenv("MF_BRAVE_SEARCH_API_KEY")
+	hasWebSearch := braveAPIKey != ""
+	if sandboxConfig.Enabled {
+		loopInput.SystemPrompt = augmentSandboxSystemPrompt(loopInput.SystemPrompt, sandboxConfig)
+	}
 
 	logger.WithFields(
 		"session_id", swt.Session.ID,
@@ -932,10 +1282,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		"sandbox_mgr_available", s.sandboxMgr != nil,
 		"spawn_enabled", spawnConfig.Enabled,
 		"has_memory", hasMemory,
+		"has_web_search", hasWebSearch,
 	).Debug("agents: synthetic tool config")
 
-	// Create interceptor if spawn, sandbox, or memory is available
-	if spawnConfig.Enabled || (sandboxConfig.Enabled && s.sandboxMgr != nil) || hasMemory {
+	// Create interceptor if spawn, sandbox, memory, or web search is available
+	if spawnConfig.Enabled || (sandboxConfig.Enabled && s.sandboxMgr != nil) || hasMemory || hasWebSearch {
 		interceptor := agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
 
 		// Register spawn handler
@@ -957,10 +1308,13 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
 			clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
 			sandboxCtx := &agenttools.SandboxSessionContext{
-				Manager:   s.sandboxMgr,
-				SessionID: swt.Session.ID,
-				TenantID:  tenantID,
-				Config:    clampedConfig,
+				Manager:                s.sandboxMgr,
+				SessionID:              swt.Session.ID,
+				TenantID:               tenantID,
+				Config:                 clampedConfig,
+				PortExposureBaseDomain: s.portExposureBaseDomain,
+				PortExposureTLSEnabled: s.portExposureTLSEnabled,
+				PortExposureListenPort: s.portExposureListenPort,
 			}
 			handlers := agenttools.NewSandboxHandlers(sandboxCtx)
 			logger.WithFields(
@@ -975,14 +1329,27 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		// Register memory handlers (always-on when backend is configured)
 		if hasMemory {
 			interceptor.RegisterHandler(&agenttools.MemoryStoreHandler{
-				Store:    s.memoryStore,
-				Embedder: s.memoryEmbedder,
-				TenantID: tenantID,
+				Store:                     s.memoryStore,
+				Embedder:                  s.memoryEmbedder,
+				TenantID:                  tenantID,
+				DefaultEmbeddingModel:     s.memoryEmbeddingModel,
+				DefaultEmbeddingDimension: s.memoryEmbeddingDimension,
 			})
 			interceptor.RegisterHandler(&agenttools.MemoryQueryHandler{
 				Store:    s.memoryStore,
 				Embedder: s.memoryEmbedder,
 				TenantID: tenantID,
+			})
+		}
+
+		// Register web search/fetch handlers (always-on when API key is configured)
+		if hasWebSearch {
+			interceptor.RegisterHandler(&agenttools.WebSearchHandler{
+				APIKey:     braveAPIKey,
+				HTTPClient: http.DefaultClient,
+			})
+			interceptor.RegisterHandler(&agenttools.WebFetchHandler{
+				HTTPClient: http.DefaultClient,
 			})
 		}
 
@@ -1006,30 +1373,28 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 	}
 
-	// Parse session token budget from config
-	var sessionTokenBudget int64
-	if agentConfig != nil {
-		if budget, ok := agentConfig["token_budget"].(float64); ok && budget > 0 {
-			sessionTokenBudget = int64(budget)
-		}
+	// Extend turn timeout to accommodate ask_user wait time (default 5 min + 1 min buffer)
+	askUserTimeout := 6 * time.Minute
+	if turnTimeout < askUserTimeout {
+		turnTimeout = askUserTimeout
 	}
+
+	maxHistoryMessages, sessionTokenBudget := resolveAgentLoopLimits(agentConfig)
 
 	loopConfig := agentrt.LoopConfig{
 		MaxIterations:       0, // Use loop default (25 iterations per turn)
 		MaxToolCallsPerTurn: agent.MaxToolCallsPerTurn,
+		MaxHistoryMessages:  maxHistoryMessages,
 		EnableStreaming:     enableStreaming,
 		TurnTimeout:         turnTimeout,
 		SessionTokenBudget:  sessionTokenBudget,
 	}
 
 	// Build initial state from previous turns.
-	// Limit to the most recent 50 turns to prevent unbounded memory growth.
-	// The loop also applies MaxHistoryMessages truncation at the message level.
-	streamTurns := swt.Turns
-	const maxStreamPrevTurns = 50
-	if len(streamTurns) > maxStreamPrevTurns {
-		streamTurns = streamTurns[len(streamTurns)-maxStreamPrevTurns:]
-	}
+	// Keep the newest turns that can still fit in the configured message budget
+	// after accounting for system prompt and the current user message.
+	hasSystemPrompt := agent.SystemPrompt.Valid && agent.SystemPrompt.String != ""
+	streamTurns := trimTurnsToHistoryBudget(swt.Turns, maxHistoryMessages, hasSystemPrompt, 1)
 	var messages []gw.Message
 	if agent.SystemPrompt.Valid && agent.SystemPrompt.String != "" {
 		messages = append(messages, gw.Message{
@@ -1055,8 +1420,9 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	config := agentrt.SessionRunnerConfig{
 		LoopConfig: loopConfig,
 		InitialState: &agentrt.LoopState{
-			TurnNumber: int32(len(swt.Turns)), // so loop's TurnNumber++ gives the correct next turn
-			Messages:   messages,
+			TurnNumber:         int32(len(swt.Turns)), // so loop's TurnNumber++ gives the correct next turn
+			Messages:           messages,
+			PriorSessionTokens: int(swt.Session.TotalTokens),
 		},
 	}
 
@@ -1067,9 +1433,15 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	if err != nil {
 		logger.WithFields("session_id", swt.Session.ID, "error", err.Error()).
 			Error("agents: PrepareSession failed")
+		telemetry.RecordError(span, err)
 		return connect.NewError(connect.CodeInternal, err)
 	}
 	logger.WithFields("session_id", swt.Session.ID).Info("agents: session prepared successfully")
+
+	// Ensure an interceptor exists for ask_user (create one if needed)
+	if loopInput.Interceptor == nil {
+		loopInput.Interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
+	}
 
 	// Wire parent emitter into handlers now that we have it
 	if interceptor, ok := loopInput.Interceptor.(*agenttools.ToolInterceptor); ok {
@@ -1083,6 +1455,14 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
 			agenttools.WireSandboxEmitter(interceptor, emitter)
 		}
+
+		// Register ask_user handler — channels are now wired by PrepareSession
+		interceptor.RegisterHandler(&agenttools.AskUserHandler{
+			Emitter:    emitter,
+			SessionID:  swt.Session.ID,
+			RequestCh:  loopInput.UserInputReqCh,
+			ResponseCh: loopInput.UserInputRespCh,
+		})
 	}
 
 	// Attach event sink BEFORE launching so no events are missed
@@ -1101,6 +1481,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	if err := s.sessionMgr.LaunchSession(ctx, swt.Session.ID, loopInput); err != nil {
 		logger.WithFields("session_id", swt.Session.ID, "error", err.Error()).
 			Error("agents: LaunchSession failed")
+		telemetry.RecordError(span, err)
 		return connect.NewError(connect.CodeInternal, err)
 	}
 	logger.WithFields("session_id", swt.Session.ID).Info("agents: session launched successfully")
@@ -1108,7 +1489,9 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	runner := s.sessionMgr.GetRunner(swt.Session.ID)
 	if runner == nil {
 		logger.WithFields("session_id", swt.Session.ID).Error("agents: runner not found after launch")
-		return connect.NewError(connect.CodeInternal, errors.New("session runner not found after start"))
+		err := connect.NewError(connect.CodeInternal, errors.New("session runner not found after start"))
+		telemetry.RecordError(span, err)
+		return err
 	}
 	logger.WithFields("session_id", swt.Session.ID).Info("agents: streaming events to client")
 
@@ -1117,11 +1500,19 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	for {
 		select {
 		case <-ctx.Done():
+			telemetry.AddSpanEvent(span, attrs.EventRequestComplete,
+				attribute.String("stream.end_reason", "context_cancelled"),
+				attribute.Int("stream.events_sent", eventCount),
+			)
 			logger.WithFields("session_id", swt.Session.ID, "events_sent", eventCount, "reason", "context_cancelled").
 				Info("agents: streaming loop ended")
 			return nil
 		case event, ok := <-eventCh:
 			if !ok {
+				telemetry.AddSpanEvent(span, attrs.EventRequestComplete,
+					attribute.String("stream.end_reason", "channel_closed"),
+					attribute.Int("stream.events_sent", eventCount),
+				)
 				logger.WithFields("session_id", swt.Session.ID, "events_sent", eventCount, "reason", "channel_closed").
 					Info("agents: streaming loop ended")
 				return nil
@@ -1130,9 +1521,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			logger.WithFields("session_id", swt.Session.ID, "event_type", string(event.Type), "event_count", eventCount).
 				Debug("agents: sending event to stream")
 			protoEvent := runtimeEventToProto(&event)
-			if err := stream.Send(protoEvent); err != nil {
+			if err := stream.Send(protoEvent, event.Data); err != nil {
 				logger.WithFields("session_id", swt.Session.ID, "event_type", string(event.Type), "error", err.Error()).
 					Error("agents: failed to send event to stream")
+				telemetry.RecordError(span, err)
 				return err
 			}
 			// Stop streaming when session ends
@@ -1145,6 +1537,21 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				}
 				logger.WithFields("session_id", swt.Session.ID, "events_sent", eventCount, "reason", string(event.Type)).
 					Info("agents: streaming loop ended")
+				telemetry.AddSpanEvent(span, attrs.EventRequestComplete,
+					attribute.String("stream.end_reason", string(event.Type)),
+					attribute.Int("stream.events_sent", eventCount),
+				)
+				if event.Usage != nil {
+					attrs.SetAgentTurnMetrics(
+						span,
+						0,
+						0,
+						int64(event.Usage.PromptTokens),
+						int64(event.Usage.CompletionTokens),
+						int64(event.Usage.TotalTokens),
+						0,
+					)
+				}
 				return nil
 			}
 		case <-runner.Done():
@@ -1157,9 +1564,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				case event := <-eventCh:
 					drainCount++
 					protoEvent := runtimeEventToProto(&event)
-					if err := stream.Send(protoEvent); err != nil {
+					if err := stream.Send(protoEvent, event.Data); err != nil {
 						logger.WithFields("session_id", swt.Session.ID, "event_type", string(event.Type), "error", err.Error()).
 							Warn("agents: failed to send drained event")
+						telemetry.RecordError(span, err)
 					}
 					// Record usage on session end/error during drain
 					if (event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError) &&
@@ -1172,6 +1580,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				default:
 					logger.WithFields("session_id", swt.Session.ID, "events_sent", eventCount, "drained", drainCount, "reason", "runner_done").
 						Info("agents: streaming loop ended")
+					telemetry.AddSpanEvent(span, attrs.EventRequestComplete,
+						attribute.String("stream.end_reason", "runner_done"),
+						attribute.Int("stream.events_sent", eventCount),
+						attribute.Int("stream.events_drained", drainCount),
+					)
 					return nil
 				}
 			}
@@ -1181,8 +1594,16 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 // SteerSession injects a message into a running agent session.
 func (s *Server) SteerSession(ctx context.Context, req *connect.Request[agentspb.SteerSessionRequest]) (*connect.Response[agentspb.SteerSessionResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.steer_session")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+	span.SetAttributes(attribute.String(attrs.AgentSessionID, req.Msg.GetSessionId()))
+
 	if s.sessionMgr == nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("agent session manager not initialized"))
+		err := connect.NewError(connect.CodeInternal, errors.New("agent session manager not initialized"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	tenantID := contextkeys.GetTenantID(ctx)
@@ -1190,8 +1611,11 @@ func (s *Server) SteerSession(ctx context.Context, req *connect.Request[agentspb
 		tenantID = req.Msg.GetTenantId()
 	}
 	if tenantID == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("tenant_id is required"))
+		err := connect.NewError(connect.CodeInvalidArgument, errors.New("tenant_id is required"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
+	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 
 	// Verify session belongs to this tenant before allowing steering.
 	// Without this check, any caller who knows a session ID could inject
@@ -1201,21 +1625,28 @@ func (s *Server) SteerSession(ctx context.Context, req *connect.Request[agentspb
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
 	}
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+		err := connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 	sessionQ := agentsquery.NewGetSessionByIDQuery(req.Msg.GetSessionId(), tenantID)
 	sessionRes, err := sys.QueryBus.Execute(ctx, sessionQ)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if sessionRes == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		err := connect.NewError(connect.CodeNotFound, errors.New("session not found"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	// Validate steer role
 	role := req.Msg.GetRole()
 	if role != "user" && role != "system" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("role must be 'user' or 'system'"))
+		err := connect.NewError(connect.CodeInvalidArgument, errors.New("role must be 'user' or 'system'"))
+		telemetry.RecordError(span, err)
+		return nil, err
 	}
 
 	msg := agentrt.SteerMessage{
@@ -1224,11 +1655,13 @@ func (s *Server) SteerSession(ctx context.Context, req *connect.Request[agentspb
 	}
 
 	if err := s.sessionMgr.SteerSession(req.Msg.GetSessionId(), msg); err != nil {
+		telemetry.RecordError(span, err)
 		return connect.NewResponse(&agentspb.SteerSessionResponse{
 			Accepted: false,
 			Message:  err.Error(),
 		}), nil
 	}
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete, attribute.Bool("steer.accepted", true))
 
 	return connect.NewResponse(&agentspb.SteerSessionResponse{
 		Accepted: true,
@@ -1430,6 +1863,11 @@ func runtimeEventToProto(e *agentrt.Event) *agentspb.AgentEvent {
 		}
 	}
 
+	// User input hot-path field
+	if e.UserInputID != "" {
+		proto.UserInputId = e.UserInputID
+	}
+
 	// Sandbox hot-path fields
 	if e.SandboxID != "" {
 		proto.SandboxId = e.SandboxID
@@ -1457,6 +1895,44 @@ func runtimeEventToProto(e *agentrt.Event) *agentspb.AgentEvent {
 
 func strPtr(s string) *string {
 	return &s
+}
+
+func augmentSandboxSystemPrompt(base string, sandboxConfig sandbox.SandboxConfig) string {
+	workflowGuidance := `When using sandbox tools, follow this workflow:
+1. For full-stack requests, create and run backend first.
+2. Expose backend port and capture the public URL.
+3. Build frontend next and configure API calls to that exposed backend URL (never localhost).
+4. Start frontend with explicit host/port/strictPort, then expose frontend port.
+5. After each server start, confirm with sandbox_list_ports and fix failures before ending the turn.`
+
+	workflowMarker := "When using sandbox tools, follow this workflow:"
+	repoMarker := "Git repository context for this session:"
+
+	var guidanceParts []string
+	if !strings.Contains(base, workflowMarker) {
+		guidanceParts = append(guidanceParts, workflowGuidance)
+	}
+	if sandboxConfig.GitRepoURL != "" && !strings.Contains(base, repoMarker) {
+		branch := strings.TrimSpace(sandboxConfig.GitBranch)
+		if branch == "" {
+			branch = "(default branch)"
+		}
+		repoGuidance := fmt.Sprintf(`Git repository context for this session:
+- Preconfigured repo: %s
+- Branch: %s
+- The repository is mounted read-only at /repo once the sandbox is created.
+- Use sandbox_list_files on /repo to confirm access before asking the user for repository details.
+- If /repo is unavailable, diagnose with sandbox tools and report the concrete error before requesting owner/repo from the user.`, sandboxConfig.GitRepoURL, branch)
+		guidanceParts = append(guidanceParts, repoGuidance)
+	}
+
+	if len(guidanceParts) == 0 {
+		return base
+	}
+	if strings.TrimSpace(base) == "" {
+		return strings.Join(guidanceParts, "\n\n")
+	}
+	return base + "\n\n" + strings.Join(guidanceParts, "\n\n")
 }
 
 // ============================================================================
@@ -1676,16 +2152,48 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 
 	healthy := s.sandboxMgr.Healthy(ctx) == nil
 
+	overview := &agentspb.SandboxOverview{
+		TotalInstances:   int32(len(instances)),
+		RunningInstances: int32(running),
+		MaxSandboxes:     int32(config.MaxSandboxes),
+		Backend:          s.sandboxMgr.BackendName(),
+		MaxCpu:           config.MaxCPU,
+		MaxMemoryMb:      config.MaxMemoryMB,
+		Healthy:          healthy,
+	}
+
+	// Aggregate resource stats across all running instances.
+	if running > 0 {
+		agg := s.sandboxMgr.AggregateStats(ctx)
+		overview.AggregateCpuPercent = agg.CPUPercent
+		overview.AggregateMemoryUsage = agg.MemoryUsage
+		overview.AggregateMemoryLimit = agg.MemoryLimit
+		overview.AggregateMemoryPercent = agg.MemoryPercent
+		overview.AggregateNetworkRxBytes = agg.NetworkRxBytes
+		overview.AggregateNetworkTxBytes = agg.NetworkTxBytes
+		overview.AggregateBlockRead = agg.BlockRead
+		overview.AggregateBlockWrite = agg.BlockWrite
+		overview.AggregatePids = int32(agg.PIDs)
+	}
+
+	// Execution metrics from the database.
+	if s.db != nil {
+		var execStats struct {
+			Total int     `db:"total"`
+			AvgMs float64 `db:"avg_ms"`
+		}
+		if err := s.db.GetContext(ctx, &execStats, `
+			SELECT COALESCE(COUNT(*), 0) AS total,
+			       COALESCE(AVG(duration_ms), 0) AS avg_ms
+			FROM everstack.sandbox_executions
+		`); err == nil {
+			overview.TotalExecutions = int32(execStats.Total)
+			overview.AvgExecutionDurationMs = execStats.AvgMs
+		}
+	}
+
 	return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{
-		Overview: &agentspb.SandboxOverview{
-			TotalInstances:   int32(len(instances)),
-			RunningInstances: int32(running),
-			MaxSandboxes:     int32(config.MaxSandboxes),
-			Backend:          s.sandboxMgr.BackendName(),
-			MaxCpu:           config.MaxCPU,
-			MaxMemoryMb:      config.MaxMemoryMB,
-			Healthy:          healthy,
-		},
+		Overview: overview,
 	}), nil
 }
 
@@ -1888,6 +2396,701 @@ func (s *Server) GetSandboxStats(ctx context.Context, req *connect.Request[agent
 }
 
 // ============================================================================
+// Sandbox Events
+// ============================================================================
+
+func (s *Server) ListSandboxEvents(ctx context.Context, req *connect.Request[agentspb.ListSandboxEventsRequest]) (*connect.Response[agentspb.ListSandboxEventsResponse], error) {
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	var eventType *string
+	if req.Msg.EventType != nil {
+		et := req.Msg.GetEventType()
+		eventType = &et
+	}
+
+	q := agentsquery.NewListSandboxEventsQuery(tenantID, req.Msg.GetSandboxId(), eventType, int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
+	res, err := sys.QueryBus.Execute(ctx, q)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	resp := &agentspb.ListSandboxEventsResponse{}
+	if res != nil {
+		var data interface{} = res
+		if qResp, ok := res.(*query.Response); ok {
+			data = qResp.Data
+		}
+		if result, ok := data.(*agentsquery.SandboxEventsResult); ok {
+			resp.Total = int32(result.Total)
+			for i := range result.Events {
+				resp.Events = append(resp.Events, sandboxEventToProto(&result.Events[i]))
+			}
+		}
+	}
+
+	return connect.NewResponse(resp), nil
+}
+
+func sandboxEventToProto(e *agentsquery.SandboxEventReadModel) *agentspb.SandboxEvent {
+	return &agentspb.SandboxEvent{
+		Id:         e.ID,
+		SandboxId:  e.SandboxID,
+		SessionId:  e.SessionID,
+		TenantId:   e.TenantID,
+		EventType:  e.EventType,
+		Message:    e.Message.String,
+		DurationMs: e.DurationMs.Int64,
+		Error:      e.Error.String,
+		CreatedAt:  utils.ParseTimestampProto(e.CreatedAt),
+	}
+}
+
+// ============================================================================
+// Port Exposure
+// ============================================================================
+
+func (s *Server) ExposePort(ctx context.Context, req *connect.Request[agentspb.ExposePortRequest]) (*connect.Response[agentspb.ExposePortResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	mapping, err := s.sandboxMgr.ExposePort(ctx, req.Msg.GetSessionId(), int(req.Msg.GetPort()), req.Msg.GetProtocol())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	return connect.NewResponse(&agentspb.ExposePortResponse{
+		Mapping: &agentspb.SandboxPortMapping{
+			Id:        mapping.ID,
+			SandboxId: mapping.SandboxID,
+			Port:      int32(mapping.Port),
+			Protocol:  mapping.Protocol,
+			Subdomain: mapping.Subdomain,
+			Url:       s.buildPortURL(mapping.Subdomain),
+			Status:    mapping.Status,
+			CreatedAt: timestamppb.New(mapping.CreatedAt),
+		},
+	}), nil
+}
+
+func (s *Server) UnexposePort(ctx context.Context, req *connect.Request[agentspb.UnexposePortRequest]) (*connect.Response[agentspb.UnexposePortResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.sandboxMgr.UnexposePort(ctx, req.Msg.GetSessionId(), int(req.Msg.GetPort())); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	return connect.NewResponse(&agentspb.UnexposePortResponse{
+		Success: true,
+		Message: "Port unexposed successfully",
+	}), nil
+}
+
+func (s *Server) ListExposedPorts(ctx context.Context, req *connect.Request[agentspb.ListExposedPortsRequest]) (*connect.Response[agentspb.ListExposedPortsResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	mappings, err := s.sandboxMgr.ListExposedPorts(ctx, req.Msg.GetSessionId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	resp := &agentspb.ListExposedPortsResponse{}
+	for _, m := range mappings {
+		resp.Ports = append(resp.Ports, &agentspb.SandboxPortMapping{
+			Id:        m.ID,
+			SandboxId: m.SandboxID,
+			Port:      int32(m.Port),
+			Protocol:  m.Protocol,
+			Subdomain: m.Subdomain,
+			Url:       s.buildPortURL(m.Subdomain),
+			Status:    m.Status,
+			CreatedAt: timestamppb.New(m.CreatedAt),
+		})
+	}
+
+	return connect.NewResponse(resp), nil
+}
+
+func (s *Server) DetectListeningPorts(ctx context.Context, req *connect.Request[agentspb.DetectListeningPortsRequest]) (*connect.Response[agentspb.DetectListeningPortsResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	sessionID := req.Msg.GetSessionId()
+
+	detected, err := s.sandboxMgr.DetectListeningPorts(ctx, sessionID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	// Cross-reference with exposed ports to set is_exposed flag
+	exposed, _ := s.sandboxMgr.ListExposedPorts(ctx, sessionID)
+	exposedSet := make(map[int]bool, len(exposed))
+	for _, m := range exposed {
+		exposedSet[m.Port] = true
+	}
+
+	resp := &agentspb.DetectListeningPortsResponse{}
+	for _, lp := range detected {
+		resp.Ports = append(resp.Ports, &agentspb.DetectedPort{
+			Port:      int32(lp.Port),
+			Protocol:  lp.Protocol,
+			Address:   lp.Address,
+			Pid:       int32(lp.PID),
+			Process:   lp.Process,
+			IsExposed: exposedSet[lp.Port],
+		})
+	}
+
+	return connect.NewResponse(resp), nil
+}
+
+// ============================================================================
+// Crons
+// ============================================================================
+
+func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.CreateCronRequest]) (*connect.Response[agentspb.CreateCronResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	db := s.sandboxMgr.DB()
+	if db == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
+	}
+
+	var sandboxConfig []byte
+	if req.Msg.GetSandboxConfig() != nil {
+		sandboxConfig, _ = json.Marshal(req.Msg.GetSandboxConfig().AsMap())
+	}
+	if sandboxConfig == nil {
+		sandboxConfig = []byte("{}")
+	}
+
+	workDir := req.Msg.GetWorkDir()
+	if workDir == "" {
+		workDir = "/workspace"
+	}
+	timeoutSecs := req.Msg.GetTimeoutSeconds()
+	if timeoutSecs <= 0 {
+		timeoutSecs = 300
+	}
+
+	const q = `
+		INSERT INTO everstack.sandbox_crons
+			(tenant_id, sandbox_id, session_id, name, schedule, command, work_dir, timeout_seconds, auto_recreate, sandbox_config)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		RETURNING id, created_at`
+
+	var row struct {
+		ID        int64  `db:"id"`
+		CreatedAt string `db:"created_at"`
+	}
+	if err := db.GetContext(ctx, &row, q,
+		tenantID, req.Msg.GetSandboxId(), req.Msg.GetSessionId(),
+		req.Msg.GetName(), req.Msg.GetSchedule(), req.Msg.GetCommand(),
+		workDir, timeoutSecs, req.Msg.GetAutoRecreate(), sandboxConfig,
+	); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create cron: %w", err))
+	}
+
+	return connect.NewResponse(&agentspb.CreateCronResponse{
+		Cron: &agentspb.SandboxCron{
+			Id:             row.ID,
+			TenantId:       tenantID,
+			SandboxId:      req.Msg.GetSandboxId(),
+			SessionId:      req.Msg.GetSessionId(),
+			Name:           req.Msg.GetName(),
+			Schedule:       req.Msg.GetSchedule(),
+			Command:        req.Msg.GetCommand(),
+			WorkDir:        workDir,
+			TimeoutSeconds: timeoutSecs,
+			Enabled:        true,
+			AutoRecreate:   req.Msg.GetAutoRecreate(),
+		},
+	}), nil
+}
+
+func (s *Server) UpdateCron(ctx context.Context, req *connect.Request[agentspb.UpdateCronRequest]) (*connect.Response[agentspb.UpdateCronResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	db := s.sandboxMgr.DB()
+	if db == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
+	}
+
+	// Build dynamic update
+	sets := []string{"updated_at = NOW()"}
+	args := []interface{}{tenantID, req.Msg.GetId()}
+	argIdx := 3
+
+	if req.Msg.Name != nil {
+		sets = append(sets, fmt.Sprintf("name = $%d", argIdx))
+		args = append(args, req.Msg.GetName())
+		argIdx++
+	}
+	if req.Msg.Schedule != nil {
+		sets = append(sets, fmt.Sprintf("schedule = $%d", argIdx))
+		args = append(args, req.Msg.GetSchedule())
+		argIdx++
+	}
+	if req.Msg.Command != nil {
+		sets = append(sets, fmt.Sprintf("command = $%d", argIdx))
+		args = append(args, req.Msg.GetCommand())
+		argIdx++
+	}
+	if req.Msg.Enabled != nil {
+		sets = append(sets, fmt.Sprintf("enabled = $%d", argIdx))
+		args = append(args, req.Msg.GetEnabled())
+		argIdx++
+	}
+	if req.Msg.TimeoutSeconds != nil {
+		sets = append(sets, fmt.Sprintf("timeout_seconds = $%d", argIdx))
+		args = append(args, req.Msg.GetTimeoutSeconds())
+		argIdx++
+	}
+
+	queryStr := fmt.Sprintf("UPDATE everstack.sandbox_crons SET %s WHERE tenant_id = $1 AND id = $2", strings.Join(sets, ", "))
+	if _, err := db.ExecContext(ctx, queryStr, args...); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update cron: %w", err))
+	}
+
+	// Fetch updated row
+	var c agentsquery.SandboxCronReadModel
+	if err := db.GetContext(ctx, &c, `SELECT * FROM everstack.sandbox_crons WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to fetch updated cron: %w", err))
+	}
+
+	return connect.NewResponse(&agentspb.UpdateCronResponse{
+		Cron: &agentspb.SandboxCron{
+			Id:             c.ID,
+			TenantId:       c.TenantID,
+			SandboxId:      c.SandboxID,
+			SessionId:      c.SessionID,
+			Name:           c.Name,
+			Schedule:       c.Schedule,
+			Command:        c.Command,
+			WorkDir:        c.WorkDir,
+			TimeoutSeconds: int32(c.TimeoutSeconds),
+			Enabled:        c.Enabled,
+			AutoRecreate:   c.AutoRecreate,
+			RunCount:       int32(c.RunCount),
+			ErrorCount:     int32(c.ErrorCount),
+		},
+	}), nil
+}
+
+func (s *Server) DeleteCron(ctx context.Context, req *connect.Request[agentspb.DeleteCronRequest]) (*connect.Response[agentspb.DeleteCronResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	db := s.sandboxMgr.DB()
+	if db == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
+	}
+
+	if _, err := db.ExecContext(ctx, `DELETE FROM everstack.sandbox_crons WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete cron: %w", err))
+	}
+
+	return connect.NewResponse(&agentspb.DeleteCronResponse{Success: true, Message: "Cron deleted"}), nil
+}
+
+func (s *Server) ListCrons(ctx context.Context, req *connect.Request[agentspb.ListCronsRequest]) (*connect.Response[agentspb.ListCronsResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	db := s.sandboxMgr.DB()
+	if db == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
+	}
+
+	whereClause := `WHERE tenant_id = $1`
+	countArgs := []interface{}{tenantID}
+	countArgIdx := 2
+
+	if req.Msg.SandboxId != nil {
+		whereClause += fmt.Sprintf(" AND sandbox_id = $%d", countArgIdx)
+		countArgs = append(countArgs, req.Msg.GetSandboxId())
+		countArgIdx++
+	}
+
+	// Get total count
+	var total int32
+	countQ := `SELECT COUNT(*) FROM everstack.sandbox_crons ` + whereClause
+	if err := db.GetContext(ctx, &total, countQ, countArgs...); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to count crons: %w", err))
+	}
+
+	queryStr := `SELECT * FROM everstack.sandbox_crons ` + whereClause
+	args := append([]interface{}{}, countArgs...)
+	argIdx := countArgIdx
+
+	queryStr += " ORDER BY created_at DESC"
+	if req.Msg.GetLimit() > 0 {
+		queryStr += fmt.Sprintf(" LIMIT $%d", argIdx)
+		args = append(args, req.Msg.GetLimit())
+		argIdx++
+	}
+	if req.Msg.GetOffset() > 0 {
+		queryStr += fmt.Sprintf(" OFFSET $%d", argIdx)
+		args = append(args, req.Msg.GetOffset())
+	}
+
+	var crons []agentsquery.SandboxCronReadModel
+	if err := db.SelectContext(ctx, &crons, queryStr, args...); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list crons: %w", err))
+	}
+
+	resp := &agentspb.ListCronsResponse{Total: total}
+	for _, c := range crons {
+		resp.Crons = append(resp.Crons, &agentspb.SandboxCron{
+			Id:             c.ID,
+			TenantId:       c.TenantID,
+			SandboxId:      c.SandboxID,
+			SessionId:      c.SessionID,
+			Name:           c.Name,
+			Schedule:       c.Schedule,
+			Command:        c.Command,
+			WorkDir:        c.WorkDir,
+			TimeoutSeconds: int32(c.TimeoutSeconds),
+			Enabled:        c.Enabled,
+			AutoRecreate:   c.AutoRecreate,
+			RunCount:       int32(c.RunCount),
+			ErrorCount:     int32(c.ErrorCount),
+		})
+	}
+
+	return connect.NewResponse(resp), nil
+}
+
+// ============================================================================
+// Webhooks
+// ============================================================================
+
+func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentspb.CreateWebhookRequest]) (*connect.Response[agentspb.CreateWebhookResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	db := s.sandboxMgr.DB()
+	if db == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
+	}
+
+	// Generate a random HMAC secret
+	secret := utils.GenerateRandomString(32)
+
+	path := req.Msg.GetPath()
+	if path == "" {
+		path = utils.GenerateRandomString(16)
+	}
+
+	var sandboxConfig []byte
+	if req.Msg.GetSandboxConfig() != nil {
+		sandboxConfig, _ = json.Marshal(req.Msg.GetSandboxConfig().AsMap())
+	}
+	if sandboxConfig == nil {
+		sandboxConfig = []byte("{}")
+	}
+
+	workDir := req.Msg.GetWorkDir()
+	if workDir == "" {
+		workDir = "/workspace"
+	}
+	timeoutSecs := req.Msg.GetTimeoutSeconds()
+	if timeoutSecs <= 0 {
+		timeoutSecs = 300
+	}
+	rateLimitRPM := req.Msg.GetRateLimitRpm()
+	if rateLimitRPM <= 0 {
+		rateLimitRPM = 60
+	}
+
+	const q = `
+		INSERT INTO everstack.sandbox_webhooks
+			(tenant_id, sandbox_id, session_id, name, path, secret, command, work_dir, timeout_seconds, rate_limit_rpm, auto_recreate, sandbox_config)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		RETURNING id, created_at`
+
+	var row struct {
+		ID        int64  `db:"id"`
+		CreatedAt string `db:"created_at"`
+	}
+	if err := db.GetContext(ctx, &row, q,
+		tenantID, req.Msg.GetSandboxId(), req.Msg.GetSessionId(),
+		req.Msg.GetName(), path, secret, req.Msg.GetCommand(),
+		workDir, timeoutSecs, rateLimitRPM, req.Msg.GetAutoRecreate(), sandboxConfig,
+	); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create webhook: %w", err))
+	}
+
+	return connect.NewResponse(&agentspb.CreateWebhookResponse{
+		Webhook: &agentspb.SandboxWebhookDef{
+			Id:             row.ID,
+			TenantId:       tenantID,
+			SandboxId:      req.Msg.GetSandboxId(),
+			SessionId:      req.Msg.GetSessionId(),
+			Name:           req.Msg.GetName(),
+			Path:           path,
+			Url:            fmt.Sprintf("/wh/%s", path),
+			Command:        req.Msg.GetCommand(),
+			WorkDir:        workDir,
+			TimeoutSeconds: timeoutSecs,
+			Enabled:        true,
+			RateLimitRpm:   rateLimitRPM,
+			AutoRecreate:   req.Msg.GetAutoRecreate(),
+		},
+		Secret: secret,
+	}), nil
+}
+
+func (s *Server) DeleteWebhook(ctx context.Context, req *connect.Request[agentspb.DeleteWebhookRequest]) (*connect.Response[agentspb.DeleteWebhookResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	db := s.sandboxMgr.DB()
+	if db == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
+	}
+
+	if _, err := db.ExecContext(ctx, `DELETE FROM everstack.sandbox_webhooks WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete webhook: %w", err))
+	}
+
+	return connect.NewResponse(&agentspb.DeleteWebhookResponse{Success: true, Message: "Webhook deleted"}), nil
+}
+
+func (s *Server) ListWebhooks(ctx context.Context, req *connect.Request[agentspb.ListWebhooksRequest]) (*connect.Response[agentspb.ListWebhooksResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	db := s.sandboxMgr.DB()
+	if db == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
+	}
+
+	whereClause := `WHERE tenant_id = $1`
+	countArgs := []interface{}{tenantID}
+	countArgIdx := 2
+
+	if req.Msg.SandboxId != nil {
+		whereClause += fmt.Sprintf(" AND sandbox_id = $%d", countArgIdx)
+		countArgs = append(countArgs, req.Msg.GetSandboxId())
+		countArgIdx++
+	}
+
+	// Get total count
+	var total int32
+	countQ := `SELECT COUNT(*) FROM everstack.sandbox_webhooks ` + whereClause
+	if err := db.GetContext(ctx, &total, countQ, countArgs...); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to count webhooks: %w", err))
+	}
+
+	queryStr := `SELECT * FROM everstack.sandbox_webhooks ` + whereClause
+	args := append([]interface{}{}, countArgs...)
+	argIdx := countArgIdx
+
+	queryStr += " ORDER BY created_at DESC"
+	if req.Msg.GetLimit() > 0 {
+		queryStr += fmt.Sprintf(" LIMIT $%d", argIdx)
+		args = append(args, req.Msg.GetLimit())
+		argIdx++
+	}
+	if req.Msg.GetOffset() > 0 {
+		queryStr += fmt.Sprintf(" OFFSET $%d", argIdx)
+		args = append(args, req.Msg.GetOffset())
+	}
+
+	var webhooks []agentsquery.SandboxWebhookReadModel
+	if err := db.SelectContext(ctx, &webhooks, queryStr, args...); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list webhooks: %w", err))
+	}
+
+	resp := &agentspb.ListWebhooksResponse{Total: total}
+	for _, w := range webhooks {
+		resp.Webhooks = append(resp.Webhooks, &agentspb.SandboxWebhookDef{
+			Id:             w.ID,
+			TenantId:       w.TenantID,
+			SandboxId:      w.SandboxID,
+			SessionId:      w.SessionID,
+			Name:           w.Name,
+			Path:           w.Path,
+			Url:            fmt.Sprintf("/wh/%s", w.Path),
+			Command:        w.Command,
+			WorkDir:        w.WorkDir,
+			TimeoutSeconds: int32(w.TimeoutSeconds),
+			Enabled:        w.Enabled,
+			RateLimitRpm:   int32(w.RateLimitRPM),
+			TriggerCount:   int32(w.TriggerCount),
+			ErrorCount:     int32(w.ErrorCount),
+			AutoRecreate:   w.AutoRecreate,
+		})
+	}
+
+	return connect.NewResponse(resp), nil
+}
+
+// ============================================================================
+// Triggers
+// ============================================================================
+
+func (s *Server) ListTriggers(ctx context.Context, req *connect.Request[agentspb.ListTriggersRequest]) (*connect.Response[agentspb.ListTriggersResponse], error) {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	db := s.sandboxMgr.DB()
+	if db == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
+	}
+
+	joinClause := `FROM everstack.sandbox_triggers st
+		JOIN everstack.sandbox_instances si ON st.sandbox_id = si.id
+		WHERE si.tenant_id = $1`
+	countArgs := []interface{}{tenantID}
+	countArgIdx := 2
+
+	if req.Msg.SandboxId != nil {
+		joinClause += fmt.Sprintf(" AND st.sandbox_id = $%d", countArgIdx)
+		countArgs = append(countArgs, req.Msg.GetSandboxId())
+		countArgIdx++
+	}
+	if req.Msg.TriggerType != nil {
+		joinClause += fmt.Sprintf(" AND st.trigger_type = $%d", countArgIdx)
+		countArgs = append(countArgs, req.Msg.GetTriggerType())
+		countArgIdx++
+	}
+
+	// Get total count
+	var total int32
+	countQ := `SELECT COUNT(*) ` + joinClause
+	if err := db.GetContext(ctx, &total, countQ, countArgs...); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to count triggers: %w", err))
+	}
+
+	queryStr := `SELECT st.* ` + joinClause
+	args := append([]interface{}{}, countArgs...)
+	argIdx := countArgIdx
+
+	queryStr += " ORDER BY st.created_at DESC"
+	if req.Msg.GetLimit() > 0 {
+		queryStr += fmt.Sprintf(" LIMIT $%d", argIdx)
+		args = append(args, req.Msg.GetLimit())
+		argIdx++
+	}
+	if req.Msg.GetOffset() > 0 {
+		queryStr += fmt.Sprintf(" OFFSET $%d", argIdx)
+		args = append(args, req.Msg.GetOffset())
+	}
+
+	var triggers []agentsquery.SandboxTriggerReadModel
+	if err := db.SelectContext(ctx, &triggers, queryStr, args...); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list triggers: %w", err))
+	}
+
+	resp := &agentspb.ListTriggersResponse{Total: total}
+	for _, t := range triggers {
+		resp.Triggers = append(resp.Triggers, &agentspb.SandboxTrigger{
+			Id:            t.ID,
+			TriggerType:   t.TriggerType,
+			TriggerId:     t.TriggerID,
+			SandboxId:     t.SandboxID,
+			ExecutionId:   t.ExecutionID.String,
+			Status:        t.Status,
+			Error:         t.Error.String,
+			DurationMs:    t.DurationMs.Int64,
+			WebhookMethod: t.WebhookMethod.String,
+			WebhookBody:   t.WebhookBody.String,
+			CreatedAt:     utils.ParseTimestampProto(t.CreatedAt),
+		})
+	}
+
+	return connect.NewResponse(resp), nil
+}
+
+// ============================================================================
 // Spawn Tree
 // ============================================================================
 
@@ -2012,6 +3215,7 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 		Image:       inst.Config.Image,
 		Status:      stringToSandboxStatus(string(inst.Status)),
 		CreatedAt:   utils.ParseTimestamp(inst.CreatedAt.Format(time.RFC3339)),
+		Name:        inst.Name,
 	}
 	if !inst.ExpiresAt.IsZero() {
 		pi.ExpiresAt = utils.ParseTimestamp(inst.ExpiresAt.Format(time.RFC3339))
@@ -2029,9 +3233,31 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 		Image:       rm.Image,
 		Status:      stringToSandboxStatus(rm.Status),
 		CreatedAt:   utils.ParseTimestamp(rm.CreatedAt),
+		Name:        rm.Name,
 	}
 	if rm.ExpiresAt.Valid {
 		pi.ExpiresAt = utils.ParseTimestamp(rm.ExpiresAt.String)
+	}
+	if rm.DestroyReason.Valid {
+		pi.DestroyReason = rm.DestroyReason.String
+	}
+	if rm.GitRepoURL.Valid {
+		pi.GitRepoUrl = rm.GitRepoURL.String
+	}
+	if rm.GitBranch.Valid {
+		pi.GitBranch = rm.GitBranch.String
+	}
+	if rm.GitCommitSHA.Valid {
+		pi.GitCommitSha = rm.GitCommitSHA.String
+	}
+	if rm.LifecycleState.Valid {
+		pi.LifecycleState = rm.LifecycleState.String
+	}
+	if rm.RevivableUntil.Valid {
+		pi.RevivableUntil = utils.ParseTimestamp(rm.RevivableUntil.String)
+	}
+	if rm.StoppedAt.Valid {
+		pi.StoppedAt = utils.ParseTimestamp(rm.StoppedAt.String)
 	}
 	return pi
 }

@@ -1,0 +1,120 @@
+import { getApiBaseUrl } from '@/lib/api-url'
+
+const env = (
+    (typeof import.meta !== 'undefined'
+        ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+        : undefined) ?? {}
+) as Record<string, string | undefined>
+
+const baseUrl = getApiBaseUrl()
+const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
+const rpcBase = `${baseUrl}${connectBase}/everstack.agents.v1.AgentsService`
+
+// ─── Types ──────────────────────────────────────────────────────────
+
+export interface SSHKey {
+    id: number
+    name: string
+    fingerprint: string
+    keyType: string
+    createdAt?: string
+    lastUsedAt?: string
+}
+
+export interface SSHInfo {
+    enabled: boolean
+    host?: string
+    port?: number
+    connectionString?: string
+    hostFingerprint?: string
+}
+
+// ─── Key Management ─────────────────────────────────────────────────
+
+export async function addSSHKey(name: string, publicKey: string): Promise<{ key: SSHKey }> {
+    const res = await fetch(`${rpcBase}/AddSSHKey`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ name, publicKey }),
+    })
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.message || `Failed to add SSH key: ${res.status}`)
+    }
+    return res.json()
+}
+
+export async function listSSHKeys(): Promise<{ keys: SSHKey[] }> {
+    const res = await fetch(`${rpcBase}/ListSSHKeys`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({}),
+    })
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.message || `Failed to list SSH keys: ${res.status}`)
+    }
+    return res.json()
+}
+
+export async function deleteSSHKey(keyId: number): Promise<{ success: boolean }> {
+    const res = await fetch(`${rpcBase}/DeleteSSHKey`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ keyId }),
+    })
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.message || `Failed to delete SSH key: ${res.status}`)
+    }
+    return res.json()
+}
+
+// ─── Access Control ─────────────────────────────────────────────────
+
+export async function grantSandboxSSHAccess(sandboxId: string, userId: string): Promise<{ success: boolean }> {
+    const res = await fetch(`${rpcBase}/GrantSandboxSSHAccess`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ sandboxId, userId }),
+    })
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.message || `Failed to grant SSH access: ${res.status}`)
+    }
+    return res.json()
+}
+
+export async function revokeSandboxSSHAccess(sandboxId: string, userId: string): Promise<{ success: boolean }> {
+    const res = await fetch(`${rpcBase}/RevokeSandboxSSHAccess`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ sandboxId, userId }),
+    })
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.message || `Failed to revoke SSH access: ${res.status}`)
+    }
+    return res.json()
+}
+
+// ─── SSH Info ───────────────────────────────────────────────────────
+
+export async function getSandboxSSHInfo(sandboxId: string): Promise<SSHInfo> {
+    const res = await fetch(`${rpcBase}/GetSandboxSSHInfo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ sandboxId }),
+    })
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.message || `Failed to get SSH info: ${res.status}`)
+    }
+    return res.json()
+}

@@ -94,6 +94,22 @@ export type {
     OpenaiModel,
     OpenrouterModel,
     Provider,
+    // Memory
+    AddDocumentsParams,
+    AddDocumentsResponse,
+    AnalyticsBucket,
+    AnalyticsSummary,
+    CollectionStat,
+    CreateCollectionParams,
+    CreateCollectionResponse,
+    DeleteCollectionResponse,
+    DeleteDocumentResponse,
+    DocumentInput,
+    ListCollectionsResponse,
+    MemoryCollection,
+    QueryParams,
+    QueryResponse,
+    SearchResult,
 } from "./types/index.js";
 
 // Model utilities
@@ -110,4 +126,5 @@ export {
 // Resources (for advanced usage)
 export { Chat, Completions } from "./resources/chat.js";
 export { Embeddings } from "./resources/embeddings.js";
+export { Memory, Collections } from "./resources/memory.js";
 export { Models } from "./resources/models.js";

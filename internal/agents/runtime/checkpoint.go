@@ -39,9 +39,10 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 					Name      string `json:"name"`
 					Arguments string `json:"arguments"`
 				} `json:"function"`
-				Result     string `json:"result,omitempty"`
-				Success    *bool  `json:"success,omitempty"`
-				DurationMs int64  `json:"duration_ms,omitempty"`
+				Result                  string `json:"result,omitempty"`
+				Success                 *bool  `json:"success,omitempty"`
+				DurationMs              int64  `json:"duration_ms,omitempty"`
+				SandboxParentDurationMs int64  `json:"sandbox_parent_duration_ms,omitempty"`
 			}
 			var enriched []enrichedToolCall
 			seen := make(map[string]bool)
@@ -65,6 +66,7 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 					s := meta.Success
 					etc.Success = &s
 					etc.DurationMs = meta.DurationMs
+					etc.SandboxParentDurationMs = meta.SandboxParentDurationMs
 					enriched = append(enriched, etc)
 				}
 			}
@@ -98,7 +100,7 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 			case "token_budget_exhausted":
 				sessionStatus = "completed"
 			default:
-				// "stop", "end_turn" = normal turn completion, session stays open
+				// "stop", "end_turn", "interrupted" = normal turn completion, session stays open
 				sessionStatus = "waiting_for_input"
 			}
 		}

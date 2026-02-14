@@ -18,6 +18,43 @@ type PgVectorStore struct {
 	db *sqlx.DB
 }
 
+// EnsurePgVector idempotently sets up the pgvector extension and the embedding
+// column on the memory_embeddings table. Call this at startup when the memory
+// feature is enabled.
+//
+// The column is created as `vector` (no fixed dimension) so that collections
+// using different embedding models with different dimensions can coexist in the
+// same table. Each collection enforces its own dimension via the application layer.
+func EnsurePgVector(ctx context.Context, db *sqlx.DB) error {
+	// 1. Check whether the pgvector extension is available on this Postgres installation.
+	var available bool
+	if err := db.GetContext(ctx, &available,
+		`SELECT EXISTS(SELECT 1 FROM pg_available_extensions WHERE name = 'vector')`); err != nil {
+		return fmt.Errorf("pgvector: failed to check pg_available_extensions: %w", err)
+	}
+	if !available {
+		return fmt.Errorf("pgvector: the 'vector' extension is not available on this PostgreSQL installation — install pgvector first")
+	}
+
+	// 2. Create extension.
+	if _, err := db.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
+		return fmt.Errorf("pgvector: failed to create extension: %w", err)
+	}
+
+	// 3. Add embedding column (dimensionless) if it doesn't exist.
+	// A dimensionless vector column accepts embeddings of any size, which is
+	// required when multiple embedding models with different dimensions are
+	// configured. Similarity indexes (ivfflat/hnsw) require a fixed dimension
+	// and are created per-collection-dimension as data is inserted.
+	if _, err := db.ExecContext(ctx,
+		`ALTER TABLE everstack.memory_embeddings ADD COLUMN IF NOT EXISTS embedding vector`); err != nil {
+		return fmt.Errorf("pgvector: failed to add embedding column: %w", err)
+	}
+
+	logger.Info("pgvector: extension and embedding column ensured")
+	return nil
+}
+
 // NewPgVectorStore creates a new pgvector-backed vector store.
 // Returns an error if the pgvector extension is not installed (the embedding
 // column won't exist, so Store/Query would fail at runtime).

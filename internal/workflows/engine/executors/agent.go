@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,9 +14,13 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/memory"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // AgentExecutor handles agent loop execution within a workflow.
@@ -30,24 +35,54 @@ import (
 //
 // Handles: "out" on success. Returns an error on execution failure.
 type AgentExecutor struct {
-	ServerCtx context.Context      // Server context with CQRS system
-	Registry  *gw.Registry         // Provider registry
-	Router    *gw.Router           // Model router
+	ServerCtx context.Context       // Server context with CQRS system
+	Registry  *gw.Registry          // Provider registry
+	Router    *gw.Router            // Model router
 	ToolLoop  *toolloop.LoopManager // Tool loop manager
+
+	// Memory (RAG) backend — optional, set when memory feature is enabled.
+	MemoryStore    memory.VectorStore
+	MemoryEmbedder memory.EmbedderInterface
+	MemoryModel    string
+	MemoryDim      int
 }
 
 func (e *AgentExecutor) NodeType() string { return "agent" }
 
 func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec *engine.ExecutionContext) engine.NodeResult {
+	tenantID := contextkeys.GetTenantID(ctx)
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "studio.agent.execute", telemetry.WithTenantID(tenantID))
+	ctx = spanCtx
+	startTime := time.Now()
+	var execErr error
+	defer func() {
+		span.SetAttributes(attribute.Int64(attrs.LatencyMs, time.Since(startTime).Milliseconds()))
+		if execErr != nil {
+			telemetry.RecordError(span, execErr)
+		}
+		span.End()
+	}()
+	span.SetAttributes(
+		attribute.String(attrs.NodeName, node.ID),
+		attribute.String("workflow.execution.id", ec.ExecutionID),
+		attribute.String("workflow.node.type", node.Type),
+	)
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+
 	// ---------------------------------------------------------------
 	// 1. Load agent configuration (DB or inline)
 	// ---------------------------------------------------------------
 	agentDef, err := e.resolveAgentConfig(ctx, node)
 	if err != nil {
+		execErr = fmt.Errorf("agent executor: %w", err)
 		return engine.NodeResult{Error: fmt.Errorf("agent executor: %w", err)}
 	}
-
-	tenantID := contextkeys.GetTenantID(ctx)
+	span.SetAttributes(
+		attribute.String(attrs.AgentID, agentDef.ID),
+		attribute.String(attrs.AgentName, agentDef.Name),
+		attribute.String(attrs.AgentModel, agentDef.Model),
+		attribute.Int(attrs.AgentToolsCount, len(agentDef.Tools)),
+	)
 
 	// ---------------------------------------------------------------
 	// 2. Build LoopConfig from node config + agent defaults
@@ -103,6 +138,71 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	// 5. Extract user input from messages
 	// ---------------------------------------------------------------
 	userInput := extractLastUserInput(ec)
+
+	// ---------------------------------------------------------------
+	// 5b. Memory pre-query: inject relevant context from vector memory
+	// ---------------------------------------------------------------
+	memoryEnabled := node.GetConfigBool("memoryEnabled")
+	var memoryResultsCount int
+	span.SetAttributes(attribute.Bool("agent.memory.enabled", memoryEnabled))
+	telemetry.AddSpanEvent(span, "agent.memory.pre_query.start")
+	if memoryEnabled && e.MemoryStore != nil && e.MemoryEmbedder != nil && userInput != "" {
+		memCollection := node.GetConfigString("memoryCollection")
+		if memCollection == "" {
+			memCollection = "default"
+		}
+		memTopK := node.GetConfigInt("memoryTopK")
+		if memTopK <= 0 {
+			memTopK = 5
+		}
+		memMinScore := float32(node.GetConfigFloat("memoryMinScore"))
+		span.SetAttributes(
+			attribute.String("agent.memory.collection", memCollection),
+			attribute.Int("agent.memory.top_k", memTopK),
+		)
+
+		embModel := e.MemoryModel
+		coll, collErr := e.MemoryStore.GetCollection(ctx, tenantID, memCollection)
+		if collErr == nil && coll != nil {
+			if coll.EmbeddingModel != "" {
+				embModel = coll.EmbeddingModel
+			}
+			queryEmb, embErr := e.MemoryEmbedder.Embed(ctx, embModel, userInput)
+			if embErr == nil {
+				results, qErr := e.MemoryStore.Query(ctx, coll.ID, queryEmb, memory.QueryOptions{
+					TopK:     memTopK,
+					MinScore: memMinScore,
+				})
+				if qErr == nil && len(results) > 0 {
+					memoryResultsCount = len(results)
+					var memCtx strings.Builder
+					memCtx.WriteString("Relevant context from memory:\n\n")
+					for i, r := range results {
+						memCtx.WriteString(fmt.Sprintf("[%d] (score: %.3f) %s\n", i+1, r.Score, r.ChunkText))
+					}
+					memMsg := gw.Message{
+						Role: gw.RoleSystem,
+						Content: []gw.ContentPart{
+							{Type: "text", Text: strPtr(memCtx.String())},
+						},
+					}
+					// Prepend memory context to ec.Messages for downstream injection
+					ec.Messages = append([]gw.Message{memMsg}, ec.Messages...)
+
+					logger.WithFields(
+						"collection", memCollection,
+						"results", len(results),
+					).Debug("agent executor: injected memory context")
+					telemetry.AddSpanEvent(span, "agent.memory.pre_query.results", attribute.Int("result_count", len(results)))
+				}
+			} else {
+				logger.WithFields("error", embErr.Error()).
+					Warn("agent executor: memory pre-query embedding failed")
+				telemetry.AddSpanEvent(span, "agent.memory.pre_query.error", attribute.String("error", embErr.Error()))
+			}
+		}
+	}
+	span.SetAttributes(attribute.Int("agent.memory.pre_query.result_count", memoryResultsCount))
 
 	// ---------------------------------------------------------------
 	// 6. Build conversation state based on contextMode
@@ -224,6 +324,11 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 		"session_id", sessionID,
 		"streaming", loopCfg.EnableStreaming,
 	).Debug("agent executor: starting agent loop")
+	telemetry.AddSpanEvent(span, attrs.EventAgentSessionStart,
+		attribute.String(attrs.AgentSessionID, sessionID),
+		attribute.String("agent.context_mode", contextMode),
+		attribute.Bool("agent.streaming", loopCfg.EnableStreaming),
+	)
 
 	ec.SetNodeData("agent_id", agentDef.ID)
 	ec.SetNodeData("agent_name", agentDef.Name)
@@ -237,8 +342,24 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 			"session_id", sessionID,
 			"error", runErr.Error(),
 		).Error("agent executor: loop failed")
+		execErr = fmt.Errorf("agent loop failed: %w", runErr)
 		return engine.NodeResult{Error: fmt.Errorf("agent loop failed: %w", runErr)}
 	}
+	attrs.SetAgentTurnMetrics(
+		span,
+		int(finalState.IterationCount),
+		int(finalState.TotalToolCalls),
+		int64(finalState.CumulativeUsage.PromptTokens),
+		int64(finalState.CumulativeUsage.CompletionTokens),
+		int64(finalState.CumulativeUsage.TotalTokens),
+		0,
+	)
+	span.SetAttributes(
+		attribute.String(attrs.AgentFinishReason, finalState.FinishReason),
+		attribute.Int(attrs.AgentTotalToolCalls, int(finalState.TotalToolCalls)),
+		attribute.Int(attrs.AgentTotalTokens, int(finalState.CumulativeUsage.TotalTokens)),
+	)
+	telemetry.AddSpanEvent(span, attrs.EventAgentSessionEnd, attribute.String(attrs.AgentFinishReason, finalState.FinishReason))
 
 	// ---------------------------------------------------------------
 	// 10. Convert final LoopState to ChatCompletionResponse
@@ -295,6 +416,10 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 		},
 	}
 
+	if memoryEnabled {
+		ec.SetNodeData("memory_results", fmt.Sprintf("%d", memoryResultsCount))
+	}
+
 	logger.WithFields(
 		"agent_id", agentDef.ID,
 		"session_id", sessionID,
@@ -303,6 +428,75 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 		"finish_reason", finalState.FinishReason,
 		"total_tokens", finalState.CumulativeUsage.TotalTokens,
 	).Debug("agent executor: loop completed")
+
+	// ---------------------------------------------------------------
+	// 12. Memory post-store: asynchronously store the response
+	// ---------------------------------------------------------------
+	memoryStoreResponses := node.GetConfigBool("memoryStoreResponses")
+	span.SetAttributes(attribute.Bool("agent.memory.store_responses", memoryStoreResponses))
+	if memoryEnabled && memoryStoreResponses && e.MemoryStore != nil && e.MemoryEmbedder != nil && finalState.LastAssistantText != "" {
+		memCollection := node.GetConfigString("memoryCollection")
+		if memCollection == "" {
+			memCollection = "default"
+		}
+		responseText := finalState.LastAssistantText
+		telemetry.AddSpanEvent(span, "agent.memory.post_store.queued", attribute.String("collection", memCollection))
+		storeCtx := context.WithoutCancel(ctx)
+		go func() {
+			embModel := e.MemoryModel
+			coll, err := e.MemoryStore.GetCollection(storeCtx, tenantID, memCollection)
+			if err != nil || coll == nil {
+				coll, err = e.MemoryStore.CreateCollection(storeCtx, tenantID, memory.CollectionOptions{
+					Name:               memCollection,
+					EmbeddingModel:     embModel,
+					EmbeddingDimension: e.MemoryDim,
+					DistanceMetric:     memory.DistanceCosine,
+				})
+				if err != nil {
+					logger.WithFields("error", err.Error()).
+						Warn("agent executor: memory post-store create collection failed")
+					return
+				}
+			}
+			if coll.EmbeddingModel != "" {
+				embModel = coll.EmbeddingModel
+			}
+
+			chunks := memory.ChunkText(responseText, 512)
+			embeddings, err := e.MemoryEmbedder.EmbedBatch(storeCtx, embModel, chunks)
+			if err != nil {
+				logger.WithFields("error", err.Error()).
+					Warn("agent executor: memory post-store embedding failed")
+				return
+			}
+
+			memChunks := make([]memory.Chunk, len(chunks))
+			for i, chunkText := range chunks {
+				memChunks[i] = memory.Chunk{
+					Text:       chunkText,
+					ChunkIndex: i,
+					Embedding:  embeddings[i],
+					Metadata: map[string]string{
+						"source":     "agent_response",
+						"agent_id":   agentDef.ID,
+						"agent_name": agentDef.Name,
+					},
+				}
+			}
+
+			if err := e.MemoryStore.Store(storeCtx, coll.ID, memChunks); err != nil {
+				logger.WithFields("error", err.Error()).
+					Warn("agent executor: memory post-store failed")
+				return
+			}
+
+			logger.WithFields(
+				"collection", memCollection,
+				"chunks", len(memChunks),
+			).Debug("agent executor: stored response in memory")
+		}()
+	}
+	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return engine.NodeResult{NextHandle: "out", Output: output}
 }

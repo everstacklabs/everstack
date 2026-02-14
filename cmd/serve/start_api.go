@@ -7,11 +7,14 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	nethttputil "net/http/httputil"
 	_ "net/http/pprof"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +29,7 @@ import (
 	functions "github.com/everstacklabs/everstack/internal/api/grpc/functions/v1"
 	gateway "github.com/everstacklabs/everstack/internal/api/grpc/gateway/v1"
 	logs "github.com/everstacklabs/everstack/internal/api/grpc/logs/v1"
+	memorysvc "github.com/everstacklabs/everstack/internal/api/grpc/memory/v1"
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
 	traces "github.com/everstacklabs/everstack/internal/api/grpc/traces/v1"
@@ -40,6 +44,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	internalevents "github.com/everstacklabs/everstack/internal/events"
+	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	domain "github.com/everstacklabs/everstack/internal/lib/domain"
@@ -47,15 +52,17 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
-	"github.com/everstacklabs/everstack/internal/net"
+	internalnet "github.com/everstacklabs/everstack/internal/net"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/query"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
+	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
+	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
@@ -72,9 +79,10 @@ import (
 
 // Package-level shutdown functions for OTEL cleanup
 var (
-	globalOTELShutdown      func()
-	globalCollectorShutdown func() error
-	globalAgentsShutdown    func(context.Context) error
+	globalOTELShutdown         func()
+	globalCollectorShutdown    func() error
+	globalAgentsShutdown       func(context.Context) error
+	globalSandboxProxyShutdown func(context.Context) error
 )
 
 // dbHealth implements the API health check by delegating to a provided function.
@@ -465,7 +473,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// and SSE streams from the admin UI don't include API key headers.
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
-	var sandboxShellHandler, sandboxLogsHandler, sandboxStatsHandler http.Handler
+	var sandboxShellHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler http.Handler
+	var userInputHandler, stopTurnHandler http.Handler
 	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
 	})
@@ -490,6 +499,38 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	})
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/events/stream", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxEventsHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	})
+	router.HandleFunc("/v1/sandbox/{session_id}/files", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxFilesHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+
+	// User input (ask_user) endpoint — registered directly on the gorilla mux
+	// to bypass API key validation (admin UI doesn't send API key headers).
+	router.HandleFunc("/v1/agents/sessions/{session_id}/user-input", func(w http.ResponseWriter, r *http.Request) {
+		if h := userInputHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			http.Error(w, `{"error":"agent session manager not available"}`, http.StatusServiceUnavailable)
+		}
+	}).Methods("POST")
+	// Turn stop endpoint — registered directly for admin UI compatibility.
+	router.HandleFunc("/v1/agents/sessions/{session_id}/turns/stop", func(w http.ResponseWriter, r *http.Request) {
+		if h := stopTurnHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			http.Error(w, `{"error":"agent session manager not available"}`, http.StatusServiceUnavailable)
+		}
+	}).Methods("POST")
 
 	if err != nil {
 		return nil, err
@@ -839,8 +880,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(), gwServer.GetRouter(), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
 
-	// Initialize sandbox backend if Docker or Firecracker is available
-	sandboxMgr := initSandboxManager()
+	// Wire user input (ask_user) HTTP handler (pre-registered on router before /v1 middleware chain)
+	userInputHandler = http.HandlerFunc(agentsServer.HandleSubmitUserInputHTTP)
+	stopTurnHandler = http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP)
+
+	// Initialize sandbox backend if Docker or Kubernetes is available
+	var sandboxCronScheduler *sandbox.CronScheduler
+	var sandboxCfg *validator.SandboxFeaturesConfig
+	if config.Features != nil {
+		sandboxCfg = &config.Features.Sandbox
+	}
+	sandboxMgr := initSandboxManager(sandboxCfg)
 	if sandboxMgr != nil {
 		if agentsDB != nil {
 			sandboxMgr.SetDB(agentsDB)
@@ -854,28 +904,303 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
 		sandboxLogsHandler = http.HandlerFunc(agentsServer.HandleSandboxLogsHTTP)
 		sandboxStatsHandler = http.HandlerFunc(agentsServer.HandleSandboxStatsHTTP)
+		sandboxEventsHandler = http.HandlerFunc(agentsServer.HandleSandboxEventsHTTP)
+		sandboxFilesHandler = http.HandlerFunc(agentsServer.HandleSandboxFilesHTTP)
+
+		// Configure max ports per sandbox
+		if sandboxCfg != nil && sandboxCfg.PortExposure.MaxPortsPerSandbox > 0 {
+			sandboxMgr.SetMaxPortsPerSandbox(sandboxCfg.PortExposure.MaxPortsPerSandbox)
+		}
+
+		// Start port exposure proxy
+		{
+			proxyCfg := sandbox.PortExposureConfig{
+				Enabled:    true,
+				BaseDomain: "sandbox.everstack.run",
+				ListenAddr: ":8443",
+			}
+			if sandboxCfg != nil && sandboxCfg.PortExposure.BaseDomain != "" {
+				proxyCfg.BaseDomain = sandboxCfg.PortExposure.BaseDomain
+			}
+			if sandboxCfg != nil && sandboxCfg.PortExposure.ListenAddr != "" {
+				proxyCfg.ListenAddr = sandboxCfg.PortExposure.ListenAddr
+			}
+			if sandboxCfg != nil && sandboxCfg.PortExposure.MaxPortsPerSandbox > 0 {
+				proxyCfg.MaxPortsPerSandbox = sandboxCfg.PortExposure.MaxPortsPerSandbox
+			}
+			if sandboxCfg != nil {
+				proxyCfg.TLS = sandbox.PortExposureTLSConfig{
+					Enabled:     sandboxCfg.PortExposure.TLS.Enabled,
+					CertPath:    sandboxCfg.PortExposure.TLS.CertPath,
+					KeyPath:     sandboxCfg.PortExposure.TLS.KeyPath,
+					Autocert:    sandboxCfg.PortExposure.TLS.Autocert,
+					AutocertDir: sandboxCfg.PortExposure.TLS.AutocertDir,
+				}
+				proxyCfg.CORS = sandbox.PortExposureCORSConfig{
+					Enabled:        sandboxCfg.PortExposure.CORS.Enabled,
+					AllowedOrigins: sandboxCfg.PortExposure.CORS.AllowedOrigins,
+					AllowedMethods: sandboxCfg.PortExposure.CORS.AllowedMethods,
+					AllowedHeaders: sandboxCfg.PortExposure.CORS.AllowedHeaders,
+					MaxAgeSecs:     sandboxCfg.PortExposure.CORS.MaxAgeSecs,
+				}
+				proxyCfg.RequestTimeoutSecs = sandboxCfg.PortExposure.RequestTimeoutSecs
+				proxyCfg.MaxRequestBodyMB = sandboxCfg.PortExposure.MaxRequestBodyMB
+			}
+
+			sandboxProxy := sandbox.NewSandboxProxy(sandboxMgr, proxyCfg)
+			globalSandboxProxyShutdown = sandboxProxy.Shutdown
+
+			// Extract port from listen address for URL construction
+			listenPort := ""
+			if _, p, err := net.SplitHostPort(proxyCfg.ListenAddr); err == nil {
+				listenPort = p
+			}
+			agentsServer.SetPortExposureConfig(proxyCfg.BaseDomain, proxyCfg.TLS.Enabled, listenPort)
+
+			go func() {
+				if err := sandboxProxy.Start(); err != nil && err != http.ErrServerClosed {
+					logger.WithError(err).Error("sandbox_proxy: server failed")
+				}
+			}()
+		}
+
+		// Start cron scheduler if DB is available
+		if agentsDB != nil {
+			sandboxCronScheduler = sandbox.NewCronScheduler(sandboxMgr, 10*time.Second)
+		}
+
+		// Mount webhook router
+		if agentsDB != nil {
+			webhookRouter := sandbox.NewWebhookRouter(sandboxMgr)
+			router.PathPrefix("/wh/").Handler(webhookRouter)
+		}
 	}
 
-	// Initialize memory backend (pgvector + embedder) if database is available
-	if agentsDB != nil {
-		memStore, memErr := memory.NewPgVectorStore(agentsDB)
-		if memErr != nil {
-			logger.WithFields("error", memErr.Error()).Warn("memory backend unavailable (pgvector extension not installed) — memory tools disabled")
+	// Initialize GitHub App integration if env vars are configured.
+	// Webhook endpoint is registered before auth middleware (uses own HMAC verification).
+	{
+		if agentsDB == nil {
+			logger.Warn("github: agents DB is unavailable; skipping GitHub integration initialization")
 		} else {
-			memEmbedder := memory.NewEmbedder(gwServer.GetRegistry(), gwServer.GetRouter())
-			agentsServer.SetMemoryBackend(memStore, memEmbedder)
-			logger.Info("memory backend initialized (pgvector)")
+			ghStore := ghpkg.NewStore(agentsDB)
+			var ghApp *ghpkg.App
+
+			// Legacy static app credentials (optional). Manifest mode does not need these env vars.
+			ghAppID := os.Getenv("MF_GITHUB_APP_ID")
+			ghPrivateKey := os.Getenv("MF_GITHUB_APP_PRIVATE_KEY")
+			ghWebhookSecret := os.Getenv("MF_GITHUB_WEBHOOK_SECRET")
+			if ghAppID != "" && ghPrivateKey != "" && ghWebhookSecret != "" {
+				appID := int64(0)
+				if _, err := fmt.Sscanf(ghAppID, "%d", &appID); err == nil && appID > 0 {
+					appClient, err := ghpkg.NewApp(appID, ghPrivateKey, ghWebhookSecret)
+					if err != nil {
+						logger.WithError(err).Error("github: failed to initialize legacy GitHub App client")
+					} else {
+						ghApp = appClient
+						if sandboxMgr != nil {
+							sandboxMgr.SetGitHubApp(ghApp)
+						}
+						logger.WithFields("app_id", appID).Info("github: legacy static app credentials loaded")
+					}
+				} else {
+					logger.Warnf("github: invalid MF_GITHUB_APP_ID: %s", ghAppID)
+				}
+			}
+
+			agentsServer.SetGitHubApp(ghApp, ghStore)
+
+			// Manifest flow endpoints (Dokploy-style): start + callback.
+			manifestHandler := ghpkg.NewManifestHandler(ghStore)
+			router.HandleFunc("/integrations/github/manifest/start", manifestHandler.Start).Methods("GET")
+			router.HandleFunc("/integrations/github/callback", manifestHandler.Callback).Methods("GET")
+
+			// Dynamic per-tenant webhook path for manifest-created apps.
+			// Example: /webhooks/github/<webhook_key>
+			webhookHandler := ghpkg.NewWebhookHandler(ghApp, ghStore)
+			router.Handle("/webhooks/github/{webhook_key}", webhookHandler).Methods("POST")
+
+			// Legacy static webhook path (optional compatibility mode).
+			if ghApp != nil {
+				router.Handle("/webhooks/github", webhookHandler).Methods("POST")
+			}
+
+			// Start delivery ID garbage collection
+			ghStore.StartDeliveryGC(ctx)
 		}
+	}
+
+	// Initialize SSH proxy if configured
+	{
+		sshListenAddr := os.Getenv("MF_SSH_LISTEN_ADDR")
+		sshHost := os.Getenv("MF_SSH_HOST")
+
+		if sshListenAddr != "" && sandboxMgr != nil && agentsDB != nil {
+			if sshHost == "" {
+				sshHost = "localhost"
+			}
+
+			// Parse port from listen address
+			sshPort := 2222
+			if _, portStr, err := net.SplitHostPort(sshListenAddr); err == nil {
+				if p, pErr := strconv.Atoi(portStr); pErr == nil {
+					sshPort = p
+				}
+			}
+
+			// Generate or load gateway host key
+			dataDir := os.Getenv("MF_SANDBOX_DATA_DIR")
+			if dataDir == "" {
+				dataDir = "/var/lib/everstack/sandboxes"
+			}
+			hostKeyPath := filepath.Join(dataDir, "ssh_gateway_host_ed25519_key")
+
+			hostKeySigner, err := sshpkg.GenerateGatewayHostKey(hostKeyPath)
+			if err != nil {
+				logger.WithError(err).Error("ssh: failed to generate/load gateway host key")
+			} else {
+				sshKeyStore := sshpkg.NewKeyStore(agentsDB)
+				proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
+					ListenAddr:     sshListenAddr,
+					HostKeySigner:  hostKeySigner,
+					KeyStore:       sshKeyStore,
+					SandboxManager: sandboxMgr,
+				})
+
+				if err := proxy.Start(); err != nil {
+					logger.WithError(err).Error("ssh: failed to start SSH proxy")
+				} else {
+					agentsServer.SetSSHConfig(sshKeyStore, proxy, sshHost, sshPort)
+					logger.WithFields("addr", sshListenAddr, "host", sshHost, "fingerprint", proxy.Fingerprint()).
+						Info("ssh: SSH proxy initialized")
+				}
+			}
+		}
+	}
+
+	// Initialize memory backend if enabled in features config
+	var memStore memory.VectorStore
+	var memEmbedder memory.EmbedderInterface
+	var memDefaultModel string
+	var memDefaultDim int
+
+	// Debug: log memory config state
+	if config.Features != nil {
+		logger.WithFields(
+			"enable_memory", config.Features.EnableMemory,
+			"memory_backend", config.Features.Memory.Backend,
+			"embedding_models_count", len(config.Features.Memory.EmbeddingModels),
+			"agents_db_available", agentsDB != nil,
+		).Info("memory: config check")
+	} else {
+		logger.Warn("memory: config.Features is nil")
+	}
+
+	if config.Features != nil && config.Features.EnableMemory && agentsDB != nil {
+		memoryCfg := config.Features.Memory
+		backend := memoryCfg.Backend
+		if backend == "" {
+			backend = "pgvector"
+		}
+
+		// Default embedding model is the first entry in the list
+		memDefaultModel, memDefaultDim = memoryCfg.DefaultEmbeddingModel()
+
+		switch backend {
+		case "pgvector":
+			if err := memory.EnsurePgVector(ctx, agentsDB); err != nil {
+				logger.WithFields("error", err.Error()).Warn("memory: pgvector setup failed — memory tools disabled")
+			} else {
+				store, memErr := memory.NewPgVectorStore(agentsDB)
+				if memErr != nil {
+					logger.WithFields("error", memErr.Error()).Warn("memory: pgvector store init failed — memory tools disabled")
+				} else {
+					memStore = store
+					memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(), gwServer.GetRouter())
+					logger.WithFields("backend", backend, "default_model", memDefaultModel, "default_dimension", memDefaultDim, "models", len(memoryCfg.EmbeddingModels)).
+						Info("memory backend initialized")
+				}
+			}
+		case "qdrant":
+			qdrantAddr := memoryCfg.Qdrant.Address
+			qdrantKey := memoryCfg.Qdrant.APIKey
+			store := memory.NewQdrantStore(qdrantAddr, qdrantKey)
+			if err := store.HealthCheck(ctx); err != nil {
+				logger.WithFields("error", err.Error(), "address", qdrantAddr).
+					Warn("memory: qdrant health check failed — memory tools may not work")
+			}
+			memStore = store
+			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(), gwServer.GetRouter())
+			logger.WithFields("backend", backend, "address", qdrantAddr, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
+				Info("memory backend initialized")
+		case "pinecone":
+			pineconeCfg := memoryCfg.Pinecone
+			store := memory.NewPineconeStore(memory.PineconeConfig{
+				APIKey:      pineconeCfg.APIKey,
+				Cloud:       pineconeCfg.Cloud,
+				Region:      pineconeCfg.Region,
+				Environment: pineconeCfg.Environment,
+			})
+			if err := store.HealthCheck(ctx); err != nil {
+				logger.WithFields("error", err.Error()).
+					Warn("memory: pinecone health check failed — memory tools may not work")
+			}
+			memStore = store
+			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(), gwServer.GetRouter())
+			logger.WithFields("backend", backend, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
+				Info("memory backend initialized")
+		case "weaviate":
+			weaviateCfg := memoryCfg.Weaviate
+			store := memory.NewWeaviateStore(memory.WeaviateConfig{
+				URL:    weaviateCfg.URL,
+				APIKey: weaviateCfg.APIKey,
+			})
+			if err := store.HealthCheck(ctx); err != nil {
+				logger.WithFields("error", err.Error(), "url", weaviateCfg.URL).
+					Warn("memory: weaviate health check failed — memory tools may not work")
+			}
+			memStore = store
+			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(), gwServer.GetRouter())
+			logger.WithFields("backend", backend, "url", weaviateCfg.URL, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
+				Info("memory backend initialized")
+		default:
+			logger.WithFields("backend", backend).Warn("memory: unsupported backend — memory tools disabled")
+		}
+
+		// Wire memory into agents and workflows servers
+		if memStore != nil && memEmbedder != nil {
+			agentsServer.SetMemoryBackend(memStore, memEmbedder)
+			agentsServer.SetMemoryConfig(memDefaultModel, memDefaultDim)
+			workflowsServer.SetMemoryBackend(memStore, memEmbedder, memDefaultModel, memDefaultDim)
+		}
+	}
+
+	// Always register the Memory service so the ConnectRPC path exists
+	// (avoids 404 in admin UI). Handlers return clear errors when backend is nil.
+	memoryServer := memorysvc.CreateServer(ctx)
+	if memStore != nil && memEmbedder != nil {
+		memoryServer.SetBackend(memStore, memEmbedder, memDefaultModel, memDefaultDim)
+		logger.Info("memory: service registered with backend at /v1/memory/collections")
+	} else {
+		logger.Warn("memory: service registered without backend — enable_memory is false or backend init failed")
+	}
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		memoryServer.SetDB(initRes.Primary.RW)
+	}
+	if err := apis.RegisterService(ctx, memoryServer); err != nil {
+		return nil, err
 	}
 
 	if err := apis.RegisterService(ctx, agentsServer); err != nil {
 		return nil, err
 	}
 
-	// Register graceful shutdown for agent sessions and sandboxes
+	// Register graceful shutdown for agent sessions, sandboxes, and cron scheduler
 	if mgr := agentsServer.GetSessionManager(); mgr != nil {
 		origShutdown := mgr.GracefulShutdown
 		globalAgentsShutdown = func(shutdownCtx context.Context) error {
+			if sandboxCronScheduler != nil {
+				sandboxCronScheduler.Stop()
+			}
 			err := origShutdown(shutdownCtx)
 			if sandboxMgr != nil {
 				_ = sandboxMgr.DestroyAll(shutdownCtx)
@@ -911,13 +1236,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if builtinCfg.SessionSecure != nil {
 				sessionSecure = *builtinCfg.SessionSecure
 			}
+			sessionSameSite := strings.ToLower(strings.TrimSpace(builtinCfg.SessionSameSite))
+			if sessionSameSite == "" {
+				sessionSameSite = "lax"
+			}
 			authConfig := &authsvc.Config{
 				SessionSecret:     builtinCfg.SessionSecret,
 				SessionCookieName: "everstack_session",
 				SessionMaxAge:     sessionMaxAge,
 				SessionSecure:     sessionSecure,
 				SessionHTTPOnly:   true,
-				SessionSameSite:   "lax",
+				SessionSameSite:   sessionSameSite,
 			}
 			seatLimit := builtinCfg.SeatLimit
 			authServer, err := authsvc.CreateServer(initRes.Primary.RW, authConfig, seatLimit)
@@ -1119,7 +1448,7 @@ func listenAndServe(ctx context.Context, router *mux.Router, port uint16, extern
 	wrapped := withInFlight(http_mw.CallDurationHandler(router))
 	http1Server := &http.Server{Handler: h2c.NewHandler(wrapped, http2Server), TLSConfig: tlsConfig}
 
-	lc := net.ListenConfig()
+	lc := internalnet.ListenConfig()
 	lis, err := lc.Listen(ctx, "tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return fmt.Errorf("tcp listener on %d failed: %w", port, err)
@@ -1155,7 +1484,15 @@ func listenAndServe(ctx context.Context, router *mux.Router, port uint16, extern
 }
 
 func shutdownServer(ctx context.Context, server *http.Server) error {
-	// Gracefully shut down agent sessions first (checkpoint in-flight turns)
+	// Shut down sandbox proxy first (before agents, so in-flight proxy requests drain)
+	if globalSandboxProxyShutdown != nil {
+		fmt.Printf("[Shutdown] Shutting down sandbox proxy...\n")
+		if err := globalSandboxProxyShutdown(ctx); err != nil {
+			logger.WithFields("error", err.Error()).Warn("Error shutting down sandbox proxy")
+		}
+	}
+
+	// Gracefully shut down agent sessions (checkpoint in-flight turns)
 	if globalAgentsShutdown != nil {
 		fmt.Printf("[Shutdown] Shutting down agent sessions...\n")
 		if err := globalAgentsShutdown(ctx); err != nil {
@@ -1183,24 +1520,111 @@ func shutdownServer(ctx context.Context, server *http.Server) error {
 	return nil
 }
 
-// initSandboxManager tries to create a sandbox manager backed by Docker.
-// Returns nil if Docker is not available (sandbox feature is disabled).
-func initSandboxManager() *sandbox.SandboxManager {
-	backend, err := sandboxdocker.New(sandboxdocker.DockerConfig{
-		LabelPrefix: "everstack.sandbox",
-		AutoPull:    true,
-		AutoBuild:   true,
-	})
+// getEnvOrDefault returns the environment variable value or the default.
+func getEnvOrDefault(key, defaultVal string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return defaultVal
+}
+
+// initSandboxManager creates a sandbox manager backed by Docker or Kubernetes.
+// If cfg is non-nil and enabled, the YAML features.sandbox config is used.
+// Otherwise, falls back to env vars (MF_SANDBOX_BACKEND, etc.) for backward compat.
+// Returns nil if the selected backend is not available.
+func initSandboxManager(cfg *validator.SandboxFeaturesConfig) *sandbox.SandboxManager {
+	// Determine backend type: YAML config takes precedence, then env var, then default "docker".
+	backendType := "docker"
+	if cfg != nil && cfg.Backend != "" {
+		backendType = cfg.Backend
+	} else if v := os.Getenv("MF_SANDBOX_BACKEND"); v != "" {
+		backendType = v
+	}
+
+	var backend sandbox.Backend
+	var err error
+
+	switch backendType {
+	case "kubernetes":
+		k8sCfg := sandboxk8s.KubernetesConfig{
+			LabelPrefix: "everstack.sandbox",
+		}
+		// YAML config takes precedence, then env vars
+		if cfg != nil && cfg.Kubernetes.Kubeconfig != "" {
+			k8sCfg.Kubeconfig = cfg.Kubernetes.Kubeconfig
+		} else if v := os.Getenv("MF_SANDBOX_KUBECONFIG"); v != "" {
+			k8sCfg.Kubeconfig = v
+		}
+		if cfg != nil && cfg.Kubernetes.Namespace != "" {
+			k8sCfg.Namespace = cfg.Kubernetes.Namespace
+		} else {
+			k8sCfg.Namespace = getEnvOrDefault("MF_SANDBOX_K8S_NAMESPACE", "everstack-sandboxes")
+		}
+		if cfg != nil && cfg.Kubernetes.ImagePullPolicy != "" {
+			k8sCfg.ImagePullPolicy = cfg.Kubernetes.ImagePullPolicy
+		}
+		if cfg != nil && cfg.Kubernetes.ServiceAccount != "" {
+			k8sCfg.ServiceAccount = cfg.Kubernetes.ServiceAccount
+		}
+		if cfg != nil && len(cfg.Kubernetes.NodeSelector) > 0 {
+			k8sCfg.NodeSelector = cfg.Kubernetes.NodeSelector
+		}
+		backend, err = sandboxk8s.New(k8sCfg)
+
+	default: // "docker"
+		backendType = "docker"
+		dockerCfg := sandboxdocker.DockerConfig{
+			LabelPrefix: "everstack.sandbox",
+			AutoPull:    true,
+			AutoBuild:   true,
+		}
+		if cfg != nil {
+			if cfg.Docker.Host != "" {
+				dockerCfg.Host = cfg.Docker.Host
+			}
+			dockerCfg.AutoPull = cfg.Docker.IsAutoPullEnabled()
+			dockerCfg.AutoBuild = cfg.Docker.IsAutoBuildEnabled()
+		}
+		backend, err = sandboxdocker.New(dockerCfg)
+	}
+
 	if err != nil {
-		log.Printf("[sandbox] Docker sandbox backend unavailable: %v — sandbox feature disabled", err)
+		log.Printf("[sandbox] %s sandbox backend unavailable: %v — sandbox feature disabled", backendType, err)
 		return nil
 	}
 
 	globalCfg := sandbox.DefaultGlobalSandboxConfig()
 	globalCfg.Enabled = true
-	globalCfg.Backend = "docker"
+	globalCfg.Backend = backendType
+	if dataDir := strings.TrimSpace(os.Getenv("MF_SANDBOX_DATA_DIR")); dataDir != "" {
+		globalCfg.DataDir = dataDir
+	}
+
+	if cfg != nil {
+		if cfg.DefaultImage != "" {
+			globalCfg.DefaultImage = cfg.DefaultImage
+		}
+		if len(cfg.AllowedImages) > 0 {
+			globalCfg.AllowedImages = cfg.AllowedImages
+		}
+		if cfg.MaxCPU > 0 {
+			globalCfg.MaxCPU = cfg.MaxCPU
+		}
+		if cfg.MaxMemoryMB > 0 {
+			globalCfg.MaxMemoryMB = cfg.MaxMemoryMB
+		}
+		if cfg.MaxDiskMB > 0 {
+			globalCfg.MaxDiskMB = cfg.MaxDiskMB
+		}
+		if cfg.MaxTimeoutSecs > 0 {
+			globalCfg.MaxTimeoutSecs = cfg.MaxTimeoutSecs
+		}
+		if len(cfg.DNSServers) > 0 {
+			globalCfg.DNSServers = cfg.DNSServers
+		}
+	}
 
 	mgr := sandbox.NewManager(backend, globalCfg)
-	log.Printf("[sandbox] Sandbox manager initialized (backend=docker, max=%d)", globalCfg.MaxSandboxes)
+	log.Printf("[sandbox] Sandbox manager initialized (backend=%s, max=%d)", backendType, globalCfg.MaxSandboxes)
 	return mgr
 }

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -18,18 +20,24 @@ type SandboxManager struct {
 	backend            Backend
 	globalConfig       GlobalSandboxConfig
 	instances          map[string]*Instance // sessionID → Instance
+	instancesBySandbox map[string]*Instance // sandboxID → Instance
 	mu                 sync.RWMutex
 	reaper             *Reaper
 	db                 *sqlx.DB // optional; when set, instances are persisted to the DB
 	retentionResolver  RetentionResolver
+	maxPortsPerSandbox int // max exposed ports per sandbox; 0 = unlimited
+
+	// GitHub App client for git operations (clone repos). Set via SetGitHubApp().
+	githubApp *github.App
 }
 
 // NewManager creates a new SandboxManager with the given backend and global config.
 func NewManager(backend Backend, config GlobalSandboxConfig) *SandboxManager {
 	m := &SandboxManager{
-		backend:      backend,
-		globalConfig: config,
-		instances:    make(map[string]*Instance),
+		backend:            backend,
+		globalConfig:       config,
+		instances:          make(map[string]*Instance),
+		instancesBySandbox: make(map[string]*Instance),
 	}
 
 	m.restoreInstances()
@@ -58,6 +66,11 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 	for _, inst := range instances {
 		m.persistInstance(inst)
 	}
+
+	// Close all "active" port mappings from previous process — no in-memory
+	// TCP proxies exist for them after a restart. They'll be re-created when
+	// the agent calls sandbox_expose_port again.
+	m.closeStalePortMappings()
 }
 
 // SetRetentionResolver sets the resolver used to determine idle retention
@@ -86,6 +99,7 @@ func (m *SandboxManager) restoreInstances() {
 			continue
 		}
 		m.instances[sessionID] = inst
+		m.instancesBySandbox[inst.ID] = inst
 	}
 
 	if len(instances) > 0 {
@@ -101,8 +115,16 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 	m.mu.RUnlock()
 
 	if ok && inst.Status == StatusRunning {
-		m.touchLastUsed(sessionID)
-		return inst, nil
+		// If config now requires a git repo but the running sandbox lacks one,
+		// tear down the old sandbox so we can recreate with the repo mounted.
+		needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 && inst.GitRepoURL == ""
+		if !needsGitUpgrade {
+			m.touchLastUsed(sessionID)
+			return inst, nil
+		}
+		logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID, "requested_repo", config.GitRepoURL).
+			Info("sandbox_manager: recreating sandbox to mount git repo")
+		// Fall through to acquire write lock and recreate
 	}
 
 	m.mu.Lock()
@@ -110,14 +132,18 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 
 	// Double-check after acquiring write lock
 	if inst, ok := m.instances[sessionID]; ok && inst.Status == StatusRunning {
-		inst.LastUsedAt = time.Now()
-		return inst, nil
+		needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 && inst.GitRepoURL == ""
+		if !needsGitUpgrade {
+			inst.LastUsedAt = time.Now()
+			return inst, nil
+		}
 	}
 
-	// Clean up any stale (non-running) entry for this session so we don't
-	// leak map slots, and destroy the old container if it still exists.
+	// Clean up any existing entry for this session (stale or being upgraded)
+	// so we don't leak map slots, and destroy the old container if it still exists.
 	if old, ok := m.instances[sessionID]; ok {
 		delete(m.instances, sessionID)
+		delete(m.instancesBySandbox, old.ID)
 		go func() {
 			cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -167,19 +193,64 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 		WorkDir:        "/workspace",
 		TenantID:       tenantID,
 		SessionID:      sessionID,
+		Name:           config.Name,
+		DNSServers:     m.globalConfig.DNSServers,
+		GitRepoURL:     config.GitRepoURL,
+		GitBranch:      config.GitBranch,
+		SSHEnabled:     config.SSHEnabled,
 	}
 
+	// Git import: clone repo to host-side directory before container creation.
+	if config.GitRepoURL != "" && config.GitInstallationID <= 0 {
+		return nil, fmt.Errorf("git_installation_id is required when git_repo_url is set")
+	}
+	if config.GitRepoURL == "" {
+		logger.WithFields("session_id", sessionID, "sandbox_id", sandboxID).
+			Debug("sandbox_manager: no git_repo_url configured, skipping git clone")
+	}
+	if config.GitRepoURL != "" && config.GitInstallationID > 0 {
+		go m.recordEvent(sandboxID, sessionID, tenantID, EventCreated, "Cloning git repository", map[string]interface{}{
+			"repo": config.GitRepoURL, "branch": config.GitBranch,
+		}, nil, "")
+
+		repoHostPath, commitSHA, cloneErr := m.cloneRepo(ctx, sandboxID, tenantID, config)
+		if cloneErr != nil {
+			go m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneFail, "Git clone failed", map[string]interface{}{
+				"error": cloneErr.Error(),
+			}, nil, cloneErr.Error())
+			return nil, fmt.Errorf("git clone failed: %w", cloneErr)
+		}
+		instanceConfig.RepoHostPath = repoHostPath
+		instanceConfig.GitCommitSHA = commitSHA
+		go m.recordEvent(sandboxID, sessionID, tenantID, EventGitClone, "Git clone completed", map[string]interface{}{
+			"commit_sha": commitSHA, "repo": config.GitRepoURL, "branch": config.GitBranch,
+		}, nil, "")
+	}
+
+	go m.recordEvent(sandboxID, sessionID, tenantID, EventCreated, "Creating sandbox", map[string]interface{}{"image": image}, nil, "")
+
+	createStart := time.Now()
 	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
 	if err != nil {
+		go m.recordEvent(sandboxID, sessionID, tenantID, EventError, "Failed to create sandbox", map[string]interface{}{"error": err.Error()}, nil, err.Error())
 		return nil, fmt.Errorf("failed to create sandbox: %w", err)
 	}
 
 	now := time.Now()
+	createDuration := now.Sub(createStart).Milliseconds()
 	inst.LastUsedAt = now
-	inst.IdleRetentionSecs = m.resolveRetention(tenantID, 0)
+	inst.Name = config.Name
+	inst.IdleRetentionSecs = m.resolveRetention(tenantID, config.IdleRetentionSeconds)
+	inst.LifecycleState = "running"
+	inst.GitRepoURL = instanceConfig.GitRepoURL
+	inst.GitBranch = instanceConfig.GitBranch
+	inst.GitCommitSHA = instanceConfig.GitCommitSHA
 
 	m.instances[sessionID] = inst
+	m.instancesBySandbox[inst.ID] = inst
 	m.persistInstance(inst)
+
+	go m.recordEvent(sandboxID, sessionID, tenantID, EventReady, "Sandbox ready", map[string]interface{}{"image": image, "backend": inst.Backend}, &createDuration, "")
 
 	logger.WithFields("session_id", sessionID, "sandbox_id", sandboxID, "image", image).
 		Info("sandbox_manager: created sandbox")
@@ -197,8 +268,26 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	cmdStr := strings.Join(req.Command, " ")
+	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecStart, "Executing command", map[string]interface{}{"command": cmdStr}, nil, "")
+
 	defer m.touchLastUsed(sessionID)
-	return m.backend.Exec(ctx, inst.ID, req)
+	start := time.Now()
+	result, err := m.backend.Exec(ctx, inst.ID, req)
+
+	durationMs := time.Since(start).Milliseconds()
+	if err != nil {
+		go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution failed", map[string]interface{}{"command": cmdStr, "error": err.Error()}, &durationMs, err.Error())
+		return nil, err
+	}
+
+	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution completed", map[string]interface{}{
+		"command":   cmdStr,
+		"exit_code": result.ExitCode,
+		"timed_out": result.TimedOut,
+	}, &durationMs, "")
+
+	return result, nil
 }
 
 // WriteFile writes content to a file in the session's sandbox.
@@ -212,7 +301,11 @@ func (m *SandboxManager) WriteFile(ctx context.Context, sessionID, path string, 
 	}
 
 	defer m.touchLastUsed(sessionID)
-	return m.backend.WriteFile(ctx, inst.ID, path, content)
+	err := m.backend.WriteFile(ctx, inst.ID, path, content)
+	if err == nil {
+		go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileWrite, "File written", map[string]interface{}{"path": path, "size": len(content)}, nil, "")
+	}
+	return err
 }
 
 // ReadFile reads content from a file in the session's sandbox.
@@ -226,7 +319,11 @@ func (m *SandboxManager) ReadFile(ctx context.Context, sessionID, path string) (
 	}
 
 	defer m.touchLastUsed(sessionID)
-	return m.backend.ReadFile(ctx, inst.ID, path)
+	data, err := m.backend.ReadFile(ctx, inst.ID, path)
+	if err == nil {
+		go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileRead, "File read", map[string]interface{}{"path": path}, nil, "")
+	}
+	return data, err
 }
 
 // ListFiles lists directory contents in the session's sandbox.
@@ -252,7 +349,10 @@ func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
 		return nil // No sandbox to destroy
 	}
 	delete(m.instances, sessionID)
+	delete(m.instancesBySandbox, inst.ID)
 	m.mu.Unlock()
+
+	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyStart, "Destroying sandbox", map[string]interface{}{"reason": "manual"}, nil, "")
 
 	logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID).
 		Info("sandbox_manager: destroying sandbox")
@@ -260,6 +360,14 @@ func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
 	err := m.backend.Destroy(ctx, inst.ID)
 
 	m.markDestroyed(inst.ID, err)
+	m.closeAllPortMappings(inst.ID)
+	m.disableCronsWebhooks(inst.ID)
+
+	errStr := ""
+	if err != nil {
+		errStr = err.Error()
+	}
+	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyed, "Sandbox destroyed", map[string]interface{}{"reason": "manual"}, nil, errStr)
 
 	return err
 }
@@ -272,6 +380,7 @@ func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 		instances = append(instances, inst)
 	}
 	m.instances = make(map[string]*Instance)
+	m.instancesBySandbox = make(map[string]*Instance)
 	m.mu.Unlock()
 
 	if m.reaper != nil {
@@ -303,12 +412,22 @@ func (m *SandboxManager) touchLastUsed(sessionID string) {
 
 // resolveRetention determines the idle retention in seconds for a new sandbox.
 // Priority: per-agent config override > plan-tier resolver > global default.
+// A return value of 0 means no expiration (sandbox lives until manually destroyed).
+// configOverride: -1 = no expiration, >0 = specific seconds, 0 = use plan tier / default.
 func (m *SandboxManager) resolveRetention(tenantID string, configOverride int) int {
+	if configOverride == -1 {
+		// Explicit no-expiration requested by the user.
+		return 0
+	}
 	if configOverride > 0 {
 		return m.clampRetention(configOverride)
 	}
 	if m.retentionResolver != nil && tenantID != "" {
 		d := m.retentionResolver.ResolveIdleRetention(tenantID)
+		if d == 0 {
+			// Explicit no-expiration for this plan tier.
+			return 0
+		}
 		if d > 0 {
 			return m.clampRetention(int(d.Seconds()))
 		}
@@ -317,12 +436,16 @@ func (m *SandboxManager) resolveRetention(tenantID string, configOverride int) i
 }
 
 // clampRetention caps retention at the configured maximum.
+// A value of 0 is treated as no expiration and passed through unchanged.
 func (m *SandboxManager) clampRetention(secs int) int {
+	if secs == 0 {
+		return 0
+	}
 	max := m.globalConfig.MaxIdleRetentionSecs
 	if max > 0 && secs > max {
 		return max
 	}
-	if secs <= 0 {
+	if secs < 0 {
 		return m.globalConfig.DefaultIdleRetentionSecs
 	}
 	return secs
@@ -459,8 +582,22 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened", nil, nil, "")
+
 	defer m.touchLastUsed(sessionID)
 	return m.backend.Shell(ctx, inst.ID, cmd)
+}
+
+// ShellBySandboxID opens an interactive shell using the sandbox ID (not session ID).
+func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string, cmd []string) (*ShellSession, error) {
+	inst, ok := m.GetBySandboxID(sandboxID)
+	if !ok {
+		return nil, fmt.Errorf("no sandbox with id %s", sandboxID)
+	}
+
+	go m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
+
+	return m.backend.Shell(ctx, sandboxID, cmd)
 }
 
 // persistInstance upserts the sandbox instance record into the database.
@@ -488,14 +625,15 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 
 	const q = `
 		INSERT INTO everstack.sandbox_instances
-			(id, session_id, tenant_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			(id, session_id, tenant_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (id) DO UPDATE SET
 			status              = EXCLUDED.status,
 			container_id        = EXCLUDED.container_id,
 			expires_at          = EXCLUDED.expires_at,
 			last_used_at        = EXCLUDED.last_used_at,
-			idle_retention_secs = EXCLUDED.idle_retention_secs`
+			idle_retention_secs = EXCLUDED.idle_retention_secs,
+			name                = EXCLUDED.name`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -513,6 +651,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		expiresAt,
 		lastUsedAt,
 		inst.IdleRetentionSecs,
+		inst.Name,
 	); err != nil {
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 			Warn("sandbox_manager: failed to persist instance to DB")
@@ -521,6 +660,12 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 
 // markDestroyed updates the DB record for a destroyed sandbox.
 func (m *SandboxManager) markDestroyed(sandboxID string, destroyErr error) {
+	m.markDestroyedWithReason(sandboxID, destroyErr, "manual")
+}
+
+// markDestroyedWithReason updates the DB record for a destroyed sandbox with a specific reason.
+// Valid reasons: "manual", "expired", "error", "system".
+func (m *SandboxManager) markDestroyedWithReason(sandboxID string, destroyErr error, reason string) {
 	if m.db == nil {
 		return
 	}
@@ -535,22 +680,117 @@ func (m *SandboxManager) markDestroyed(sandboxID string, destroyErr error) {
 
 	const q = `
 		UPDATE everstack.sandbox_instances
-		SET status = $1, destroyed_at = NOW(), error = $2
-		WHERE id = $3`
+		SET status = $1, destroyed_at = NOW(), error = $2, destroy_reason = $3
+		WHERE id = $4`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := m.db.ExecContext(ctx, q, status, errStr, sandboxID); err != nil {
+	if _, err := m.db.ExecContext(ctx, q, status, errStr, reason, sandboxID); err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
 			Warn("sandbox_manager: failed to mark instance destroyed in DB")
 	}
 }
 
+// DestroyWithReason tears down the sandbox and records the destroy reason.
+func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reason string) error {
+	m.mu.Lock()
+	inst, ok := m.instances[sessionID]
+	if !ok {
+		m.mu.Unlock()
+		return nil
+	}
+	delete(m.instances, sessionID)
+	delete(m.instancesBySandbox, inst.ID)
+	m.mu.Unlock()
+
+	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyStart, "Destroying sandbox", map[string]interface{}{"reason": reason}, nil, "")
+
+	logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID, "reason", reason).
+		Info("sandbox_manager: destroying sandbox")
+
+	err := m.backend.Destroy(ctx, inst.ID)
+
+	m.markDestroyedWithReason(inst.ID, err, reason)
+	m.closeAllPortMappings(inst.ID)
+	m.disableCronsWebhooks(inst.ID)
+
+	errStr := ""
+	if err != nil {
+		errStr = err.Error()
+	}
+	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyed, "Sandbox destroyed", map[string]interface{}{"reason": reason}, nil, errStr)
+
+	return err
+}
+
+// GetInstanceConfig retrieves the stored config for a sandbox instance by sandbox ID.
+// Used for recreating expired sandboxes with the same configuration.
+func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string) (*InstanceConfig, string, error) {
+	if m.db == nil {
+		return nil, "", fmt.Errorf("database not available")
+	}
+
+	var row struct {
+		Config  []byte `db:"config"`
+		Image   string `db:"image"`
+	}
+	const q = `SELECT config, image FROM everstack.sandbox_instances WHERE id = $1`
+	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
+		return nil, "", fmt.Errorf("sandbox instance not found: %w", err)
+	}
+
+	var cfg InstanceConfig
+	if err := json.Unmarshal(row.Config, &cfg); err != nil {
+		return nil, "", fmt.Errorf("failed to parse instance config: %w", err)
+	}
+
+	// Ensure image is populated (may be stored separately)
+	if cfg.Image == "" {
+		cfg.Image = row.Image
+	}
+
+	return &cfg, row.Image, nil
+}
+
+// AggregateStats collects resource usage stats from all running instances and
+// returns the sum. Instances that fail to report stats are silently skipped.
+func (m *SandboxManager) AggregateStats(ctx context.Context) *ContainerStats {
+	m.mu.RLock()
+	var running []*Instance
+	for _, inst := range m.instances {
+		if inst.Status == StatusRunning {
+			running = append(running, inst)
+		}
+	}
+	m.mu.RUnlock()
+
+	agg := &ContainerStats{}
+	for _, inst := range running {
+		stats, err := m.backend.Stats(ctx, inst.ID)
+		if err != nil {
+			continue
+		}
+		agg.CPUPercent += stats.CPUPercent
+		agg.MemoryUsage += stats.MemoryUsage
+		agg.MemoryLimit += stats.MemoryLimit
+		agg.NetworkRxBytes += stats.NetworkRxBytes
+		agg.NetworkTxBytes += stats.NetworkTxBytes
+		agg.BlockRead += stats.BlockRead
+		agg.BlockWrite += stats.BlockWrite
+		agg.PIDs += stats.PIDs
+	}
+	if agg.MemoryLimit > 0 {
+		agg.MemoryPercent = float64(agg.MemoryUsage) / float64(agg.MemoryLimit) * 100
+	}
+	return agg
+}
+
 // GetExpiredInstances returns instances whose idle time has exceeded their
 // retention period. For instances with IdleRetentionSecs set, expiry is
-// calculated as LastUsedAt + IdleRetentionSecs. Legacy instances without
-// idle retention fall back to the fixed ExpiresAt timestamp.
+// calculated as LastUsedAt + IdleRetentionSecs. Instances with
+// IdleRetentionSecs == 0 never expire (pro/enterprise plans). Legacy
+// instances without idle retention fall back to the fixed ExpiresAt timestamp.
 func (m *SandboxManager) GetExpiredInstances() []string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -558,6 +798,19 @@ func (m *SandboxManager) GetExpiredInstances() []string {
 	now := time.Now()
 	var expired []string
 	for sessionID, inst := range m.instances {
+		// Lifecycle-aware expiry: only running sandboxes should be considered for
+		// idle-stop pass. Stopped/reviving/terminating instances are handled by
+		// dedicated lifecycle sweeps.
+		if inst.LifecycleState != "" && inst.LifecycleState != LifecycleRunning {
+			continue
+		}
+		if inst.Status != StatusRunning {
+			continue
+		}
+		if inst.IdleRetentionSecs == 0 {
+			// No expiration — sandbox lives until manually destroyed.
+			continue
+		}
 		if inst.IdleRetentionSecs > 0 && !inst.LastUsedAt.IsZero() {
 			deadline := inst.LastUsedAt.Add(time.Duration(inst.IdleRetentionSecs) * time.Second)
 			if now.After(deadline) {
@@ -569,4 +822,338 @@ func (m *SandboxManager) GetExpiredInstances() []string {
 		}
 	}
 	return expired
+}
+
+// ============================================================================
+// Port Exposure
+// ============================================================================
+
+// ExposePort exposes a container port to external traffic via subdomain routing.
+// Only works when the sandbox's network mode is "allow" or "whitelist".
+func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port int, protocol string) (*PortMapping, error) {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+
+	if !ok {
+		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+
+	if inst.Config.NetworkMode == NetworkDeny {
+		return nil, fmt.Errorf("port exposure requires network_mode 'allow' or 'whitelist', got 'deny'")
+	}
+
+	if m.maxPortsPerSandbox > 0 {
+		active := m.countActivePorts(inst.ID)
+		if active >= m.maxPortsPerSandbox {
+			return nil, fmt.Errorf("maximum of %d exposed ports per sandbox reached", m.maxPortsPerSandbox)
+		}
+	}
+
+	exposer, ok := m.backend.(PortExposer)
+	if !ok {
+		return nil, fmt.Errorf("backend %s does not support port exposure", m.backend.Name())
+	}
+
+	if protocol == "" {
+		protocol = "tcp"
+	}
+
+	hostPort, err := exposer.ExposePort(ctx, inst.ID, port, protocol)
+	if err != nil {
+		return nil, fmt.Errorf("failed to expose port: %w", err)
+	}
+
+	// Generate DNS-safe subdomain: sbx-{sessionID}-{port}
+	subdomain := fmt.Sprintf("sbx-%s-%d", strings.ReplaceAll(sessionID, "_", "-"), port)
+
+	backendTarget := fmt.Sprintf("localhost:%d", hostPort)
+	if m.backend.Name() == "kubernetes" {
+		podName := strings.ToLower(strings.ReplaceAll(inst.ID, "_", "-"))
+		backendTarget = fmt.Sprintf("%s-%d.%s.svc.cluster.local:%d", podName, port, "everstack-sandboxes", port)
+	}
+
+	mapping := &PortMapping{
+		SandboxID:     inst.ID,
+		SessionID:     sessionID,
+		TenantID:      inst.Config.TenantID,
+		Port:          port,
+		Protocol:      protocol,
+		Subdomain:     subdomain,
+		HostPort:      hostPort,
+		BackendTarget: backendTarget,
+		Status:        "active",
+	}
+
+	// Persist to DB
+	m.persistPortMapping(mapping)
+
+	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventPortExpose, fmt.Sprintf("Port %d exposed", port), map[string]interface{}{
+		"port":       port,
+		"protocol":   protocol,
+		"subdomain":  subdomain,
+		"host_port":  hostPort,
+	}, nil, "")
+
+	defer m.touchLastUsed(sessionID)
+	return mapping, nil
+}
+
+// UnexposePort closes an exposed port mapping.
+func (m *SandboxManager) UnexposePort(ctx context.Context, sessionID string, port int) error {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+
+	if !ok {
+		return fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+
+	exposer, ok := m.backend.(PortExposer)
+	if !ok {
+		return fmt.Errorf("backend %s does not support port exposure", m.backend.Name())
+	}
+
+	if err := exposer.UnexposePort(ctx, inst.ID, port); err != nil {
+		return fmt.Errorf("failed to unexpose port: %w", err)
+	}
+
+	m.closePortMapping(inst.ID, port)
+
+	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventPortUnexpose, fmt.Sprintf("Port %d unexposed", port), map[string]interface{}{"port": port}, nil, "")
+
+	defer m.touchLastUsed(sessionID)
+	return nil
+}
+
+// ListExposedPorts returns active port mappings for a session's sandbox.
+func (m *SandboxManager) ListExposedPorts(ctx context.Context, sessionID string) ([]PortMapping, error) {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+
+	if !ok {
+		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+
+	if m.db == nil {
+		return nil, nil
+	}
+
+	var mappings []PortMapping
+	const q = `SELECT * FROM everstack.sandbox_ports WHERE sandbox_id = $1 AND status = 'active' ORDER BY port`
+	if err := m.db.SelectContext(ctx, &mappings, q, inst.ID); err != nil {
+		return nil, fmt.Errorf("failed to list port mappings: %w", err)
+	}
+
+	return mappings, nil
+}
+
+// persistPortMapping upserts a port mapping to the database.
+func (m *SandboxManager) persistPortMapping(mapping *PortMapping) {
+	if m.db == nil {
+		return
+	}
+
+	const q = `
+		INSERT INTO everstack.sandbox_ports
+			(sandbox_id, session_id, tenant_id, port, protocol, subdomain, host_port, backend_target, status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (sandbox_id, port) DO UPDATE SET
+			status = 'active', host_port = EXCLUDED.host_port, backend_target = EXCLUDED.backend_target, closed_at = NULL`
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if _, err := m.db.ExecContext(ctx, q,
+		mapping.SandboxID, mapping.SessionID, mapping.TenantID,
+		mapping.Port, mapping.Protocol, mapping.Subdomain,
+		mapping.HostPort, mapping.BackendTarget, mapping.Status,
+	); err != nil {
+		logger.WithFields("sandbox_id", mapping.SandboxID, "port", mapping.Port, "error", err.Error()).
+			Debug("sandbox_manager: failed to persist port mapping")
+	}
+}
+
+// closePortMapping marks a port mapping as closed in the database.
+func (m *SandboxManager) closePortMapping(sandboxID string, port int) {
+	if m.db == nil {
+		return
+	}
+
+	const q = `UPDATE everstack.sandbox_ports SET status = 'closed', closed_at = NOW() WHERE sandbox_id = $1 AND port = $2`
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if _, err := m.db.ExecContext(ctx, q, sandboxID, port); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "port", port, "error", err.Error()).
+			Debug("sandbox_manager: failed to close port mapping")
+	}
+}
+
+// closeAllPortMappings marks all active port mappings for a sandbox as closed.
+// Called during sandbox destruction.
+func (m *SandboxManager) closeAllPortMappings(sandboxID string) {
+	if m.db == nil {
+		return
+	}
+
+	const q = `UPDATE everstack.sandbox_ports SET status = 'closed', closed_at = NOW() WHERE sandbox_id = $1 AND status = 'active'`
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if _, err := m.db.ExecContext(ctx, q, sandboxID); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Debug("sandbox_manager: failed to close all port mappings")
+	}
+}
+
+// closeStalePortMappings marks all "active" port mappings as closed on startup.
+// After a server restart no in-memory TCP proxies exist, so any mapping still
+// marked active in the DB is stale and would cause proxy errors.
+func (m *SandboxManager) closeStalePortMappings() {
+	if m.db == nil {
+		return
+	}
+
+	const q = `UPDATE everstack.sandbox_ports SET status = 'closed', closed_at = NOW() WHERE status = 'active'`
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	result, err := m.db.ExecContext(ctx, q)
+	if err != nil {
+		logger.WithFields("error", err.Error()).
+			Debug("sandbox_manager: failed to close stale port mappings")
+		return
+	}
+	if n, _ := result.RowsAffected(); n > 0 {
+		logger.WithFields("count", n).
+			Info("sandbox_manager: closed stale port mappings from previous process")
+	}
+}
+
+// disableCronsWebhooks disables crons and webhooks for a destroyed sandbox,
+// except those with auto_recreate enabled (they remain active to recreate the sandbox).
+func (m *SandboxManager) disableCronsWebhooks(sandboxID string) {
+	if m.db == nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	const cronQ = `UPDATE everstack.sandbox_crons SET enabled = false, updated_at = NOW() WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = false`
+	if _, err := m.db.ExecContext(ctx, cronQ, sandboxID); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Debug("sandbox_manager: failed to disable crons on destroy")
+	}
+
+	const webhookQ = `UPDATE everstack.sandbox_webhooks SET enabled = false, updated_at = NOW() WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = false`
+	if _, err := m.db.ExecContext(ctx, webhookQ, sandboxID); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Debug("sandbox_manager: failed to disable webhooks on destroy")
+	}
+}
+
+// countActivePorts returns the number of active port mappings for a sandbox.
+func (m *SandboxManager) countActivePorts(sandboxID string) int {
+	if m.db == nil {
+		return 0
+	}
+
+	var count int
+	const q = `SELECT COUNT(*) FROM everstack.sandbox_ports WHERE sandbox_id = $1 AND status = 'active'`
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := m.db.GetContext(ctx, &count, q, sandboxID); err != nil {
+		return 0
+	}
+	return count
+}
+
+// DetectListeningPorts returns ports currently listening inside the sandbox.
+// Only works with backends that implement the PortDetector interface.
+func (m *SandboxManager) DetectListeningPorts(ctx context.Context, sessionID string) ([]ListeningPort, error) {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+
+	if !ok {
+		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+
+	detector, ok := m.backend.(PortDetector)
+	if !ok {
+		return nil, fmt.Errorf("backend %s does not support port detection", m.backend.Name())
+	}
+
+	return detector.DetectListeningPorts(ctx, inst.ID)
+}
+
+// LookupPortMapping looks up an active port mapping by subdomain.
+// Used by the reverse proxy to route incoming requests.
+func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string) (*PortMapping, error) {
+	if m.db == nil {
+		return nil, fmt.Errorf("database not available")
+	}
+
+	var mapping PortMapping
+	const q = `SELECT * FROM everstack.sandbox_ports WHERE subdomain = $1 AND status = 'active'`
+	if err := m.db.GetContext(ctx, &mapping, q, subdomain); err != nil {
+		return nil, fmt.Errorf("port mapping not found for subdomain %s: %w", subdomain, err)
+	}
+	return &mapping, nil
+}
+
+// ============================================================================
+// Auto-Recreate (for crons/webhooks)
+// ============================================================================
+
+// GetOrRecreate returns a running sandbox or recreates it from saved config.
+// Used by cron scheduler and webhook router for auto_recreate mode.
+func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID string, savedConfig json.RawMessage) (*Instance, error) {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+
+	if ok && inst.Status == StatusRunning {
+		m.touchLastUsed(sessionID)
+		return inst, nil
+	}
+
+	// Parse saved config and recreate
+	var cfg InstanceConfig
+	if err := json.Unmarshal(savedConfig, &cfg); err != nil {
+		return nil, fmt.Errorf("failed to parse saved sandbox config: %w", err)
+	}
+
+	sandboxCfg := SandboxConfig{
+		Enabled:        true,
+		Image:          cfg.Image,
+		CPULimit:       cfg.CPULimit,
+		MemoryMB:       cfg.MemoryMB,
+		DiskMB:         cfg.DiskMB,
+		TimeoutSeconds: cfg.TimeoutSeconds,
+		NetworkMode:    string(cfg.NetworkMode),
+		AllowedHosts:   cfg.AllowedHosts,
+		EnvVars:        cfg.EnvVars,
+	}
+
+	return m.GetOrCreate(ctx, sessionID, tenantID, sandboxCfg)
+}
+
+// DB returns the database connection, allowing subsystems (scheduler, webhook)
+// to query trigger-related tables.
+func (m *SandboxManager) DB() *sqlx.DB {
+	return m.db
+}
+
+// SetMaxPortsPerSandbox sets the maximum number of exposed ports per sandbox.
+func (m *SandboxManager) SetMaxPortsPerSandbox(max int) {
+	m.maxPortsPerSandbox = max
 }

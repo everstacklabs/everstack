@@ -6,10 +6,11 @@ import { useSandboxShell } from '@/hooks/deployments/use-sandbox'
 import '@xterm/xterm/css/xterm.css'
 
 interface ShellTerminalProps {
+    image: string
     sessionId: string
 }
 
-export function ShellTerminal({ sessionId }: ShellTerminalProps) {
+export function ShellTerminal({ image, sessionId }: ShellTerminalProps) {
     const termRef = useRef<HTMLDivElement>(null)
     const terminalRef = useRef<Terminal | null>(null)
     const fitAddonRef = useRef<FitAddon | null>(null)
@@ -55,6 +56,21 @@ export function ShellTerminal({ sessionId }: ShellTerminalProps) {
         terminalRef.current = terminal
         fitAddonRef.current = fitAddon
 
+        // Startup banner — matches the go-figure "standard" figlet font used
+        // by the server CLI in cmd/serve/config.go (showConfigSummary).
+        const banner = [
+            '  ____   ___  ____ _____  _    _     ___ ____  ',
+            ' |  _ \\ / _ \\|  _ \\_   _|/ \\  | |   |_ _/ ___| ',
+            ' | |_) | | | | |_) || | / _ \\ | |    | |\\___ \\ ',
+            ' |  __/| |_| |  _ < | |/ ___ \\| |___ | | ___) |',
+            ' |_|    \\___/|_| \\_\\|_/_/   \\_\\_____|___|____/ ',
+        ]
+        terminal.write('\x1b[38;5;141m' + banner.join('\r\n') + '\x1b[0m\r\n')
+        terminal.write('\r\n')
+        terminal.write(' \x1b[38;5;245mSandbox Shell \x1b[38;5;141m' + image + '\x1b[38;5;240m ·\x1b[38;5;245m Session \x1b[38;5;141m' + sessionId + '\x1b[0m\r\n')
+        terminal.write(' \x1b[38;5;240m═════════════════════════════════════════════════════════════════════════════════\x1b[0m\r\n')
+        terminal.write('\r\n')
+
         // Delay the initial fit until after the browser has computed layout.
         // Use double-rAF: the first frame may still have pending flex/grid
         // layout calculations; the second frame ensures the container has its
@@ -86,7 +102,7 @@ export function ShellTerminal({ sessionId }: ShellTerminalProps) {
                     resize(terminal.rows, terminal.cols)
                 }
             },
-            () => terminal.write('\r\n\x1b[31m[Connection closed]\x1b[0m\r\n')
+            () => terminal.write('\r\n\x1b[41m[Connection closed]\x1b[0m\r\n')
         )
 
         // Handle container resize
@@ -111,7 +127,7 @@ export function ShellTerminal({ sessionId }: ShellTerminalProps) {
     return (
         <div className="flex flex-col h-full">
             {/* Connection status bar */}
-            <div className="flex items-center gap-2 px-3 py-1 bg-brand-main-900 border-b border-brand-main-700">
+            <div className="flex items-center gap-2 px-4 py-1 bg-brand-main-900 border-b border-brand-main-700">
                 <div className={`w-2 h-2 rounded-full ${isConnected ? 'bg-green-500' : 'bg-red-500'}`} />
                 <span className="text-xs text-white/60">
                     {isConnected ? 'Connected' : 'Disconnected'}
@@ -133,7 +149,7 @@ export function ShellTerminal({ sessionId }: ShellTerminalProps) {
                 anywhere in the terminal area (including the gutter/padding). */}
             <div
                 ref={termRef}
-                className="flex-1 min-h-0 bg-[#0d1117]"
+                className="flex-1 min-h-0 bg-[#0d1117] pl-3 pt-2"
                 onClick={() => terminalRef.current?.focus()}
             />
         </div>

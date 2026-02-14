@@ -36,6 +36,7 @@ console.log(response.choices[0].message.content);
 - **Streaming support** - Native async iterators for streaming responses
 - **Multi-provider routing** - Seamlessly switch between OpenAI, Anthropic, Google, Mistral, and more
 - **Fallback handling** - Automatic model fallback with detailed info
+- **Memory store** - Vector-based document storage and semantic search
 - **OpenAI SDK compatibility** - Use with the official OpenAI SDK
 
 ## Usage
@@ -94,6 +95,43 @@ console.log(response.data[0].embedding);
 ```typescript
 const models = await client.models.list();
 console.log(models.data.map((m) => m.id));
+```
+
+### Memory Store
+
+Create collections, add documents, and run semantic queries against your vector memory store.
+
+```typescript
+// Create a collection
+const coll = await client.memory.collections.create({
+  name: "product-docs",
+  embedding_model: "text-embedding-3-small",
+  embedding_dimension: 1536,
+});
+
+// Add documents (automatically chunked and embedded)
+await client.memory.collections.addDocuments("product-docs", {
+  documents: [
+    { content: "Everstack routes AI requests across providers.", source: "intro.md" },
+    { content: "Authentication uses API keys.", source: "auth.md" },
+  ],
+});
+
+// Semantic search
+const { results } = await client.memory.collections.query("product-docs", {
+  query: "how does authentication work?",
+  top_k: 5,
+});
+
+for (const r of results) {
+  console.log(`[${r.score.toFixed(3)}] ${r.chunk_text}`);
+}
+
+// List collections
+const { collections } = await client.memory.collections.list();
+
+// Delete a collection
+await client.memory.collections.delete("product-docs");
 ```
 
 ## Type-Safe Models

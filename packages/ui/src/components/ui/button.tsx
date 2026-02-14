@@ -12,9 +12,9 @@ const buttonVariants = cva(
         default: "bg-brand-secondary-200 border border-brand-secondary-500 font-medium text-brand-secondary-800 hover:bg-brand-secondary-400",
         transparent: "bg-transparent border border-transparent hover:bg-transparent hover:text-brand-main-100 hover:border-transparent hover:bg-brand-main-800/50 transition-colors",
         destructive:
-          "bg-destructive/60 text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 focus-visible:ring-destructive/40",
+          "bg-red-500/20 border border-red-500/50 text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 focus-visible:ring-destructive/40",
         outline:
-          "border bg-brand-main-950/10 shadow-xs hover:bg-brand-main-700 hover:text-white dark:bg-brand-main-950/30 dark:border-brand-main-600 dark:hover:border-brand-main-600",
+          "border border-brand-main-500 bg-brand-main-950/10 font-medium shadow-xs hover:bg-brand-main-700 hover:text-white dark:bg-brand-main-950/30 dark:border-brand-main-600 dark:hover:border-brand-main-600",
         secondary:
           "bg-brand-main-500 font-medium active:bg-brand-main-600 border border-brand-main-500 text-brand-main-50 hover:text-white hover:bg-brand-main-500",
         muted:
@@ -24,7 +24,7 @@ const buttonVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-auto px-4 py-1.5 has-[>svg]:px-3",
+        default: "px-3 py-1 has-[>svg]:px-2 text-sm",
         sm: "rounded gap-1.5 px-3 has-[>svg]:px-2.5",
         lg: "rounded px-6 has-[>svg]:px-4",
         xs: "rounded px-0.5 py-1 has-[>svg]:px-1.5",

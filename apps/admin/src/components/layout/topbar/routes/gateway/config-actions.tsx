@@ -109,8 +109,6 @@ export function GatewayConfigSaveActions() {
             )}
             <Button
                 variant="outline"
-                size="sm"
-                className="text-sm"
                 onClick={handleResetAll}
                 disabled={!hasAnyChanges || isResetting || isSaving}
             >
@@ -122,8 +120,6 @@ export function GatewayConfigSaveActions() {
                 Reset
             </Button>
             <Button
-                className="text-sm"
-                size="sm"
                 onClick={handleSaveAll}
                 disabled={!hasAnyChanges || isSaving || isResetting}
             >

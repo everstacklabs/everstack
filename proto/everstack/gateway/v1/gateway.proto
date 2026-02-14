@@ -200,6 +200,8 @@ message GatewayStatus {
   bool locked = 1;
   string lock_reason = 2;
   repeated FeatureStatus features = 3;
+  bool spend_blocked = 4;
+  string spend_blocked_reason = 5;
 }
 
 message FeatureStatus {

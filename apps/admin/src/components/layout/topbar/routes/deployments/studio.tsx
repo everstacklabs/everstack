@@ -45,11 +45,8 @@ function CreateWorkflowButton() {
     return (
         <Button
             variant="default"
-            size="sm"
-            className="text-sm"
             onClick={() => navigate({ to: '/deployments/studio/new' })}
         >
-            <Plus className="h-4 w-4" />
             Create workflow
         </Button>
     )

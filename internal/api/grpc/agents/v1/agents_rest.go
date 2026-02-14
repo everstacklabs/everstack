@@ -2,16 +2,23 @@ package v1
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	"github.com/everstacklabs/everstack/internal/cqrs"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/memory"
+	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -23,14 +30,36 @@ type sseEventSender struct {
 	flusher http.Flusher
 }
 
-func (s *sseEventSender) Send(msg *agentspb.AgentEvent) error {
-	data, err := protojson.MarshalOptions{UseProtoNames: false, EmitUnpopulated: false}.Marshal(msg)
+func (s *sseEventSender) Send(msg *agentspb.AgentEvent, rawData map[string]interface{}) error {
+	protoJSON, err := protojson.MarshalOptions{UseProtoNames: false, EmitUnpopulated: false}.Marshal(msg)
 	if err != nil {
 		logger.WithFields("event_type", msg.GetType(), "error", err.Error()).
 			Error("sse_sender: failed to marshal event")
 		return err
 	}
-	if _, err := fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", msg.GetType(), data); err != nil {
+
+	// If the runtime event carried a Data map (used by low-frequency events like
+	// sandbox.template.select and sandbox.port.expose), merge it into the JSON
+	// payload as a "data" key. protojson can't serialize it because AgentEvent
+	// proto has no such field.
+	var finalJSON []byte
+	if len(rawData) > 0 {
+		var merged map[string]interface{}
+		if err := json.Unmarshal(protoJSON, &merged); err != nil {
+			finalJSON = protoJSON // fall back to proto-only
+		} else {
+			merged["data"] = rawData
+			if out, err := json.Marshal(merged); err == nil {
+				finalJSON = out
+			} else {
+				finalJSON = protoJSON
+			}
+		}
+	} else {
+		finalJSON = protoJSON
+	}
+
+	if _, err := fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", msg.GetType(), finalJSON); err != nil {
 		logger.WithFields("event_type", msg.GetType(), "error", err.Error()).
 			Error("sse_sender: failed to write event")
 		return err
@@ -153,7 +182,7 @@ func (s *Server) handleSubscribeSessionEvents(w http.ResponseWriter, r *http.Req
 				return
 			}
 			protoEvent := runtimeEventToProto(&event)
-			if err := sender.Send(protoEvent); err != nil {
+			if err := sender.Send(protoEvent, event.Data); err != nil {
 				logger.WithFields("session_id", sessionID, "error", err.Error()).
 					Debug("subscribe_sse: send failed, client likely disconnected")
 				return
@@ -167,7 +196,7 @@ func (s *Server) handleSubscribeSessionEvents(w http.ResponseWriter, r *http.Req
 				select {
 				case event := <-eventCh:
 					protoEvent := runtimeEventToProto(&event)
-					_ = sender.Send(protoEvent)
+					_ = sender.Send(protoEvent, event.Data)
 				default:
 					return
 				}
@@ -292,6 +321,7 @@ func (s *Server) handleSandboxStatsSSE(w http.ResponseWriter, r *http.Request, p
 }
 
 // handleCreateSandbox creates a new sandbox instance via REST.
+// Supports template_id: when set, template config is used as base; individual fields override.
 func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 	if s.sandboxMgr == nil {
 		http.Error(w, `{"error":"sandbox feature is not enabled"}`, http.StatusServiceUnavailable)
@@ -299,14 +329,16 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	}
 
 	var body struct {
-		TenantID       string  `json:"tenant_id"`
-		SessionID      string  `json:"session_id"`
-		Image          string  `json:"image"`
-		CPULimit       float64 `json:"cpu_limit"`
-		MemoryMB       float64 `json:"memory_mb"`
-		DiskMB         float64 `json:"disk_mb"`
-		TimeoutSeconds float64 `json:"timeout_seconds"`
-		NetworkMode    string  `json:"network_mode"`
+		TenantID             string  `json:"tenant_id"`
+		SessionID            string  `json:"session_id"`
+		Image                string  `json:"image"`
+		CPULimit             float64 `json:"cpu_limit"`
+		MemoryMB             float64 `json:"memory_mb"`
+		DiskMB               float64 `json:"disk_mb"`
+		TimeoutSeconds       float64 `json:"timeout_seconds"`
+		NetworkMode          string  `json:"network_mode"`
+		IdleRetentionSeconds int     `json:"idle_retention_seconds"`
+		TemplateID           string  `json:"template_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, `{"error":"invalid JSON body"}`, http.StatusBadRequest)
@@ -319,8 +351,21 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	}
 	tenantID := body.TenantID
 
-	cfg := sandbox.DefaultSandboxConfig()
-	cfg.Enabled = true
+	// Start from template config if provided, otherwise use defaults
+	var cfg sandbox.SandboxConfig
+	if body.TemplateID != "" {
+		t := sandbox.GetTemplate(body.TemplateID)
+		if t == nil {
+			http.Error(w, `{"error":"unknown template: `+body.TemplateID+`"}`, http.StatusBadRequest)
+			return
+		}
+		cfg = sandbox.TemplateToSandboxConfig(t)
+	} else {
+		cfg = sandbox.DefaultSandboxConfig()
+		cfg.Enabled = true
+	}
+
+	// Override template defaults with any explicit request fields
 	if body.Image != "" {
 		cfg.Image = body.Image
 	}
@@ -340,8 +385,12 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	case "deny", "whitelist", "allow":
 		cfg.NetworkMode = body.NetworkMode
 	}
+	if body.IdleRetentionSeconds != 0 {
+		cfg.IdleRetentionSeconds = body.IdleRetentionSeconds
+	}
 
-	inst, err := s.sandboxMgr.GetOrCreate(r.Context(), sessionID, tenantID, cfg)
+	createCtx := context.WithoutCancel(r.Context())
+	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("handleCreateSandbox: failed to create sandbox")
 		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
@@ -365,6 +414,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 
 // handleCreateSandboxConnect handles CreateSandbox via ConnectRPC-style JSON.
 // Request body uses camelCase keys (ConnectRPC JSON convention).
+// Supports template_id: when set, template config is used as base; individual fields override.
 func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Request) {
 	if s.sandboxMgr == nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -374,14 +424,16 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	}
 
 	var body struct {
-		TenantID       string  `json:"tenantId"`
-		SessionID      string  `json:"sessionId"`
-		Image          string  `json:"image"`
-		CpuLimit       float64 `json:"cpuLimit"`
-		MemoryMb       float64 `json:"memoryMb"`
-		DiskMb         float64 `json:"diskMb"`
-		TimeoutSeconds float64 `json:"timeoutSeconds"`
-		NetworkMode    string  `json:"networkMode"`
+		TenantID             string  `json:"tenantId"`
+		SessionID            string  `json:"sessionId"`
+		Image                string  `json:"image"`
+		CpuLimit             float64 `json:"cpuLimit"`
+		MemoryMb             float64 `json:"memoryMb"`
+		DiskMb               float64 `json:"diskMb"`
+		TimeoutSeconds       float64 `json:"timeoutSeconds"`
+		NetworkMode          string  `json:"networkMode"`
+		IdleRetentionSeconds int     `json:"idleRetentionSeconds"`
+		TemplateID           string  `json:"templateId"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -396,8 +448,23 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	}
 	tenantID := body.TenantID
 
-	cfg := sandbox.DefaultSandboxConfig()
-	cfg.Enabled = true
+	// Start from template config if provided, otherwise use defaults
+	var cfg sandbox.SandboxConfig
+	if body.TemplateID != "" {
+		t := sandbox.GetTemplate(body.TemplateID)
+		if t == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"code": "invalid_argument", "message": "unknown template: " + body.TemplateID})
+			return
+		}
+		cfg = sandbox.TemplateToSandboxConfig(t)
+	} else {
+		cfg = sandbox.DefaultSandboxConfig()
+		cfg.Enabled = true
+	}
+
+	// Override template defaults with any explicit request fields
 	if body.Image != "" {
 		cfg.Image = body.Image
 	}
@@ -417,8 +484,14 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	case "deny", "whitelist", "allow":
 		cfg.NetworkMode = body.NetworkMode
 	}
+	if body.IdleRetentionSeconds != 0 {
+		cfg.IdleRetentionSeconds = body.IdleRetentionSeconds
+	}
 
-	inst, err := s.sandboxMgr.GetOrCreate(r.Context(), sessionID, tenantID, cfg)
+	// Use a detached context so container creation completes even if the
+	// HTTP client disconnects (e.g. browser navigates away).
+	createCtx := context.WithoutCancel(r.Context())
+	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("handleCreateSandboxConnect: failed to create sandbox")
 		w.Header().Set("Content-Type", "application/json")
@@ -451,4 +524,562 @@ func (s *Server) HandleSandboxLogsHTTP(w http.ResponseWriter, r *http.Request) {
 // (bypassing the /v1 grpc-gateway middleware chain that requires API keys).
 func (s *Server) HandleSandboxStatsHTTP(w http.ResponseWriter, r *http.Request) {
 	s.handleSandboxStatsSSE(w, r, mux.Vars(r))
+}
+
+// handleMemorySetupGateway handles the memory setup endpoint via grpc-gateway.
+func (s *Server) handleMemorySetupGateway(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	s.handleSetupMemoryConnect(w, r)
+}
+
+// handleRecreateSandboxConnect recreates a sandbox from an expired instance's config.
+func (s *Server) handleRecreateSandboxConnect(w http.ResponseWriter, r *http.Request) {
+	if s.sandboxMgr == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"code": "unavailable", "message": "sandbox feature is not enabled"})
+		return
+	}
+
+	var body struct {
+		TenantID  string `json:"tenantId"`
+		SandboxID string `json:"sandboxId"`
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"code": "invalid_argument", "message": "invalid JSON body"})
+		return
+	}
+
+	if body.SandboxID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"code": "invalid_argument", "message": "sandboxId is required"})
+		return
+	}
+
+	// Resolve tenant ID
+	tenantID := body.TenantID
+	if tenantID == "" {
+		tenantID = contextkeys.GetTenantID(r.Context())
+	}
+	if tenantID == "" {
+		tenantID = contextkeys.ExtractTenantID(r.Context())
+	}
+
+	// Load the expired instance's config from DB
+	cfg, _, err := s.sandboxMgr.GetInstanceConfig(r.Context(), body.SandboxID)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"code": "not_found", "message": err.Error()})
+		return
+	}
+
+	// Generate a new session ID if not provided
+	sessionID := body.SessionID
+	if sessionID == "" {
+		sessionID = "manual_" + uuid.New().String()
+	}
+
+	// Build sandbox config from the stored instance config
+	sandboxCfg := sandbox.SandboxConfig{
+		Enabled:        true,
+		Image:          cfg.Image,
+		CPULimit:       cfg.CPULimit,
+		MemoryMB:       cfg.MemoryMB,
+		DiskMB:         cfg.DiskMB,
+		TimeoutSeconds: cfg.TimeoutSeconds,
+		NetworkMode:    string(cfg.NetworkMode),
+		AllowedHosts:   cfg.AllowedHosts,
+		EnvVars:        cfg.EnvVars,
+	}
+
+	recreateCtx := context.WithoutCancel(r.Context())
+	inst, err := s.sandboxMgr.GetOrCreate(recreateCtx, sessionID, tenantID, sandboxCfg)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Error("handleRecreateSandbox: failed to recreate sandbox")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"code": "internal", "message": err.Error()})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"id":          inst.ID,
+		"sessionId":   sessionID,
+		"tenantId":    tenantID,
+		"containerId": inst.ContainerID,
+		"status":      string(inst.Status),
+		"backend":     inst.Backend,
+		"image":       inst.Config.Image,
+		"createdAt":   inst.CreatedAt.Format(time.RFC3339),
+		"expiresAt":   inst.ExpiresAt.Format(time.RFC3339),
+	})
+}
+
+// handleListSandboxTemplatesConnect returns the code-defined template catalog.
+func (s *Server) handleListSandboxTemplatesConnect(w http.ResponseWriter, _ *http.Request) {
+	templates := sandbox.ListTemplates()
+	out := make([]map[string]interface{}, 0, len(templates))
+	for _, t := range templates {
+		out = append(out, templateToJSON(t))
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"templates": out,
+	})
+}
+
+// handleGetSandboxTemplateConnect returns a single template by ID or slug.
+func (s *Server) handleGetSandboxTemplateConnect(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		TemplateID string `json:"templateId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"code": "invalid_argument", "message": "invalid JSON body"})
+		return
+	}
+
+	t := sandbox.GetTemplate(body.TemplateID)
+	if t == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"code": "not_found", "message": "template not found"})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"template": templateToJSON(*t),
+	})
+}
+
+// handleListSandboxTemplatesGateway handles the REST GET /v1/sandbox/templates endpoint.
+func (s *Server) handleListSandboxTemplatesGateway(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
+	templates := sandbox.ListTemplates()
+	out := make([]map[string]interface{}, 0, len(templates))
+	for _, t := range templates {
+		out = append(out, templateToJSON(t))
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"templates": out,
+	})
+}
+
+// handleGetSandboxTemplateGateway handles the REST GET /v1/sandbox/templates/{template_id} endpoint.
+func (s *Server) handleGetSandboxTemplateGateway(w http.ResponseWriter, _ *http.Request, pathParams map[string]string) {
+	templateID := pathParams["template_id"]
+	t := sandbox.GetTemplate(templateID)
+	if t == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": "template not found"})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"template": templateToJSON(*t),
+	})
+}
+
+func templateToJSON(t sandbox.Template) map[string]interface{} {
+	m := map[string]interface{}{
+		"id":             t.ID,
+		"name":           t.Name,
+		"slug":           t.Slug,
+		"description":    t.Description,
+		"icon":           t.Icon,
+		"iconColor":      t.IconColor,
+		"image":          t.Image,
+		"cpuLimit":       t.CPULimit,
+		"memoryMb":       t.MemoryMB,
+		"diskMb":         t.DiskMB,
+		"timeoutSeconds": t.TimeoutSecs,
+		"networkMode":    t.NetworkMode,
+		"workDir":        t.WorkDir,
+	}
+	if len(t.EnvVars) > 0 {
+		m["envVars"] = t.EnvVars
+	}
+	if len(t.Tags) > 0 {
+		m["tags"] = t.Tags
+	}
+	return m
+}
+
+// handleSandboxEventsSSE streams sandbox lifecycle events as SSE.
+// Queries initial events from DB, then polls for new events every 2s.
+func (s *Server) handleSandboxEventsSSE(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+	sandboxID := pathParams["sandbox_id"]
+	if sandboxID == "" {
+		http.Error(w, `{"error":"sandbox_id is required"}`, http.StatusBadRequest)
+		return
+	}
+
+	if s.sandboxMgr == nil {
+		http.Error(w, `{"error":"sandbox feature is not enabled"}`, http.StatusServiceUnavailable)
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, `{"error":"streaming not supported"}`, http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher.Flush()
+
+	db := s.sandboxMgr.DB()
+	if db == nil {
+		errData, _ := json.Marshal(map[string]string{"error": "database not available"})
+		fmt.Fprintf(w, "event: error\ndata: %s\n\n", errData)
+		flusher.Flush()
+		return
+	}
+
+	var lastID int64
+
+	// Send initial batch
+	var events []sandbox.SandboxEvent
+	const initialQ = `SELECT * FROM everstack.sandbox_events WHERE sandbox_id = $1 ORDER BY created_at ASC LIMIT 200`
+	if err := db.SelectContext(r.Context(), &events, initialQ, sandboxID); err == nil {
+		for _, e := range events {
+			data, _ := json.Marshal(e)
+			fmt.Fprintf(w, "event: sandbox_event\ndata: %s\n\n", data)
+			if e.ID > lastID {
+				lastID = e.ID
+			}
+		}
+		flusher.Flush()
+	}
+
+	// Poll for new events every 2s
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			var newEvents []sandbox.SandboxEvent
+			const pollQ = `SELECT * FROM everstack.sandbox_events WHERE sandbox_id = $1 AND id > $2 ORDER BY created_at ASC LIMIT 50`
+			if err := db.SelectContext(r.Context(), &newEvents, pollQ, sandboxID, lastID); err != nil {
+				continue
+			}
+			for _, e := range newEvents {
+				data, _ := json.Marshal(e)
+				fmt.Fprintf(w, "event: sandbox_event\ndata: %s\n\n", data)
+				if e.ID > lastID {
+					lastID = e.ID
+				}
+			}
+			if len(newEvents) > 0 {
+				flusher.Flush()
+			}
+		}
+	}
+}
+
+// HandleSandboxEventsHTTP wraps handleSandboxEventsSSE for direct HTTP handler registration.
+func (s *Server) HandleSandboxEventsHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handleSandboxEventsSSE(w, r, mux.Vars(r))
+}
+
+// handleSetupMemoryConnect handles SetupMemory via ConnectRPC-style JSON.
+// It idempotently sets up the pgvector extension and wires the memory backend.
+func (s *Server) handleSetupMemoryConnect(w http.ResponseWriter, r *http.Request) {
+	if s.db == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"code": "unavailable", "message": "database not available"})
+		return
+	}
+
+	if err := memory.EnsurePgVector(r.Context(), s.db); err != nil {
+		logger.WithFields("error", err.Error()).Error("handleSetupMemory: pgvector setup failed")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{
+			"code":    "internal",
+			"message": err.Error(),
+		})
+		return
+	}
+
+	// Create the store and wire it up if not already done
+	if s.memoryStore == nil {
+		memStore, err := memory.NewPgVectorStore(s.db)
+		if err != nil {
+			logger.WithFields("error", err.Error()).Error("handleSetupMemory: store creation failed")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{
+				"code":    "internal",
+				"message": err.Error(),
+			})
+			return
+		}
+
+		// Create embedder using the engine's registry/router
+		if s.engine != nil {
+			memEmbedder := memory.NewEmbedder(s.engine.GetRegistry(), s.engine.GetRouter())
+			s.SetMemoryBackend(memStore, memEmbedder)
+		} else {
+			s.memoryStore = memStore
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success": true,
+		"message": "pgvector memory backend initialized",
+		"backend": "pgvector",
+	})
+}
+
+// HandleSubmitUserInputHTTP wraps handleSubmitUserInput for direct HTTP handler registration
+// (bypassing the /v1 grpc-gateway middleware chain that requires API keys).
+func (s *Server) HandleSubmitUserInputHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handleSubmitUserInput(w, r, mux.Vars(r))
+}
+
+// HandleStopSessionTurnHTTP wraps handleStopSessionTurn for direct HTTP handler registration.
+func (s *Server) HandleStopSessionTurnHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handleStopSessionTurn(w, r, mux.Vars(r))
+}
+
+// handleSubmitUserInput handles POST /v1/agents/sessions/{session_id}/user-input
+// to deliver a user's response to a pending ask_user tool call.
+func (s *Server) handleSubmitUserInput(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+	if s.sessionMgr == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"error": "agent session manager not initialized"})
+		return
+	}
+
+	var body struct {
+		InputID string `json:"input_id"`
+		Text    string `json:"text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON body"})
+		return
+	}
+
+	if body.InputID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "input_id is required"})
+		return
+	}
+
+	if err := s.sessionMgr.SubmitUserInput(r.Context(), body.InputID, body.Text); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success":  true,
+		"input_id": body.InputID,
+	})
+}
+
+// handleListSandboxFiles lists directory contents inside a sandbox for file-mention support.
+// GET /v1/sandbox/{session_id}/files?path=/repo
+func (s *Server) handleListSandboxFiles(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+	if s.sandboxMgr == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": map[string]string{"code": "unavailable", "message": "sandbox feature is not enabled"},
+		})
+		return
+	}
+
+	sessionID := pathParams["session_id"]
+	if sessionID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": map[string]string{"code": "invalid_argument", "message": "session_id is required"},
+		})
+		return
+	}
+
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		path = "/"
+	}
+
+	// Path validation
+	path = filepath.Clean(path)
+	if !strings.HasPrefix(path, "/") {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": map[string]string{"code": "invalid_argument", "message": "path must be absolute"},
+		})
+		return
+	}
+
+	// Enforce root allowlist: only /repo, /workspace, or subpaths thereof
+	allowedRoots := []string{"/repo", "/workspace"}
+	allowed := false
+	for _, root := range allowedRoots {
+		if path == root || strings.HasPrefix(path, root+"/") {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": map[string]string{"code": "invalid_argument", "message": "path must be under /repo or /workspace"},
+		})
+		return
+	}
+
+	// Note: This is a pre-registered route that bypasses gRPC-gateway middleware,
+	// so CQRS context is not available. We rely on sandboxMgr.ListFiles to validate
+	// the session (returns "no sandbox for session" if invalid), matching the pattern
+	// used by handleSandboxLogsSSE and handleSandboxStatsSSE.
+	files, err := s.sandboxMgr.ListFiles(r.Context(), sessionID, path)
+	if err != nil {
+		if strings.Contains(err.Error(), "no sandbox for session") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"error": map[string]string{"code": "not_found", "message": err.Error()},
+			})
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": map[string]string{"code": "internal", "message": err.Error()},
+		})
+		return
+	}
+
+	// Map to camelCase response
+	filesJSON := make([]map[string]interface{}, 0, len(files))
+	for _, f := range files {
+		filesJSON = append(filesJSON, map[string]interface{}{
+			"name":  f.Name,
+			"path":  f.Path,
+			"size":  f.Size,
+			"isDir": f.IsDir,
+		})
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"path":  path,
+		"files": filesJSON,
+	})
+}
+
+// HandleSandboxFilesHTTP wraps handleListSandboxFiles for direct HTTP handler registration
+// (bypassing the /v1 grpc-gateway middleware chain that requires API keys).
+func (s *Server) HandleSandboxFilesHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handleListSandboxFiles(w, r, mux.Vars(r))
+}
+
+// handleStopSessionTurn handles POST /v1/agents/sessions/{session_id}/turns/stop.
+// It interrupts the active turn without cancelling/completing the session.
+func (s *Server) handleStopSessionTurn(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+	if s.sessionMgr == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"error": "agent session manager not initialized"})
+		return
+	}
+
+	sessionID := pathParams["session_id"]
+	if sessionID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "session_id is required"})
+		return
+	}
+
+	var body struct {
+		TenantID string `json:"tenant_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	if body.TenantID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "tenant_id is required"})
+		return
+	}
+
+	sys, err := cqrs.GetSystemFromContext(r.Context())
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "CQRS system not available"})
+		return
+	}
+
+	// Ensure the session exists for the caller's tenant before interrupting.
+	sessionQ := agentsquery.NewGetSessionByIDQuery(sessionID, body.TenantID)
+	sessionRes, err := sys.QueryBus.Execute(r.Context(), sessionQ)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	if sessionRes == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": "session not found"})
+		return
+	}
+
+	if err := s.sessionMgr.InterruptSession(sessionID); err != nil {
+		// Idempotent/no-op when nothing is actively running.
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "no active turn to stop",
+		})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success": true,
+		"message": "active turn interrupted",
+	})
 }

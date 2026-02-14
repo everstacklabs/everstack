@@ -144,6 +144,7 @@ server:
     cert: "" # MF_TLS_CERT
   cors:
     enabled: true # MF_CORS_ENABLED
+    allow_credentials: true
     allowed_origins:
       - "http://localhost:3000"
       - "http://localhost:4321"
@@ -169,6 +170,7 @@ server:
       - "x-grpc-web"
       - "x-requested-with"
       - "Cookie"
+      - "Access-Control-Allow-Credentials"
   security:
     api_key_hash_secret: "YOUR_VALUE"
   custom_headers:

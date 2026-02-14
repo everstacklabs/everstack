@@ -1,7 +1,9 @@
+import { useEffect } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useSession_ } from '@/hooks/deployments/use-agents'
 import { SessionTimeline } from '@/components/deployments/agents'
 import { Loader } from '@everstack/ui/components'
+import { useAgentSessionStore } from '@/stores/agent-session-store'
 
 export const Route = createFileRoute('/deployments/agents/sessions/$sessionId')({
     component: SessionDetailPage,
@@ -10,6 +12,15 @@ export const Route = createFileRoute('/deployments/agents/sessions/$sessionId')(
 function SessionDetailPage() {
     const { sessionId } = Route.useParams()
     const { data: session, isLoading, error } = useSession_(sessionId)
+
+    // Clean up store entry when leaving the page, not on terminal status.
+    // Removing the session entry while the async CQRS projection hasn't
+    // finished writing turns to the read-model causes history to appear lost.
+    useEffect(() => {
+        return () => {
+            useAgentSessionStore.getState().removeSession(sessionId)
+        }
+    }, [sessionId])
 
     if (isLoading) {
         return (

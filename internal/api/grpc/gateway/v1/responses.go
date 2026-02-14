@@ -9,8 +9,14 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cacheexec"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // responseStore is an in-memory store for responses.
@@ -87,7 +93,15 @@ func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewa
 
 // handleStreamingResponse handles streaming Responses API using native provider.
 func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.ResponsesProvider, req gw.CreateResponseRequest, stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
+	var streamUsage *gw.ResponseUsage
+	var streamModel string
 	err := provider.CreateResponseStream(ctx, req, func(resp gw.CreateResponseResponse) error {
+		if resp.Usage != nil {
+			streamUsage = resp.Usage
+		}
+		if resp.Model != "" {
+			streamModel = resp.Model
+		}
 		protoResp := convertResponseToProto(&resp)
 		if err := stream.Send(protoResp); err != nil {
 			return err
@@ -97,14 +111,60 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err)
 	}
+
+	// Record usage metrics from the final streaming chunk
+	if streamUsage != nil {
+		providerName := s.getProviderForModel(streamModel)
+		costDetails := metrics.CalculateCost(providerName, streamModel, streamUsage.InputTokens, streamUsage.OutputTokens, 0)
+		s.recordUsageMetrics(
+			int64(streamUsage.InputTokens),
+			int64(streamUsage.OutputTokens),
+			costDetails.EstimatedUSD,
+			0, false,
+		)
+	}
 	return nil
 }
 
 // handleUnaryResponse handles non-streaming Responses API.
 func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesProvider, req gw.CreateResponseRequest, stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
-	resp, err := provider.CreateResponse(ctx, req)
+	resp, cacheOutcome, err := cacheexec.ExecuteResponseWithCacheOutcome(ctx, req,
+		func(callCtx context.Context, callReq gw.CreateResponseRequest) (gw.CreateResponseResponse, error) {
+			return provider.CreateResponse(callCtx, callReq)
+		},
+	)
+	annotateResponsesCacheTrace(ctx, cacheOutcome, req.Model)
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err)
+	}
+	cacheType := "miss"
+	if cacheOutcome.Hit {
+		cacheType = cacheOutcome.HitType
+	}
+	logger.WithFields(
+		"model", resp.Model,
+		"cache_hit", cacheOutcome.Hit,
+		"cache_type", cacheType,
+		"cache_stored", cacheOutcome.Stored,
+		"semantic_stored", cacheOutcome.SemanticStored,
+	).Debug("gateway: responses unary cache outcome")
+
+	// Record usage metrics
+	if resp.Usage != nil {
+		providerName := s.getProviderForModel(resp.Model)
+		costDetails := metrics.CalculateCost(providerName, resp.Model, resp.Usage.InputTokens, resp.Usage.OutputTokens, 0)
+		estimatedCost := costDetails.EstimatedUSD
+		cacheSavings := 0.0
+		if cacheOutcome.Hit {
+			estimatedCost = 0
+			cacheSavings = costDetails.EstimatedUSD
+		}
+		s.recordUsageMetrics(
+			int64(resp.Usage.InputTokens),
+			int64(resp.Usage.OutputTokens),
+			estimatedCost,
+			cacheSavings, cacheOutcome.Hit,
+		)
 	}
 
 	// Store the response
@@ -123,6 +183,20 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 
 	// Convert inputs to chat messages
 	messages := s.convertInputsToMessages(req)
+
+	// If previous_response_id is provided, hydrate prior assistant messages so
+	// the fallback loop can continue the same thread.
+	if req.PreviousResponseID != "" {
+		if prev, ok := globalResponseStore.Get(req.PreviousResponseID); ok && prev != nil {
+			previousMessages := responseOutputToMessages(prev.Output)
+			if len(previousMessages) > 0 {
+				messages = append(previousMessages, messages...)
+			}
+		} else {
+			logger.WithFields("previous_response_id", req.PreviousResponseID).
+				Debug("gateway: previous response not found in in-memory store")
+		}
+	}
 
 	// Add system instructions if provided
 	if req.Instructions != "" {
@@ -146,22 +220,30 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 			TopP:        req.TopP,
 			MaxTokens:   req.MaxOutputTokens,
 		},
-		Stream:     req.Stream,
+		// The fallback loop uses unary provider.Chat calls internally.
+		Stream:     false,
 		ToolChoice: req.ToolChoice,
 	}
 
+	// Apply configurable conversation truncation for the fallback agentic loop.
+	// This prevents unbounded context growth when tools append extra messages.
+	maxHistoryMessages := resolveResponseHistoryLimit(req.Truncation)
+
 	// Create initial response
 	response := &gw.CreateResponseResponse{
-		ID:              responseID,
-		Object:          "response",
-		CreatedAt:       createdAt,
-		Status:          "in_progress",
-		Model:           req.Model,
-		Output:          []gw.ResponseOutputItem{},
-		Metadata:        req.Metadata,
-		Temperature:     req.Temperature,
-		TopP:            req.TopP,
-		MaxOutputTokens: req.MaxOutputTokens,
+		ID:                 responseID,
+		Object:             "response",
+		CreatedAt:          createdAt,
+		Status:             "in_progress",
+		Model:              req.Model,
+		Output:             []gw.ResponseOutputItem{},
+		Metadata:           req.Metadata,
+		Temperature:        req.Temperature,
+		TopP:               req.TopP,
+		MaxOutputTokens:    req.MaxOutputTokens,
+		PreviousResponseID: req.PreviousResponseID,
+		Truncation:         req.Truncation,
+		Reasoning:          req.Reasoning,
 	}
 
 	// Send initial in_progress event
@@ -172,8 +254,12 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	// Execute the agentic loop
 	maxIterations := 10 // Prevent infinite loops
 	for i := 0; i < maxIterations; i++ {
+		if maxHistoryMessages > 0 {
+			chatReq.Messages = truncateChatHistory(chatReq.Messages, maxHistoryMessages)
+		}
+
 		// Call the chat completion
-		chatResp, err := s.processChatCompletionInternal(ctx, chatReq)
+		chatResp, cacheHit, err := s.processChatCompletionInternal(ctx, chatReq)
 		if err != nil {
 			response.Status = "failed"
 			response.Error = &gw.ResponseError{
@@ -182,6 +268,24 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 			}
 			globalResponseStore.Set(responseID, response)
 			return stream.Send(convertResponseToProto(response))
+		}
+
+		// Record usage metrics for this agentic loop iteration
+		if chatResp.Usage.PromptTokens > 0 || chatResp.Usage.CompletionTokens > 0 {
+			iterProvider := s.getProviderForModel(chatResp.Model)
+			iterCost := metrics.CalculateCost(iterProvider, chatResp.Model, chatResp.Usage.PromptTokens, chatResp.Usage.CompletionTokens, 0)
+			estimatedCost := iterCost.EstimatedUSD
+			cacheSavings := 0.0
+			if cacheHit {
+				estimatedCost = 0
+				cacheSavings = iterCost.EstimatedUSD
+			}
+			s.recordUsageMetrics(
+				int64(chatResp.Usage.PromptTokens),
+				int64(chatResp.Usage.CompletionTokens),
+				estimatedCost,
+				cacheSavings, cacheHit,
+			)
 		}
 
 		// Check if we have tool calls to execute
@@ -283,18 +387,134 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 }
 
 // processChatCompletionInternal is a wrapper to call the internal chat completion.
-func (s *Server) processChatCompletionInternal(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	provider, route, err := s.router.ResolveWithContext(ctx, req.Model)
+func (s *Server) processChatCompletionInternal(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, bool, error) {
+	resp, cacheOutcome, err := cacheexec.ExecuteChatWithCacheOutcome(ctx, req,
+		func(callCtx context.Context, callReq gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+			provider, route, resolveErr := s.router.ResolveWithContext(callCtx, callReq.Model)
+			if resolveErr != nil {
+				return gw.ChatCompletionResponse{}, resolveErr
+			}
+
+			// Update model to actual model if aliased.
+			if route.ModelName != "" {
+				callReq.Model = route.ModelName
+			}
+
+			return provider.Chat(callCtx, callReq)
+		},
+	)
+	annotateResponsesCacheTrace(ctx, cacheOutcome, req.Model)
 	if err != nil {
-		return gw.ChatCompletionResponse{}, err
+		return gw.ChatCompletionResponse{}, false, err
+	}
+	cacheType := "miss"
+	if cacheOutcome.Hit {
+		cacheType = cacheOutcome.HitType
+	}
+	logger.WithFields(
+		"model", resp.Model,
+		"cache_hit", cacheOutcome.Hit,
+		"cache_type", cacheType,
+		"cache_stored", cacheOutcome.Stored,
+		"semantic_stored", cacheOutcome.SemanticStored,
+	).Debug("gateway: responses fallback chat cache outcome")
+	return resp, cacheOutcome.Hit, nil
+}
+
+func annotateResponsesCacheTrace(ctx context.Context, outcome cacheexec.CacheOutcome, model string) {
+	span := trace.SpanFromContext(ctx)
+	if span == nil || !span.SpanContext().IsValid() {
+		return
 	}
 
-	// Update model to actual model if aliased
-	if route.ModelName != "" {
-		req.Model = route.ModelName
+	telemetry.AddSpanEvent(span, attrs.EventCacheLookupStart,
+		attribute.String(attrs.LLMRequestModel, model),
+	)
+
+	cacheType := "none"
+	if outcome.Hit {
+		cacheType = outcome.HitType
+	}
+	attrs.SetCacheMetadata(span, outcome.Hit, "")
+	attrs.SetCacheLookup(span, cacheType, outcome.Hit, 0, 0)
+
+	if outcome.Hit {
+		telemetry.AddSpanEvent(span, attrs.EventCacheLookupHit,
+			attribute.String(attrs.CacheType, cacheType),
+			attribute.Bool(attrs.CacheHit, true),
+		)
+	} else {
+		telemetry.AddSpanEvent(span, attrs.EventCacheLookupMiss,
+			attribute.Bool(attrs.CacheHit, false),
+		)
 	}
 
-	return provider.Chat(ctx, req)
+	if outcome.Stored {
+		telemetry.AddSpanEvent(span, attrs.EventCacheStoreStart,
+			attribute.String(attrs.CacheType, "exact"),
+		)
+		attrs.SetCacheStore(span, "exact", 0, 0, 0)
+		telemetry.AddSpanEvent(span, attrs.EventCacheStoreComplete,
+			attribute.String(attrs.CacheType, "exact"),
+		)
+		if outcome.SemanticStored {
+			telemetry.AddSpanEvent(span, attrs.EventCacheStoreStart,
+				attribute.String(attrs.CacheType, "semantic"),
+			)
+			telemetry.AddSpanEvent(span, attrs.EventCacheStoreComplete,
+				attribute.String(attrs.CacheType, "semantic"),
+			)
+		}
+	}
+}
+
+func resolveResponseHistoryLimit(truncation *gw.TruncationStrategy) int {
+	// Default guard for fallback loop.
+	limit := 100
+	if truncation == nil {
+		return limit
+	}
+
+	if truncation.Type == "disabled" {
+		return 0
+	}
+	if truncation.LastMessages > 0 {
+		return truncation.LastMessages
+	}
+	return limit
+}
+
+func truncateChatHistory(messages []gw.Message, maxMessages int) []gw.Message {
+	if maxMessages <= 0 || len(messages) <= maxMessages {
+		return messages
+	}
+
+	tail := messages[len(messages)-maxMessages+1:]
+	if len(messages) > 0 && messages[0].Role == gw.RoleSystem {
+		truncated := make([]gw.Message, 0, maxMessages)
+		truncated = append(truncated, messages[0])
+		truncated = append(truncated, tail...)
+		return truncated
+	}
+	return messages[len(messages)-maxMessages:]
+}
+
+func responseOutputToMessages(items []gw.ResponseOutputItem) []gw.Message {
+	msgs := make([]gw.Message, 0, len(items))
+	for _, item := range items {
+		if item.Type != "message" || len(item.Content) == 0 {
+			continue
+		}
+		role := item.Role
+		if role == "" {
+			role = gw.RoleAssistant
+		}
+		msgs = append(msgs, gw.Message{
+			Role:    role,
+			Content: item.Content,
+		})
+	}
+	return msgs
 }
 
 // convertInputsToMessages converts ResponseInputs to chat Messages.

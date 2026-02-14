@@ -232,6 +232,9 @@ export function AgentMarkdown({
                 components={{
                     pre: (props) => <PreRenderer {...props} isStreaming={isStreaming} />,
                     code: CodeRenderer,
+                    a: ({ node: _, ...props }) => (
+                        <a {...props} target="_blank" rel="noopener noreferrer" />
+                    ),
                 }}
             >
                 {children}

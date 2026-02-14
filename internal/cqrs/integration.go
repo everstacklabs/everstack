@@ -232,6 +232,7 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			// Sandbox query handlers
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSandboxInstancesQueryHandler(db))
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSandboxExecutionsQueryHandler(db))
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSandboxEventsQueryHandler(db))
 			// Spawn tree query handlers
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewGetSpawnTreeQueryHandler(db))
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSpawnNodesQueryHandler(db))

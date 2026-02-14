@@ -38,13 +38,39 @@ func (p *Provider) Name() string {
 
 // Wire types for Cohere API v2
 type cohereMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string            `json:"role"`
+	Content    string            `json:"content,omitempty"`
+	ToolCallID string            `json:"tool_call_id,omitempty"`
+	ToolCalls  []cohereToolCall  `json:"tool_calls,omitempty"`
+	ToolPlan   string            `json:"tool_plan,omitempty"`
+}
+
+type cohereToolCall struct {
+	ID       string              `json:"id"`
+	Type     string              `json:"type"`
+	Function cohereToolCallFunc  `json:"function"`
+}
+
+type cohereToolCallFunc struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type cohereToolDef struct {
+	Type     string             `json:"type"`
+	Function cohereToolFuncDef  `json:"function"`
+}
+
+type cohereToolFuncDef struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description,omitempty"`
+	Parameters  map[string]interface{} `json:"parameters,omitempty"`
 }
 
 type cohereChatReq struct {
 	Model       string          `json:"model"`
 	Messages    []cohereMessage `json:"messages"`
+	Tools       []cohereToolDef `json:"tools,omitempty"`
 	Temperature float64         `json:"temperature,omitempty"`
 	MaxTokens   int             `json:"max_tokens,omitempty"`
 	Stream      bool            `json:"stream,omitempty"`
@@ -53,8 +79,10 @@ type cohereChatReq struct {
 type cohereChatResp struct {
 	ID      string `json:"id"`
 	Message struct {
-		Role    string      `json:"role"`
-		Content interface{} `json:"content"` // Can be string or array
+		Role      string           `json:"role"`
+		Content   interface{}      `json:"content"`
+		ToolCalls []cohereToolCall `json:"tool_calls,omitempty"`
+		ToolPlan  string           `json:"tool_plan,omitempty"`
 	} `json:"message"`
 	Usage struct {
 		Tokens struct {
@@ -66,40 +94,13 @@ type cohereChatResp struct {
 
 // Chat sends a chat completion request to Cohere
 func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	// Transform gateway request to Cohere format
-	messages := make([]cohereMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
-		for _, c := range m.Content {
-			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
-				break
-			}
-		}
-		// Map gateway roles to Cohere roles
-		var cohereRole string
-		switch m.Role {
-		case gw.RoleSystem:
-			cohereRole = "system"
-		case gw.RoleUser:
-			cohereRole = "user"
-		case gw.RoleAssistant:
-			cohereRole = "assistant"
-		case gw.RoleFunction, gw.RoleTool:
-			cohereRole = "tool"
-		default:
-			cohereRole = "user"
-		}
-
-		messages = append(messages, cohereMessage{
-			Role:    cohereRole,
-			Content: textContent,
-		})
-	}
+	messages := convertMessages(req.Messages)
+	tools := convertTools(req.Tools)
 
 	cohereReq := cohereChatReq{
 		Model:    req.Model,
 		Messages: messages,
+		Tools:    tools,
 	}
 
 	if req.Sampling.Temperature > 0 {
@@ -137,41 +138,36 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		return gw.ChatCompletionResponse{}, err
 	}
 
-	// Handle content that can be string or array or object
-	var contentText string
-	switch content := cohereResp.Message.Content.(type) {
-	case string:
-		contentText = content
-	case []interface{}:
-		// If content is an array, process each item
-		var parts []string
-		for _, item := range content {
-			switch itemTyped := item.(type) {
-			case string:
-				parts = append(parts, itemTyped)
-			case map[string]interface{}:
-				if text, ok := itemTyped["text"].(string); ok {
-					parts = append(parts, text)
-				}
-			default:
-				parts = append(parts, fmt.Sprintf("%v", item))
-			}
-		}
-		contentText = strings.Join(parts, "")
-	case map[string]interface{}:
-		// If content is an object, extract text field
-		if text, ok := content["text"].(string); ok {
-			contentText = text
-		} else {
-			contentText = fmt.Sprintf("%v", content)
-		}
-	default:
-		contentText = fmt.Sprintf("%v", content)
+	contentText := extractContentText(cohereResp.Message.Content)
+
+	// Convert tool calls from response
+	var toolCalls []gw.ToolCall
+	for _, tc := range cohereResp.Message.ToolCalls {
+		toolCalls = append(toolCalls, gw.ToolCall{
+			ID:   tc.ID,
+			Type: tc.Type,
+			Function: gw.ToolCallFunction{
+				Name:      tc.Function.Name,
+				Arguments: tc.Function.Arguments,
+			},
+		})
+	}
+
+	msg := gw.Message{
+		Role:      gw.RoleAssistant,
+		Content:   []gw.ContentPart{{Type: "text", Text: strPtr(contentText)}},
+		ToolCalls: toolCalls,
+	}
+
+	finishReason := "stop"
+	if len(toolCalls) > 0 {
+		finishReason = "tool_calls"
 	}
 
 	choice := gw.Choice{
-		Index:   0,
-		Message: gw.NewMessage(gw.RoleAssistant, gw.Text(contentText)),
+		Index:        0,
+		Message:      msg,
+		FinishReason: finishReason,
 	}
 
 	usage := gw.Usage{
@@ -185,40 +181,13 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 // ChatStream implements streaming for Cohere
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	// Transform gateway request to Cohere format
-	messages := make([]cohereMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
-		for _, c := range m.Content {
-			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
-				break
-			}
-		}
-		// Map gateway roles to Cohere roles
-		var cohereRole string
-		switch m.Role {
-		case gw.RoleSystem:
-			cohereRole = "system"
-		case gw.RoleUser:
-			cohereRole = "user"
-		case gw.RoleAssistant:
-			cohereRole = "assistant"
-		case gw.RoleFunction, gw.RoleTool:
-			cohereRole = "tool"
-		default:
-			cohereRole = "user"
-		}
-
-		messages = append(messages, cohereMessage{
-			Role:    cohereRole,
-			Content: textContent,
-		})
-	}
+	messages := convertMessages(req.Messages)
+	tools := convertTools(req.Tools)
 
 	cohereReq := cohereChatReq{
 		Model:    req.Model,
 		Messages: messages,
+		Tools:    tools,
 		Stream:   true,
 	}
 
@@ -256,6 +225,14 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	var responseID, responseModel string
 	var inputTokens, outputTokens int
 
+	// Track in-flight tool calls during streaming
+	type pendingToolCall struct {
+		id       string
+		name     string
+		argsBuf  strings.Builder
+	}
+	var pendingTC *pendingToolCall
+
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -289,11 +266,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		eventType, _ := event["type"].(string)
 		switch eventType {
 		case "message-start":
-			// Extract message ID from Cohere v2 API
 			if id, ok := event["id"].(string); ok {
 				responseID = id
 			}
-			// Extract role from delta if present
 			if delta, ok := event["delta"].(map[string]interface{}); ok {
 				if msg, ok := delta["message"].(map[string]interface{}); ok {
 					if model, ok := msg["model"].(string); ok {
@@ -302,12 +277,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				}
 			}
 
-		case "content-start":
-			// Optional: track when content starts streaming
-			// No action needed, just acknowledging the event
-
 		case "content-delta":
-			// Extract text delta from nested structure
 			if delta, ok := event["delta"].(map[string]interface{}); ok {
 				if msg, ok := delta["message"].(map[string]interface{}); ok {
 					if content, ok := msg["content"].(map[string]interface{}); ok {
@@ -325,17 +295,68 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				}
 			}
 
-		case "content-end":
-			// Optional: track when content ends
-			// No action needed, just acknowledging the event
+		case "tool-call-start":
+			// Begin accumulating a new tool call
+			if delta, ok := event["delta"].(map[string]interface{}); ok {
+				if msg, ok := delta["message"].(map[string]interface{}); ok {
+					if tc, ok := msg["tool_calls"].(map[string]interface{}); ok {
+						tcID, _ := tc["id"].(string)
+						fnName := ""
+						if fn, ok := tc["function"].(map[string]interface{}); ok {
+							fnName, _ = fn["name"].(string)
+						}
+						pendingTC = &pendingToolCall{id: tcID, name: fnName}
+					}
+				}
+			}
+
+		case "tool-call-delta":
+			// Accumulate tool call arguments
+			if pendingTC != nil {
+				if delta, ok := event["delta"].(map[string]interface{}); ok {
+					if msg, ok := delta["message"].(map[string]interface{}); ok {
+						if tc, ok := msg["tool_calls"].(map[string]interface{}); ok {
+							if fn, ok := tc["function"].(map[string]interface{}); ok {
+								if args, ok := fn["arguments"].(string); ok {
+									pendingTC.argsBuf.WriteString(args)
+								}
+							}
+						}
+					}
+				}
+			}
+
+		case "tool-call-end":
+			// Emit completed tool call as a chunk
+			if pendingTC != nil {
+				tc := gw.ToolCall{
+					ID:   pendingTC.id,
+					Type: "function",
+					Function: gw.ToolCallFunction{
+						Name:      pendingTC.name,
+						Arguments: pendingTC.argsBuf.String(),
+					},
+				}
+				delta := gw.ChoiceDelta{
+					Index: 0,
+					Delta: gw.Message{
+						Role:      gw.RoleAssistant,
+						ToolCalls: []gw.ToolCall{tc},
+					},
+					FinishReason: "tool_calls",
+				}
+				chunk := gw.NewChatChunk(responseID, firstNonEmpty(responseModel, req.Model), []gw.ChoiceDelta{delta})
+				if err := onChunk(chunk); err != nil {
+					return err
+				}
+				pendingTC = nil
+			}
 
 		case "message-end":
-			// Extract ID if not already set
 			if id, ok := event["id"].(string); ok && responseID == "" {
 				responseID = id
 			}
 
-			// Extract final usage information from delta
 			if delta, ok := event["delta"].(map[string]interface{}); ok {
 				if usage, ok := delta["usage"].(map[string]interface{}); ok {
 					if tokens, ok := usage["tokens"].(map[string]interface{}); ok {
@@ -349,7 +370,6 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				}
 			}
 
-			// Send final chunk with usage
 			if inputTokens > 0 || outputTokens > 0 {
 				usage := &gw.Usage{
 					PromptTokens:     inputTokens,
@@ -370,6 +390,107 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	return nil
 }
+
+// convertMessages transforms gateway messages to Cohere v2 format.
+func convertMessages(msgs []gw.Message) []cohereMessage {
+	out := make([]cohereMessage, 0, len(msgs))
+	for _, m := range msgs {
+		var textContent string
+		for _, c := range m.Content {
+			if c.Type == "text" && c.Text != nil {
+				textContent = *c.Text
+				break
+			}
+		}
+
+		cm := cohereMessage{}
+		switch m.Role {
+		case gw.RoleSystem:
+			cm.Role = "system"
+			cm.Content = textContent
+		case gw.RoleUser:
+			cm.Role = "user"
+			cm.Content = textContent
+		case gw.RoleAssistant:
+			cm.Role = "assistant"
+			cm.Content = textContent
+			for _, tc := range m.ToolCalls {
+				cm.ToolCalls = append(cm.ToolCalls, cohereToolCall{
+					ID:   tc.ID,
+					Type: firstNonEmpty(tc.Type, "function"),
+					Function: cohereToolCallFunc{
+						Name:      tc.Function.Name,
+						Arguments: tc.Function.Arguments,
+					},
+				})
+			}
+		case gw.RoleFunction, gw.RoleTool:
+			cm.Role = "tool"
+			cm.ToolCallID = m.ToolCallID
+			cm.Content = textContent
+		default:
+			cm.Role = "user"
+			cm.Content = textContent
+		}
+
+		out = append(out, cm)
+	}
+	return out
+}
+
+// convertTools transforms gateway tool definitions to Cohere v2 format.
+func convertTools(tools []gw.ToolDefinition) []cohereToolDef {
+	if len(tools) == 0 {
+		return nil
+	}
+	out := make([]cohereToolDef, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, cohereToolDef{
+			Type: firstNonEmpty(t.Type, "function"),
+			Function: cohereToolFuncDef{
+				Name:        t.Function.Name,
+				Description: t.Function.Description,
+				Parameters:  t.Function.Parameters,
+			},
+		})
+	}
+	return out
+}
+
+// extractContentText handles Cohere's polymorphic content field (string, array, or object).
+func extractContentText(content interface{}) string {
+	switch c := content.(type) {
+	case string:
+		return c
+	case []interface{}:
+		var parts []string
+		for _, item := range c {
+			switch v := item.(type) {
+			case string:
+				parts = append(parts, v)
+			case map[string]interface{}:
+				if text, ok := v["text"].(string); ok {
+					parts = append(parts, text)
+				}
+			default:
+				parts = append(parts, fmt.Sprintf("%v", item))
+			}
+		}
+		return strings.Join(parts, "")
+	case map[string]interface{}:
+		if text, ok := c["text"].(string); ok {
+			return text
+		}
+		return fmt.Sprintf("%v", c)
+	default:
+		if content == nil {
+			return ""
+		}
+		return fmt.Sprintf("%v", content)
+	}
+}
+
+func strPtr(s string) *string { return &s }
 
 // firstNonEmpty returns the first non-empty string
 func firstNonEmpty(vals ...string) string {

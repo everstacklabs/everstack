@@ -9,128 +9,40 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
+	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/docker/docker/api/types/build"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/image"
+	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/stdcopy"
 	isolationdocker "github.com/everstacklabs/everstack/internal/functions/isolation/docker"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
 )
-
-// logEntry represents a single captured log line from exec or shell output.
-type logEntry struct {
-	Timestamp time.Time
-	Stream    string // "stdout", "stderr", "system"
-	Line      string
-}
-
-// sandboxLogs is a per-sandbox, thread-safe log buffer that captures output
-// from exec and shell sessions (which Docker's container log driver cannot see).
-type sandboxLogs struct {
-	mu      sync.Mutex
-	entries []logEntry
-	size    int            // approximate byte count of stored entries
-	subs    []chan logEntry // subscribers for Follow mode
-	closed  bool
-}
-
-const maxLogBufferBytes = 1 << 20 // 1MB per sandbox
-
-// append adds a log entry, evicting old entries if the buffer exceeds ~1MB.
-func (sl *sandboxLogs) append(e logEntry) {
-	sl.mu.Lock()
-	defer sl.mu.Unlock()
-	if sl.closed {
-		return
-	}
-
-	entrySize := len(e.Line) + len(e.Stream) + 40 // rough overhead
-	sl.entries = append(sl.entries, e)
-	sl.size += entrySize
-
-	// Evict oldest entries when buffer exceeds limit
-	for sl.size > maxLogBufferBytes && len(sl.entries) > 0 {
-		old := sl.entries[0]
-		sl.size -= len(old.Line) + len(old.Stream) + 40
-		sl.entries = sl.entries[1:]
-	}
-
-	// Notify all followers
-	for _, ch := range sl.subs {
-		select {
-		case ch <- e:
-		default: // drop if subscriber is slow
-		}
-	}
-}
-
-// snapshot returns a copy of all current entries.
-func (sl *sandboxLogs) snapshot(tail int) []logEntry {
-	sl.mu.Lock()
-	defer sl.mu.Unlock()
-	if tail > 0 && tail < len(sl.entries) {
-		out := make([]logEntry, tail)
-		copy(out, sl.entries[len(sl.entries)-tail:])
-		return out
-	}
-	out := make([]logEntry, len(sl.entries))
-	copy(out, sl.entries)
-	return out
-}
-
-// subscribe returns a channel that receives new log entries.
-func (sl *sandboxLogs) subscribe() chan logEntry {
-	sl.mu.Lock()
-	defer sl.mu.Unlock()
-	ch := make(chan logEntry, 64)
-	if sl.closed {
-		close(ch)
-		return ch
-	}
-	sl.subs = append(sl.subs, ch)
-	return ch
-}
-
-// unsubscribe removes a subscriber channel.
-func (sl *sandboxLogs) unsubscribe(ch chan logEntry) {
-	sl.mu.Lock()
-	defer sl.mu.Unlock()
-	for i, sub := range sl.subs {
-		if sub == ch {
-			sl.subs = append(sl.subs[:i], sl.subs[i+1:]...)
-			break
-		}
-	}
-}
-
-// close marks the log buffer as closed and closes all subscriber channels.
-func (sl *sandboxLogs) close() {
-	sl.mu.Lock()
-	defer sl.mu.Unlock()
-	sl.closed = true
-	for _, ch := range sl.subs {
-		close(ch)
-	}
-	sl.subs = nil
-}
 
 // DockerBackend implements sandbox.Backend using long-lived Docker containers.
 // Unlike the isolation Docker backend which creates ephemeral containers per call,
 // this backend keeps containers running across multiple Exec/WriteFile/ReadFile operations.
 type DockerBackend struct {
-	client  *client.Client
-	config  DockerConfig
-	imageMu sync.Mutex // protects concurrent image builds
-	logsMu  sync.RWMutex
-	logs    map[string]*sandboxLogs // sandbox ID → log buffer
+	client      *client.Client
+	config      DockerConfig
+	imageMu     sync.Mutex // protects concurrent image builds
+	logsMu      sync.RWMutex
+	logs        map[string]*logbuffer.Buffer // sandbox ID → log buffer
+	proxyMu     sync.Mutex
+	portProxies map[string]map[int]*portProxy // sandbox ID → port → proxy
 }
 
 // DockerConfig holds configuration for the Docker sandbox backend.
@@ -201,13 +113,13 @@ func New(cfg DockerConfig) (*DockerBackend, error) {
 
 	logger.WithFields("host", host).Info("docker_sandbox: connected to Docker")
 
-	return &DockerBackend{client: cli, config: cfg, logs: make(map[string]*sandboxLogs)}, nil
+	return &DockerBackend{client: cli, config: cfg, logs: make(map[string]*logbuffer.Buffer)}, nil
 }
 
 func (b *DockerBackend) Name() string { return "docker" }
 
 // getOrCreateLogs returns the log buffer for a sandbox, creating one if needed.
-func (b *DockerBackend) getOrCreateLogs(id string) *sandboxLogs {
+func (b *DockerBackend) getOrCreateLogs(id string) *logbuffer.Buffer {
 	b.logsMu.RLock()
 	sl, ok := b.logs[id]
 	b.logsMu.RUnlock()
@@ -220,7 +132,7 @@ func (b *DockerBackend) getOrCreateLogs(id string) *sandboxLogs {
 	if sl, ok := b.logs[id]; ok {
 		return sl
 	}
-	sl = &sandboxLogs{}
+	sl = logbuffer.NewBuffer()
 	b.logs[id] = sl
 	return sl
 }
@@ -247,7 +159,26 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 
 	// Set HOME to the writable workspace so the shell can write history/profile
 	// files without needing a tmpfs on /home/ubuntu.
-	envSlice := []string{"HOME=" + workDir}
+	// Set TMPDIR to a workspace subdirectory so tools that respect it use the
+	// larger workspace tmpfs instead of the small /tmp (256MB vs workspace size).
+	//
+	// Package manager configuration:
+	//   NPM_CONFIG_PREFIX  — redirects global installs to writable workspace
+	//   NPM_CONFIG_CACHE   — explicit cache location on writable tmpfs
+	//   PIP_TARGET         — pip install --target equivalent
+	//   CARGO_HOME         — cargo/rustup home directory
+	//   GOPATH             — Go module cache
+	//   PATH               — prepend workspace bin dirs so globally installed tools are found
+	envSlice := []string{
+		"HOME=" + workDir,
+		"TMPDIR=/workspace/.tmp",
+		"NPM_CONFIG_PREFIX=/workspace/.npm-global",
+		"NPM_CONFIG_CACHE=/workspace/.npm-cache",
+		"PIP_TARGET=/workspace/.pip-packages",
+		"CARGO_HOME=/workspace/.cargo",
+		"GOPATH=/workspace/.go",
+		"PATH=/workspace/.npm-global/bin:/workspace/.pip-packages/bin:/workspace/.cargo/bin:/workspace/.go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	}
 	for k, v := range config.EnvVars {
 		envSlice = append(envSlice, fmt.Sprintf("%s=%s", k, v))
 	}
@@ -255,18 +186,34 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 	expiresAt := time.Now().Add(time.Duration(config.TimeoutSeconds) * time.Second)
 	now := time.Now()
 
+	// Init command creates package-manager directories before sleeping.
+	// The workspace tmpfs starts empty, so npm/pip/cargo need their target
+	// directories created up-front to avoid failures on first use.
+	// If a repo is bind-mounted at /repo, create a symlink /workspace/repo → /repo for convenience.
+	repoSymlink := ""
+	if config.RepoHostPath != "" {
+		repoSymlink = " && ln -sf /repo " + workDir + "/repo"
+	}
+	initCmd := fmt.Sprintf(
+		"mkdir -p %[1]s/.npm-global/bin %[1]s/.npm-cache %[1]s/.tmp %[1]s/.pip-packages/bin %[1]s/.cargo/bin %[1]s/.go/bin%[2]s && exec sleep infinity",
+		workDir, repoSymlink,
+	)
+
 	containerConfig := &container.Config{
 		Image:      imageName,
-		Cmd:        []string{"sleep", "infinity"}, // Keep alive
+		Cmd:        []string{"sh", "-c", initCmd}, // Create dirs then keep alive
 		WorkingDir: workDir,
 		Env:        envSlice,
+		// Run as UID/GID 1000 to match tmpfs ownership. Without CAP_DAC_OVERRIDE
+		// (dropped below), root cannot write to UID 1000-owned tmpfs mounts.
+		User: "1000:1000",
 		Labels: map[string]string{
-			b.config.LabelPrefix + ".id":              id,
-			b.config.LabelPrefix + ".session_id":      config.SessionID,
-			b.config.LabelPrefix + ".tenant_id":       config.TenantID,
-			b.config.LabelPrefix + ".expires_at":      expiresAt.Format(time.RFC3339),
-			b.config.LabelPrefix + ".last_used_at":    now.Format(time.RFC3339),
-			b.config.LabelPrefix + ".idle_retention":  fmt.Sprintf("%d", config.TimeoutSeconds),
+			b.config.LabelPrefix + ".id":             id,
+			b.config.LabelPrefix + ".session_id":     config.SessionID,
+			b.config.LabelPrefix + ".tenant_id":      config.TenantID,
+			b.config.LabelPrefix + ".expires_at":     expiresAt.Format(time.RFC3339),
+			b.config.LabelPrefix + ".last_used_at":   now.Format(time.RFC3339),
+			b.config.LabelPrefix + ".idle_retention": fmt.Sprintf("%d", config.TimeoutSeconds),
 		},
 	}
 
@@ -280,6 +227,8 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 		networkMode = "none"
 	}
 
+	networkMode = b.resolveContainerNetworkMode(ctx, networkMode)
+
 	hostConfig := &container.HostConfig{
 		Resources: container.Resources{
 			NanoCPUs: int64(config.CPULimit * 1e9),
@@ -289,11 +238,29 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 		CapDrop:        []string{"ALL"},
 		ReadonlyRootfs: true,
 		Tmpfs: map[string]string{
-			"/tmp":  fmt.Sprintf("rw,noexec,nosuid,size=%dm", 100),
-			workDir: fmt.Sprintf("rw,noexec,nosuid,size=%dm,uid=1000,gid=1000", config.DiskMB),
-			"/run":  "rw,noexec,nosuid,size=10m",
+			"/tmp":  fmt.Sprintf("exec,rw,nosuid,size=%dm,uid=1000,gid=1000", 256),           // explicit exec: npm/pip lifecycle scripts execute from /tmp
+			workDir: fmt.Sprintf("exec,rw,nosuid,size=%dm,uid=1000,gid=1000", config.DiskMB), // explicit exec: npx/pip/cargo installed binaries need +x
+			"/run":  "rw,noexec,nosuid,size=10m,uid=1000,gid=1000",
 		},
 		NetworkMode: container.NetworkMode(networkMode),
+	}
+
+	// If a git repo was cloned to the host, bind-mount it read-only at /repo.
+	// Kernel-enforced read-only — writes from inside container return EROFS.
+	if config.RepoHostPath != "" {
+		hostConfig.Mounts = append(hostConfig.Mounts, mount.Mount{
+			Type:     mount.TypeBind,
+			Source:   config.RepoHostPath,
+			Target:   "/repo",
+			ReadOnly: true,
+		})
+	}
+
+	// Configure explicit DNS servers when the container has network access.
+	// Docker's embedded DNS (127.0.0.11) silently fails in common environments
+	// (OrbStack, Docker-in-Docker, Colima), so we set public resolvers explicitly.
+	if networkMode != "none" && len(config.DNSServers) > 0 {
+		hostConfig.DNS = config.DNSServers
 	}
 
 	resp, err := b.client.ContainerCreate(ctx, containerConfig, hostConfig, nil, nil, id)
@@ -322,7 +289,7 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 
 	// Initialize the application-level log buffer for this sandbox
 	sl := b.getOrCreateLogs(id)
-	sl.append(logEntry{
+	sl.Append(logbuffer.Entry{
 		Timestamp: now,
 		Stream:    "system",
 		Line:      fmt.Sprintf("sandbox created (image=%s)", imageName),
@@ -340,6 +307,66 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 	}, nil
 }
 
+// resolveContainerNetworkMode picks the Docker network mode for new sandbox containers.
+//
+// Why this exists:
+//   - When the gateway runs inside Docker, forcing sandbox containers onto the
+//     daemon's default "bridge" can make them unreachable from the gateway
+//     container (different subnets / no route).
+//   - In that setup, running sandboxes on the gateway container's network makes
+//     container-to-container routing work for exposed ports.
+//
+// Override: MF_SANDBOX_DOCKER_NETWORK takes precedence when set.
+func (b *DockerBackend) resolveContainerNetworkMode(ctx context.Context, requested string) string {
+	if requested == "none" {
+		return "none"
+	}
+
+	if forced := strings.TrimSpace(os.Getenv("MF_SANDBOX_DOCKER_NETWORK")); forced != "" {
+		logger.WithFields("network_mode", forced).
+			Info("docker_sandbox: using network mode from MF_SANDBOX_DOCKER_NETWORK")
+		return forced
+	}
+
+	// Best-effort autodetect when gateway itself runs in Docker.
+	hostname := strings.TrimSpace(os.Getenv("HOSTNAME"))
+	if hostname == "" {
+		return requested
+	}
+
+	inspectCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	self, err := b.client.ContainerInspect(inspectCtx, hostname)
+	if err != nil || self.NetworkSettings == nil || len(self.NetworkSettings.Networks) == 0 {
+		return requested
+	}
+
+	networkNames := make([]string, 0, len(self.NetworkSettings.Networks))
+	for name := range self.NetworkSettings.Networks {
+		if name == "" || name == "none" || name == "host" {
+			continue
+		}
+		networkNames = append(networkNames, name)
+	}
+	if len(networkNames) == 0 {
+		return requested
+	}
+	sort.Strings(networkNames)
+
+	// Prefer a non-default bridge network (common in docker-compose), then fallback.
+	for _, name := range networkNames {
+		if name != "bridge" {
+			logger.WithFields("network_mode", name, "requested", requested).
+				Info("docker_sandbox: using gateway container network mode")
+			return name
+		}
+	}
+
+	logger.WithFields("network_mode", networkNames[0], "requested", requested).
+		Info("docker_sandbox: using detected network mode")
+	return networkNames[0]
+}
+
 // Exec runs a command inside the running container.
 func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	start := time.Now()
@@ -349,8 +376,10 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 		timeout = 30 * time.Second
 	}
 
-	execCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	// Use a separate context for exec creation/attach so we can control the
+	// timeout precisely. The parent ctx is still respected for cancellation.
+	execCtx, execCancel := context.WithTimeout(ctx, timeout)
+	defer execCancel()
 
 	workDir := req.WorkDir
 	if workDir == "" {
@@ -379,45 +408,74 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 	if err != nil {
 		return nil, fmt.Errorf("failed to attach exec: %w", err)
 	}
-	defer attachResp.Close()
 
-	// Read stdout and stderr
+	// Read stdout/stderr in a goroutine so we can enforce the timeout.
+	// stdcopy.StdCopy blocks on the Docker multiplexed stream and does not
+	// respect Go contexts, so we need to close the connection to unblock it.
 	var stdout, stderr bytes.Buffer
-	_, err = stdcopy.StdCopy(&stdout, &stderr, attachResp.Reader)
-	if err != nil && err != io.EOF {
-		// Context cancellation means timeout
-		if execCtx.Err() != nil {
-			return &sandbox.ExecResult{
-				ExitCode:   -1,
-				Stdout:     truncateOutput(stdout.String()),
-				Stderr:     truncateOutput(stderr.String()),
-				DurationMs: time.Since(start).Milliseconds(),
-				TimedOut:   true,
-			}, nil
+	copyDone := make(chan error, 1)
+	go func() {
+		_, err := stdcopy.StdCopy(&stdout, &stderr, attachResp.Reader)
+		copyDone <- err
+	}()
+
+	var timedOut bool
+	select {
+	case err = <-copyDone:
+		// Normal completion
+		if err != nil && err != io.EOF {
+			if execCtx.Err() != nil {
+				timedOut = true
+			} else {
+				attachResp.Close()
+				return nil, fmt.Errorf("failed to read exec output: %w", err)
+			}
 		}
-		return nil, fmt.Errorf("failed to read exec output: %w", err)
+	case <-execCtx.Done():
+		// Timeout — close the attach connection to unblock StdCopy
+		timedOut = true
+		attachResp.Close()
+		<-copyDone // wait for goroutine to finish
 	}
 
-	// Get exit code
-	inspectResp, err := b.client.ContainerExecInspect(execCtx, execResp.ID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to inspect exec: %w", err)
+	if !timedOut {
+		attachResp.Close()
 	}
+
+	// Use a fresh context for inspect — execCtx may be cancelled after timeout
+	inspectCtx, inspectCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer inspectCancel()
 
 	// Capture exec output into the application log buffer
 	sl := b.getOrCreateLogs(id)
 	now := time.Now()
 	cmdStr := strings.Join(req.Command, " ")
-	sl.append(logEntry{Timestamp: now, Stream: "system", Line: fmt.Sprintf("$ %s", cmdStr)})
+	sl.Append(logbuffer.Entry{Timestamp: now, Stream: "system", Line: fmt.Sprintf("$ %s", cmdStr)})
 	if s := stdout.String(); s != "" {
 		for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-			sl.append(logEntry{Timestamp: now, Stream: "stdout", Line: line})
+			sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stdout", Line: line})
 		}
 	}
 	if s := stderr.String(); s != "" {
 		for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-			sl.append(logEntry{Timestamp: now, Stream: "stderr", Line: line})
+			sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stderr", Line: line})
 		}
+	}
+
+	if timedOut {
+		return &sandbox.ExecResult{
+			ExitCode:   -1,
+			Stdout:     truncateOutput(stdout.String()),
+			Stderr:     truncateOutput(stderr.String()),
+			DurationMs: time.Since(start).Milliseconds(),
+			TimedOut:   true,
+		}, nil
+	}
+
+	// Get exit code with a fresh context
+	inspectResp, err := b.client.ContainerExecInspect(inspectCtx, execResp.ID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect exec: %w", err)
 	}
 
 	return &sandbox.ExecResult{
@@ -471,28 +529,38 @@ func (b *DockerBackend) WriteFile(ctx context.Context, id string, path string, c
 	return nil
 }
 
-// ReadFile reads content from a path inside the container using the Docker copy API.
+// ReadFile reads content from a path inside the container.
+//
+// We intentionally use exec+head/cat instead of Docker CopyFromContainer here.
+// In long-lived sandbox sessions, CopyFromContainer can intermittently return
+// "file not found" for existing files (racey path resolution/overlay behavior),
+// while an in-container read is deterministic.
 func (b *DockerBackend) ReadFile(ctx context.Context, id string, path string) ([]byte, error) {
-	reader, _, err := b.client.CopyFromContainer(ctx, id, path)
+	const maxSize = 1 << 20 // 1MB
+	escapedPath := strings.ReplaceAll(path, "'", `'"'"'`)
+	cmd := fmt.Sprintf(
+		"if [ -f '%s' ]; then head -c %d '%s'; else exit 42; fi",
+		escapedPath, maxSize, escapedPath,
+	)
+
+	result, err := b.Exec(ctx, id, sandbox.ExecRequest{
+		Command: []string{"sh", "-c", cmd},
+		Timeout: 10 * time.Second,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to copy from container: %w", err)
+		return nil, fmt.Errorf("failed to read file: %w", err)
 	}
-	defer reader.Close()
-
-	tr := tar.NewReader(reader)
-	if _, err := tr.Next(); err != nil {
-		return nil, fmt.Errorf("failed to read tar header: %w", err)
+	if result.ExitCode == 42 {
+		return nil, fmt.Errorf("file not found: %s", path)
 	}
-
-	// Cap file read at 1MB
-	const maxSize = 1 << 20
-	limited := io.LimitReader(tr, maxSize)
-	content, err := io.ReadAll(limited)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read file content: %w", err)
+	if result.ExitCode != 0 {
+		msg := strings.TrimSpace(result.Stderr)
+		if msg == "" {
+			msg = "unknown error"
+		}
+		return nil, fmt.Errorf("failed to read file %s: %s", path, msg)
 	}
-
-	return content, nil
+	return []byte(result.Stdout), nil
 }
 
 // ListFiles lists directory contents inside the container.
@@ -538,10 +606,13 @@ func (b *DockerBackend) ListFiles(ctx context.Context, id string, path string) (
 
 // Destroy stops and removes the container.
 func (b *DockerBackend) Destroy(ctx context.Context, id string) error {
+	// Close all port proxies for this sandbox
+	b.closeAllProxies(id)
+
 	// Clean up the application log buffer
 	b.logsMu.Lock()
 	if sl, ok := b.logs[id]; ok {
-		sl.close()
+		sl.Close()
 		delete(b.logs, id)
 	}
 	b.logsMu.Unlock()
@@ -693,12 +764,12 @@ func (b *DockerBackend) Logs(ctx context.Context, id string, opts sandbox.LogsOp
 		defer pw.Close()
 
 		// Write existing entries (tail)
-		entries := sl.snapshot(opts.Tail)
+		entries := sl.Snapshot(opts.Tail)
 		for _, e := range entries {
 			if !opts.Since.IsZero() && e.Timestamp.Before(opts.Since) {
 				continue
 			}
-			line := b.formatLogEntry(e, opts.Timestamps)
+			line := logbuffer.FormatEntry(e, opts.Timestamps)
 			if _, err := pw.Write([]byte(line + "\n")); err != nil {
 				return
 			}
@@ -709,8 +780,8 @@ func (b *DockerBackend) Logs(ctx context.Context, id string, opts sandbox.LogsOp
 		}
 
 		// Subscribe for new entries
-		ch := sl.subscribe()
-		defer sl.unsubscribe(ch)
+		ch := sl.Subscribe()
+		defer sl.Unsubscribe(ch)
 
 		for {
 			select {
@@ -720,7 +791,7 @@ func (b *DockerBackend) Logs(ctx context.Context, id string, opts sandbox.LogsOp
 				if !ok {
 					return // log buffer closed (sandbox destroyed)
 				}
-				line := b.formatLogEntry(e, opts.Timestamps)
+				line := logbuffer.FormatEntry(e, opts.Timestamps)
 				if _, err := pw.Write([]byte(line + "\n")); err != nil {
 					return
 				}
@@ -729,14 +800,6 @@ func (b *DockerBackend) Logs(ctx context.Context, id string, opts sandbox.LogsOp
 	}()
 
 	return pr, nil
-}
-
-// formatLogEntry formats a log entry as a single line, optionally with timestamps.
-func (b *DockerBackend) formatLogEntry(e logEntry, timestamps bool) string {
-	if timestamps {
-		return fmt.Sprintf("%s [%s] %s", e.Timestamp.Format(time.RFC3339Nano), e.Stream, e.Line)
-	}
-	return fmt.Sprintf("[%s] %s", e.Stream, e.Line)
 }
 
 // Stats returns a one-shot resource usage snapshot for a container.
@@ -844,32 +907,6 @@ func (c *shellConn) Read(p []byte) (int, error)  { return c.reader.Read(p) }
 func (c *shellConn) Write(p []byte) (int, error) { return c.writer.Write(p) }
 func (c *shellConn) Close() error                { return c.closer.Close() }
 
-// logTeeWriter is an io.Writer that captures written data line-by-line into the
-// sandbox log buffer. Used to tee shell output for the Logs tab.
-type logTeeWriter struct {
-	sl  *sandboxLogs
-	buf []byte
-}
-
-func (w *logTeeWriter) Write(p []byte) (int, error) {
-	w.buf = append(w.buf, p...)
-	for {
-		idx := bytes.IndexByte(w.buf, '\n')
-		if idx < 0 {
-			// Flush partial lines longer than 4KB to avoid unbounded buffering
-			if len(w.buf) > 4096 {
-				w.sl.append(logEntry{Timestamp: time.Now(), Stream: "stdout", Line: string(w.buf)})
-				w.buf = w.buf[:0]
-			}
-			break
-		}
-		line := string(w.buf[:idx])
-		w.buf = w.buf[idx+1:]
-		w.sl.append(logEntry{Timestamp: time.Now(), Stream: "stdout", Line: line})
-	}
-	return len(p), nil
-}
-
 // Shell opens an interactive TTY shell session inside the container.
 func (b *DockerBackend) Shell(ctx context.Context, id string, cmd []string) (*sandbox.ShellSession, error) {
 	if len(cmd) == 0 {
@@ -897,8 +934,8 @@ func (b *DockerBackend) Shell(ctx context.Context, id string, cmd []string) (*sa
 
 	// Tee shell output into the application log buffer so it appears in the Logs tab.
 	sl := b.getOrCreateLogs(id)
-	sl.append(logEntry{Timestamp: time.Now(), Stream: "system", Line: "shell session started"})
-	teeW := &logTeeWriter{sl: sl}
+	sl.Append(logbuffer.Entry{Timestamp: time.Now(), Stream: "system", Line: "shell session started"})
+	teeW := logbuffer.NewTeeWriter(sl)
 	teeReader := io.TeeReader(attachResp.Reader, teeW)
 
 	// Use attachResp.Reader for reads — it's a *bufio.Reader that may already
@@ -994,4 +1031,796 @@ func truncateOutput(s string) string {
 		return s[:maxLen] + "\n... (output truncated at 1MB)"
 	}
 	return s
+}
+
+// Ensure DockerBackend implements PortExposer and PortDetector at compile time.
+var _ sandbox.PortExposer = (*DockerBackend)(nil)
+var _ sandbox.PortDetector = (*DockerBackend)(nil)
+
+// portProxy holds state for a userspace TCP proxy for an exposed port.
+type portProxy struct {
+	listener      net.Listener
+	cancel        context.CancelFunc
+	done          chan struct{}
+	dialFailures  atomic.Int64 // consecutive upstream dial failures
+	relayPID      int          // PID of in-container relay process (0 = no relay)
+	containerID   string       // container ID for relay cleanup
+	upstreamMode  string       // "direct" or "exec"
+	tunnelRuntime string       // runtime used for exec tunnel ("node"/"python3")
+}
+
+// ExposePort makes a container port reachable from the host via a userspace TCP proxy.
+// Returns the host port that was bound.
+func (b *DockerBackend) ExposePort(ctx context.Context, id string, port int, protocol string) (int, error) {
+	// Inspect container to get its bridge IP
+	inspect, err := b.client.ContainerInspect(ctx, id)
+	if err != nil {
+		return 0, fmt.Errorf("failed to inspect container: %w", err)
+	}
+
+	const (
+		upstreamModeDirect = "direct"
+		upstreamModeExec   = "exec"
+	)
+
+	containerIPs := containerIPCandidates(&inspect)
+	if len(containerIPs) == 0 {
+		return 0, fmt.Errorf("container has no network IP (network mode may be 'none')")
+	}
+
+	upstreamMode := upstreamModeDirect
+	tunnelRuntime := ""
+	containerIP, routeErr := pickRoutableContainerIP(port, containerIPs)
+	if routeErr != nil {
+		runtime, runtimeErr := b.detectExecTunnelRuntime(ctx, id)
+		if runtimeErr != nil {
+			return 0, fmt.Errorf("sandbox container is not routable from proxy process (%v); exec tunnel fallback unavailable: %w", routeErr, runtimeErr)
+		}
+		upstreamMode = upstreamModeExec
+		tunnelRuntime = runtime
+		logger.WithFields("sandbox_id", id, "port", port, "route_error", routeErr.Error(), "runtime", runtime).
+			Warn("docker_sandbox: no routable container IP; using docker exec tunnel fallback")
+	}
+
+	// Listen on a random host port
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		return 0, fmt.Errorf("failed to create listener: %w", err)
+	}
+
+	hostPort := listener.Addr().(*net.TCPAddr).Port
+	target := ""
+	if upstreamMode == upstreamModeDirect {
+		target = net.JoinHostPort(containerIP, fmt.Sprintf("%d", port))
+	}
+
+	proxyCtx, cancel := context.WithCancel(context.Background())
+	pp := &portProxy{
+		listener:      listener,
+		cancel:        cancel,
+		done:          make(chan struct{}),
+		containerID:   id,
+		upstreamMode:  upstreamMode,
+		tunnelRuntime: tunnelRuntime,
+	}
+
+	// Close any existing proxy for this container+port before storing the new one.
+	// This prevents goroutine leaks when re-exposing a port (e.g., after server restart).
+	b.proxyMu.Lock()
+	if b.portProxies == nil {
+		b.portProxies = make(map[string]map[int]*portProxy)
+	}
+	if b.portProxies[id] == nil {
+		b.portProxies[id] = make(map[int]*portProxy)
+	}
+	if old, exists := b.portProxies[id][port]; exists {
+		old.cancel()
+		old.listener.Close()
+		go func() { <-old.done }() // drain in background
+	}
+	b.portProxies[id][port] = pp
+	b.proxyMu.Unlock()
+
+	// Start proxy goroutine
+	go func() {
+		defer close(pp.done)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				select {
+				case <-proxyCtx.Done():
+					return
+				default:
+					logger.WithFields("sandbox_id", id, "port", port, "error", err.Error()).
+						Debug("docker_sandbox: port proxy accept error")
+					return
+				}
+			}
+			if pp.upstreamMode == upstreamModeExec {
+				go b.proxyConnectionViaExec(proxyCtx, conn, id, port, pp.tunnelRuntime, &pp.dialFailures)
+			} else {
+				go proxyConnection(proxyCtx, conn, target, &pp.dialFailures)
+			}
+		}
+	}()
+
+	if pp.upstreamMode == upstreamModeDirect {
+		// Quick connectivity check — verify the container port is reachable.
+		// This catches common issues (server not started, wrong port) at expose time
+		// rather than when the user first accesses the URL.
+		checkConn, checkErr := net.DialTimeout("tcp", target, 3*time.Second)
+		if checkErr != nil {
+			// Port not reachable on bridge IP — likely the process is bound to
+			// 127.0.0.1 only (e.g., Vite, Next.js dev server). Start a relay.
+			logger.WithFields("sandbox_id", id, "port", port, "target", target).
+				Info("docker_sandbox: target not reachable on bridge IP, attempting localhost relay")
+
+			relayPID, relayErr := b.startRelay(ctx, id, containerIP, port)
+			if relayErr != nil {
+				logger.WithFields("sandbox_id", id, "port", port, "error", relayErr.Error()).
+					Warn("docker_sandbox: port exposed but localhost relay failed (server may still be starting or bind to 0.0.0.0)")
+			} else {
+				pp.relayPID = relayPID
+			}
+
+			// Final verification. If still unreachable, fail fast instead of exposing
+			// a broken mapping that only produces proxy dial errors.
+			finalConn, finalErr := net.DialTimeout("tcp", target, 2*time.Second)
+			if finalErr != nil {
+				if isRouteError(finalErr) {
+					pp.cancel()
+					pp.listener.Close()
+					<-pp.done
+
+					b.proxyMu.Lock()
+					if portMap, ok := b.portProxies[id]; ok {
+						delete(portMap, port)
+						if len(portMap) == 0 {
+							delete(b.portProxies, id)
+						}
+					}
+					b.proxyMu.Unlock()
+
+					return 0, fmt.Errorf("port %d is unreachable at %s after relay attempt: %w", port, target, finalErr)
+				}
+
+				logger.WithFields("sandbox_id", id, "port", port, "target", target, "error", finalErr.Error()).
+					Warn("docker_sandbox: relay verification failed but keeping proxy active")
+			} else {
+				finalConn.Close()
+			}
+		} else {
+			checkConn.Close()
+		}
+	} else {
+		logger.WithFields("sandbox_id", id, "port", port, "runtime", pp.tunnelRuntime).
+			Info("docker_sandbox: exposing port via docker exec tunnel")
+	}
+
+	logger.WithFields(
+		"sandbox_id", id,
+		"port", port,
+		"host_port", hostPort,
+		"target", target,
+		"relay", pp.relayPID > 0,
+		"upstream_mode", pp.upstreamMode,
+		"runtime", pp.tunnelRuntime,
+	).
+		Info("docker_sandbox: port exposed via userspace proxy")
+
+	return hostPort, nil
+}
+
+// UnexposePort closes an exposed port proxy and kills any in-container relay.
+func (b *DockerBackend) UnexposePort(ctx context.Context, id string, port int) error {
+	b.proxyMu.Lock()
+	defer b.proxyMu.Unlock()
+
+	if portMap, ok := b.portProxies[id]; ok {
+		if pp, ok := portMap[port]; ok {
+			// Kill in-container relay process if one was started
+			if pp.relayPID > 0 {
+				b.killRelay(ctx, pp.containerID, pp.relayPID)
+			}
+			pp.cancel()
+			pp.listener.Close()
+			<-pp.done
+			delete(portMap, port)
+			if len(portMap) == 0 {
+				delete(b.portProxies, id)
+			}
+			logger.WithFields("sandbox_id", id, "port", port).
+				Debug("docker_sandbox: port unexposed")
+			return nil
+		}
+	}
+	return fmt.Errorf("no proxy found for sandbox %s port %d", id, port)
+}
+
+// closeAllProxies closes all port proxies for a sandbox. Called during Destroy.
+// Relay processes are killed best-effort; the container is about to be destroyed anyway.
+func (b *DockerBackend) closeAllProxies(id string) {
+	b.proxyMu.Lock()
+	defer b.proxyMu.Unlock()
+
+	if portMap, ok := b.portProxies[id]; ok {
+		for port, pp := range portMap {
+			if pp.relayPID > 0 {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				b.killRelay(ctx, pp.containerID, pp.relayPID)
+				cancel()
+			}
+			pp.cancel()
+			pp.listener.Close()
+			<-pp.done
+			logger.WithFields("sandbox_id", id, "port", port).
+				Debug("docker_sandbox: proxy closed during destroy")
+		}
+		delete(b.portProxies, id)
+	}
+}
+
+// proxyConnection copies data bidirectionally between client and target.
+// dialFailures tracks consecutive failures to suppress log spam when the
+// upstream becomes permanently unreachable (e.g., container destroyed).
+func proxyConnection(ctx context.Context, client net.Conn, target string, dialFailures *atomic.Int64) {
+	defer client.Close()
+
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	upstream, err := dialer.DialContext(ctx, "tcp", target)
+	if err != nil {
+		n := dialFailures.Add(1)
+		// Log the first failure and then only every 50th to avoid spam
+		// when a browser keeps retrying against a dead container.
+		if n == 1 || n%50 == 0 {
+			logger.WithFields("target", target, "error", err.Error(), "consecutive_failures", n).
+				Warn("docker_sandbox: port proxy failed to dial upstream")
+		}
+		return
+	}
+	dialFailures.Store(0) // reset on success
+	defer upstream.Close()
+
+	done := make(chan struct{})
+	go func() {
+		io.Copy(upstream, client)
+		// Half-close the upstream write side so the server knows the request is done.
+		if tc, ok := upstream.(*net.TCPConn); ok {
+			tc.CloseWrite()
+		}
+		close(done)
+	}()
+	io.Copy(client, upstream)
+	<-done
+}
+
+// proxyConnectionViaExec proxies a TCP client connection into the sandbox via
+// Docker Exec stdio when the container IP is not directly routable.
+func (b *DockerBackend) proxyConnectionViaExec(ctx context.Context, clientConn net.Conn, containerID string, port int, runtime string, dialFailures *atomic.Int64) {
+	defer clientConn.Close()
+
+	cmd, err := execTunnelCommand(runtime, port)
+	if err != nil {
+		n := dialFailures.Add(1)
+		if n == 1 || n%50 == 0 {
+			logger.WithFields("sandbox_id", containerID, "port", port, "runtime", runtime, "error", err.Error(), "consecutive_failures", n).
+				Warn("docker_sandbox: invalid exec tunnel configuration")
+		}
+		return
+	}
+
+	execResp, err := b.client.ContainerExecCreate(ctx, containerID, container.ExecOptions{
+		Cmd:          cmd,
+		AttachStdin:  true,
+		AttachStdout: true,
+		AttachStderr: true,
+	})
+	if err != nil {
+		n := dialFailures.Add(1)
+		if n == 1 || n%50 == 0 {
+			logger.WithFields("sandbox_id", containerID, "port", port, "runtime", runtime, "error", err.Error(), "consecutive_failures", n).
+				Warn("docker_sandbox: exec tunnel create failed")
+		}
+		return
+	}
+
+	attachResp, err := b.client.ContainerExecAttach(ctx, execResp.ID, container.ExecAttachOptions{})
+	if err != nil {
+		n := dialFailures.Add(1)
+		if n == 1 || n%50 == 0 {
+			logger.WithFields("sandbox_id", containerID, "port", port, "runtime", runtime, "error", err.Error(), "consecutive_failures", n).
+				Warn("docker_sandbox: exec tunnel attach failed")
+		}
+		return
+	}
+	defer attachResp.Close()
+	dialFailures.Store(0)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(attachResp.Conn, clientConn)
+		if cw, ok := attachResp.Conn.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+	}()
+
+	_, _ = stdcopy.StdCopy(clientConn, io.Discard, attachResp.Reader)
+	<-done
+}
+
+func (b *DockerBackend) detectExecTunnelRuntime(ctx context.Context, containerID string) (string, error) {
+	detectCtx, detectCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer detectCancel()
+	whichNode, err := b.Exec(detectCtx, containerID, sandbox.ExecRequest{
+		Command: []string{"which", "node"},
+		Timeout: 2 * time.Second,
+	})
+	if err == nil && whichNode.ExitCode == 0 {
+		return "node", nil
+	}
+
+	detectCtx2, detectCancel2 := context.WithTimeout(ctx, 2*time.Second)
+	defer detectCancel2()
+	whichPython, err := b.Exec(detectCtx2, containerID, sandbox.ExecRequest{
+		Command: []string{"which", "python3"},
+		Timeout: 2 * time.Second,
+	})
+	if err == nil && whichPython.ExitCode == 0 {
+		return "python3", nil
+	}
+
+	return "", fmt.Errorf("no runtime available for exec tunnel (expected node or python3)")
+}
+
+func execTunnelCommand(runtime string, port int) ([]string, error) {
+	switch runtime {
+	case "node":
+		script := fmt.Sprintf(
+			`const net=require('net');const s=net.connect(%d,'127.0.0.1');s.on('connect',()=>{process.stdin.pipe(s);s.pipe(process.stdout)});s.on('error',e=>{process.stderr.write((e&&e.message)||String(e));process.exit(1)});process.stdin.on('end',()=>s.end());`,
+			port,
+		)
+		return []string{"node", "-e", script}, nil
+	case "python3":
+		script := fmt.Sprintf(`import socket,sys,threading
+s=socket.create_connection(('127.0.0.1',%d))
+def up():
+    try:
+        while True:
+            d=sys.stdin.buffer.read(4096)
+            if not d: break
+            s.sendall(d)
+    except: pass
+    try: s.shutdown(socket.SHUT_WR)
+    except: pass
+t=threading.Thread(target=up,daemon=True)
+t.start()
+try:
+    while True:
+        d=s.recv(4096)
+        if not d: break
+        sys.stdout.buffer.write(d); sys.stdout.buffer.flush()
+except: pass`, port)
+		return []string{"python3", "-c", script}, nil
+	default:
+		return nil, fmt.Errorf("unsupported exec tunnel runtime: %s", runtime)
+	}
+}
+
+// startRelay launches a TCP relay process inside the container that listens on
+// containerIP:port and forwards connections to 127.0.0.1:port. This bridges
+// the gap when a process (e.g. Vite) binds only to localhost inside the container
+// while the host-side proxy connects via the container's bridge IP.
+//
+// Returns the PID of the relay process for later cleanup.
+func (b *DockerBackend) startRelay(ctx context.Context, containerID, containerIP string, port int) (int, error) {
+	portStr := strconv.Itoa(port)
+
+	// Try Node.js first (commonly available in dev images)
+	nodeScript := fmt.Sprintf(
+		`require('net').createServer(c=>{const u=require('net').connect(%d,'127.0.0.1',()=>{c.pipe(u);u.pipe(c)});u.on('error',()=>c.destroy());c.on('error',()=>u.destroy())}).listen(%d,'%s')`,
+		port, port, containerIP,
+	)
+	nodeCmd := fmt.Sprintf("nohup node -e \"%s\" >/dev/null 2>&1 & echo $!", nodeScript)
+
+	// Try python3 as fallback
+	pythonScript := fmt.Sprintf(`import socket,threading,sys
+def relay(src,dst):
+    try:
+        while True:
+            d=src.recv(4096)
+            if not d: break
+            dst.sendall(d)
+    except: pass
+    finally: src.close();dst.close()
+s=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+s.bind(('%s',%d))
+s.listen(128)
+while True:
+    c,_=s.accept()
+    u=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+    try: u.connect(('127.0.0.1',%d))
+    except: c.close();u.close();continue
+    threading.Thread(target=relay,args=(c,u),daemon=True).start()
+    threading.Thread(target=relay,args=(u,c),daemon=True).start()
+`, containerIP, port, port)
+
+	// Detect available runtime and start relay
+	var relayPID int
+
+	// Try node first
+	detectCtx, detectCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer detectCancel()
+	whichResult, err := b.Exec(detectCtx, containerID, sandbox.ExecRequest{
+		Command: []string{"which", "node"},
+		Timeout: 2 * time.Second,
+	})
+
+	if err == nil && whichResult.ExitCode == 0 {
+		// Node available — start relay
+		relayResult, err := b.Exec(ctx, containerID, sandbox.ExecRequest{
+			Command: []string{"sh", "-c", nodeCmd},
+			Timeout: 5 * time.Second,
+		})
+		if err == nil && relayResult.ExitCode == 0 {
+			pidStr := strings.TrimSpace(relayResult.Stdout)
+			if pid, err := strconv.Atoi(pidStr); err == nil && pid > 0 {
+				relayPID = pid
+			}
+		}
+	}
+
+	// Fallback to python3
+	if relayPID == 0 {
+		detectCtx2, detectCancel2 := context.WithTimeout(ctx, 2*time.Second)
+		defer detectCancel2()
+		whichResult2, err := b.Exec(detectCtx2, containerID, sandbox.ExecRequest{
+			Command: []string{"which", "python3"},
+			Timeout: 2 * time.Second,
+		})
+
+		if err == nil && whichResult2.ExitCode == 0 {
+			// Write relay script to /tmp
+			scriptPath := fmt.Sprintf("/tmp/_relay_%s.py", portStr)
+			if err := b.WriteFile(ctx, containerID, scriptPath, []byte(pythonScript)); err != nil {
+				return 0, fmt.Errorf("failed to write python relay script: %w", err)
+			}
+
+			pyCmd := fmt.Sprintf("nohup python3 %s >/dev/null 2>&1 & echo $!", scriptPath)
+			relayResult, err := b.Exec(ctx, containerID, sandbox.ExecRequest{
+				Command: []string{"sh", "-c", pyCmd},
+				Timeout: 5 * time.Second,
+			})
+			if err == nil && relayResult.ExitCode == 0 {
+				pidStr := strings.TrimSpace(relayResult.Stdout)
+				if pid, err := strconv.Atoi(pidStr); err == nil && pid > 0 {
+					relayPID = pid
+				}
+			}
+		}
+	}
+
+	if relayPID == 0 {
+		return 0, fmt.Errorf("no runtime (node or python3) available to start localhost relay; " +
+			"start your server with --host 0.0.0.0 to bind to all interfaces")
+	}
+
+	// Wait briefly for relay to start listening
+	time.Sleep(500 * time.Millisecond)
+
+	// Verify relay is reachable
+	target := net.JoinHostPort(containerIP, portStr)
+	verifyConn, err := net.DialTimeout("tcp", target, 3*time.Second)
+	if err != nil {
+		// Kill the failed relay process
+		b.killRelay(ctx, containerID, relayPID)
+		return 0, fmt.Errorf("relay started (PID %d) but port %s still not reachable: %w", relayPID, target, err)
+	}
+	verifyConn.Close()
+
+	logger.WithFields("sandbox_id", containerID, "port", port, "relay_pid", relayPID, "container_ip", containerIP).
+		Info("docker_sandbox: localhost relay started")
+
+	return relayPID, nil
+}
+
+// killRelay kills a relay process inside a container. Best-effort, errors are logged.
+func (b *DockerBackend) killRelay(ctx context.Context, containerID string, pid int) {
+	if pid <= 0 {
+		return
+	}
+	killCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, _ = b.Exec(killCtx, containerID, sandbox.ExecRequest{
+		Command: []string{"sh", "-c", fmt.Sprintf("kill %d", pid)},
+		Timeout: 3 * time.Second,
+	})
+}
+
+// containerIPCandidates returns deterministic container IP candidates for proxying.
+// NetworkSettings.Networks is a map, so its iteration order is random.
+func containerIPCandidates(inspect *container.InspectResponse) []string {
+	if inspect == nil || inspect.NetworkSettings == nil {
+		return nil
+	}
+
+	seen := make(map[string]struct{})
+	var ips []string
+
+	if ip := strings.TrimSpace(inspect.NetworkSettings.IPAddress); ip != "" {
+		seen[ip] = struct{}{}
+		ips = append(ips, ip)
+	}
+
+	if len(inspect.NetworkSettings.Networks) == 0 {
+		return ips
+	}
+
+	networkNames := make([]string, 0, len(inspect.NetworkSettings.Networks))
+	for name := range inspect.NetworkSettings.Networks {
+		networkNames = append(networkNames, name)
+	}
+	sort.Strings(networkNames)
+
+	for _, name := range networkNames {
+		nw := inspect.NetworkSettings.Networks[name]
+		if nw == nil {
+			continue
+		}
+		ip := strings.TrimSpace(nw.IPAddress)
+		if ip == "" {
+			continue
+		}
+		if _, ok := seen[ip]; ok {
+			continue
+		}
+		seen[ip] = struct{}{}
+		ips = append(ips, ip)
+	}
+
+	return ips
+}
+
+// pickRoutableContainerIP chooses the first IP that is routable from this process.
+// For localhost-bound services, a routable IP usually returns connection refused,
+// which is acceptable because relay setup can still fix it.
+func pickRoutableContainerIP(port int, ips []string) (string, error) {
+	if len(ips) == 0 {
+		return "", fmt.Errorf("no IP candidates")
+	}
+
+	var firstRouteErr error
+	for _, ip := range ips {
+		target := net.JoinHostPort(ip, strconv.Itoa(port))
+		conn, err := net.DialTimeout("tcp", target, 1200*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			return ip, nil
+		}
+		if isRouteError(err) {
+			if firstRouteErr == nil {
+				firstRouteErr = err
+			}
+			continue
+		}
+		return ip, nil
+	}
+
+	if firstRouteErr != nil {
+		return "", firstRouteErr
+	}
+	return "", fmt.Errorf("all candidate container IPs are unreachable")
+}
+
+func isRouteError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "no route to host") ||
+		strings.Contains(s, "network is unreachable") ||
+		strings.Contains(s, "host is unreachable")
+}
+
+// DetectListeningPorts discovers TCP ports that are currently listening inside
+// the container. It tries `ss -tlnp` first (structured output), then falls back
+// to parsing /proc/net/tcp + /proc/net/tcp6 (always available in Linux).
+func (b *DockerBackend) DetectListeningPorts(ctx context.Context, id string) ([]sandbox.ListeningPort, error) {
+	// Try ss first (more reliable, includes process info)
+	ssCtx, ssCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer ssCancel()
+	ssResult, err := b.Exec(ssCtx, id, sandbox.ExecRequest{
+		Command: []string{"ss", "-tlnp"},
+		Timeout: 5 * time.Second,
+	})
+	if err == nil && ssResult.ExitCode == 0 && ssResult.Stdout != "" {
+		return parseSSOutput(ssResult.Stdout), nil
+	}
+
+	// Fallback: parse /proc/net/tcp and /proc/net/tcp6
+	var ports []sandbox.ListeningPort
+
+	for _, proto := range []struct {
+		file     string
+		protocol string
+	}{
+		{"/proc/net/tcp", "tcp"},
+		{"/proc/net/tcp6", "tcp6"},
+	} {
+		content, err := b.ReadFile(ctx, id, proto.file)
+		if err != nil {
+			continue
+		}
+		ports = append(ports, parseProcNetTCP(string(content), proto.protocol)...)
+	}
+
+	return ports, nil
+}
+
+// parseSSOutput parses the output of `ss -tlnp` into ListeningPort entries.
+// Example line: "LISTEN 0 128 0.0.0.0:5173 0.0.0.0:* users:(("node",pid=42,fd=19))"
+func parseSSOutput(output string) []sandbox.ListeningPort {
+	var ports []sandbox.ListeningPort
+	lines := strings.Split(output, "\n")
+
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "LISTEN") {
+			continue
+		}
+
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+
+		// fields[3] is the local address:port (e.g., "0.0.0.0:5173", "127.0.0.1:3000", "[::]:8080")
+		localAddr := fields[3]
+		addr, portStr := parseSSAddr(localAddr)
+		portNum, err := strconv.Atoi(portStr)
+		if err != nil || portNum == 0 {
+			continue
+		}
+
+		protocol := "tcp"
+		if strings.HasPrefix(addr, "[") || addr == "::" || addr == "::1" {
+			protocol = "tcp6"
+		}
+
+		lp := sandbox.ListeningPort{
+			Port:     portNum,
+			Protocol: protocol,
+			Address:  addr,
+		}
+
+		// Try to extract process info from the users:(...) field
+		for _, f := range fields {
+			if strings.HasPrefix(f, "users:") {
+				lp.Process, lp.PID = parseSSUsers(f)
+				break
+			}
+		}
+
+		ports = append(ports, lp)
+	}
+
+	return ports
+}
+
+// parseSSAddr splits an ss local address field like "0.0.0.0:5173" or "[::]:8080".
+func parseSSAddr(s string) (addr, port string) {
+	// Handle IPv6 format [::]:port
+	if idx := strings.LastIndex(s, "]:"); idx >= 0 {
+		return s[1:idx], s[idx+2:]
+	}
+	// Handle IPv4 format addr:port
+	if idx := strings.LastIndex(s, ":"); idx >= 0 {
+		return s[:idx], s[idx+1:]
+	}
+	return s, ""
+}
+
+// parseSSUsers extracts process name and PID from ss users field.
+// Format: users:(("node",pid=42,fd=19))
+func parseSSUsers(s string) (process string, pid int) {
+	// Extract content between ((" and the first quote
+	if idx := strings.Index(s, "((\""); idx >= 0 {
+		rest := s[idx+3:]
+		if end := strings.Index(rest, "\""); end >= 0 {
+			process = rest[:end]
+		}
+	}
+	// Extract pid=N
+	if idx := strings.Index(s, "pid="); idx >= 0 {
+		rest := s[idx+4:]
+		end := strings.IndexAny(rest, ",)")
+		if end < 0 {
+			end = len(rest)
+		}
+		pid, _ = strconv.Atoi(rest[:end])
+	}
+	return
+}
+
+// parseProcNetTCP parses /proc/net/tcp or /proc/net/tcp6 content.
+// Only returns entries in LISTEN state (0A).
+// Format: sl local_address rem_address st ...
+// Address is hex-encoded: 0100007F:0BB8 = 127.0.0.1:3000
+func parseProcNetTCP(content, protocol string) []sandbox.ListeningPort {
+	var ports []sandbox.ListeningPort
+	lines := strings.Split(content, "\n")
+
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		// Skip header
+		if fields[0] == "sl" {
+			continue
+		}
+		// State must be 0A (LISTEN)
+		if fields[3] != "0A" {
+			continue
+		}
+
+		localAddr := fields[1]
+		parts := strings.Split(localAddr, ":")
+		if len(parts) != 2 {
+			continue
+		}
+
+		portNum64, err := strconv.ParseInt(parts[1], 16, 32)
+		if err != nil || portNum64 == 0 {
+			continue
+		}
+
+		addr := hexToIP(parts[0], protocol)
+
+		ports = append(ports, sandbox.ListeningPort{
+			Port:     int(portNum64),
+			Protocol: protocol,
+			Address:  addr,
+		})
+	}
+
+	return ports
+}
+
+// hexToIP converts a hex-encoded IP address from /proc/net/tcp to a human-readable string.
+// IPv4: "0100007F" → "127.0.0.1" (note: little-endian byte order)
+// IPv6: 32-hex-char string → "::" or "::1" etc.
+func hexToIP(hex, protocol string) string {
+	if protocol == "tcp6" {
+		if len(hex) == 32 {
+			// Check for all zeros (::)
+			allZero := true
+			for _, c := range hex {
+				if c != '0' {
+					allZero = false
+					break
+				}
+			}
+			if allZero {
+				return "::"
+			}
+			// Check for ::1 (last byte is 01)
+			if hex[:30] == "000000000000000000000000000000" && hex[30:] == "01" {
+				return "::1"
+			}
+		}
+		return "::" // simplified
+	}
+
+	// IPv4: hex is 8 chars, little-endian
+	if len(hex) != 8 {
+		return "0.0.0.0"
+	}
+	var octets [4]uint64
+	for i := 0; i < 4; i++ {
+		octets[i], _ = strconv.ParseUint(hex[i*2:i*2+2], 16, 8)
+	}
+	// /proc/net/tcp stores IPv4 in little-endian order on little-endian hosts
+	return fmt.Sprintf("%d.%d.%d.%d", octets[3], octets[2], octets[1], octets[0])
 }

@@ -71,6 +71,17 @@ type InstanceConfig struct {
 	WorkDir        string            `json:"work_dir"`
 	TenantID       string            `json:"tenant_id"`
 	SessionID      string            `json:"session_id"`
+	Name           string            `json:"name"`
+	DNSServers     []string          `json:"dns_servers,omitempty"`
+
+	// Git import: host-side path to cloned repo (read-only bind mount at /repo)
+	GitRepoURL    string `json:"git_repo_url,omitempty"`
+	GitBranch     string `json:"git_branch,omitempty"`
+	GitCommitSHA  string `json:"git_commit_sha,omitempty"`
+	RepoHostPath  string `json:"repo_host_path,omitempty"`
+
+	// SSH toggle
+	SSHEnabled bool `json:"ssh_enabled,omitempty"`
 }
 
 // Instance represents a running sandbox environment.
@@ -84,6 +95,18 @@ type Instance struct {
 	LastUsedAt        time.Time      `json:"last_used_at"`
 	IdleRetentionSecs int            `json:"idle_retention_secs"`
 	Backend           string         `json:"backend"`
+	Name              string         `json:"name"`
+
+	// Lifecycle state (Phase 3)
+	LifecycleState        string    `json:"lifecycle_state"`
+	WorkspaceSnapshotRef  string    `json:"workspace_snapshot_ref,omitempty"`
+	RevivableUntil        time.Time `json:"revivable_until,omitempty"`
+	StoppedAt             time.Time `json:"stopped_at,omitempty"`
+
+	// Git source info
+	GitRepoURL     string `json:"git_repo_url,omitempty"`
+	GitBranch      string `json:"git_branch,omitempty"`
+	GitCommitSHA   string `json:"git_commit_sha,omitempty"`
 }
 
 // ExecRequest defines a command to run inside a sandbox.
@@ -137,4 +160,46 @@ type FileInfo struct {
 	Path  string `json:"path"`
 	Size  int64  `json:"size"`
 	IsDir bool   `json:"is_dir"`
+}
+
+// ListeningPort describes a port detected as listening inside a sandbox.
+type ListeningPort struct {
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol"` // "tcp" or "tcp6"
+	Address  string `json:"address"`  // "0.0.0.0", "127.0.0.1", "::"
+	PID      int    `json:"pid"`
+	Process  string `json:"process"`
+}
+
+// PortDetector is an optional interface that backends can implement to
+// auto-detect listening ports inside a sandbox container.
+type PortDetector interface {
+	DetectListeningPorts(ctx context.Context, id string) ([]ListeningPort, error)
+}
+
+// PortExposer is an optional interface that backends can implement to support
+// exposing sandbox ports to external traffic. Backends that don't support port
+// exposure (e.g. Firecracker) simply don't implement this interface.
+type PortExposer interface {
+	// ExposePort makes a container/pod port reachable from the host.
+	// Returns the host port that was bound.
+	ExposePort(ctx context.Context, id string, port int, protocol string) (hostPort int, err error)
+	// UnexposePort closes an exposed port mapping.
+	UnexposePort(ctx context.Context, id string, port int) error
+}
+
+// PortMapping represents an active port exposure for a sandbox.
+type PortMapping struct {
+	ID            int64     `json:"id" db:"id"`
+	SandboxID     string    `json:"sandbox_id" db:"sandbox_id"`
+	SessionID     string    `json:"session_id" db:"session_id"`
+	TenantID      string    `json:"tenant_id" db:"tenant_id"`
+	Port          int       `json:"port" db:"port"`
+	Protocol      string    `json:"protocol" db:"protocol"`
+	Subdomain     string    `json:"subdomain" db:"subdomain"`
+	HostPort      int       `json:"host_port" db:"host_port"`
+	BackendTarget string    `json:"backend_target" db:"backend_target"`
+	Status        string    `json:"status" db:"status"`
+	CreatedAt     time.Time `json:"created_at" db:"created_at"`
+	ClosedAt      *time.Time `json:"closed_at,omitempty" db:"closed_at"`
 }

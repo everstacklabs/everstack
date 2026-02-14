@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { Icon } from '@iconify/react'
 import Markdown from 'react-markdown'
 import { useExecutionStore, type StudioTab } from '@/stores/execution-store'
+import { useAnimatedText } from '@/hooks/use-animated-text'
 import { ExecutionTimeline } from './execution-timeline'
 import { ExecutionHistory } from './execution-history'
 import { ExecutionDetail } from './execution-detail'
@@ -37,7 +38,8 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
     const messages = useExecutionStore((s) => s.messages)
     const metadata = useExecutionStore((s) => s.metadata)
     const isExecuting = useExecutionStore((s) => s.isExecuting)
-    const streamingContent = useExecutionStore((s) => s.streamingContent)
+    const rawStreamingContent = useExecutionStore((s) => s.streamingContent)
+    const streamingContent = useAnimatedText(rawStreamingContent, isExecuting)
     const executionError = useExecutionStore((s) => s.executionError)
     const closeTestPanel = useExecutionStore((s) => s.closeTestPanel)
     const sendMessage = useExecutionStore((s) => s.sendMessage)

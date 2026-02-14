@@ -39,3 +39,8 @@ func ParseTimestamp(ts string) *timestamppb.Timestamp {
 
 	return nil
 }
+
+// ParseTimestampProto is an alias for ParseTimestamp.
+func ParseTimestampProto(ts string) *timestamppb.Timestamp {
+	return ParseTimestamp(ts)
+}

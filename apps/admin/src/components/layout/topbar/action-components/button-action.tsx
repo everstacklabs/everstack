@@ -15,9 +15,11 @@ export function ButtonAction({ action, onDialogOpen }: ButtonActionProps) {
     }, [action, onDialogOpen])
 
     // Check if icon is already a React element or a component
-    const iconElement = isValidElement(action.icon)
-        ? action.icon
-        : (() => { const Icon = action.icon as any; return <Icon size={16} /> })()
+    const iconElement = !action.icon
+        ? null
+        : isValidElement(action.icon)
+            ? action.icon
+            : (() => { const Icon = action.icon as any; return <Icon size={16} /> })()
 
     return (
         <Button

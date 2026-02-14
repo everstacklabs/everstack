@@ -1,4 +1,3 @@
-import { Plus } from '@everstack/ui/icons'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 
 export const DeploymentsFunctionsActions: ActionGroup[] = [
@@ -21,7 +20,6 @@ export const DeploymentsFunctionsActions: ActionGroup[] = [
                 type: 'button',
                 key: 'create-function',
                 label: 'Create Function',
-                icon: Plus,
                 variant: 'default',
                 onClick: (setDialogOpen: (open: boolean) => void) => () => setDialogOpen(true),
             }

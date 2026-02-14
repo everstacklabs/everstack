@@ -35,4 +35,5 @@ export * from "./dropdown-menu.js"
 export * from "./command.js"
 export * from "./textarea.js"
 export * from "./context-menu.js"
+export * from "./border-beam.js"
 export * as TanstackTable from "@tanstack/react-table";

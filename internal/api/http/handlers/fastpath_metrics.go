@@ -11,7 +11,7 @@ import (
 // FastPathMetricsHandler returns fast-path metrics in Prometheus format.
 func FastPathMetricsHandler(w http.ResponseWriter, r *http.Request) {
 	exporter := metrics.NewPrometheusExporter()
-	
+
 	// Support both Prometheus text format and JSON
 	acceptHeader := r.Header.Get("Accept")
 	if acceptHeader == "application/json" {
@@ -39,9 +39,9 @@ func FastPathStatsHandler(w http.ResponseWriter, r *http.Request) {
 	response := map[string]interface{}{
 		"enabled": stats.Enabled,
 		"requests": map[string]interface{}{
-			"total":          stats.RequestsProcessed,
-			"fast_path":      stats.RequestsFastPath,
-			"fallback":       stats.RequestsFallback,
+			"total":           stats.RequestsProcessed,
+			"fast_path":       stats.RequestsFastPath,
+			"fallback":        stats.RequestsFallback,
 			"fast_path_ratio": float64(stats.RequestsFastPath) / float64(stats.RequestsProcessed),
 		},
 		"auth_cache": map[string]interface{}{
@@ -60,6 +60,14 @@ func FastPathStatsHandler(w http.ResponseWriter, r *http.Request) {
 			"evictions": stats.ExactCacheEvicts,
 			"hit_ratio": stats.ExactCacheHitRatio,
 			"size":      stats.ExactCacheSize,
+		},
+		"agent_cache": map[string]interface{}{
+			"hits_exact":      snapshot.AgentCacheHitsExact,
+			"hits_semantic":   snapshot.AgentCacheHitsSemantic,
+			"misses":          snapshot.AgentCacheMisses,
+			"stores_exact":    snapshot.AgentCacheStores,
+			"stores_semantic": snapshot.AgentSemanticStores,
+			"hit_ratio":       snapshot.AgentCacheHitRatio,
 		},
 		"latency_percentiles_us": map[string]interface{}{
 			"auth": map[string]interface{}{
@@ -94,7 +102,7 @@ func FastPathStatsHandler(w http.ResponseWriter, r *http.Request) {
 // FastPathHealthHandler returns health status of fast-path components.
 func FastPathHealthHandler(w http.ResponseWriter, r *http.Request) {
 	engine := fastpath.GetGlobalEngine()
-	
+
 	health := map[string]interface{}{
 		"status": "healthy",
 		"components": map[string]interface{}{
@@ -107,23 +115,23 @@ func FastPathHealthHandler(w http.ResponseWriter, r *http.Request) {
 
 	if engine != nil {
 		stats := engine.Stats()
-		
+
 		// Check if caches are performing well
 		authHealth := "healthy"
 		if stats.AuthCacheHitRatio < 0.7 && stats.AuthCacheHits+stats.AuthCacheMisses > 100 {
 			authHealth = "degraded"
 		}
-		
+
 		routerHealth := "healthy"
 		if stats.RouterCacheHitRatio < 0.8 && stats.RouterCacheHits+stats.RouterCacheMisses > 100 {
 			routerHealth = "degraded"
 		}
-		
+
 		cacheHealth := "healthy"
 		if stats.ExactCacheHitRatio < 0.5 && stats.ExactCacheHits+stats.ExactCacheMisses > 100 {
 			cacheHealth = "degraded"
 		}
-		
+
 		health["components"].(map[string]interface{})["auth_cache"] = map[string]interface{}{
 			"status":    authHealth,
 			"hit_ratio": stats.AuthCacheHitRatio,
@@ -137,7 +145,7 @@ func FastPathHealthHandler(w http.ResponseWriter, r *http.Request) {
 			"hit_ratio": stats.ExactCacheHitRatio,
 			"size":      stats.ExactCacheSize,
 		}
-		
+
 		// Overall health based on component health
 		if authHealth == "degraded" || routerHealth == "degraded" || cacheHealth == "degraded" {
 			health["status"] = "degraded"
@@ -157,5 +165,3 @@ func FastPathHealthHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(statusCode)
 	json.NewEncoder(w).Encode(health)
 }
-
-

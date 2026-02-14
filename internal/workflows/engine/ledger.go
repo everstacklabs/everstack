@@ -144,6 +144,7 @@ func (l *ExecutionLedger) DataOutputsSinceLastProvider() []*NodeOutput {
 		"httpRequest": true,
 		"function":    true,
 		"webhook":     true,
+		"memory":      true,
 	}
 
 	// Walk backward to find the last provider entry.
@@ -218,6 +219,16 @@ func FormatNodeOutputsAsContext(outputs []*NodeOutput) string {
 			}
 			if v := o.GetString("body"); v != "" {
 				buf += fmt.Sprintf("Response Body:\n%s\n", truncateString(v, 4000))
+			}
+		case "memory":
+			if v := o.GetString("operation"); v != "" {
+				buf += fmt.Sprintf("Operation: %s\n", v)
+			}
+			if v := o.GetString("collection"); v != "" {
+				buf += fmt.Sprintf("Collection: %s\n", v)
+			}
+			if v := o.GetString("results_text"); v != "" {
+				buf += fmt.Sprintf("Results:\n%s\n", truncateString(v, 4000))
 			}
 		}
 	}

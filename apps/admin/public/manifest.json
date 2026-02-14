@@ -10,7 +10,7 @@
       "sizes": "192x192"
     },
     {
-      "src": "everstack-logo.png",
+      "src": "everstack-logo.svg",
       "type": "image/png",
       "sizes": "512x512"
     }

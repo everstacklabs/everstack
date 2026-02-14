@@ -18,11 +18,12 @@ type NetworkConfig struct {
 	GuestMAC     string
 	SubnetMask   string
 	AllowedHosts []string
+	DNSServers   []string
 	Mode         sandbox.NetworkMode
 }
 
 // SetupNetwork creates a TAP device and configures iptables for the VM.
-func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string) (*NetworkConfig, error) {
+func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, dnsServers []string) (*NetworkConfig, error) {
 	// Generate unique TAP device name (max 15 chars for IFNAMSIZ)
 	tapName := fmt.Sprintf("tap-%s", vmID)
 	if len(tapName) > 15 {
@@ -42,6 +43,7 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string) 
 		GuestMAC:     guestMAC,
 		SubnetMask:   "/30",
 		AllowedHosts: allowedHosts,
+		DNSServers:   dnsServers,
 		Mode:         mode,
 	}
 
@@ -101,6 +103,13 @@ func configureIptables(cfg *NetworkConfig) error {
 			return err
 		}
 
+		// Allow DNS traffic (UDP+TCP port 53) to configured nameservers so
+		// hostname-based whitelist entries and package installs can resolve.
+		for _, dns := range cfg.DNSServers {
+			_ = runCmd("iptables", "-A", "FORWARD", "-i", cfg.TapDevice, "-d", dns, "-p", "udp", "--dport", "53", "-j", "ACCEPT")
+			_ = runCmd("iptables", "-A", "FORWARD", "-i", cfg.TapDevice, "-d", dns, "-p", "tcp", "--dport", "53", "-j", "ACCEPT")
+		}
+
 		for _, host := range cfg.AllowedHosts {
 			if err := runCmd("iptables", "-A", "FORWARD",
 				"-i", cfg.TapDevice, "-d", host, "-j", "ACCEPT"); err != nil {
@@ -127,6 +136,10 @@ func cleanupIptables(cfg *NetworkConfig) {
 	case sandbox.NetworkWhitelist:
 		_ = runCmd("iptables", "-t", "nat", "-D", "POSTROUTING",
 			"-o", "eth0", "-s", cfg.GuestIP+"/30", "-j", "MASQUERADE")
+		for _, dns := range cfg.DNSServers {
+			_ = runCmd("iptables", "-D", "FORWARD", "-i", cfg.TapDevice, "-d", dns, "-p", "udp", "--dport", "53", "-j", "ACCEPT")
+			_ = runCmd("iptables", "-D", "FORWARD", "-i", cfg.TapDevice, "-d", dns, "-p", "tcp", "--dport", "53", "-j", "ACCEPT")
+		}
 		for _, host := range cfg.AllowedHosts {
 			_ = runCmd("iptables", "-D", "FORWARD",
 				"-i", cfg.TapDevice, "-d", host, "-j", "ACCEPT")

@@ -93,6 +93,12 @@ const (
 	DistanceDotProduct DistanceMetric = "dot_product"
 )
 
+// EmbedderInterface abstracts embedding generation for testability.
+type EmbedderInterface interface {
+	Embed(ctx context.Context, model, text string) ([]float32, error)
+	EmbedBatch(ctx context.Context, model string, texts []string) ([][]float32, error)
+}
+
 // MemoryConfig holds configuration for the memory subsystem.
 type MemoryConfig struct {
 	Backend               string         `json:"backend"` // "pgvector" or "qdrant"

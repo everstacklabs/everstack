@@ -26,6 +26,7 @@ import { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_se
 
 import { Chat } from "./resources/chat.js";
 import { Embeddings } from "./resources/embeddings.js";
+import { Memory } from "./resources/memory.js";
 import { Models } from "./resources/models.js";
 import { createTransport, type TransportOptions } from "./transport.js";
 import type { AllModels } from "./generated/models.js";
@@ -105,6 +106,17 @@ export class Everstack<TModels extends string = AllModels> {
      */
     readonly models: Models;
 
+    /**
+     * Memory resource
+     *
+     * @example
+     * ```typescript
+     * const collections = await client.memory.collections.list();
+     * const results = await client.memory.collections.query('my-coll', { query: 'hello' });
+     * ```
+     */
+    readonly memory: Memory;
+
     /** @internal The underlying Connect client */
     readonly _client: Client<typeof GatewayService>;
 
@@ -147,6 +159,12 @@ export class Everstack<TModels extends string = AllModels> {
         this.chat = new Chat<TModels>(this._client);
         this.embeddings = new Embeddings<TModels>(this._client);
         this.models = new Models(this._client);
+        this.memory = new Memory({
+            baseUrl: this._options.baseUrl,
+            apiKey: this._options.apiKey,
+            tenantId: this._options.orgId,
+            headers: this._options.headers,
+        });
     }
 
     /**

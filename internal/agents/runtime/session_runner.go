@@ -29,7 +29,7 @@ type SessionRunner struct {
 	state      *LoopState
 	config     SessionRunnerConfig
 	steerCh    chan SteerMessage
-	cancelFunc context.CancelFunc
+	cancelFunc context.CancelCauseFunc
 	doneCh     chan struct{}
 	running    atomic.Bool
 	lastErr    atomic.Value // stores error
@@ -37,6 +37,10 @@ type SessionRunner struct {
 	// HITL approval channels (nil when HITL not configured)
 	approvalRecvCh <-chan ApprovalRequest // approval handler reads from this
 	loopDecisionCh chan ApprovalDecision  // approval handler writes to this, loop reads
+
+	// User input (ask_user) channels — always wired when ask_user tool is available
+	userInputRecvCh     <-chan UserInputRequest // user input handler reads from this
+	loopUserInputRespCh chan UserInputResponse  // user input handler writes to this, tool reads
 }
 
 // NewSessionRunner creates a new session runner.
@@ -78,7 +82,7 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 	}
 	sr.running.Store(true)
 
-	runCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancelCause(ctx)
 	sr.cancelFunc = cancel
 
 	// Wire steer channel into input
@@ -136,7 +140,7 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 		// Cancel the run context now that the loop is done, before checkpointing.
 		// Checkpoint uses its own independent context so it can persist even after
 		// cancellation or timeout of the run context.
-		cancel()
+		cancel(nil)
 
 		// Checkpoint with an independent context so that turn data is persisted
 		// even when the run context was cancelled (user cancel, timeout, shutdown).
@@ -188,7 +192,14 @@ func (sr *SessionRunner) Steer(msg SteerMessage) bool {
 // tool call then exits.
 func (sr *SessionRunner) Cancel() {
 	if sr.cancelFunc != nil {
-		sr.cancelFunc()
+		sr.cancelFunc(ErrSessionCancelled)
+	}
+}
+
+// Interrupt stops only the active turn so the session can continue.
+func (sr *SessionRunner) Interrupt() {
+	if sr.cancelFunc != nil {
+		sr.cancelFunc(ErrTurnInterrupted)
 	}
 }
 

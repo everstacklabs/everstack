@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/memory"
 	workflowspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1/workflowsconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -29,6 +30,12 @@ type Server struct {
 	router   *gw.Router            // Model router from gateway
 	toolLoop *toolloop.LoopManager // Tool loop for function execution
 	db       *sqlx.DB              // Direct DB access for draft saves and version snapshots
+
+	// Memory backend (optional, set via SetMemoryBackend)
+	memoryStore    memory.VectorStore
+	memoryEmbedder memory.EmbedderInterface
+	memoryModel    string
+	memoryDim      int
 }
 
 type GrpcServer struct {
@@ -46,6 +53,14 @@ func CreateServerWithContext(ctx context.Context) *Server {
 
 func CreateServerWithDeps(ctx context.Context, registry *gw.Registry, router *gw.Router, tl *toolloop.LoopManager, db *sqlx.DB) *Server {
 	return &Server{ctx: ctx, registry: registry, router: router, toolLoop: tl, db: db}
+}
+
+// SetMemoryBackend configures the optional vector memory backend for memory workflow nodes.
+func (s *Server) SetMemoryBackend(store memory.VectorStore, embedder memory.EmbedderInterface, model string, dim int) {
+	s.memoryStore = store
+	s.memoryEmbedder = embedder
+	s.memoryModel = model
+	s.memoryDim = dim
 }
 
 func CreateClassicServer() workflowspb.WorkflowsServiceServer {

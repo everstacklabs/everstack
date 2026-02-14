@@ -1,5 +1,11 @@
-import { useState, useEffect } from 'react'
-import { useSandboxStatsStream, useSandboxInstances, useSandboxExecutions } from '@/hooks/deployments/use-sandbox'
+import { useEffect, useMemo } from 'react'
+import { recharts } from '@everstack/ui'
+import { useSandboxStatsStream, useSandboxExecutions } from '@/hooks/deployments/use-sandbox'
+import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
+import { Loader } from '@everstack/ui/components'
+import type { SandboxStats } from '@/server/sandbox'
+
+const { AreaChart, Area, XAxis, YAxis, CartesianGrid, ResponsiveContainer, Tooltip } = recharts
 
 function formatBytes(bytes: number): string {
     if (bytes === 0) return '0 B'
@@ -9,19 +15,21 @@ function formatBytes(bytes: number): string {
     return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`
 }
 
-interface MetricsTabProps {
-    sessionId?: string
+function formatTime(ts: number): string {
+    const d = new Date(ts)
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
-export function MetricsTab({ sessionId: initialSessionId }: MetricsTabProps) {
-    const [selectedSessionId, setSelectedSessionId] = useState(initialSessionId ?? '')
-    const { data } = useSandboxInstances()
-    const runningInstances = (data?.instances ?? []).filter((i) => i.status === 'running')
+interface ChartDataPoint {
+    ts: number
+    cpu: number
+    memoryPercent: number
+    memoryUsage: number
+    memoryLimit: number
+}
 
-    // Only connect to sessions that are actually running
-    const runningSessionIds = new Set(runningInstances.map((i) => i.sessionId))
-    const validSelected = selectedSessionId && runningSessionIds.has(selectedSessionId) ? selectedSessionId : ''
-    const sessionId = validSelected || runningInstances[0]?.sessionId
+export function MetricsTab() {
+    const { instances, activeSessionId: sessionId } = useSandboxContext()
     const { stats, latestStats, isStreaming, start, stop } = useSandboxStatsStream(sessionId)
 
     // Auto-start streaming when sessionId changes
@@ -35,27 +43,26 @@ export function MetricsTab({ sessionId: initialSessionId }: MetricsTabProps) {
     }, [sessionId]) // eslint-disable-line react-hooks/exhaustive-deps
 
     // Find the sandbox ID for the selected session to load executions
-    const selectedInstance = (data?.instances ?? []).find((i) => i.sessionId === sessionId)
+    const selectedInstance = instances.find((i) => i.sessionId === sessionId)
     const { data: executionsData } = useSandboxExecutions(selectedInstance?.id ?? '', { limit: 50 })
     const executions = executionsData?.executions ?? []
+
+    const chartData = useMemo<ChartDataPoint[]>(() =>
+        stats.slice(-150).map((s) => ({
+            ts: new Date(s.timestamp).getTime(),
+            cpu: s.cpuPercent ?? 0,
+            memoryPercent: s.memoryPercent ?? 0,
+            memoryUsage: s.memoryUsage ?? 0,
+            memoryLimit: s.memoryLimit ?? 0,
+        })),
+        [stats],
+    )
 
     return (
         <div className="flex flex-col h-full overflow-y-auto">
             {/* Session selector */}
             <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
-                <label className="text-xs text-white/50">Session:</label>
-                <select
-                    value={sessionId ?? ''}
-                    onChange={(e) => setSelectedSessionId(e.target.value)}
-                    className="bg-brand-main-800 border border-brand-main-600 text-white text-sm rounded px-2 py-1 min-w-[200px]"
-                >
-                    <option value="">Select a session...</option>
-                    {runningInstances.map((inst) => (
-                        <option key={inst.sessionId} value={inst.sessionId}>
-                            {inst.sessionId} ({inst.image})
-                        </option>
-                    ))}
-                </select>
+                <SandboxSessionPicker />
 
                 {isStreaming && (
                     <span className="flex items-center gap-1 text-xs text-green-400">
@@ -69,6 +76,10 @@ export function MetricsTab({ sessionId: initialSessionId }: MetricsTabProps) {
                 <div className="flex-1 flex items-center justify-center text-white/50">
                     Select a running sandbox session to view metrics
                 </div>
+            ) : !latestStats ? (
+                <div className="flex-1">
+                    <Loader loaderText="Waiting for metrics..." />
+                </div>
             ) : (
                 <div className="p-4 space-y-6">
                     {/* Summary Cards */}
@@ -77,67 +88,51 @@ export function MetricsTab({ sessionId: initialSessionId }: MetricsTabProps) {
                             <StatCard
                                 label="CPU Usage"
                                 value={`${(latestStats.cpuPercent ?? 0).toFixed(1)}%`}
-                                color={(latestStats.cpuPercent ?? 0) > 80 ? 'text-red-400' : 'text-green-400'}
                             />
                             <StatCard
                                 label="Memory"
                                 value={`${(latestStats.memoryPercent ?? 0).toFixed(1)}%`}
                                 subtitle={`${formatBytes(latestStats.memoryUsage ?? 0)} / ${formatBytes(latestStats.memoryLimit ?? 0)}`}
-                                color={(latestStats.memoryPercent ?? 0) > 80 ? 'text-red-400' : 'text-blue-400'}
                             />
                             <StatCard
                                 label="PIDs"
                                 value={String(latestStats.pids ?? 0)}
-                                color="text-purple-400"
                             />
                             <StatCard
                                 label="Network"
                                 value={`${formatBytes(latestStats.networkRxBytes ?? 0)} / ${formatBytes(latestStats.networkTxBytes ?? 0)}`}
                                 subtitle="RX / TX"
-                                color="text-yellow-400"
                             />
                         </div>
                     )}
 
-                    {/* CPU Usage Chart (text-based sparkline) */}
-                    {stats.length > 0 && (
-                        <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-4">
-                            <h3 className="text-sm font-medium text-white/80 mb-3">CPU Usage Over Time</h3>
-                            <div className="flex items-end gap-px h-20">
-                                {stats.slice(-60).map((s, i) => (
-                                    <div
-                                        key={i}
-                                        className="flex-1 bg-brand-secondary-500/70 rounded-t transition-all"
-                                        style={{ height: `max(2px, ${Math.min(s.cpuPercent ?? 0, 100)}%)` }}
-                                        title={`${(s.cpuPercent ?? 0).toFixed(1)}%`}
-                                    />
-                                ))}
-                            </div>
-                            <div className="flex justify-between text-xs text-white/30 mt-1">
-                                <span>-{Math.min(stats.length, 60) * 2}s</span>
-                                <span>now</span>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Memory Usage Chart */}
-                    {stats.length > 0 && (
-                        <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-4">
-                            <h3 className="text-sm font-medium text-white/80 mb-3">Memory Usage Over Time</h3>
-                            <div className="flex items-end gap-px h-20">
-                                {stats.slice(-60).map((s, i) => (
-                                    <div
-                                        key={i}
-                                        className="flex-1 bg-blue-500/70 rounded-t transition-all"
-                                        style={{ height: `max(2px, ${Math.min(s.memoryPercent ?? 0, 100)}%)` }}
-                                        title={`${formatBytes(s.memoryUsage ?? 0)} (${(s.memoryPercent ?? 0).toFixed(1)}%)`}
-                                    />
-                                ))}
-                            </div>
-                            <div className="flex justify-between text-xs text-white/30 mt-1">
-                                <span>-{Math.min(stats.length, 60) * 2}s</span>
-                                <span>now</span>
-                            </div>
+                    {/* Charts */}
+                    {chartData.length > 0 && (
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                            <MetricsChart
+                                title="CPU Usage"
+                                data={chartData}
+                                dataKey="cpu"
+                                unit="%"
+                                domain={[0, 100]}
+                                strokeColor="var(--color-brand-secondary-500)"
+                                fillColor="var(--color-brand-secondary-500)"
+                                currentValue={`${(latestStats?.cpuPercent ?? 0).toFixed(2)}%`}
+                                formatTooltipValue={(v) => `${v.toFixed(1)}%`}
+                            />
+                            <MetricsChart
+                                title="Memory Usage"
+                                data={chartData}
+                                dataKey="memoryPercent"
+                                unit="%"
+                                domain={[0, 100]}
+                                strokeColor="#3b82f6"
+                                fillColor="#3b82f6"
+                                currentValue={`${formatBytes(latestStats?.memoryUsage ?? 0)} / ${formatBytes(latestStats?.memoryLimit ?? 0)}`}
+                                formatTooltipValue={(_, point) =>
+                                    `${formatBytes(point.memoryUsage)} / ${formatBytes(point.memoryLimit)} (${point.memoryPercent.toFixed(1)}%)`
+                                }
+                            />
                         </div>
                     )}
 
@@ -170,22 +165,109 @@ export function MetricsTab({ sessionId: initialSessionId }: MetricsTabProps) {
     )
 }
 
-function StatCard({
-    label,
-    value,
-    subtitle,
-    color,
-}: {
+function StatCard({ label, value, subtitle }: {
     label: string
     value: string
     subtitle?: string
-    color: string
 }) {
     return (
         <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-3">
-            <p className="text-xs text-white/50 uppercase">{label}</p>
-            <p className={`text-xl font-bold ${color}`}>{value}</p>
-            {subtitle && <p className="text-xs text-white/40">{subtitle}</p>}
+            <p className="text-xs text-white/50 mb-1">{label}</p>
+            <p className="text-xl font-bold text-white">{value}</p>
+            {subtitle && <p className="text-[11px] text-white/30">{subtitle}</p>}
+        </div>
+    )
+}
+
+function ChartTooltip({ active, payload, formatValue }: {
+    active?: boolean
+    payload?: any[]
+    formatValue: (value: number, point: ChartDataPoint) => string
+}) {
+    if (!active || !payload?.length) return null
+    const point = payload[0].payload as ChartDataPoint
+    return (
+        <div className="rounded-md border border-brand-main-700 bg-brand-main-800 px-3 py-2 shadow-lg">
+            <p className="text-xs text-white/50 mb-1">{formatTime(point.ts)}</p>
+            <p className="text-sm font-medium text-white">{formatValue(payload[0].value, point)}</p>
+        </div>
+    )
+}
+
+function MetricsChart({ title, data, dataKey, unit, domain, strokeColor, fillColor, currentValue, formatTooltipValue }: {
+    title: string
+    data: ChartDataPoint[]
+    dataKey: keyof ChartDataPoint
+    unit: string
+    domain: [number, number]
+    strokeColor: string
+    fillColor: string
+    currentValue?: string
+    formatTooltipValue: (value: number, point: ChartDataPoint) => string
+}) {
+    const latest = data[data.length - 1]
+    const currentNum = latest ? Number(latest[dataKey]) : 0
+    const barPercent = unit === '%' ? currentNum : 0
+
+    return (
+        <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-4">
+            <h3 className="text-sm font-bold text-white mb-1">{title}</h3>
+            {currentValue && (
+                <>
+                    <p className="text-xs text-white/50 mb-2">Used: {currentValue}</p>
+                    {barPercent > 0 && (
+                        <div className="w-full bg-brand-main-700 rounded-full h-1.5 mb-3">
+                            <div
+                                className="h-1.5 rounded-full transition-all"
+                                style={{ width: `${Math.min(barPercent, 100)}%`, backgroundColor: strokeColor }}
+                            />
+                        </div>
+                    )}
+                </>
+            )}
+            <ResponsiveContainer width="100%" height={160}>
+                <AreaChart data={data} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
+                    <defs>
+                        <linearGradient id={`gradient-${dataKey}`} x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor={fillColor} stopOpacity={0.3} />
+                            <stop offset="100%" stopColor={fillColor} stopOpacity={0.02} />
+                        </linearGradient>
+                    </defs>
+                    <CartesianGrid
+                        strokeDasharray="3 3"
+                        stroke="var(--color-brand-main-600)"
+                        vertical={false}
+                    />
+                    <XAxis dataKey="ts" hide />
+                    <YAxis
+                        domain={domain}
+                        ticks={unit === '%' ? [0, 25, 50, 75, 100] : undefined}
+                        tickFormatter={(v: number) => String(v)}
+                        stroke="var(--color-brand-main-400)"
+                        strokeWidth={0}
+                        fontSize={10}
+                        tickLine={false}
+                        axisLine={false}
+                        width={32}
+                        allowDecimals={false}
+                    />
+                    <Tooltip
+                        content={<ChartTooltip formatValue={formatTooltipValue} />}
+                        wrapperStyle={{ outline: 'none' }}
+                    />
+                    <Area
+                        type="monotone"
+                        dataKey={dataKey}
+                        stroke={strokeColor}
+                        strokeWidth={1.5}
+                        fill={`url(#gradient-${dataKey})`}
+                        isAnimationActive={false}
+                        dot={false}
+                        activeDot={{ r: 3, strokeWidth: 1.5, stroke: strokeColor, fill: 'var(--color-brand-main-900)' }}
+                    />
+                </AreaChart>
+            </ResponsiveContainer>
+            <p className="text-[10px] text-white/30 text-center mt-1">usage</p>
         </div>
     )
 }
