@@ -1,0 +1,21 @@
+name: "command-a-vision-07-2025"
+display_name: "Command A Vision"
+family: "command-a"
+status: "stable"
+
+cost:
+  input_per_1k: 0.0025
+  output_per_1k: 0.01
+
+limits:
+  max_tokens: 128000
+  max_completion_tokens: 8000
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+
+modalities:
+  input: ["text", "image"]
+  output: ["text"]
