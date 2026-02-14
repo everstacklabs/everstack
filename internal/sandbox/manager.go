@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -338,6 +339,68 @@ func (m *SandboxManager) ListFiles(ctx context.Context, sessionID, path string) 
 
 	defer m.touchLastUsed(sessionID)
 	return m.backend.ListFiles(ctx, inst.ID, path)
+}
+
+// SearchFiles recursively searches for files matching a query under the given root path.
+// It uses `find` via Exec so it works on all backends without interface changes.
+func (m *SandboxManager) SearchFiles(ctx context.Context, sessionID, rootPath, query string, limit int) ([]FileInfo, error) {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+
+	if !ok {
+		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+
+	defer m.touchLastUsed(sessionID)
+
+	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
+		Command: []string{
+			"find", rootPath,
+			"-not", "-path", "*/node_modules/*",
+			"-not", "-path", "*/.git/*",
+			"-not", "-path", "*/__pycache__/*",
+			"-not", "-path", "*/vendor/*",
+			"-not", "-path", "*/.next/*",
+			"-not", "-path", "*/dist/*",
+			"-iname", "*" + query + "*",
+			"-printf", "%y %s %p\\n",
+		},
+		Timeout: 10 * time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("search files failed: %w", err)
+	}
+
+	var files []FileInfo
+	for _, line := range strings.Split(strings.TrimSpace(result.Stdout), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, " ", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		fileType := parts[0]
+		filePath := parts[2]
+		var size int64
+		fmt.Sscanf(parts[1], "%d", &size)
+		files = append(files, FileInfo{
+			Name:  filepath.Base(filePath),
+			Path:  filePath,
+			Size:  size,
+			IsDir: fileType == "d",
+		})
+		if len(files) >= limit {
+			break
+		}
+	}
+
+	return files, nil
 }
 
 // Destroy tears down the sandbox for the given session.

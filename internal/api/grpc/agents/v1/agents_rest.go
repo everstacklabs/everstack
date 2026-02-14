@@ -1006,6 +1006,82 @@ func (s *Server) HandleSandboxFilesHTTP(w http.ResponseWriter, r *http.Request) 
 	s.handleListSandboxFiles(w, r, mux.Vars(r))
 }
 
+// handleSearchSandboxFiles recursively searches for files matching a query inside a sandbox.
+// GET /v1/sandbox/{session_id}/files/search?query=foo&path=/repo
+func (s *Server) handleSearchSandboxFiles(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+	if s.sandboxMgr == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": map[string]string{"code": "unavailable", "message": "sandbox feature is not enabled"},
+		})
+		return
+	}
+
+	sessionID := pathParams["session_id"]
+	if sessionID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": map[string]string{"code": "invalid_argument", "message": "session_id is required"},
+		})
+		return
+	}
+
+	query := r.URL.Query().Get("query")
+	if query == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": map[string]string{"code": "invalid_argument", "message": "query parameter is required"},
+		})
+		return
+	}
+
+	rootPath := r.URL.Query().Get("path")
+	if rootPath == "" {
+		rootPath = "/repo"
+	}
+
+	files, err := s.sandboxMgr.SearchFiles(r.Context(), sessionID, rootPath, query, 50)
+	if err != nil {
+		if strings.Contains(err.Error(), "no sandbox for session") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"error": map[string]string{"code": "not_found", "message": err.Error()},
+			})
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": map[string]string{"code": "internal", "message": err.Error()},
+		})
+		return
+	}
+
+	filesJSON := make([]map[string]interface{}, 0, len(files))
+	for _, f := range files {
+		filesJSON = append(filesJSON, map[string]interface{}{
+			"name":  f.Name,
+			"path":  f.Path,
+			"size":  f.Size,
+			"isDir": f.IsDir,
+		})
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"files": filesJSON,
+	})
+}
+
+// HandleSearchSandboxFilesHTTP wraps handleSearchSandboxFiles for direct HTTP handler registration.
+func (s *Server) HandleSearchSandboxFilesHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handleSearchSandboxFiles(w, r, mux.Vars(r))
+}
+
 // handleStopSessionTurn handles POST /v1/agents/sessions/{session_id}/turns/stop.
 // It interrupts the active turn without cancelling/completing the session.
 func (s *Server) handleStopSessionTurn(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {

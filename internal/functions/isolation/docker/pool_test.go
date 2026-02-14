@@ -13,8 +13,8 @@ func TestDefaultPoolConfig(t *testing.T) {
 	if cfg.Enabled {
 		t.Error("expected pool to be disabled by default")
 	}
-	if cfg.MinContainersPerRuntime != 2 {
-		t.Errorf("expected MinContainersPerRuntime=2, got %d", cfg.MinContainersPerRuntime)
+	if cfg.MinContainersPerRuntime != 1 {
+		t.Errorf("expected MinContainersPerRuntime=1, got %d", cfg.MinContainersPerRuntime)
 	}
 	if cfg.MaxContainersPerRuntime != 10 {
 		t.Errorf("expected MaxContainersPerRuntime=10, got %d", cfg.MaxContainersPerRuntime)
@@ -25,8 +25,8 @@ func TestDefaultPoolConfig(t *testing.T) {
 	if cfg.MaxUses != 100 {
 		t.Errorf("expected MaxUses=100, got %d", cfg.MaxUses)
 	}
-	if !cfg.WarmupOnStart {
-		t.Error("expected WarmupOnStart=true")
+	if cfg.WarmupOnStart {
+		t.Error("expected WarmupOnStart=false")
 	}
 }
 

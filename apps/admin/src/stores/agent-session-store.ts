@@ -21,6 +21,7 @@ export interface ToolResultCacheEntry {
 interface SessionEntry {
     events: AgentStreamEvent[]
     toolResultsCache: Record<string, ToolResultCacheEntry>
+    exposedURLs: Record<number, string>
     isStreaming: boolean
     subscribeAbort: AbortController | null
     turnAbort: AbortController | null
@@ -44,6 +45,7 @@ function createDefaultEntry(): SessionEntry {
     return {
         events: [],
         toolResultsCache: {},
+        exposedURLs: {},
         isStreaming: false,
         subscribeAbort: null,
         turnAbort: null,
@@ -175,12 +177,17 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                                 set((s) => {
                                     const entry = s.sessions[sessionId] ?? createDefaultEntry()
                                     const newEvents = pruneEvents([...entry.events, event])
+                                    let exposedURLs = entry.exposedURLs
+                                    if (event.type === 'sandbox.port.expose' && event.data?.url && event.data?.port) {
+                                        exposedURLs = { ...exposedURLs, [event.data.port as number]: event.data.url as string }
+                                    }
                                     return {
                                         sessions: {
                                             ...s.sessions,
                                             [sessionId]: {
                                                 ...entry,
                                                 events: newEvents,
+                                                exposedURLs,
                                                 lastActiveAt: Date.now(),
                                             },
                                         },
@@ -290,12 +297,17 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                             set((s) => {
                                 const entry = s.sessions[sessionId] ?? createDefaultEntry()
                                 const newEvents = pruneEvents([...entry.events, event])
+                                let exposedURLs = entry.exposedURLs
+                                if (event.type === 'sandbox.port.expose' && event.data?.url && event.data?.port) {
+                                    exposedURLs = { ...exposedURLs, [event.data.port as number]: event.data.url as string }
+                                }
                                 return {
                                     sessions: {
                                         ...s.sessions,
                                         [sessionId]: {
                                             ...entry,
                                             events: newEvents,
+                                            exposedURLs,
                                             lastActiveAt: Date.now(),
                                         },
                                     },

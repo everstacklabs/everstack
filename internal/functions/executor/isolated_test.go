@@ -16,7 +16,8 @@ func TestMapRuntime(t *testing.T) {
 		{"node20", isolation.RuntimeNodeJS20},
 		{"node", isolation.RuntimeNodeJS20},
 		{"deno", isolation.RuntimeDeno},
-		{"python", ""},
+		{"python", isolation.RuntimePython3},
+		{"python3", isolation.RuntimePython3},
 		{"unknown", ""},
 		{"", ""},
 	}

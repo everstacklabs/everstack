@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
-import { ArrowUp, Paperclip, ImageIcon, ChevronDown, Sparkles, Box, Loader2, AlertTriangle, ExternalLink, MessageCircleQuestion, Send, Clock, Square, Terminal } from 'lucide-react'
+import { ArrowUp, Paperclip, ImageIcon, ChevronDown, Sparkles, Box, Loader2, AlertTriangle, ExternalLink, MessageCircleQuestion, Send, Clock, Square, Terminal, Globe } from 'lucide-react'
 import type { AgentSession } from '@/server/agents'
 import { SessionStatus } from '@/server/agents'
 import { TurnCard } from './turn-card'
@@ -132,7 +132,7 @@ function LiveTokenCounter({
 export function SessionTimeline({ session }: SessionTimelineProps) {
     const [userInput, setUserInput] = useState('')
     const [pendingMessage, setPendingMessage] = useState<string | null>(null)
-    const { events, isStreaming, startTurn, stopStream, clearEvents, toolResultsCache } = useSessionEvents(session.id, session.status)
+    const { events, isStreaming, startTurn, stopStream, clearEvents, toolResultsCache, exposedURLs } = useSessionEvents(session.id, session.status)
     const completeMutation = useCompleteSession()
 
     const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -141,6 +141,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     const prevTurnsLenRef = useRef(session.turns?.length ?? 0)
 
     const [sandboxSheetOpen, setSandboxSheetOpen] = useState(false)
+    const [urlDropdownOpen, setUrlDropdownOpen] = useState(false)
 
     // File mention dropdown state
     const [mentionOpen, setMentionOpen] = useState(false)
@@ -613,6 +614,54 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                             )}
                         </button>
                     )}
+                    {(() => {
+                        const urlEntries = Object.entries(exposedURLs)
+                        if (urlEntries.length === 0) return null
+                        if (urlEntries.length === 1) {
+                            const [, url] = urlEntries[0]
+                            return (
+                                <a
+                                    href={url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex items-center gap-1.5 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
+                                >
+                                    <Globe className="w-3 h-3" />
+                                    Open App
+                                    <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                            )
+                        }
+                        return (
+                            <div className="relative">
+                                <button
+                                    type="button"
+                                    onClick={() => setUrlDropdownOpen((v) => !v)}
+                                    className="flex items-center gap-1.5 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
+                                >
+                                    <Globe className="w-3 h-3" />
+                                    Open App
+                                    <ChevronDown className="w-2.5 h-2.5" />
+                                </button>
+                                {urlDropdownOpen && (
+                                    <div className="absolute top-full left-0 mt-1 z-50 min-w-[140px] rounded-md border border-brand-main-700/50 bg-brand-main-900 shadow-lg py-1">
+                                        {urlEntries.map(([port, url]) => (
+                                            <a
+                                                key={port}
+                                                href={url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-cyan-300 hover:bg-brand-main-800 transition-colors"
+                                            >
+                                                Port {port}
+                                                <ExternalLink className="w-2.5 h-2.5 ml-auto opacity-50" />
+                                            </a>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )
+                    })()}
                 </div>
                 <div className="flex items-center gap-3">
                     <span className="text-[10px] text-white/20 font-mono">{session.id.slice(0, 12)}</span>

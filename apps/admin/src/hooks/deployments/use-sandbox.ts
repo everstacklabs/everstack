@@ -22,6 +22,7 @@ import {
     reviveSandbox,
     terminateSandbox,
     listSandboxFiles,
+    searchSandboxFiles,
     snakeToCamel,
     type SandboxOverview,
     type SandboxInstance,
@@ -440,6 +441,22 @@ export function useSandboxFiles(
         queryKey: [...SANDBOX_FILES_KEY, sessionId, path],
         queryFn: () => listSandboxFiles(sessionId!, path),
         enabled: !!sessionId && enabled,
+        staleTime: 30_000,
+    })
+}
+
+const SANDBOX_FILE_SEARCH_KEY = ['sandbox-file-search']
+
+export function useSandboxFileSearch(
+    sessionId: string | undefined,
+    query: string,
+    rootPath = '/repo',
+    enabled = true
+): UseQueryResult<SandboxFileInfo[], Error> {
+    return useQuery({
+        queryKey: [...SANDBOX_FILE_SEARCH_KEY, sessionId, query, rootPath],
+        queryFn: () => searchSandboxFiles(sessionId!, query, rootPath),
+        enabled: !!sessionId && !!query && enabled,
         staleTime: 30_000,
     })
 }

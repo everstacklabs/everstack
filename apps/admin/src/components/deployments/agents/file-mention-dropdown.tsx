@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef, forwardRef, useImperativeHandle, useCallback } from 'react'
-import { Folder, File, ChevronRight, Loader2, AlertTriangle } from 'lucide-react'
-import { useSandboxFiles } from '@/hooks/deployments/use-sandbox'
+import { useState, useEffect, useRef, forwardRef, useImperativeHandle, useCallback, useMemo } from 'react'
+import { Folder, File, ChevronRight, Loader2, AlertTriangle, Search } from 'lucide-react'
+import { useSandboxFiles, useSandboxFileSearch } from '@/hooks/deployments/use-sandbox'
 
 export interface FileMentionDropdownHandle {
     handleKey: (key: string) => void
@@ -19,32 +19,56 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
         const [currentDir, setCurrentDir] = useState('/repo')
         const [selectedIndex, setSelectedIndex] = useState(0)
         const [triedRepo, setTriedRepo] = useState(false)
+        const [searchRoot, setSearchRoot] = useState('/repo')
         const listRef = useRef<HTMLDivElement>(null)
 
-        const { data: files, isLoading, error } = useSandboxFiles(sessionId, currentDir, isOpen)
+        const isSearchMode = filter.length > 0
+
+        // Directory browsing mode (no filter)
+        const { data: files, isLoading: isBrowseLoading, error: browseError } = useSandboxFiles(
+            sessionId, currentDir, isOpen && !isSearchMode
+        )
+
+        // Recursive search mode (filter typed)
+        const { data: searchResults, isLoading: isSearchLoading, error: searchError } = useSandboxFileSearch(
+            sessionId, filter, searchRoot, isOpen && isSearchMode
+        )
 
         // Fallback: if /repo fails, try /workspace once
         useEffect(() => {
-            if (error && currentDir === '/repo' && !triedRepo) {
+            if (browseError && currentDir === '/repo' && !triedRepo) {
                 setTriedRepo(true)
                 setCurrentDir('/workspace')
+                setSearchRoot('/workspace')
             }
-        }, [error, currentDir, triedRepo])
+        }, [browseError, currentDir, triedRepo])
 
-        // Sort: directories first, then files, alphabetical within each group
-        const sortedFiles = (files ?? []).slice().sort((a, b) => {
-            if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
-            return a.name.localeCompare(b.name)
-        })
+        // Also fallback search root if search fails
+        useEffect(() => {
+            if (searchError && searchRoot === '/repo' && triedRepo) {
+                setSearchRoot('/workspace')
+            }
+        }, [searchError, searchRoot, triedRepo])
 
-        // Filter by name (case-insensitive startsWith, then includes)
-        const filteredFiles = filter
-            ? sortedFiles.filter((f) => {
-                  const lower = f.name.toLowerCase()
-                  const filterLower = filter.toLowerCase()
-                  return lower.startsWith(filterLower) || lower.includes(filterLower)
-              })
-            : sortedFiles
+        // Sort browse results: directories first, then files, alphabetical within each group
+        const browseFiles = useMemo(() => {
+            return (files ?? []).slice().sort((a, b) => {
+                if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
+                return a.name.localeCompare(b.name)
+            })
+        }, [files])
+
+        // Sort search results: files first (more useful), then directories
+        const searchFiles = useMemo(() => {
+            return (searchResults ?? []).slice().sort((a, b) => {
+                if (a.isDir !== b.isDir) return a.isDir ? 1 : -1
+                return a.name.localeCompare(b.name)
+            })
+        }, [searchResults])
+
+        const displayFiles = isSearchMode ? searchFiles : browseFiles
+        const isLoading = isSearchMode ? isSearchLoading : isBrowseLoading
+        const error = isSearchMode ? searchError : browseError
 
         // Reset selection when filter or directory changes
         useEffect(() => {
@@ -69,22 +93,22 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
 
         const selectItem = useCallback(
             (index: number) => {
-                const item = filteredFiles[index]
+                const item = displayFiles[index]
                 if (!item) return
-                if (item.isDir) {
+                if (item.isDir && !isSearchMode) {
                     setCurrentDir(item.path)
                 } else {
                     onSelect(item.path)
                 }
             },
-            [filteredFiles, onSelect]
+            [displayFiles, isSearchMode, onSelect]
         )
 
         useImperativeHandle(ref, () => ({
             handleKey(key: string) {
                 switch (key) {
                     case 'ArrowDown':
-                        setSelectedIndex((prev) => Math.min(prev + 1, filteredFiles.length - 1))
+                        setSelectedIndex((prev) => Math.min(prev + 1, displayFiles.length - 1))
                         break
                     case 'ArrowUp':
                         setSelectedIndex((prev) => Math.max(prev - 1, 0))
@@ -105,65 +129,79 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
 
         if (!isOpen) return null
 
-        // Build breadcrumb segments
+        // Build breadcrumb segments for browse mode
         const segments = currentDir.split('/').filter(Boolean)
+
+        // Compute relative path for display in search mode
+        const getRelativePath = (fullPath: string) => {
+            const root = searchRoot + '/'
+            return fullPath.startsWith(root) ? fullPath.slice(root.length) : fullPath
+        }
 
         return (
             <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded-lg shadow-xl overflow-hidden">
-                {/* Breadcrumb */}
-                <div className="flex items-center gap-1 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40 overflow-x-auto">
-                    <button
-                        type="button"
-                        onClick={() => setCurrentDir('/' + segments[0])}
-                        className="hover:text-white/70 transition-colors shrink-0"
-                    >
-                        /
-                    </button>
-                    {segments.map((seg, i) => {
-                        const segPath = '/' + segments.slice(0, i + 1).join('/')
-                        const isLast = i === segments.length - 1
-                        return (
-                            <span key={segPath} className="flex items-center gap-1 shrink-0">
-                                <ChevronRight className="w-3 h-3 text-white/20" />
-                                {isLast ? (
-                                    <span className="text-white/60">{seg}</span>
-                                ) : (
-                                    <button
-                                        type="button"
-                                        onClick={() => setCurrentDir(segPath)}
-                                        className="hover:text-white/70 transition-colors"
-                                    >
-                                        {seg}
-                                    </button>
-                                )}
-                            </span>
-                        )
-                    })}
-                </div>
+                {/* Header: breadcrumb in browse mode, search indicator in search mode */}
+                {isSearchMode ? (
+                    <div className="flex items-center gap-1.5 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40">
+                        <Search className="w-3 h-3" />
+                        <span>Searching for &quot;{filter}&quot;</span>
+                        {isLoading && <Loader2 className="w-3 h-3 animate-spin ml-auto" />}
+                    </div>
+                ) : (
+                    <div className="flex items-center gap-1 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40 overflow-x-auto">
+                        <button
+                            type="button"
+                            onClick={() => setCurrentDir('/' + segments[0])}
+                            className="hover:text-white/70 transition-colors shrink-0"
+                        >
+                            /
+                        </button>
+                        {segments.map((seg, i) => {
+                            const segPath = '/' + segments.slice(0, i + 1).join('/')
+                            const isLast = i === segments.length - 1
+                            return (
+                                <span key={segPath} className="flex items-center gap-1 shrink-0">
+                                    <ChevronRight className="w-3 h-3 text-white/20" />
+                                    {isLast ? (
+                                        <span className="text-white/60">{seg}</span>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => setCurrentDir(segPath)}
+                                            className="hover:text-white/70 transition-colors"
+                                        >
+                                            {seg}
+                                        </button>
+                                    )}
+                                </span>
+                            )
+                        })}
+                    </div>
+                )}
 
                 {/* File list */}
                 <div ref={listRef} className="max-h-[280px] overflow-y-auto">
-                    {isLoading && (
+                    {isLoading && displayFiles.length === 0 && (
                         <div className="flex items-center justify-center gap-2 py-6 text-white/30">
                             <Loader2 className="w-4 h-4 animate-spin" />
-                            <span className="text-xs">Loading files...</span>
+                            <span className="text-xs">{isSearchMode ? 'Searching...' : 'Loading files...'}</span>
                         </div>
                     )}
 
-                    {error && triedRepo && (
+                    {error && (isSearchMode || triedRepo) && (
                         <div className="flex items-center gap-2 px-3 py-4 text-white/40">
                             <AlertTriangle className="w-4 h-4 text-yellow-500/60 shrink-0" />
                             <span className="text-xs">No sandbox available</span>
                         </div>
                     )}
 
-                    {!isLoading && !error && filteredFiles.length === 0 && (
+                    {!isLoading && !error && displayFiles.length === 0 && (
                         <div className="px-3 py-4 text-xs text-white/30 text-center">
-                            {filter ? 'No matching files' : 'Empty directory'}
+                            {isSearchMode ? 'No matching files' : 'Empty directory'}
                         </div>
                     )}
 
-                    {filteredFiles.map((file, i) => (
+                    {displayFiles.map((file, i) => (
                         <button
                             key={file.path}
                             type="button"
@@ -178,8 +216,15 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
                             ) : (
                                 <File className="w-3.5 h-3.5 text-white/30 shrink-0" />
                             )}
-                            <span className="text-white/80 truncate text-xs">{file.name}</span>
-                            {file.isDir && (
+                            {isSearchMode ? (
+                                <span className="text-white/80 truncate text-xs">
+                                    <span className="text-white/40">{getRelativePath(file.path).replace(file.name, '')}</span>
+                                    {file.name}
+                                </span>
+                            ) : (
+                                <span className="text-white/80 truncate text-xs">{file.name}</span>
+                            )}
+                            {file.isDir && !isSearchMode && (
                                 <ChevronRight className="w-3 h-3 text-white/20 ml-auto shrink-0" />
                             )}
                         </button>

@@ -261,6 +261,7 @@ type AgentStreamEvent = import('@/lib/sse-utils').AgentStreamEvent
 // Stable fallbacks to avoid new-reference issues in renders
 const EMPTY_EVENTS: AgentStreamEvent[] = []
 const EMPTY_CACHE: Record<string, ToolResultCacheEntry> = {}
+const EMPTY_URLS: Record<number, string> = {}
 
 /**
  * Manual subscription to a specific session entry in the store.
@@ -303,6 +304,7 @@ export function useSessionEvents(sessionId: string, sessionStatus?: number) {
     const events = entry?.events ?? EMPTY_EVENTS
     const isStreaming = entry?.isStreaming ?? false
     const toolResultsCache = entry?.toolResultsCache ?? EMPTY_CACHE
+    const exposedURLs = entry?.exposedURLs ?? EMPTY_URLS
 
     // Auto-subscribe when session is RUNNING — no cleanup (connection lives in store)
     const isSessionRunning = sessionStatus === SessionStatus.RUNNING
@@ -325,5 +327,5 @@ export function useSessionEvents(sessionId: string, sessionStatus?: number) {
         useAgentSessionStore.getState().clearEvents(sessionId)
     }, [sessionId])
 
-    return { events, isStreaming, startTurn, stopStream, clearEvents, toolResultsCache }
+    return { events, isStreaming, startTurn, stopStream, clearEvents, toolResultsCache, exposedURLs }
 }

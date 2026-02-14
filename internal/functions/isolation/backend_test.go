@@ -88,8 +88,8 @@ func TestExecutionRequestTimeout(t *testing.T) {
 func TestValidRuntimes(t *testing.T) {
 	runtimes := ValidRuntimes()
 
-	if len(runtimes) != 2 {
-		t.Errorf("expected 2 runtimes, got %d", len(runtimes))
+	if len(runtimes) != 3 {
+		t.Errorf("expected 3 runtimes, got %d", len(runtimes))
 	}
 
 	found := make(map[Runtime]bool)
@@ -102,6 +102,9 @@ func TestValidRuntimes(t *testing.T) {
 	}
 	if !found[RuntimeDeno] {
 		t.Error("missing RuntimeDeno")
+	}
+	if !found[RuntimePython3] {
+		t.Error("missing RuntimePython3")
 	}
 }
 

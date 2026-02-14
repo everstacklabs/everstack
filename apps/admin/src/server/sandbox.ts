@@ -129,6 +129,20 @@ export async function listSandboxFiles(sessionId: string, path: string): Promise
     return data.files ?? []
 }
 
+export async function searchSandboxFiles(sessionId: string, query: string, rootPath = '/repo'): Promise<SandboxFileInfo[]> {
+    const params = new URLSearchParams({ query, path: rootPath })
+    const res = await fetch(
+        `${baseUrl}/v1/sandbox/${sessionId}/files/search?${params}`,
+        { credentials: 'include' }
+    )
+    if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data?.error?.message ?? `Failed to search files: ${res.status}`)
+    }
+    const data = await res.json()
+    return data.files ?? []
+}
+
 // ─── snake_case → camelCase (for SSE endpoints that use Go JSON) ────
 
 function snakeToCamelKey(key: string): string {

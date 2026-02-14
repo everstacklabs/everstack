@@ -473,7 +473,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// and SSE streams from the admin UI don't include API key headers.
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
-	var sandboxShellHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler http.Handler
+	var sandboxShellHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler http.Handler
 	var userInputHandler, stopTurnHandler http.Handler
 	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
@@ -506,6 +506,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	})
+	router.HandleFunc("/v1/sandbox/{session_id}/files/search", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxFileSearchHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
 	router.HandleFunc("/v1/sandbox/{session_id}/files", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxFilesHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -906,6 +913,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxStatsHandler = http.HandlerFunc(agentsServer.HandleSandboxStatsHTTP)
 		sandboxEventsHandler = http.HandlerFunc(agentsServer.HandleSandboxEventsHTTP)
 		sandboxFilesHandler = http.HandlerFunc(agentsServer.HandleSandboxFilesHTTP)
+		sandboxFileSearchHandler = http.HandlerFunc(agentsServer.HandleSearchSandboxFilesHTTP)
 
 		// Configure max ports per sandbox
 		if sandboxCfg != nil && sandboxCfg.PortExposure.MaxPortsPerSandbox > 0 {
