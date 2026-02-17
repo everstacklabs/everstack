@@ -1,5 +1,5 @@
 import React, { CSSProperties, useEffect, useRef } from "react"
-import { motion } from "motion/react"
+import { motion, type HTMLMotionProps } from "motion/react"
 
 import { cn } from "../../lib/utils.js"
 
@@ -68,7 +68,7 @@ export function BorderBeam({
             "--light-width": `${lightWidth}px`,
             width: "var(--light-width)",
             offsetPath: "var(--path)",
-          } as CSSProperties
+          } as HTMLMotionProps<"div">["style"]
         }
         animate={{
           offsetDistance: ["0%", "100%"],

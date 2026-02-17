@@ -154,13 +154,12 @@ function TabsList({
   );
 }
 
-type TabsTriggerProps = HTMLMotionProps<'button'> & {
+type TabsTriggerProps = Omit<HTMLMotionProps<'button'>, 'ref'> & {
   value: string;
   children: React.ReactNode;
 };
 
 function TabsTrigger({
-  ref,
   value,
   children,
   className,
@@ -169,7 +168,6 @@ function TabsTrigger({
   const { activeValue, handleValueChange, registerTrigger } = useTabs();
 
   const localRef = React.useRef<HTMLButtonElement | null>(null);
-  React.useImperativeHandle(ref, () => localRef.current as HTMLButtonElement);
 
   React.useEffect(() => {
     registerTrigger(value, localRef.current);
