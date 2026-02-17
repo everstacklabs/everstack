@@ -139,11 +139,41 @@ func (s *KeyStore) ListKeys(ctx context.Context, userID, tenantID string) ([]Use
 	return keys, nil
 }
 
+// ListKeysByTenant returns all SSH keys within a tenant regardless of user.
+func (s *KeyStore) ListKeysByTenant(ctx context.Context, tenantID string) ([]UserSSHKey, error) {
+	var keys []UserSSHKey
+	err := s.db.SelectContext(ctx, &keys, `
+		SELECT id, user_id, tenant_id, name, public_key, fingerprint, key_type, last_used_at, created_at
+		FROM everstack.user_ssh_keys
+		WHERE tenant_id = $1
+		ORDER BY created_at DESC`, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list SSH keys by tenant: %w", err)
+	}
+	return keys, nil
+}
+
 // DeleteKey removes an SSH key by ID, scoped to tenant and owner.
 func (s *KeyStore) DeleteKey(ctx context.Context, keyID int64, tenantID, userID string) error {
 	result, err := s.db.ExecContext(ctx, `
 		DELETE FROM everstack.user_ssh_keys
 		WHERE id = $1 AND tenant_id = $2 AND user_id = $3`, keyID, tenantID, userID)
+	if err != nil {
+		return fmt.Errorf("failed to delete SSH key: %w", err)
+	}
+	rows, _ := result.RowsAffected()
+	if rows == 0 {
+		return fmt.Errorf("SSH key not found")
+	}
+	return nil
+}
+
+// DeleteKeyByTenant removes an SSH key by ID scoped to tenant only.
+// Any authenticated user within the tenant can delete any key in that tenant.
+func (s *KeyStore) DeleteKeyByTenant(ctx context.Context, keyID int64, tenantID string) error {
+	result, err := s.db.ExecContext(ctx, `
+		DELETE FROM everstack.user_ssh_keys
+		WHERE id = $1 AND tenant_id = $2`, keyID, tenantID)
 	if err != nil {
 		return fmt.Errorf("failed to delete SSH key: %w", err)
 	}

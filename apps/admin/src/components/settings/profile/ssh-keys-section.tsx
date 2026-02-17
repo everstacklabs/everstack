@@ -1,37 +1,14 @@
 import { useState } from 'react'
 import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { useSSHKeys, useAddSSHKey, useDeleteSSHKey } from '@/hooks/settings/use-ssh-keys'
+import { useSSHKeys, useDeleteSSHKey } from '@/hooks/settings/use-ssh-keys'
 
 export function SSHKeysSection() {
     const { data, isLoading } = useSSHKeys()
-    const addMutation = useAddSSHKey()
     const deleteMutation = useDeleteSSHKey()
-    const [showAdd, setShowAdd] = useState(false)
-    const [name, setName] = useState('')
-    const [publicKey, setPublicKey] = useState('')
     const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
 
     const keys = data?.keys ?? []
-
-    const handleAdd = () => {
-        if (!name.trim() || !publicKey.trim()) {
-            toast.error('Name and public key are required')
-            return
-        }
-        addMutation.mutate(
-            { name: name.trim(), publicKey: publicKey.trim() },
-            {
-                onSuccess: () => {
-                    toast.success('SSH key added')
-                    setName('')
-                    setPublicKey('')
-                    setShowAdd(false)
-                },
-                onError: (e) => toast.error(`Failed to add key: ${e.message}`),
-            }
-        )
-    }
 
     const handleDelete = (keyId: number) => {
         deleteMutation.mutate(keyId, {
@@ -45,61 +22,11 @@ export function SSHKeysSection() {
 
     return (
         <div className="space-y-4">
-            <div className="flex items-center justify-between">
-                <div>
-                    <h3 className="text-sm font-medium text-white">SSH Keys</h3>
-                    <p className="text-xs text-white/50 mt-0.5">
-                        Manage SSH keys for sandbox access. Keys are scoped to your user within this organization.
-                    </p>
-                </div>
-                <button
-                    onClick={() => setShowAdd(!showAdd)}
-                    className="px-3 py-1.5 bg-brand-secondary-600 hover:bg-brand-secondary-500 text-white text-xs rounded transition-colors"
-                >
-                    Add SSH Key
-                </button>
+            <div>
+                <p className="text-sm text-white/50">
+                    Manage SSH keys for sandbox access. Keys are scoped to your user within this organization.
+                </p>
             </div>
-
-            {/* Add Key Form */}
-            {showAdd && (
-                <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-4 space-y-3">
-                    <div>
-                        <label className="block text-xs text-white/60 mb-1">Name</label>
-                        <input
-                            type="text"
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            placeholder="e.g. My Laptop"
-                            className="w-full px-3 py-1.5 bg-brand-main-900 border border-brand-main-600 rounded text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-brand-secondary-500"
-                        />
-                    </div>
-                    <div>
-                        <label className="block text-xs text-white/60 mb-1">Public Key</label>
-                        <textarea
-                            value={publicKey}
-                            onChange={(e) => setPublicKey(e.target.value)}
-                            placeholder="ssh-ed25519 AAAA... or ssh-rsa AAAA..."
-                            rows={3}
-                            className="w-full px-3 py-1.5 bg-brand-main-900 border border-brand-main-600 rounded text-sm text-white font-mono placeholder:text-white/30 focus:outline-none focus:border-brand-secondary-500 resize-none"
-                        />
-                    </div>
-                    <div className="flex justify-end gap-2">
-                        <button
-                            onClick={() => setShowAdd(false)}
-                            className="px-3 py-1.5 text-xs text-white/60 hover:text-white transition-colors"
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            onClick={handleAdd}
-                            disabled={addMutation.isPending}
-                            className="px-3 py-1.5 bg-brand-secondary-600 hover:bg-brand-secondary-500 text-white text-xs rounded transition-colors disabled:opacity-50"
-                        >
-                            {addMutation.isPending ? 'Adding...' : 'Add Key'}
-                        </button>
-                    </div>
-                </div>
-            )}
 
             {/* Keys List */}
             {isLoading ? (

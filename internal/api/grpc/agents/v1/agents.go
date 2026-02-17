@@ -31,6 +31,19 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+// resolveUserID extracts the user ID from context. In self-hosted deployments
+// the admin UI has no user authentication, so we fall back to "admin".
+func (s *Server) resolveUserID(ctx context.Context) string {
+	userID := contextkeys.GetUserID(ctx)
+	if userID == "" {
+		userID = contextkeys.ExtractUserID(ctx, contextkeys.ExtractAPIKeyHash(ctx))
+	}
+	if userID == "" {
+		userID = "admin"
+	}
+	return userID
+}
+
 // resolveTenantID extracts the tenant ID from context, request, headers, or
 // the organizations table (self-hosted fallback). In self-hosted deployments
 // there is a single organization, so the user never needs to pass tenant_id.
@@ -54,6 +67,105 @@ func (s *Server) resolveTenantID(ctx context.Context, requestTenantID string) (s
 		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("tenant_id is required"))
 	}
 	return tenantID, nil
+}
+
+func protoAgentModeToString(mode agentspb.AgentMode) string {
+	switch mode {
+	case agentspb.AgentMode_AGENT_MODE_PRIMARY:
+		return "primary"
+	case agentspb.AgentMode_AGENT_MODE_SUBAGENT:
+		return "subagent"
+	default:
+		return ""
+	}
+}
+
+func stringToProtoAgentMode(mode string) agentspb.AgentMode {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "subagent":
+		return agentspb.AgentMode_AGENT_MODE_SUBAGENT
+	case "primary":
+		return agentspb.AgentMode_AGENT_MODE_PRIMARY
+	default:
+		return agentspb.AgentMode_AGENT_MODE_UNSPECIFIED
+	}
+}
+
+func protoTaskPermissionToString(mode agentspb.TaskPermissionMode) string {
+	switch mode {
+	case agentspb.TaskPermissionMode_TASK_PERMISSION_MODE_ALWAYS:
+		return "always"
+	case agentspb.TaskPermissionMode_TASK_PERMISSION_MODE_DENY:
+		return "deny"
+	case agentspb.TaskPermissionMode_TASK_PERMISSION_MODE_ASK:
+		return "ask"
+	default:
+		return ""
+	}
+}
+
+func stringToProtoTaskPermissionMode(mode string) agentspb.TaskPermissionMode {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "always":
+		return agentspb.TaskPermissionMode_TASK_PERMISSION_MODE_ALWAYS
+	case "deny":
+		return agentspb.TaskPermissionMode_TASK_PERMISSION_MODE_DENY
+	case "ask":
+		return agentspb.TaskPermissionMode_TASK_PERMISSION_MODE_ASK
+	default:
+		return agentspb.TaskPermissionMode_TASK_PERMISSION_MODE_UNSPECIFIED
+	}
+}
+
+func configStringValue(config map[string]interface{}, key string) (string, bool) {
+	if config == nil {
+		return "", false
+	}
+	v, ok := config[key]
+	if !ok || v == nil {
+		return "", false
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", false
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", false
+	}
+	return s, true
+}
+
+func configBoolValue(config map[string]interface{}, key string) (bool, bool) {
+	if config == nil {
+		return false, false
+	}
+	v, ok := config[key]
+	if !ok || v == nil {
+		return false, false
+	}
+	b, ok := v.(bool)
+	return b, ok
+}
+
+func configInt32Value(config map[string]interface{}, key string) (*int32, bool) {
+	n, ok := numericConfigValue(config, key)
+	if !ok {
+		return nil, false
+	}
+	v := int32(n)
+	return &v, true
+}
+
+func normalizedOptionalString(raw *string) *string {
+	if raw == nil {
+		return nil
+	}
+	v := strings.TrimSpace(*raw)
+	if v == "" {
+		return nil
+	}
+	return &v
 }
 
 // ============================================================================
@@ -93,6 +205,70 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 		config = req.Msg.GetConfig().AsMap()
 	}
 
+	mode := protoAgentModeToString(req.Msg.GetMode())
+	if mode == "" {
+		if cfgMode, ok := configStringValue(config, "mode"); ok {
+			mode = cfgMode
+		} else {
+			mode = "primary"
+		}
+	}
+
+	taskPermissionMode := protoTaskPermissionToString(req.Msg.GetTaskPermissionMode())
+	if taskPermissionMode == "" && req.Msg.GetExecutionPolicy() != nil {
+		taskPermissionMode = protoTaskPermissionToString(req.Msg.GetExecutionPolicy().GetTaskPermissionMode())
+	}
+	if taskPermissionMode == "" {
+		if cfgTaskMode, ok := configStringValue(config, "task_permission_mode"); ok {
+			taskPermissionMode = cfgTaskMode
+		} else {
+			taskPermissionMode = "ask"
+		}
+	}
+
+	maxSteps := req.Msg.MaxSteps
+	if maxSteps == nil && req.Msg.GetExecutionPolicy() != nil {
+		maxSteps = req.Msg.GetExecutionPolicy().MaxSteps
+	}
+	if maxSteps == nil {
+		if cfgMaxSteps, ok := configInt32Value(config, "max_steps"); ok {
+			maxSteps = cfgMaxSteps
+		}
+	}
+
+	workingDirectory := normalizedOptionalString(req.Msg.WorkingDirectory)
+	if workingDirectory == nil && req.Msg.GetExecutionPolicy() != nil {
+		workingDirectory = normalizedOptionalString(req.Msg.GetExecutionPolicy().WorkingDirectory)
+	}
+	if workingDirectory == nil {
+		if cfgWorkDir, ok := configStringValue(config, "working_directory"); ok {
+			workingDirectory = &cfgWorkDir
+		}
+	}
+
+	color := normalizedOptionalString(req.Msg.Color)
+	if color == nil {
+		if cfgColor, ok := configStringValue(config, "color"); ok {
+			color = &cfgColor
+		}
+	}
+
+	mentionAlias := normalizedOptionalString(req.Msg.MentionAlias)
+	if mentionAlias == nil {
+		if cfgMentionAlias, ok := configStringValue(config, "mention_alias"); ok {
+			mentionAlias = &cfgMentionAlias
+		}
+	}
+
+	hidden := false
+	if req.Msg.Hidden != nil {
+		hidden = req.Msg.GetHidden()
+	} else if cfgHidden, ok := configBoolValue(config, "hidden"); ok {
+		hidden = cfgHidden
+	} else if mode == "subagent" {
+		hidden = true
+	}
+
 	// Validate HITL config if present
 	if err := agentrt.ValidateHITLConfig(config); err != nil {
 		telemetry.RecordError(span, err)
@@ -121,6 +297,13 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 		config,
 		req.Msg.GetMaxTurns(),
 		req.Msg.GetMaxToolCallsPerTurn(),
+		mode,
+		maxSteps,
+		taskPermissionMode,
+		hidden,
+		color,
+		workingDirectory,
+		mentionAlias,
 		userID,
 		"",
 	)
@@ -134,11 +317,23 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 
 	return connect.NewResponse(&agentspb.CreateAgentResponse{
 		Agent: &agentspb.AgentDefinition{
-			Id:       cmd.ID,
-			TenantId: tenantID,
-			Name:     req.Msg.GetName(),
-			Model:    req.Msg.GetModel(),
-			Enabled:  true,
+			Id:                 cmd.ID,
+			TenantId:           tenantID,
+			Name:               req.Msg.GetName(),
+			Model:              req.Msg.GetModel(),
+			Enabled:            true,
+			Mode:               stringToProtoAgentMode(mode),
+			TaskPermissionMode: stringToProtoTaskPermissionMode(taskPermissionMode),
+			Hidden:             hidden,
+			MaxSteps:           maxSteps,
+			Color:              color,
+			WorkingDirectory:   workingDirectory,
+			MentionAlias:       mentionAlias,
+			ExecutionPolicy: &agentspb.AgentExecutionPolicy{
+				TaskPermissionMode: stringToProtoTaskPermissionMode(taskPermissionMode),
+				MaxSteps:           maxSteps,
+				WorkingDirectory:   workingDirectory,
+			},
 		},
 	}), nil
 }
@@ -235,8 +430,22 @@ func (s *Server) ListAgents(ctx context.Context, req *connect.Request[agentspb.L
 	if req.Msg.Enabled != nil {
 		enabled = req.Msg.Enabled
 	}
+	var modeFilter *string
+	if req.Msg.GetMode() != agentspb.AgentMode_AGENT_MODE_UNSPECIFIED {
+		m := protoAgentModeToString(req.Msg.GetMode())
+		if m != "" {
+			modeFilter = &m
+		}
+	}
 
-	q := agentsquery.NewListAgentsQuery(tenantID, enabled, int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
+	q := agentsquery.NewListAgentsQuery(
+		tenantID,
+		enabled,
+		req.Msg.GetIncludeHidden(),
+		modeFilter,
+		int(req.Msg.GetLimit()),
+		int(req.Msg.GetOffset()),
+	)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		telemetry.RecordError(span, err)
@@ -258,7 +467,10 @@ func (s *Server) ListAgents(ctx context.Context, req *connect.Request[agentspb.L
 	span.SetAttributes(attribute.Int("agents.count", len(agents)))
 	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
-	return connect.NewResponse(&agentspb.ListAgentsResponse{Agents: agents}), nil
+	return connect.NewResponse(&agentspb.ListAgentsResponse{
+		Agents: agents,
+		Total:  int32(len(agents)),
+	}), nil
 }
 
 func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.UpdateAgentRequest]) (*connect.Response[agentspb.UpdateAgentResponse], error) {
@@ -322,6 +534,92 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 	if req.Msg.Enabled != nil {
 		cmd.Enabled = req.Msg.Enabled
 	}
+	if req.Msg.Mode != nil {
+		mode := protoAgentModeToString(req.Msg.GetMode())
+		if mode == "" {
+			err := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid mode"))
+			telemetry.RecordError(span, err)
+			return nil, err
+		}
+		cmd.Mode = &mode
+	}
+	if req.Msg.MaxSteps != nil {
+		cmd.MaxSteps = req.Msg.MaxSteps
+	}
+	if req.Msg.TaskPermissionMode != nil {
+		taskPermissionMode := protoTaskPermissionToString(req.Msg.GetTaskPermissionMode())
+		if taskPermissionMode == "" {
+			err := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid task_permission_mode"))
+			telemetry.RecordError(span, err)
+			return nil, err
+		}
+		cmd.TaskPermissionMode = &taskPermissionMode
+	}
+	if req.Msg.Hidden != nil {
+		cmd.Hidden = req.Msg.Hidden
+	}
+	if req.Msg.Color != nil {
+		cmd.Color = normalizedOptionalString(req.Msg.Color)
+	}
+	if req.Msg.WorkingDirectory != nil {
+		cmd.WorkingDirectory = normalizedOptionalString(req.Msg.WorkingDirectory)
+	}
+	if req.Msg.MentionAlias != nil {
+		cmd.MentionAlias = normalizedOptionalString(req.Msg.MentionAlias)
+	}
+	if req.Msg.GetExecutionPolicy() != nil {
+		policy := req.Msg.GetExecutionPolicy()
+		if cmd.TaskPermissionMode == nil {
+			if taskPermissionMode := protoTaskPermissionToString(policy.GetTaskPermissionMode()); taskPermissionMode != "" {
+				cmd.TaskPermissionMode = &taskPermissionMode
+			}
+		}
+		if cmd.MaxSteps == nil && policy.MaxSteps != nil {
+			cmd.MaxSteps = policy.MaxSteps
+		}
+		if cmd.WorkingDirectory == nil && policy.WorkingDirectory != nil {
+			cmd.WorkingDirectory = normalizedOptionalString(policy.WorkingDirectory)
+		}
+	}
+
+	// Backward-compatibility: honor legacy config keys when typed fields are omitted.
+	if cmd.Config != nil {
+		if cmd.Mode == nil {
+			if cfgMode, ok := configStringValue(cmd.Config, "mode"); ok {
+				cmd.Mode = &cfgMode
+			}
+		}
+		if cmd.MaxSteps == nil {
+			if cfgMaxSteps, ok := configInt32Value(cmd.Config, "max_steps"); ok {
+				cmd.MaxSteps = cfgMaxSteps
+			}
+		}
+		if cmd.TaskPermissionMode == nil {
+			if cfgTaskMode, ok := configStringValue(cmd.Config, "task_permission_mode"); ok {
+				cmd.TaskPermissionMode = &cfgTaskMode
+			}
+		}
+		if cmd.Hidden == nil {
+			if cfgHidden, ok := configBoolValue(cmd.Config, "hidden"); ok {
+				cmd.Hidden = &cfgHidden
+			}
+		}
+		if cmd.Color == nil {
+			if cfgColor, ok := configStringValue(cmd.Config, "color"); ok {
+				cmd.Color = &cfgColor
+			}
+		}
+		if cmd.WorkingDirectory == nil {
+			if cfgWorkingDirectory, ok := configStringValue(cmd.Config, "working_directory"); ok {
+				cmd.WorkingDirectory = &cfgWorkingDirectory
+			}
+		}
+		if cmd.MentionAlias == nil {
+			if cfgMentionAlias, ok := configStringValue(cmd.Config, "mention_alias"); ok {
+				cmd.MentionAlias = &cfgMentionAlias
+			}
+		}
+	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		telemetry.RecordError(span, err)
@@ -377,6 +675,247 @@ func (s *Server) DeleteAgent(ctx context.Context, req *connect.Request[agentspb.
 	}), nil
 }
 
+func (s *Server) ImportAgentFromOpencode(ctx context.Context, req *connect.Request[agentspb.ImportAgentFromOpencodeRequest]) (*connect.Response[agentspb.ImportAgentFromOpencodeResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.import_from_opencode")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		telemetry.RecordError(span, err)
+		return nil, err
+	}
+
+	var raw map[string]interface{}
+	if err := json.Unmarshal([]byte(req.Msg.GetOpencodeAgentJson()), &raw); err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid opencode_agent_json: %w", err))
+	}
+
+	warnings := make([]string, 0, 4)
+	name, _ := raw["name"].(string)
+	model, _ := raw["model"].(string)
+	systemPrompt := ""
+	if p, ok := raw["prompt"].(string); ok && p != "" {
+		systemPrompt = p
+	} else if p, ok := raw["system_prompt"].(string); ok && p != "" {
+		systemPrompt = p
+	}
+	if strings.TrimSpace(name) == "" {
+		return connect.NewResponse(&agentspb.ImportAgentFromOpencodeResponse{
+			Valid:    false,
+			Warnings: append(warnings, "name is required in Opencode payload"),
+		}), nil
+	}
+	if strings.TrimSpace(model) == "" {
+		return connect.NewResponse(&agentspb.ImportAgentFromOpencodeResponse{
+			Valid:    false,
+			Warnings: append(warnings, "model is required in Opencode payload"),
+		}), nil
+	}
+
+	mode := "primary"
+	if m, ok := raw["mode"].(string); ok && m != "" {
+		mode = strings.ToLower(strings.TrimSpace(m))
+	}
+	taskPermission := "ask"
+	if p, ok := raw["permission"].(map[string]interface{}); ok {
+		if task, ok := p["task"].(string); ok && task != "" {
+			taskPermission = strings.ToLower(strings.TrimSpace(task))
+		}
+	}
+	hidden := false
+	if h, ok := raw["hidden"].(bool); ok {
+		hidden = h
+	} else if mode == "subagent" {
+		hidden = true
+	}
+
+	var maxSteps *int32
+	if ms, ok := numericConfigValue(raw, "max_steps"); ok && ms > 0 {
+		v := int32(ms)
+		maxSteps = &v
+	} else if ms, ok := numericConfigValue(raw, "maxSteps"); ok && ms > 0 {
+		v := int32(ms)
+		maxSteps = &v
+	}
+
+	var tools []string
+	if tRaw, ok := raw["tools"].([]interface{}); ok {
+		for _, t := range tRaw {
+			if ts, ok := t.(string); ok && strings.TrimSpace(ts) != "" {
+				tools = append(tools, strings.TrimSpace(ts))
+			}
+		}
+	}
+
+	color := normalizedOptionalString(func() *string {
+		if v, ok := raw["color"].(string); ok {
+			return &v
+		}
+		return nil
+	}())
+	workingDirectory := normalizedOptionalString(func() *string {
+		if v, ok := raw["directory"].(string); ok {
+			return &v
+		}
+		if v, ok := raw["working_directory"].(string); ok {
+			return &v
+		}
+		return nil
+	}())
+	mentionAlias := normalizedOptionalString(func() *string {
+		if v, ok := raw["mention_alias"].(string); ok {
+			return &v
+		}
+		return nil
+	}())
+
+	preview := &agentspb.AgentDefinition{
+		TenantId:           tenantID,
+		Name:               strings.TrimSpace(name),
+		Model:              strings.TrimSpace(model),
+		SystemPrompt:       systemPrompt,
+		Tools:              tools,
+		Mode:               stringToProtoAgentMode(mode),
+		MaxSteps:           maxSteps,
+		TaskPermissionMode: stringToProtoTaskPermissionMode(taskPermission),
+		Hidden:             hidden,
+		Color:              color,
+		WorkingDirectory:   workingDirectory,
+		MentionAlias:       mentionAlias,
+		ExecutionPolicy: &agentspb.AgentExecutionPolicy{
+			TaskPermissionMode: stringToProtoTaskPermissionMode(taskPermission),
+			MaxSteps:           maxSteps,
+			WorkingDirectory:   workingDirectory,
+		},
+	}
+
+	if req.Msg.GetDryRun() {
+		return connect.NewResponse(&agentspb.ImportAgentFromOpencodeResponse{
+			Valid:    true,
+			Warnings: warnings,
+			Agent:    preview,
+		}), nil
+	}
+
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+	}
+
+	cmd := agentscmd.NewCreateAgentCommand(
+		tenantID,
+		preview.GetName(),
+		"",
+		preview.GetModel(),
+		preview.GetSystemPrompt(),
+		preview.GetTools(),
+		nil,
+		25,
+		10,
+		mode,
+		maxSteps,
+		taskPermission,
+		hidden,
+		color,
+		workingDirectory,
+		mentionAlias,
+		contextkeys.GetUserID(ctx),
+		"",
+	)
+	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	preview.Id = cmd.ID
+
+	return connect.NewResponse(&agentspb.ImportAgentFromOpencodeResponse{
+		Valid:    true,
+		Warnings: warnings,
+		Agent:    preview,
+	}), nil
+}
+
+func (s *Server) ExportAgentToOpencode(ctx context.Context, req *connect.Request[agentspb.ExportAgentToOpencodeRequest]) (*connect.Response[agentspb.ExportAgentToOpencodeResponse], error) {
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.export_to_opencode")
+	ctx = spanCtx
+	defer span.End()
+	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
+
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		telemetry.RecordError(span, err)
+		return nil, err
+	}
+
+	q := agentsquery.NewGetAgentByIDQuery(req.Msg.GetId(), tenantID)
+	res, err := sys.QueryBus.Execute(ctx, q)
+	if err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if res == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("agent not found"))
+	}
+	data := interface{}(res)
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	rm, ok := data.(*agentsquery.AgentDefinitionReadModel)
+	if !ok || rm == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("agent not found"))
+	}
+
+	opencode := map[string]interface{}{
+		"name":   rm.Name,
+		"model":  rm.Model,
+		"prompt": rm.SystemPrompt.String,
+		"mode":   rm.Mode,
+		"hidden": rm.Hidden,
+		"color":  rm.Color.String,
+		"permission": map[string]interface{}{
+			"task": rm.TaskPermissionMode,
+		},
+	}
+	if rm.MaxSteps.Valid {
+		opencode["maxSteps"] = rm.MaxSteps.Int32
+	}
+	if rm.WorkingDirectory.Valid && strings.TrimSpace(rm.WorkingDirectory.String) != "" {
+		opencode["directory"] = rm.WorkingDirectory.String
+	}
+	if rm.MentionAlias.Valid && strings.TrimSpace(rm.MentionAlias.String) != "" {
+		opencode["mention_alias"] = rm.MentionAlias.String
+	}
+	if len(rm.Tools) > 0 {
+		opencode["tools"] = rm.Tools
+	}
+
+	payload, err := json.MarshalIndent(opencode, "", "  ")
+	if err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	return connect.NewResponse(&agentspb.ExportAgentToOpencodeResponse{
+		OpencodeAgentJson: string(payload),
+	}), nil
+}
+
 // ============================================================================
 // Session Management
 // ============================================================================
@@ -427,6 +966,17 @@ func (s *Server) CreateSession(ctx context.Context, req *connect.Request[agentsp
 	}
 	if agentData == nil {
 		err := connect.NewError(connect.CodeNotFound, errors.New("agent not found"))
+		telemetry.RecordError(span, err)
+		return nil, err
+	}
+	agent, ok := agentData.(*agentsquery.AgentDefinitionReadModel)
+	if !ok || agent == nil {
+		err := connect.NewError(connect.CodeInternal, errors.New("unexpected agent data type"))
+		telemetry.RecordError(span, err)
+		return nil, err
+	}
+	if strings.EqualFold(strings.TrimSpace(agent.Mode), "subagent") {
+		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("subagent definitions cannot be started directly"))
 		telemetry.RecordError(span, err)
 		return nil, err
 	}
@@ -733,8 +1283,8 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		attribute.Int("session.turn_count", len(swt.Turns)),
 	)
 
-	// Check session status — allow restarting completed sessions, but not cancelled/failed
-	if swt.Session.Status == "cancelled" || swt.Session.Status == "failed" {
+	// Check session status — cancelled sessions are terminal.
+	if swt.Session.Status == "cancelled" {
 		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("session is "+swt.Session.Status+" and cannot be restarted"))
 		telemetry.RecordError(span, err)
 		return nil, err
@@ -789,6 +1339,32 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	if len(agent.Config) > 0 {
 		_ = json.Unmarshal(agent.Config, &agentConfig)
 	}
+	if agentConfig == nil {
+		agentConfig = make(map[string]interface{})
+	}
+	agentMode := strings.ToLower(strings.TrimSpace(agent.Mode))
+	if agentMode == "" {
+		agentMode = "primary"
+	}
+	taskPermissionMode := strings.ToLower(strings.TrimSpace(agent.TaskPermissionMode))
+	if taskPermissionMode == "" {
+		taskPermissionMode = "ask"
+	}
+	workingDirectory := ""
+	if agent.WorkingDirectory.Valid {
+		workingDirectory = strings.TrimSpace(agent.WorkingDirectory.String)
+	}
+	var maxSteps int32
+	if agent.MaxSteps.Valid && agent.MaxSteps.Int32 > 0 {
+		maxSteps = agent.MaxSteps.Int32
+		agentConfig["max_steps"] = float64(maxSteps)
+	}
+	agentConfig["mode"] = agentMode
+	agentConfig["task_permission_mode"] = taskPermissionMode
+	if workingDirectory != "" {
+		agentConfig["working_directory"] = workingDirectory
+	}
+	attrs.SetAgentPolicyContext(span, agentMode, taskPermissionMode, workingDirectory, maxSteps)
 	maxHistoryMessages, _ := resolveAgentLoopLimits(agentConfig)
 	hasSystemPrompt := agent.SystemPrompt.Valid && agent.SystemPrompt.String != ""
 
@@ -836,7 +1412,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	sessionStatus := "running"
 	if result.Error != "" {
 		sessionStatus = "failed"
-	} else if result.FinishReason == "max_iterations" || result.FinishReason == "max_tool_calls" ||
+	} else if result.FinishReason == "max_iterations" || result.FinishReason == "max_steps" || result.FinishReason == "max_tool_calls" ||
 		result.FinishReason == "timeout" || result.FinishReason == "cancelled" ||
 		result.FinishReason == "explicit_complete" || result.FinishReason == "token_budget_exhausted" {
 		sessionStatus = "completed"
@@ -1150,16 +1726,16 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	logger.WithFields("session_id", swt.Session.ID, "status", swt.Session.Status).Debug("agents: session loaded")
 
-	// Check session status — allow restarting completed sessions, but not cancelled/failed
-	if swt.Session.Status == "cancelled" || swt.Session.Status == "failed" {
+	// Check session status — cancelled sessions are terminal.
+	if swt.Session.Status == "cancelled" {
 		logger.WithFields("session_id", swt.Session.ID, "status", swt.Session.Status).Error("agents: session in terminal state")
 		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("session is "+swt.Session.Status+" and cannot be restarted"))
 		telemetry.RecordError(span, err)
 		return err
 	}
 
-	// If session was completed or waiting, update status to running to indicate a new turn is starting
-	if swt.Session.Status == "completed" || swt.Session.Status == "waiting_for_input" {
+	// If session was completed/failed or waiting, update status to running to indicate a new turn is starting.
+	if swt.Session.Status == "completed" || swt.Session.Status == "failed" || swt.Session.Status == "waiting_for_input" {
 		if s.db != nil {
 			if _, err := s.db.ExecContext(ctx,
 				`UPDATE everstack.agent_sessions SET status = 'running', updated_at = NOW() WHERE id = $1`,
@@ -1222,35 +1798,64 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		telemetry.RecordError(span, err)
 		return err
 	}
+	turnStartAt := time.Now()
 
 	// Build sampling params from agent config
 	var agentConfig map[string]interface{}
 	if len(agent.Config) > 0 {
 		_ = json.Unmarshal(agent.Config, &agentConfig)
 	}
+	if agentConfig == nil {
+		agentConfig = make(map[string]interface{})
+	}
+	agentMode := strings.ToLower(strings.TrimSpace(agent.Mode))
+	if agentMode == "" {
+		agentMode = "primary"
+	}
+	taskPermissionMode := strings.ToLower(strings.TrimSpace(agent.TaskPermissionMode))
+	if taskPermissionMode == "" {
+		taskPermissionMode = "ask"
+	}
+	workingDirectory := ""
+	if agent.WorkingDirectory.Valid {
+		workingDirectory = strings.TrimSpace(agent.WorkingDirectory.String)
+	}
+	var maxSteps int32
+	if agent.MaxSteps.Valid && agent.MaxSteps.Int32 > 0 {
+		maxSteps = agent.MaxSteps.Int32
+		agentConfig["max_steps"] = float64(maxSteps)
+	}
+	agentConfig["mode"] = agentMode
+	agentConfig["task_permission_mode"] = taskPermissionMode
+	if workingDirectory != "" {
+		agentConfig["working_directory"] = workingDirectory
+	}
+	attrs.SetAgentPolicyContext(span, agentMode, taskPermissionMode, workingDirectory, maxSteps)
 	sampling := gw.SamplingParams{}
-	if agentConfig != nil {
-		if temp, ok := agentConfig["temperature"].(float64); ok {
-			sampling.Temperature = temp
-		}
-		if maxTokens, ok := agentConfig["max_tokens"].(float64); ok {
-			sampling.MaxTokens = int(maxTokens)
-		}
-		if topP, ok := agentConfig["top_p"].(float64); ok {
-			sampling.TopP = topP
-		}
+	if temp, ok := agentConfig["temperature"].(float64); ok {
+		sampling.Temperature = temp
+	}
+	if maxTokens, ok := agentConfig["max_tokens"].(float64); ok {
+		sampling.MaxTokens = int(maxTokens)
+	}
+	if topP, ok := agentConfig["top_p"].(float64); ok {
+		sampling.TopP = topP
 	}
 
 	// Build loop input
 	loopInput := &agentrt.LoopInput{
-		TenantID:     tenantID,
-		AgentID:      agent.ID,
-		SessionID:    swt.Session.ID,
-		Model:        agent.Model,
-		SystemPrompt: agent.SystemPrompt.String,
-		Tools:        agent.Tools,
-		Sampling:     sampling,
-		UserInput:    req.Msg.GetUserInput(),
+		TenantID:           tenantID,
+		AgentID:            agent.ID,
+		SessionID:          swt.Session.ID,
+		Model:              agent.Model,
+		SystemPrompt:       agent.SystemPrompt.String,
+		Tools:              agent.Tools,
+		Sampling:           sampling,
+		UserInput:          req.Msg.GetUserInput(),
+		AgentMode:          agentMode,
+		TaskPermissionMode: taskPermissionMode,
+		WorkingDirectory:   workingDirectory,
+		MaxSteps:           maxSteps,
 	}
 
 	// Parse HITL config from agent definition
@@ -1259,19 +1864,54 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		loopInput.HITLConfig = hitlConfig
 	}
 
-	// Parse fallback config and API type from agent definition
+	// Parse fallback config and API type from agent definition.
+	// If agent has no per-agent fallback, inherit from gateway config.
+	// Try request ctx first, then server ctx (GatewayConfig is on server startup ctx).
 	fallbackConfig := agentrt.ParseFallbackConfig(agentConfig)
+	if fallbackConfig == nil {
+		fallbackConfig = agentrt.FallbackConfigFromGateway(ctx)
+		if fallbackConfig == nil && s.ctx != nil {
+			fallbackConfig = agentrt.FallbackConfigFromGateway(s.ctx)
+		}
+	}
 	if fallbackConfig != nil {
 		loopInput.FallbackConfig = fallbackConfig
+		logger.WithFields(
+			"session_id", swt.Session.ID,
+			"fallback_models", fallbackConfig.Models,
+			"fallback_max_attempts", fallbackConfig.MaxAttempts,
+			"fallback_source", func() string {
+				if agentrt.ParseFallbackConfig(agentConfig) != nil {
+					return "agent"
+				}
+				return "gateway"
+			}(),
+		).Info("agents: fallback config resolved")
+	} else {
+		logger.WithFields("session_id", swt.Session.ID).Warn("agents: no fallback config found (agent or gateway)")
 	}
 	loopInput.APIType = agentrt.ParseAPIType(agentConfig)
 
 	// Parse spawn config and sandbox config, wire tool interceptor if any synthetic tools are enabled
 	spawnConfig := agenttools.ParseSpawnConfig(agentConfig)
 	sandboxConfig := sandbox.ParseSandboxConfig(agentConfig)
+	executionMode, persistenceMode, templateConfigured := classifySessionModes(agentConfig, sandboxConfig)
+	gitRepoConfigured := strings.TrimSpace(sandboxConfig.GitRepoURL) != ""
+	span.SetAttributes(
+		attribute.String(attrs.AgentExecutionMode, executionMode),
+		attribute.String(attrs.AgentPersistenceMode, persistenceMode),
+		attribute.Bool(attrs.AgentSandboxEnabled, sandboxConfig.Enabled),
+		attribute.Bool(attrs.AgentGitRepoConfigured, gitRepoConfigured),
+		attribute.Bool(attrs.AgentTemplateConfigured, templateConfigured),
+	)
+	loopInput.ExecutionMode = executionMode
+	loopInput.PersistenceMode = persistenceMode
+	loopInput.SandboxEnabled = sandboxConfig.Enabled
+	loopInput.GitRepoConfigured = gitRepoConfigured
+	loopInput.TemplateConfigured = templateConfigured
+
 	hasMemory := s.memoryStore != nil && s.memoryEmbedder != nil
 	braveAPIKey := os.Getenv("MF_BRAVE_SEARCH_API_KEY")
-	hasWebSearch := braveAPIKey != ""
 	if sandboxConfig.Enabled {
 		loopInput.SystemPrompt = augmentSandboxSystemPrompt(loopInput.SystemPrompt, sandboxConfig)
 	}
@@ -1279,27 +1919,33 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	logger.WithFields(
 		"session_id", swt.Session.ID,
 		"sandbox_enabled", sandboxConfig.Enabled,
+		"execution_mode", executionMode,
+		"persistence_mode", persistenceMode,
+		"template_configured", templateConfigured,
+		"git_repo_configured", gitRepoConfigured,
 		"sandbox_mgr_available", s.sandboxMgr != nil,
 		"spawn_enabled", spawnConfig.Enabled,
 		"has_memory", hasMemory,
-		"has_web_search", hasWebSearch,
+		"has_web_search", braveAPIKey != "",
 	).Debug("agents: synthetic tool config")
 
-	// Create interceptor if spawn, sandbox, memory, or web search is available
-	if spawnConfig.Enabled || (sandboxConfig.Enabled && s.sandboxMgr != nil) || hasMemory || hasWebSearch {
+	// Create interceptor if spawn, sandbox, or memory is available
+	if spawnConfig.Enabled || (sandboxConfig.Enabled && s.sandboxMgr != nil) || hasMemory {
 		interceptor := agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
 
 		// Register spawn handler
 		if spawnConfig.Enabled {
 			spawnTracker := agenttools.NewSpawnTracker(swt.Session.ID, spawnConfig)
 			spawnHandler := &agenttools.SpawnAgentHandler{
-				ServerCtx:   s.ctx,
-				Registry:    s.engine.GetRegistry(),
-				Router:      s.engine.GetRouter(),
-				ToolLoop:    s.sessionMgr.GetToolLoop(),
-				Tracker:     spawnTracker,
-				ParentInput: loopInput,
-				DB:          s.db,
+				ServerCtx:          s.ctx,
+				Registry:           s.engine.GetRegistry(),
+				Router:             s.engine.GetRouter(),
+				ToolLoop:           s.sessionMgr.GetToolLoop(),
+				Tracker:            spawnTracker,
+				ParentInput:        loopInput,
+				DB:                 s.db,
+				TaskPermissionMode: taskPermissionMode,
+				ParentMode:         agentMode,
 			}
 			interceptor.RegisterHandler(spawnHandler)
 		}
@@ -1307,14 +1953,21 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		// Register sandbox handlers
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
 			clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
+			s.injectPortExposureDomain(&clampedConfig)
 			sandboxCtx := &agenttools.SandboxSessionContext{
-				Manager:                s.sandboxMgr,
-				SessionID:              swt.Session.ID,
-				TenantID:               tenantID,
-				Config:                 clampedConfig,
-				PortExposureBaseDomain: s.portExposureBaseDomain,
-				PortExposureTLSEnabled: s.portExposureTLSEnabled,
-				PortExposureListenPort: s.portExposureListenPort,
+				Manager:                 s.sandboxMgr,
+				SessionID:               swt.Session.ID,
+				TenantID:                tenantID,
+				Config:                  clampedConfig,
+				SessionStartedAt:        turnStartAt,
+				ExecutionMode:           executionMode,
+				PersistenceMode:         persistenceMode,
+				AllowedWorkingDirectory: workingDirectory,
+				PortExposureBaseDomain:  s.portExposureBaseDomain,
+				PortExposureTLSEnabled:  s.portExposureTLSEnabled,
+				PortExposureListenPort:  s.portExposureListenPort,
+				BraveAPIKey:             braveAPIKey,
+				HTTPClient:              http.DefaultClient,
 			}
 			handlers := agenttools.NewSandboxHandlers(sandboxCtx)
 			logger.WithFields(
@@ -1339,17 +1992,6 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				Store:    s.memoryStore,
 				Embedder: s.memoryEmbedder,
 				TenantID: tenantID,
-			})
-		}
-
-		// Register web search/fetch handlers (always-on when API key is configured)
-		if hasWebSearch {
-			interceptor.RegisterHandler(&agenttools.WebSearchHandler{
-				APIKey:     braveAPIKey,
-				HTTPClient: http.DefaultClient,
-			})
-			interceptor.RegisterHandler(&agenttools.WebFetchHandler{
-				HTTPClient: http.DefaultClient,
 			})
 		}
 
@@ -1381,8 +2023,12 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	maxHistoryMessages, sessionTokenBudget := resolveAgentLoopLimits(agentConfig)
 
+	maxIterations := int32(0)
+	if maxSteps > 0 {
+		maxIterations = maxSteps
+	}
 	loopConfig := agentrt.LoopConfig{
-		MaxIterations:       0, // Use loop default (25 iterations per turn)
+		MaxIterations:       maxIterations,
 		MaxToolCallsPerTurn: agent.MaxToolCallsPerTurn,
 		MaxHistoryMessages:  maxHistoryMessages,
 		EnableStreaming:     enableStreaming,
@@ -1415,6 +2061,24 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				Content: []gw.ContentPart{{Type: "text", Text: strPtr(t.AssistantOutput.String)}},
 			})
 		}
+	}
+
+	// Drain any steers that were queued while the session was idle (between
+	// turns). These are context updates from the UI that arrived after the
+	// previous turn completed.
+	if pendingSteers := s.sessionMgr.DrainPendingSteers(swt.Session.ID); len(pendingSteers) > 0 {
+		for _, ps := range pendingSteers {
+			role := gw.RoleSystem
+			if ps.Role == "user" {
+				role = gw.RoleUser
+			}
+			messages = append(messages, gw.Message{
+				Role:    role,
+				Content: []gw.ContentPart{{Type: "text", Text: strPtr(ps.Content)}},
+			})
+		}
+		logger.WithFields("session_id", swt.Session.ID, "count", len(pendingSteers)).
+			Info("agents: injected pending steer messages into turn")
 	}
 
 	config := agentrt.SessionRunnerConfig{
@@ -1518,6 +2182,19 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				return nil
 			}
 			eventCount++
+			if event.Type == agentrt.EventSandboxReady && event.Data != nil {
+				if readyMs, ok := event.Data["session_ready_ms"].(int64); ok && readyMs > 0 {
+					span.SetAttributes(attribute.Int64(attrs.AgentSessionReadyMs, readyMs))
+				} else if readyMsFloat, ok := event.Data["session_ready_ms"].(float64); ok && readyMsFloat > 0 {
+					span.SetAttributes(attribute.Int64(attrs.AgentSessionReadyMs, int64(readyMsFloat)))
+				}
+			}
+			if event.Type == agentrt.EventSandboxGitClone && event.Data != nil {
+				cloneDur, _ := event.Data["clone_duration_ms"].(int64)
+				cloneBytes, _ := event.Data["clone_bytes_total"].(int64)
+				cloneStrategy, _ := event.Data["clone_strategy"].(string)
+				attrs.SetSandboxGitCloneMetrics(span, cloneDur, cloneBytes, cloneStrategy, true)
+			}
 			logger.WithFields("session_id", swt.Session.ID, "event_type", string(event.Type), "event_count", eventCount).
 				Debug("agents: sending event to stream")
 			protoEvent := runtimeEventToProto(&event)
@@ -1948,9 +2625,34 @@ func agentReadModelToProto(rm *agentsquery.AgentDefinitionReadModel) *agentspb.A
 		Tools:               rm.Tools,
 		MaxTurns:            rm.MaxTurns,
 		MaxToolCallsPerTurn: rm.MaxToolCallsPerTurn,
+		Mode:                stringToProtoAgentMode(rm.Mode),
+		TaskPermissionMode:  stringToProtoTaskPermissionMode(rm.TaskPermissionMode),
+		Hidden:              rm.Hidden,
 		Enabled:             rm.Enabled,
 		CreatedAt:           utils.ParseTimestamp(rm.CreatedAt),
 		UpdatedAt:           utils.ParseTimestamp(rm.UpdatedAt),
+	}
+
+	if rm.MaxSteps.Valid {
+		agent.MaxSteps = &rm.MaxSteps.Int32
+	}
+	if rm.Color.Valid && strings.TrimSpace(rm.Color.String) != "" {
+		v := rm.Color.String
+		agent.Color = &v
+	}
+	if rm.WorkingDirectory.Valid && strings.TrimSpace(rm.WorkingDirectory.String) != "" {
+		v := rm.WorkingDirectory.String
+		agent.WorkingDirectory = &v
+	}
+	if rm.MentionAlias.Valid && strings.TrimSpace(rm.MentionAlias.String) != "" {
+		v := rm.MentionAlias.String
+		agent.MentionAlias = &v
+	}
+
+	agent.ExecutionPolicy = &agentspb.AgentExecutionPolicy{
+		TaskPermissionMode: agent.TaskPermissionMode,
+		MaxSteps:           agent.MaxSteps,
+		WorkingDirectory:   agent.WorkingDirectory,
 	}
 
 	if rm.Description.Valid {

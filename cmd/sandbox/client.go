@@ -52,6 +52,10 @@ func NewClient(baseURL, apiKey, tenantID string, timeout time.Duration) *Client 
 }
 
 func (c *Client) doJSON(method, path string, query url.Values, body interface{}, out interface{}) ([]byte, error) {
+	return c.doJSONWith(c.httpClient, method, path, query, body, out)
+}
+
+func (c *Client) doJSONWith(hc *http.Client, method, path string, query url.Values, body interface{}, out interface{}) ([]byte, error) {
 	if query == nil {
 		query = url.Values{}
 	}
@@ -81,7 +85,7 @@ func (c *Client) doJSON(method, path string, query url.Values, body interface{},
 		req.Header.Set("x-mf-api-key", c.apiKey)
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -96,6 +100,61 @@ func (c *Client) doJSON(method, path string, query url.Values, body interface{},
 		return nil, &APIError{
 			Method:     method,
 			Path:       path,
+			StatusCode: resp.StatusCode,
+			Body:       string(respBody),
+		}
+	}
+
+	if out != nil && len(respBody) > 0 {
+		if err := json.Unmarshal(respBody, out); err != nil {
+			return nil, fmt.Errorf("decode response JSON: %w", err)
+		}
+	}
+
+	return respBody, nil
+}
+
+// doConnectRPC calls a ConnectRPC endpoint (POST /<service>/<method>) with JSON body.
+func (c *Client) doConnectRPC(method string, body interface{}, out interface{}) ([]byte, error) {
+	return c.doConnectRPCWith(c.httpClient, method, body, out)
+}
+
+func (c *Client) doConnectRPCWith(hc *http.Client, method string, body interface{}, out interface{}) ([]byte, error) {
+	fullURL := c.baseURL + "/" + method
+
+	var bodyReader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("marshal request body: %w", err)
+		}
+		bodyReader = bytes.NewReader(data)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, fullURL, bodyReader)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.apiKey != "" {
+		req.Header.Set("x-mf-api-key", c.apiKey)
+	}
+
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read response body: %w", err)
+	}
+
+	if resp.StatusCode >= 300 {
+		return nil, &APIError{
+			Method:     http.MethodPost,
+			Path:       "/" + method,
 			StatusCode: resp.StatusCode,
 			Body:       string(respBody),
 		}
@@ -409,14 +468,31 @@ func (c *Client) TerminateSandbox(sandboxID string) (map[string]interface{}, err
 }
 
 func (c *Client) GetSandboxSSHInfo(sandboxID string) (map[string]interface{}, error) {
+	// Use a short timeout — SSH info is a lightweight in-memory lookup.
+	shortClient := &http.Client{Timeout: 10 * time.Second}
+
+	// Try the REST endpoint first (registered on gorilla mux, bypasses middleware).
 	var out map[string]interface{}
-	_, err := c.doJSON(http.MethodGet, "/v1/sandbox/instances/"+url.PathEscape(sandboxID)+"/ssh-info", c.withTenant(nil), nil, &out)
+	restPath := "/v1/sandbox/instances/" + url.PathEscape(sandboxID) + "/ssh-info"
+	if _, err := c.doJSONWith(shortClient, http.MethodGet, restPath, c.withTenant(nil), nil, &out); err == nil {
+		return out, nil
+	}
+
+	// Fallback to ConnectRPC (goes through middleware, may require API key).
+	rpcBody := map[string]interface{}{
+		"sandboxId": sandboxID,
+	}
+	if c.tenantID != "" {
+		rpcBody["tenantId"] = c.tenantID
+	}
+	out = nil
+	_, err := c.doConnectRPCWith(shortClient, "everstack.agents.v1.AgentsService/GetSandboxSSHInfo", rpcBody, &out)
 	return out, err
 }
 
 func (c *Client) ListSSHKeys() ([]map[string]interface{}, error) {
 	var out map[string]interface{}
-	_, err := c.doJSON(http.MethodGet, "/v1/sandbox/ssh/keys", c.withTenant(nil), nil, &out)
+	_, err := c.doJSON(http.MethodGet, "/v1/settings/ssh-keys", c.withTenant(nil), nil, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -432,13 +508,13 @@ func (c *Client) AddSSHKey(name, publicKey string) (map[string]interface{}, erro
 		body["tenant_id"] = c.tenantID
 	}
 	var out map[string]interface{}
-	_, err := c.doJSON(http.MethodPost, "/v1/sandbox/ssh/keys", nil, body, &out)
+	_, err := c.doJSON(http.MethodPost, "/v1/settings/ssh-keys", nil, body, &out)
 	return out, err
 }
 
 func (c *Client) DeleteSSHKey(keyID string) (map[string]interface{}, error) {
 	var out map[string]interface{}
-	_, err := c.doJSON(http.MethodDelete, "/v1/sandbox/ssh/keys/"+url.PathEscape(keyID), c.withTenant(nil), nil, &out)
+	_, err := c.doJSON(http.MethodDelete, "/v1/settings/ssh-keys/"+url.PathEscape(keyID), c.withTenant(nil), nil, &out)
 	return out, err
 }
 

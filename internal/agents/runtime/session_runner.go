@@ -98,6 +98,21 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 		// Start OTEL session span
 		spanCtx, sessionSpan := telemetry.StartAgentSessionSpan(runCtx, sr.agentID, sr.sessionID, sr.tenantID)
 		defer sessionSpan.End()
+		attrs.SetAgentSessionContext(
+			sessionSpan,
+			input.ExecutionMode,
+			input.PersistenceMode,
+			input.SandboxEnabled,
+			input.GitRepoConfigured,
+			input.TemplateConfigured,
+		)
+		attrs.SetAgentPolicyContext(
+			sessionSpan,
+			input.AgentMode,
+			input.TaskPermissionMode,
+			input.WorkingDirectory,
+			input.MaxSteps,
+		)
 
 		sr.emitter.Emit(Event{
 			Type:      EventSessionStart,

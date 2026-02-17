@@ -1,0 +1,157 @@
+package v1
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/everstacklabs/everstack/internal/api/common"
+	http_util "github.com/everstacklabs/everstack/internal/api/http"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+)
+
+const (
+	// shellAuthTimestampWindow is the maximum age of a signed shell auth request.
+	// Prevents replay attacks while allowing reasonable clock skew.
+	shellAuthTimestampWindow = 60 * time.Second
+)
+
+// authenticateShellRequest checks whether the HTTP request is authorized
+// to open a WebSocket shell to the given sandbox.
+//
+// Two auth paths are supported:
+//  1. Same-origin (admin UI): browser sends Origin/Referer/Sec-Fetch-Site headers
+//     that prove the request comes from the same origin. These headers cannot be
+//     forged by cross-origin JavaScript.
+//  2. SSH key signature (CLI): query params ts, sig, fp, alg carry a signed message
+//     that is verified against the user's registered SSH public key.
+func (s *Server) authenticateShellRequest(r *http.Request, sandboxID, tenantID string) error {
+	// Path 1: same-origin browser request (admin UI)
+	if isSameOriginShellRequest(r) {
+		return nil
+	}
+
+	// Path 2: SSH key signature (CLI)
+	return s.verifySSHSignature(r, sandboxID, tenantID)
+}
+
+// isSameOriginShellRequest checks whether the request originates from the same
+// origin as the server. Mirrors the logic in api_key_interceptor.go but is
+// callable without an APIKeyInterceptor instance.
+func isSameOriginShellRequest(r *http.Request) bool {
+	dc := http_util.DomainContext(r.Context())
+	serverOrigin := dc.Origin()
+
+	// 1) Explicit Origin header match
+	if o := r.Header.Get(common.Origin); o != "" && o == serverOrigin {
+		return true
+	}
+	// 2) Referer matches server origin
+	if ref := r.Header.Get("Referer"); ref != "" && strings.HasPrefix(ref, serverOrigin+"/") {
+		return true
+	}
+	// 3) Sec-Fetch-Site header (cannot be spoofed by scripts)
+	if sfs := r.Header.Get("Sec-Fetch-Site"); strings.EqualFold(sfs, "same-origin") || strings.EqualFold(sfs, "none") {
+		return true
+	}
+
+	return false
+}
+
+// verifySSHSignature validates the SSH key signature sent as query parameters.
+//
+// Expected query params:
+//   - ts:  unix timestamp (seconds)
+//   - sig: base64-encoded SSH signature blob
+//   - fp:  SHA256 fingerprint of the signing key (e.g. "SHA256:abc...")
+//   - alg: key algorithm (e.g. "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256")
+//
+// The signed message is: "{ts}:{sandboxID}"
+func (s *Server) verifySSHSignature(r *http.Request, sandboxID, tenantID string) error {
+	if s.sshKeyStore == nil {
+		return fmt.Errorf("SSH key authentication is not configured")
+	}
+
+	q := r.URL.Query()
+	tsStr := q.Get("ts")
+	sigB64 := q.Get("sig")
+	fp := q.Get("fp")
+
+	if tsStr == "" || sigB64 == "" || fp == "" {
+		return fmt.Errorf("missing shell auth parameters (ts, sig, fp)")
+	}
+
+	// Validate timestamp is within the allowed window.
+	ts, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid timestamp: %w", err)
+	}
+	now := time.Now().Unix()
+	if math.Abs(float64(now-ts)) > shellAuthTimestampWindow.Seconds() {
+		return fmt.Errorf("shell auth timestamp expired (clock skew > %s)", shellAuthTimestampWindow)
+	}
+
+	// Decode signature blob.
+	sigBytes, err := base64.StdEncoding.DecodeString(sigB64)
+	if err != nil {
+		// Try URL-safe base64
+		sigBytes, err = base64.URLEncoding.DecodeString(sigB64)
+		if err != nil {
+			return fmt.Errorf("invalid signature encoding: %w", err)
+		}
+	}
+
+	// Look up the public key by fingerprint within the tenant.
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	sshKey, err := s.sshKeyStore.LookupKeyByFingerprint(ctx, tenantID, fp)
+	if err != nil {
+		logger.WithFields("fingerprint", fp, "tenant_id", tenantID, "error", err.Error()).
+			Warn("shell_auth: key lookup failed")
+		return fmt.Errorf("SSH key not found or not authorized")
+	}
+
+	// Parse the stored public key.
+	pubKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(sshKey.PublicKey))
+	if err != nil {
+		logger.WithFields("key_id", sshKey.ID, "error", err.Error()).
+			Warn("shell_auth: failed to parse stored public key")
+		return fmt.Errorf("SSH key not found or not authorized")
+	}
+
+	// Reconstruct the signed message.
+	message := []byte(tsStr + ":" + sandboxID)
+
+	// Parse and verify the SSH signature.
+	sig := &ssh.Signature{}
+	if err := ssh.Unmarshal(sigBytes, sig); err != nil {
+		return fmt.Errorf("invalid SSH signature format: %w", err)
+	}
+
+	if err := pubKey.Verify(message, sig); err != nil {
+		logger.WithFields("fingerprint", fp, "sandbox_id", sandboxID).
+			Warn("shell_auth: signature verification failed")
+		return fmt.Errorf("SSH signature verification failed")
+	}
+
+	// Check SSH access ACL.
+	hasAccess, err := s.sshKeyStore.CheckAccess(ctx, sandboxID, sshKey.UserID, tenantID)
+	if err != nil || !hasAccess {
+		logger.WithFields("sandbox_id", sandboxID, "user_id", sshKey.UserID, "has_access", hasAccess).
+			Warn("shell_auth: access denied")
+		return fmt.Errorf("SSH access denied for this sandbox")
+	}
+
+	// Update last-used timestamp (background, non-blocking).
+	go s.sshKeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)
+
+	return nil
+}

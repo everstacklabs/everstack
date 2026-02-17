@@ -183,3 +183,87 @@ func TestIsManualGitCloneBlocked(t *testing.T) {
 		})
 	}
 }
+
+func TestPathRequiresRepo(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		path string
+		want bool
+	}{
+		{path: "/repo", want: true},
+		{path: "/repo/src/main.go", want: true},
+		{path: "/workspace/repo", want: false},
+		{path: "/tmp/repo", want: false},
+	}
+
+	for _, tt := range tests {
+		got := pathRequiresRepo(tt.path)
+		if got != tt.want {
+			t.Fatalf("pathRequiresRepo(%q) = %v, want %v", tt.path, got, tt.want)
+		}
+	}
+}
+
+func TestShouldEnsureRepoForShellCommand(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		command string
+		workDir string
+		want    bool
+	}{
+		{
+			name:    "repo path in command",
+			command: "cd /repo && ls -la",
+			workDir: "/workspace",
+			want:    true,
+		},
+		{
+			name:    "git command",
+			command: "git status",
+			workDir: "/workspace",
+			want:    true,
+		},
+		{
+			name:    "git version command does not require repo",
+			command: "git --version",
+			workDir: "/workspace",
+			want:    false,
+		},
+		{
+			name:    "git global config does not require repo",
+			command: "git config --global user.name \"Agent\"",
+			workDir: "/workspace",
+			want:    false,
+		},
+		{
+			name:    "repo working directory",
+			command: "ls -la",
+			workDir: "/repo",
+			want:    true,
+		},
+		{
+			name:    "git help does not require repo",
+			command: "git help commit",
+			workDir: "/workspace",
+			want:    false,
+		},
+		{
+			name:    "non repo command",
+			command: "ls -la /workspace",
+			workDir: "/workspace",
+			want:    false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := shouldEnsureRepoForShellCommand(tt.command, tt.workDir)
+			if got != tt.want {
+				t.Fatalf("shouldEnsureRepoForShellCommand(%q, %q) = %v, want %v", tt.command, tt.workDir, got, tt.want)
+			}
+		})
+	}
+}

@@ -5,15 +5,19 @@ import {
     removeGitHubInstallation,
     listGitHubRepositories,
     listGitHubBranches,
+    listGitHubRepoTree,
     type GitHubInstallation,
     type GitHubRepository,
     type GitHubBranch,
+    type GitHubTreeFile,
 } from '@/server/github'
 import { useSession } from '@/hooks/auth/use-auth'
 
 const GITHUB_INSTALLATIONS_KEY = ['github-installations']
 const GITHUB_REPOS_KEY = ['github-repos']
 const GITHUB_BRANCHES_KEY = ['github-branches']
+const GITHUB_TREE_KEY = ['github-tree']
+const GITHUB_TREE_SEARCH_KEY = ['github-tree-search']
 
 function useOrganizationContext() {
     const sessionQuery = useSession()
@@ -71,6 +75,43 @@ export function useGitHubBranches(
         queryKey: [...GITHUB_BRANCHES_KEY, orgId, installationId, owner, repo, opts],
         queryFn: () => listGitHubBranches(orgId, installationId, owner, repo, opts),
         enabled: isSessionReady && !!orgId && installationId > 0 && !!owner && !!repo,
+        staleTime: 60 * 1000,
+        refetchOnWindowFocus: false,
+        retry: false,
+    })
+}
+
+export function useGitHubRepoTree(
+    installationId: number,
+    owner: string,
+    repo: string,
+    opts?: { ref?: string; path?: string; enabled?: boolean }
+): UseQueryResult<GitHubTreeFile[], Error> {
+    const { orgId, isSessionReady } = useOrganizationContext()
+
+    return useQuery({
+        queryKey: [...GITHUB_TREE_KEY, orgId, installationId, owner, repo, opts?.ref, opts?.path],
+        queryFn: () => listGitHubRepoTree(orgId, installationId, owner, repo, { ref: opts?.ref, path: opts?.path }),
+        enabled: (opts?.enabled ?? true) && isSessionReady && !!orgId && installationId > 0 && !!owner && !!repo,
+        staleTime: 5 * 60 * 1000, // tree changes infrequently
+        refetchOnWindowFocus: false,
+        retry: false,
+    })
+}
+
+export function useGitHubRepoSearch(
+    installationId: number,
+    owner: string,
+    repo: string,
+    search: string,
+    opts?: { ref?: string; enabled?: boolean }
+): UseQueryResult<GitHubTreeFile[], Error> {
+    const { orgId, isSessionReady } = useOrganizationContext()
+
+    return useQuery({
+        queryKey: [...GITHUB_TREE_SEARCH_KEY, orgId, installationId, owner, repo, opts?.ref, search],
+        queryFn: () => listGitHubRepoTree(orgId, installationId, owner, repo, { ref: opts?.ref, search }),
+        enabled: (opts?.enabled ?? true) && isSessionReady && !!orgId && installationId > 0 && !!owner && !!repo && search.length > 0,
         staleTime: 60 * 1000,
         refetchOnWindowFocus: false,
         retry: false,

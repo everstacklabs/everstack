@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
+	validator "github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
@@ -234,16 +237,37 @@ func (e *Engine) ExecuteTurnWithToolLoop(ctx context.Context, input *TurnInput) 
 		}
 	}
 
+	agentMode := "primary"
+	if mode, ok := stringConfigValue(input.Config, "mode"); ok {
+		agentMode = strings.ToLower(strings.TrimSpace(mode))
+	}
+	taskPermissionMode := "ask"
+	if mode, ok := stringConfigValue(input.Config, "task_permission_mode"); ok {
+		taskPermissionMode = strings.ToLower(strings.TrimSpace(mode))
+	}
+	workingDirectory := ""
+	if wd, ok := stringConfigValue(input.Config, "working_directory"); ok {
+		workingDirectory = strings.TrimSpace(wd)
+	}
+	var maxSteps int32
+	if ms, ok := numericConfigValue(input.Config, "max_steps"); ok && ms > 0 {
+		maxSteps = int32(ms)
+	}
+
 	// Build LoopInput from TurnInput
 	loopInput := &LoopInput{
-		TenantID:     "", // Extracted from context by callers
-		AgentID:      input.AgentID,
-		SessionID:    input.SessionID,
-		Model:        input.Model,
-		SystemPrompt: input.SystemPrompt,
-		Tools:        input.Tools,
-		Sampling:     sampling,
-		UserInput:    input.UserInput,
+		TenantID:           "", // Extracted from context by callers
+		AgentID:            input.AgentID,
+		SessionID:          input.SessionID,
+		Model:              input.Model,
+		SystemPrompt:       input.SystemPrompt,
+		Tools:              input.Tools,
+		Sampling:           sampling,
+		UserInput:          input.UserInput,
+		AgentMode:          agentMode,
+		TaskPermissionMode: taskPermissionMode,
+		WorkingDirectory:   workingDirectory,
+		MaxSteps:           maxSteps,
 	}
 
 	// Determine loop limits from agent config.
@@ -260,8 +284,12 @@ func (e *Engine) ExecuteTurnWithToolLoop(ctx context.Context, input *TurnInput) 
 		sessionTokenBudget = int64(budget)
 	}
 
+	maxIterations := int32(25)
+	if maxSteps > 0 {
+		maxIterations = maxSteps
+	}
 	loopConfig := LoopConfig{
-		MaxIterations:       25,
+		MaxIterations:       maxIterations,
 		MaxToolCallsPerTurn: maxToolCallsPerTurn,
 		MaxHistoryMessages:  maxHistoryMessages,
 		EnableStreaming:     false, // Non-streaming mode
@@ -393,6 +421,21 @@ func numericConfigValue(config map[string]interface{}, key string) (float64, boo
 	default:
 		return 0, false
 	}
+}
+
+func stringConfigValue(config map[string]interface{}, key string) (string, bool) {
+	if config == nil {
+		return "", false
+	}
+	v, ok := config[key]
+	if !ok || v == nil {
+		return "", false
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", false
+	}
+	return s, true
 }
 
 // ExecuteTurnStream runs a single LLM call with streaming, emitting text deltas via callback.
@@ -586,6 +629,70 @@ func ParseAPIType(config map[string]interface{}) string {
 		}
 	}
 	return "chat_completions"
+}
+
+// FallbackConfigFromGateway extracts the gateway-level fallback configuration
+// from context and converts it to an agent FallbackConfig. Returns nil if no
+// gateway config is present or fallback is not enabled.
+func FallbackConfigFromGateway(ctx context.Context) *FallbackConfig {
+	gwCfg, _ := ctx.Value(contextkeys.GatewayConfig).(*validator.GatewayConfig)
+	if gwCfg == nil || !gwCfg.LoadBalancer.Fallback.Enabled {
+		return nil
+	}
+
+	seen := make(map[string]bool)
+	var models []string
+
+	// Default model first (if enabled)
+	if gwCfg.LoadBalancer.Fallback.Default.Enabled && gwCfg.LoadBalancer.Fallback.Default.Model != "" {
+		m := gwCfg.LoadBalancer.Fallback.Default.Model
+		seen[strings.ToLower(m)] = true
+		models = append(models, m)
+	}
+
+	// Factors sorted by priority ascending (lowest = highest priority)
+	factors := make([]validator.FallbackFactorConfig, len(gwCfg.LoadBalancer.Fallback.Factors))
+	copy(factors, gwCfg.LoadBalancer.Fallback.Factors)
+	sort.Slice(factors, func(i, j int) bool { return factors[i].Priority < factors[j].Priority })
+
+	maxAttempts := 0
+	backoffMs := 0
+	pickedRetry := false
+
+	for _, f := range factors {
+		// Pick retry params from the first factor that defines them
+		if !pickedRetry && (f.MaxAttempts > 0 || f.BackoffMs > 0) {
+			maxAttempts = f.MaxAttempts
+			backoffMs = f.BackoffMs
+			pickedRetry = true
+		}
+		for _, fm := range f.Models {
+			if fm.Model == "" {
+				continue
+			}
+			key := strings.ToLower(fm.Model)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			models = append(models, fm.Model)
+		}
+	}
+
+	if len(models) == 0 {
+		return nil
+	}
+
+	if maxAttempts <= 0 {
+		maxAttempts = 1
+	}
+
+	return &FallbackConfig{
+		Enabled:     true,
+		Models:      models,
+		MaxAttempts: maxAttempts,
+		BackoffMs:   backoffMs,
+	}
 }
 
 func strPtr(s string) *string {

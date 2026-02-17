@@ -34,6 +34,7 @@ type GatewayConfig struct {
 	EnableSSE      bool                 `mapstructure:"enable_sse"`
 	SSE            SSEConfig            `mapstructure:"sse"`
 	Catalog        CatalogConfig        `mapstructure:"catalog"`
+	McpGateway     McpGatewayConfig     `mapstructure:"mcp_gateway"`
 }
 
 // SSEConfig defines how SSE output should be framed.
@@ -233,12 +234,10 @@ func ParseGatewayDefaults(data []byte) (*GatewayConfig, error) {
 func validateGatewayConfigAgainstDefaults(userConfig GatewayConfig, defaultModelsConfig ModelsConfig) error {
 	var errors []string
 
-	// Validate models against whitelist
-	for i, model := range userConfig.Models {
-		if err := validateModelAgainstDefaults(model, defaultModelsConfig); err != nil {
-			errors = append(errors, fmt.Sprintf("model[%d]: %s", i, err.Error()))
-		}
-	}
+	// Model whitelist validation is intentionally skipped here.
+	// The catalog service (model-catalog/) is the source of truth for allowed models
+	// and validates at runtime via bootstrapFromDatabase / catalog sync.
+	// The embedded defaults/models.yaml is only a fallback for offline operation.
 
 	// Validate rate limiting configuration
 	if userConfig.RateLimit.Enabled {
@@ -388,6 +387,13 @@ func (g *GatewayConfig) Validate() error {
 	}
 
 	return nil
+}
+
+// McpGatewayConfig represents MCP gateway configuration
+type McpGatewayConfig struct {
+	Enabled             bool   `mapstructure:"enabled"`
+	HealthCheckInterval string `mapstructure:"health_check_interval"`
+	HealthCheckTimeout  string `mapstructure:"health_check_timeout"`
 }
 
 // CatalogConfig represents catalog sync configuration

@@ -41,6 +41,23 @@ func IsRetryable(err error) bool {
 	return false
 }
 
+// IsRateLimitError returns true if the error is specifically a rate-limit error.
+// This is a narrower check than IsRetryable, used by the agent loop to decide
+// whether to wait and retry rather than immediately terminating the session.
+func IsRateLimitError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if mf.IsResourceExhausted(err) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "rate limit") ||
+		strings.Contains(msg, "rate_limit") ||
+		strings.Contains(msg, "too many requests") ||
+		strings.Contains(msg, "429")
+}
+
 // IsAuthenticationError returns true if the error is an authentication/authorization failure.
 // These errors indicate invalid API key and should trigger key rotation instead of retry.
 func IsAuthenticationError(err error) bool {

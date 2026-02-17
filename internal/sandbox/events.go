@@ -31,16 +31,18 @@ const (
 	EventDestroyed      EventType = "destroyed"
 	EventError          EventType = "error"
 
-	// Git clone events (Phase 2)
-	EventGitClone     EventType = "git.clone"
-	EventGitCloneFail EventType = "git.clone.fail"
+	// Git clone events
+	EventGitCloneDeferred EventType = "git.clone.deferred"
+	EventGitCloneStart    EventType = "git.clone.start"
+	EventGitClone         EventType = "git.clone"
+	EventGitCloneFail     EventType = "git.clone.fail"
 
-	// Lifecycle events (Phase 3)
+	// Lifecycle events
 	EventSandboxStopped    EventType = "sandbox.stopped"
 	EventSandboxRevived    EventType = "sandbox.revived"
 	EventSandboxTerminated EventType = "sandbox.terminated"
 
-	// SSH events (Phase 4)
+	// SSH events
 	EventSSHReady   EventType = "ssh.ready"
 	EventSSHConnect EventType = "ssh.connect"
 )
@@ -59,17 +61,63 @@ type SandboxEvent struct {
 	CreatedAt  time.Time       `json:"created_at" db:"created_at"`
 }
 
-// recordEvent inserts a lifecycle event into the sandbox_events table.
-// Fire-and-forget: errors are logged at Debug level, never returned.
-// Mirrors the persistInstance pattern.
-func (m *SandboxManager) recordEvent(sandboxID, sessionID, tenantID string, eventType EventType, message string, metadata map[string]interface{}, durationMs *int64, errStr string) {
+// eventEnvelope wraps all recordEvent parameters for buffered delivery.
+type eventEnvelope struct {
+	sandboxID  string
+	sessionID  string
+	tenantID   string
+	eventType  EventType
+	message    string
+	metadata   map[string]interface{}
+	durationMs *int64
+	errStr     string
+}
+
+// startEventWriter launches a single goroutine that reads from eventCh and
+// writes to the DB. Follows the same context-cancel + done-channel pattern as
+// the Reaper.
+func (m *SandboxManager) startEventWriter() {
+	ctx, cancel := context.WithCancel(context.Background())
+	m.eventCancel = cancel
+	m.eventDone = make(chan struct{})
+	go m.runEventWriter(ctx)
+}
+
+func (m *SandboxManager) runEventWriter(ctx context.Context) {
+	defer close(m.eventDone)
+	for {
+		select {
+		case env, ok := <-m.eventCh:
+			if !ok {
+				return
+			}
+			m.writeEvent(env)
+		case <-ctx.Done():
+			// Drain remaining events before exiting.
+			for {
+				select {
+				case env, ok := <-m.eventCh:
+					if !ok {
+						return
+					}
+					m.writeEvent(env)
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+
+// writeEvent performs the actual DB insert for a single event envelope.
+func (m *SandboxManager) writeEvent(env eventEnvelope) {
 	if m.db == nil {
 		return
 	}
 
 	var metadataJSON []byte
-	if metadata != nil {
-		metadataJSON, _ = json.Marshal(metadata)
+	if env.metadata != nil {
+		metadataJSON, _ = json.Marshal(env.metadata)
 	}
 	if metadataJSON == nil {
 		metadataJSON = []byte("{}")
@@ -80,21 +128,53 @@ func (m *SandboxManager) recordEvent(sandboxID, sessionID, tenantID string, even
 			(sandbox_id, session_id, tenant_id, event_type, message, metadata, duration_ms, error)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''))`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	writeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := m.db.ExecContext(ctx, q,
-		sandboxID, sessionID, tenantID,
-		string(eventType), message, metadataJSON,
-		durationMs, errStr,
+	if _, err := m.db.ExecContext(writeCtx, q,
+		env.sandboxID, env.sessionID, env.tenantID,
+		string(env.eventType), env.message, metadataJSON,
+		env.durationMs, env.errStr,
 	); err != nil {
-		logger.WithFields("sandbox_id", sandboxID, "event_type", string(eventType), "error", err.Error()).
+		logger.WithFields("sandbox_id", env.sandboxID, "event_type", string(env.eventType), "error", err.Error()).
 			Debug("sandbox_manager: failed to record event")
+	}
+}
+
+// stopEventWriter cancels the writer context and waits for the goroutine to
+// drain and exit.
+func (m *SandboxManager) stopEventWriter() {
+	if m.eventCancel != nil {
+		m.eventCancel()
+	}
+	if m.eventDone != nil {
+		<-m.eventDone
+	}
+}
+
+// recordEvent enqueues a lifecycle event for async DB insertion.
+// Fire-and-forget: if the buffer is full the event is dropped and logged.
+func (m *SandboxManager) recordEvent(sandboxID, sessionID, tenantID string, eventType EventType, message string, metadata map[string]interface{}, durationMs *int64, errStr string) {
+	env := eventEnvelope{
+		sandboxID:  sandboxID,
+		sessionID:  sessionID,
+		tenantID:   tenantID,
+		eventType:  eventType,
+		message:    message,
+		metadata:   metadata,
+		durationMs: durationMs,
+		errStr:     errStr,
+	}
+	select {
+	case m.eventCh <- env:
+	default:
+		logger.WithFields("sandbox_id", sandboxID, "event_type", string(eventType)).
+			Debug("sandbox_manager: event buffer full, dropping event")
 	}
 }
 
 // RecordEvent is the exported wrapper for recording sandbox events.
 // Used by subsystems (proxy, scheduler, webhook router) that hold a manager reference.
 func (m *SandboxManager) RecordEvent(sandboxID, sessionID, tenantID string, eventType EventType, message string, metadata map[string]interface{}, durationMs *int64, errStr string) {
-	go m.recordEvent(sandboxID, sessionID, tenantID, eventType, message, metadata, durationMs, errStr)
+	m.recordEvent(sandboxID, sessionID, tenantID, eventType, message, metadata, durationMs, errStr)
 }

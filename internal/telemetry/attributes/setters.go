@@ -1341,6 +1341,42 @@ func SetAgentSessionMetrics(span trace.Span, turnCount, totalToolCalls, totalTok
 	span.SetAttributes(attrs...)
 }
 
+// SetAgentSessionContext sets inferred execution/persistence context on an agent session span.
+func SetAgentSessionContext(span trace.Span, executionMode, persistenceMode string, sandboxEnabled, gitRepoConfigured, templateConfigured bool) {
+	attrs := []attribute.KeyValue{
+		attribute.Bool(AgentSandboxEnabled, sandboxEnabled),
+		attribute.Bool(AgentGitRepoConfigured, gitRepoConfigured),
+		attribute.Bool(AgentTemplateConfigured, templateConfigured),
+	}
+	if executionMode != "" {
+		attrs = append(attrs, attribute.String(AgentExecutionMode, executionMode))
+	}
+	if persistenceMode != "" {
+		attrs = append(attrs, attribute.String(AgentPersistenceMode, persistenceMode))
+	}
+	span.SetAttributes(attrs...)
+}
+
+// SetAgentPolicyContext sets typed agent policy attributes on a span.
+func SetAgentPolicyContext(span trace.Span, mode, taskPermissionMode, workingDirectory string, maxSteps int32) {
+	attrs := []attribute.KeyValue{}
+	if mode != "" {
+		attrs = append(attrs, attribute.String(AgentMode, mode))
+	}
+	if taskPermissionMode != "" {
+		attrs = append(attrs, attribute.String(AgentTaskPermissionMode, taskPermissionMode))
+	}
+	if maxSteps > 0 {
+		attrs = append(attrs, attribute.Int(AgentMaxSteps, int(maxSteps)))
+	}
+	if workingDirectory != "" {
+		attrs = append(attrs, attribute.String(AgentWorkingDirectory, workingDirectory))
+	}
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}
+
 // SetAgentTurnMetrics sets per-turn metrics on an agent turn span.
 func SetAgentTurnMetrics(span trace.Span, iteration, toolCallCount int, promptTokens, completionTokens, totalTokens int64, latencyMs int64) {
 	attrs := []attribute.KeyValue{
@@ -1352,6 +1388,16 @@ func SetAgentTurnMetrics(span trace.Span, iteration, toolCallCount int, promptTo
 		attribute.Int64(LatencyMs, latencyMs),
 	}
 	span.SetAttributes(attrs...)
+}
+
+// SetAgentTurnToolSummary sets per-turn tool call breakdown metrics.
+func SetAgentTurnToolSummary(span trace.Span, toolCalls, sandboxToolCalls, nonSandboxToolCalls, toolErrors int) {
+	span.SetAttributes(
+		attribute.Int(AgentTurnToolCalls, toolCalls),
+		attribute.Int(AgentTurnSandboxTools, sandboxToolCalls),
+		attribute.Int(AgentTurnNonSandboxTools, nonSandboxToolCalls),
+		attribute.Int(AgentTurnToolErrors, toolErrors),
+	)
 }
 
 // SetAgentToolCallResult sets result attributes on an agent tool call span.
@@ -1384,4 +1430,44 @@ func SetSandboxExecResult(span trace.Span, sandboxID, backend, image, language s
 		attrs = append(attrs, attribute.String(SandboxLanguage, language))
 	}
 	span.SetAttributes(attrs...)
+}
+
+// SetSandboxGitCloneMetrics sets git clone metrics on a span.
+func SetSandboxGitCloneMetrics(span trace.Span, durationMs int64, bytesTotal int64, strategy string, cloned bool) {
+	span.SetAttributes(
+		attribute.Bool(SandboxGitCloned, cloned),
+		attribute.Int64(SandboxGitCloneDurationMs, durationMs),
+		attribute.Int64(SandboxGitCloneBytesTotal, bytesTotal),
+		attribute.String(SandboxGitCloneStrategy, strategy),
+	)
+}
+
+// SetMcpToolCallMetrics sets MCP tool call attributes on a span.
+func SetMcpToolCallMetrics(span trace.Span, serverID, serverName, toolName, status string, latencyMs int64) {
+	span.SetAttributes(
+		attribute.String(McpServerID, serverID),
+		attribute.String(McpServerName, serverName),
+		attribute.String(McpToolName, toolName),
+		attribute.String(McpToolCallStatus, status),
+		attribute.Int64(McpToolCallLatency, latencyMs),
+	)
+}
+
+// SetMcpServerDiscovery sets MCP server discovery attributes on a span.
+func SetMcpServerDiscovery(span trace.Span, serverID, serverName, transport string, toolCount int) {
+	span.SetAttributes(
+		attribute.String(McpServerID, serverID),
+		attribute.String(McpServerName, serverName),
+		attribute.String(McpServerTransport, transport),
+		attribute.Int(McpToolCount, toolCount),
+	)
+}
+
+// SetMcpHealthCheck sets MCP health check attributes on a span.
+func SetMcpHealthCheck(span trace.Span, serverID, serverName, healthStatus string) {
+	span.SetAttributes(
+		attribute.String(McpServerID, serverID),
+		attribute.String(McpServerName, serverName),
+		attribute.String(McpHealthStatus, healthStatus),
+	)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,6 +57,26 @@ func requireTenant(tenantID string) (string, error) {
 	return tenantID, nil
 }
 
+func normalizeAgentMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "subagent":
+		return "subagent"
+	default:
+		return "primary"
+	}
+}
+
+func normalizeTaskPermissionMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "always":
+		return "always"
+	case "deny":
+		return "deny"
+	default:
+		return "ask"
+	}
+}
+
 func (h *AgentsCommandHandler) handleCreateAgent(ctx context.Context, cmd *CreateAgentCommand) ([]database.Event, error) {
 	if err := cmd.Validate(); err != nil {
 		return nil, err
@@ -84,6 +105,8 @@ func (h *AgentsCommandHandler) handleCreateAgent(ctx context.Context, cmd *Creat
 	if maxToolCalls <= 0 {
 		maxToolCalls = 10
 	}
+	mode := normalizeAgentMode(cmd.Mode)
+	taskPermissionMode := normalizeTaskPermissionMode(cmd.TaskPermissionMode)
 
 	configJSON, _ := json.Marshal(cmd.Config)
 	if cmd.Config == nil {
@@ -101,6 +124,13 @@ func (h *AgentsCommandHandler) handleCreateAgent(ctx context.Context, cmd *Creat
 		"config":                  json.RawMessage(configJSON),
 		"max_turns":               maxTurns,
 		"max_tool_calls_per_turn": maxToolCalls,
+		"mode":                    mode,
+		"max_steps":               cmd.MaxSteps,
+		"task_permission_mode":    taskPermissionMode,
+		"hidden":                  cmd.Hidden,
+		"color":                   cmd.Color,
+		"working_directory":       cmd.WorkingDirectory,
+		"mention_alias":           cmd.MentionAlias,
 		"enabled":                 true,
 		"created_at":              now.Format(time.RFC3339),
 		"updated_at":              now.Format(time.RFC3339),
@@ -169,6 +199,27 @@ func (h *AgentsCommandHandler) handleUpdateAgent(ctx context.Context, cmd *Updat
 	}
 	if cmd.Enabled != nil {
 		payload["enabled"] = *cmd.Enabled
+	}
+	if cmd.Mode != nil {
+		payload["mode"] = normalizeAgentMode(*cmd.Mode)
+	}
+	if cmd.MaxSteps != nil {
+		payload["max_steps"] = *cmd.MaxSteps
+	}
+	if cmd.TaskPermissionMode != nil {
+		payload["task_permission_mode"] = normalizeTaskPermissionMode(*cmd.TaskPermissionMode)
+	}
+	if cmd.Hidden != nil {
+		payload["hidden"] = *cmd.Hidden
+	}
+	if cmd.Color != nil {
+		payload["color"] = *cmd.Color
+	}
+	if cmd.WorkingDirectory != nil {
+		payload["working_directory"] = *cmd.WorkingDirectory
+	}
+	if cmd.MentionAlias != nil {
+		payload["mention_alias"] = *cmd.MentionAlias
 	}
 
 	data, _ := json.Marshal(payload)

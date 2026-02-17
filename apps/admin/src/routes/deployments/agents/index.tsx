@@ -1,8 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { useAgents, useSessions } from '@/hooks/deployments/use-agents'
+import { useSessions } from '@/hooks/deployments/use-agents'
 import { AgentList, AgentFormDialog, SessionsList, HitlReviewQueue } from '@/components/deployments/agents'
-import { Iconify } from '@everstack/ui/icons'
 import { Loader } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import type { AgentDefinition } from '@/server/agents'
@@ -71,41 +70,7 @@ function AgentsPage() {
 }
 
 function AgentsTab({ onEdit }: { onEdit: (agent: AgentDefinition) => void }) {
-    const { data: agents = [], isLoading, error } = useAgents()
-
-    if (isLoading) {
-        return (
-            <div className="flex-1 flex items-center justify-center text-white/70">
-                <Loader loaderText="Loading agents..." />
-            </div>
-        )
-    }
-
-    if (error) {
-        return (
-            <div className="flex-1 flex items-center justify-center text-red-400">
-                Error loading agents: {error.message}
-            </div>
-        )
-    }
-
-    if (agents.length === 0) {
-        return (
-            <div className="flex-1 flex flex-col h-full items-center justify-center text-white/70 gap-4">
-                <div className="text-center flex flex-col justify-center items-center space-y-2">
-                    <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
-                        <Iconify.Icon icon="heroicons:cpu-chip" className="size-10 text-brand-secondary-700" />
-                    </span>
-                    <h3 className="text font-medium text-white">No agents yet</h3>
-                    <p className="text-sm w-2/3 mb-4 text-center text-white/60">
-                        Create AI agents that autonomously execute multi-step tasks using LLMs and tools.
-                    </p>
-                </div>
-            </div>
-        )
-    }
-
-    return <AgentList agents={agents} onEdit={onEdit} />
+    return <AgentList onEdit={onEdit} />
 }
 
 function SessionsTab() {

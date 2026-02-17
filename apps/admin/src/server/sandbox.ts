@@ -303,6 +303,8 @@ export interface CreateSandboxParams {
     diskMb?: number
     timeoutSeconds?: number
     networkMode?: string
+    /** Domains allowed when networkMode is 'whitelist'. */
+    allowedHosts?: string[]
     /** Idle retention in seconds. -1 = no expiration, 0 = use plan default. */
     idleRetentionSeconds?: number
     /** If set, use template config as base. Individual fields override template defaults. */

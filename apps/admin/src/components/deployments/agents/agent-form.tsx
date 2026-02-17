@@ -6,7 +6,7 @@ import { useCreateAgent, useUpdateAgent } from '@/hooks/deployments/use-agents'
 import { useFunctions } from '@/hooks/deployments/use-functions'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { useGitHubInstallations, useGitHubRepositories, useGitHubBranches } from '@/hooks/integrations/use-github'
-import type { AgentDefinition } from '@/server/agents'
+import { AgentMode, TaskPermissionMode, type AgentDefinition } from '@/server/agents'
 
 const {
     Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody,
@@ -17,6 +17,14 @@ const {
 
 const brandSelectTriggerClass = 'w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200'
 const brandSelectContentClass = 'bg-brand-main-900 border-brand-main-600 text-zinc-200'
+const brandInputClass = 'bg-brand-main-900 border-brand-main-600'
+const brandTextareaClass = 'bg-brand-main-900 border-brand-main-600 focus-visible:border-brand-secondary-500 focus-visible:ring-brand-secondary-500 focus-visible:ring-[1px]'
+const DEFAULT_MAX_STEPS = ''
+const DEFAULT_WORKING_DIRECTORY = '/workspace'
+const DEFAULT_AGENT_COLOR = '#64748b'
+
+type AgentModeValue = 'primary' | 'subagent'
+type TaskPermissionValue = 'ask' | 'always' | 'deny'
 
 interface AgentFormProps {
     open: boolean
@@ -53,7 +61,8 @@ function parseExistingSandboxConfig(agent?: AgentDefinition | null) {
                 memoryMb: 512,
                 diskMb: 1024,
                 timeoutSeconds: 300,
-                networkMode: 'deny',
+                networkMode: 'whitelist',
+                allowedHosts: [] as string[],
                 gitRepoUrl: '',
                 gitBranch: '',
                 gitInstallationId: 0,
@@ -76,6 +85,11 @@ function parseExistingSandboxConfig(agent?: AgentDefinition | null) {
             networkMode: typeof sb.network_mode === 'string'
                 ? sb.network_mode
                 : (typeof sb.networkMode === 'string' ? sb.networkMode : 'deny'),
+            allowedHosts: Array.isArray(sb.allowed_hosts)
+                ? sb.allowed_hosts.filter((h: any) => typeof h === 'string')
+                : (Array.isArray(sb.allowedHosts)
+                    ? sb.allowedHosts.filter((h: any) => typeof h === 'string')
+                    : []),
             gitRepoUrl: typeof sb.git_repo_url === 'string'
                 ? sb.git_repo_url
                 : (typeof sb.gitRepoUrl === 'string' ? sb.gitRepoUrl : ''),
@@ -124,6 +138,58 @@ function parseExistingAPIType(agent?: AgentDefinition | null): string {
     return 'chat_completions'
 }
 
+function modeEnumToValue(mode: AgentMode | undefined): AgentModeValue {
+    if (mode === AgentMode.SUBAGENT) return 'subagent'
+    return 'primary'
+}
+
+function modeValueToEnum(mode: AgentModeValue): AgentMode {
+    return mode === 'subagent' ? AgentMode.SUBAGENT : AgentMode.PRIMARY
+}
+
+function taskPermissionEnumToValue(mode: TaskPermissionMode | undefined): TaskPermissionValue {
+    if (mode === TaskPermissionMode.ALWAYS) return 'always'
+    if (mode === TaskPermissionMode.DENY) return 'deny'
+    return 'ask'
+}
+
+function taskPermissionValueToEnum(mode: TaskPermissionValue): TaskPermissionMode {
+    if (mode === 'always') return TaskPermissionMode.ALWAYS
+    if (mode === 'deny') return TaskPermissionMode.DENY
+    return TaskPermissionMode.ASK
+}
+
+function parseExistingHidden(agent?: AgentDefinition | null): boolean {
+    if (!agent) return false
+    if (agent.hidden) return true
+    return modeEnumToValue(agent.mode) === 'subagent'
+}
+
+function parseMaxStepsInput(agent?: AgentDefinition | null): string {
+    if (!agent) return DEFAULT_MAX_STEPS
+    if (typeof agent.maxSteps === 'number' && Number.isFinite(agent.maxSteps) && agent.maxSteps > 0) {
+        return String(agent.maxSteps)
+    }
+    return DEFAULT_MAX_STEPS
+}
+
+function normalizeHexColor(value: string): string | null {
+    const raw = value.trim()
+    if (!raw) return null
+
+    if (/^#[0-9a-f]{3}$/i.test(raw)) {
+        const [, r, g, b] = raw.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i) ?? []
+        if (!r || !g || !b) return null
+        return `#${r}${r}${g}${g}${b}${b}`.toLowerCase()
+    }
+
+    if (/^#[0-9a-f]{6}$/i.test(raw)) {
+        return raw.toLowerCase()
+    }
+
+    return null
+}
+
 function parseGitHubRepo(value: string): { owner: string; repo: string; fullName: string } | null {
     const raw = value.trim()
     if (!raw) return null
@@ -158,6 +224,13 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     const [systemPrompt, setSystemPrompt] = useState(agent?.systemPrompt ?? '')
     const [maxTurns, setMaxTurns] = useState(agent?.maxTurns ?? 25)
     const [maxToolCallsPerTurn, setMaxToolCallsPerTurn] = useState(agent?.maxToolCallsPerTurn ?? 10)
+    const [mode, setMode] = useState<AgentModeValue>(modeEnumToValue(agent?.mode))
+    const [maxStepsInput, setMaxStepsInput] = useState(parseMaxStepsInput(agent))
+    const [taskPermission, setTaskPermission] = useState<TaskPermissionValue>(taskPermissionEnumToValue(agent?.taskPermissionMode))
+    const [hidden, setHidden] = useState(parseExistingHidden(agent))
+    const [color, setColor] = useState(agent?.color ?? '')
+    const [workingDirectory, setWorkingDirectory] = useState(agent?.workingDirectory ?? DEFAULT_WORKING_DIRECTORY)
+    const [mentionAlias, setMentionAlias] = useState(agent?.mentionAlias ?? '')
     const [enabled, setEnabled] = useState(agent?.enabled ?? true)
     const [selectedTools, setSelectedTools] = useState<string[]>(agent?.tools ?? [])
     const [apiType, setApiType] = useState(parseExistingAPIType(agent))
@@ -177,6 +250,8 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     const [sandboxDiskMb, setSandboxDiskMb] = useState(existingSandbox.diskMb)
     const [sandboxTimeoutSeconds, setSandboxTimeoutSeconds] = useState(existingSandbox.timeoutSeconds)
     const [sandboxNetworkMode, setSandboxNetworkMode] = useState(existingSandbox.networkMode)
+    const [sandboxAllowedHosts, setSandboxAllowedHosts] = useState<string[]>(existingSandbox.allowedHosts ?? [])
+    const [sandboxHostInput, setSandboxHostInput] = useState('')
     const [sandboxGitRepoUrl, setSandboxGitRepoUrl] = useState(existingSandbox.gitRepoUrl)
     const [sandboxGitBranch, setSandboxGitBranch] = useState(existingSandbox.gitBranch)
     const [sandboxGitInstallationId, setSandboxGitInstallationId] = useState(
@@ -189,6 +264,7 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     const [fallbackModelToAdd, setFallbackModelToAdd] = useState('')
     const [activeTab, setActiveTab] = useState('basics')
     const [gitRepoSearch, setGitRepoSearch] = useState('')
+    const colorPickerValue = normalizeHexColor(color) ?? DEFAULT_AGENT_COLOR
 
     // Determine if the selected model is from an OpenAI provider
     const isOpenAIModel = useMemo(() => {
@@ -250,6 +326,13 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         setSystemPrompt(agent?.systemPrompt ?? '')
         setMaxTurns(agent?.maxTurns ?? 25)
         setMaxToolCallsPerTurn(agent?.maxToolCallsPerTurn ?? 10)
+        setMode(modeEnumToValue(agent?.mode))
+        setMaxStepsInput(parseMaxStepsInput(agent))
+        setTaskPermission(taskPermissionEnumToValue(agent?.taskPermissionMode))
+        setHidden(parseExistingHidden(agent))
+        setColor(agent?.color ?? '')
+        setWorkingDirectory(agent?.workingDirectory ?? DEFAULT_WORKING_DIRECTORY)
+        setMentionAlias(agent?.mentionAlias ?? '')
         setEnabled(agent?.enabled ?? true)
         setSelectedTools(agent?.tools ?? [])
         setApiType(parseExistingAPIType(agent))
@@ -267,6 +350,8 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         setSandboxDiskMb(sb.diskMb)
         setSandboxTimeoutSeconds(sb.timeoutSeconds)
         setSandboxNetworkMode(sb.networkMode)
+        setSandboxAllowedHosts(sb.allowedHosts ?? [])
+        setSandboxHostInput('')
         setSandboxGitRepoUrl(sb.gitRepoUrl)
         setSandboxGitBranch(sb.gitBranch)
         setSandboxGitInstallationId(sb.gitInstallationId > 0 ? String(sb.gitInstallationId) : '')
@@ -282,6 +367,16 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         e.preventDefault()
         if (!name || !model) {
             toast.error('Name and model are required')
+            return
+        }
+
+        const maxStepsValue = Number(maxStepsInput)
+        const maxSteps = Number.isFinite(maxStepsValue) && maxStepsValue > 0 ? Math.trunc(maxStepsValue) : undefined
+        const workingDirectoryValue = workingDirectory.trim() || undefined
+        const mentionAliasValue = mentionAlias.trim() || undefined
+
+        if (mentionAliasValue && !/^[a-z0-9_-]+$/i.test(mentionAliasValue)) {
+            toast.error('Mention alias may only contain letters, numbers, "-" and "_"')
             return
         }
 
@@ -348,6 +443,9 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
                 disk_mb: sandboxDiskMb,
                 timeout_seconds: sandboxTimeoutSeconds,
                 network_mode: sandboxNetworkMode,
+                ...(sandboxNetworkMode === 'whitelist' && sandboxAllowedHosts.length > 0
+                    ? { allowed_hosts: sandboxAllowedHosts }
+                    : {}),
             }
 
             if (gitRepoUrl) {
@@ -383,6 +481,13 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
                     config,
                     maxTurns,
                     maxToolCallsPerTurn,
+                    mode: modeValueToEnum(mode),
+                    maxSteps,
+                    taskPermissionMode: taskPermissionValueToEnum(taskPermission),
+                    hidden,
+                    color: color.trim() || undefined,
+                    workingDirectory: workingDirectoryValue,
+                    mentionAlias: mentionAliasValue,
                     enabled,
                 })
                 toast.success('Agent updated')
@@ -396,6 +501,13 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
                     config,
                     maxTurns,
                     maxToolCallsPerTurn,
+                    mode: modeValueToEnum(mode),
+                    maxSteps,
+                    taskPermissionMode: taskPermissionValueToEnum(taskPermission),
+                    hidden,
+                    color: color.trim() || undefined,
+                    workingDirectory: workingDirectoryValue,
+                    mentionAlias: mentionAliasValue,
                 })
                 toast.success('Agent created')
             }

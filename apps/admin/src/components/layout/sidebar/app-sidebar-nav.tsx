@@ -326,6 +326,11 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         icon: 'hugeicons:settings-03',
                     },
                     {
+                        name: 'SSH Keys',
+                        href: '/settings/ssh-keys',
+                        icon: 'heroicons:key',
+                    },
+                    {
                     },
                     {
                         name: 'Domain',

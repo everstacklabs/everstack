@@ -211,6 +211,7 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 			b.config.LabelPrefix + ".id":             id,
 			b.config.LabelPrefix + ".session_id":     config.SessionID,
 			b.config.LabelPrefix + ".tenant_id":      config.TenantID,
+			b.config.LabelPrefix + ".name":           config.Name,
 			b.config.LabelPrefix + ".expires_at":     expiresAt.Format(time.RFC3339),
 			b.config.LabelPrefix + ".last_used_at":   now.Format(time.RFC3339),
 			b.config.LabelPrefix + ".idle_retention": fmt.Sprintf("%d", config.TimeoutSeconds),
@@ -915,7 +916,7 @@ func (b *DockerBackend) Shell(ctx context.Context, id string, cmd []string) (*sa
 
 	execConfig := container.ExecOptions{
 		Cmd:          cmd,
-		Env:          []string{"TERM=xterm"},
+		Env:          []string{"TERM=xterm", "PS1=\033[97m◆\033[0m \033[90m$PWD\033[0m \033[90m$\033[0m "},
 		Tty:          true,
 		AttachStdin:  true,
 		AttachStdout: true,
@@ -977,6 +978,7 @@ func (b *DockerBackend) List(ctx context.Context) ([]*sandbox.Instance, error) {
 		id := c.Labels[b.config.LabelPrefix+".id"]
 		sessionID := c.Labels[b.config.LabelPrefix+".session_id"]
 		tenantID := c.Labels[b.config.LabelPrefix+".tenant_id"]
+		name := strings.TrimSpace(c.Labels[b.config.LabelPrefix+".name"])
 		expiresAtStr := c.Labels[b.config.LabelPrefix+".expires_at"]
 		lastUsedAtStr := c.Labels[b.config.LabelPrefix+".last_used_at"]
 		idleRetentionStr := c.Labels[b.config.LabelPrefix+".idle_retention"]
@@ -1012,12 +1014,14 @@ func (b *DockerBackend) List(ctx context.Context) ([]*sandbox.Instance, error) {
 				SessionID: sessionID,
 				TenantID:  tenantID,
 				Image:     c.Image,
+				Name:      name,
 			},
 			CreatedAt:         time.Unix(c.Created, 0),
 			ExpiresAt:         expiresAt,
 			LastUsedAt:        lastUsedAt,
 			IdleRetentionSecs: idleRetentionSecs,
 			Backend:           "docker",
+			Name:              name,
 		})
 	}
 

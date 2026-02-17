@@ -124,6 +124,26 @@ func (s *Server) SetPortExposureConfig(baseDomain string, tlsEnabled bool, liste
 	s.portExposureListenPort = listenPort
 }
 
+// injectPortExposureDomain ensures the port-exposure base domain is included
+// in AllowedHosts when the sandbox uses whitelist network mode. This lets
+// sandbox-hosted apps reach their own exposed URLs (e.g. SSR callbacks).
+func (s *Server) injectPortExposureDomain(cfg *sandbox.SandboxConfig) {
+	if cfg.NetworkMode != "whitelist" {
+		return
+	}
+	baseDomain := s.portExposureBaseDomain
+	if baseDomain == "" {
+		return
+	}
+	wildcard := "*." + baseDomain
+	for _, h := range cfg.AllowedHosts {
+		if h == wildcard || h == baseDomain {
+			return
+		}
+	}
+	cfg.AllowedHosts = append(cfg.AllowedHosts, wildcard)
+}
+
 // buildPortURL constructs the subdomain URL for an exposed sandbox port.
 // All traffic is routed through the SandboxProxy. If no base domain is
 // configured, defaults to everstack.localhost.
@@ -208,6 +228,11 @@ func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ s
 		return err
 	}
 
+	// GitHub repo tree listing (for @ file mentions before sandbox is ready)
+	if err := mux.HandlePath("GET", "/v1/integrations/github/tree", s.handleListGitHubRepoTree); err != nil {
+		return err
+	}
+
 	// NOTE: User input (ask_user) endpoint is registered directly on the gorilla mux
 	// router in start_api.go to bypass API key validation (admin UI doesn't send API keys).
 
@@ -262,6 +287,24 @@ func (g *GrpcServer) UpdateAgent(ctx context.Context, req *agentspb.UpdateAgentR
 func (g *GrpcServer) DeleteAgent(ctx context.Context, req *agentspb.DeleteAgentRequest) (*agentspb.DeleteAgentResponse, error) {
 	cReq := &connect.Request[agentspb.DeleteAgentRequest]{Msg: req}
 	resp, err := g.base.DeleteAgent(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ImportAgentFromOpencode(ctx context.Context, req *agentspb.ImportAgentFromOpencodeRequest) (*agentspb.ImportAgentFromOpencodeResponse, error) {
+	cReq := &connect.Request[agentspb.ImportAgentFromOpencodeRequest]{Msg: req}
+	resp, err := g.base.ImportAgentFromOpencode(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ExportAgentToOpencode(ctx context.Context, req *agentspb.ExportAgentToOpencodeRequest) (*agentspb.ExportAgentToOpencodeResponse, error) {
+	cReq := &connect.Request[agentspb.ExportAgentToOpencodeRequest]{Msg: req}
+	resp, err := g.base.ExportAgentToOpencode(ctx, cReq)
 	if err != nil {
 		return nil, err
 	}

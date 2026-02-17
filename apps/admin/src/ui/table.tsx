@@ -197,6 +197,11 @@ export function ResponsiveTable<T = any>({
             return `${widthPx}px`;
         }
 
+        // Manually resized columns keep their pixel width
+        if (manuallyResizedColumns.has(col.id)) {
+            return `${widthPx}px`;
+        }
+
         // Use minmax with 1fr to allow columns to grow when stretching
         if (shouldStretchToFill) {
             return `minmax(${minWidth}px, 1fr)`;

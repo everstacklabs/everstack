@@ -506,6 +506,27 @@ const (
 	AgentTotalTurns          = "agent.total_turns"
 	AgentTotalToolCalls      = "agent.total_tool_calls"
 	AgentTotalTokens         = "agent.total_tokens"
+	AgentExecutionMode       = "agent.execution_mode"
+	AgentPersistenceMode     = "agent.persistence_mode"
+	AgentSandboxEnabled      = "agent.sandbox_enabled"
+	AgentGitRepoConfigured   = "agent.git_repo_configured"
+	AgentTemplateConfigured  = "agent.template_configured"
+	AgentTurnToolCalls       = "agent.turn.tool_calls"
+	AgentTurnSandboxTools    = "agent.turn.sandbox_tool_calls"
+	AgentTurnNonSandboxTools = "agent.turn.non_sandbox_tool_calls"
+	AgentTurnToolErrors      = "agent.turn.tool_errors"
+	AgentSessionReadyMs      = "agent.session_ready_ms"
+	AgentMode                = "agent.mode"
+	AgentTaskPermissionMode  = "agent.task_permission_mode"
+	AgentMaxSteps            = "agent.max_steps"
+	AgentWorkingDirectory    = "agent.working_directory"
+	AgentDelegationDecision  = "agent.delegation.decision"
+
+	// Sandbox git clone attributes
+	SandboxGitCloneDurationMs = "sandbox.git.clone_duration_ms"
+	SandboxGitCloneBytesTotal = "sandbox.git.clone_bytes_total"
+	SandboxGitCloneStrategy   = "sandbox.git.clone_strategy"
+	SandboxGitCloned          = "sandbox.git.cloned"
 
 	// Agent span event names
 	EventAgentSessionStart  = "agent.session.start"
@@ -531,4 +552,19 @@ const (
 	EventSandboxResult  = "sandbox.result"
 	EventSandboxError   = "sandbox.error"
 	EventSandboxDestroy = "sandbox.destroy"
+
+	// MCP Gateway attributes
+	McpServerID        = "mcp.server.id"
+	McpServerName      = "mcp.server.name"
+	McpServerTransport = "mcp.server.transport"
+	McpToolName        = "mcp.tool.name"
+	McpToolCallStatus  = "mcp.tool.call.status"
+	McpToolCallLatency = "mcp.tool.call.latency_ms"
+	McpToolCount       = "mcp.tool.count"
+	McpHealthStatus    = "mcp.server.health_status"
+
+	// MCP span event names
+	EventMcpToolCall       = "mcp.tool.call"
+	EventMcpServerDiscovery = "mcp.server.discovery"
+	EventMcpHealthCheck    = "mcp.server.health_check"
 )

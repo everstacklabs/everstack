@@ -34,14 +34,15 @@ type userInputGate struct {
 // It handles lookup, steering, cancellation, graceful shutdown, and
 // HITL approval gate coordination.
 type SessionManager struct {
-	runners    map[string]*SessionRunner
-	approvals  map[string]*approvalGate  // keyed by reviewID
-	userInputs map[string]*userInputGate // keyed by inputID
-	mu         sync.RWMutex
-	engine     *Engine
-	toolLoop   *toolloop.LoopManager
-	sys        *cqrs.System
-	db         *sqlx.DB // for direct approval operations (startup sweep, reaper, submit)
+	runners       map[string]*SessionRunner
+	pendingSteers map[string][]SteerMessage // queued steers for idle sessions
+	approvals     map[string]*approvalGate  // keyed by reviewID
+	userInputs    map[string]*userInputGate // keyed by inputID
+	mu            sync.RWMutex
+	engine        *Engine
+	toolLoop      *toolloop.LoopManager
+	sys           *cqrs.System
+	db            *sqlx.DB // for direct approval operations (startup sweep, reaper, submit)
 
 	reaperCancel context.CancelFunc
 	reaperDone   chan struct{}
@@ -65,14 +66,15 @@ func NewSessionManager(engine *Engine, toolLoop *toolloop.LoopManager, sys *cqrs
 	instID := InstanceID()
 
 	m := &SessionManager{
-		runners:    make(map[string]*SessionRunner),
-		approvals:  make(map[string]*approvalGate),
-		userInputs: make(map[string]*userInputGate),
-		engine:     engine,
-		toolLoop:   toolLoop,
-		sys:        sys,
-		db:         db,
-		instanceID: instID,
+		runners:       make(map[string]*SessionRunner),
+		pendingSteers: make(map[string][]SteerMessage),
+		approvals:     make(map[string]*approvalGate),
+		userInputs:    make(map[string]*userInputGate),
+		engine:        engine,
+		toolLoop:      toolLoop,
+		sys:           sys,
+		db:            db,
+		instanceID:    instID,
 	}
 
 	// Choose router and bridge implementations based on Redis availability.
@@ -440,16 +442,44 @@ func (m *SessionManager) SubscribeToSession(sessionID string, bufSize int) (<-ch
 func (m *SessionManager) SteerSession(sessionID string, msg SteerMessage) error {
 	m.mu.RLock()
 	runner, ok := m.runners[sessionID]
+	isRunning := ok && runner.IsRunning()
 	m.mu.RUnlock()
 
-	if !ok || !runner.IsRunning() {
-		return fmt.Errorf("session %s is not running", sessionID)
+	// If the session runner is active, deliver the steer immediately.
+	if isRunning {
+		if !runner.Steer(msg) {
+			return fmt.Errorf("session %s steer buffer full or session ended", sessionID)
+		}
+		return nil
 	}
 
-	if !runner.Steer(msg) {
-		return fmt.Errorf("session %s steer buffer full or session ended", sessionID)
+	// Session is idle (between turns). Queue the steer so it gets applied
+	// as a system message at the start of the next turn.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	const maxPendingSteers = 16
+	pending := m.pendingSteers[sessionID]
+	if len(pending) >= maxPendingSteers {
+		return fmt.Errorf("session %s pending steer queue full", sessionID)
 	}
+	m.pendingSteers[sessionID] = append(pending, msg)
+	logger.WithFields("session_id", sessionID, "queued", len(m.pendingSteers[sessionID])).
+		Debug("session_manager: steer queued for idle session")
 	return nil
+}
+
+// DrainPendingSteers returns and clears any queued steer messages for the
+// given session. Called by PrepareSession so they can be injected into the
+// new turn's conversation history.
+func (m *SessionManager) DrainPendingSteers(sessionID string) []SteerMessage {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pending := m.pendingSteers[sessionID]
+	if len(pending) == 0 {
+		return nil
+	}
+	delete(m.pendingSteers, sessionID)
+	return pending
 }
 
 // CancelSession cancels a running session.
@@ -956,7 +986,7 @@ func (m *SessionManager) deliverBridgeDecision(decision ApprovalDecision) {
 // and can accept more user input.
 func isTerminalFinishReason(reason string) bool {
 	switch reason {
-	case "error", "max_iterations", "max_tool_calls", "timeout",
+	case "error", "max_iterations", "max_steps", "max_tool_calls", "timeout",
 		"cancelled", "explicit_complete", "token_budget_exhausted":
 		return true
 	default:

@@ -3,6 +3,8 @@ import { useState, useCallback, useMemo } from 'react'
 import { CreateApiKeyDialog } from '@/components/keys'
 import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
 import { AgentFormDialog } from '@/components/deployments/agents'
+import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
+import { RegisterMcpServerDialog } from '@/components/gateway/mcp/register-mcp-server-dialog'
 import { type TopbarAction } from './types'
 import { SearchAction, FilterAction, ButtonAction, CustomAction } from './action-components'
 import { routeActions } from './routes'
@@ -126,6 +128,20 @@ export function TopbarActions() {
 
             {pathname === '/deployments/agents' && (
                 <AgentFormDialog
+                    open={isCreateDialogOpen}
+                    onOpenChange={setIsCreateDialogOpen}
+                />
+            )}
+
+            {pathname === '/settings/ssh-keys' && (
+                <AddSSHKeyDialog
+                    open={isCreateDialogOpen}
+                    onOpenChange={setIsCreateDialogOpen}
+                />
+            )}
+
+            {pathname === '/gateway/mcp' && (
+                <RegisterMcpServerDialog
                     open={isCreateDialogOpen}
                     onOpenChange={setIsCreateDialogOpen}
                 />

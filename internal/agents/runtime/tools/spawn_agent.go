@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -125,8 +127,8 @@ func (t *SpawnTracker) ChildTracker(parentNodeID string) *SpawnTracker {
 		TreeID:       t.TreeID,
 		ParentNodeID: &parentNodeID,
 		CurrentDepth: t.CurrentDepth + 1,
-		SpawnCount:   t.SpawnCount,  // shared pointer to atomic
-		TokensUsed:   t.TokensUsed,  // shared pointer to atomic
+		SpawnCount:   t.SpawnCount, // shared pointer to atomic
+		TokensUsed:   t.TokensUsed, // shared pointer to atomic
 		Config:       t.Config,
 	}
 }
@@ -134,14 +136,16 @@ func (t *SpawnTracker) ChildTracker(parentNodeID string) *SpawnTracker {
 // SpawnAgentHandler handles the spawn_agent synthetic tool call.
 // Implements SyntheticToolHandler for use with ToolInterceptor.
 type SpawnAgentHandler struct {
-	ServerCtx     context.Context
-	Registry      *gw.Registry
-	Router        *gw.Router
-	ToolLoop      *toolloop.LoopManager
-	Tracker       *SpawnTracker
-	ParentEmitter *agentrt.Emitter
-	ParentInput   *agentrt.LoopInput // set at execution time
-	DB            *sqlx.DB           // Database for persisting spawn tree nodes (may be nil)
+	ServerCtx          context.Context
+	Registry           *gw.Registry
+	Router             *gw.Router
+	ToolLoop           *toolloop.LoopManager
+	Tracker            *SpawnTracker
+	ParentEmitter      *agentrt.Emitter
+	ParentInput        *agentrt.LoopInput // set at execution time
+	DB                 *sqlx.DB           // Database for persisting spawn tree nodes (may be nil)
+	TaskPermissionMode string
+	ParentMode         string
 }
 
 // Name returns the tool name for SyntheticToolHandler.
@@ -174,6 +178,10 @@ func SpawnAgentToolDefinition() gw.ToolDefinition {
 						"type":        "string",
 						"description": "Optional: Additional context or data to provide to the sub-agent.",
 					},
+					"approved": map[string]interface{}{
+						"type":        "boolean",
+						"description": "Set true only when the user has explicitly approved delegation for this task (used with task_permission_mode=ask).",
+					},
 				},
 				"required": []string{"task"},
 			},
@@ -203,6 +211,71 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 	if task == "" {
 		return "", fmt.Errorf("task is required")
 	}
+	additionalContext, _ := args["context"].(string)
+
+	parentMode := strings.TrimSpace(h.ParentMode)
+	if parentMode == "" {
+		parentMode = strings.TrimSpace(parentInput.AgentMode)
+	}
+
+	switch strings.ToLower(strings.TrimSpace(h.TaskPermissionMode)) {
+	case "deny":
+		if h.ParentEmitter != nil {
+			h.ParentEmitter.Emit(agentrt.Event{
+				Type:      agentrt.EventPolicyDecision,
+				SessionID: parentInput.SessionID,
+				Timestamp: time.Now(),
+				Data: map[string]interface{}{
+					"policy":               "task_permission_mode",
+					"value":                "deny",
+					"decision":             "blocked",
+					"parent_mode":          parentMode,
+					"requested_agent_id":   strings.TrimSpace(fmt.Sprintf("%v", args["agent_id"])),
+					"requested_task_short": truncateStr(task, 200),
+				},
+			})
+		}
+		return "Task delegation is denied by policy (task_permission_mode=deny).", nil
+	case "ask":
+		explicitApproval := hasExplicitDelegationApproval(parentInput.UserInput) ||
+			hasExplicitDelegationApproval(additionalContext) ||
+			parseApprovedArg(args["approved"])
+
+		if h.ParentEmitter != nil {
+			h.ParentEmitter.Emit(agentrt.Event{
+				Type:      agentrt.EventPolicyDecision,
+				SessionID: parentInput.SessionID,
+				Timestamp: time.Now(),
+				Data: map[string]interface{}{
+					"policy":               "task_permission_mode",
+					"value":                "ask",
+					"decision":             ternary(explicitApproval, "allowed_with_user_approval", "requires_user_approval"),
+					"parent_mode":          parentMode,
+					"requested_agent_id":   strings.TrimSpace(fmt.Sprintf("%v", args["agent_id"])),
+					"requested_task_short": truncateStr(task, 200),
+					"approved":             explicitApproval,
+				},
+			})
+		}
+		if !explicitApproval {
+			return "Task delegation requires explicit user approval (task_permission_mode=ask). Ask the user to confirm before spawning a sub-agent, then retry with approved=true.", nil
+		}
+	}
+	if h.ParentEmitter != nil {
+		h.ParentEmitter.Emit(agentrt.Event{
+			Type:      agentrt.EventPolicyDecision,
+			SessionID: parentInput.SessionID,
+			Timestamp: time.Now(),
+			Data: map[string]interface{}{
+				"policy":               "task_permission_mode",
+				"value":                "always",
+				"decision":             "allowed",
+				"parent_mode":          parentMode,
+				"requested_agent_id":   strings.TrimSpace(fmt.Sprintf("%v", args["agent_id"])),
+				"requested_task_short": truncateStr(task, 200),
+			},
+		})
+	}
 
 	// Check spawn limits
 	if err := h.Tracker.CanSpawn(); err != nil {
@@ -226,7 +299,6 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 	}
 
 	h.Tracker.SpawnCount.Add(1)
-	additionalContext, _ := args["context"].(string)
 
 	// Persist spawn node to database
 	nodeID := uuid.New().String()
@@ -246,6 +318,11 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 	var childModel, childSystemPrompt string
 	var childTools []string
 	var childSampling gw.SamplingParams
+	childMode := "subagent"
+	childTaskPermissionMode := "ask"
+	childWorkingDirectory := strings.TrimSpace(parentInput.WorkingDirectory)
+	childMaxSteps := int32(0)
+	childAgentID := strings.TrimSpace(agentID)
 
 	if agentID != "" {
 		// Load specific agent definition
@@ -253,9 +330,24 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		if err != nil {
 			return fmt.Sprintf("Failed to load agent %s: %s", agentID, err.Error()), nil
 		}
+		if strings.ToLower(strings.TrimSpace(agent.Mode)) != "subagent" {
+			return fmt.Sprintf("Agent %s is mode=%q and cannot be delegated to. Set mode=subagent to allow delegation.", agentID, agent.Mode), nil
+		}
 		childModel = agent.Model
+		if m := strings.ToLower(strings.TrimSpace(agent.Mode)); m != "" {
+			childMode = m
+		}
+		if tm := strings.ToLower(strings.TrimSpace(agent.TaskPermissionMode)); tm != "" {
+			childTaskPermissionMode = tm
+		}
 		if agent.SystemPrompt.Valid {
 			childSystemPrompt = agent.SystemPrompt.String
+		}
+		if agent.WorkingDirectory.Valid {
+			childWorkingDirectory = strings.TrimSpace(agent.WorkingDirectory.String)
+		}
+		if agent.MaxSteps.Valid && agent.MaxSteps.Int32 > 0 {
+			childMaxSteps = agent.MaxSteps.Int32
 		}
 		childTools = agent.Tools
 		// Parse config for sampling params
@@ -276,6 +368,16 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		childSystemPrompt = parentInput.SystemPrompt
 		childTools = parentInput.Tools
 		childSampling = parentInput.Sampling
+		if m := strings.ToLower(strings.TrimSpace(parentInput.AgentMode)); m != "" {
+			childMode = m
+		}
+		if tm := strings.ToLower(strings.TrimSpace(parentInput.TaskPermissionMode)); tm != "" {
+			childTaskPermissionMode = tm
+		}
+		if parentInput.MaxSteps > 0 {
+			childMaxSteps = parentInput.MaxSteps
+		}
+		childAgentID = strings.TrimSpace(parentInput.AgentID)
 	}
 
 	// Build user input for child
@@ -317,21 +419,61 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		MaxIterations:       25,
 		MaxToolCallsPerTurn: 50,
 		MaxHistoryMessages:  100,
-		EnableStreaming:      false,
+		EnableStreaming:     false,
 		TurnTimeout:         h.Tracker.Config.ChildTimeout,
+	}
+	if childMaxSteps > 0 {
+		childConfig.MaxIterations = childMaxSteps
+	} else if parentInput.MaxSteps > 0 {
+		childConfig.MaxIterations = parentInput.MaxSteps
 	}
 
 	childLoop := agentrt.NewLoop(childEngine, h.ToolLoop, childEmitter, childConfig)
 
 	childInput := &agentrt.LoopInput{
-		TenantID:     parentInput.TenantID,
-		AgentID:      agentID,
-		SessionID:    fmt.Sprintf("spawn_%s_%d", h.Tracker.TreeID, h.Tracker.SpawnCount.Load()),
-		Model:        childModel,
-		SystemPrompt: childSystemPrompt,
-		Tools:        childTools,
-		Sampling:     childSampling,
-		UserInput:    userInput,
+		TenantID:           parentInput.TenantID,
+		AgentID:            childAgentID,
+		SessionID:          fmt.Sprintf("spawn_%s_%d", h.Tracker.TreeID, h.Tracker.SpawnCount.Load()),
+		Model:              childModel,
+		SystemPrompt:       childSystemPrompt,
+		Tools:              childTools,
+		Sampling:           childSampling,
+		UserInput:          userInput,
+		AgentMode:          childMode,
+		TaskPermissionMode: childTaskPermissionMode,
+		WorkingDirectory:   childWorkingDirectory,
+		MaxSteps:           childConfig.MaxIterations,
+	}
+
+	// Wire a child ToolInterceptor so synthetic tools (sandbox_*, memory_*, spawn_agent)
+	// are available to the sub-agent. Without this, the child's loop would try to look up
+	// synthetic tool names in the DB and find nothing, leaving the LLM with no tools.
+	if parentInterceptor, ok := parentInput.Interceptor.(*ToolInterceptor); ok {
+		childInterceptor := NewToolInterceptor(h.ToolLoop)
+		for name, handler := range parentInterceptor.Handlers {
+			if name == "spawn_agent" {
+				// Create a dedicated spawn handler for the child with incremented depth.
+				childSpawnHandler := &SpawnAgentHandler{
+					ServerCtx:          h.ServerCtx,
+					Registry:           h.Registry,
+					Router:             h.Router,
+					ToolLoop:           h.ToolLoop,
+					Tracker:            h.Tracker.ChildTracker(nodeID),
+					ParentEmitter:      childEmitter,
+					ParentInput:        childInput,
+					DB:                 h.DB,
+					TaskPermissionMode: childTaskPermissionMode,
+					ParentMode:         childMode,
+				}
+				childInterceptor.RegisterHandler(childSpawnHandler)
+			} else {
+				// Share sandbox, memory, ask_user, and other handlers with the parent.
+				// Sandbox handlers share the same SandboxSessionContext, so the child
+				// operates in the parent's sandbox (desired for sub-agent cooperation).
+				childInterceptor.RegisterHandler(handler)
+			}
+		}
+		childInput.Interceptor = childInterceptor
 	}
 
 	childState := &agentrt.LoopState{
@@ -347,6 +489,8 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		"depth", h.Tracker.CurrentDepth+1,
 		"task", truncateStr(task, 100),
 		"agent_id", agentID,
+		"has_interceptor", childInput.Interceptor != nil,
+		"tool_count", len(childTools),
 	).Debug("spawning sub-agent")
 
 	finalState, err := childLoop.Run(childCtx, childState, childInput)
@@ -494,4 +638,42 @@ func nilIfEmptyStr(s string) interface{} {
 		return nil
 	}
 	return s
+}
+
+func parseApprovedArg(raw interface{}) bool {
+	switch v := raw.(type) {
+	case bool:
+		return v
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "true", "yes", "y", "1", "approved":
+			return true
+		}
+	case float64:
+		return v > 0
+	}
+	return false
+}
+
+var (
+	explicitApprovalNegationRe = regexp.MustCompile(`\b(no|not|don't|do not|cannot|can't|decline|deny|denied)\b`)
+	explicitApprovalPositiveRe = regexp.MustCompile(`\b(yes|y|ok|okay|approved|approve|proceed|go ahead|run it|do it|i confirm|i approve|confirmed)\b`)
+)
+
+func hasExplicitDelegationApproval(text string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(text))
+	if normalized == "" {
+		return false
+	}
+	if explicitApprovalNegationRe.MatchString(normalized) {
+		return false
+	}
+	return explicitApprovalPositiveRe.MatchString(normalized)
+}
+
+func ternary[T any](condition bool, whenTrue, whenFalse T) T {
+	if condition {
+		return whenTrue
+	}
+	return whenFalse
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strconv"
@@ -761,13 +762,11 @@ func newPortsDetectCmd() *cobra.Command {
 
 func newSSHInfoCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "ssh-info <sandbox-id>",
-		Short: "Get SSH connection details (phase 4 scaffold endpoint)",
+		Use:   "ssh-info <sandbox-id-or-name>",
+		Short: "Get SSH connection details for a sandbox",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireTenantForScaffold(); err != nil {
-				return err
-			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "Fetching SSH info for %q...\n", args[0])
 			resp, err := newClient().GetSandboxSSHInfo(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
@@ -785,16 +784,64 @@ func newSSHCmd() *cobra.Command {
 	var (
 		identityFile string
 		dryRun       bool
+		directSSH    bool
 	)
 	cmd := &cobra.Command{
-		Use:   "ssh <sandbox-id>",
-		Short: "Open SSH session to sandbox (phase 4 scaffold endpoint)",
-		Args:  cobra.ExactArgs(1),
+		Use:   "ssh <sandbox-id-or-name>",
+		Short: "Open interactive shell to a sandbox",
+		Long: `Open an interactive shell to a sandbox.
+
+By default, connects via WebSocket through the HTTP API port (firewall-friendly).
+Use --direct-ssh to connect via the SSH proxy (requires direct TCP access to port 2223).
+
+Authentication uses your SSH key to sign the connection request.
+Keys are discovered automatically from: SSH agent, ~/.ssh/id_ed25519, ~/.ssh/id_ecdsa, ~/.ssh/id_rsa.
+Use --identity-file to specify a key explicitly.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireTenantForScaffold(); err != nil {
-				return err
+			if !directSSH {
+				// Default: WebSocket shell through the HTTP API.
+				// Resolve sandbox via ssh-info endpoint (bypasses API key middleware,
+				// works on all server versions, returns session_id for the shell route).
+				client := newClient()
+				info := &sandboxInfo{Name: args[0], Status: "connecting"}
+
+				if sshInfo, err := client.GetSandboxSSHInfo(args[0]); err == nil {
+					if sid := stringField(sshInfo, "session_id", "sessionId"); sid != "" {
+						info.SessionID = sid
+					}
+					if name := stringField(sshInfo, "name"); name != "" {
+						info.Name = name
+					}
+					if id := stringField(sshInfo, "sandbox_id", "sandboxId"); id != "" {
+						info.ID = id
+					}
+					if img := stringField(sshInfo, "image"); img != "" {
+						info.Image = img
+					}
+					if st := stringField(sshInfo, "status"); st != "" {
+						info.Status = sandboxStatusValue(sshInfo)
+					} else {
+						info.Status = "running"
+					}
+				}
+
+				// Sign the WebSocket connection with an SSH key.
+				// Use sandbox ID if resolved, otherwise fall back to the CLI argument.
+				signID := args[0]
+				if info.ID != "" {
+					signID = info.ID
+				}
+				auth, err := signShellAuth(signID, identityFile)
+				if err != nil {
+					return fmt.Errorf("shell authentication failed: %w", err)
+				}
+
+				return runWebSocketShell(cmd.Context(), apiURL, args[0], info, auth)
 			}
 
+			// --direct-ssh: use SSH proxy (legacy path)
+			fmt.Fprintf(cmd.ErrOrStderr(), "Resolving sandbox %q...\n", args[0])
 			info, err := newClient().GetSandboxSSHInfo(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
@@ -803,27 +850,48 @@ func newSSHCmd() *cobra.Command {
 				return err
 			}
 
-			host := stringField(info, "host", "hostname")
-			user := stringField(info, "username", "user")
-			if user == "" {
-				user = "sandbox"
-			}
-			port := int(numberField(info, "port"))
-			if host == "" || port == 0 {
-				return fmt.Errorf("ssh info response missing host/port")
-			}
+			connectionString := strings.TrimSpace(stringField(info, "connection_string", "connectionString"))
+			var sshArgs []string
+			if connectionString != "" {
+				parsedArgs, parseErr := parseSSHConnectionString(connectionString)
+				if parseErr != nil {
+					return fmt.Errorf("invalid ssh connection string from server: %w", parseErr)
+				}
+				sshArgs = parsedArgs
+			} else {
+				host := stringField(info, "host", "hostname")
+				user := stringField(info, "username", "user")
+				if user == "" {
+					user = "sandbox"
+				}
+				port := int(numberField(info, "port"))
+				if host == "" || port == 0 {
+					return fmt.Errorf("ssh info response missing host/port")
+				}
 
-			sshArgs := []string{"-p", strconv.Itoa(port)}
-			if identityFile != "" {
-				sshArgs = append(sshArgs, "-i", identityFile)
+				sshArgs = []string{"-p", strconv.Itoa(port)}
+				if isLoopbackSSHHost(host) {
+					// Local ephemeral sandboxes rotate host keys; bypass persistence to avoid false MITM failures.
+					sshArgs = append(sshArgs,
+						"-o", "StrictHostKeyChecking=no",
+						"-o", "UserKnownHostsFile=/dev/null",
+						"-o", "GlobalKnownHostsFile=/dev/null",
+					)
+				} else {
+					sshArgs = append(sshArgs, "-o", "StrictHostKeyChecking=accept-new")
+				}
+				sshArgs = append(sshArgs, fmt.Sprintf("%s@%s", user, host))
 			}
-			sshArgs = append(sshArgs, fmt.Sprintf("%s@%s", user, host))
+			if identityFile != "" {
+				sshArgs = append([]string{"-i", identityFile}, sshArgs...)
+			}
 
 			if dryRun {
 				fmt.Fprintf(cmd.OutOrStdout(), "ssh %s\n", strings.Join(sshArgs, " "))
 				return nil
 			}
 
+			fmt.Fprintf(cmd.ErrOrStderr(), "Connecting...\n")
 			proc := exec.Command("ssh", sshArgs...)
 			proc.Stdin = os.Stdin
 			proc.Stdout = cmd.OutOrStdout()
@@ -831,9 +899,33 @@ func newSSHCmd() *cobra.Command {
 			return proc.Run()
 		},
 	}
-	cmd.Flags().StringVar(&identityFile, "identity-file", "", "SSH private key path")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print ssh command without executing")
+	cmd.Flags().StringVar(&identityFile, "identity-file", "", "SSH private key path for authentication")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print ssh command without executing (only with --direct-ssh)")
+	cmd.Flags().BoolVar(&directSSH, "direct-ssh", false, "use direct SSH proxy instead of WebSocket shell")
 	return cmd
+}
+
+func isLoopbackSSHHost(host string) bool {
+	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
+	if strings.EqualFold(trimmed, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(trimmed)
+	return ip != nil && ip.IsLoopback()
+}
+
+func parseSSHConnectionString(connectionString string) ([]string, error) {
+	fields := strings.Fields(strings.TrimSpace(connectionString))
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("empty connection string")
+	}
+	if fields[0] != "ssh" {
+		return nil, fmt.Errorf("expected command to start with 'ssh'")
+	}
+	if len(fields) == 1 {
+		return nil, fmt.Errorf("missing ssh arguments")
+	}
+	return append([]string(nil), fields[1:]...), nil
 }
 
 func newSSHKeysCmd() *cobra.Command {
@@ -857,9 +949,6 @@ func newSSHKeysAddCmd() *cobra.Command {
 		Use:   "add",
 		Short: "Add an SSH public key",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireTenantForScaffold(); err != nil {
-				return err
-			}
 			if name == "" {
 				return fmt.Errorf("--name is required")
 			}
@@ -880,7 +969,7 @@ func newSSHKeysAddCmd() *cobra.Command {
 			resp, err := newClient().AddSSHKey(name, publicKey)
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox ssh-keys add", "POST /v1/sandbox/ssh/keys")
+					return missingEndpointError("mf sandbox ssh-keys add", "POST /v1/settings/ssh-keys")
 				}
 				return err
 			}
@@ -898,13 +987,10 @@ func newSSHKeysListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List SSH keys",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireTenantForScaffold(); err != nil {
-				return err
-			}
 			keys, err := newClient().ListSSHKeys()
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox ssh-keys list", "GET /v1/sandbox/ssh/keys")
+					return missingEndpointError("mf sandbox ssh-keys list", "GET /v1/settings/ssh-keys")
 				}
 				return err
 			}
@@ -938,13 +1024,10 @@ func newSSHKeysDeleteCmd() *cobra.Command {
 		Short: "Delete an SSH key",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireTenantForScaffold(); err != nil {
-				return err
-			}
 			resp, err := newClient().DeleteSSHKey(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("mf sandbox ssh-keys delete", "DELETE /v1/sandbox/ssh/keys/{id}")
+					return missingEndpointError("mf sandbox ssh-keys delete", "DELETE /v1/settings/ssh-keys/{key_id}")
 				}
 				return err
 			}

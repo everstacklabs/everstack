@@ -93,7 +93,7 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 			switch state.FinishReason {
 			case "error":
 				sessionStatus = "failed"
-			case "max_iterations", "max_tool_calls", "timeout", "cancelled":
+			case "max_iterations", "max_steps", "max_tool_calls", "timeout", "cancelled":
 				sessionStatus = "completed" // abnormal termination
 			case "explicit_complete":
 				sessionStatus = "completed" // user/API requested completion

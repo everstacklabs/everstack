@@ -36,24 +36,24 @@ func (m *SandboxManager) dataDir() string {
 
 // cloneRepo performs a shallow git clone using a helper Docker container.
 // The clone runs as uid 1000:1000 (the sandbox user) so files have correct ownership.
-// Token is passed via env var (never in URL or args). Returns the actual HEAD SHA.
-func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID string, config SandboxConfig) (repoHostPath string, commitSHA string, err error) {
+// Token is passed via env var (never in URL or args). Returns the actual HEAD SHA and on-disk repo size.
+func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID string, config SandboxConfig) (repoHostPath string, commitSHA string, repoSizeBytes int64, err error) {
 	if m.backend.Name() != "docker" {
-		return "", "", ErrUnsupportedBackend
+		return "", "", 0, ErrUnsupportedBackend
 	}
 	if err := m.ensureDataDirWritable(); err != nil {
-		return "", "", fmt.Errorf("sandbox data dir unavailable: %w", err)
+		return "", "", 0, fmt.Errorf("sandbox data dir unavailable: %w", err)
 	}
 
 	appClient, err := m.resolveGitHubApp(ctx, tenantID)
 	if err != nil {
-		return "", "", err
+		return "", "", 0, err
 	}
 
 	// Parse owner/repo from URL
 	owner, repo, parseErr := parseGitHubRepoURL(config.GitRepoURL)
 	if parseErr != nil {
-		return "", "", parseErr
+		return "", "", 0, parseErr
 	}
 
 	branch := config.GitBranch
@@ -62,13 +62,13 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 	// Get installation token
 	token, err := appClient.GetInstallationToken(ctx, installationID)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to get installation token: %w", err)
+		return "", "", 0, fmt.Errorf("failed to get installation token: %w", err)
 	}
 
 	// Pre-flight: validate repo exists and branch exists
 	repoInfo, err := appClient.GetRepository(ctx, installationID, owner, repo)
 	if err != nil {
-		return "", "", fmt.Errorf("pre-flight: %w", err)
+		return "", "", 0, fmt.Errorf("pre-flight: %w", err)
 	}
 
 	// Default to repo's default branch if not specified
@@ -77,13 +77,13 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 	}
 
 	if _, err := appClient.GetBranch(ctx, installationID, owner, repo, branch); err != nil {
-		return "", "", fmt.Errorf("pre-flight: %w", err)
+		return "", "", 0, fmt.Errorf("pre-flight: %w", err)
 	}
 
 	// Pre-flight: check repo size against quota (heuristic from GitHub API)
 	maxSizeKB := 500 * 1024 // 500MB default
 	if repoInfo.Size > maxSizeKB {
-		return "", "", fmt.Errorf("repository size (%d KB) exceeds limit (%d KB)", repoInfo.Size, maxSizeKB)
+		return "", "", 0, fmt.Errorf("repository size (%d KB) exceeds limit (%d KB)", repoInfo.Size, maxSizeKB)
 	}
 
 	// Create a clean host-side clone directory.
@@ -91,10 +91,10 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 	// must be removed first to avoid checkout path conflicts.
 	repoHostPath = filepath.Join(m.dataDir(), sandboxID, "repo")
 	if err := os.RemoveAll(repoHostPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", "", fmt.Errorf("failed to reset repo dir: %w", err)
+		return "", "", 0, fmt.Errorf("failed to reset repo dir: %w", err)
 	}
 	if err := os.MkdirAll(repoHostPath, 0777); err != nil {
-		return "", "", fmt.Errorf("failed to create repo dir: %w", err)
+		return "", "", 0, fmt.Errorf("failed to create repo dir: %w", err)
 	}
 	// Ensure the helper container's uid (1000) can write to the bind mount.
 	if err := os.Chmod(repoHostPath, 0777); err != nil {
@@ -147,7 +147,7 @@ rm -f /tmp/.askpass`,
 	if err != nil {
 		// Clean up on failure
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
-		return "", "", fmt.Errorf("git clone failed: %w\noutput: %s", err, redactToken(string(output), token))
+		return "", "", 0, fmt.Errorf("git clone failed: %w\noutput: %s", err, redactToken(string(output), token))
 	}
 
 	logger.WithFields("sandbox_id", sandboxID, "repo", config.GitRepoURL, "branch", branch).
@@ -158,25 +158,25 @@ rm -f /tmp/.askpass`,
 	shaOutput, err := shaCmd.Output()
 	if err != nil {
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
-		return "", "", fmt.Errorf("failed to read HEAD SHA: %w", err)
+		return "", "", 0, fmt.Errorf("failed to read HEAD SHA: %w", err)
 	}
 	commitSHA = strings.TrimSpace(string(shaOutput))
 	if commitSHA == "" {
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
-		return "", "", fmt.Errorf("empty HEAD SHA after clone")
+		return "", "", 0, fmt.Errorf("empty HEAD SHA after clone")
 	}
 
 	// Post-clone hard limit based on actual on-disk bytes.
 	actualSizeBytes, sizeErr := directorySizeBytes(repoHostPath)
 	if sizeErr != nil {
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
-		return "", "", fmt.Errorf("failed to measure cloned repo size: %w", sizeErr)
+		return "", "", 0, fmt.Errorf("failed to measure cloned repo size: %w", sizeErr)
 	}
 	maxRepoMB := envInt("MF_SANDBOX_GIT_MAX_REPO_MB", 500)
 	maxRepoBytes := int64(maxRepoMB) * 1024 * 1024
 	if maxRepoBytes > 0 && actualSizeBytes > maxRepoBytes {
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
-		return "", "", fmt.Errorf("cloned repository size (%d bytes) exceeds hard limit (%d bytes)", actualSizeBytes, maxRepoBytes)
+		return "", "", 0, fmt.Errorf("cloned repository size (%d bytes) exceeds hard limit (%d bytes)", actualSizeBytes, maxRepoBytes)
 	}
 
 	// Per-tenant aggregate clone quota.
@@ -185,7 +185,7 @@ rm -f /tmp/.askpass`,
 		tenantQuotaBytes := int64(tenantQuotaMB) * 1024 * 1024
 		if reserveErr := m.reserveTenantStorage(ctx, tenantID, "repo_clone", actualSizeBytes, tenantQuotaBytes); reserveErr != nil {
 			_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
-			return "", "", reserveErr
+			return "", "", 0, reserveErr
 		}
 	}
 
@@ -206,7 +206,7 @@ rm -f /tmp/.askpass`,
 		_, _ = m.db.ExecContext(ctx, q, sandboxID, config.GitRepoURL, branch, commitSHA, installationID)
 	}
 
-	return repoHostPath, commitSHA, nil
+	return repoHostPath, commitSHA, actualSizeBytes, nil
 }
 
 // cleanupSandboxData removes the entire sandbox data directory (repo clone + snapshots).
@@ -361,6 +361,39 @@ func envInt(name string, fallback int) int {
 	v, err := strconv.Atoi(raw)
 	if err != nil || v <= 0 {
 		return fallback
+	}
+	return v
+}
+
+func envBool(name string, fallback bool) bool {
+	raw := strings.TrimSpace(strings.ToLower(os.Getenv(name)))
+	if raw == "" {
+		return fallback
+	}
+	switch raw {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
+}
+
+func envPercent(name string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
 	}
 	return v
 }

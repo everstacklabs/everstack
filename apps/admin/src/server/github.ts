@@ -159,3 +159,39 @@ export async function listGitHubBranches(
     const data = await resp.json()
     return data.branches ?? []
 }
+
+// ─── Repo File Tree ─────────────────────────────────────────────────
+
+export interface GitHubTreeFile {
+    name: string
+    path: string
+    size: number
+    isDir: boolean
+}
+
+export async function listGitHubRepoTree(
+    tenantId: string,
+    installationId: number,
+    owner: string,
+    repo: string,
+    opts?: { ref?: string; path?: string; search?: string }
+): Promise<GitHubTreeFile[]> {
+    const params = new URLSearchParams({
+        installation_id: String(installationId),
+        owner,
+        repo,
+    })
+    if (opts?.ref) params.set('ref', opts.ref)
+    if (opts?.path) params.set('path', opts.path)
+    if (opts?.search) params.set('search', opts.search)
+
+    const resp = await fetch(`${baseUrl}/v1/integrations/github/tree?${params}`, {
+        headers: tenantHeaders(tenantId),
+        credentials: 'include',
+    })
+    if (!resp.ok) {
+        throw new Error(`listGitHubRepoTree: ${resp.status}`)
+    }
+    const data = await resp.json()
+    return data.files ?? []
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,15 @@ type SandboxManager struct {
 	db                 *sqlx.DB // optional; when set, instances are persisted to the DB
 	retentionResolver  RetentionResolver
 	maxPortsPerSandbox int // max exposed ports per sandbox; 0 = unlimited
+	lazyGitClone       bool
+	lazyGitClonePct    int
+	repoLocksMu        sync.Mutex
+	repoLocks          map[string]*sync.Mutex
+
+	// Buffered event writer (replaces per-call goroutines).
+	eventCh     chan eventEnvelope
+	eventCancel context.CancelFunc
+	eventDone   chan struct{}
 
 	// GitHub App client for git operations (clone repos). Set via SetGitHubApp().
 	githubApp *github.App
@@ -39,13 +49,23 @@ func NewManager(backend Backend, config GlobalSandboxConfig) *SandboxManager {
 		globalConfig:       config,
 		instances:          make(map[string]*Instance),
 		instancesBySandbox: make(map[string]*Instance),
+		lazyGitClone:       envBool("MF_SANDBOX_GIT_LAZY_CLONE", true),
+		lazyGitClonePct:    envPercent("MF_SANDBOX_GIT_LAZY_CLONE_PERCENT", 100),
+		repoLocks:          make(map[string]*sync.Mutex),
+		eventCh:            make(chan eventEnvelope, 256),
 	}
 
 	m.restoreInstances()
 
 	m.reaper = NewReaper(m, 60*time.Second)
+	m.startEventWriter()
 
-	logger.WithFields("backend", backend.Name(), "max_sandboxes", config.MaxSandboxes).
+	logger.WithFields(
+		"backend", backend.Name(),
+		"max_sandboxes", config.MaxSandboxes,
+		"lazy_git_clone", m.lazyGitClone,
+		"lazy_git_clone_pct", m.lazyGitClonePct,
+	).
 		Info("sandbox_manager: started")
 
 	return m
@@ -55,6 +75,7 @@ func NewManager(backend Backend, config GlobalSandboxConfig) *SandboxManager {
 // Also syncs any previously restored in-memory instances to the DB.
 func (m *SandboxManager) SetDB(db *sqlx.DB) {
 	m.db = db
+	m.hydrateRestoredInstanceMetadataFromDB()
 
 	// Persist any instances that were restored from Docker labels before DB was set.
 	m.mu.RLock()
@@ -72,6 +93,59 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 	// TCP proxies exist for them after a restart. They'll be re-created when
 	// the agent calls sandbox_expose_port again.
 	m.closeStalePortMappings()
+}
+
+// hydrateRestoredInstanceMetadataFromDB fills missing in-memory metadata for
+// backend-restored instances (for example Docker labels from older versions may
+// not include sandbox name). This runs once when DB is wired.
+func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
+	if m.db == nil {
+		return
+	}
+
+	type row struct {
+		Name             string     `db:"name"`
+		LastUsedAt       *time.Time `db:"last_used_at"`
+		IdleRetentionSec int        `db:"idle_retention_secs"`
+	}
+
+	const q = `
+		SELECT COALESCE(name, '') AS name, last_used_at, COALESCE(idle_retention_secs, 0) AS idle_retention_secs
+		FROM everstack.sandbox_instances
+		WHERE id = $1`
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, inst := range m.instances {
+		if inst == nil || inst.ID == "" {
+			continue
+		}
+
+		var r row
+		queryCtx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+		err := m.db.GetContext(queryCtx, &r, q, inst.ID)
+		cancel()
+		if err != nil {
+			continue
+		}
+
+		if strings.TrimSpace(inst.Name) == "" && strings.TrimSpace(inst.Config.Name) != "" {
+			inst.Name = strings.TrimSpace(inst.Config.Name)
+		}
+		if strings.TrimSpace(inst.Name) == "" && strings.TrimSpace(r.Name) != "" {
+			inst.Name = strings.TrimSpace(r.Name)
+		}
+		if strings.TrimSpace(inst.Config.Name) == "" && strings.TrimSpace(inst.Name) != "" {
+			inst.Config.Name = inst.Name
+		}
+		if inst.LastUsedAt.IsZero() && r.LastUsedAt != nil {
+			inst.LastUsedAt = *r.LastUsedAt
+		}
+		if inst.IdleRetentionSecs == 0 && r.IdleRetentionSec > 0 {
+			inst.IdleRetentionSecs = r.IdleRetentionSec
+		}
+	}
 }
 
 // SetRetentionResolver sets the resolver used to determine idle retention
@@ -99,6 +173,12 @@ func (m *SandboxManager) restoreInstances() {
 		if sessionID == "" {
 			continue
 		}
+		if strings.TrimSpace(inst.Name) == "" && strings.TrimSpace(inst.Config.Name) != "" {
+			inst.Name = strings.TrimSpace(inst.Config.Name)
+		}
+		if strings.TrimSpace(inst.Config.Name) == "" && strings.TrimSpace(inst.Name) != "" {
+			inst.Config.Name = inst.Name
+		}
 		m.instances[sessionID] = inst
 		m.instancesBySandbox[inst.ID] = inst
 	}
@@ -118,13 +198,24 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 	if ok && inst.Status == StatusRunning {
 		// If config now requires a git repo but the running sandbox lacks one,
 		// tear down the old sandbox so we can recreate with the repo mounted.
-		needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 && inst.GitRepoURL == ""
-		if !needsGitUpgrade {
+		needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 &&
+			inst.Config.RepoHostPath == "" && !m.lazyGitCloneEnabledForSession(sessionID)
+		// If network mode or allowed hosts changed, recreate so the new
+		// network policy takes effect (e.g. deny → whitelist/allow).
+		needsNetworkUpgrade := networkConfigChanged(inst, config)
+		if !needsGitUpgrade && !needsNetworkUpgrade {
 			m.touchLastUsed(sessionID)
 			return inst, nil
 		}
-		logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID, "requested_repo", config.GitRepoURL).
-			Info("sandbox_manager: recreating sandbox to mount git repo")
+		if needsNetworkUpgrade {
+			logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID,
+				"old_network_mode", string(inst.Config.NetworkMode), "new_network_mode", config.NetworkMode).
+				Info("sandbox_manager: recreating sandbox for network mode change")
+		}
+		if needsGitUpgrade {
+			logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID, "requested_repo", config.GitRepoURL).
+				Info("sandbox_manager: recreating sandbox to mount git repo")
+		}
 		// Fall through to acquire write lock and recreate
 	}
 
@@ -133,8 +224,10 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 
 	// Double-check after acquiring write lock
 	if inst, ok := m.instances[sessionID]; ok && inst.Status == StatusRunning {
-		needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 && inst.GitRepoURL == ""
-		if !needsGitUpgrade {
+		needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 &&
+			inst.Config.RepoHostPath == "" && !m.lazyGitCloneEnabledForSession(sessionID)
+		needsNetworkUpgrade := networkConfigChanged(inst, config)
+		if !needsGitUpgrade && !needsNetworkUpgrade {
 			inst.LastUsedAt = time.Now()
 			return inst, nil
 		}
@@ -182,58 +275,95 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 	}
 
 	sandboxID := fmt.Sprintf("sbx_%s", sessionID)
+
+	// Auto-generate a friendly name if none was provided.
+	if config.Name == "" {
+		existing := make(map[string]struct{}, len(m.instancesBySandbox))
+		for _, inst := range m.instancesBySandbox {
+			if inst.Name != "" {
+				existing[inst.Name] = struct{}{}
+			}
+		}
+		config.Name = GenerateUniqueName(existing)
+	}
+
 	instanceConfig := InstanceConfig{
-		Image:          image,
-		CPULimit:       config.CPULimit,
-		MemoryMB:       config.MemoryMB,
-		DiskMB:         config.DiskMB,
-		TimeoutSeconds: config.TimeoutSeconds,
-		NetworkMode:    NetworkMode(config.NetworkMode),
-		AllowedHosts:   config.AllowedHosts,
-		EnvVars:        config.EnvVars,
-		WorkDir:        "/workspace",
-		TenantID:       tenantID,
-		SessionID:      sessionID,
-		Name:           config.Name,
-		DNSServers:     m.globalConfig.DNSServers,
-		GitRepoURL:     config.GitRepoURL,
-		GitBranch:      config.GitBranch,
-		SSHEnabled:     config.SSHEnabled,
+		Image:             image,
+		CPULimit:          config.CPULimit,
+		MemoryMB:          config.MemoryMB,
+		DiskMB:            config.DiskMB,
+		TimeoutSeconds:    config.TimeoutSeconds,
+		NetworkMode:       NetworkMode(config.NetworkMode),
+		AllowedHosts:      config.AllowedHosts,
+		EnvVars:           config.EnvVars,
+		WorkDir:           "/workspace",
+		TenantID:          tenantID,
+		SessionID:         sessionID,
+		Name:              config.Name,
+		DNSServers:        m.globalConfig.DNSServers,
+		GitRepoURL:        config.GitRepoURL,
+		GitBranch:         config.GitBranch,
+		GitInstallationID: config.GitInstallationID,
+		SSHEnabled:        config.SSHEnabled,
 	}
 
 	// Git import: clone repo to host-side directory before container creation.
 	if config.GitRepoURL != "" && config.GitInstallationID <= 0 {
 		return nil, fmt.Errorf("git_installation_id is required when git_repo_url is set")
 	}
+	if config.GitRepoURL != "" && m.backend.Name() != "docker" {
+		return nil, ErrUnsupportedBackend
+	}
 	if config.GitRepoURL == "" {
 		logger.WithFields("session_id", sessionID, "sandbox_id", sandboxID).
 			Debug("sandbox_manager: no git_repo_url configured, skipping git clone")
 	}
+	lazyGitForSession := m.lazyGitCloneEnabledForSession(sessionID)
 	if config.GitRepoURL != "" && config.GitInstallationID > 0 {
-		go m.recordEvent(sandboxID, sessionID, tenantID, EventCreated, "Cloning git repository", map[string]interface{}{
-			"repo": config.GitRepoURL, "branch": config.GitBranch,
-		}, nil, "")
+		if lazyGitForSession {
+			m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneDeferred, "Git clone deferred until repository access", map[string]interface{}{
+				"repo":           config.GitRepoURL,
+				"branch":         config.GitBranch,
+				"clone_strategy": "lazy_on_demand",
+			}, nil, "")
+		} else {
+			m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneStart, "Cloning git repository", map[string]interface{}{
+				"repo":           config.GitRepoURL,
+				"branch":         config.GitBranch,
+				"clone_strategy": "eager_provision",
+			}, nil, "")
 
-		repoHostPath, commitSHA, cloneErr := m.cloneRepo(ctx, sandboxID, tenantID, config)
-		if cloneErr != nil {
-			go m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneFail, "Git clone failed", map[string]interface{}{
-				"error": cloneErr.Error(),
-			}, nil, cloneErr.Error())
-			return nil, fmt.Errorf("git clone failed: %w", cloneErr)
+			cloneStart := time.Now()
+			repoHostPath, commitSHA, repoSizeBytes, cloneErr := m.cloneRepo(ctx, sandboxID, tenantID, config)
+			cloneDurationMs := time.Since(cloneStart).Milliseconds()
+			if cloneErr != nil {
+				m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneFail, "Git clone failed", map[string]interface{}{
+					"error":             cloneErr.Error(),
+					"clone_duration_ms": cloneDurationMs,
+					"clone_strategy":    "eager_provision",
+				}, &cloneDurationMs, cloneErr.Error())
+				return nil, fmt.Errorf("git clone failed: %w", cloneErr)
+			}
+			instanceConfig.RepoHostPath = repoHostPath
+			instanceConfig.GitCommitSHA = commitSHA
+			m.recordEvent(sandboxID, sessionID, tenantID, EventGitClone, "Git clone completed", map[string]interface{}{
+				"commit_sha":         commitSHA,
+				"repo":               config.GitRepoURL,
+				"branch":             config.GitBranch,
+				"repo_size_bytes":    repoSizeBytes,
+				"clone_duration_ms":  cloneDurationMs,
+				"clone_strategy":     "eager_provision",
+				"triggered_by_phase": "sandbox_create",
+			}, &cloneDurationMs, "")
 		}
-		instanceConfig.RepoHostPath = repoHostPath
-		instanceConfig.GitCommitSHA = commitSHA
-		go m.recordEvent(sandboxID, sessionID, tenantID, EventGitClone, "Git clone completed", map[string]interface{}{
-			"commit_sha": commitSHA, "repo": config.GitRepoURL, "branch": config.GitBranch,
-		}, nil, "")
 	}
 
-	go m.recordEvent(sandboxID, sessionID, tenantID, EventCreated, "Creating sandbox", map[string]interface{}{"image": image}, nil, "")
+	m.recordEvent(sandboxID, sessionID, tenantID, EventCreated, "Creating sandbox", map[string]interface{}{"image": image}, nil, "")
 
 	createStart := time.Now()
 	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
 	if err != nil {
-		go m.recordEvent(sandboxID, sessionID, tenantID, EventError, "Failed to create sandbox", map[string]interface{}{"error": err.Error()}, nil, err.Error())
+		m.recordEvent(sandboxID, sessionID, tenantID, EventError, "Failed to create sandbox", map[string]interface{}{"error": err.Error()}, nil, err.Error())
 		return nil, fmt.Errorf("failed to create sandbox: %w", err)
 	}
 
@@ -251,12 +381,179 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 	m.instancesBySandbox[inst.ID] = inst
 	m.persistInstance(inst)
 
-	go m.recordEvent(sandboxID, sessionID, tenantID, EventReady, "Sandbox ready", map[string]interface{}{"image": image, "backend": inst.Backend}, &createDuration, "")
+	m.recordEvent(sandboxID, sessionID, tenantID, EventReady, "Sandbox ready", map[string]interface{}{"image": image, "backend": inst.Backend}, &createDuration, "")
 
 	logger.WithFields("session_id", sessionID, "sandbox_id", sandboxID, "image", image).
 		Info("sandbox_manager: created sandbox")
 
 	return inst, nil
+}
+
+// RepoCloneResult contains metadata about a completed git clone operation.
+type RepoCloneResult struct {
+	Cloned     bool
+	DurationMs int64
+	SizeBytes  int64
+	Strategy   string
+}
+
+// EnsureRepoReady guarantees that a session sandbox with a configured git source
+// has a cloned repo mounted at /repo. When lazy clone is enabled this performs
+// clone + in-place container recreation on demand.
+func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) (*Instance, *RepoCloneResult, error) {
+	if sessionID == "" {
+		return nil, nil, fmt.Errorf("session_id is required")
+	}
+
+	lock := m.repoLock(sessionID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, nil, fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+	if strings.TrimSpace(inst.Config.GitRepoURL) == "" || inst.Config.GitInstallationID <= 0 {
+		return inst, nil, nil
+	}
+	if inst.Config.RepoHostPath != "" {
+		return inst, nil, nil
+	}
+	if m.backend.Name() != "docker" {
+		return nil, nil, ErrUnsupportedBackend
+	}
+
+	sandboxID := inst.ID
+	tenantID := inst.Config.TenantID
+	cloneConfig := SandboxConfig{
+		GitRepoURL:        inst.Config.GitRepoURL,
+		GitBranch:         inst.Config.GitBranch,
+		GitInstallationID: inst.Config.GitInstallationID,
+	}
+
+	m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneStart, "Cloning git repository", map[string]interface{}{
+		"repo":               cloneConfig.GitRepoURL,
+		"branch":             cloneConfig.GitBranch,
+		"clone_strategy":     "lazy_on_demand",
+		"triggered_by_phase": "repo_access",
+	}, nil, "")
+
+	cloneStart := time.Now()
+	repoHostPath, commitSHA, repoSizeBytes, cloneErr := m.cloneRepo(ctx, sandboxID, tenantID, cloneConfig)
+	cloneDurationMs := time.Since(cloneStart).Milliseconds()
+	if cloneErr != nil {
+		m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneFail, "Git clone failed", map[string]interface{}{
+			"error":              cloneErr.Error(),
+			"clone_duration_ms":  cloneDurationMs,
+			"clone_strategy":     "lazy_on_demand",
+			"triggered_by_phase": "repo_access",
+		}, &cloneDurationMs, cloneErr.Error())
+		return nil, nil, fmt.Errorf("git clone failed: %w", cloneErr)
+	}
+
+	oldInst := *inst
+
+	// Signal callers that the sandbox is being reprovisioned with the repo mount.
+	m.mu.Lock()
+	inst.LifecycleState = LifecycleRepoProvisioning
+	m.mu.Unlock()
+
+	if destroyErr := m.backend.Destroy(ctx, oldInst.ID); destroyErr != nil {
+		m.mu.Lock()
+		inst.LifecycleState = LifecycleFailed
+		m.mu.Unlock()
+		return nil, nil, fmt.Errorf("failed to recreate sandbox with repo mount: %w", destroyErr)
+	}
+	m.closeAllPortMappings(oldInst.ID)
+
+	recreateConfig := oldInst.Config
+	recreateConfig.RepoHostPath = repoHostPath
+	recreateConfig.GitCommitSHA = commitSHA
+
+	recreated, recreateErr := m.backend.Create(ctx, oldInst.ID, recreateConfig)
+	if recreateErr != nil {
+		m.mu.Lock()
+		if cur, ok := m.instances[sessionID]; ok && cur.ID == oldInst.ID {
+			cur.LifecycleState = LifecycleFailed
+			delete(m.instances, sessionID)
+			delete(m.instancesBySandbox, oldInst.ID)
+		}
+		m.mu.Unlock()
+		return nil, nil, fmt.Errorf("failed to recreate sandbox after git clone: %w", recreateErr)
+	}
+
+	now := time.Now()
+	recreated.CreatedAt = oldInst.CreatedAt
+	recreated.ExpiresAt = oldInst.ExpiresAt
+	recreated.LastUsedAt = now
+	recreated.Name = oldInst.Name
+	recreated.IdleRetentionSecs = oldInst.IdleRetentionSecs
+	recreated.LifecycleState = LifecycleRunning
+	recreated.GitRepoURL = recreateConfig.GitRepoURL
+	recreated.GitBranch = recreateConfig.GitBranch
+	recreated.GitCommitSHA = commitSHA
+
+	m.mu.Lock()
+	m.instances[sessionID] = recreated
+	m.instancesBySandbox[recreated.ID] = recreated
+	m.mu.Unlock()
+	m.persistInstance(recreated)
+
+	m.recordEvent(sandboxID, sessionID, tenantID, EventGitClone, "Git clone completed", map[string]interface{}{
+		"commit_sha":         commitSHA,
+		"repo":               cloneConfig.GitRepoURL,
+		"branch":             cloneConfig.GitBranch,
+		"repo_size_bytes":    repoSizeBytes,
+		"clone_duration_ms":  cloneDurationMs,
+		"clone_strategy":     "lazy_on_demand",
+		"triggered_by_phase": "repo_access",
+	}, &cloneDurationMs, "")
+
+	return recreated, &RepoCloneResult{
+		Cloned:     true,
+		DurationMs: cloneDurationMs,
+		SizeBytes:  repoSizeBytes,
+		Strategy:   "lazy_on_demand",
+	}, nil
+}
+
+func (m *SandboxManager) lazyGitCloneEnabledForSession(sessionID string) bool {
+	if !m.lazyGitClone {
+		return false
+	}
+	if m.lazyGitClonePct >= 100 {
+		return true
+	}
+	if m.lazyGitClonePct <= 0 || sessionID == "" {
+		return false
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(sessionID))
+	bucket := int(h.Sum32() % 100)
+	return bucket < m.lazyGitClonePct
+}
+
+// repoLock returns the per-session mutex for serialising repo provisioning.
+// Locks are never individually deleted — they are bounded by session count and
+// cleaned up in bulk via clearRepoLocks on manager shutdown. Deleting individual
+// entries would race with concurrent goroutines that already hold a reference.
+func (m *SandboxManager) repoLock(sessionID string) *sync.Mutex {
+	m.repoLocksMu.Lock()
+	defer m.repoLocksMu.Unlock()
+	if lock, ok := m.repoLocks[sessionID]; ok {
+		return lock
+	}
+	lock := &sync.Mutex{}
+	m.repoLocks[sessionID] = lock
+	return lock
+}
+
+func (m *SandboxManager) clearRepoLocks() {
+	m.repoLocksMu.Lock()
+	m.repoLocks = make(map[string]*sync.Mutex)
+	m.repoLocksMu.Unlock()
 }
 
 // Exec runs a command in the sandbox associated with the given session.
@@ -270,7 +567,7 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	}
 
 	cmdStr := strings.Join(req.Command, " ")
-	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecStart, "Executing command", map[string]interface{}{"command": cmdStr}, nil, "")
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecStart, "Executing command", map[string]interface{}{"command": cmdStr}, nil, "")
 
 	defer m.touchLastUsed(sessionID)
 	start := time.Now()
@@ -278,11 +575,11 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 
 	durationMs := time.Since(start).Milliseconds()
 	if err != nil {
-		go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution failed", map[string]interface{}{"command": cmdStr, "error": err.Error()}, &durationMs, err.Error())
+		m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution failed", map[string]interface{}{"command": cmdStr, "error": err.Error()}, &durationMs, err.Error())
 		return nil, err
 	}
 
-	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution completed", map[string]interface{}{
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution completed", map[string]interface{}{
 		"command":   cmdStr,
 		"exit_code": result.ExitCode,
 		"timed_out": result.TimedOut,
@@ -304,7 +601,7 @@ func (m *SandboxManager) WriteFile(ctx context.Context, sessionID, path string, 
 	defer m.touchLastUsed(sessionID)
 	err := m.backend.WriteFile(ctx, inst.ID, path, content)
 	if err == nil {
-		go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileWrite, "File written", map[string]interface{}{"path": path, "size": len(content)}, nil, "")
+		m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileWrite, "File written", map[string]interface{}{"path": path, "size": len(content)}, nil, "")
 	}
 	return err
 }
@@ -322,7 +619,7 @@ func (m *SandboxManager) ReadFile(ctx context.Context, sessionID, path string) (
 	defer m.touchLastUsed(sessionID)
 	data, err := m.backend.ReadFile(ctx, inst.ID, path)
 	if err == nil {
-		go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileRead, "File read", map[string]interface{}{"path": path}, nil, "")
+		m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileRead, "File read", map[string]interface{}{"path": path}, nil, "")
 	}
 	return data, err
 }
@@ -415,7 +712,7 @@ func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
 	delete(m.instancesBySandbox, inst.ID)
 	m.mu.Unlock()
 
-	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyStart, "Destroying sandbox", map[string]interface{}{"reason": "manual"}, nil, "")
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyStart, "Destroying sandbox", map[string]interface{}{"reason": "manual"}, nil, "")
 
 	logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID).
 		Info("sandbox_manager: destroying sandbox")
@@ -430,7 +727,7 @@ func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
 	if err != nil {
 		errStr = err.Error()
 	}
-	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyed, "Sandbox destroyed", map[string]interface{}{"reason": "manual"}, nil, errStr)
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyed, "Sandbox destroyed", map[string]interface{}{"reason": "manual"}, nil, errStr)
 
 	return err
 }
@@ -445,6 +742,10 @@ func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 	m.instances = make(map[string]*Instance)
 	m.instancesBySandbox = make(map[string]*Instance)
 	m.mu.Unlock()
+	m.clearRepoLocks()
+
+	// Stop event writer first so buffered events drain before shutdown.
+	m.stopEventWriter()
 
 	if m.reaper != nil {
 		m.reaper.Stop()
@@ -471,6 +772,31 @@ func (m *SandboxManager) touchLastUsed(sessionID string) {
 		inst.LastUsedAt = time.Now()
 	}
 	m.mu.Unlock()
+}
+
+// networkConfigChanged returns true when the requested sandbox config has a
+// different network mode or allowed-hosts list than the running instance,
+// meaning the sandbox must be recreated for the change to take effect.
+func networkConfigChanged(inst *Instance, config SandboxConfig) bool {
+	if string(inst.Config.NetworkMode) != config.NetworkMode {
+		return true
+	}
+	// Compare allowed hosts (order-insensitive).
+	oldHosts := inst.Config.AllowedHosts
+	newHosts := config.AllowedHosts
+	if len(oldHosts) != len(newHosts) {
+		return true
+	}
+	oldSet := make(map[string]struct{}, len(oldHosts))
+	for _, h := range oldHosts {
+		oldSet[h] = struct{}{}
+	}
+	for _, h := range newHosts {
+		if _, ok := oldSet[h]; !ok {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveRetention determines the idle retention in seconds for a new sandbox.
@@ -645,7 +971,7 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
-	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened", nil, nil, "")
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened", nil, nil, "")
 
 	defer m.touchLastUsed(sessionID)
 	return m.backend.Shell(ctx, inst.ID, cmd)
@@ -658,7 +984,7 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 		return nil, fmt.Errorf("no sandbox with id %s", sandboxID)
 	}
 
-	go m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
+	m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
 
 	return m.backend.Shell(ctx, sandboxID, cmd)
 }
@@ -688,15 +1014,24 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 
 	const q = `
 		INSERT INTO everstack.sandbox_instances
-			(id, session_id, tenant_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			(id, session_id, tenant_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name,
+			 git_repo_url, git_branch, git_commit_sha, git_installation_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+		        $14, $15, $16, $17)
 		ON CONFLICT (id) DO UPDATE SET
 			status              = EXCLUDED.status,
 			container_id        = EXCLUDED.container_id,
 			expires_at          = EXCLUDED.expires_at,
 			last_used_at        = EXCLUDED.last_used_at,
 			idle_retention_secs = EXCLUDED.idle_retention_secs,
-			name                = EXCLUDED.name`
+			name                = CASE
+				WHEN EXCLUDED.name <> '' THEN EXCLUDED.name
+				ELSE everstack.sandbox_instances.name
+			END,
+			git_repo_url        = EXCLUDED.git_repo_url,
+			git_branch          = EXCLUDED.git_branch,
+			git_commit_sha      = EXCLUDED.git_commit_sha,
+			git_installation_id = EXCLUDED.git_installation_id`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -714,11 +1049,25 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		expiresAt,
 		lastUsedAt,
 		inst.IdleRetentionSecs,
-		inst.Name,
+		preferredSandboxName(inst),
+		nullableString(strings.TrimSpace(inst.Config.GitRepoURL)),
+		nullableString(strings.TrimSpace(inst.Config.GitBranch)),
+		nullableString(strings.TrimSpace(inst.Config.GitCommitSHA)),
+		nullableInt64(inst.Config.GitInstallationID),
 	); err != nil {
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 			Warn("sandbox_manager: failed to persist instance to DB")
 	}
+}
+
+func preferredSandboxName(inst *Instance) string {
+	if inst == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(inst.Name); name != "" {
+		return name
+	}
+	return strings.TrimSpace(inst.Config.Name)
 }
 
 // markDestroyed updates the DB record for a destroyed sandbox.
@@ -767,7 +1116,7 @@ func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reaso
 	delete(m.instancesBySandbox, inst.ID)
 	m.mu.Unlock()
 
-	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyStart, "Destroying sandbox", map[string]interface{}{"reason": reason}, nil, "")
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyStart, "Destroying sandbox", map[string]interface{}{"reason": reason}, nil, "")
 
 	logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID, "reason", reason).
 		Info("sandbox_manager: destroying sandbox")
@@ -782,7 +1131,7 @@ func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reaso
 	if err != nil {
 		errStr = err.Error()
 	}
-	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyed, "Sandbox destroyed", map[string]interface{}{"reason": reason}, nil, errStr)
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyed, "Sandbox destroyed", map[string]interface{}{"reason": reason}, nil, errStr)
 
 	return err
 }
@@ -795,8 +1144,8 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 	}
 
 	var row struct {
-		Config  []byte `db:"config"`
-		Image   string `db:"image"`
+		Config []byte `db:"config"`
+		Image  string `db:"image"`
 	}
 	const q = `SELECT config, image FROM everstack.sandbox_instances WHERE id = $1`
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
@@ -951,11 +1300,11 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 	// Persist to DB
 	m.persistPortMapping(mapping)
 
-	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventPortExpose, fmt.Sprintf("Port %d exposed", port), map[string]interface{}{
-		"port":       port,
-		"protocol":   protocol,
-		"subdomain":  subdomain,
-		"host_port":  hostPort,
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventPortExpose, fmt.Sprintf("Port %d exposed", port), map[string]interface{}{
+		"port":      port,
+		"protocol":  protocol,
+		"subdomain": subdomain,
+		"host_port": hostPort,
 	}, nil, "")
 
 	defer m.touchLastUsed(sessionID)
@@ -983,7 +1332,7 @@ func (m *SandboxManager) UnexposePort(ctx context.Context, sessionID string, por
 
 	m.closePortMapping(inst.ID, port)
 
-	go m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventPortUnexpose, fmt.Sprintf("Port %d unexposed", port), map[string]interface{}{"port": port}, nil, "")
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventPortUnexpose, fmt.Sprintf("Port %d unexposed", port), map[string]interface{}{"port": port}, nil, "")
 
 	defer m.touchLastUsed(sessionID)
 	return nil
@@ -1196,15 +1545,18 @@ func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID 
 	}
 
 	sandboxCfg := SandboxConfig{
-		Enabled:        true,
-		Image:          cfg.Image,
-		CPULimit:       cfg.CPULimit,
-		MemoryMB:       cfg.MemoryMB,
-		DiskMB:         cfg.DiskMB,
-		TimeoutSeconds: cfg.TimeoutSeconds,
-		NetworkMode:    string(cfg.NetworkMode),
-		AllowedHosts:   cfg.AllowedHosts,
-		EnvVars:        cfg.EnvVars,
+		Enabled:           true,
+		Image:             cfg.Image,
+		CPULimit:          cfg.CPULimit,
+		MemoryMB:          cfg.MemoryMB,
+		DiskMB:            cfg.DiskMB,
+		TimeoutSeconds:    cfg.TimeoutSeconds,
+		NetworkMode:       string(cfg.NetworkMode),
+		AllowedHosts:      cfg.AllowedHosts,
+		EnvVars:           cfg.EnvVars,
+		GitRepoURL:        cfg.GitRepoURL,
+		GitBranch:         cfg.GitBranch,
+		GitInstallationID: cfg.GitInstallationID,
 	}
 
 	return m.GetOrCreate(ctx, sessionID, tenantID, sandboxCfg)
@@ -1219,4 +1571,18 @@ func (m *SandboxManager) DB() *sqlx.DB {
 // SetMaxPortsPerSandbox sets the maximum number of exposed ports per sandbox.
 func (m *SandboxManager) SetMaxPortsPerSandbox(max int) {
 	m.maxPortsPerSandbox = max
+}
+
+func nullableString(v string) interface{} {
+	if strings.TrimSpace(v) == "" {
+		return nil
+	}
+	return v
+}
+
+func nullableInt64(v int64) interface{} {
+	if v <= 0 {
+		return nil
+	}
+	return v
 }

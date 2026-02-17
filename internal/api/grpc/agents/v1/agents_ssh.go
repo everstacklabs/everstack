@@ -2,20 +2,27 @@ package v1
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"strings"
+	"net/http"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
+	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
 
-// SetSSHConfig sets the SSH key store and proxy on the server.
-func (s *Server) SetSSHConfig(keyStore *sshpkg.KeyStore, proxy *sshpkg.Proxy, host string, port int) {
+// SetSSHKeyStore sets the SSH key store for key CRUD operations.
+// This can work independently of the SSH proxy.
+func (s *Server) SetSSHKeyStore(keyStore *sshpkg.KeyStore) {
 	s.sshKeyStore = keyStore
+}
+
+// SetSSHProxy sets the SSH proxy and connection info on the server.
+func (s *Server) SetSSHProxy(proxy *sshpkg.Proxy, host string, port int) {
 	s.sshProxy = proxy
 	s.sshHost = host
 	s.sshPort = port
@@ -32,11 +39,11 @@ func (s *Server) AddSSHKey(ctx context.Context, req *connect.Request[agentspb.Ad
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("name and public_key are required"))
 	}
 
-	tenantID := req.Header().Get("x-tenant-id")
-	userID := req.Header().Get("x-user-id")
-	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(userID) == "" {
-		return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("missing x-tenant-id or x-user-id"))
+	tenantID, err := s.resolveTenantID(ctx, msg.GetTenantId())
+	if err != nil {
+		return nil, err
 	}
+	userID := s.resolveUserID(ctx)
 
 	key, err := s.sshKeyStore.AddKey(ctx, userID, tenantID, msg.Name, msg.PublicKey)
 	if err != nil {
@@ -48,19 +55,20 @@ func (s *Server) AddSSHKey(ctx context.Context, req *connect.Request[agentspb.Ad
 	}), nil
 }
 
-// ListSSHKeys lists SSH keys for the current user.
+// ListSSHKeys lists all SSH keys for the tenant.
+// Keys are listed tenant-wide so that admins and the UI can see all keys
+// regardless of which auth method (API key vs session) was used to add them.
 func (s *Server) ListSSHKeys(ctx context.Context, req *connect.Request[agentspb.ListSSHKeysRequest]) (*connect.Response[agentspb.ListSSHKeysResponse], error) {
 	if s.sshKeyStore == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, ErrSSHNotConfigured)
 	}
 
-	tenantID := req.Header().Get("x-tenant-id")
-	userID := req.Header().Get("x-user-id")
-	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(userID) == "" {
-		return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("missing x-tenant-id or x-user-id"))
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
 	}
 
-	keys, err := s.sshKeyStore.ListKeys(ctx, userID, tenantID)
+	keys, err := s.sshKeyStore.ListKeysByTenant(ctx, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -76,18 +84,19 @@ func (s *Server) ListSSHKeys(ctx context.Context, req *connect.Request[agentspb.
 }
 
 // DeleteSSHKey removes an SSH key.
+// Deletion is tenant-scoped so that keys added via CLI (different user ID)
+// can be managed from the admin UI.
 func (s *Server) DeleteSSHKey(ctx context.Context, req *connect.Request[agentspb.DeleteSSHKeyRequest]) (*connect.Response[agentspb.DeleteSSHKeyResponse], error) {
 	if s.sshKeyStore == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, ErrSSHNotConfigured)
 	}
 
-	tenantID := req.Header().Get("x-tenant-id")
-	userID := req.Header().Get("x-user-id")
-	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(userID) == "" {
-		return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("missing x-tenant-id or x-user-id"))
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
 	}
 
-	if err := s.sshKeyStore.DeleteKey(ctx, req.Msg.KeyId, tenantID, userID); err != nil {
+	if err := s.sshKeyStore.DeleteKeyByTenant(ctx, req.Msg.KeyId, tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -107,11 +116,11 @@ func (s *Server) GrantSandboxSSHAccess(ctx context.Context, req *connect.Request
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("sandbox_id and user_id are required"))
 	}
 
-	tenantID := req.Header().Get("x-tenant-id")
-	grantedBy := req.Header().Get("x-user-id")
-	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(grantedBy) == "" {
-		return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("missing x-tenant-id or x-user-id"))
+	tenantID, err := s.resolveTenantID(ctx, msg.GetTenantId())
+	if err != nil {
+		return nil, err
 	}
+	grantedBy := s.resolveUserID(ctx)
 
 	if err := s.sshKeyStore.GrantAccess(ctx, msg.SandboxId, msg.UserId, tenantID, grantedBy); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -129,9 +138,9 @@ func (s *Server) RevokeSandboxSSHAccess(ctx context.Context, req *connect.Reques
 	}
 
 	msg := req.Msg
-	tenantID := req.Header().Get("x-tenant-id")
-	if strings.TrimSpace(tenantID) == "" {
-		return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("missing x-tenant-id"))
+	tenantID, err := s.resolveTenantID(ctx, msg.GetTenantId())
+	if err != nil {
+		return nil, err
 	}
 
 	if err := s.sshKeyStore.RevokeAccess(ctx, msg.SandboxId, msg.UserId, tenantID); err != nil {
@@ -151,16 +160,21 @@ func (s *Server) GetSandboxSSHInfo(ctx context.Context, req *connect.Request[age
 		}), nil
 	}
 
-	sandboxID := req.Msg.SandboxId
-	if sandboxID == "" {
+	identifier := req.Msg.SandboxId
+	if identifier == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
+	}
+
+	sshUser, found := s.resolveSSHUser(ctx, identifier)
+	if !found {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %q not found", identifier))
 	}
 
 	return connect.NewResponse(&agentspb.GetSandboxSSHInfoResponse{
 		Enabled:          true,
 		Host:             s.sshHost,
 		Port:             int32(s.sshPort),
-		ConnectionString: fmt.Sprintf("ssh %s@%s -p %d", sandboxID, s.sshHost, s.sshPort),
+		ConnectionString: fmt.Sprintf("ssh %s@%s -p %d -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", sshUser, s.sshHost, s.sshPort),
 		HostFingerprint:  s.sshProxy.Fingerprint(),
 	}), nil
 }
@@ -185,4 +199,157 @@ func sshKeyToProto(k *sshpkg.UserSSHKey) *agentspb.SSHKey {
 		}
 	}
 	return pb
+}
+
+// HandleSandboxSSHInfoHTTP handles GET /v1/sandbox/instances/{sandbox_id}/ssh-info.
+// Registered directly on the gorilla mux to bypass API key middleware.
+func (s *Server) HandleSandboxSSHInfoHTTP(w http.ResponseWriter, r *http.Request) {
+	identifier := mux.Vars(r)["sandbox_id"]
+	if identifier == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "sandbox_id is required"})
+		return
+	}
+
+	if s.sshProxy == nil {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"enabled": false,
+		})
+		return
+	}
+
+	resolved := s.resolveSandboxInfo(r.Context(), identifier)
+	if !resolved.found {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprintf("sandbox %q not found", identifier)})
+		return
+	}
+
+	resp := map[string]interface{}{
+		"enabled":           true,
+		"host":              s.sshHost,
+		"port":              s.sshPort,
+		"connection_string": fmt.Sprintf("ssh %s@%s -p %d -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", resolved.user, s.sshHost, s.sshPort),
+		"host_fingerprint":  s.sshProxy.Fingerprint(),
+	}
+	if resolved.sessionID != "" {
+		resp["session_id"] = resolved.sessionID
+	}
+	if resolved.sandboxID != "" {
+		resp["sandbox_id"] = resolved.sandboxID
+	}
+	if resolved.name != "" {
+		resp["name"] = resolved.name
+	}
+	if resolved.image != "" {
+		resp["image"] = resolved.image
+	}
+	if resolved.status != "" {
+		resp["status"] = resolved.status
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+// resolveSSHUser returns a stable SSH username for the given sandbox identifier.
+// It performs a best-effort lookup through sandbox manager, but bounds the wait
+// so SSH-info endpoints can't hang behind long-held sandbox manager write locks.
+// On lookup timeout/cancellation, it falls back to the caller-provided identifier.
+func (s *Server) resolveSSHUser(ctx context.Context, identifier string) (string, bool) {
+	if s.sandboxMgr == nil {
+		return identifier, true
+	}
+
+	type lookupResult struct {
+		user  string
+		found bool
+	}
+	resultCh := make(chan lookupResult, 1)
+	go func() {
+		inst, ok := s.sandboxMgr.GetBySandboxIDOrName(identifier)
+		if !ok || inst == nil {
+			resultCh <- lookupResult{}
+			return
+		}
+		user := inst.ID
+		if inst.Name != "" {
+			user = inst.Name
+		}
+		if user == "" {
+			user = identifier
+		}
+		resultCh <- lookupResult{user: user, found: true}
+	}()
+
+	timer := time.NewTimer(250 * time.Millisecond)
+	defer timer.Stop()
+
+	select {
+	case res := <-resultCh:
+		return res.user, res.found
+	case <-ctx.Done():
+		return identifier, true
+	case <-timer.C:
+		return identifier, true
+	}
+}
+
+// sandboxResolved holds resolved sandbox metadata.
+type sandboxResolved struct {
+	user      string
+	sessionID string
+	sandboxID string
+	name      string
+	image     string
+	status    string
+	found     bool
+}
+
+// resolveSandboxInfo returns sandbox metadata for the given identifier.
+// Uses the same bounded-wait pattern as resolveSSHUser.
+func (s *Server) resolveSandboxInfo(ctx context.Context, identifier string) sandboxResolved {
+	if s.sandboxMgr == nil {
+		return sandboxResolved{user: identifier, found: true}
+	}
+
+	resultCh := make(chan sandboxResolved, 1)
+	go func() {
+		inst, ok := s.sandboxMgr.GetBySandboxIDOrName(identifier)
+		if !ok || inst == nil {
+			resultCh <- sandboxResolved{}
+			return
+		}
+		user := inst.ID
+		if inst.Name != "" {
+			user = inst.Name
+		}
+		if user == "" {
+			user = identifier
+		}
+		resultCh <- sandboxResolved{
+			user:      user,
+			sessionID: inst.Config.SessionID,
+			sandboxID: inst.ID,
+			name:      inst.Name,
+			image:     inst.Config.Image,
+			status:    string(inst.Status),
+			found:     true,
+		}
+	}()
+
+	timer := time.NewTimer(250 * time.Millisecond)
+	defer timer.Stop()
+
+	select {
+	case res := <-resultCh:
+		return res
+	case <-ctx.Done():
+		return sandboxResolved{user: identifier, found: true}
+	case <-timer.C:
+		return sandboxResolved{user: identifier, found: true}
+	}
 }

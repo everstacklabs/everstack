@@ -115,9 +115,13 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 		return false
 	}
 
+	// Use a bounded context so a slow/stuck DB doesn't block the entire request.
+	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
 	start := time.Now()
 	q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
-	resp, qerr := sys.QueryBus.Execute(ctx, q)
+	resp, qerr := sys.QueryBus.Execute(queryCtx, q)
 
 	// Check if query succeeded and returned a valid API key
 	// The query handler returns APIKeyReadModel when found, nil when not found

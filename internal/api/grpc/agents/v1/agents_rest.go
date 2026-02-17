@@ -329,16 +329,17 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	}
 
 	var body struct {
-		TenantID             string  `json:"tenant_id"`
-		SessionID            string  `json:"session_id"`
-		Image                string  `json:"image"`
-		CPULimit             float64 `json:"cpu_limit"`
-		MemoryMB             float64 `json:"memory_mb"`
-		DiskMB               float64 `json:"disk_mb"`
-		TimeoutSeconds       float64 `json:"timeout_seconds"`
-		NetworkMode          string  `json:"network_mode"`
-		IdleRetentionSeconds int     `json:"idle_retention_seconds"`
-		TemplateID           string  `json:"template_id"`
+		TenantID             string   `json:"tenant_id"`
+		SessionID            string   `json:"session_id"`
+		Image                string   `json:"image"`
+		CPULimit             float64  `json:"cpu_limit"`
+		MemoryMB             float64  `json:"memory_mb"`
+		DiskMB               float64  `json:"disk_mb"`
+		TimeoutSeconds       float64  `json:"timeout_seconds"`
+		NetworkMode          string   `json:"network_mode"`
+		AllowedHosts         []string `json:"allowed_hosts"`
+		IdleRetentionSeconds int      `json:"idle_retention_seconds"`
+		TemplateID           string   `json:"template_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, `{"error":"invalid JSON body"}`, http.StatusBadRequest)
@@ -385,9 +386,16 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	case "deny", "whitelist", "allow":
 		cfg.NetworkMode = body.NetworkMode
 	}
+	if len(body.AllowedHosts) > 0 {
+		cfg.AllowedHosts = body.AllowedHosts
+	}
 	if body.IdleRetentionSeconds != 0 {
 		cfg.IdleRetentionSeconds = body.IdleRetentionSeconds
 	}
+
+	// Auto-include the port-exposure base domain so sandbox-hosted apps
+	// can reach their own exposed URLs when in whitelist mode.
+	s.injectPortExposureDomain(&cfg)
 
 	createCtx := context.WithoutCancel(r.Context())
 	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
@@ -424,16 +432,17 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	}
 
 	var body struct {
-		TenantID             string  `json:"tenantId"`
-		SessionID            string  `json:"sessionId"`
-		Image                string  `json:"image"`
-		CpuLimit             float64 `json:"cpuLimit"`
-		MemoryMb             float64 `json:"memoryMb"`
-		DiskMb               float64 `json:"diskMb"`
-		TimeoutSeconds       float64 `json:"timeoutSeconds"`
-		NetworkMode          string  `json:"networkMode"`
-		IdleRetentionSeconds int     `json:"idleRetentionSeconds"`
-		TemplateID           string  `json:"templateId"`
+		TenantID             string   `json:"tenantId"`
+		SessionID            string   `json:"sessionId"`
+		Image                string   `json:"image"`
+		CpuLimit             float64  `json:"cpuLimit"`
+		MemoryMb             float64  `json:"memoryMb"`
+		DiskMb               float64  `json:"diskMb"`
+		TimeoutSeconds       float64  `json:"timeoutSeconds"`
+		NetworkMode          string   `json:"networkMode"`
+		AllowedHosts         []string `json:"allowedHosts"`
+		IdleRetentionSeconds int      `json:"idleRetentionSeconds"`
+		TemplateID           string   `json:"templateId"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -484,9 +493,14 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	case "deny", "whitelist", "allow":
 		cfg.NetworkMode = body.NetworkMode
 	}
+	if len(body.AllowedHosts) > 0 {
+		cfg.AllowedHosts = body.AllowedHosts
+	}
 	if body.IdleRetentionSeconds != 0 {
 		cfg.IdleRetentionSeconds = body.IdleRetentionSeconds
 	}
+
+	s.injectPortExposureDomain(&cfg)
 
 	// Use a detached context so container creation completes even if the
 	// HTTP client disconnects (e.g. browser navigates away).

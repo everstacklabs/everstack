@@ -21,6 +21,13 @@ type CreateAgentCommand struct {
 	Config              map[string]interface{} `json:"config"`
 	MaxTurns            int32                  `json:"max_turns"`
 	MaxToolCallsPerTurn int32                  `json:"max_tool_calls_per_turn"`
+	Mode                string                 `json:"mode"`
+	MaxSteps            *int32                 `json:"max_steps,omitempty"`
+	TaskPermissionMode  string                 `json:"task_permission_mode"`
+	Hidden              bool                   `json:"hidden"`
+	Color               *string                `json:"color,omitempty"`
+	WorkingDirectory    *string                `json:"working_directory,omitempty"`
+	MentionAlias        *string                `json:"mention_alias,omitempty"`
 }
 
 func NewCreateAgentCommand(
@@ -28,6 +35,11 @@ func NewCreateAgentCommand(
 	tools []string,
 	config map[string]interface{},
 	maxTurns, maxToolCallsPerTurn int32,
+	mode string,
+	maxSteps *int32,
+	taskPermissionMode string,
+	hidden bool,
+	color, workingDirectory, mentionAlias *string,
 	userID, traceID string,
 ) *CreateAgentCommand {
 	return &CreateAgentCommand{
@@ -46,6 +58,13 @@ func NewCreateAgentCommand(
 		Config:              config,
 		MaxTurns:            maxTurns,
 		MaxToolCallsPerTurn: maxToolCallsPerTurn,
+		Mode:                mode,
+		MaxSteps:            maxSteps,
+		TaskPermissionMode:  taskPermissionMode,
+		Hidden:              hidden,
+		Color:               color,
+		WorkingDirectory:    workingDirectory,
+		MentionAlias:        mentionAlias,
 	}
 }
 
@@ -75,6 +94,13 @@ type UpdateAgentCommand struct {
 	MaxTurns            *int32                 `json:"max_turns,omitempty"`
 	MaxToolCallsPerTurn *int32                 `json:"max_tool_calls_per_turn,omitempty"`
 	Enabled             *bool                  `json:"enabled,omitempty"`
+	Mode                *string                `json:"mode,omitempty"`
+	MaxSteps            *int32                 `json:"max_steps,omitempty"`
+	TaskPermissionMode  *string                `json:"task_permission_mode,omitempty"`
+	Hidden              *bool                  `json:"hidden,omitempty"`
+	Color               *string                `json:"color,omitempty"`
+	WorkingDirectory    *string                `json:"working_directory,omitempty"`
+	MentionAlias        *string                `json:"mention_alias,omitempty"`
 }
 
 func NewUpdateAgentCommand(agentID, tenantID, userID, traceID string) *UpdateAgentCommand {

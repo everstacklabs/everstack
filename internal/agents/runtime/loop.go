@@ -35,7 +35,6 @@ type LoopConfig struct {
 const maxToolArgSize = 64 * 1024 // 64KB per tool argument
 const maxRepeatedToolSignatures = 3
 
-
 // DefaultLoopConfig returns sensible defaults.
 func DefaultLoopConfig() LoopConfig {
 	return LoopConfig{
@@ -77,15 +76,24 @@ type SteerMessage struct {
 
 // LoopInput contains everything needed for a loop run.
 type LoopInput struct {
-	TenantID     string
-	AgentID      string
-	SessionID    string
-	Model        string
-	SystemPrompt string
-	Tools        []string
-	Sampling     gw.SamplingParams
-	UserInput    string
-	SteerCh      <-chan SteerMessage // For message injection between iterations
+	TenantID           string
+	AgentID            string
+	SessionID          string
+	Model              string
+	SystemPrompt       string
+	Tools              []string
+	Sampling           gw.SamplingParams
+	UserInput          string
+	AgentMode          string
+	TaskPermissionMode string
+	WorkingDirectory   string
+	MaxSteps           int32
+	ExecutionMode      string
+	PersistenceMode    string
+	SandboxEnabled     bool
+	GitRepoConfigured  bool
+	TemplateConfigured bool
+	SteerCh            <-chan SteerMessage // For message injection between iterations
 
 	// HITL approval gate (nil = disabled)
 	HITLConfig *HITLConfig
@@ -213,6 +221,9 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 	forceRetryAfterToolFailure := false
 	pendingExposedURLs := make(map[string]struct{})
 	urlAnnouncementAttempted := false
+	turnToolCalls := 0
+	turnSandboxToolCalls := 0
+	turnToolErrors := 0
 
 	// Start OTEL turn span
 	turnCtxSpan, turnSpan := telemetry.StartAgentTurnSpan(turnCtx, input.SessionID, int(state.TurnNumber))
@@ -225,6 +236,13 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			int64(state.CumulativeUsage.TotalTokens),
 			0,
 		)
+		attrs.SetAgentTurnToolSummary(
+			turnSpan,
+			turnToolCalls,
+			turnSandboxToolCalls,
+			turnToolCalls-turnSandboxToolCalls,
+			turnToolErrors,
+		)
 		turnSpan.End()
 	}()
 	// Replace turnCtx with span context so child spans are nested under the turn
@@ -236,6 +254,9 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		TurnNumber: state.TurnNumber,
 		Timestamp:  time.Now(),
 	})
+
+	// Tracks partial streamed text across chunks so we can preserve it on cancellation/error
+	var partialStreamedText strings.Builder
 
 	// Iteration loop
 	for {
@@ -253,16 +274,20 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			break
 		}
 
-		// Check max iterations
+		// Check max iterations (typed max_steps uses a distinct finish reason).
 		if state.IterationCount >= l.config.MaxIterations {
-			state.FinishReason = "max_iterations"
+			terminationReason := "max_iterations"
+			if input.MaxSteps > 0 && l.config.MaxIterations == input.MaxSteps {
+				terminationReason = "max_steps"
+			}
+			state.FinishReason = terminationReason
 			state.Done = true
 			l.emitter.Emit(Event{
 				Type:       EventTermination,
 				SessionID:  input.SessionID,
 				TurnNumber: state.TurnNumber,
 				Timestamp:  time.Now(),
-				Reason:     "max_iterations",
+				Reason:     terminationReason,
 			})
 			break
 		}
@@ -296,6 +321,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		}
 
 		state.IterationCount++
+		partialStreamedText.Reset()
 
 		// Truncate conversation history to fit within the configured limit.
 		// Always preserves the system prompt (first message) and the most recent
@@ -334,6 +360,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		var resp *gw.ChatCompletionResponse
 
 		onChunk := func(textDelta string) error {
+			partialStreamedText.WriteString(textDelta)
 			l.emitter.Emit(Event{
 				Type:       EventLLMChunk,
 				SessionID:  input.SessionID,
@@ -345,14 +372,55 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		}
 
 		var usedProvider gw.ChatProvider
-		resp, usedProvider, err = l.callWithFallback(turnCtx, chatProvider, input.Model, req, input, state, onChunk)
-		if usedProvider != nil {
-			chatProvider = usedProvider
+
+		// Retry loop for rate-limit errors: wait and retry before terminating.
+		const maxRateLimitRetries = 3
+		var rateLimitBackoffs = [3]time.Duration{15 * time.Second, 30 * time.Second, 60 * time.Second}
+		for rateLimitAttempt := 0; ; rateLimitAttempt++ {
+			resp, usedProvider, err = l.callWithFallback(turnCtx, chatProvider, input.Model, req, input, state, onChunk)
+			if usedProvider != nil {
+				chatProvider = usedProvider
+			}
+			if err == nil || !retrypolicy.IsRateLimitError(err) || rateLimitAttempt >= maxRateLimitRetries {
+				break
+			}
+			// Rate-limited: wait and retry
+			backoff := rateLimitBackoffs[rateLimitAttempt]
+			logger.WithFields(
+				"session_id", input.SessionID,
+				"attempt", rateLimitAttempt+1,
+				"backoff_seconds", int(backoff.Seconds()),
+				"error", err.Error(),
+			).Warn("rate limit hit, waiting before retry")
+			l.emitter.Emit(Event{
+				Type:       EventLLMEnd,
+				SessionID:  input.SessionID,
+				TurnNumber: state.TurnNumber,
+				Timestamp:  time.Now(),
+				Error:      fmt.Sprintf("rate limited, retrying in %ds (attempt %d/%d)", int(backoff.Seconds()), rateLimitAttempt+1, maxRateLimitRetries),
+			})
+			select {
+			case <-turnCtx.Done():
+				err = turnCtx.Err()
+			case <-time.After(backoff):
+			}
+			if turnCtx.Err() != nil {
+				break
+			}
 		}
 
 		llmDuration := time.Since(llmStart).Milliseconds()
 
 		if err != nil {
+			// Capture any partial streamed text before returning
+			if partial := partialStreamedText.String(); partial != "" {
+				state.LastAssistantText = partial
+				state.Messages = append(state.Messages, gw.Message{
+					Role:    gw.RoleAssistant,
+					Content: []gw.ContentPart{{Type: "text", Text: strPtr(partial)}},
+				})
+			}
+
 			if turnCtx.Err() != nil {
 				state.FinishReason = finishReasonFromContext(turnCtx)
 				state.Done = true
@@ -403,6 +471,26 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 
 		shouldLoop := hasTools && (regularToolsNeeded || syntheticToolsNeeded)
 
+		// Diagnostic: log the tool loop decision so we can trace hangs
+		if len(resp.Choices) > 0 {
+			var toolNames []string
+			for _, tc := range resp.Choices[0].Message.ToolCalls {
+				toolNames = append(toolNames, tc.Function.Name)
+			}
+			logger.WithFields(
+				"session_id", input.SessionID,
+				"iteration", state.IterationCount,
+				"finish_reason", resp.Choices[0].FinishReason,
+				"tool_call_count", len(resp.Choices[0].Message.ToolCalls),
+				"tool_names", strings.Join(toolNames, ","),
+				"should_loop", shouldLoop,
+				"has_tools", hasTools,
+				"regular_tools_needed", regularToolsNeeded,
+				"synthetic_tools_needed", syntheticToolsNeeded,
+				"has_interceptor", input.Interceptor != nil,
+			).Info("loop: tool loop decision")
+		}
+
 		if !shouldLoop {
 			// Extract final assistant text
 			if len(resp.Choices) > 0 {
@@ -413,6 +501,13 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 						break
 					}
 				}
+				logger.WithFields(
+					"session_id", input.SessionID,
+					"iteration", state.IterationCount,
+					"finish_reason", state.FinishReason,
+					"has_text", state.LastAssistantText != "",
+					"text_len", len(state.LastAssistantText),
+				).Info("loop: breaking, no tool execution needed")
 				// Append assistant message to history
 				state.Messages = append(state.Messages, resp.Choices[0].Message)
 			}
@@ -707,6 +802,10 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 					if _, duplicated := seenSyntheticCalls[syntheticKey]; duplicated {
 						result := fmt.Sprintf("Skipped duplicate synthetic tool call %q in the same iteration.", tc.Function.Name)
 						startTime := time.Now()
+						turnToolCalls++
+						if isSandboxToolName(tc.Function.Name) {
+							turnSandboxToolCalls++
+						}
 						l.emitter.Emit(Event{
 							Type:       EventToolCallStart,
 							SessionID:  input.SessionID,
@@ -749,6 +848,10 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 					if isSandboxToolName(tc.Function.Name) && sandboxParentStart.IsZero() {
 						sandboxParentStart = startTime
 					}
+					turnToolCalls++
+					if isSandboxToolName(tc.Function.Name) {
+						turnSandboxToolCalls++
+					}
 					l.emitter.Emit(Event{
 						Type:       EventToolCallStart,
 						SessionID:  input.SessionID,
@@ -764,6 +867,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 					success := synthErr == nil
 					if synthErr != nil {
 						iterationHadToolFailure = true
+						turnToolErrors++
 						result = fmt.Sprintf("Error: %s", synthErr.Error())
 					}
 					endTime := time.Now()
@@ -824,6 +928,10 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			if isSandboxToolName(tc.Function.Name) && sandboxParentStart.IsZero() {
 				sandboxParentStart = startTime
 			}
+			turnToolCalls++
+			if isSandboxToolName(tc.Function.Name) {
+				turnSandboxToolCalls++
+			}
 			_, tcSpan := telemetry.StartAgentToolCallSpan(turnCtx, tc.ID, tc.Function.Name)
 			toolSpans[tc.ID] = toolSpanEntry{span: tcSpan, start: startTime}
 
@@ -856,8 +964,14 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			// The assistant message with tool_calls must be appended first
 			state.Messages = append(state.Messages, resp.Choices[0].Message)
 			state.Messages = append(state.Messages, syntheticResults...)
-			// Append regular tool results
-			state.Messages = append(state.Messages, resultMessages...)
+			// Append regular tool results (skip the first message if it's the
+			// assistant message, because ExecuteToolLoop prepends the same
+			// assistant message and we already added it above).
+			if len(resultMessages) > 0 && resultMessages[0].Role == gw.RoleAssistant {
+				state.Messages = append(state.Messages, resultMessages[1:]...)
+			} else {
+				state.Messages = append(state.Messages, resultMessages...)
+			}
 		}
 
 		if toolErr != nil {
@@ -890,6 +1004,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			}
 			if !success {
 				iterationHadToolFailure = true
+				turnToolErrors++
 			}
 
 			// Compute per-tool duration and end OTEL span
@@ -1043,10 +1158,14 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			TotalTokens:      state.CumulativeUsage.TotalTokens,
 		},
 		Data: map[string]interface{}{
-			"assistant_text":  state.LastAssistantText,
-			"iterations":      state.IterationCount,
-			"tool_calls":      state.TotalToolCalls,
-			"tool_calls_json": string(toolCallsJSON),
+			"assistant_text":          state.LastAssistantText,
+			"iterations":              state.IterationCount,
+			"tool_calls":              state.TotalToolCalls,
+			"tool_calls_json":         string(toolCallsJSON),
+			"turn_tool_calls":         turnToolCalls,
+			"turn_sandbox_tool_calls": turnSandboxToolCalls,
+			"turn_non_sandbox_tools":  turnToolCalls - turnSandboxToolCalls,
+			"turn_tool_errors":        turnToolErrors,
 		},
 	})
 
@@ -1063,7 +1182,6 @@ func finishReasonFromContext(ctx context.Context) string {
 func isSandboxToolName(name string) bool {
 	return strings.HasPrefix(name, "sandbox_")
 }
-
 
 func sortedURLs(set map[string]struct{}) []string {
 	urls := make([]string, 0, len(set))

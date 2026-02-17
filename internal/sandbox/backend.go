@@ -75,10 +75,11 @@ type InstanceConfig struct {
 	DNSServers     []string          `json:"dns_servers,omitempty"`
 
 	// Git import: host-side path to cloned repo (read-only bind mount at /repo)
-	GitRepoURL    string `json:"git_repo_url,omitempty"`
-	GitBranch     string `json:"git_branch,omitempty"`
-	GitCommitSHA  string `json:"git_commit_sha,omitempty"`
-	RepoHostPath  string `json:"repo_host_path,omitempty"`
+	GitRepoURL        string `json:"git_repo_url,omitempty"`
+	GitBranch         string `json:"git_branch,omitempty"`
+	GitCommitSHA      string `json:"git_commit_sha,omitempty"`
+	GitInstallationID int64  `json:"git_installation_id,omitempty"`
+	RepoHostPath      string `json:"repo_host_path,omitempty"`
 
 	// SSH toggle
 	SSHEnabled bool `json:"ssh_enabled,omitempty"`
@@ -98,15 +99,15 @@ type Instance struct {
 	Name              string         `json:"name"`
 
 	// Lifecycle state (Phase 3)
-	LifecycleState        string    `json:"lifecycle_state"`
-	WorkspaceSnapshotRef  string    `json:"workspace_snapshot_ref,omitempty"`
-	RevivableUntil        time.Time `json:"revivable_until,omitempty"`
-	StoppedAt             time.Time `json:"stopped_at,omitempty"`
+	LifecycleState       string    `json:"lifecycle_state"`
+	WorkspaceSnapshotRef string    `json:"workspace_snapshot_ref,omitempty"`
+	RevivableUntil       time.Time `json:"revivable_until,omitempty"`
+	StoppedAt            time.Time `json:"stopped_at,omitempty"`
 
 	// Git source info
-	GitRepoURL     string `json:"git_repo_url,omitempty"`
-	GitBranch      string `json:"git_branch,omitempty"`
-	GitCommitSHA   string `json:"git_commit_sha,omitempty"`
+	GitRepoURL   string `json:"git_repo_url,omitempty"`
+	GitBranch    string `json:"git_branch,omitempty"`
+	GitCommitSHA string `json:"git_commit_sha,omitempty"`
 }
 
 // ExecRequest defines a command to run inside a sandbox.
@@ -190,16 +191,16 @@ type PortExposer interface {
 
 // PortMapping represents an active port exposure for a sandbox.
 type PortMapping struct {
-	ID            int64     `json:"id" db:"id"`
-	SandboxID     string    `json:"sandbox_id" db:"sandbox_id"`
-	SessionID     string    `json:"session_id" db:"session_id"`
-	TenantID      string    `json:"tenant_id" db:"tenant_id"`
-	Port          int       `json:"port" db:"port"`
-	Protocol      string    `json:"protocol" db:"protocol"`
-	Subdomain     string    `json:"subdomain" db:"subdomain"`
-	HostPort      int       `json:"host_port" db:"host_port"`
-	BackendTarget string    `json:"backend_target" db:"backend_target"`
-	Status        string    `json:"status" db:"status"`
-	CreatedAt     time.Time `json:"created_at" db:"created_at"`
+	ID            int64      `json:"id" db:"id"`
+	SandboxID     string     `json:"sandbox_id" db:"sandbox_id"`
+	SessionID     string     `json:"session_id" db:"session_id"`
+	TenantID      string     `json:"tenant_id" db:"tenant_id"`
+	Port          int        `json:"port" db:"port"`
+	Protocol      string     `json:"protocol" db:"protocol"`
+	Subdomain     string     `json:"subdomain" db:"subdomain"`
+	HostPort      int        `json:"host_port" db:"host_port"`
+	BackendTarget string     `json:"backend_target" db:"backend_target"`
+	Status        string     `json:"status" db:"status"`
+	CreatedAt     time.Time  `json:"created_at" db:"created_at"`
 	ClosedAt      *time.Time `json:"closed_at,omitempty" db:"closed_at"`
 }

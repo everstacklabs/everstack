@@ -570,6 +570,41 @@ func (pm *ProjectionManager) handleFunctionUpdated(ctx context.Context, event Ev
 		args = append(args, enabled)
 		argIndex++
 	}
+	if mode, ok := payload["mode"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("mode = $%d", argIndex))
+		args = append(args, mode)
+		argIndex++
+	}
+	if maxSteps, ok := payload["max_steps"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("max_steps = $%d", argIndex))
+		args = append(args, maxSteps)
+		argIndex++
+	}
+	if taskPermissionMode, ok := payload["task_permission_mode"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("task_permission_mode = $%d", argIndex))
+		args = append(args, taskPermissionMode)
+		argIndex++
+	}
+	if hidden, ok := payload["hidden"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("hidden = $%d", argIndex))
+		args = append(args, hidden)
+		argIndex++
+	}
+	if color, ok := payload["color"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("color = $%d", argIndex))
+		args = append(args, color)
+		argIndex++
+	}
+	if workingDirectory, ok := payload["working_directory"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("working_directory = $%d", argIndex))
+		args = append(args, workingDirectory)
+		argIndex++
+	}
+	if mentionAlias, ok := payload["mention_alias"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("mention_alias = $%d", argIndex))
+		args = append(args, mentionAlias)
+		argIndex++
+	}
 	if timeoutMs, ok := payload["timeout_ms"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("timeout_ms = $%d", argIndex))
 		args = append(args, timeoutMs)
@@ -978,18 +1013,24 @@ func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO everstack.agent_definitions (
 			id, tenant_id, name, description, model, system_prompt, tools, config,
-			max_turns, max_tool_calls_per_turn, enabled, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, $13::timestamptz)
+			max_turns, max_tool_calls_per_turn, mode, max_steps, task_permission_mode,
+			hidden, color, working_directory, mention_alias, enabled, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::timestamptz, $20::timestamptz)
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, model=EXCLUDED.model,
 			system_prompt=EXCLUDED.system_prompt, tools=EXCLUDED.tools, config=EXCLUDED.config,
 			max_turns=EXCLUDED.max_turns, max_tool_calls_per_turn=EXCLUDED.max_tool_calls_per_turn,
+			mode=EXCLUDED.mode, max_steps=EXCLUDED.max_steps,
+			task_permission_mode=EXCLUDED.task_permission_mode, hidden=EXCLUDED.hidden,
+			color=EXCLUDED.color, working_directory=EXCLUDED.working_directory,
+			mention_alias=EXCLUDED.mention_alias,
 			enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payload["description"],
 		payload["model"], payload["system_prompt"], tools, configJSON,
-		payload["max_turns"], payload["max_tool_calls_per_turn"], payload["enabled"],
-		payload["created_at"], payload["updated_at"],
+		payload["max_turns"], payload["max_tool_calls_per_turn"], payload["mode"], payload["max_steps"],
+		payload["task_permission_mode"], payload["hidden"], payload["color"], payload["working_directory"],
+		payload["mention_alias"], payload["enabled"], payload["created_at"], payload["updated_at"],
 	)
 	return err
 }
@@ -1001,8 +1042,14 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 		return fmt.Errorf("failed to unmarshal agent.updated: %w", err)
 	}
 	if pm.db == nil {
+		logger.Warn("handleAgentUpdated: db is nil, skipping projection")
 		return nil
 	}
+	logger.WithFields(
+		"agent_id", payload["id"],
+		"has_config", payload["config"] != nil,
+		"has_name", payload["name"] != nil,
+	).Info("handleAgentUpdated: projecting agent update")
 
 	setClauses := []string{"updated_at = $2::timestamptz"}
 	args := []interface{}{payload["id"], payload["updated_at"]}
@@ -1065,8 +1112,21 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 		joinStrings(setClauses, ", "), argIndex)
 	args = append(args, payload["tenant_id"])
 
-	_, err := pm.db.ExecContext(ctx, query, args...)
-	return err
+	result, err := pm.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		logger.WithFields(
+			"agent_id", payload["id"],
+			"error", err.Error(),
+		).Error("handleAgentUpdated: SQL exec failed")
+		return err
+	}
+	rowsAffected, _ := result.RowsAffected()
+	logger.WithFields(
+		"agent_id", payload["id"],
+		"rows_affected", rowsAffected,
+		"set_clauses", len(setClauses),
+	).Info("handleAgentUpdated: projection complete")
+	return nil
 }
 
 // handleAgentDeleted soft-deletes an agent definition by setting deleted_at.

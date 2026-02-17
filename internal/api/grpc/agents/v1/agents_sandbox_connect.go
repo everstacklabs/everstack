@@ -24,7 +24,7 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if sessionID == "" {
 		sessionID = "manual_" + uuid.New().String()
 	}
-	tenantID := msg.GetTenantId()
+	tenantID, _ := s.resolveTenantID(ctx, msg.GetTenantId())
 	spanCtx, span := telemetry.StartSandboxCreateSpan(ctx, sessionID, "", "",
 		telemetry.WithTenantID(tenantID),
 	)
@@ -90,6 +90,8 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	}
 	cfg.SSHEnabled = msg.GetSshEnabled()
 
+	s.injectPortExposureDomain(&cfg)
+
 	createCtx := context.WithoutCancel(ctx)
 	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
 	if err != nil {
@@ -106,11 +108,15 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	)
 	telemetry.AddSpanEvent(span, attrs.EventSandboxReady, attribute.String("sandbox.status", string(inst.Status)))
 
-	// Auto-grant SSH access to the creator if SSH is enabled
-	if cfg.SSHEnabled && s.sshKeyStore != nil {
-		userID := req.Header().Get("x-user-id")
-		if userID != "" {
-			_ = s.sshKeyStore.GrantAccess(ctx, inst.ID, userID, tenantID, userID)
+	// Auto-grant SSH access to the sandbox creator
+	if s.sshKeyStore != nil {
+		userID := s.resolveUserID(ctx)
+		if err := s.sshKeyStore.GrantAccess(ctx, inst.ID, userID, tenantID, userID); err != nil {
+			logger.WithFields("sandbox_id", inst.ID, "user_id", userID, "tenant_id", tenantID, "error", err.Error()).
+				Warn("CreateSandbox: failed to auto-grant SSH access")
+		} else {
+			logger.WithFields("sandbox_id", inst.ID, "user_id", userID).
+				Info("CreateSandbox: auto-granted SSH access")
 		}
 	}
 
@@ -193,6 +199,15 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		attribute.String(attrs.TenantID, tenantID),
 	)
 	telemetry.AddSpanEvent(span, attrs.EventSandboxReady, attribute.String("sandbox.status", string(inst.Status)))
+
+	// Auto-grant SSH access to the sandbox creator
+	if s.sshKeyStore != nil {
+		userID := s.resolveUserID(ctx)
+		if err := s.sshKeyStore.GrantAccess(ctx, inst.ID, userID, tenantID, userID); err != nil {
+			logger.WithFields("sandbox_id", inst.ID, "user_id", userID, "tenant_id", tenantID, "error", err.Error()).
+				Warn("RecreateSandbox: failed to auto-grant SSH access")
+		}
+	}
 
 	return connect.NewResponse(&agentspb.CreateSandboxResponse{
 		Id:          inst.ID,

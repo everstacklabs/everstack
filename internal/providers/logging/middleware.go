@@ -183,6 +183,9 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	var maxChunkLatency int64
 	var cumulativeTokens int
 
+	// Track tool calls seen in streaming chunks (for diagnostics)
+	var streamedToolCallNames []string
+
 	// Wrap the chunk callback to capture metadata and accumulate text
 	wrappedCallback := func(chunk gw.ChatResponseChunk) error {
 		now := time.Now()
@@ -211,6 +214,13 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 				if content.Type == "text" && content.Text != nil {
 					chunkText += *content.Text
 					responseBuilder.WriteString(*content.Text)
+				}
+			}
+
+			// Track tool call names for diagnostics
+			for _, tc := range chunk.Choices[0].Delta.ToolCalls {
+				if tc.Function.Name != "" {
+					streamedToolCallNames = append(streamedToolCallNames, tc.Function.Name)
 				}
 			}
 
@@ -288,6 +298,12 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	streamMeta.TotalChunks = chunkCount
 	streamPayload := m.buildStreamResponsePayloadWithMetrics(providerName, streamMeta, cid, latencyMs, fullResponseText, streamMetrics)
 
+	// Build tool call summary for logging
+	toolCallSummary := ""
+	if len(streamedToolCallNames) > 0 {
+		toolCallSummary = strings.Join(streamedToolCallNames, ",")
+	}
+
 	logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventProviderResponseReceived).
 		WithPayload(streamPayload).
@@ -300,6 +316,8 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			"stream", true,
 			"prompt_tokens", streamMeta.PromptTokens,
 			"completion_tokens", streamMeta.CompletionTokens,
+			"tool_calls", toolCallSummary,
+			"tool_call_count", len(streamedToolCallNames),
 			"stream.ttft_ms", streamMetrics.TtftMs,
 			"stream.chunk_count", streamMetrics.ChunkCount,
 			"stream.avg_chunk_latency_ms", fmt.Sprintf("%.2f", streamMetrics.AvgChunkLatencyMs),
@@ -564,6 +582,9 @@ func (m *LoggingMiddleware) getEndpoint(providerName, model string) string {
 	case "anthropic":
 		return "https://api.anthropic.com/v1/messages"
 	case "openai":
+		if strings.Contains(strings.ToLower(model), "-codex") {
+			return "https://api.openai.com/v1/responses"
+		}
 		return "https://api.openai.com/v1/chat/completions"
 	case "cohere":
 		return "https://api.cohere.ai/v2/chat"

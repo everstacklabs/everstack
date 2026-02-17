@@ -30,6 +30,7 @@ const (
 	EventSpawnStart        EventType = "spawn.start"
 	EventSpawnEnd          EventType = "spawn.end"
 	EventSpawnError        EventType = "spawn.error"
+	EventPolicyDecision    EventType = "policy.decision"
 
 	// Sandbox lifecycle events
 	EventSandboxCreate         EventType = "sandbox.create"
@@ -38,6 +39,7 @@ const (
 	EventSandboxResult         EventType = "sandbox.result"
 	EventSandboxError          EventType = "sandbox.error"
 	EventSandboxDestroy        EventType = "sandbox.destroy"
+	EventSandboxGitClone       EventType = "sandbox.git.clone"
 	EventSandboxPortExpose     EventType = "sandbox.port.expose"
 	EventSandboxPortUnexpose   EventType = "sandbox.port.unexpose"
 	EventSandboxTemplateSelect EventType = "sandbox.template.select"

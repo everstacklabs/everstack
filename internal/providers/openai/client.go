@@ -155,6 +155,217 @@ type oaChatResponse struct {
 	} `json:"usage"`
 }
 
+// Responses API types (for /v1/responses endpoint used by codex models)
+
+// oaResponsesInputItem represents a message in the Responses API input array.
+// Supports type="message", type="function_call", and type="function_call_output".
+type oaResponsesInputItem struct {
+	Role      string      `json:"role,omitempty"`
+	Content   interface{} `json:"content,omitempty"` // string or []oaResponsesContentPart
+	Type      string      `json:"type,omitempty"`
+	CallID    string      `json:"call_id,omitempty"`
+	Name      string      `json:"name,omitempty"`      // function_call: tool name
+	Arguments string      `json:"arguments,omitempty"` // function_call: JSON arguments
+	Output    string      `json:"output,omitempty"`
+}
+
+// oaResponsesContentPart represents a content part in the Responses API.
+type oaResponsesContentPart struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+}
+
+// oaResponsesTool represents a tool definition for the Responses API.
+type oaResponsesTool struct {
+	Type        string                 `json:"type"`
+	Name        string                 `json:"name,omitempty"`
+	Description string                 `json:"description,omitempty"`
+	Parameters  map[string]interface{} `json:"parameters,omitempty"`
+}
+
+type oaResponsesRequest struct {
+	Model           string                `json:"model"`
+	Input           interface{}           `json:"input"`                      // string or []oaResponsesInputItem
+	Instructions    string                `json:"instructions,omitempty"`     // system prompt
+	MaxOutputTokens int                   `json:"max_output_tokens,omitempty"`
+	Temperature     float64               `json:"temperature,omitempty"`
+	TopP            float64               `json:"top_p,omitempty"`
+	Tools           []oaResponsesTool     `json:"tools,omitempty"`
+	Stream          bool                  `json:"stream,omitempty"`
+	Metadata        map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// oaResponsesOutputContent represents a content item within a Responses API output message.
+type oaResponsesOutputContent struct {
+	Type string `json:"type"` // "output_text"
+	Text string `json:"text"`
+}
+
+// oaResponsesOutputItem represents an item in the Responses API output array.
+type oaResponsesOutputItem struct {
+	ID      string                     `json:"id"`
+	Type    string                     `json:"type"` // "message", "function_call"
+	Role    string                     `json:"role,omitempty"`
+	Content []oaResponsesOutputContent `json:"content,omitempty"`
+	// Function call fields
+	Name      string `json:"name,omitempty"`
+	CallID    string `json:"call_id,omitempty"`
+	Arguments string `json:"arguments,omitempty"`
+}
+
+type oaResponsesUsage struct {
+	InputTokens        int `json:"input_tokens"`
+	OutputTokens       int `json:"output_tokens"`
+	TotalTokens        int `json:"total_tokens"`
+	OutputTokensDetails *struct {
+		ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	} `json:"output_tokens_details,omitempty"`
+}
+
+type oaResponsesResponse struct {
+	ID        string                  `json:"id"`
+	CreatedAt float64                 `json:"created_at"`
+	Model     string                  `json:"model"`
+	Status    string                  `json:"status"` // "completed", "failed", "incomplete"
+	Output    []oaResponsesOutputItem `json:"output"`
+	OutputText string                 `json:"output_text"`
+	Usage     oaResponsesUsage        `json:"usage"`
+	Error     *struct {
+		Message string `json:"message"`
+		Type    string `json:"type"`
+	} `json:"error,omitempty"`
+}
+
+// isResponsesModel returns true if the model should use /v1/responses.
+func (p *Provider) isResponsesModel(model string) bool {
+	m := strings.ToLower(model)
+	// Check explicit config list first
+	for _, cm := range p.cfg.ResponsesModels {
+		if strings.ToLower(cm) == m {
+			return true
+		}
+	}
+	// Known responses-only model patterns: codex models
+	if strings.Contains(m, "-codex") {
+		return true
+	}
+	return false
+}
+
+// messagesToResponsesInput converts gateway messages to Responses API input format.
+// It extracts system messages as instructions and returns the remaining messages as input items.
+func messagesToResponsesInput(messages []gw.Message) (instructions string, input []oaResponsesInputItem) {
+	validFunctionCalls := make(map[string]struct{})
+
+	for _, msg := range messages {
+		if msg.Role == gw.RoleSystem {
+			// Extract system messages as instructions
+			for _, part := range msg.Content {
+				if part.Type == "text" && part.Text != nil {
+					if instructions != "" {
+						instructions += "\n"
+					}
+					instructions += *part.Text
+				}
+			}
+			continue
+		}
+
+		// OpenAI Responses API does not accept role=tool messages.
+		// Tool outputs must be encoded as function_call_output items.
+		if msg.Role == gw.RoleTool || msg.Role == gw.RoleFunction {
+			toolOutput := messageTextForResponses(msg.Content)
+			if msg.ToolCallID != "" {
+				if _, ok := validFunctionCalls[msg.ToolCallID]; !ok {
+					// Drop orphaned function_call_output entries to avoid invalid
+					// Responses API payloads ("missing input[n].name").
+					logger.WithFields("tool_call_id", msg.ToolCallID).
+						Warn("responses input: skipping orphaned function_call_output without prior function_call")
+					continue
+				}
+				input = append(input, oaResponsesInputItem{
+					Type:   "function_call_output",
+					CallID: msg.ToolCallID,
+					Output: toolOutput,
+				})
+			} else {
+				// Fallback for malformed history: keep payload valid even when
+				// tool_call_id is missing.
+				input = append(input, oaResponsesInputItem{
+					Role:    string(gw.RoleUser),
+					Type:    "message",
+					Content: toolOutput,
+				})
+			}
+			continue
+		}
+
+		item := oaResponsesInputItem{
+			Role: string(msg.Role),
+			Type: "message",
+			// Responses API rejects null content; keep a valid empty string when
+			// a message contains no text parts (e.g. assistant tool-call turns).
+			Content: "",
+		}
+
+		// Build content parts
+		var parts []oaResponsesContentPart
+		for _, part := range msg.Content {
+			if part.Type == "text" && part.Text != nil {
+				parts = append(parts, oaResponsesContentPart{
+					Type: "input_text",
+					Text: *part.Text,
+				})
+			}
+		}
+
+		if len(parts) == 1 {
+			// Single text part — use string shorthand
+			item.Content = parts[0].Text
+		} else if len(parts) > 1 {
+			item.Content = parts
+		}
+
+		input = append(input, item)
+
+		// Emit function_call items for assistant messages with tool calls.
+		// The Responses API requires these so that subsequent function_call_output
+		// items can reference the call_id.
+		if msg.Role == gw.RoleAssistant && len(msg.ToolCalls) > 0 {
+			for _, tc := range msg.ToolCalls {
+				callID := strings.TrimSpace(tc.ID)
+				name := strings.TrimSpace(tc.Function.Name)
+				if callID == "" || name == "" {
+					logger.WithFields("call_id", tc.ID, "tool_name", tc.Function.Name).
+						Warn("responses input: skipping malformed function_call missing id or name")
+					continue
+				}
+				validFunctionCalls[callID] = struct{}{}
+				input = append(input, oaResponsesInputItem{
+					Type:      "function_call",
+					CallID:    callID,
+					Name:      name,
+					Arguments: tc.Function.Arguments,
+				})
+			}
+		}
+	}
+	return instructions, input
+}
+
+func messageTextForResponses(parts []gw.ContentPart) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	var chunks []string
+	for _, part := range parts {
+		if part.Type == "text" && part.Text != nil {
+			chunks = append(chunks, *part.Text)
+		}
+	}
+	return strings.Join(chunks, "\n")
+}
+
 func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 	msgs := make([]oaChatMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
@@ -260,6 +471,12 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	if req.Stream {
 		return gw.ChatCompletionResponse{}, gw.ErrNotImplemented("chat_stream_unary")
 	}
+
+	// Route Responses API models (e.g. codex) to /v1/responses
+	if p.isResponsesModel(req.Model) {
+		return p.chatViaResponses(ctx, req)
+	}
+
 	payload := toOAChatRequest(req)
 	buf, _ := json.Marshal(payload)
 
@@ -303,10 +520,157 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	return p.toGatewayChatResponse(oa), nil
 }
 
+// chatViaResponses handles unary requests for models that use /v1/responses (e.g. codex).
+func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	instructions, input := messagesToResponsesInput(req.Messages)
+
+	payload := oaResponsesRequest{
+		Model:        req.Model,
+		Input:        input,
+		Instructions: instructions,
+		Temperature:  req.Sampling.Temperature,
+		TopP:         req.Sampling.TopP,
+		Metadata:     req.Metadata,
+	}
+	// Determine max output tokens
+	if req.Sampling.MaxCompletionTokens > 0 {
+		payload.MaxOutputTokens = req.Sampling.MaxCompletionTokens
+	} else if req.Sampling.MaxTokens > 0 {
+		payload.MaxOutputTokens = req.Sampling.MaxTokens
+	}
+	// Convert tools
+	for _, t := range req.Tools {
+		payload.Tools = append(payload.Tools, oaResponsesTool{
+			Type:        "function",
+			Name:        t.Function.Name,
+			Description: t.Function.Description,
+			Parameters:  t.Function.Parameters,
+		})
+	}
+
+	buf, _ := json.Marshal(payload)
+
+	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+
+	endpoint := p.cfg.BaseURL + "/responses"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(buf))
+	if err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
+	p.setHeaders(httpReq.Header)
+
+	cid := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"provider", "openai",
+		"endpoint", endpoint,
+		"model", req.Model,
+		"stream", false,
+		"correlation_id", cid,
+	).Info("provider request issued (responses)")
+
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
+	defer resp.Body.Close()
+
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "openai", req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return gw.ChatCompletionResponse{}, errors.New("openai responses error: " + string(b))
+	}
+
+	var oa oaResponsesResponse
+	if err := json.NewDecoder(resp.Body).Decode(&oa); err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
+	return p.responsesToGatewayResponse(oa), nil
+}
+
+// responsesToGatewayResponse converts a Responses API response to the gateway format.
+func (p *Provider) responsesToGatewayResponse(oa oaResponsesResponse) gw.ChatCompletionResponse {
+	// Extract text content from output items
+	var parts []gw.ContentPart
+	var toolCalls []gw.ToolCall
+
+	for _, item := range oa.Output {
+		switch item.Type {
+		case "message":
+			for _, content := range item.Content {
+				if content.Type == "output_text" && content.Text != "" {
+					parts = append(parts, gw.Text(content.Text))
+				}
+			}
+		case "function_call":
+			toolCalls = append(toolCalls, gw.ToolCall{
+				ID:   item.CallID,
+				Type: "function",
+				Function: gw.ToolCallFunction{
+					Name:      item.Name,
+					Arguments: item.Arguments,
+				},
+			})
+		}
+	}
+
+	// If no parts from output items, fall back to output_text
+	if len(parts) == 0 && oa.OutputText != "" {
+		parts = append(parts, gw.Text(oa.OutputText))
+	}
+
+	finishReason := "stop"
+	if oa.Status == "incomplete" {
+		finishReason = "length"
+	} else if oa.Status == "failed" {
+		finishReason = "error"
+	} else if len(toolCalls) > 0 {
+		finishReason = "tool_calls"
+	}
+
+	choices := []gw.Choice{{
+		Index:        0,
+		Message:      gw.Message{Role: gw.RoleAssistant, Content: parts, ToolCalls: toolCalls},
+		FinishReason: finishReason,
+	}}
+
+	reasoningTokens := 0
+	if oa.Usage.OutputTokensDetails != nil {
+		reasoningTokens = oa.Usage.OutputTokensDetails.ReasoningTokens
+	}
+
+	usage := gw.Usage{
+		PromptTokens:     oa.Usage.InputTokens,
+		CompletionTokens: oa.Usage.OutputTokens,
+		TotalTokens:      oa.Usage.TotalTokens,
+	}
+	if reasoningTokens > 0 {
+		usage.CompletionDetails = &gw.TokenDetails{
+			ReasoningTokens: reasoningTokens,
+		}
+	}
+
+	return gw.ChatCompletionResponse{
+		ID:      oa.ID,
+		Created: time.Unix(int64(oa.CreatedAt), 0).UTC(),
+		Model:   oa.Model,
+		Choices: choices,
+		Usage:   usage,
+	}
+}
+
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
 	if strings.TrimSpace(p.cfg.APIKey) == "" {
 		return fmt.Errorf("openai api key not provided")
 	}
+
+	// Route Responses API models (e.g. codex) to /v1/responses streaming
+	if p.isResponsesModel(req.Model) {
+		return p.chatStreamViaResponses(ctx, req, onChunk)
+	}
+
 	payload := toOAChatRequest(req)
 	payload.Stream = true
 	payload.StreamOptions = &oaStreamOptions{IncludeUsage: true}
@@ -464,6 +828,570 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	return nil
 }
 
+// chatStreamViaResponses handles streaming requests for models that use /v1/responses.
+// The Responses API uses typed SSE events instead of the chat completions data-only format.
+func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+	instructions, input := messagesToResponsesInput(req.Messages)
+
+	payload := oaResponsesRequest{
+		Model:        req.Model,
+		Input:        input,
+		Instructions: instructions,
+		Temperature:  req.Sampling.Temperature,
+		TopP:         req.Sampling.TopP,
+		Stream:       true,
+		Metadata:     req.Metadata,
+	}
+	if req.Sampling.MaxCompletionTokens > 0 {
+		payload.MaxOutputTokens = req.Sampling.MaxCompletionTokens
+	} else if req.Sampling.MaxTokens > 0 {
+		payload.MaxOutputTokens = req.Sampling.MaxTokens
+	}
+	for _, t := range req.Tools {
+		payload.Tools = append(payload.Tools, oaResponsesTool{
+			Type:        "function",
+			Name:        t.Function.Name,
+			Description: t.Function.Description,
+			Parameters:  t.Function.Parameters,
+		})
+	}
+
+	buf, _ := json.Marshal(payload)
+
+	endpoint := p.cfg.BaseURL + "/responses"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(buf))
+	if err != nil {
+		return err
+	}
+	p.setHeaders(httpReq.Header)
+
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	rateLimitInfo := ratelimit.ParseHeaders(resp.Header, "openai", req.Model)
+	ratelimit.GlobalMonitor.Update(rateLimitInfo)
+
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return errors.New("openai responses stream error: " + string(b))
+	}
+
+	reader := bufio.NewReader(resp.Body)
+	var responseID string
+	var responseModel string
+	var emittedTextDelta bool
+	completedReceived := false
+
+	toolCallsByID := make(map[string]*gw.ToolCall)
+	toolCallOrder := make([]string, 0, 4)
+	toolCallAliases := make(map[string]string)
+
+	resolveToolCallID := func(id string) string {
+		key := strings.TrimSpace(id)
+		for key != "" {
+			next, ok := toolCallAliases[key]
+			if !ok || next == "" || next == key {
+				break
+			}
+			key = next
+		}
+		return key
+	}
+
+	ensureToolCall := func(id string) *gw.ToolCall {
+		key := resolveToolCallID(id)
+		if key == "" {
+			return nil
+		}
+		if existing, ok := toolCallsByID[key]; ok {
+			return existing
+		}
+		tc := &gw.ToolCall{
+			ID:   key,
+			Type: "function",
+		}
+		toolCallsByID[key] = tc
+		toolCallOrder = append(toolCallOrder, key)
+		return tc
+	}
+
+	mergeToolCallAliases := func(fromID string, toID string) {
+		from := resolveToolCallID(fromID)
+		to := resolveToolCallID(toID)
+		if from == "" || to == "" || from == to {
+			return
+		}
+
+		toolCallAliases[from] = to
+		fromCall := toolCallsByID[from]
+		toCall := ensureToolCall(to)
+		if fromCall != nil && toCall != nil {
+			if toCall.Function.Name == "" && fromCall.Function.Name != "" {
+				toCall.Function.Name = fromCall.Function.Name
+			}
+			if fromCall.Function.Arguments != "" &&
+				(toCall.Function.Arguments == "" || len(fromCall.Function.Arguments) > len(toCall.Function.Arguments)) {
+				toCall.Function.Arguments = fromCall.Function.Arguments
+			}
+			delete(toolCallsByID, from)
+		}
+
+		seen := make(map[string]struct{}, len(toolCallOrder))
+		deduped := make([]string, 0, len(toolCallOrder))
+		for _, id := range toolCallOrder {
+			canonical := resolveToolCallID(id)
+			if canonical == "" {
+				continue
+			}
+			if _, ok := seen[canonical]; ok {
+				continue
+			}
+			seen[canonical] = struct{}{}
+			deduped = append(deduped, canonical)
+		}
+		toolCallOrder = deduped
+	}
+
+	emitTextChunk := func(text string) error {
+		if text == "" {
+			return nil
+		}
+		chunk := gw.ChatResponseChunk{
+			ID:    responseID,
+			Model: responseModel,
+			Choices: []gw.ChoiceDelta{{
+				Index: 0,
+				Delta: gw.Message{
+					Role:    gw.RoleAssistant,
+					Content: []gw.ContentPart{gw.Text(text)},
+				},
+			}},
+		}
+		return onChunk(chunk)
+	}
+
+		emitToolCallsChunk := func(calls []gw.ToolCall) error {
+			if len(calls) == 0 {
+				return nil
+			}
+		chunk := gw.ChatResponseChunk{
+			ID:    responseID,
+			Model: responseModel,
+			Choices: []gw.ChoiceDelta{{
+				Index: 0,
+				Delta: gw.Message{
+					Role:      gw.RoleAssistant,
+					ToolCalls: calls,
+				},
+			}},
+		}
+		return onChunk(chunk)
+	}
+
+	emitCompletionChunk := func(finishReason string, usage *gw.Usage) error {
+		if finishReason == "" {
+			finishReason = "stop"
+		}
+		chunk := gw.ChatResponseChunk{
+			ID:    responseID,
+			Model: responseModel,
+			Choices: []gw.ChoiceDelta{{
+				Index:        0,
+				FinishReason: finishReason,
+				Delta: gw.Message{
+					Role: gw.RoleAssistant,
+				},
+			}},
+		}
+		if usage != nil {
+			u := *usage
+			chunk.Usage = &u
+		}
+		return onChunk(chunk)
+	}
+
+	messageText := func(msg gw.Message) string {
+		var b strings.Builder
+		for _, part := range msg.Content {
+			if part.Text != nil {
+				b.WriteString(*part.Text)
+			}
+		}
+		return b.String()
+	}
+
+		mergeToolCalls := func(finalCalls []gw.ToolCall) []gw.ToolCall {
+		mergedByID := make(map[string]gw.ToolCall, len(finalCalls)+len(toolCallsByID))
+		order := make([]string, 0, len(finalCalls)+len(toolCallsByID))
+		seenOrder := make(map[string]struct{}, len(finalCalls)+len(toolCallsByID))
+		noIDCalls := make([]gw.ToolCall, 0, 1)
+
+			for _, tc := range finalCalls {
+				tc.ID = strings.TrimSpace(tc.ID)
+				tc.Function.Name = strings.TrimSpace(tc.Function.Name)
+				if tc.ID == "" {
+					noIDCalls = append(noIDCalls, tc)
+					continue
+				}
+				if tc.Function.Name == "" {
+					logger.WithFields("call_id", tc.ID).Warn("responses stream: dropping final tool call with empty name")
+					continue
+				}
+				mergedByID[tc.ID] = tc
+				if _, seen := seenOrder[tc.ID]; !seen {
+				order = append(order, tc.ID)
+				seenOrder[tc.ID] = struct{}{}
+			}
+		}
+
+			for _, id := range toolCallOrder {
+				canonicalID := resolveToolCallID(id)
+				streamed := toolCallsByID[canonicalID]
+				if streamed == nil {
+					continue
+				}
+
+				current, exists := mergedByID[canonicalID]
+				if !exists {
+					if strings.TrimSpace(streamed.Function.Name) == "" {
+						logger.WithFields("call_id", canonicalID).
+							Warn("responses stream: dropping streamed tool call with empty name")
+						continue
+					}
+					mergedByID[canonicalID] = *streamed
+					if _, seen := seenOrder[canonicalID]; !seen {
+						order = append(order, canonicalID)
+						seenOrder[canonicalID] = struct{}{}
+					}
+					continue
+				}
+
+			if current.Type == "" {
+				current.Type = streamed.Type
+			}
+			if current.Function.Name == "" {
+				current.Function.Name = streamed.Function.Name
+			}
+			if streamed.Function.Arguments != "" {
+				if current.Function.Arguments == "" || len(streamed.Function.Arguments) > len(current.Function.Arguments) {
+					current.Function.Arguments = streamed.Function.Arguments
+				}
+			}
+				if strings.TrimSpace(current.Function.Name) == "" {
+					logger.WithFields("call_id", canonicalID).
+						Warn("responses stream: dropping merged tool call with empty name")
+					delete(mergedByID, canonicalID)
+					continue
+				}
+				mergedByID[canonicalID] = current
+			}
+
+		merged := make([]gw.ToolCall, 0, len(order)+len(noIDCalls))
+		for _, id := range order {
+			if tc, ok := mergedByID[id]; ok {
+				merged = append(merged, tc)
+			}
+		}
+		merged = append(merged, noIDCalls...)
+		return merged
+	}
+
+	finalizeFromCompleted := func(completed *oaResponsesResponse) error {
+		finalText := ""
+		finalToolCalls := []gw.ToolCall{}
+		finishReason := "stop"
+		var usage *gw.Usage
+
+		if completed != nil {
+			resp := p.responsesToGatewayResponse(*completed)
+			if responseID == "" {
+				responseID = resp.ID
+			}
+			if responseModel == "" {
+				responseModel = resp.Model
+			}
+			if len(resp.Choices) > 0 {
+				finalText = messageText(resp.Choices[0].Message)
+				finalToolCalls = resp.Choices[0].Message.ToolCalls
+				if resp.Choices[0].FinishReason != "" {
+					finishReason = resp.Choices[0].FinishReason
+				}
+			}
+			u := resp.Usage
+			usage = &u
+		}
+
+		mergedToolCalls := mergeToolCalls(finalToolCalls)
+		if len(mergedToolCalls) > 0 && finishReason == "stop" {
+			finishReason = "tool_calls"
+		}
+
+		if !emittedTextDelta && finalText != "" {
+			if err := emitTextChunk(finalText); err != nil {
+				return err
+			}
+			emittedTextDelta = true
+		}
+
+		if err := emitToolCallsChunk(mergedToolCalls); err != nil {
+			return err
+		}
+		return emitCompletionChunk(finishReason, usage)
+	}
+
+	processEvent := func(eventName string, data string) (bool, error) {
+		switch eventName {
+		case "response.created", "response.in_progress":
+			var envelope struct {
+				ID       string `json:"id"`
+				Model    string `json:"model"`
+				Response *struct {
+					ID    string `json:"id"`
+					Model string `json:"model"`
+				} `json:"response,omitempty"`
+			}
+			if err := json.Unmarshal([]byte(data), &envelope); err == nil {
+				if envelope.ID != "" {
+					responseID = envelope.ID
+				}
+				if envelope.Model != "" {
+					responseModel = envelope.Model
+				}
+				if envelope.Response != nil {
+					if envelope.Response.ID != "" {
+						responseID = envelope.Response.ID
+					}
+					if envelope.Response.Model != "" {
+						responseModel = envelope.Response.Model
+					}
+				}
+			}
+			return false, nil
+
+		case "response.output_text.delta":
+			var delta struct {
+				Delta string `json:"delta"`
+				Text  string `json:"text"`
+			}
+			if err := json.Unmarshal([]byte(data), &delta); err != nil {
+				return false, nil
+			}
+			text := delta.Delta
+			if text == "" {
+				text = delta.Text
+			}
+			if text == "" {
+				return false, nil
+			}
+			emittedTextDelta = true
+			return false, emitTextChunk(text)
+
+		case "response.output_text.done":
+			var payload struct {
+				Text string `json:"text"`
+			}
+			if err := json.Unmarshal([]byte(data), &payload); err != nil {
+				return false, nil
+			}
+			if payload.Text == "" || emittedTextDelta {
+				return false, nil
+			}
+			emittedTextDelta = true
+			return false, emitTextChunk(payload.Text)
+
+			case "response.function_call_arguments.delta", "response.function_call_arguments.done":
+				var payload struct {
+					ItemID         string `json:"item_id"`
+					CallID         string `json:"call_id"`
+					Name           string `json:"name"`
+					FunctionName   string `json:"function_name"`
+					Delta          string `json:"delta"`
+					Arguments      string `json:"arguments"`
+					ArgumentsDelta string `json:"arguments_delta"`
+				}
+				if err := json.Unmarshal([]byte(data), &payload); err != nil {
+					return false, nil
+				}
+				itemID := strings.TrimSpace(payload.ItemID)
+				callID := strings.TrimSpace(payload.CallID)
+				if itemID != "" && callID != "" && itemID != callID {
+					mergeToolCallAliases(itemID, callID)
+				}
+				targetID := callID
+				if targetID == "" {
+					targetID = itemID
+				}
+				tc := ensureToolCall(targetID)
+				if tc == nil {
+					return false, nil
+				}
+				name := strings.TrimSpace(payload.Name)
+				if name == "" {
+					name = strings.TrimSpace(payload.FunctionName)
+				}
+				if name != "" {
+					tc.Function.Name = name
+				}
+				args := payload.Delta
+				if args == "" {
+					args = payload.ArgumentsDelta
+			}
+			if args != "" {
+				tc.Function.Arguments += args
+			}
+			if payload.Arguments != "" {
+				if tc.Function.Arguments == "" || len(payload.Arguments) >= len(tc.Function.Arguments) {
+					tc.Function.Arguments = payload.Arguments
+				}
+			}
+			return false, nil
+
+			case "response.output_item.added", "response.output_item.done":
+			var wrapped struct {
+				Item oaResponsesOutputItem `json:"item"`
+			}
+			item := oaResponsesOutputItem{}
+			if err := json.Unmarshal([]byte(data), &wrapped); err == nil && wrapped.Item.Type != "" {
+				item = wrapped.Item
+			} else if err := json.Unmarshal([]byte(data), &item); err != nil || item.Type == "" {
+				return false, nil
+			}
+			if item.Type != "function_call" {
+				return false, nil
+			}
+				itemID := strings.TrimSpace(item.ID)
+				callID := strings.TrimSpace(item.CallID)
+				if itemID != "" && callID != "" && itemID != callID {
+					mergeToolCallAliases(itemID, callID)
+				}
+				if callID == "" {
+					callID = itemID
+				}
+				tc := ensureToolCall(callID)
+				if tc == nil {
+					return false, nil
+			}
+			if item.Name != "" {
+				tc.Function.Name = item.Name
+			}
+			if item.Arguments != "" {
+				if tc.Function.Arguments == "" || len(item.Arguments) >= len(tc.Function.Arguments) {
+					tc.Function.Arguments = item.Arguments
+				}
+			}
+			return false, nil
+
+		case "response.completed":
+			var completed oaResponsesResponse
+			if err := json.Unmarshal([]byte(data), &completed); err != nil || (completed.ID == "" && completed.Status == "" && len(completed.Output) == 0 && completed.OutputText == "") {
+				var wrapped struct {
+					Response oaResponsesResponse `json:"response"`
+				}
+				if werr := json.Unmarshal([]byte(data), &wrapped); werr != nil || (wrapped.Response.ID == "" && wrapped.Response.Status == "" && len(wrapped.Response.Output) == 0 && wrapped.Response.OutputText == "") {
+					return false, nil
+				}
+				completed = wrapped.Response
+			}
+			if completed.ID == "" {
+				completed.ID = responseID
+			}
+			if completed.Model == "" {
+				completed.Model = responseModel
+			}
+			completedReceived = true
+			return true, finalizeFromCompleted(&completed)
+
+		case "response.failed":
+			var failed struct {
+				Error *struct {
+					Message string `json:"message"`
+					Type    string `json:"type"`
+				} `json:"error"`
+				Response *struct {
+					Error *struct {
+						Message string `json:"message"`
+						Type    string `json:"type"`
+					} `json:"error"`
+				} `json:"response"`
+			}
+			if err := json.Unmarshal([]byte(data), &failed); err == nil {
+				errObj := failed.Error
+				if errObj == nil && failed.Response != nil {
+					errObj = failed.Response.Error
+				}
+				if errObj != nil {
+					return false, fmt.Errorf("openai responses error: %s: %s", errObj.Type, errObj.Message)
+				}
+			}
+			return false, errors.New("openai responses stream failed")
+
+		case "error":
+			return false, fmt.Errorf("openai responses stream error: %s", data)
+
+		default:
+			logger.WithFields("event", eventName).Debug("openai responses stream: unhandled event")
+			return false, nil
+		}
+	}
+
+	var currentEvent string
+	dataLines := make([]string, 0, 2)
+	flushEvent := func() (bool, error) {
+		if len(dataLines) == 0 {
+			return false, nil
+		}
+		data := strings.Join(dataLines, "\n")
+		dataLines = dataLines[:0]
+		return processEvent(currentEvent, data)
+	}
+
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			s := strings.TrimRight(line, "\r\n")
+
+			if strings.HasPrefix(s, ":") {
+				// SSE comment line.
+			} else if s == "" {
+				done, processErr := flushEvent()
+				if processErr != nil {
+					return processErr
+				}
+				if done {
+					return nil
+				}
+			} else if strings.HasPrefix(s, "event:") {
+				currentEvent = strings.TrimSpace(strings.TrimPrefix(s, "event:"))
+			} else if strings.HasPrefix(s, "data:") {
+				data := strings.TrimSpace(strings.TrimPrefix(s, "data:"))
+				if data != "" && data != "[DONE]" {
+					dataLines = append(dataLines, data)
+				}
+			}
+		}
+
+		if err != nil {
+			if err == io.EOF {
+				done, processErr := flushEvent()
+				if processErr != nil {
+					return processErr
+				}
+				if done {
+					return nil
+				}
+				if !completedReceived {
+					return finalizeFromCompleted(nil)
+				}
+				return nil
+			}
+			return err
+		}
+	}
+}
+
 func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
 	if strings.TrimSpace(p.cfg.APIKey) == "" {
 		return gw.EmbeddingsResponse{}, fmt.Errorf("openai api key not provided")
@@ -583,4 +1511,3 @@ func (p *Provider) toGatewayChatResponse(oa oaChatResponse) gw.ChatCompletionRes
 		Usage:   usage,
 	}
 }
-

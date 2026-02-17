@@ -1,23 +1,24 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
-import { ArrowUp, Paperclip, ImageIcon, ChevronDown, Sparkles, Box, Loader2, AlertTriangle, ExternalLink, MessageCircleQuestion, Send, Clock, Square, Terminal, Globe } from 'lucide-react'
-import type { AgentSession } from '@/server/agents'
-import { SessionStatus } from '@/server/agents'
+import { ArrowUp, Paperclip, ImageIcon, ChevronDown, Sparkles, Box, Loader2, AlertTriangle, ExternalLink, MessageCircleQuestion, Send, Clock, Square, Terminal, Globe, GitBranch, X } from 'lucide-react'
+import { AgentMode, SessionStatus, type AgentDefinition, type AgentSession } from '@/server/agents'
 import { TurnCard } from './turn-card'
 import { ToolCallCard, SANDBOX_TOOLS, SANDBOX_TOOL_LABELS } from './tool-call-card'
 import { SpawnCard } from './spawn-card'
-import { useSessionEvents, useCompleteSession, type AgentStreamEvent, type ToolResultCacheEntry } from '@/hooks/deployments/use-agents'
+import { useSessionEvents, useCompleteSession, useSteerSession, useAgent, useAgents, type AgentStreamEvent, type ToolResultCacheEntry } from '@/hooks/deployments/use-agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
-import { Button } from '@everstack/ui/components'
+import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { AgentMarkdown } from './agent-markdown'
-import { useAnimatedText } from '@/hooks/use-animated-text'
 import { useAnimatedNumber } from '@/hooks/use-animated-number'
 import { useLiveTokenCount } from '@/hooks/use-live-token-count'
 import { Iconify } from '@everstack/ui/icons'
-import { parseMention } from '@/lib/mention-parser'
+import { extractMentionTokens, isPathLikeMentionFilter, parseMention } from '@/lib/mention-parser'
 import { FileMentionDropdown, type FileMentionDropdownHandle } from './file-mention-dropdown'
+import { MentionText } from './mention-text'
+import { MentionComposerInput, type MentionComposerInputHandle } from './mention-composer-input'
+import { useGitHubRepositories, useGitHubBranches, useGitHubRepoTree } from '@/hooks/integrations/use-github'
 
-const { Sheet, SheetContent, SheetHeader, SheetBody, SheetTitle } = ui
+const { Sheet, SheetContent, SheetHeader, SheetBody, SheetTitle, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } = ui
 
 const SESSION_STATUS_STYLES: Record<number, { label: string; className: string }> = {
     [SessionStatus.CREATED]: { label: 'Created', className: 'bg-brand-main-700/40 text-brand-main-200' },
@@ -28,6 +29,18 @@ const SESSION_STATUS_STYLES: Record<number, { label: string; className: string }
     [SessionStatus.FAILED]: { label: 'Failed', className: 'bg-red-500/15 text-red-400' },
     [SessionStatus.CANCELLED]: { label: 'Cancelled', className: 'bg-brand-main-700/30 text-brand-main-300' },
 }
+
+function envFlag(value: unknown, defaultValue: boolean): boolean {
+    if (typeof value !== 'string') return defaultValue
+    const normalized = value.trim().toLowerCase()
+    if (['1', 'true', 'yes', 'on'].includes(normalized)) return true
+    if (['0', 'false', 'no', 'off'].includes(normalized)) return false
+    return defaultValue
+}
+
+const TIMELINE_PHASE_SUMMARY = envFlag(import.meta.env.VITE_AGENT_TIMELINE_PHASE_SUMMARY, true)
+const TIMELINE_SHOW_FAILED_ONLY = envFlag(import.meta.env.VITE_AGENT_TIMELINE_SHOW_FAILED_TOOLS_ONLY, true)
+const TIMELINE_DEBUG_TRACE_PANEL = envFlag(import.meta.env.VITE_AGENT_TIMELINE_DEBUG_TRACE_PANEL, false)
 
 // ToolResultCacheEntry is re-exported from the hook for consumers that imported from here
 export type { ToolResultCacheEntry } from '@/hooks/deployments/use-agents'
@@ -101,6 +114,184 @@ function groupSpawnEvents(events: AgentStreamEvent[]) {
     return Array.from(spawns.entries()).map(([key, data]) => ({ key, ...data }))
 }
 
+function formatToolBreakdown(toolNames: string[]): string {
+    if (toolNames.length === 0) return ''
+    const counts = new Map<string, number>()
+    for (const name of toolNames) {
+        const normalizedName = typeof name === 'string' ? name : String(name ?? 'unknown')
+        counts.set(normalizedName, (counts.get(normalizedName) ?? 0) + 1)
+    }
+    const entries = Array.from(counts.entries()).sort((a, b) => {
+        if (b[1] !== a[1]) return b[1] - a[1]
+        return String(a[0] ?? '').localeCompare(String(b[0] ?? ''))
+    })
+    const top = entries.slice(0, 3).map(([name, count]) => `${name} x${count}`)
+    const extra = entries.length - top.length
+    return extra > 0 ? `${top.join(', ')} +${extra} more` : top.join(', ')
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+    if (!value || typeof value !== 'object') return null
+    return value as Record<string, unknown>
+}
+
+function readString(source: Record<string, unknown> | null, keys: string[]): string | null {
+    if (!source) return null
+    for (const key of keys) {
+        const raw = source[key]
+        if (typeof raw === 'string' && raw.trim()) {
+            return raw.trim()
+        }
+    }
+    return null
+}
+
+function normalizeRepoReference(repo: string): string {
+    const normalized = repo.trim().replace(/\.git$/i, '')
+    const githubPath = normalized.match(/(?:https?:\/\/)?(?:www\.)?github\.com\/(.+)/i)?.[1]
+    return githubPath ? githubPath.replace(/^\/+|\/+$/g, '') : normalized
+}
+
+interface AgentMentionSuggestion {
+    agent: AgentDefinition
+    mentionKey: string
+    score: number
+}
+
+interface ResolvedAgentMention {
+    token: string
+    mentionKey: string
+    agentId: string
+    agentName: string
+}
+
+function normalizeMentionKey(value: string): string {
+    return value.trim().toLowerCase()
+}
+
+function slugifyAgentName(name: string): string {
+    return name
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+}
+
+function getAgentMentionKeys(agent: AgentDefinition): string[] {
+    const keys: string[] = []
+    const alias = (agent.mentionAlias ?? '').trim()
+    if (alias) keys.push(alias)
+    if (agent.name.trim()) keys.push(agent.name.trim())
+    const slug = slugifyAgentName(agent.name)
+    if (slug) keys.push(slug)
+
+    const deduped: string[] = []
+    const seen = new Set<string>()
+    for (const key of keys) {
+        const normalized = normalizeMentionKey(key)
+        if (!normalized || seen.has(normalized)) continue
+        seen.add(normalized)
+        deduped.push(key)
+    }
+    return deduped
+}
+
+function getPreferredAgentMentionKey(agent: AgentDefinition): string {
+    const keys = getAgentMentionKeys(agent)
+    if (keys.length > 0) return keys[0]!
+    return agent.id.slice(0, 8)
+}
+
+function buildAgentMentionSuggestions(filter: string, agents: AgentDefinition[]): AgentMentionSuggestion[] {
+    const normalizedFilter = normalizeMentionKey(filter)
+    if (!normalizedFilter || isPathLikeMentionFilter(normalizedFilter)) return []
+
+    const suggestions = agents
+        .map((agent) => {
+            const alias = normalizeMentionKey(agent.mentionAlias ?? '')
+            const name = normalizeMentionKey(agent.name)
+            const slug = normalizeMentionKey(slugifyAgentName(agent.name))
+            const preferredKey = getPreferredAgentMentionKey(agent)
+            let score = Number.POSITIVE_INFINITY
+
+            if (alias && alias === normalizedFilter) score = 0
+            else if (slug && slug === normalizedFilter) score = 1
+            else if (name && name === normalizedFilter) score = 2
+            else if (alias && alias.startsWith(normalizedFilter)) score = 3
+            else if (slug && slug.startsWith(normalizedFilter)) score = 4
+            else if (name && name.startsWith(normalizedFilter)) score = 5
+            else if (alias && alias.includes(normalizedFilter)) score = 6
+            else if (name && name.includes(normalizedFilter)) score = 7
+
+            if (!Number.isFinite(score)) return null
+            return { agent, mentionKey: preferredKey, score }
+        })
+        .filter((item): item is AgentMentionSuggestion => item !== null)
+
+    suggestions.sort((a, b) => {
+        if (a.score !== b.score) return a.score - b.score
+        return String(a.agent.name ?? '').localeCompare(String(b.agent.name ?? ''))
+    })
+
+    return suggestions.slice(0, 8)
+}
+
+function resolveMentionToAgent(filter: string, agents: AgentDefinition[]): AgentDefinition | null {
+    const normalized = normalizeMentionKey(filter)
+    if (!normalized || isPathLikeMentionFilter(normalized)) return null
+
+    const exactAlias = agents.filter((agent) => normalizeMentionKey(agent.mentionAlias ?? '') === normalized)
+    if (exactAlias.length === 1) return exactAlias[0]!
+
+    const exactName = agents.filter((agent) => normalizeMentionKey(agent.name) === normalized)
+    if (exactName.length === 1) return exactName[0]!
+
+    const exactSlug = agents.filter((agent) => normalizeMentionKey(slugifyAgentName(agent.name)) === normalized)
+    if (exactSlug.length === 1) return exactSlug[0]!
+
+    const prefixMatches = agents.filter((agent) => {
+        const alias = normalizeMentionKey(agent.mentionAlias ?? '')
+        const name = normalizeMentionKey(agent.name)
+        const slug = normalizeMentionKey(slugifyAgentName(agent.name))
+        return (
+            (alias && alias.startsWith(normalized)) ||
+            (name && name.startsWith(normalized)) ||
+            (slug && slug.startsWith(normalized))
+        )
+    })
+
+    if (prefixMatches.length === 1) return prefixMatches[0]!
+    return null
+}
+
+function resolveMentionedAgents(text: string, subagents: AgentDefinition[]): ResolvedAgentMention[] {
+    if (!text.trim() || subagents.length === 0) return []
+
+    const mentions = extractMentionTokens(text)
+    if (mentions.length === 0) return []
+
+    const resolved: ResolvedAgentMention[] = []
+    const seen = new Set<string>()
+    for (const mention of mentions) {
+        const agent = resolveMentionToAgent(mention.filter, subagents)
+        if (!agent) continue
+
+        const normalizedToken = normalizeMentionKey(mention.filter)
+        const dedupeKey = `${normalizedToken}:${agent.id}`
+        if (seen.has(dedupeKey)) continue
+        seen.add(dedupeKey)
+
+        resolved.push({
+            token: mention.filter,
+            mentionKey: getPreferredAgentMentionKey(agent),
+            agentId: agent.id,
+            agentName: agent.name,
+        })
+    }
+
+    return resolved
+}
+
 function LiveTokenCounter({
     persistedTokens,
     events,
@@ -120,9 +311,8 @@ function LiveTokenCounter({
 
     return (
         <span
-            className={`text-xs font-mono tabular-nums transition-colors duration-300 ${
-                isStreaming ? 'text-blue-400' : 'text-white/30'
-            }`}
+            className={`text-xs font-mono tabular-nums transition-colors duration-300 ${isStreaming ? 'text-blue-400' : 'text-white/30'
+                }`}
         >
             {displayCount.toLocaleString()} tokens
         </span>
@@ -132,28 +322,176 @@ function LiveTokenCounter({
 export function SessionTimeline({ session }: SessionTimelineProps) {
     const [userInput, setUserInput] = useState('')
     const [pendingMessage, setPendingMessage] = useState<string | null>(null)
+    const [queuedMessage, setQueuedMessage] = useState<string | null>(null)
     const { events, isStreaming, startTurn, stopStream, clearEvents, toolResultsCache, exposedURLs } = useSessionEvents(session.id, session.status)
     const completeMutation = useCompleteSession()
+    const steerSessionMutation = useSteerSession()
 
-    const textareaRef = useRef<HTMLTextAreaElement>(null)
+    const composerRef = useRef<MentionComposerInputHandle>(null)
     const scrollRef = useRef<HTMLDivElement>(null)
     const [autoScroll, setAutoScroll] = useState(true)
     const prevTurnsLenRef = useRef(session.turns?.length ?? 0)
 
     const [sandboxSheetOpen, setSandboxSheetOpen] = useState(false)
     const [urlDropdownOpen, setUrlDropdownOpen] = useState(false)
+    const [liveToolDetailsOverride, setLiveToolDetailsOverride] = useState<'auto' | 'open' | 'closed'>(
+        TIMELINE_DEBUG_TRACE_PANEL ? 'open' : 'auto',
+    )
 
     // File mention dropdown state
     const [mentionOpen, setMentionOpen] = useState(false)
     const [mentionFilter, setMentionFilter] = useState('')
     const [mentionRange, setMentionRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 })
+    const [selectedAgentMentionIndex, setSelectedAgentMentionIndex] = useState(0)
     const mentionDropdownRef = useRef<FileMentionDropdownHandle>(null)
+    const { data: agent } = useAgent(session.agentId)
+    const { data: subagents = [] } = useAgents({ includeHidden: true, mode: AgentMode.SUBAGENT })
+    const [contextPath, setContextPath] = useState('/workspace')
+    const [permissionProfile, setPermissionProfile] = useState('default')
+    const [repoInput, setRepoInput] = useState('')
+    const [branchInput, setBranchInput] = useState('')
+    const [contextEditorOpen, setContextEditorOpen] = useState(false)
+    const [contextSaveStatus, setContextSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+
+    const agentGitInstallationId = useMemo(() => {
+        const cfg = agent?.config as Record<string, any> | undefined
+        const sb = cfg?.sandbox as Record<string, any> | undefined
+        return Number(sb?.git_installation_id ?? sb?.gitInstallationId ?? 0)
+    }, [agent?.config])
+    const parsedRepo = useMemo(() => {
+        const raw = repoInput.trim()
+        if (!raw) return null
+        let normalized = raw
+        if (normalized.startsWith('https://github.com/')) {
+            normalized = normalized.slice('https://github.com/'.length)
+        }
+        normalized = normalized.replace(/\.git$/, '').replace(/^\/+|\/+$/g, '')
+        const parts = normalized.split('/')
+        if (parts.length < 2 || !parts[0] || !parts[1]) return null
+        return { owner: parts[0], repo: parts[1], fullName: `${parts[0]}/${parts[1]}` }
+    }, [repoInput])
+    const gitInstallationId = agentGitInstallationId > 0 ? agentGitInstallationId : 0
+    const { data: gitHubReposData } = useGitHubRepositories(gitInstallationId, { page: 1, perPage: 50 })
+    const { data: gitHubBranches = [] } = useGitHubBranches(
+        gitInstallationId,
+        parsedRepo?.owner ?? '',
+        parsedRepo?.repo ?? '',
+        { page: 1, perPage: 100 },
+    )
+    const gitHubRepos = gitHubReposData?.repositories ?? []
 
     const statusStyle = SESSION_STATUS_STYLES[session.status] ?? { label: 'Unknown', className: 'bg-gray-500/20 text-gray-400' }
-    // Sessions can be continued unless they are cancelled or failed
-    const sessionCanContinue = session.status !== SessionStatus.CANCELLED &&
-        session.status !== SessionStatus.FAILED
+    // Sessions can be continued unless explicitly cancelled by the user.
+    const sessionCanContinue = session.status !== SessionStatus.CANCELLED
     const isActive = sessionCanContinue || isStreaming || events.length > 0
+    // Dormant = session ended (completed/failed) but can be revived by sending a new message.
+    const sessionDormant = session.status === SessionStatus.COMPLETED || session.status === SessionStatus.FAILED
+    const sessionRepoContext = useMemo(() => {
+        const metadata = asRecord(session.metadata)
+        const metadataSandbox = asRecord(metadata?.sandbox)
+        const config = asRecord(agent?.config)
+        const configSandbox = asRecord(config?.sandbox)
+
+        const repo = (
+            readString(metadata, ['git_repo_url', 'gitRepoUrl', 'repo', 'repository', 'repo_url']) ??
+            readString(metadataSandbox, ['git_repo_url', 'gitRepoUrl', 'repo', 'repository', 'repo_url']) ??
+            readString(configSandbox, ['git_repo_url', 'gitRepoUrl'])
+        )
+        const branch = (
+            readString(metadata, ['git_branch', 'gitBranch', 'branch']) ??
+            readString(metadataSandbox, ['git_branch', 'gitBranch', 'branch']) ??
+            readString(configSandbox, ['git_branch', 'gitBranch'])
+        )
+        const explicitWorkDir = (
+            readString(metadata, ['work_dir', 'workDir', 'workdir', 'cwd']) ??
+            readString(metadataSandbox, ['work_dir', 'workDir', 'workdir', 'cwd'])
+        )
+
+        return {
+            repo: repo ? normalizeRepoReference(repo) : null,
+            branch,
+            mountPath: repo ? '/repo' : (explicitWorkDir ?? '/workspace'),
+        }
+    }, [session.metadata, agent?.config])
+    const contextPathOptions = useMemo(
+        () => (sessionRepoContext.repo ? ['/repo', '/workspace'] : ['/workspace']),
+        [sessionRepoContext.repo],
+    )
+
+    const startTurnWithMentionRouting = useCallback(async (input: string) => {
+        const resolvedMentions = resolveMentionedAgents(input, subagents)
+
+        if (resolvedMentions.length > 0) {
+            const steerLines = [
+                'User referenced these sub-agents via @mentions in the next turn.',
+                ...resolvedMentions.map((item) => `- @${item.token} => ${item.agentName} (id: ${item.agentId}, mention_key: ${item.mentionKey})`),
+                'Treat these mappings as explicit delegation hints when selecting spawn/delegation targets.',
+            ]
+
+            try {
+                await steerSessionMutation.mutateAsync({
+                    sessionId: session.id,
+                    role: 'system',
+                    content: steerLines.join('\n'),
+                })
+            } catch {
+                toast.error('Agent mention routing hint failed to persist; continuing with the turn.')
+            }
+        }
+
+        await startTurn(input)
+    }, [session.id, startTurn, steerSessionMutation, subagents])
+
+    // Build repo context for the file mention dropdown
+    const mentionRepoContext = useMemo(() => {
+        if (gitInstallationId <= 0 || !parsedRepo) return null
+        return {
+            installationId: gitInstallationId,
+            owner: parsedRepo.owner,
+            repo: parsedRepo.repo,
+            branch: branchInput.trim() || sessionRepoContext.branch || undefined,
+        }
+    }, [gitInstallationId, parsedRepo, branchInput, sessionRepoContext.branch])
+
+    const agentMentionSuggestions = useMemo(
+        () => buildAgentMentionSuggestions(mentionFilter, subagents),
+        [mentionFilter, subagents],
+    )
+    const showAgentMentionDropdown = mentionOpen && agentMentionSuggestions.length > 0 && !isPathLikeMentionFilter(mentionFilter)
+
+    // Prefetch the GitHub tree at page load so the @ dropdown is instant
+    useGitHubRepoTree(
+        mentionRepoContext?.installationId ?? 0,
+        mentionRepoContext?.owner ?? '',
+        mentionRepoContext?.repo ?? '',
+        { ref: mentionRepoContext?.branch, enabled: !!mentionRepoContext },
+    )
+
+    // Track whether auto-save should be suppressed (during initialization)
+    const contextInitRef = useRef(true)
+
+    useEffect(() => {
+        contextInitRef.current = true
+        setContextPath(sessionRepoContext.mountPath)
+        setRepoInput(sessionRepoContext.repo ?? '')
+        setBranchInput(sessionRepoContext.branch ?? '')
+        setPermissionProfile('default')
+        setContextEditorOpen(false)
+        setContextSaveStatus('idle')
+        // Allow auto-save after initial values settle
+        const t = setTimeout(() => { contextInitRef.current = false }, 300)
+        return () => clearTimeout(t)
+    }, [session.id, sessionRepoContext.mountPath, sessionRepoContext.repo, sessionRepoContext.branch])
+
+    useEffect(() => {
+        if (!contextPathOptions.includes(contextPath)) {
+            contextInitRef.current = true
+            setContextPath(contextPathOptions[0] ?? '/workspace')
+            setContextSaveStatus('idle')
+            const t = setTimeout(() => { contextInitRef.current = false }, 300)
+            return () => clearTimeout(t)
+        }
+    }, [contextPath, contextPathOptions])
 
     // Clear streaming events and pending message only when the session.turns array
     // actually grows (meaning the turn data is persisted and available for rendering).
@@ -185,21 +523,34 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         prevTurnsLenRef.current = currentTurnsLen
     }, [currentTurnsLen, clearEvents, events, session.id])
 
+    // Process queued message when streaming ends
+    const prevStreamingRef = useRef(isStreaming)
+    useEffect(() => {
+        const wasStreaming = prevStreamingRef.current
+        prevStreamingRef.current = isStreaming
+
+        if (wasStreaming && !isStreaming && queuedMessage) {
+            const msg = queuedMessage
+            setQueuedMessage(null)
+            // Wait for turn data to persist before starting the next turn
+            const timer = setTimeout(() => {
+                setPendingMessage(msg)
+                void startTurnWithMentionRouting(msg)
+            }, 1200)
+            return () => clearTimeout(timer)
+        }
+    }, [isStreaming, queuedMessage, startTurnWithMentionRouting])
+
+    useEffect(() => {
+        setSelectedAgentMentionIndex(0)
+    }, [mentionFilter, showAgentMentionDropdown])
+
     // Auto-scroll to bottom on new events
     useEffect(() => {
         if (autoScroll && scrollRef.current) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight
         }
     }, [events, autoScroll, session.turns])
-
-    // Auto-resize textarea
-    useEffect(() => {
-        const ta = textareaRef.current
-        if (ta) {
-            ta.style.height = 'auto'
-            ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`
-        }
-    }, [userInput])
 
     const handleScroll = useCallback(() => {
         if (!scrollRef.current) return
@@ -216,17 +567,23 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
 
     const handleSend = async () => {
         const input = userInput.trim()
-        if (!input || isStreaming) return
+        if (!input) return
         setUserInput('')
-        setPendingMessage(input)
+        setMentionOpen(false)
         setAutoScroll(true)
-        await startTurn(input)
+
+        if (isStreaming) {
+            // Queue message to be sent after current turn completes
+            setQueuedMessage(input)
+            return
+        }
+
+        setPendingMessage(input)
+        await startTurnWithMentionRouting(input)
     }
 
-    const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-        const val = e.target.value
+    const handleInputChange = useCallback((val: string, cursor: number) => {
         setUserInput(val)
-        const cursor = e.target.selectionStart ?? val.length
         const token = parseMention(val, cursor)
         if (token) {
             setMentionOpen(true)
@@ -238,22 +595,59 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     }, [])
 
     const handleMentionSelect = useCallback((filePath: string) => {
-        const before = userInput.slice(0, mentionRange.start)
-        const after = userInput.slice(mentionRange.end)
-        const newValue = `${before}@${filePath} ${after}`
-        setUserInput(newValue)
+        const replacement = `@${filePath} `
+        const caretPos = mentionRange.start + replacement.length
+        composerRef.current?.replaceRange(mentionRange.start, mentionRange.end, replacement, caretPos)
         setMentionOpen(false)
-        const caretPos = mentionRange.start + filePath.length + 2 // @+path+space
         requestAnimationFrame(() => {
-            textareaRef.current?.setSelectionRange(caretPos, caretPos)
-            textareaRef.current?.focus()
+            composerRef.current?.focus()
         })
-    }, [userInput, mentionRange])
+    }, [mentionRange])
 
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const handleAgentMentionSelect = useCallback((item: AgentMentionSuggestion) => {
+        const replacement = `@${item.mentionKey} `
+        const caretPos = mentionRange.start + replacement.length
+        composerRef.current?.replaceRange(mentionRange.start, mentionRange.end, replacement, caretPos)
+        setMentionOpen(false)
+        requestAnimationFrame(() => {
+            composerRef.current?.focus()
+        })
+    }, [mentionRange])
+
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
         // Intercept keys when mention dropdown is open
         if (mentionOpen && !e.nativeEvent.isComposing) {
+            if (showAgentMentionDropdown) {
+                if (['ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'Tab'].includes(e.key)) {
+                    e.preventDefault()
+                    if (e.key === 'ArrowDown') {
+                        setSelectedAgentMentionIndex((prev) => Math.min(prev + 1, agentMentionSuggestions.length - 1))
+                        return
+                    }
+                    if (e.key === 'ArrowUp') {
+                        setSelectedAgentMentionIndex((prev) => Math.max(prev - 1, 0))
+                        return
+                    }
+                    if (e.key === 'Escape') {
+                        setMentionOpen(false)
+                        return
+                    }
+                    const suggestion = agentMentionSuggestions[selectedAgentMentionIndex]
+                    if (suggestion) {
+                        handleAgentMentionSelect(suggestion)
+                    }
+                    return
+                }
+            }
+            const isBrowseMode = !mentionFilter
             if (['ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'Tab'].includes(e.key)) {
+                e.preventDefault()
+                mentionDropdownRef.current?.handleKey(e.key)
+                return
+            }
+            // Arrow right/left and backspace: only intercept in browse mode
+            // so the cursor can still move in search text
+            if (isBrowseMode && ['ArrowRight', 'ArrowLeft', 'Backspace'].includes(e.key)) {
                 e.preventDefault()
                 mentionDropdownRef.current?.handleKey(e.key)
                 return
@@ -261,7 +655,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         }
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault()
-            handleSend()
+            void handleSend()
         }
     }
 
@@ -273,13 +667,76 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         void stopStream()
     }
 
+    // Auto-save context changes with debounce — steers the session automatically
+    useEffect(() => {
+        if (contextInitRef.current) return
+
+        const timer = setTimeout(() => {
+            const normalizedRepo = repoInput.trim()
+            const normalizedBranch = branchInput.trim()
+            const selectedPath = contextPath.trim() || '/workspace'
+            const permissionLabel = permissionProfile === 'read_only'
+                ? 'read-only'
+                : permissionProfile === 'elevated'
+                    ? 'elevated'
+                    : 'default'
+
+            const steerContentLines = [
+                'Session context updated by user. Apply this context to subsequent actions.',
+                `- Preferred working directory: ${selectedPath}`,
+                `- Permission profile: ${permissionLabel}`,
+                normalizedRepo
+                    ? `- Repository hint: ${normalizedRepo}`
+                    : '- Repository hint: none (use workspace context)',
+                normalizedBranch
+                    ? `- Branch hint: ${normalizedBranch}`
+                    : '- Branch hint: default',
+                'Acknowledge this update implicitly and continue.',
+            ]
+
+            setContextSaveStatus('saving')
+            steerSessionMutation.mutate(
+                {
+                    sessionId: session.id,
+                    role: 'system',
+                    content: steerContentLines.join('\n'),
+                },
+                {
+                    onSuccess: (response) => {
+                        if (response.accepted) {
+                            setContextSaveStatus('saved')
+                            toast.success('Session context updated')
+                        } else {
+                            setContextSaveStatus('error')
+                            toast.error('Session did not accept context update')
+                        }
+                    },
+                    onError: () => {
+                        setContextSaveStatus('error')
+                        toast.error('Failed to update session context')
+                    },
+                },
+            )
+        }, 600)
+
+        return () => clearTimeout(timer)
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [contextPath, permissionProfile, repoInput, branchInput])
+
+    // Clear "saved" indicator after a few seconds
+    useEffect(() => {
+        if (contextSaveStatus !== 'saved') return
+        const t = setTimeout(() => setContextSaveStatus('idle'), 3000)
+        return () => clearTimeout(t)
+    }, [contextSaveStatus])
+
     // Build live streaming display elements
     const rawStreamingText = events
         .filter((e) => e.type === 'llm.chunk' && !(e as any).spawnDepth && !(e as any).spawn_depth)
         .map((e) => e.textDelta)
         .join('')
 
-    const streamingText = useAnimatedText(rawStreamingText, isStreaming)
+    const streamingText = rawStreamingText
 
     const toolCallStarts = events.filter(
         (e) => e.type === 'tool_call.start' && !(e as any).spawnDepth && !(e as any).spawn_depth
@@ -287,6 +744,38 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     const toolCallEnds = events.filter(
         (e) => e.type === 'tool_call.end' && !(e as any).spawnDepth && !(e as any).spawn_depth
     )
+    const nonSandboxToolCalls = useMemo(() => {
+        return toolCallStarts
+            .filter((tc) => !SANDBOX_TOOLS.has(tc.toolName))
+            .map((tc) => {
+                const ended = toolCallEnds.find((e) => e.toolCallId === tc.toolCallId)
+                return {
+                    ...tc,
+                    ended,
+                    status: ended ? (ended.toolSuccess ? 'done' as const : 'failed' as const) : 'running' as const,
+                }
+            })
+    }, [toolCallEnds, toolCallStarts])
+    const failedNonSandboxToolCalls = useMemo(
+        () => nonSandboxToolCalls.filter((tc) => tc.status === 'failed'),
+        [nonSandboxToolCalls],
+    )
+    const liveToolBreakdown = useMemo(
+        () => formatToolBreakdown(nonSandboxToolCalls.map((tc) => tc.toolName)),
+        [nonSandboxToolCalls],
+    )
+    const liveToolAutoExpand = failedNonSandboxToolCalls.length > 0
+    const showLiveToolDetails = !TIMELINE_PHASE_SUMMARY ||
+        liveToolDetailsOverride === 'open' ||
+        (liveToolDetailsOverride === 'auto' && liveToolAutoExpand)
+    const liveDetailedToolCalls = useMemo(() => {
+        if (!TIMELINE_PHASE_SUMMARY) return nonSandboxToolCalls
+        if (!showLiveToolDetails) return []
+        if (TIMELINE_SHOW_FAILED_ONLY && liveToolDetailsOverride !== 'open') {
+            return failedNonSandboxToolCalls
+        }
+        return nonSandboxToolCalls
+    }, [failedNonSandboxToolCalls, liveToolDetailsOverride, nonSandboxToolCalls, showLiveToolDetails])
 
     const spawnGroups = useMemo(() => groupSpawnEvents(events), [events])
 
@@ -665,14 +1154,14 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                 </div>
                 <div className="flex items-center gap-3">
                     <span className="text-[10px] text-white/20 font-mono">{session.id.slice(0, 12)}</span>
-                    {isActive && !isStreaming && (
+                    {isActive && !isStreaming && !sessionDormant && (
                         <button
                             type="button"
                             onClick={handleEndSession}
                             disabled={completeMutation.isPending}
                             className="text-[10px] text-white/40 hover:text-white/60 transition-colors px-2.5 py-1 rounded-md border border-brand-main-700/30 hover:border-brand-main-600/50"
                         >
-                            {completeMutation.isPending ? 'Ending...' : 'End Session'}
+                            {completeMutation.isPending ? 'Closing...' : 'Close'}
                         </button>
                     )}
                 </div>
@@ -695,17 +1184,27 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
 
                     {/* Persisted turns */}
                     {session.turns.map((turn) => (
-                        <TurnCard key={turn.id} turn={turn} sessionId={session.id} toolResultsCache={toolResultsCache} hideSandboxTools />
+                        <TurnCard
+                            key={turn.id}
+                            turn={turn}
+                            sessionId={session.id}
+                            toolResultsCache={toolResultsCache}
+                            hideSandboxTools
+                            toolCallView={TIMELINE_PHASE_SUMMARY ? 'summary' : 'full'}
+                            showFailedToolCallsOnly={TIMELINE_SHOW_FAILED_ONLY}
+                        />
                     ))}
 
                     {/* Pending user message */}
                     {pendingMessage && (
                         <div className="flex justify-end">
                             <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                <div className="text-sm text-white/90 whitespace-pre-wrap">{pendingMessage}</div>
+                                <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{pendingMessage}</MentionText>
                             </div>
                         </div>
                     )}
+
+                    {/* Queued message — rendered above input area instead */}
 
                     {/* Thinking indicator — shown before first meaningful event */}
                     {thinkingPhase && (
@@ -729,39 +1228,63 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                     {events.length > 0 && (
                         <div className="space-y-4">
                             {/* Live tool calls (sandbox tools shown in sheet instead) */}
-                            {toolCallStarts
-                                .filter((tc) => !SANDBOX_TOOLS.has(tc.toolName))
-                                .map((tc, i) => {
-                                    const ended = toolCallEnds.find((e) => e.toolCallId === tc.toolCallId)
-                                    return (
-                                        <ToolCallCard
-                                            key={`${tc.toolCallId}-${i}`}
-                                            toolCallId={tc.toolCallId}
-                                            toolName={tc.toolName}
-                                            toolArgs={tc.toolArgs}
-                                            toolResult={ended?.toolResult}
-                                            toolSuccess={ended?.toolSuccess}
-                                            toolDurationMs={ended?.toolDurationMs}
-                                            status={ended ? (ended.toolSuccess ? 'done' : 'failed') : 'running'}
-                                        />
-                                    )
-                                })}
+                            {nonSandboxToolCalls.length > 0 && TIMELINE_PHASE_SUMMARY && (
+                                <div className="flex items-center gap-2 rounded px-3 py-2 border border-brand-main-700/40 bg-brand-main-900/40">
+                                    <Terminal className="w-3.5 h-3.5 text-brand-main-300" />
+                                    <span className="text-xs text-white/70">
+                                        Used {nonSandboxToolCalls.length} tool{nonSandboxToolCalls.length === 1 ? '' : 's'}
+                                        {liveToolBreakdown && <span className="text-white/45"> ({liveToolBreakdown})</span>}
+                                        {failedNonSandboxToolCalls.length > 0 && (
+                                            <span className="text-red-400"> ({failedNonSandboxToolCalls.length} failed)</span>
+                                        )}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setLiveToolDetailsOverride(showLiveToolDetails ? 'closed' : 'open')}
+                                        className="ml-auto text-[11px] text-cyan-300 hover:text-cyan-200 transition-colors"
+                                    >
+                                        {showLiveToolDetails ? 'Hide details' : 'Debug details'}
+                                    </button>
+                                </div>
+                            )}
+                            {liveDetailedToolCalls.map((tc, i) => (
+                                <ToolCallCard
+                                    key={`${tc.toolCallId}-${i}`}
+                                    toolCallId={tc.toolCallId}
+                                    toolName={tc.toolName}
+                                    toolArgs={tc.toolArgs}
+                                    toolResult={tc.ended?.toolResult}
+                                    toolSuccess={tc.ended?.toolSuccess}
+                                    toolDurationMs={tc.ended?.toolDurationMs}
+                                    status={tc.status}
+                                />
+                            ))}
 
-                            {/* Inline sandbox running indicator */}
-                            {(() => {
+                            {/* Inline sandbox indicator — stays visible throughout streaming, not just while running */}
+                            {sandboxToolCalls.length > 0 && (() => {
                                 const runningSandbox = sandboxToolCalls.filter((tc) => tc.status === 'running')
-                                if (runningSandbox.length === 0) return null
-                                const current = runningSandbox[runningSandbox.length - 1]
+                                const completedCount = sandboxToolCalls.filter((tc) => tc.status === 'done').length
+                                const failedCount = sandboxToolCalls.filter((tc) => tc.status === 'failed').length
+                                const isRunning = runningSandbox.length > 0
+                                const current = isRunning ? runningSandbox[runningSandbox.length - 1] : sandboxToolCalls[sandboxToolCalls.length - 1]
                                 const label = SANDBOX_TOOL_LABELS[current.toolName] ?? current.toolName
                                 return (
                                     <button
                                         type="button"
                                         onClick={() => setSandboxSheetOpen(true)}
-                                        className="flex items-center gap-2 w-full rounded-lg px-3 py-2 border border-cyan-500/15 bg-cyan-500/5 hover:bg-cyan-500/10 transition-colors text-left"
+                                        className="flex items-center gap-2 w-full rounded px-3 py-2 border border-cyan-500/15 bg-cyan-500/5 hover:bg-cyan-500/10 transition-colors text-left"
                                     >
-                                        <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
+                                        {isRunning ? (
+                                            <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
+                                        ) : (
+                                            <Box className="w-3.5 h-3.5 text-cyan-400/70 shrink-0" />
+                                        )}
                                         <span className="text-xs text-cyan-300">
-                                            Running in sandbox: <span className="font-medium">{label}</span>
+                                            {isRunning ? (
+                                                <>Running in sandbox: <span className="font-medium">{label}</span></>
+                                            ) : (
+                                                <>Sandbox: {completedCount} completed{failedCount > 0 && <span className="text-red-400">, {failedCount} failed</span>}</>
+                                            )}
                                         </span>
                                         {sandboxToolCalls.length > 1 && (
                                             <span className="ml-auto px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 text-[10px] font-medium">
@@ -789,13 +1312,12 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                             {fallbackEvents.map((fe, i) => (
                                 <div
                                     key={`fallback-${i}`}
-                                    className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs border ${
-                                        fe.type === 'fallback.succeeded'
-                                            ? 'bg-green-500/10 text-green-400 border-green-500/15'
-                                            : fe.type === 'fallback.failed'
-                                              ? 'bg-red-500/10 text-red-400 border-red-500/15'
-                                              : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/15'
-                                    }`}
+                                    className={`flex items-center gap-2 rounded px-3 py-2 text-xs border ${fe.type === 'fallback.succeeded'
+                                        ? 'bg-green-500/10 text-green-400 border-green-500/15'
+                                        : fe.type === 'fallback.failed'
+                                            ? 'bg-red-500/10 text-red-400 border-red-500/15'
+                                            : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/15'
+                                        }`}
                                 >
                                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                                     <span>
@@ -820,7 +1342,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                 return (
                                     <div
                                         key={`port-${i}`}
-                                        className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs border bg-cyan-500/8 text-cyan-300 border-cyan-500/15"
+                                        className="flex items-center gap-2 rounded px-3 py-2 text-xs border bg-cyan-500/8 text-cyan-300 border-cyan-500/15"
                                     >
                                         <Box className="w-3.5 h-3.5 shrink-0 text-cyan-400/70" />
                                         <span>Port {port} exposed</span>
@@ -849,13 +1371,13 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                             {/* Resolved user input exchanges */}
                             {resolvedUserInputs.map((ui) => (
                                 <div key={`ui-resolved-${ui.inputId}`} className="space-y-2">
-                                    <div className="flex items-start gap-2.5 rounded-lg px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
+                                    <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
                                         <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
                                         <div className="text-sm text-white/80">{ui.question}</div>
                                     </div>
                                     <div className="flex justify-end">
                                         <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                            <div className="text-sm text-white/90">{ui.response}</div>
+                                            <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{ui.response}</MentionText>
                                         </div>
                                     </div>
                                 </div>
@@ -863,7 +1385,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
 
                             {/* Cancelled user input */}
                             {cancelledUserInputs.map((ui) => (
-                                <div key={`ui-cancelled-${ui.inputId}`} className="flex items-start gap-2.5 rounded-lg px-3 py-2.5 border border-yellow-500/20 bg-yellow-500/5">
+                                <div key={`ui-cancelled-${ui.inputId}`} className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-yellow-500/20 bg-yellow-500/5">
                                     <Clock className="w-4 h-4 text-yellow-400 shrink-0 mt-0.5" />
                                     <div>
                                         <div className="text-sm text-white/70">{ui.question}</div>
@@ -914,7 +1436,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                                 }}
                                                 placeholder="Type your response..."
                                                 disabled={userInputSubmitting}
-                                                className="flex-1 bg-brand-main-900/60 border border-brand-main-600 rounded-lg px-3 py-2 text-sm text-white placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500 disabled:opacity-50"
+                                                className="flex-1 bg-brand-main-900/60 border border-brand-main-600 rounded px-3 py-2 text-sm text-white placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500 disabled:opacity-50"
                                             />
                                             <Button
                                                 size="xs"
@@ -942,20 +1464,17 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                             {/* Show submitted user input as a chat bubble (only if not already shown via resolved events) */}
                             {submittedUserInput && resolvedUserInputs.length === 0 && (
                                 <div className="flex justify-end">
-                                    <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                        <div className="text-sm text-white/90 whitespace-pre-wrap">{submittedUserInput}</div>
+                                    <div className="max-w-[80%] rounded bg-brand-secondary-700/15 px-4 py-2">
+                                        <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{submittedUserInput}</MentionText>
                                     </div>
                                 </div>
                             )}
 
                             {/* Streaming assistant text */}
                             {streamingText && (
-                                <div className="flex gap-3">
-                                    <div className="shrink-0 w-6 h-6 rounded-full bg-brand-secondary-500/15 flex items-center justify-center mt-1">
-                                        <Sparkles className="w-3.5 h-3.5 text-brand-secondary-400" />
-                                    </div>
-                                    <div className="min-w-0 flex-1 text-sm text-white/85">
-                                        <AgentMarkdown isStreaming={isStreaming}>{streamingText}</AgentMarkdown>
+                                <div className="min-w-0">
+                                    <div className="w-full rounded-2xl border border-brand-main-700/40 px-4 py-3 text-sm text-white/90">
+                                        <AgentMarkdown variant="chat" isStreaming={isStreaming}>{streamingText}</AgentMarkdown>
                                     </div>
                                 </div>
                             )}
@@ -1005,8 +1524,56 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
             {isActive && (
                 <div className="shrink-0 border-t border-brand-main-800/30">
                     <div className="max-w-3xl mx-auto px-4 py-3">
-                        <div className="relative rounded-lg border border-brand-main-600 bg-brand-main-950 focus-within:ring-1 focus-within:ring-brand-secondary-500 transition-colors">
-                            {mentionOpen && (
+                        {/* Queued message banner */}
+                        {queuedMessage && (
+                            <div className="mb-2 flex items-start gap-2 rounded border border-brand-main-700/40 bg-brand-main-900/60 px-3 py-2">
+                                <div className="flex items-center gap-1.5 shrink-0 mt-0.5">
+                                    <Loader2 className="w-3 h-3 animate-spin text-white/30" />
+                                    <span className="text-[10px] font-medium uppercase tracking-wider text-white/30">Queued</span>
+                                </div>
+                                <MentionText className="text-sm text-white/50 whitespace-pre-wrap break-words min-w-0 flex-1">{queuedMessage}</MentionText>
+                                <button
+                                    type="button"
+                                    onClick={() => setQueuedMessage(null)}
+                                    className="shrink-0 p-0.5 rounded text-white/20 hover:text-white/50 transition-colors"
+                                    title="Cancel queued message"
+                                >
+                                    <X className="w-3.5 h-3.5" />
+                                </button>
+                            </div>
+                        )}
+                        <div className="relative rounded border border-brand-main-600 bg-brand-main-950 focus-within:ring-1 focus-within:ring-brand-secondary-500 transition-colors">
+                            {mentionOpen && showAgentMentionDropdown && (
+                                <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded shadow-xl overflow-hidden">
+                                    <div className="flex items-center gap-2 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40">
+                                        <span>Subagents</span>
+                                        <span className="text-white/25">({agentMentionSuggestions.length})</span>
+                                    </div>
+                                    <div className="max-h-[240px] overflow-y-auto">
+                                        {agentMentionSuggestions.map((item, index) => (
+                                            <button
+                                                key={item.agent.id}
+                                                type="button"
+                                                onClick={() => handleAgentMentionSelect(item)}
+                                                onMouseEnter={() => setSelectedAgentMentionIndex(index)}
+                                                className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors ${index === selectedAgentMentionIndex ? 'bg-brand-main-700/50' : 'hover:bg-brand-main-800/50'
+                                                    }`}
+                                            >
+                                                <span
+                                                    className="h-2 w-2 shrink-0 rounded-full border border-white/20"
+                                                    style={{ backgroundColor: item.agent.color || '#64748b' }}
+                                                />
+                                                <span className="truncate text-white/85">{item.agent.name}</span>
+                                                {item.agent.mentionAlias && (
+                                                    <span className="rounded bg-brand-main-800/80 px-1 py-0.5 text-[10px] text-white/50">@{item.agent.mentionAlias}</span>
+                                                )}
+                                                <span className="ml-auto text-[10px] text-white/30">insert</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                            {mentionOpen && !showAgentMentionDropdown && (
                                 <FileMentionDropdown
                                     ref={mentionDropdownRef}
                                     sessionId={session.id}
@@ -1014,17 +1581,15 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                     filter={mentionFilter}
                                     onSelect={handleMentionSelect}
                                     onClose={() => setMentionOpen(false)}
+                                    repoContext={mentionRepoContext}
                                 />
                             )}
-                            <textarea
-                                ref={textareaRef}
+                            <MentionComposerInput
+                                ref={composerRef}
                                 value={userInput}
-                                onChange={handleInputChange}
+                                onValueCursorChange={handleInputChange}
                                 onKeyDown={handleKeyDown}
-                                placeholder="Message agent... (type @ to reference files)"
-                                disabled={isStreaming}
-                                rows={1}
-                                className="w-full resize-none bg-transparent px-4 pt-3 pb-1 text-sm text-white placeholder:text-white/25 focus:outline-none disabled:opacity-50 max-h-[200px]"
+                                placeholder={isStreaming ? 'Type a message to queue for after this turn...' : sessionDormant ? 'Send a message to resume this session...' : 'Message agent... (type @ for files or subagents)'}
                             />
                             <div className="flex items-center justify-between px-2 pb-2">
                                 <div className="flex items-center gap-0.5">
@@ -1048,7 +1613,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                     </Button>
                                 </div>
                                 <div className="flex items-center gap-2">
-                                    {isStreaming ? (
+                                    {isStreaming && (
                                         <Button
                                             size="xs"
                                             variant="default"
@@ -1059,28 +1624,157 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                             <Square className="w-3.5 h-3.5" />
                                             <span className="ml-1 text-xs">Stop</span>
                                         </Button>
-                                    ) : (
-                                        <>
-                                            {userInput.trim() && (
-                                                <span className="text-[11px] text-brand-main-300 font-light hidden sm:flex items-center gap-1 select-none">
-                                                    <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">↵</kbd>
-                                                    to send ·
-                                                    <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">⇧↵</kbd>
-                                                    for newline
-                                                </span>
-                                            )}
-                                            <Button
-                                                size="xs"
-                                                variant="default"
-                                                type="button"
-                                                onClick={handleSend}
-                                                disabled={!userInput.trim()}
-                                            >
-                                                <ArrowUp className="w-4 h-4" />
-                                            </Button>
-                                        </>
+                                    )}
+                                    {!isStreaming && userInput.trim() && (
+                                        <span className="text-[11px] text-brand-main-300 font-light hidden sm:flex items-center gap-1 select-none">
+                                            <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">↵</kbd>
+                                            to send ·
+                                            <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">⇧↵</kbd>
+                                            for newline
+                                        </span>
+                                    )}
+                                    {userInput.trim() && (
+                                        <Button
+                                            size="xs"
+                                            variant="default"
+                                            type="button"
+                                            onClick={handleSend}
+                                            disabled={isStreaming && queuedMessage !== null}
+                                            title={isStreaming ? 'Queue message for after this turn' : undefined}
+                                        >
+                                            <ArrowUp className="w-4 h-4" />
+                                        </Button>
                                     )}
                                 </div>
+                            </div>
+                        </div>
+                        <div className="mt-2 px-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-700/70 bg-brand-main-900/55 px-2 py-1 text-white/70">
+                                        <Box className="w-3 h-3 text-white/50" />
+                                        Local
+                                    </span>
+                                    <Select
+                                        value={contextPath}
+                                        onValueChange={setContextPath}
+                                    >
+                                        <SelectTrigger size="sm" className="h-7 w-auto min-w-0 gap-1 border-brand-main-700/70 bg-brand-main-900/55 text-[11px] font-mono text-white/75 px-2">
+                                            <span className="text-white/45 text-[11px] mr-0.5">Path</span>
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {contextPathOptions.map((path) => (
+                                                <SelectItem key={path} value={path}>{path}</SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                    <Select
+                                        value={permissionProfile}
+                                        onValueChange={setPermissionProfile}
+                                    >
+                                        <SelectTrigger size="sm" className="h-7 w-auto min-w-0 gap-1 border-brand-main-700/70 bg-brand-main-900/55 text-[11px] text-white/75 px-2">
+                                            <span className="text-white/45 text-[11px] mr-0.5">Permissions</span>
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="default">Default</SelectItem>
+                                            <SelectItem value="read_only">Read only</SelectItem>
+                                            <SelectItem value="elevated">Elevated</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setContextEditorOpen((v) => !v)}
+                                        className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-700/70 bg-brand-main-900/55 px-2 py-1 text-white/70 hover:text-white/90 hover:border-brand-main-600 transition-colors"
+                                    >
+                                        <GitBranch className="w-3 h-3 text-white/50" />
+                                        <span className="font-mono text-[11px]">
+                                            {branchInput.trim() || sessionRepoContext.branch || 'default'}
+                                        </span>
+                                        <ChevronDown className={`w-3 h-3 text-white/40 transition-transform ${contextEditorOpen ? 'rotate-180' : ''}`} />
+                                    </button>
+                                    {contextSaveStatus === 'saving' && (
+                                        <Loader2 className="w-3 h-3 text-white/30 animate-spin" />
+                                    )}
+                                    {contextSaveStatus === 'saved' && (
+                                        <span className="text-[10px] text-brand-secondary-400">Saved</span>
+                                    )}
+                                    {contextSaveStatus === 'error' && (
+                                        <span className="text-[10px] text-red-400">Failed</span>
+                                    )}
+                                </div>
+                            </div>
+                            {contextEditorOpen && (
+                                <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-brand-main-700/50 bg-brand-main-900/35 p-2">
+                                    <div className="space-y-1">
+                                        <span className="text-[10px] text-white/40">Repository</span>
+                                        {gitInstallationId > 0 && gitHubRepos.length > 0 ? (
+                                            <Select
+                                                value={parsedRepo?.fullName ?? '__custom__'}
+                                                onValueChange={(value) => {
+                                                    if (value === '__custom__') return
+                                                    setRepoInput(value)
+                                                    const selectedRepo = gitHubRepos.find((r) => r.fullName === value)
+                                                    if (selectedRepo && !branchInput) {
+                                                        setBranchInput(selectedRepo.defaultBranch || '')
+                                                    }
+                                                }}
+                                            >
+                                                <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80">
+                                                    <SelectValue placeholder="Select repository" />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {gitHubRepos.map((repo) => (
+                                                        <SelectItem key={repo.id} value={repo.fullName}>{repo.fullName}</SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        ) : (
+                                            <input
+                                                type="text"
+                                                value={repoInput}
+                                                onChange={(e) => setRepoInput(e.target.value)}
+                                                placeholder={sessionRepoContext.repo ?? 'owner/repo'}
+                                                className="w-full h-8 rounded border border-brand-main-700/70 bg-brand-main-950/70 px-2 text-[11px] font-mono text-white/80 placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500"
+                                            />
+                                        )}
+                                    </div>
+                                    <div className="space-y-1">
+                                        <span className="text-[10px] text-white/40">Branch</span>
+                                        {gitInstallationId > 0 && parsedRepo && gitHubBranches.length > 0 ? (
+                                            <Select
+                                                value={branchInput || '__default__'}
+                                                onValueChange={(value) => setBranchInput(value === '__default__' ? '' : value)}
+                                            >
+                                                <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80">
+                                                    <SelectValue placeholder="Select branch" />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="__default__">Default branch</SelectItem>
+                                                    {gitHubBranches.map((branch) => (
+                                                        <SelectItem key={branch.name} value={branch.name}>{branch.name}</SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        ) : (
+                                            <input
+                                                type="text"
+                                                value={branchInput}
+                                                onChange={(e) => setBranchInput(e.target.value)}
+                                                placeholder={sessionRepoContext.branch ?? 'main'}
+                                                className="w-full h-8 rounded border border-brand-main-700/70 bg-brand-main-950/70 px-2 text-[11px] font-mono text-white/80 placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500"
+                                            />
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+                            <div className="mt-1.5 text-[10px] text-white/35">
+                                {sessionRepoContext.repo
+                                    ? `Using repo ${sessionRepoContext.repo} at ${contextPath}.`
+                                    : `Using ${contextPath}.`}
                             </div>
                         </div>
                     </div>

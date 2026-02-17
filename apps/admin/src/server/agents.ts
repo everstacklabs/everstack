@@ -57,6 +57,8 @@ import {
     TurnStatus,
     ApprovalReviewStatus,
     ApprovalAction,
+    AgentMode,
+    TaskPermissionMode,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 import type { JsonObject } from '@bufbuild/protobuf'
 
@@ -87,9 +89,18 @@ export type CreateAgentParams = {
     config?: JsonObject
     maxTurns?: number
     maxToolCallsPerTurn?: number
+    mode?: AgentMode
+    maxSteps?: number
+    taskPermissionMode?: TaskPermissionMode
+    hidden?: boolean
+    color?: string
+    workingDirectory?: string
+    mentionAlias?: string
 }
 
 export async function createAgent(params: CreateAgentParams): Promise<CreateAgentResponse> {
+    const mode = params.mode ?? AgentMode.PRIMARY
+    const taskPermissionMode = params.taskPermissionMode ?? TaskPermissionMode.ASK
     const req: CreateAgentRequest = create(CreateAgentRequestSchema, {
         tenantId: params.tenantId,
         name: params.name,
@@ -100,6 +111,18 @@ export async function createAgent(params: CreateAgentParams): Promise<CreateAgen
         config: params.config,
         maxTurns: params.maxTurns,
         maxToolCallsPerTurn: params.maxToolCallsPerTurn,
+        mode,
+        maxSteps: params.maxSteps,
+        taskPermissionMode,
+        hidden: params.hidden,
+        color: params.color,
+        workingDirectory: params.workingDirectory,
+        mentionAlias: params.mentionAlias,
+        executionPolicy: {
+            taskPermissionMode,
+            maxSteps: params.maxSteps,
+            workingDirectory: params.workingDirectory,
+        },
     })
     return agentsClient.createAgent(req)
 }
@@ -114,15 +137,19 @@ export type ListAgentsParams = {
     enabled?: boolean
     limit?: number
     offset?: number
+    includeHidden?: boolean
+    mode?: AgentMode
 }
 
 export async function listAgents(params: ListAgentsParams = {}): Promise<ListAgentsResponse> {
-    const { tenantId, enabled, limit, offset } = params
+    const { tenantId, enabled, limit, offset, includeHidden, mode } = params
     const req: ListAgentsRequest = create(ListAgentsRequestSchema, {
         tenantId: tenantId ?? '',
         enabled,
         limit,
         offset,
+        includeHidden: includeHidden ?? false,
+        mode: mode ?? AgentMode.UNSPECIFIED,
     })
     return agentsClient.listAgents(req)
 }
@@ -139,9 +166,24 @@ export type UpdateAgentParams = {
     maxTurns?: number
     maxToolCallsPerTurn?: number
     enabled?: boolean
+    mode?: AgentMode
+    maxSteps?: number
+    taskPermissionMode?: TaskPermissionMode
+    hidden?: boolean
+    color?: string
+    workingDirectory?: string
+    mentionAlias?: string
 }
 
 export async function updateAgent(params: UpdateAgentParams): Promise<UpdateAgentResponse> {
+    const executionPolicy = params.taskPermissionMode !== undefined || params.maxSteps !== undefined || params.workingDirectory !== undefined
+        ? {
+            taskPermissionMode: params.taskPermissionMode ?? TaskPermissionMode.UNSPECIFIED,
+            maxSteps: params.maxSteps,
+            workingDirectory: params.workingDirectory,
+        }
+        : undefined
+
     const req: UpdateAgentRequest = create(UpdateAgentRequestSchema, {
         tenantId: params.tenantId,
         id: params.id,
@@ -154,6 +196,14 @@ export async function updateAgent(params: UpdateAgentParams): Promise<UpdateAgen
         maxTurns: params.maxTurns,
         maxToolCallsPerTurn: params.maxToolCallsPerTurn,
         enabled: params.enabled,
+        mode: params.mode,
+        maxSteps: params.maxSteps,
+        taskPermissionMode: params.taskPermissionMode,
+        hidden: params.hidden,
+        color: params.color,
+        workingDirectory: params.workingDirectory,
+        mentionAlias: params.mentionAlias,
+        executionPolicy,
     })
     return agentsClient.updateAgent(req)
 }
@@ -278,7 +328,7 @@ export async function listReviews(params: ListReviewsParams = {}): Promise<ListR
     return agentsClient.listReviews(req)
 }
 
-export { SessionStatus, TurnStatus, ApprovalReviewStatus, ApprovalAction }
+export { SessionStatus, TurnStatus, ApprovalReviewStatus, ApprovalAction, AgentMode, TaskPermissionMode }
 export type {
     AgentDefinition,
     AgentSession,

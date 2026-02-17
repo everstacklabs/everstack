@@ -68,8 +68,8 @@ func (p *Provider) SupportsModel(model string) bool {
 // --- wire types ---
 
 type msg struct {
-	Role    string          `json:"role"`
-	Content []claudeContent `json:"content"`
+	Role    string        `json:"role"`
+	Content []interface{} `json:"content"`
 }
 
 type claudeContent struct {
@@ -77,32 +77,57 @@ type claudeContent struct {
 	Text string `json:"text,omitempty"`
 }
 
+type claudeToolUseContent struct {
+	Type  string      `json:"type"` // "tool_use"
+	ID    string      `json:"id"`
+	Name  string      `json:"name"`
+	Input interface{} `json:"input"`
+}
+
+type claudeToolResultContent struct {
+	Type      string `json:"type"`        // "tool_result"
+	ToolUseID string `json:"tool_use_id"`
+	Content   string `json:"content"`
+}
+
+type claudeTool struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description,omitempty"`
+	InputSchema map[string]interface{} `json:"input_schema"`
+}
+
 type messagesReq struct {
-	Model       string  `json:"model"`
-	Messages    []msg   `json:"messages"`
-	Stream      bool    `json:"stream,omitempty"`
-	MaxTokens   int     `json:"max_tokens,omitempty"`
-	Temperature float64 `json:"temperature,omitempty"`
+	Model       string       `json:"model"`
+	Messages    []msg        `json:"messages"`
+	Tools       []claudeTool `json:"tools,omitempty"`
+	ToolChoice  interface{}  `json:"tool_choice,omitempty"`
+	Stream      bool         `json:"stream,omitempty"`
+	MaxTokens   int          `json:"max_tokens,omitempty"`
+	Temperature float64      `json:"temperature,omitempty"`
 }
 
 type contentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type  string          `json:"type"`
+	Text  string          `json:"text,omitempty"`
+	ID    string          `json:"id,omitempty"`
+	Name  string          `json:"name,omitempty"`
+	Input json.RawMessage `json:"input,omitempty"`
 }
 
 type usageBlock struct {
-	InputTokens            int `json:"input_tokens"`
-	OutputTokens           int `json:"output_tokens"`
-	CacheReadInputTokens   int `json:"cache_read_input_tokens,omitempty"`
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
 }
 
 type messagesResp struct {
-	ID      string         `json:"id"`
-	Type    string         `json:"type"`
-	Role    string         `json:"role"`
-	Content []contentBlock `json:"content"`
-	Usage   usageBlock     `json:"usage"`
+	ID         string         `json:"id"`
+	Type       string         `json:"type"`
+	Role       string         `json:"role"`
+	Content    []contentBlock `json:"content"`
+	StopReason string         `json:"stop_reason,omitempty"`
+	Usage      usageBlock     `json:"usage"`
 }
 
 func (p *Provider) messagesURL() string {
@@ -115,26 +140,128 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 		return messagesReq{}, errors.New("anthropic api key not provided")
 	}
 	out := messagesReq{Model: req.Model, Stream: req.Stream}
-	if req.Sampling.MaxTokens > 0 {
+	switch {
+	case req.Sampling.MaxTokens > 0:
 		out.MaxTokens = req.Sampling.MaxTokens
+	case req.Sampling.MaxCompletionTokens > 0:
+		out.MaxTokens = req.Sampling.MaxCompletionTokens
+	default:
+		out.MaxTokens = 8192 // Anthropic API requires max_tokens
 	}
 	if req.Sampling.Temperature > 0 {
 		out.Temperature = req.Sampling.Temperature
 	}
-	for _, m := range req.Messages {
-		role := string(m.Role)
-		if role == "assistant" {
-			role = "assistant"
-		} else {
-			role = "user"
+
+	// Convert tools
+	for _, t := range req.Tools {
+		schema := t.Function.Parameters
+		if schema == nil {
+			schema = map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
 		}
-		var parts []claudeContent
-		for _, c := range m.Content {
-			if c.Type == "text" && c.Text != nil {
-				parts = append(parts, claudeContent{Type: "text", Text: *c.Text})
+		out.Tools = append(out.Tools, claudeTool{
+			Name:        t.Function.Name,
+			Description: t.Function.Description,
+			InputSchema: schema,
+		})
+	}
+
+	// Convert tool_choice
+	if req.ToolChoice != nil {
+		switch tc := req.ToolChoice.(type) {
+		case string:
+			switch tc {
+			case "auto":
+				out.ToolChoice = map[string]string{"type": "auto"}
+			case "none":
+				// Anthropic doesn't have a "none" tool_choice; omit tools instead
+				out.Tools = nil
+				out.ToolChoice = nil
+			case "required":
+				out.ToolChoice = map[string]string{"type": "any"}
+			}
+		case map[string]interface{}:
+			// OpenAI format: {"type": "function", "function": {"name": "..."}}
+			if fn, ok := tc["function"].(map[string]interface{}); ok {
+				if name, ok := fn["name"].(string); ok {
+					out.ToolChoice = map[string]string{"type": "tool", "name": name}
+				}
 			}
 		}
-		out.Messages = append(out.Messages, msg{Role: role, Content: parts})
+	}
+
+	// Convert messages
+	for _, m := range req.Messages {
+		role := string(m.Role)
+
+		// Handle tool result messages: Anthropic expects these as user messages
+		// with tool_result content blocks
+		if role == "tool" {
+			toolCallID := m.ToolCallID
+			var resultText string
+			for _, c := range m.Content {
+				if c.Type == "text" && c.Text != nil {
+					resultText += *c.Text
+				}
+			}
+			content := []interface{}{
+				claudeToolResultContent{
+					Type:      "tool_result",
+					ToolUseID: toolCallID,
+					Content:   resultText,
+				},
+			}
+			// Merge with previous user message if possible to avoid
+			// consecutive user messages (Anthropic rejects them)
+			if len(out.Messages) > 0 && out.Messages[len(out.Messages)-1].Role == "user" {
+				out.Messages[len(out.Messages)-1].Content = append(
+					out.Messages[len(out.Messages)-1].Content, content...)
+			} else {
+				out.Messages = append(out.Messages, msg{Role: "user", Content: content})
+			}
+			continue
+		}
+
+		if role == "assistant" {
+			var parts []interface{}
+			// Add text content
+			for _, c := range m.Content {
+				if c.Type == "text" && c.Text != nil {
+					parts = append(parts, claudeContent{Type: "text", Text: *c.Text})
+				}
+			}
+			// Add tool_use blocks from ToolCalls
+			for _, tc := range m.ToolCalls {
+				var input interface{}
+				if tc.Function.Arguments != "" {
+					if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil {
+						// If arguments aren't valid JSON, wrap as string
+						input = tc.Function.Arguments
+					}
+				} else {
+					input = map[string]interface{}{}
+				}
+				parts = append(parts, claudeToolUseContent{
+					Type:  "tool_use",
+					ID:    tc.ID,
+					Name:  tc.Function.Name,
+					Input: input,
+				})
+			}
+			if len(parts) > 0 {
+				out.Messages = append(out.Messages, msg{Role: "assistant", Content: parts})
+			}
+		} else {
+			// user or system → user
+			var parts []interface{}
+			for _, c := range m.Content {
+				if c.Type == "text" && c.Text != nil {
+					parts = append(parts, claudeContent{Type: "text", Text: *c.Text})
+				}
+			}
+			if len(parts) > 0 {
+				out.Messages = append(out.Messages, msg{Role: "user", Content: parts})
+			}
+		}
 	}
 	return out, nil
 }
@@ -180,11 +307,43 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
-	var text string
-	if len(out.Content) > 0 {
-		text = out.Content[0].Text
+
+	var parts []gw.ContentPart
+	var toolCalls []gw.ToolCall
+	for _, block := range out.Content {
+		switch block.Type {
+		case "text":
+			if block.Text != "" {
+				parts = append(parts, gw.Text(block.Text))
+			}
+		case "tool_use":
+			args := string(block.Input)
+			if args == "null" || args == "" {
+				args = "{}"
+			}
+			toolCalls = append(toolCalls, gw.ToolCall{
+				ID:   block.ID,
+				Type: "function",
+				Function: gw.ToolCallFunction{
+					Name:      block.Name,
+					Arguments: args,
+				},
+			})
+		}
 	}
-	choice := gw.Choice{Index: 0, Message: gw.NewMessage(gw.RoleAssistant, gw.Text(text))}
+
+	finishReason := "stop"
+	if out.StopReason == "tool_use" {
+		finishReason = "tool_calls"
+	} else if out.StopReason == "max_tokens" {
+		finishReason = "length"
+	}
+
+	choice := gw.Choice{
+		Index:        0,
+		Message:      gw.Message{Role: gw.RoleAssistant, Content: parts, ToolCalls: toolCalls},
+		FinishReason: finishReason,
+	}
 	usage := gw.Usage{
 		PromptTokens:     out.Usage.InputTokens,
 		CompletionTokens: out.Usage.OutputTokens,
@@ -234,6 +393,17 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	var id, model string
 	var inputTokens, outputTokens int
 	var cacheReadInputTokens, cacheCreationInputTokens int
+	var stopReason string
+
+	// Track streaming tool calls: index → accumulated data
+	type streamingToolCall struct {
+		ID        string
+		Name      string
+		ArgsJSON  strings.Builder
+	}
+	var activeToolCalls []streamingToolCall
+	var currentBlockIndex int
+	var currentBlockIsToolUse bool
 
 	// Track initial input tokens from message_start
 	for {
@@ -284,23 +454,108 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 						}
 					}
 				}
+
+			case "content_block_start":
+				idx, _ := m["index"].(float64)
+				currentBlockIndex = int(idx)
+				currentBlockIsToolUse = false
+				if cb, ok := m["content_block"].(map[string]any); ok {
+					if cbType, _ := cb["type"].(string); cbType == "tool_use" {
+						currentBlockIsToolUse = true
+						tcID, _ := cb["id"].(string)
+						tcName, _ := cb["name"].(string)
+						// Ensure slice is large enough
+						for len(activeToolCalls) <= currentBlockIndex {
+							activeToolCalls = append(activeToolCalls, streamingToolCall{})
+						}
+						activeToolCalls[currentBlockIndex] = streamingToolCall{
+							ID:   tcID,
+							Name: tcName,
+						}
+					}
+				}
+
 			case "content_block_delta":
 				if delta, ok := m["delta"].(map[string]any); ok {
-					if deltaType, _ := delta["type"].(string); deltaType == "text_delta" {
+					deltaType, _ := delta["type"].(string)
+					switch deltaType {
+					case "text_delta":
 						if txt, ok := delta["text"].(string); ok && txt != "" {
 							d := gw.ChoiceDelta{Index: 0, Delta: gw.NewMessage(gw.RoleAssistant, gw.Text(txt))}
 							if err := onChunk(gw.NewChatChunk(id, firstNonEmpty(model, req.Model), []gw.ChoiceDelta{d})); err != nil {
 								return err
 							}
 						}
+					case "input_json_delta":
+						if partialJSON, ok := delta["partial_json"].(string); ok {
+							idx, _ := m["index"].(float64)
+							i := int(idx)
+							if i < len(activeToolCalls) {
+								activeToolCalls[i].ArgsJSON.WriteString(partialJSON)
+							}
+						}
 					}
 				}
+
+			case "content_block_stop":
+				// If a tool_use block just finished, emit it as a streaming delta
+				if currentBlockIsToolUse && currentBlockIndex < len(activeToolCalls) {
+					tc := activeToolCalls[currentBlockIndex]
+					args := tc.ArgsJSON.String()
+					if args == "" {
+						args = "{}"
+					}
+					d := gw.ChoiceDelta{
+						Index: 0,
+						Delta: gw.Message{
+							Role: gw.RoleAssistant,
+							ToolCalls: []gw.ToolCall{{
+								ID:   tc.ID,
+								Type: "function",
+								Function: gw.ToolCallFunction{
+									Name:      tc.Name,
+									Arguments: args,
+								},
+							}},
+						},
+					}
+					if err := onChunk(gw.NewChatChunk(id, firstNonEmpty(model, req.Model), []gw.ChoiceDelta{d})); err != nil {
+						return err
+					}
+					currentBlockIsToolUse = false
+				}
+
 			case "message_delta":
+				// Extract stop_reason
+				if deltaObj, ok := m["delta"].(map[string]any); ok {
+					if sr, ok := deltaObj["stop_reason"].(string); ok {
+						stopReason = sr
+					}
+				}
+
 				// Extract usage from message_delta (includes output_tokens)
 				if usageData, ok := m["usage"].(map[string]any); ok {
 					if v, ok := usageData["output_tokens"].(float64); ok {
 						outputTokens = int(v)
 					}
+				}
+
+				// Determine finish reason
+				finishReason := "stop"
+				if stopReason == "tool_use" {
+					finishReason = "tool_calls"
+				} else if stopReason == "max_tokens" {
+					finishReason = "length"
+				}
+
+				// Send finish reason chunk
+				finishDelta := gw.ChoiceDelta{
+					Index:        0,
+					Delta:        gw.Message{Role: gw.RoleAssistant},
+					FinishReason: finishReason,
+				}
+				if err := onChunk(gw.NewChatChunk(id, firstNonEmpty(model, req.Model), []gw.ChoiceDelta{finishDelta})); err != nil {
+					return err
 				}
 
 				// Send a final chunk with usage data if available

@@ -355,6 +355,56 @@ func (a *App) GetBranch(ctx context.Context, installationID int64, owner, repo, 
 	return &b, nil
 }
 
+// TreeEntry represents a single node in a GitHub git tree.
+type TreeEntry struct {
+	Path string `json:"path"`
+	Mode string `json:"mode"`
+	Type string `json:"type"` // "blob" or "tree"
+	Size int64  `json:"size"`
+	SHA  string `json:"sha"`
+}
+
+// ListTree fetches the full recursive git tree for a repo at the given ref (branch/tag/SHA).
+// Returns a flat list of all files and directories.
+func (a *App) ListTree(ctx context.Context, installationID int64, owner, repo, ref string) ([]TreeEntry, error) {
+	token, err := a.GetInstallationToken(ctx, installationID)
+	if err != nil {
+		return nil, err
+	}
+
+	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/git/trees/%s?recursive=1", owner, repo, ref)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("github: failed to create list tree request: %w", err)
+	}
+	req.Header.Set("Authorization", "token "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("github: failed to list tree: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("github: list tree failed (status %d): %s", resp.StatusCode, string(body))
+	}
+
+	var result struct {
+		SHA       string      `json:"sha"`
+		Tree      []TreeEntry `json:"tree"`
+		Truncated bool        `json:"truncated"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("github: failed to decode tree response: %w", err)
+	}
+
+	return result.Tree, nil
+}
+
 // containsInsensitive checks if s contains substr (case-insensitive).
 func containsInsensitive(s, substr string) bool {
 	if substr == "" {

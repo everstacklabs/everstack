@@ -1,22 +1,28 @@
 import { type ActionGroup } from '@/components/layout/topbar/types'
-import { Code } from '@everstack/ui/icons'
 
 export const GatewayMcpGatewayActions: ActionGroup[] = [
     {
         title: 'MCP Gateway',
         actions: [
             {
+                type: 'search',
+                key: 'search-mcp',
+                label: 'Search',
+                searchParam: 'search',
+                placeholder: 'Search servers or tools...',
+                debounceMs: 300,
+            },
+        ],
+    },
+    {
+        actions: [
+            {
                 type: 'button',
-                key: 'edit-gateway-mcp-gateway',
-                label: 'Edit MCP Gateway',
-                icon: Code,
+                key: 'register-mcp-server',
+                label: 'Register Server',
                 variant: 'default',
-                onClick: () => () => {
-                    // TODO: Implement edit profile functionality
-                    console.log('Edit gateway config clicked')
-                },
-            }
-        ]
-    }
+                onClick: (setDialogOpen: (open: boolean) => void) => () => setDialogOpen(true),
+            },
+        ],
+    },
 ]
-

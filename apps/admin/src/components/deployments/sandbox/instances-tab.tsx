@@ -1,9 +1,42 @@
+import { useState } from 'react'
 import { useSandboxInstances, useDestroySandbox, useRecreateSandbox, useStopSandbox, useReviveSandbox, useTerminateSandbox } from '@/hooks/deployments/use-sandbox'
+import { useSandboxSSHInfo } from '@/hooks/deployments/use-sandbox-ssh'
 import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import type { SandboxInstance } from '@/server/sandbox'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { useNavigate } from '@tanstack/react-router'
+
+function SSHCell({ sandboxId }: { sandboxId: string }) {
+    const { data: sshInfo, isLoading } = useSandboxSSHInfo(sandboxId)
+    const [copied, setCopied] = useState(false)
+
+    if (isLoading) return <span className="text-xs text-white/20">...</span>
+    if (!sshInfo?.enabled) return <span className="text-xs text-white/20">--</span>
+
+    const connStr = sshInfo.connectionString ?? ''
+    // Extract just the user@host part for display (e.g., "calm-lark@localhost")
+    const match = connStr.match(/ssh\s+(\S+@\S+)/)
+    const shortLabel = match?.[1] ?? connStr
+
+    const handleCopy = () => {
+        navigator.clipboard.writeText(connStr)
+        setCopied(true)
+        toast.success('SSH command copied')
+        setTimeout(() => setCopied(false), 2000)
+    }
+
+    return (
+        <button
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs font-mono bg-brand-main-700/40 text-brand-secondary-400 hover:text-brand-secondary-300 hover:bg-brand-main-700/70 transition-colors max-w-full"
+            title={connStr}
+        >
+            <span className="truncate">{shortLabel}</span>
+            <Iconify.Icon icon={copied ? 'heroicons:check' : 'heroicons:clipboard-document'} className="size-3.5 shrink-0" />
+        </button>
+    )
+}
 
 const STATUS_STYLES: Record<string, string> = {
     pending: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
@@ -63,6 +96,15 @@ export function InstancesTab() {
 
     const columns: ColumnConfig<SandboxInstance>[] = [
         {
+            id: 'image',
+            header: 'Image',
+            width: 180,
+            minWidth: 120,
+            render: (inst) => (
+                <span className="text-sm text-white/70">{inst.image}</span>
+            ),
+        },
+        {
             id: 'name',
             header: 'Name',
             width: 150,
@@ -70,17 +112,6 @@ export function InstancesTab() {
             render: (inst) => (
                 <span className="text-sm text-white/80">
                     {inst.name?.trim() || '--'}
-                </span>
-            ),
-        },
-        {
-            id: 'id',
-            header: 'ID',
-            width: 150,
-            minWidth: 120,
-            render: (inst) => (
-                <span className="font-mono text-xs text-white/80" title={inst.id}>
-                    {inst.id.length > 12 ? inst.id.slice(0, 12) + '...' : inst.id}
                 </span>
             ),
         },
@@ -96,38 +127,38 @@ export function InstancesTab() {
             ),
         },
         {
-            id: 'image',
-            header: 'Image',
-            width: 180,
-            minWidth: 120,
-            render: (inst) => (
-                <span className="text-sm text-white/70">{inst.image}</span>
-            ),
-        },
-        {
             id: 'status',
             header: 'Status',
-            width: 140,
-            minWidth: 100,
+            width: 110,
+            minWidth: 90,
             render: (inst) => {
                 const lifecycle = inst.lifecycleState
                 if (lifecycle && lifecycle !== 'running') {
                     return (
-                        <div className="flex flex-col gap-0.5">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border ${LIFECYCLE_STYLES[lifecycle] ?? LIFECYCLE_STYLES.running}`}>
-                                {lifecycle}
-                            </span>
-                            {lifecycle === 'stopped' && inst.revivableUntil && (
-                                <span className="text-[10px] text-white/40" title={`Revivable until ${new Date(inst.revivableUntil).toLocaleString()}`}>
-                                    revivable: {formatTimeUntil(inst.revivableUntil)}
-                                </span>
-                            )}
-                        </div>
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border ${LIFECYCLE_STYLES[lifecycle] ?? LIFECYCLE_STYLES.running}`}>
+                            {lifecycle}
+                        </span>
                     )
                 }
                 return (
                     <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border ${STATUS_STYLES[inst.status] ?? STATUS_STYLES.stopped}`}>
                         {inst.status}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'revivable',
+            header: 'Revivable',
+            width: 100,
+            minWidth: 80,
+            render: (inst) => {
+                if (inst.lifecycleState !== 'stopped' || !inst.revivableUntil) {
+                    return <span className="text-xs text-white/20">--</span>
+                }
+                return (
+                    <span className="text-xs text-white/50" title={`Until ${new Date(inst.revivableUntil).toLocaleString()}`}>
+                        {formatTimeUntil(inst.revivableUntil)}
                     </span>
                 )
             },
@@ -140,6 +171,18 @@ export function InstancesTab() {
             render: (inst) => (
                 <span className="text-sm text-white/60">{inst.backend}</span>
             ),
+        },
+        {
+            id: 'ssh',
+            header: 'SSH',
+            width: 160,
+            minWidth: 120,
+            render: (inst) => {
+                const lifecycle = inst.lifecycleState ?? ''
+                const isRunning = lifecycle === 'running' || (!lifecycle && inst.status === 'running')
+                if (!isRunning) return <span className="text-xs text-white/20">--</span>
+                return <SSHCell sandboxId={inst.id} />
+            },
         },
         {
             id: 'createdAt',
@@ -164,6 +207,7 @@ export function InstancesTab() {
                 const isRunning = lifecycle === 'running' || (!lifecycle && inst.status === 'running')
                 const isStopped = lifecycle === 'stopped'
                 const isFailed = lifecycle === 'failed'
+                const isTerminated = lifecycle === 'terminated'
                 const isIntermediate = ['stopping', 'reviving', 'terminating'].includes(lifecycle)
 
                 return (
@@ -188,8 +232,8 @@ export function InstancesTab() {
                                 <Iconify.Icon icon="heroicons:document-text" className="size-4" />
                             </button>
                         )}
-                        {/* Stop — only when running */}
-                        {isRunning && (
+                        {/* Stop — only when running with lifecycle */}
+                        {isRunning && lifecycle === 'running' && (
                             <button
                                 onClick={() =>
                                     stopMutation.mutate(inst.id, {
@@ -234,6 +278,22 @@ export function InstancesTab() {
                                 title="Terminate (permanent)"
                             >
                                 <Iconify.Icon icon="heroicons:x-circle" className="size-4" />
+                            </button>
+                        )}
+                        {/* Delete record — only for terminated sandboxes */}
+                        {isTerminated && (
+                            <button
+                                onClick={() =>
+                                    terminateMutation.mutate(inst.id, {
+                                        onSuccess: () => toast.success('Sandbox record deleted'),
+                                        onError: (e) => toast.error(`Failed to delete: ${e.message}`),
+                                    })
+                                }
+                                disabled={terminateMutation.isPending}
+                                className="p-1 rounded text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+                                title="Delete record"
+                            >
+                                <Iconify.Icon icon="heroicons:trash" className="size-4" />
                             </button>
                         )}
                         {/* Legacy recreate — only for non-lifecycle stopped/failed */}

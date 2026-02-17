@@ -28,6 +28,21 @@ enum TurnStatus {
   TURN_STATUS_FAILED = 4;
 }
 
+// AgentMode controls whether an agent is user-facing or delegation-only.
+enum AgentMode {
+  AGENT_MODE_UNSPECIFIED = 0;
+  AGENT_MODE_PRIMARY = 1;
+  AGENT_MODE_SUBAGENT = 2;
+}
+
+// TaskPermissionMode controls delegation behavior for task/spawn execution.
+enum TaskPermissionMode {
+  TASK_PERMISSION_MODE_UNSPECIFIED = 0;
+  TASK_PERMISSION_MODE_ASK = 1;
+  TASK_PERMISSION_MODE_ALWAYS = 2;
+  TASK_PERMISSION_MODE_DENY = 3;
+}
+
 // AgentDefinition is the blueprint/config for an agent.
 message AgentDefinition {
   string id = 1;
@@ -43,6 +58,14 @@ message AgentDefinition {
   bool enabled = 11;
   google.protobuf.Timestamp created_at = 12;
   google.protobuf.Timestamp updated_at = 13;
+  AgentMode mode = 14;
+  optional int32 max_steps = 15;
+  TaskPermissionMode task_permission_mode = 16;
+  bool hidden = 17;
+  optional string color = 18;
+  optional string working_directory = 19;
+  optional string mention_alias = 20;
+  AgentExecutionPolicy execution_policy = 21;
 }
 
 // AgentSession is an execution instance of an agent.
@@ -87,6 +110,13 @@ message ToolCallResult {
   string error = 5;
 }
 
+// AgentExecutionPolicy is a typed policy container for runtime controls.
+message AgentExecutionPolicy {
+  TaskPermissionMode task_permission_mode = 1;
+  optional int32 max_steps = 2;
+  optional string working_directory = 3;
+}
+
 // --- Agent CRUD ---
 
 message CreateAgentRequest {
@@ -99,6 +129,14 @@ message CreateAgentRequest {
   optional google.protobuf.Struct config = 7;
   optional int32 max_turns = 8;
   optional int32 max_tool_calls_per_turn = 9;
+  AgentMode mode = 10;
+  optional int32 max_steps = 11;
+  TaskPermissionMode task_permission_mode = 12;
+  optional bool hidden = 13;
+  optional string color = 14;
+  optional string working_directory = 15;
+  optional string mention_alias = 16;
+  AgentExecutionPolicy execution_policy = 17;
 }
 
 message CreateAgentResponse {
@@ -119,6 +157,8 @@ message ListAgentsRequest {
   optional bool enabled = 2;
   optional int32 limit = 3;
   optional int32 offset = 4;
+  bool include_hidden = 5;
+  AgentMode mode = 6;
 }
 
 message ListAgentsResponse {
@@ -138,6 +178,14 @@ message UpdateAgentRequest {
   optional int32 max_turns = 9;
   optional int32 max_tool_calls_per_turn = 10;
   optional bool enabled = 11;
+  optional AgentMode mode = 12;
+  optional int32 max_steps = 13;
+  optional TaskPermissionMode task_permission_mode = 14;
+  optional bool hidden = 15;
+  optional string color = 16;
+  optional string working_directory = 17;
+  optional string mention_alias = 18;
+  AgentExecutionPolicy execution_policy = 19;
 }
 
 message UpdateAgentResponse {
@@ -152,6 +200,28 @@ message DeleteAgentRequest {
 message DeleteAgentResponse {
   bool success = 1;
   string message = 2;
+}
+
+message ImportAgentFromOpencodeRequest {
+  string tenant_id = 1;
+  string opencode_agent_json = 2;
+  bool dry_run = 3;
+}
+
+message ImportAgentFromOpencodeResponse {
+  bool valid = 1;
+  repeated string warnings = 2;
+  AgentDefinition agent = 3;
+}
+
+message ExportAgentToOpencodeRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message ExportAgentToOpencodeResponse {
+  string opencode_agent_json = 1;
+  repeated string warnings = 2;
 }
 
 // --- Session Management ---

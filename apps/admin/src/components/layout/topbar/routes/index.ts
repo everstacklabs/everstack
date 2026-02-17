@@ -21,7 +21,8 @@ export const routeActions: RouteActions = {
     },
     '/settings': {
         "/events": SettingsEventsActions,
-        "/integrations": IntegrationsActions
+        "/integrations": IntegrationsActions,
+        "/ssh-keys": SettingsSSHKeysActions,
     },
     '/license': {
     },
@@ -30,7 +31,7 @@ export const routeActions: RouteActions = {
     },
     '/gateway': {
         "/config": GatewayConfigActions,
-        "/mcp-gateway": GatewayMcpGatewayActions,
+        "/mcp": GatewayMcpGatewayActions,
     },
     '/deployments': {
         "/functions": DeploymentsFunctionsActions,

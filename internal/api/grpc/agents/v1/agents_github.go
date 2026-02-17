@@ -2,8 +2,12 @@ package v1
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"path"
+	"strconv"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -259,6 +263,171 @@ func (s *Server) resolveGitHubAppForTenant(ctx context.Context, tenantID string)
 		return s.githubApp, nil
 	}
 	return nil, ErrGitHubNotConfigured
+}
+
+// handleListGitHubRepoTree handles GET /v1/integrations/github/tree
+// Query params: installation_id, owner, repo, ref (branch/SHA), path (optional dir filter),
+// search (optional substring search across all file paths).
+// Returns the same format as the sandbox file listing for frontend compatibility.
+func (s *Server) handleListGitHubRepoTree(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	tenantID := r.Header.Get("x-tenant-id")
+	if tenantID == "" {
+		http.Error(w, `{"error":"tenant_id required"}`, http.StatusBadRequest)
+		return
+	}
+
+	installationIDStr := r.URL.Query().Get("installation_id")
+	owner := r.URL.Query().Get("owner")
+	repo := r.URL.Query().Get("repo")
+	ref := r.URL.Query().Get("ref")
+	filterPath := r.URL.Query().Get("path")
+	searchQuery := r.URL.Query().Get("search")
+
+	if installationIDStr == "" || owner == "" || repo == "" {
+		http.Error(w, `{"error":"installation_id, owner, and repo are required"}`, http.StatusBadRequest)
+		return
+	}
+
+	installationID, err := strconv.ParseInt(installationIDStr, 10, 64)
+	if err != nil {
+		http.Error(w, `{"error":"invalid installation_id"}`, http.StatusBadRequest)
+		return
+	}
+
+	if ref == "" {
+		ref = "HEAD"
+	}
+
+	// Verify installation belongs to tenant
+	if s.githubStore != nil {
+		if _, err := s.githubStore.GetInstallationForTenant(r.Context(), tenantID, installationID); err != nil {
+			http.Error(w, `{"error":"installation not found"}`, http.StatusNotFound)
+			return
+		}
+	}
+
+	appClient, err := s.resolveGitHubAppForTenant(r.Context(), tenantID)
+	if err != nil {
+		http.Error(w, `{"error":"github not configured"}`, http.StatusServiceUnavailable)
+		return
+	}
+
+	tree, err := appClient.ListTree(r.Context(), installationID, owner, repo, ref)
+	if err != nil {
+		logger.WithFields("installation_id", installationID, "owner", owner, "repo", repo, "error", err.Error()).
+			Error("github: failed to list tree")
+		http.Error(w, `{"error":"failed to list repository tree"}`, http.StatusInternalServerError)
+		return
+	}
+
+	// Convert to sandbox-compatible file format.
+	type fileEntry struct {
+		Name  string `json:"name"`
+		Path  string `json:"path"`
+		Size  int64  `json:"size"`
+		IsDir bool   `json:"isDir"`
+	}
+
+	var files []fileEntry
+
+	if searchQuery != "" {
+		// Search mode: case-insensitive substring match on full path, return flat list.
+		needle := strings.ToLower(searchQuery)
+		const maxResults = 50
+		for _, entry := range tree {
+			if len(files) >= maxResults {
+				break
+			}
+			if !strings.Contains(strings.ToLower(entry.Path), needle) {
+				continue
+			}
+			files = append(files, fileEntry{
+				Name:  path.Base(entry.Path),
+				Path:  "/" + entry.Path,
+				Size:  entry.Size,
+				IsDir: entry.Type == "tree",
+			})
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"search": searchQuery,
+			"files":  files,
+		})
+		return
+	}
+
+	// Browse mode: optionally filtered by path prefix.
+	// If filterPath is set, only return direct children of that directory.
+	filterPath = strings.TrimPrefix(filterPath, "/")
+	filterPath = strings.TrimSuffix(filterPath, "/")
+
+	seen := make(map[string]bool)
+
+	for _, entry := range tree {
+		entryPath := entry.Path
+
+		if filterPath != "" {
+			// Only include direct children of the filter path
+			if !strings.HasPrefix(entryPath, filterPath+"/") {
+				continue
+			}
+			rel := strings.TrimPrefix(entryPath, filterPath+"/")
+			// Direct child = no more slashes
+			if strings.Contains(rel, "/") {
+				// This is a nested entry. Extract the immediate child directory name.
+				dirName := strings.SplitN(rel, "/", 2)[0]
+				dirPath := filterPath + "/" + dirName
+				if !seen[dirPath] {
+					seen[dirPath] = true
+					files = append(files, fileEntry{
+						Name:  dirName,
+						Path:  "/" + dirPath,
+						IsDir: true,
+					})
+				}
+				continue
+			}
+			// Direct child file or explicit tree node — deduplicate
+			if seen[entryPath] {
+				continue
+			}
+			seen[entryPath] = true
+		} else {
+			// Top-level: only direct children (no slashes in path)
+			if strings.Contains(entryPath, "/") {
+				dirName := strings.SplitN(entryPath, "/", 2)[0]
+				if !seen[dirName] {
+					seen[dirName] = true
+					files = append(files, fileEntry{
+						Name:  dirName,
+						Path:  "/" + dirName,
+						IsDir: true,
+					})
+				}
+				continue
+			}
+			// Direct child at root — deduplicate
+			if seen[entryPath] {
+				continue
+			}
+			seen[entryPath] = true
+		}
+
+		isDir := entry.Type == "tree"
+		files = append(files, fileEntry{
+			Name:  path.Base(entryPath),
+			Path:  "/" + entryPath,
+			Size:  entry.Size,
+			IsDir: isDir,
+		})
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"path":  "/" + filterPath,
+		"files": files,
+	})
 }
 
 // installationToProto converts a store Installation to a proto GitHubInstallation.

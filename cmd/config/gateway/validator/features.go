@@ -19,6 +19,14 @@ type FeaturesConfig struct {
 
 	// Sandbox backend configuration
 	Sandbox SandboxFeaturesConfig `mapstructure:"sandbox"`
+
+	// MCP gateway feature flag
+	McpGateway McpGatewayFeaturesConfig `mapstructure:"mcp_gateway"`
+}
+
+// McpGatewayFeaturesConfig configures the MCP gateway feature.
+type McpGatewayFeaturesConfig struct {
+	Enabled bool `mapstructure:"enabled"`
 }
 
 // EdgeFeaturesConfig configures edge-distributed feature flags via Cloudflare KV
@@ -383,6 +391,9 @@ type SandboxFeaturesConfig struct {
 	// Port exposure configuration
 	PortExposure SandboxPortExposureConfig `mapstructure:"port_exposure"`
 
+	// SSH proxy configuration
+	SSH SandboxSSHConfig `mapstructure:"ssh"`
+
 	// Global resource limits (applied regardless of backend)
 	DefaultImage   string   `mapstructure:"default_image"`
 	AllowedImages  []string `mapstructure:"allowed_images"`
@@ -391,6 +402,17 @@ type SandboxFeaturesConfig struct {
 	MaxDiskMB      int64    `mapstructure:"max_disk_mb"`
 	MaxTimeoutSecs int      `mapstructure:"max_timeout_seconds"`
 	DNSServers     []string `mapstructure:"dns_servers"`
+}
+
+// SandboxSSHConfig configures the SSH proxy for sandbox access.
+type SandboxSSHConfig struct {
+	// ListenAddr is the address the SSH proxy listens on (e.g., ":2223").
+	// Default: ":2222". Set to "disabled" to disable the SSH proxy.
+	ListenAddr string `mapstructure:"listen_addr"`
+
+	// Host is the hostname advertised to clients for SSH connections.
+	// Default: "localhost".
+	Host string `mapstructure:"host"`
 }
 
 // SandboxPortExposureConfig configures subdomain-based port exposure for sandboxes.

@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react'
+import { X } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
@@ -23,12 +24,12 @@ function getTtlOptionsForTier(tier: string): TtlOption[] {
 // Fallback templates used when the API is unavailable (e.g. backend not yet rebuilt).
 // Mirrors the server-side TemplateCatalog in internal/sandbox/templates.go.
 const FALLBACK_TEMPLATES: SandboxTemplate[] = [
-    { id: 'tpl_node', name: 'Node.js', slug: 'node', description: 'JavaScript/TypeScript runtime', icon: 'simple-icons:nodedotjs', iconColor: '#5FA04E', image: 'node:24-slim', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'deny', workDir: '/workspace' },
-    { id: 'tpl_deno', name: 'Deno', slug: 'deno', description: 'Secure TypeScript runtime', icon: 'simple-icons:deno', iconColor: '#70FFAF', image: 'denoland/deno:latest', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'deny', workDir: '/workspace' },
-    { id: 'tpl_python', name: 'Python', slug: 'python', description: 'Python 3 with pip', icon: 'simple-icons:python', iconColor: '#3776AB', image: 'python:3.12-slim', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'deny', workDir: '/workspace' },
-    { id: 'tpl_rust', name: 'Rust', slug: 'rust', description: 'Rust with cargo', icon: 'simple-icons:rust', iconColor: '#DEA584', image: 'rust:1-slim', cpuLimit: 2, memoryMb: 1024, diskMb: 2048, timeoutSeconds: 600, networkMode: 'deny', workDir: '/workspace' },
-    { id: 'tpl_go', name: 'Go', slug: 'go', description: 'Go with modules', icon: 'simple-icons:go', iconColor: '#00ADD8', image: 'golang:1.23-bookworm', cpuLimit: 2, memoryMb: 1024, diskMb: 2048, timeoutSeconds: 600, networkMode: 'deny', workDir: '/workspace' },
-    { id: 'tpl_ubuntu', name: 'Ubuntu', slug: 'ubuntu', description: 'General-purpose Linux', icon: 'simple-icons:ubuntu', iconColor: '#E95420', image: 'ubuntu:24.04', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'deny', workDir: '/workspace' },
+    { id: 'tpl_node', name: 'Node.js', slug: 'node', description: 'JavaScript/TypeScript runtime', icon: 'simple-icons:nodedotjs', iconColor: '#5FA04E', image: 'node:24-slim', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/workspace' },
+    { id: 'tpl_deno', name: 'Deno', slug: 'deno', description: 'Secure TypeScript runtime', icon: 'simple-icons:deno', iconColor: '#70FFAF', image: 'denoland/deno:latest', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/workspace' },
+    { id: 'tpl_python', name: 'Python', slug: 'python', description: 'Python 3 with pip', icon: 'simple-icons:python', iconColor: '#3776AB', image: 'python:3.12-slim', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/workspace' },
+    { id: 'tpl_rust', name: 'Rust', slug: 'rust', description: 'Rust with cargo', icon: 'simple-icons:rust', iconColor: '#DEA584', image: 'rust:1-slim', cpuLimit: 2, memoryMb: 1024, diskMb: 2048, timeoutSeconds: 600, networkMode: 'whitelist', workDir: '/workspace' },
+    { id: 'tpl_go', name: 'Go', slug: 'go', description: 'Go with modules', icon: 'simple-icons:go', iconColor: '#00ADD8', image: 'golang:1.23-bookworm', cpuLimit: 2, memoryMb: 1024, diskMb: 2048, timeoutSeconds: 600, networkMode: 'whitelist', workDir: '/workspace' },
+    { id: 'tpl_ubuntu', name: 'Ubuntu', slug: 'ubuntu', description: 'General-purpose Linux', icon: 'simple-icons:ubuntu', iconColor: '#E95420', image: 'ubuntu:24.04', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/workspace' },
 ]
 
 // Custom option appended to API templates
@@ -58,7 +59,9 @@ export function CreateSandboxPage() {
     const [cpuLimit, setCpuLimit] = useState(1)
     const [memoryMb, setMemoryMb] = useState(512)
     const [timeoutSeconds, setTimeoutSeconds] = useState(300)
-    const [networkMode, setNetworkMode] = useState('deny')
+    const [networkMode, setNetworkMode] = useState('whitelist')
+    const [allowedHosts, setAllowedHosts] = useState<string[]>([])
+    const [hostInput, setHostInput] = useState('')
     const [sshEnabled, setSshEnabled] = useState(false)
 
     const ttlOptions = useMemo(() => getTtlOptionsForTier(tier), [tier])
@@ -104,6 +107,7 @@ export function CreateSandboxPage() {
             memoryMb: memoryMb,
             timeoutSeconds: timeoutSeconds,
             networkMode: networkMode,
+            allowedHosts: networkMode === 'whitelist' && allowedHosts.length > 0 ? allowedHosts : undefined,
             idleRetentionSeconds: ttlOption?.seconds,
             name: sandboxName.trim() || undefined,
             sshEnabled: sshEnabled || undefined,

@@ -445,6 +445,38 @@ export function useSandboxFiles(
     })
 }
 
+/**
+ * Prefetch the sandbox root directory so file browsing is instant when the
+ * user opens the @ mention dropdown. Tries /repo first, then /workspace.
+ */
+export function usePrefetchSandboxFiles(sessionId: string | undefined) {
+    const queryClient = useQueryClient()
+
+    useEffect(() => {
+        if (!sessionId) return
+
+        const prefetch = async () => {
+            // Try /repo first (matches the dropdown's default root)
+            try {
+                await queryClient.fetchQuery({
+                    queryKey: [...SANDBOX_FILES_KEY, sessionId, '/repo'],
+                    queryFn: () => listSandboxFiles(sessionId, '/repo'),
+                    staleTime: 30_000,
+                })
+            } catch {
+                // /repo failed — prefetch /workspace as fallback
+                queryClient.prefetchQuery({
+                    queryKey: [...SANDBOX_FILES_KEY, sessionId, '/workspace'],
+                    queryFn: () => listSandboxFiles(sessionId, '/workspace'),
+                    staleTime: 30_000,
+                })
+            }
+        }
+
+        prefetch()
+    }, [sessionId, queryClient])
+}
+
 const SANDBOX_FILE_SEARCH_KEY = ['sandbox-file-search']
 
 export function useSandboxFileSearch(

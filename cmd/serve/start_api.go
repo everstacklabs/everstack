@@ -29,6 +29,7 @@ import (
 	functions "github.com/everstacklabs/everstack/internal/api/grpc/functions/v1"
 	gateway "github.com/everstacklabs/everstack/internal/api/grpc/gateway/v1"
 	logs "github.com/everstacklabs/everstack/internal/api/grpc/logs/v1"
+	mcpsvc "github.com/everstacklabs/everstack/internal/api/grpc/mcp/v1"
 	memorysvc "github.com/everstacklabs/everstack/internal/api/grpc/memory/v1"
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
@@ -51,6 +52,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/mcp"
 	"github.com/everstacklabs/everstack/internal/memory"
 	internalnet "github.com/everstacklabs/everstack/internal/net"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
@@ -473,7 +475,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// and SSE streams from the admin UI don't include API key headers.
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
-	var sandboxShellHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler http.Handler
+	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
 	var userInputHandler, stopTurnHandler http.Handler
 	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
@@ -520,6 +522,26 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
+
+	// Sandbox SSH info — registered directly on the gorilla mux to bypass
+	// API key validation middleware (CLI requests don't have same-origin headers).
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/ssh-info", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxSSHInfoHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+
+	// Sandbox shell by sandbox ID or name — allows CLI WebSocket shell access
+	// without needing to resolve a session ID first.
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/shell", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxShellByIDHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	})
 
 	// User input (ask_user) endpoint — registered directly on the gorilla mux
 	// to bypass API key validation (admin UI doesn't send API key headers).
@@ -909,11 +931,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		// Wire sandbox HTTP handlers (pre-registered on router before /v1 middleware chain)
 		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
+		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
 		sandboxLogsHandler = http.HandlerFunc(agentsServer.HandleSandboxLogsHTTP)
 		sandboxStatsHandler = http.HandlerFunc(agentsServer.HandleSandboxStatsHTTP)
 		sandboxEventsHandler = http.HandlerFunc(agentsServer.HandleSandboxEventsHTTP)
 		sandboxFilesHandler = http.HandlerFunc(agentsServer.HandleSandboxFilesHTTP)
 		sandboxFileSearchHandler = http.HandlerFunc(agentsServer.HandleSearchSandboxFilesHTTP)
+		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
 
 		// Configure max ports per sandbox
 		if sandboxCfg != nil && sandboxCfg.PortExposure.MaxPortsPerSandbox > 0 {
@@ -1037,49 +1061,80 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	// Initialize SSH proxy if configured
+	// Initialize SSH key store and proxy
 	{
-		sshListenAddr := os.Getenv("MF_SSH_LISTEN_ADDR")
-		sshHost := os.Getenv("MF_SSH_HOST")
+		// Always initialize SSH key store when database is available so
+		// users can manage their SSH keys regardless of whether the proxy is running.
+		if agentsDB != nil {
+			sshKeyStore := sshpkg.NewKeyStore(agentsDB)
+			agentsServer.SetSSHKeyStore(sshKeyStore)
 
-		if sshListenAddr != "" && sandboxMgr != nil && agentsDB != nil {
-			if sshHost == "" {
-				sshHost = "localhost"
-			}
+			// Start SSH proxy when sandboxes are enabled.
+			// Config priority: YAML > env var > default (:2222).
+			if sandboxMgr != nil {
+				sshListenAddr := ""
+				sshHost := ""
 
-			// Parse port from listen address
-			sshPort := 2222
-			if _, portStr, err := net.SplitHostPort(sshListenAddr); err == nil {
-				if p, pErr := strconv.Atoi(portStr); pErr == nil {
-					sshPort = p
+				// 1. Read from YAML config
+				if sandboxCfg != nil && sandboxCfg.SSH.ListenAddr != "" {
+					sshListenAddr = sandboxCfg.SSH.ListenAddr
 				}
-			}
+				if sandboxCfg != nil && sandboxCfg.SSH.Host != "" {
+					sshHost = sandboxCfg.SSH.Host
+				}
 
-			// Generate or load gateway host key
-			dataDir := os.Getenv("MF_SANDBOX_DATA_DIR")
-			if dataDir == "" {
-				dataDir = "/var/lib/everstack/sandboxes"
-			}
-			hostKeyPath := filepath.Join(dataDir, "ssh_gateway_host_ed25519_key")
+				// 2. Env vars override YAML
+				if v := os.Getenv("MF_SSH_LISTEN_ADDR"); v != "" {
+					sshListenAddr = v
+				}
+				if v := os.Getenv("MF_SSH_HOST"); v != "" {
+					sshHost = v
+				}
 
-			hostKeySigner, err := sshpkg.GenerateGatewayHostKey(hostKeyPath)
-			if err != nil {
-				logger.WithError(err).Error("ssh: failed to generate/load gateway host key")
-			} else {
-				sshKeyStore := sshpkg.NewKeyStore(agentsDB)
-				proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
-					ListenAddr:     sshListenAddr,
-					HostKeySigner:  hostKeySigner,
-					KeyStore:       sshKeyStore,
-					SandboxManager: sandboxMgr,
-				})
+				// 3. Defaults
+				if sshListenAddr == "" {
+					sshListenAddr = ":2222"
+				}
+				if sshHost == "" {
+					sshHost = "localhost"
+				}
 
-				if err := proxy.Start(); err != nil {
-					logger.WithError(err).Error("ssh: failed to start SSH proxy")
-				} else {
-					agentsServer.SetSSHConfig(sshKeyStore, proxy, sshHost, sshPort)
-					logger.WithFields("addr", sshListenAddr, "host", sshHost, "fingerprint", proxy.Fingerprint()).
-						Info("ssh: SSH proxy initialized")
+				if sshListenAddr != "disabled" {
+
+					// Parse port from listen address
+					sshPort := 2222
+					if _, portStr, err := net.SplitHostPort(sshListenAddr); err == nil {
+						if p, pErr := strconv.Atoi(portStr); pErr == nil {
+							sshPort = p
+						}
+					}
+
+					// Generate or load gateway host key
+					dataDir, err := resolveSandboxDataDir()
+					if err != nil {
+						logger.WithError(err).Error("ssh: failed to resolve writable sandbox data dir for gateway host key")
+					} else {
+						hostKeyPath := filepath.Join(dataDir, "ssh_gateway_host_ed25519_key")
+						hostKeySigner, err := sshpkg.GenerateGatewayHostKey(hostKeyPath)
+						if err != nil {
+							logger.WithError(err).Error("ssh: failed to generate/load gateway host key")
+						} else {
+							proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
+								ListenAddr:     sshListenAddr,
+								HostKeySigner:  hostKeySigner,
+								KeyStore:       sshKeyStore,
+								SandboxManager: sandboxMgr,
+							})
+
+							if err := proxy.Start(); err != nil {
+								logger.WithError(err).Error("ssh: failed to start SSH proxy")
+							} else {
+								agentsServer.SetSSHProxy(proxy, sshHost, sshPort)
+								logger.WithFields("addr", sshListenAddr, "host", sshHost, "fingerprint", proxy.Fingerprint()).
+									Info("ssh: SSH proxy initialized")
+							}
+						}
+					}
 				}
 			}
 		}
@@ -1215,6 +1270,28 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 			return err
 		}
+	}
+
+	// Register MCP Gateway gRPC service (Connect)
+	if agentsDB != nil {
+		mcpRegistry := mcp.NewRegistry(nil)
+		mcpHealth := mcp.NewHealthChecker(mcpRegistry, 30*time.Second, 5*time.Second, nil)
+		// Persist health status to DB on every background check
+		mcpHealth.SetOnHealthUpdate(func(serverID string, status mcp.HealthStatus) {
+			_, _ = agentsDB.ExecContext(ctx,
+				`UPDATE everstack.mcp_servers SET health_status = $1, health_last_check = NOW() WHERE id = $2`,
+				string(status), serverID,
+			)
+		})
+		mcpHealth.Start()
+		mcpServer := mcpsvc.CreateServer(ctx, agentsDB, mcpRegistry, mcpHealth)
+		if err := apis.RegisterService(ctx, mcpServer); err != nil {
+			return nil, err
+		}
+		// Register OAuth REST endpoints via the API router for correct priority
+		apis.HandleFunc("/mcp/oauth/initiate", mcpServer.HandleOAuthInitiate())
+		apis.HandleFunc("/mcp/oauth/callback", mcpServer.HandleOAuthCallback())
+		logger.Info("mcp: service registered")
 	}
 
 	// Register Events gRPC service (Connect)
@@ -1441,7 +1518,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// - GetPlans (replaces /api/v1/license/plans)
 	// - GetTrialStatus (replaces /api/v1/trial/status)
 
-	router.PathPrefix("/").Handler(ui.NewSPAHandler())
+	// SPA catch-all MUST be last — use a MatcherFunc to exclude known API paths
+	spaHandler := ui.NewSPAHandler()
+	router.PathPrefix("/").MatcherFunc(func(r *http.Request, rm *mux.RouteMatch) bool {
+		// Don't match paths handled by explicit routes (OAuth, webhooks, etc.)
+		p := r.URL.Path
+		return !strings.HasPrefix(p, "/mcp/oauth/")
+	}).Handler(spaHandler)
 
 	// Watch the config file and hot-reload gateway/features without restart
 	startConfigWatcher(ctx, configPath, gwServer)
@@ -1534,6 +1617,61 @@ func getEnvOrDefault(key, defaultVal string) string {
 		return v
 	}
 	return defaultVal
+}
+
+// resolveSandboxDataDir returns a writable sandbox data directory.
+// If MF_SANDBOX_DATA_DIR is set, it must be writable.
+// If not set, it falls back from /var/lib/everstack/sandboxes to a temp dir for local dev.
+func resolveSandboxDataDir() (string, error) {
+	const defaultDir = "/var/lib/everstack/sandboxes"
+	configuredDir := strings.TrimSpace(os.Getenv("MF_SANDBOX_DATA_DIR"))
+	dir := configuredDir
+	if dir == "" {
+		dir = defaultDir
+	}
+
+	ensureWritable := func(path string) error {
+		info, err := os.Stat(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				if mkErr := os.MkdirAll(path, 0755); mkErr != nil {
+					return mkErr
+				}
+				info, err = os.Stat(path)
+				if err != nil {
+					return err
+				}
+			} else {
+				return err
+			}
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("sandbox data dir is not a directory: %s", path)
+		}
+		f, err := os.CreateTemp(path, ".mf-writecheck-*")
+		if err != nil {
+			return err
+		}
+		name := f.Name()
+		_ = f.Close()
+		_ = os.Remove(name)
+		return nil
+	}
+
+	if err := ensureWritable(dir); err == nil {
+		return dir, nil
+	} else if configuredDir != "" {
+		return "", fmt.Errorf("sandbox data dir unavailable (%s): %w. Set MF_SANDBOX_DATA_DIR to a writable directory", dir, err)
+	}
+
+	fallback := filepath.Join(os.TempDir(), "everstack", "sandboxes")
+	if err := ensureWritable(fallback); err != nil {
+		return "", fmt.Errorf("sandbox data dir unavailable (%s) and fallback failed (%s): %w. Set MF_SANDBOX_DATA_DIR to a writable directory", dir, fallback, err)
+	}
+
+	logger.WithFields("from", dir, "to", fallback).
+		Warn("sandbox: default sandbox data dir unavailable, using temp fallback")
+	return fallback, nil
 }
 
 // initSandboxManager creates a sandbox manager backed by Docker or Kubernetes.

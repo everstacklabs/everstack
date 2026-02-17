@@ -81,6 +81,7 @@ func (p *Proxy) Start() error {
 
 	go func() {
 		defer close(p.done)
+		logger.Info("ssh proxy: accept loop running (v2)")
 		for {
 			conn, acceptErr := p.listener.Accept()
 			if acceptErr != nil {
@@ -92,6 +93,7 @@ func (p *Proxy) Start() error {
 					continue
 				}
 			}
+			logger.WithFields("remote", conn.RemoteAddr().String()).Info("ssh proxy: accepted TCP connection")
 			go p.handleConnection(ctx, conn)
 		}
 	}()
@@ -122,6 +124,8 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 	remoteAddr := netConn.RemoteAddr().String()
 	host, _, _ := net.SplitHostPort(remoteAddr)
 
+	logger.WithFields("remote", remoteAddr).Info("ssh proxy: new connection")
+
 	// Rate limit per IP
 	if !p.allowConnection(host) {
 		logger.WithFields("ip", host).Warn("ssh proxy: rate limited")
@@ -134,8 +138,11 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 	}
 	sshConfig.AddHostKey(p.config.HostKeySigner)
 
+	logger.WithFields("remote", remoteAddr).Debug("ssh proxy: starting handshake")
+
 	serverConn, chans, reqs, err := ssh.NewServerConn(netConn, sshConfig)
 	if err != nil {
+		logger.WithFields("remote", remoteAddr, "error", err.Error()).Warn("ssh proxy: handshake failed")
 		_ = netConn.Close()
 		return
 	}
@@ -144,8 +151,9 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 	// Discard global requests
 	go ssh.DiscardRequests(reqs)
 
-	sandboxID := serverConn.User()
-	logger.WithFields("sandbox_id", sandboxID, "remote", remoteAddr).Info("ssh proxy: authenticated")
+	// Use the resolved sandbox ID from auth (handles name-based login)
+	sandboxID := serverConn.Permissions.Extensions["sandbox_id"]
+	logger.WithFields("sandbox_id", sandboxID, "user", serverConn.User(), "remote", remoteAddr).Info("ssh proxy: authenticated")
 
 	for newChannel := range chans {
 		if newChannel.ChannelType() != "session" {
@@ -173,35 +181,40 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 }
 
 // publicKeyCallback authenticates the SSH connection.
-// Username = sandbox_id. Key must belong to a user with access to that sandbox.
+// Username can be a sandbox_id or sandbox name. Key must belong to a user with access.
 func (p *Proxy) publicKeyCallback(connMeta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-	sandboxID := connMeta.User()
+	idOrName := connMeta.User()
 	fingerprint := ssh.FingerprintSHA256(key)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// Look up sandbox to get tenant_id
-	inst, ok := p.config.SandboxManager.GetBySandboxID(sandboxID)
+	// Look up sandbox by ID or name
+	inst, ok := p.config.SandboxManager.GetBySandboxIDOrName(idOrName)
 	if !ok {
+		logger.WithFields("user", idOrName).Warn("ssh auth: sandbox not found")
 		return nil, fmt.Errorf("auth failed")
 	}
 
 	if inst.LifecycleState != "" && inst.LifecycleState != sandbox.LifecycleRunning {
+		logger.WithFields("user", idOrName, "sandbox_id", inst.ID, "lifecycle", inst.LifecycleState).Warn("ssh auth: sandbox not running")
 		return nil, fmt.Errorf("auth failed")
 	}
 
+	sandboxID := inst.ID
 	tenantID := inst.Config.TenantID
 
 	// Find key by fingerprint within tenant
 	sshKey, err := p.config.KeyStore.LookupKeyByFingerprint(ctx, tenantID, fingerprint)
 	if err != nil {
+		logger.WithFields("user", idOrName, "sandbox_id", sandboxID, "fingerprint", fingerprint, "error", err.Error()).Warn("ssh auth: key lookup failed")
 		return nil, fmt.Errorf("auth failed")
 	}
 
 	// Check ACL
 	hasAccess, err := p.config.KeyStore.CheckAccess(ctx, sandboxID, sshKey.UserID, tenantID)
 	if err != nil || !hasAccess {
+		logger.WithFields("user", idOrName, "sandbox_id", sandboxID, "user_id", sshKey.UserID, "has_access", hasAccess).Warn("ssh auth: access denied")
 		return nil, fmt.Errorf("auth failed")
 	}
 

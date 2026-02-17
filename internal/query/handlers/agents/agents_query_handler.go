@@ -28,6 +28,13 @@ type AgentDefinitionReadModel struct {
 	Config              []byte         `db:"config" json:"config"`
 	MaxTurns            int32          `db:"max_turns" json:"max_turns"`
 	MaxToolCallsPerTurn int32          `db:"max_tool_calls_per_turn" json:"max_tool_calls_per_turn"`
+	Mode                string         `db:"mode" json:"mode"`
+	MaxSteps            sql.NullInt32  `db:"max_steps" json:"max_steps"`
+	TaskPermissionMode  string         `db:"task_permission_mode" json:"task_permission_mode"`
+	Hidden              bool           `db:"hidden" json:"hidden"`
+	Color               sql.NullString `db:"color" json:"color"`
+	WorkingDirectory    sql.NullString `db:"working_directory" json:"working_directory"`
+	MentionAlias        sql.NullString `db:"mention_alias" json:"mention_alias"`
 	Enabled             bool           `db:"enabled" json:"enabled"`
 	CreatedAt           string         `db:"created_at" json:"created_at"`
 	UpdatedAt           string         `db:"updated_at" json:"updated_at"`
@@ -114,14 +121,23 @@ func (q GetAgentByIDQuery) Validate() error {
 // ListAgentsQuery retrieves all agents for a tenant.
 type ListAgentsQuery struct {
 	query.BaseQuery
-	TenantID string `json:"tenant_id"`
-	Enabled  *bool  `json:"enabled,omitempty"`
-	QLimit   int    `json:"limit,omitempty"`
-	QOffset  int    `json:"offset,omitempty"`
+	TenantID      string  `json:"tenant_id"`
+	Enabled       *bool   `json:"enabled,omitempty"`
+	IncludeHidden bool    `json:"include_hidden"`
+	Mode          *string `json:"mode,omitempty"`
+	QLimit        int     `json:"limit,omitempty"`
+	QOffset       int     `json:"offset,omitempty"`
 }
 
-func NewListAgentsQuery(tenantID string, enabled *bool, limit, offset int) *ListAgentsQuery {
-	return &ListAgentsQuery{TenantID: tenantID, Enabled: enabled, QLimit: limit, QOffset: offset}
+func NewListAgentsQuery(tenantID string, enabled *bool, includeHidden bool, mode *string, limit, offset int) *ListAgentsQuery {
+	return &ListAgentsQuery{
+		TenantID:      tenantID,
+		Enabled:       enabled,
+		IncludeHidden: includeHidden,
+		Mode:          mode,
+		QLimit:        limit,
+		QOffset:       offset,
+	}
 }
 
 func (q ListAgentsQuery) QueryType() string { return "ListAgents" }
@@ -245,6 +261,14 @@ func (h *ListAgentsQueryHandler) Handle(ctx context.Context, q query.Query) (int
 	if qry.Enabled != nil {
 		queryStr += fmt.Sprintf(" AND enabled = $%d", argIndex)
 		args = append(args, *qry.Enabled)
+		argIndex++
+	}
+	if !qry.IncludeHidden {
+		queryStr += " AND hidden = FALSE"
+	}
+	if qry.Mode != nil {
+		queryStr += fmt.Sprintf(" AND mode = $%d", argIndex)
+		args = append(args, *qry.Mode)
 		argIndex++
 	}
 

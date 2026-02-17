@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,20 +21,31 @@ import (
 // SandboxSessionContext provides shared state for all sandbox tool handlers
 // within a single agent session.
 type SandboxSessionContext struct {
-	Manager                *sandbox.SandboxManager
-	SessionID              string
-	TenantID               string
-	Config                 sandbox.SandboxConfig
-	Emitter                *agentrt.Emitter
-	PortExposureBaseDomain string // e.g., "sandbox.everstack.run"
-	PortExposureTLSEnabled bool
-	PortExposureListenPort string // e.g., "8443"; empty = default 80/443
+	Manager                 *sandbox.SandboxManager
+	SessionID               string
+	TenantID                string
+	Config                  sandbox.SandboxConfig
+	SessionStartedAt        time.Time
+	ExecutionMode           string
+	PersistenceMode         string
+	AllowedWorkingDirectory string
+	Emitter                 *agentrt.Emitter
+	PortExposureBaseDomain  string // e.g., "sandbox.everstack.run"
+	PortExposureTLSEnabled  bool
+	PortExposureListenPort  string // e.g., "8443"; empty = default 80/443
+
+	// Web tool configuration (passed from agents.go)
+	BraveAPIKey string       // Brave Search API key (empty = web search disabled)
+	HTTPClient  *http.Client // Shared HTTP client for web tools
 
 	// portURLs tracks URLs from explicitly exposed sandbox ports.
 	// Written by sandbox_expose_port and sandbox_shell auto-expose;
 	// read by the loop to announce "Available service URL(s)".
 	portURLsMu sync.Mutex
 	portURLs   map[string]struct{}
+
+	readyMetricMu      sync.Mutex
+	readyMetricEmitted bool
 }
 
 // AddPortURL records a sandbox port exposure URL.
@@ -90,6 +102,18 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 		&sandboxListPortsHandler{ctx: ctx},
 		&sandboxListTemplatesHandler{ctx: ctx},
 		&sandboxSetTemplateHandler{ctx: ctx},
+		// File tools (edit, grep, glob, patch)
+		&sandboxEditHandler{ctx: ctx},
+		&sandboxGrepHandler{ctx: ctx},
+		&sandboxGlobHandler{ctx: ctx},
+		&sandboxPatchHandler{ctx: ctx},
+		// Web fetch is always available (no API key needed)
+		newSandboxWebFetchHandler(ctx),
+	}
+
+	// Web search requires a Brave API key
+	if ctx.BraveAPIKey != "" {
+		handlers = append(handlers, newSandboxWebSearchHandler(ctx))
 	}
 
 	// If a repo is already configured on the session (from agent config / GitHub app
@@ -133,19 +157,69 @@ func ensureSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.I
 	}
 
 	if sctx.Emitter != nil {
+		data := map[string]interface{}{
+			"image":   inst.Config.Image,
+			"backend": inst.Backend,
+		}
+		if sctx.ExecutionMode != "" {
+			data["execution_mode"] = sctx.ExecutionMode
+		}
+		if sctx.PersistenceMode != "" {
+			data["persistence_mode"] = sctx.PersistenceMode
+		}
+		if !sctx.SessionStartedAt.IsZero() {
+			sctx.readyMetricMu.Lock()
+			if !sctx.readyMetricEmitted {
+				data["session_ready_ms"] = time.Since(sctx.SessionStartedAt).Milliseconds()
+				sctx.readyMetricEmitted = true
+			}
+			sctx.readyMetricMu.Unlock()
+		}
 		sctx.Emitter.Emit(agentrt.Event{
 			Type:      agentrt.EventSandboxReady,
 			SessionID: sctx.SessionID,
 			Timestamp: time.Now(),
 			SandboxID: inst.ID,
-			Data: map[string]interface{}{
-				"image":   inst.Config.Image,
-				"backend": inst.Backend,
-			},
+			Data:      data,
 		})
 	}
 
 	return inst, nil
+}
+
+func ensureRepoReadyIfNeeded(ctx context.Context, sctx *SandboxSessionContext, inst *sandbox.Instance, needed bool) (*sandbox.Instance, error) {
+	if !needed {
+		return inst, nil
+	}
+	if sctx.Manager == nil {
+		return inst, fmt.Errorf("sandbox manager not available")
+	}
+	repoReadyInst, cloneResult, err := sctx.Manager.EnsureRepoReady(ctx, sctx.SessionID)
+	if err != nil {
+		if sctx.Emitter != nil {
+			sctx.Emitter.Emit(agentrt.Event{
+				Type:      agentrt.EventSandboxError,
+				SessionID: sctx.SessionID,
+				Timestamp: time.Now(),
+				Error:     err.Error(),
+			})
+		}
+		return inst, err
+	}
+	if cloneResult != nil && cloneResult.Cloned && sctx.Emitter != nil {
+		sctx.Emitter.Emit(agentrt.Event{
+			Type:      agentrt.EventSandboxGitClone,
+			SessionID: sctx.SessionID,
+			Timestamp: time.Now(),
+			SandboxID: repoReadyInst.ID,
+			Data: map[string]interface{}{
+				"clone_duration_ms": cloneResult.DurationMs,
+				"clone_bytes_total": cloneResult.SizeBytes,
+				"clone_strategy":    cloneResult.Strategy,
+			},
+		})
+	}
+	return repoReadyInst, nil
 }
 
 // ============================================================================
@@ -244,6 +318,10 @@ func (h *sandboxExecuteHandler) Execute(ctx context.Context, args map[string]int
 	inst, err := ensureSandbox(ctx, h.ctx)
 	if err != nil {
 		return fmt.Sprintf("Failed to create sandbox: %s", err.Error()), nil
+	}
+	inst, err = ensureRepoReadyIfNeeded(ctx, h.ctx, inst, shouldEnsureRepoForScript(language, originalCode))
+	if err != nil {
+		return fmt.Sprintf("Failed to prepare repository: %s", err.Error()), nil
 	}
 
 	// Write code to temp file
@@ -370,7 +448,10 @@ func (h *sandboxShellHandler) Execute(ctx context.Context, args map[string]inter
 
 	workDir, _ := args["working_directory"].(string)
 	if workDir == "" {
-		workDir = "/workspace"
+		workDir = defaultWorkingDirectory(h.ctx.AllowedWorkingDirectory)
+	}
+	if errMsg := validateReadablePathWithConstraint(workDir, h.ctx.AllowedWorkingDirectory); errMsg != "" {
+		return "Error: " + errMsg, nil
 	}
 
 	timeout := 30
@@ -406,6 +487,10 @@ func (h *sandboxShellHandler) Execute(ctx context.Context, args map[string]inter
 	inst, err := ensureSandbox(ctx, h.ctx)
 	if err != nil {
 		return fmt.Sprintf("Failed to create sandbox: %s", err.Error()), nil
+	}
+	inst, err = ensureRepoReadyIfNeeded(ctx, h.ctx, inst, shouldEnsureRepoForShellCommand(originalCommand, workDir))
+	if err != nil {
+		return fmt.Sprintf("Failed to prepare repository: %s", err.Error()), nil
 	}
 
 	if h.ctx.Emitter != nil {
@@ -525,16 +610,8 @@ func (h *sandboxWriteFileHandler) Execute(ctx context.Context, args map[string]i
 		return "", fmt.Errorf("path and content are required")
 	}
 
-	// Defense-in-depth: deny writes to /repo (kernel-enforced read-only mount, but
-	// reject early with a clear error message rather than letting the EROFS surface).
-	cleanPath := filepath.Clean(path)
-	if strings.HasPrefix(cleanPath, "/repo") {
-		return "Error: /repo is a read-only mount and cannot be written to", nil
-	}
-
-	// Ensure path is within /workspace
-	if !strings.HasPrefix(cleanPath, "/workspace") && !strings.HasPrefix(cleanPath, "/tmp") {
-		return "Error: path must be under /workspace or /tmp", nil
+	if errMsg := validateWritablePathWithConstraint(path, h.ctx.AllowedWorkingDirectory); errMsg != "" {
+		return "Error: " + errMsg, nil
 	}
 
 	encoding, _ := args["encoding"].(string)
@@ -549,8 +626,12 @@ func (h *sandboxWriteFileHandler) Execute(ctx context.Context, args map[string]i
 		data = []byte(content)
 	}
 
-	if _, err := ensureSandbox(ctx, h.ctx); err != nil {
+	inst, err := ensureSandbox(ctx, h.ctx)
+	if err != nil {
 		return fmt.Sprintf("Failed to create sandbox: %s", err.Error()), nil
+	}
+	if _, err := ensureRepoReadyIfNeeded(ctx, h.ctx, inst, pathRequiresRepo(path)); err != nil {
+		return fmt.Sprintf("Failed to prepare repository: %s", err.Error()), nil
 	}
 
 	if err := h.ctx.Manager.WriteFile(ctx, h.ctx.SessionID, path, data); err != nil {
@@ -604,9 +685,16 @@ func (h *sandboxReadFileHandler) Execute(ctx context.Context, args map[string]in
 	if path == "" {
 		return "", fmt.Errorf("path is required")
 	}
+	if errMsg := validateReadablePathWithConstraint(path, h.ctx.AllowedWorkingDirectory); errMsg != "" {
+		return "Error: " + errMsg, nil
+	}
 
-	if _, err := ensureSandbox(ctx, h.ctx); err != nil {
+	inst, err := ensureSandbox(ctx, h.ctx)
+	if err != nil {
 		return fmt.Sprintf("Failed to create sandbox: %s", err.Error()), nil
+	}
+	if _, err := ensureRepoReadyIfNeeded(ctx, h.ctx, inst, pathRequiresRepo(path)); err != nil {
+		return fmt.Sprintf("Failed to prepare repository: %s", err.Error()), nil
 	}
 
 	data, err := h.ctx.Manager.ReadFile(ctx, h.ctx.SessionID, path)
@@ -658,14 +746,28 @@ func (h *sandboxListFilesHandler) Definition() gw.ToolDefinition {
 func (h *sandboxListFilesHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
 	path, _ := args["path"].(string)
 	if path == "" {
-		path = "/workspace"
+		path = defaultWorkingDirectory(h.ctx.AllowedWorkingDirectory)
 	}
+	if errMsg := validateReadablePathWithConstraint(path, h.ctx.AllowedWorkingDirectory); errMsg != "" {
+		return "Error: " + errMsg, nil
+	}
+	recursive, _ := args["recursive"].(bool)
 
-	if _, err := ensureSandbox(ctx, h.ctx); err != nil {
+	inst, err := ensureSandbox(ctx, h.ctx)
+	if err != nil {
 		return fmt.Sprintf("Failed to create sandbox: %s", err.Error()), nil
 	}
+	if _, err := ensureRepoReadyIfNeeded(ctx, h.ctx, inst, pathRequiresRepo(path)); err != nil {
+		return fmt.Sprintf("Failed to prepare repository: %s", err.Error()), nil
+	}
 
-	files, err := h.ctx.Manager.ListFiles(ctx, h.ctx.SessionID, path)
+	var files []sandbox.FileInfo
+	if recursive {
+		// Use SearchFiles with an empty query to list all files recursively.
+		files, err = h.ctx.Manager.SearchFiles(ctx, h.ctx.SessionID, path, "", 100)
+	} else {
+		files, err = h.ctx.Manager.ListFiles(ctx, h.ctx.SessionID, path)
+	}
 	if err != nil {
 		return fmt.Sprintf("Failed to list files: %s", err.Error()), nil
 	}
@@ -680,7 +782,12 @@ func (h *sandboxListFilesHandler) Execute(ctx context.Context, args map[string]i
 		if f.IsDir {
 			typeStr = "dir"
 		}
-		fmt.Fprintf(&sb, "[%s] %s (%d bytes)\n", typeStr, f.Path, f.Size)
+		// Strip /workspace prefix from displayed paths since it's the default sandbox directory.
+		displayPath := strings.TrimPrefix(f.Path, "/workspace")
+		if displayPath == "" {
+			displayPath = "/"
+		}
+		fmt.Fprintf(&sb, "[%s] %s (%d bytes)\n", typeStr, displayPath, f.Size)
 	}
 	return sb.String(), nil
 }
@@ -810,6 +917,10 @@ func shouldAutoDetachDevServer(command string) bool {
 }
 
 var gitCloneCommandPattern = regexp.MustCompile(`(?i)\bgit\s+clone\b`)
+var gitCommandPattern = regexp.MustCompile(`(?i)\bgit\s+`)
+var gitRepoCommandPattern = regexp.MustCompile(`(?i)\bgit\s+(status|add|commit|checkout|switch|branch|log|diff|merge|rebase|cherry-pick|reset|restore|stash|pull|push|fetch|rev-parse|show|tag|remote|submodule|worktree|clean|blame|bisect|describe)\b`)
+var gitNoRepoCommandPattern = regexp.MustCompile(`(?i)\bgit\s+(--version|version|help)\b`)
+var gitGlobalConfigPattern = regexp.MustCompile(`(?i)\bgit\s+config\s+--(global|system)\b`)
 
 func isManualGitCloneBlocked(cfg sandbox.SandboxConfig, language, command string) bool {
 	if strings.TrimSpace(cfg.GitRepoURL) == "" {
@@ -820,6 +931,44 @@ func isManualGitCloneBlocked(cfg sandbox.SandboxConfig, language, command string
 		return false
 	}
 	return gitCloneCommandPattern.MatchString(command)
+}
+
+func pathRequiresRepo(path string) bool {
+	clean := filepath.Clean(strings.TrimSpace(path))
+	return clean == "/repo" || strings.HasPrefix(clean, "/repo/")
+}
+
+func shouldEnsureRepoForScript(language, code string) bool {
+	lang := strings.ToLower(strings.TrimSpace(language))
+	if lang == "bash" || lang == "sh" || lang == "shell" {
+		return shouldEnsureRepoForShellCommand(code, "")
+	}
+	return strings.Contains(code, "/repo")
+}
+
+func shouldEnsureRepoForShellCommand(command, workDir string) bool {
+	if pathRequiresRepo(workDir) {
+		return true
+	}
+	c := strings.TrimSpace(command)
+	if c == "" {
+		return false
+	}
+	if strings.Contains(c, "/repo") {
+		return true
+	}
+	if !gitCommandPattern.MatchString(c) {
+		return false
+	}
+	if gitRepoCommandPattern.MatchString(c) {
+		return true
+	}
+	// Avoid cloning for git commands that are explicitly non-repository scoped.
+	if gitNoRepoCommandPattern.MatchString(c) || gitGlobalConfigPattern.MatchString(c) {
+		return false
+	}
+	// Conservative fallback: unknown git commands are treated as repo-scoped.
+	return true
 }
 
 func escapeForSingleQuotedShell(s string) string {

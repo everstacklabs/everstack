@@ -10,6 +10,7 @@ import {
     getSession,
     cancelSession,
     completeSession,
+    steerSession,
     listReviews,
     submitReview,
     type ListAgentsParams,
@@ -17,12 +18,14 @@ import {
     type UpdateAgentParams,
     type CreateSessionParams,
     type ListSessionsParams,
+    type SteerSessionParams,
     type ListReviewsParams,
     type SubmitReviewParams,
     type AgentDefinition,
     type AgentSession,
     type ApprovalReview,
     ApprovalReviewStatus,
+    AgentMode,
     SessionStatus,
 } from '@/server/agents'
 import type {
@@ -32,6 +35,7 @@ import type {
     CreateSessionResponse,
     CancelSessionResponse,
     CompleteSessionResponse,
+    SteerSessionResponse,
     SubmitReviewResponse,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { useSession } from '@/hooks/auth/use-auth'
@@ -51,17 +55,31 @@ function useOrganizationId(): string {
 
 export function useAgents(params: Omit<ListAgentsParams, 'tenantId'> = {}): UseQueryResult<AgentDefinition[], Error> {
     const orgId = useOrganizationId()
+    const enabledFilter = params.enabled
+    const limit = params.limit
+    const offset = params.offset
+    const includeHidden = params.includeHidden ?? false
+    const mode = params.mode ?? AgentMode.UNSPECIFIED
 
     return useQuery({
-        queryKey: [...AGENTS_QUERY_KEY, orgId, params],
+        queryKey: [...AGENTS_QUERY_KEY, orgId, enabledFilter ?? null, limit ?? null, offset ?? null, includeHidden, mode],
         queryFn: async () => {
-            const response = await listAgents({ ...params, tenantId: orgId })
+            const response = await listAgents({
+                tenantId: orgId,
+                enabled: enabledFilter,
+                limit,
+                offset,
+                includeHidden,
+                mode,
+            })
             return response.agents ?? []
         },
         enabled: !!orgId,
-        refetchOnWindowFocus: true,
-        refetchOnMount: true,
-        staleTime: 0,
+        refetchOnWindowFocus: false,
+        refetchOnMount: false,
+        staleTime: 30_000,
+        retry: false,
+        retryOnMount: false,
     })
 }
 
@@ -76,9 +94,10 @@ export function useAgent(id: string): UseQueryResult<AgentDefinition | undefined
             return response.agent
         },
         enabled: !!id && !!orgId,
-        refetchOnWindowFocus: true,
+        refetchOnWindowFocus: false,
         refetchOnMount: true,
-        staleTime: 0,
+        staleTime: 30_000,
+        retry: false,
     })
 }
 
@@ -149,9 +168,10 @@ export function useSession_(id: string): UseQueryResult<AgentSession | undefined
             return response.session
         },
         enabled: !!id && !!orgId,
-        refetchOnWindowFocus: true,
+        refetchOnWindowFocus: false,
         refetchOnMount: true,
-        staleTime: 0,
+        staleTime: 30_000,
+        retry: false,
     })
 
     // When the session is terminal but the loaded turns don't match
@@ -209,6 +229,18 @@ export function useCreateSession(): UseMutationResult<CreateSessionResponse, Err
 
     return useMutation({
         mutationFn: (params) => createSession({ ...params, tenantId: orgId }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY })
+        },
+    })
+}
+
+export function useSteerSession(): UseMutationResult<SteerSessionResponse, Error, Omit<SteerSessionParams, 'tenantId'>> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (params) => steerSession({ ...params, tenantId: orgId }),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY })
         },

@@ -66,6 +66,29 @@ service AgentsService {
     option (google.api.http) = {delete: "/v1/agents/{id}"};
   }
 
+  rpc ImportAgentFromOpencode(ImportAgentFromOpencodeRequest) returns (ImportAgentFromOpencodeResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Import an Opencode-compatible agent payload"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/import/opencode"
+      body: "*"
+    };
+  }
+
+  rpc ExportAgentToOpencode(ExportAgentToOpencodeRequest) returns (ExportAgentToOpencodeResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Export an agent as an Opencode-compatible payload"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/{id}/export/opencode"};
+  }
+
   // Session management
   rpc CreateSession(CreateSessionRequest) returns (CreateSessionResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {

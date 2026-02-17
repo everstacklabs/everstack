@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -165,7 +166,9 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Database lookup
 		dbStart := time.Now()
 		q := apikey.NewGetApiKeyByHashQuery(hash, "", "")
-		resp, qerr := sys.QueryBus.Execute(ctx, q)
+		queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		resp, qerr := sys.QueryBus.Execute(queryCtx, q)
+		cancel()
 		if qerr != nil || resp == nil {
 			i.rememberCache(hash, false)
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)

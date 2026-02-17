@@ -1,9 +1,17 @@
 import { useState, useEffect, useRef, forwardRef, useImperativeHandle, useCallback, useMemo } from 'react'
-import { Folder, File, ChevronRight, Loader2, AlertTriangle, Search } from 'lucide-react'
+import { Folder, File, ChevronRight, Loader2, Search, FileText } from 'lucide-react'
 import { useSandboxFiles, useSandboxFileSearch } from '@/hooks/deployments/use-sandbox'
+import { useGitHubRepoTree, useGitHubRepoSearch } from '@/hooks/integrations/use-github'
 
 export interface FileMentionDropdownHandle {
     handleKey: (key: string) => void
+}
+
+interface RepoContext {
+    installationId: number
+    owner: string
+    repo: string
+    branch?: string
 }
 
 interface FileMentionDropdownProps {
@@ -12,70 +20,118 @@ interface FileMentionDropdownProps {
     filter: string
     onSelect: (path: string) => void
     onClose: () => void
+    /** GitHub repo context — used as primary file source when available */
+    repoContext?: RepoContext | null
 }
 
 export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMentionDropdownProps>(
-    function FileMentionDropdown({ sessionId, isOpen, filter, onSelect, onClose }, ref) {
+    function FileMentionDropdown({ sessionId, isOpen, filter, onSelect, onClose, repoContext }, ref) {
         const [currentDir, setCurrentDir] = useState('/repo')
         const [selectedIndex, setSelectedIndex] = useState(0)
-        const [triedRepo, setTriedRepo] = useState(false)
-        const [searchRoot, setSearchRoot] = useState('/repo')
         const listRef = useRef<HTMLDivElement>(null)
 
         const isSearchMode = filter.length > 0
+        const hasRepo = !!repoContext
 
-        // Directory browsing mode (no filter)
-        const { data: files, isLoading: isBrowseLoading, error: browseError } = useSandboxFiles(
-            sessionId, currentDir, isOpen && !isSearchMode
+        // ── GitHub data sources (primary when repo is configured) ──
+        const ghPath = useMemo(() => {
+            const dir = currentDir.replace(/^\/(repo|workspace)\/?/, '')
+            return dir || undefined
+        }, [currentDir])
+
+        const { data: ghFiles, isLoading: isGhBrowseLoading } = useGitHubRepoTree(
+            repoContext?.installationId ?? 0,
+            repoContext?.owner ?? '',
+            repoContext?.repo ?? '',
+            {
+                ref: repoContext?.branch,
+                path: ghPath,
+                enabled: isOpen && hasRepo && !isSearchMode,
+            }
         )
 
-        // Recursive search mode (filter typed)
-        const { data: searchResults, isLoading: isSearchLoading, error: searchError } = useSandboxFileSearch(
-            sessionId, filter, searchRoot, isOpen && isSearchMode
+        const { data: ghSearchResults, isLoading: isGhSearchLoading } = useGitHubRepoSearch(
+            repoContext?.installationId ?? 0,
+            repoContext?.owner ?? '',
+            repoContext?.repo ?? '',
+            filter,
+            {
+                ref: repoContext?.branch,
+                enabled: isOpen && hasRepo && isSearchMode,
+            }
         )
 
-        // Fallback: if /repo fails, try /workspace once
+        // ── Sandbox data sources (used when no repo is configured) ──
+        const [sandboxRoot, setSandboxRoot] = useState<'/repo' | '/workspace'>('/repo')
+        const [triedWorkspace, setTriedWorkspace] = useState(false)
+        const [sandboxAvailable, setSandboxAvailable] = useState<boolean | null>(null)
+
+        const useSandbox = !hasRepo
+        const { data: sbFiles, isLoading: isSbBrowseLoading, error: sbBrowseError } = useSandboxFiles(
+            sessionId, currentDir, isOpen && useSandbox && !isSearchMode && sandboxAvailable !== false
+        )
+        const { data: sbSearchResults, isLoading: isSbSearchLoading, error: sbSearchError } = useSandboxFileSearch(
+            sessionId, filter, sandboxRoot, isOpen && useSandbox && isSearchMode && sandboxAvailable !== false
+        )
+
+        // Sandbox availability detection (only when no repo context)
         useEffect(() => {
-            if (browseError && currentDir === '/repo' && !triedRepo) {
-                setTriedRepo(true)
+            if (!useSandbox || sandboxAvailable !== null) return
+            if (sbFiles && sbFiles.length >= 0 && !sbBrowseError) {
+                setSandboxAvailable(true)
+            }
+        }, [useSandbox, sbFiles, sbBrowseError, sandboxAvailable])
+
+        useEffect(() => {
+            if (!useSandbox) return
+            if (sbBrowseError && currentDir === '/repo' && !triedWorkspace) {
+                setTriedWorkspace(true)
                 setCurrentDir('/workspace')
-                setSearchRoot('/workspace')
+                setSandboxRoot('/workspace')
             }
-        }, [browseError, currentDir, triedRepo])
+        }, [useSandbox, sbBrowseError, currentDir, triedWorkspace])
 
-        // Also fallback search root if search fails
         useEffect(() => {
-            if (searchError && searchRoot === '/repo' && triedRepo) {
-                setSearchRoot('/workspace')
+            if (!useSandbox) return
+            if (sbBrowseError && triedWorkspace && currentDir === '/workspace') {
+                setSandboxAvailable(false)
             }
-        }, [searchError, searchRoot, triedRepo])
+        }, [useSandbox, sbBrowseError, triedWorkspace, currentDir])
 
-        // Sort browse results: directories first, then files, alphabetical within each group
+        useEffect(() => {
+            if (!useSandbox) return
+            if (sbSearchError && sandboxRoot === '/repo' && triedWorkspace) {
+                setSandboxRoot('/workspace')
+            }
+        }, [useSandbox, sbSearchError, sandboxRoot, triedWorkspace])
+
+        // ── Merge & sort results ──
         const browseFiles = useMemo(() => {
-            return (files ?? []).slice().sort((a, b) => {
-                if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
-                return a.name.localeCompare(b.name)
-            })
-        }, [files])
+        const source = hasRepo ? (ghFiles ?? []) : (sbFiles ?? [])
+        return source.slice().sort((a, b) => {
+            if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
+            return String(a.name ?? '').localeCompare(String(b.name ?? ''))
+        })
+    }, [hasRepo, ghFiles, sbFiles])
 
-        // Sort search results: files first (more useful), then directories
         const searchFiles = useMemo(() => {
-            return (searchResults ?? []).slice().sort((a, b) => {
-                if (a.isDir !== b.isDir) return a.isDir ? 1 : -1
-                return a.name.localeCompare(b.name)
-            })
-        }, [searchResults])
+        const source = hasRepo ? (ghSearchResults ?? []) : (sbSearchResults ?? [])
+        return source.slice().sort((a, b) => {
+            if (a.isDir !== b.isDir) return a.isDir ? 1 : -1
+            return String(a.name ?? '').localeCompare(String(b.name ?? ''))
+        })
+    }, [hasRepo, ghSearchResults, sbSearchResults])
 
         const displayFiles = isSearchMode ? searchFiles : browseFiles
-        const isLoading = isSearchMode ? isSearchLoading : isBrowseLoading
-        const error = isSearchMode ? searchError : browseError
+        const isLoading = hasRepo
+            ? (isSearchMode ? isGhSearchLoading : isGhBrowseLoading)
+            : (isSearchMode ? isSbSearchLoading : isSbBrowseLoading)
 
         // Reset selection when filter or directory changes
         useEffect(() => {
             setSelectedIndex(0)
         }, [filter, currentDir])
 
-        // Scroll selected item into view
         useEffect(() => {
             if (!listRef.current) return
             const selected = listRef.current.children[selectedIndex] as HTMLElement | undefined
@@ -85,27 +141,51 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
         const navigateUp = useCallback(() => {
             if (currentDir === '/repo' || currentDir === '/workspace') return
             const parent = currentDir.replace(/\/[^/]+$/, '') || '/'
-            // Ensure we stay within allowed roots
             if (parent.startsWith('/repo') || parent.startsWith('/workspace')) {
                 setCurrentDir(parent)
             }
         }, [currentDir])
+
+        const stripRoot = useCallback((p: string) => {
+            if (p.startsWith('/workspace/')) return p.slice('/workspace'.length)
+            if (p === '/workspace') return '/'
+            if (p.startsWith('/repo/')) return p.slice('/repo'.length)
+            if (p === '/repo') return '/'
+            return p
+        }, [])
 
         const selectItem = useCallback(
             (index: number) => {
                 const item = displayFiles[index]
                 if (!item) return
                 if (item.isDir && !isSearchMode) {
-                    setCurrentDir(item.path)
+                    // GitHub paths are like /src/foo — normalize to /repo/src/foo for nav
+                    const navPath = hasRepo && !item.path.startsWith('/repo')
+                        ? '/repo' + item.path
+                        : item.path
+                    setCurrentDir(navPath)
                 } else {
-                    onSelect(item.path)
+                    onSelect(stripRoot(item.path))
                 }
             },
-            [displayFiles, isSearchMode, onSelect]
+            [displayFiles, isSearchMode, onSelect, stripRoot, hasRepo]
         )
+
+        const handleFreeformSubmit = useCallback(() => {
+            if (filter.trim()) {
+                onSelect(filter.trim())
+            }
+        }, [filter, onSelect])
 
         useImperativeHandle(ref, () => ({
             handleKey(key: string) {
+                // Freeform mode: no sandbox AND no repo
+                if (!hasRepo && sandboxAvailable === false) {
+                    if (key === 'Enter' || key === 'Tab') handleFreeformSubmit()
+                    else if (key === 'Escape') onClose()
+                    return
+                }
+
                 switch (key) {
                     case 'ArrowDown':
                         setSelectedIndex((prev) => Math.min(prev + 1, displayFiles.length - 1))
@@ -113,9 +193,18 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
                     case 'ArrowUp':
                         setSelectedIndex((prev) => Math.max(prev - 1, 0))
                         break
+                    case 'ArrowRight': {
+                        const item = displayFiles[selectedIndex]
+                        if (item?.isDir && !isSearchMode) selectItem(selectedIndex)
+                        break
+                    }
+                    case 'ArrowLeft':
+                        if (!isSearchMode) navigateUp()
+                        break
                     case 'Enter':
                     case 'Tab':
-                        selectItem(selectedIndex)
+                        if (displayFiles.length > 0) selectItem(selectedIndex)
+                        else if (isSearchMode) handleFreeformSubmit()
                         break
                     case 'Escape':
                         onClose()
@@ -129,18 +218,64 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
 
         if (!isOpen) return null
 
-        // Build breadcrumb segments for browse mode
-        const segments = currentDir.split('/').filter(Boolean)
-
-        // Compute relative path for display in search mode
-        const getRelativePath = (fullPath: string) => {
-            const root = searchRoot + '/'
-            return fullPath.startsWith(root) ? fullPath.slice(root.length) : fullPath
+        // ── Freeform mode: no repo AND no sandbox ──
+        if (!hasRepo && sandboxAvailable === false) {
+            return (
+                <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded-lg shadow-xl overflow-hidden">
+                    <div className="px-3 py-2.5 space-y-2">
+                        <div className="flex items-center gap-2 text-[11px] text-white/50">
+                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                            <span>Type a file path and press <kbd className="px-1 py-0.5 rounded bg-white/10 text-[10px] font-mono">Enter</kbd></span>
+                        </div>
+                        {filter && (
+                            <button
+                                type="button"
+                                onClick={handleFreeformSubmit}
+                                className="flex items-center gap-2 w-full px-2 py-1.5 rounded-md bg-brand-main-700/50 hover:bg-brand-main-700/70 transition-colors text-left"
+                            >
+                                <File className="w-3.5 h-3.5 text-white/40 shrink-0" />
+                                <span className="text-xs text-white/80 truncate font-mono">{filter}</span>
+                                <span className="ml-auto text-[10px] text-white/30 shrink-0">insert</span>
+                            </button>
+                        )}
+                    </div>
+                </div>
+            )
         }
+
+        // ── Loading initial state (sandbox-only, waiting to detect availability) ──
+        if (!hasRepo && sandboxAvailable === null && isSbBrowseLoading) {
+            return (
+                <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded-lg shadow-xl overflow-hidden">
+                    <div className="flex items-center justify-center gap-2 py-6 text-white/30">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span className="text-xs">Loading files...</span>
+                    </div>
+                </div>
+            )
+        }
+
+        // ── File browser ──
+        const rootDir = hasRepo ? '/repo' : (triedWorkspace ? '/workspace' : '/repo')
+        const allSegments = currentDir.split('/').filter(Boolean)
+        const segments = allSegments[0] === 'workspace' || allSegments[0] === 'repo'
+            ? allSegments.slice(1)
+            : allSegments
+
+        const getRelativePath = (fullPath: string) => {
+            // Strip /repo/ or /workspace/ prefix, or just leading /
+            const stripped = fullPath.replace(/^\/(repo|workspace)\//, '/').replace(/^\//, '')
+            const fileName = fullPath.split('/').pop() ?? ''
+            return stripped.replace(new RegExp(`${fileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), '')
+        }
+
+        const sourceLabel = hasRepo
+            ? `${repoContext!.owner}/${repoContext!.repo}`
+            : '/'
 
         return (
             <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded-lg shadow-xl overflow-hidden">
-                {/* Header: breadcrumb in browse mode, search indicator in search mode */}
+                {/* Header */}
                 {isSearchMode ? (
                     <div className="flex items-center gap-1.5 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40">
                         <Search className="w-3 h-3" />
@@ -151,13 +286,14 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
                     <div className="flex items-center gap-1 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40 overflow-x-auto">
                         <button
                             type="button"
-                            onClick={() => setCurrentDir('/' + segments[0])}
+                            onClick={() => setCurrentDir(rootDir)}
                             className="hover:text-white/70 transition-colors shrink-0"
                         >
-                            /
+                            {sourceLabel}
                         </button>
                         {segments.map((seg, i) => {
-                            const segPath = '/' + segments.slice(0, i + 1).join('/')
+                            const rootPrefix = allSegments[0] !== segments[0] ? '/' + allSegments[0] : ''
+                            const segPath = rootPrefix + '/' + segments.slice(0, i + 1).join('/')
                             const isLast = i === segments.length - 1
                             return (
                                 <span key={segPath} className="flex items-center gap-1 shrink-0">
@@ -188,16 +324,19 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
                         </div>
                     )}
 
-                    {error && (isSearchMode || triedRepo) && (
-                        <div className="flex items-center gap-2 px-3 py-4 text-white/40">
-                            <AlertTriangle className="w-4 h-4 text-yellow-500/60 shrink-0" />
-                            <span className="text-xs">No sandbox available</span>
-                        </div>
-                    )}
-
-                    {!isLoading && !error && displayFiles.length === 0 && (
+                    {!isLoading && displayFiles.length === 0 && (
                         <div className="px-3 py-4 text-xs text-white/30 text-center">
-                            {isSearchMode ? 'No matching files' : 'Empty directory'}
+                            {isSearchMode ? (
+                                filter ? (
+                                    <button
+                                        type="button"
+                                        onClick={handleFreeformSubmit}
+                                        className="hover:text-white/50 transition-colors"
+                                    >
+                                        No matches — press Enter to insert &quot;{filter}&quot;
+                                    </button>
+                                ) : 'Type to search'
+                            ) : 'Empty directory'}
                         </div>
                     )}
 
@@ -218,7 +357,7 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
                             )}
                             {isSearchMode ? (
                                 <span className="text-white/80 truncate text-xs">
-                                    <span className="text-white/40">{getRelativePath(file.path).replace(file.name, '')}</span>
+                                    <span className="text-white/40">{getRelativePath(file.path)}</span>
                                     {file.name}
                                 </span>
                             ) : (

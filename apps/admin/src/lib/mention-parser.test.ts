@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseMention } from './mention-parser'
+import { parseMention, extractMentionTokens, isPathLikeMentionFilter } from './mention-parser'
 
 describe('parseMention', () => {
     it('detects @src at cursor 4', () => {
@@ -60,5 +60,45 @@ describe('parseMention', () => {
     it('detects mention with path-like filter', () => {
         const result = parseMention('@/repo/src', 10)
         expect(result).toEqual({ start: 0, end: 10, filter: '/repo/src' })
+    })
+
+    it('detects mention preceded by opening quote', () => {
+        const result = parseMention('see "@/repo/src', 15)
+        expect(result).toEqual({ start: 5, end: 15, filter: '/repo/src' })
+    })
+
+    it('returns null when cursor is after trailing punctuation', () => {
+        const result = parseMention('see @/repo/src,', 15)
+        expect(result).toBeNull()
+    })
+})
+
+describe('extractMentionTokens', () => {
+    it('extracts normalized mentions and strips trailing punctuation', () => {
+        const tokens = extractMentionTokens('use @alpha, then @/repo/src.')
+        expect(tokens).toEqual([
+            { start: 4, end: 10, filter: 'alpha' },
+            { start: 17, end: 27, filter: '/repo/src' },
+        ])
+    })
+
+    it('ignores email-like tokens', () => {
+        const tokens = extractMentionTokens('mail me at email@test.com')
+        expect(tokens).toEqual([])
+    })
+})
+
+describe('isPathLikeMentionFilter', () => {
+    it('detects slash-based file references', () => {
+        expect(isPathLikeMentionFilter('/repo/src')).toBe(true)
+        expect(isPathLikeMentionFilter('./src')).toBe(true)
+        expect(isPathLikeMentionFilter('../src')).toBe(true)
+        expect(isPathLikeMentionFilter('src/utils')).toBe(true)
+    })
+
+    it('does not treat simple aliases as path-like', () => {
+        expect(isPathLikeMentionFilter('researcher')).toBe(false)
+        expect(isPathLikeMentionFilter('agent-qa')).toBe(false)
+        expect(isPathLikeMentionFilter('')).toBe(false)
     })
 })

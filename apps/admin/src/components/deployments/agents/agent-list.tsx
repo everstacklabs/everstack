@@ -1,38 +1,61 @@
 import { useMemo, useState } from 'react'
 import { useAgents, useDeleteAgent, useUpdateAgent } from '@/hooks/deployments/use-agents'
-import type { AgentDefinition } from '@/server/agents'
+import { AgentMode, type AgentDefinition } from '@/server/agents'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, Pencil, ui } from '@everstack/ui'
-import { toast } from '@everstack/ui/components'
+import { Loader, toast } from '@everstack/ui/components'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { useSearch, useNavigate } from '@tanstack/react-router'
+import { Bot, EyeOff } from 'lucide-react'
 
-const { Dialog, DialogContent, DialogTitle, DialogDescription, Button, Switch } = ui
+const {
+    Dialog,
+    DialogContent,
+    DialogTitle,
+    DialogDescription,
+    Button,
+    Switch,
+    Select,
+    SelectTrigger,
+    SelectValue,
+    SelectContent,
+    SelectItem,
+} = ui
 
 interface AgentListProps {
-    agents: AgentDefinition[]
     onEdit?: (agent: AgentDefinition) => void
 }
 
-export function AgentList({ agents, onEdit }: AgentListProps) {
+export function AgentList({ onEdit }: AgentListProps) {
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
     const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
+    const [includeHidden, setIncludeHidden] = useState(false)
+    const [modeFilter, setModeFilter] = useState<'all' | 'primary' | 'subagent'>('all')
     const deleteAgentMutation = useDeleteAgent()
     const updateAgentMutation = useUpdateAgent()
-    const listAgentsQuery = useAgents()
+    const listAgentsQuery = useAgents({
+        includeHidden,
+        mode:
+            modeFilter === 'primary'
+                ? AgentMode.PRIMARY
+                : modeFilter === 'subagent'
+                    ? AgentMode.SUBAGENT
+                    : undefined,
+    })
     const navigate = useNavigate()
 
     const search = useSearch({ strict: false })
+    const sourceAgents = listAgentsQuery.data ?? []
 
     const filteredAgents = useMemo(() => {
-        let filtered = [...agents]
+        let filtered = [...sourceAgents]
 
         const searchTerm = (search as Record<string, unknown>)?.search as string | undefined
         if (searchTerm) {
             const term = searchTerm.toLowerCase()
             filtered = filtered.filter(a =>
                 a.name.toLowerCase().includes(term) ||
-                a.description.toLowerCase().includes(term) ||
+                (a.description ?? '').toLowerCase().includes(term) ||
                 a.model.toLowerCase().includes(term)
             )
         }
@@ -44,7 +67,23 @@ export function AgentList({ agents, onEdit }: AgentListProps) {
         })
 
         return filtered
-    }, [agents, search])
+    }, [sourceAgents, search])
+
+    if (listAgentsQuery.isLoading) {
+        return (
+            <div className="flex-1 flex items-center justify-center text-white/70">
+                <Loader loaderText="Loading agents..." />
+            </div>
+        )
+    }
+
+    if (listAgentsQuery.error) {
+        return (
+            <div className="flex-1 flex items-center justify-center text-red-400">
+                Error loading agents: {listAgentsQuery.error.message}
+            </div>
+        )
+    }
 
     const handleDelete = async (id: string) => {
         try {
@@ -75,13 +114,8 @@ export function AgentList({ agents, onEdit }: AgentListProps) {
         {
             id: 'name',
             header: 'Name',
-            width: 180,
+            width: 260,
             minWidth: 140,
-            render: (agent: AgentDefinition) => (
-                <span className="truncate font-medium text-brand-secondary-100 text-xs">
-                    {agent.name}
-                </span>
-            ),
         },
         {
             id: 'description',
@@ -93,15 +127,6 @@ export function AgentList({ agents, onEdit }: AgentListProps) {
             ),
         },
         {
-            id: 'model',
-            header: 'Model',
-            width: 160,
-            minWidth: 120,
-            render: (agent: AgentDefinition) => (
-                <span className="text-xs text-brand-main-100 font-mono">{agent.model}</span>
-            ),
-        },
-        {
             id: 'tools',
             header: 'Tools',
             width: 80,
@@ -110,6 +135,15 @@ export function AgentList({ agents, onEdit }: AgentListProps) {
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/20 text-purple-300">
                     {agent.tools.length}
                 </span>
+            ),
+        },
+        {
+            id: 'model',
+            header: 'Model',
+            width: 180,
+            minWidth: 120,
+            render: (agent: AgentDefinition) => (
+                <span className="text-xs text-brand-main-100 font-mono">{agent.model}</span>
             ),
         },
         {
@@ -171,12 +205,31 @@ export function AgentList({ agents, onEdit }: AgentListProps) {
 
     return (
         <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
+            <div className="shrink-0 flex items-center justify-between gap-3 px-3 py-2 border-b border-brand-main-800/40 bg-brand-main-900/20">
+                <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-white/45 uppercase tracking-wider">Mode</span>
+                    <Select value={modeFilter} onValueChange={(value) => setModeFilter(value as 'all' | 'primary' | 'subagent')}>
+                        <SelectTrigger className="h-8 w-[150px] bg-brand-main-900/60 border-brand-main-700 text-xs text-zinc-200">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                            <SelectItem value="all">All agents</SelectItem>
+                            <SelectItem value="primary">Primary only</SelectItem>
+                            <SelectItem value="subagent">Subagents only</SelectItem>
+                        </SelectContent>
+                    </Select>
+                </div>
+                <div className="flex items-center gap-2">
+                    <span className="text-xs text-white/60">Include hidden</span>
+                    <Switch checked={includeHidden} onCheckedChange={setIncludeHidden} />
+                </div>
+            </div>
             <ResponsiveTable
                 columns={columns}
                 data={filteredAgents}
                 enableResizing={true}
                 minTableWidth="100%"
-                emptyMessage={agents.length === 0 ? 'No agents found.' : 'No agents match your search.'}
+                emptyMessage={sourceAgents.length === 0 ? 'No agents found.' : 'No agents match your search.'}
                 onRowClick={(agent) => navigate({ to: '/deployments/agents/$agentId', params: { agentId: agent.id } })}
                 rowKey={(agent) => agent.id}
             />

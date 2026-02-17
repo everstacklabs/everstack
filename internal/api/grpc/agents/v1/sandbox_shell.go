@@ -46,12 +46,59 @@ func (s *Server) HandleSandboxShell(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify sandbox exists for the session
-	if _, ok := s.sandboxMgr.GetInstance(sessionID); !ok {
+	inst, ok := s.sandboxMgr.GetInstance(sessionID)
+	if !ok {
 		http.Error(w, `{"error":"no sandbox for this session"}`, http.StatusNotFound)
 		return
 	}
 
-	// Upgrade to WebSocket
+	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)
+	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
+		http.Error(w, `{"error":"unauthorized: `+err.Error()+`"}`, http.StatusUnauthorized)
+		return
+	}
+
+	s.openShellWebSocket(w, r, sessionID)
+}
+
+// HandleSandboxShellByIDOrName upgrades the HTTP connection to a WebSocket and
+// opens an interactive shell in the sandbox identified by sandbox ID or name.
+func (s *Server) HandleSandboxShellByIDOrName(w http.ResponseWriter, r *http.Request) {
+	identifier := mux.Vars(r)["sandbox_id"]
+	if identifier == "" {
+		http.Error(w, `{"error":"sandbox_id is required"}`, http.StatusBadRequest)
+		return
+	}
+
+	if s.sandboxMgr == nil {
+		http.Error(w, `{"error":"sandbox feature is not enabled"}`, http.StatusServiceUnavailable)
+		return
+	}
+
+	inst, ok := s.sandboxMgr.GetBySandboxIDOrName(identifier)
+	if !ok {
+		http.Error(w, `{"error":"sandbox not found"}`, http.StatusNotFound)
+		return
+	}
+
+	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)
+	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
+		http.Error(w, `{"error":"unauthorized: `+err.Error()+`"}`, http.StatusUnauthorized)
+		return
+	}
+
+	sessionID := inst.Config.SessionID
+	if sessionID == "" {
+		http.Error(w, `{"error":"sandbox has no associated session"}`, http.StatusInternalServerError)
+		return
+	}
+
+	s.openShellWebSocket(w, r, sessionID)
+}
+
+// openShellWebSocket upgrades the connection to a WebSocket and bridges it to
+// an interactive shell in the sandbox identified by sessionID.
+func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sessionID string) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true, // Allow any origin for development
 	})
