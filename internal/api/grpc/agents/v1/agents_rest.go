@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	"github.com/everstacklabs/everstack/internal/agents/skills"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -81,7 +83,8 @@ func (s *Server) handleRunTurnStreamGateway(w http.ResponseWriter, r *http.Reque
 	var body struct {
 		TenantID        string `json:"tenant_id"`
 		UserInput       string `json:"user_input"`
-		EnableStreaming bool   `json:"enable_streaming"`
+		EnableStreaming  bool   `json:"enable_streaming"`
+		EnableWebSearch bool   `json:"enable_web_search"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		logger.WithFields("session_id", sessionID, "error", err.Error()).
@@ -98,7 +101,8 @@ func (s *Server) handleRunTurnStreamGateway(w http.ResponseWriter, r *http.Reque
 		TenantId:        body.TenantID,
 		SessionId:       sessionID,
 		UserInput:       body.UserInput,
-		EnableStreaming: body.EnableStreaming,
+		EnableStreaming:  body.EnableStreaming,
+		EnableWebSearch: body.EnableWebSearch,
 	}
 	connectReq := &connect.Request[agentspb.RunTurnStreamRequest]{Msg: protoReq}
 
@@ -1172,4 +1176,122 @@ func (s *Server) handleStopSessionTurn(w http.ResponseWriter, r *http.Request, p
 		"success": true,
 		"message": "active turn interrupted",
 	})
+}
+
+// handleAgentCapabilities returns feature availability flags for the agent UI.
+// GET /v1/agents/capabilities
+func (s *Server) handleAgentCapabilities(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
+	webSearchAvailable := os.Getenv("EVS_BRAVE_SEARCH_API_KEY") != ""
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"web_search_available": webSearchAvailable,
+	})
+}
+
+// HandleAgentCapabilitiesHTTP wraps handleAgentCapabilities for direct HTTP handler registration
+// (bypassing the /v1 grpc-gateway middleware chain that requires API keys).
+func (s *Server) HandleAgentCapabilitiesHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handleAgentCapabilities(w, r, nil)
+}
+
+// handleResolveSkill fetches and parses SKILL.md files from a GitHub repo spec.
+// POST /v1/agents/skills/resolve
+func (s *Server) handleResolveSkill(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	var body struct {
+		Spec string `json:"spec"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	if body.Spec == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "spec is required"})
+		return
+	}
+
+	spec, err := skills.ParseSkillSpec(body.Spec)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	defs, err := skills.FetchSkills(r.Context(), *spec)
+	if err != nil {
+		logger.WithFields("spec", body.Spec, "error", err.Error()).Warn("handleResolveSkill: fetch failed")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"skills": defs,
+	})
+}
+
+// handleRegistryBrowse proxies browse requests to skills.sh leaderboard API.
+// GET /v1/agents/skills/registry/browse?view=all-time&page=0
+func (s *Server) handleRegistryBrowse(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	view := r.URL.Query().Get("view")
+	if view == "" {
+		view = "all-time"
+	}
+	pageStr := r.URL.Query().Get("page")
+	page := 0
+	if pageStr != "" {
+		if _, err := fmt.Sscanf(pageStr, "%d", &page); err != nil {
+			page = 0
+		}
+	}
+
+	result, err := skills.RegistryBrowse(r.Context(), view, page)
+	if err != nil {
+		logger.WithFields("view", view, "page", page, "error", err.Error()).Warn("handleRegistryBrowse: failed")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
+}
+
+// handleRegistrySearch proxies search requests to skills.sh search API.
+// GET /v1/agents/skills/registry/search?q=frontend&limit=50
+func (s *Server) handleRegistrySearch(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	query := r.URL.Query().Get("q")
+	if len(query) < 2 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "query must be at least 2 characters"})
+		return
+	}
+
+	limitStr := r.URL.Query().Get("limit")
+	limit := 50
+	if limitStr != "" {
+		if _, err := fmt.Sscanf(limitStr, "%d", &limit); err != nil {
+			limit = 50
+		}
+	}
+
+	result, err := skills.RegistrySearch(r.Context(), query, limit)
+	if err != nil {
+		logger.WithFields("query", query, "error", err.Error()).Warn("handleRegistrySearch: failed")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
 }

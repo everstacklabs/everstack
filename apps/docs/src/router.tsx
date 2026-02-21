@@ -5,8 +5,8 @@ import { NotFound } from '@/components/not-found';
 export function getRouter() {
   return createTanStackRouter({
     routeTree,
-    defaultPreload: 'intent',
-    scrollRestoration: true,
+    defaultPreload: 'viewport',
+    scrollRestoration: false,
     defaultNotFoundComponent: NotFound,
   });
 }

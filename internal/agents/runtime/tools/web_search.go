@@ -3,12 +3,17 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 )
 
@@ -16,6 +21,7 @@ import (
 type WebSearchHandler struct {
 	APIKey     string
 	HTTPClient *http.Client
+	Emitter    *agentrt.Emitter
 }
 
 func (h *WebSearchHandler) Name() string { return "web_search" }
@@ -54,10 +60,31 @@ type braveSearchResponse struct {
 	} `json:"web"`
 }
 
+type webSearchCacheEntry struct {
+	value     string
+	expiresAt time.Time
+}
+
+var (
+	webSearchCacheMu sync.Mutex
+	webSearchCache   = map[string]webSearchCacheEntry{}
+)
+
+const (
+	webSearchCacheTTL     = 5 * time.Minute
+	webSearchTimeout      = 10 * time.Second
+	webSearchMaxAttempts  = 3
+	webSearchBaseBackoff  = 200 * time.Millisecond
+	webSearchMaxBodyBytes = 512 * 1024
+)
+
 func (h *WebSearchHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
 	query, _ := args["query"].(string)
 	if query == "" {
 		return "", fmt.Errorf("query is required")
+	}
+	if h.APIKey == "" {
+		return "", fmt.Errorf("web search is not configured")
 	}
 
 	maxResults := 5
@@ -68,38 +95,116 @@ func (h *WebSearchHandler) Execute(ctx context.Context, args map[string]interfac
 		}
 	}
 
+	cacheKey := fmt.Sprintf("%s|%d", strings.ToLower(strings.TrimSpace(query)), maxResults)
+	if cached, ok := getWebSearchCache(cacheKey); ok {
+		return cached, nil
+	}
+
+	// Emit search start event
+	if h.Emitter != nil {
+		h.Emitter.Emit(agentrt.Event{
+			Type:      agentrt.EventWebSearchStart,
+			Timestamp: time.Now(),
+			Data:      map[string]interface{}{"query": query, "max_results": maxResults},
+		})
+	}
+
 	reqURL := fmt.Sprintf("https://api.search.brave.com/res/v1/web/search?q=%s&count=%d",
 		url.QueryEscape(query), maxResults)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to create request: %w", err)
-	}
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := h.HTTPClient.Do(req)
-	if err != nil {
-		return fmt.Sprintf("Web search failed: %s", err.Error()), nil
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024)) // 512KB limit
-	if err != nil {
-		return fmt.Sprintf("Failed to read search response: %s", err.Error()), nil
+	httpClient := h.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: webSearchTimeout}
+	} else if httpClient.Timeout == 0 {
+		httpClient = &http.Client{
+			Timeout:       webSearchTimeout,
+			Transport:     httpClient.Transport,
+			CheckRedirect: httpClient.CheckRedirect,
+			Jar:           httpClient.Jar,
+		}
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Sprintf("Web search API returned status %d: %s", resp.StatusCode, string(body)), nil
+	var (
+		resp   *http.Response
+		body   []byte
+		err    error
+		status int
+	)
+
+	for attempt := 0; attempt < webSearchMaxAttempts; attempt++ {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+		if reqErr != nil {
+			return "", fmt.Errorf("failed to create request: %w", reqErr)
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "Everstack-Agent/1.0 (web_search tool)")
+
+		resp, err = httpClient.Do(req)
+		if err != nil {
+			if attempt < webSearchMaxAttempts-1 && shouldRetryError(err) {
+				if backoffErr := sleepWithBackoff(ctx, attempt); backoffErr != nil {
+					return "", backoffErr
+				}
+				continue
+			}
+			return "", fmt.Errorf("web search failed: %w", err)
+		}
+
+		status = resp.StatusCode
+		body, err = io.ReadAll(io.LimitReader(resp.Body, webSearchMaxBodyBytes))
+		resp.Body.Close()
+		if err != nil {
+			if attempt < webSearchMaxAttempts-1 {
+				if backoffErr := sleepWithBackoff(ctx, attempt); backoffErr != nil {
+					return "", backoffErr
+				}
+				continue
+			}
+			return "", fmt.Errorf("failed to read search response: %w", err)
+		}
+
+		if status != http.StatusOK {
+			if attempt < webSearchMaxAttempts-1 && shouldRetryStatus(status) {
+				if backoffErr := sleepWithBackoff(ctx, attempt); backoffErr != nil {
+					return "", backoffErr
+				}
+				continue
+			}
+			return "", fmt.Errorf("web search API returned status %d: %s", status, string(body))
+		}
+
+		break
 	}
 
 	var searchResp braveSearchResponse
 	if err := json.Unmarshal(body, &searchResp); err != nil {
-		return fmt.Sprintf("Failed to parse search response: %s", err.Error()), nil
+		return "", fmt.Errorf("failed to parse search response: %w", err)
 	}
 
 	results := searchResp.Web.Results
 	if len(results) == 0 {
 		return fmt.Sprintf("No results found for %q.", query), nil
+	}
+
+	// Emit results event with source metadata
+	if h.Emitter != nil {
+		sources := make([]map[string]string, len(results))
+		for i, r := range results {
+			sources[i] = map[string]string{
+				"title":       r.Title,
+				"url":         r.URL,
+				"description": r.Description,
+			}
+		}
+		h.Emitter.Emit(agentrt.Event{
+			Type:      agentrt.EventWebSearchResults,
+			Timestamp: time.Now(),
+			Data: map[string]interface{}{
+				"query":   query,
+				"sources": sources,
+				"count":   len(results),
+			},
+		})
 	}
 
 	var sb strings.Builder
@@ -108,5 +213,58 @@ func (h *WebSearchHandler) Execute(ctx context.Context, args map[string]interfac
 		sb.WriteString(fmt.Sprintf("%d. **%s** (%s)\n   %s\n\n", i+1, r.Title, r.URL, r.Description))
 	}
 
-	return sb.String(), nil
+	rendered := sb.String()
+	setWebSearchCache(cacheKey, rendered)
+	return rendered, nil
+}
+
+func getWebSearchCache(key string) (string, bool) {
+	webSearchCacheMu.Lock()
+	defer webSearchCacheMu.Unlock()
+	entry, ok := webSearchCache[key]
+	if !ok {
+		return "", false
+	}
+	if time.Now().After(entry.expiresAt) {
+		delete(webSearchCache, key)
+		return "", false
+	}
+	return entry.value, true
+}
+
+func setWebSearchCache(key, value string) {
+	webSearchCacheMu.Lock()
+	defer webSearchCacheMu.Unlock()
+	webSearchCache[key] = webSearchCacheEntry{
+		value:     value,
+		expiresAt: time.Now().Add(webSearchCacheTTL),
+	}
+}
+
+func shouldRetryStatus(status int) bool {
+	return status == http.StatusTooManyRequests || (status >= 500 && status <= 599)
+}
+
+func shouldRetryError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	return true
+}
+
+func sleepWithBackoff(ctx context.Context, attempt int) error {
+	backoff := webSearchBaseBackoff * time.Duration(1<<attempt)
+	jitter := time.Duration(rand.Intn(100)) * time.Millisecond
+	wait := backoff + jitter
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

@@ -158,5 +158,5 @@ gateway:
 #
 # Backward Compatibility:
 #   If features.sandbox is not set in YAML, the gateway falls back to
-#   environment variables: MF_SANDBOX_BACKEND, MF_SANDBOX_KUBECONFIG,
-#   MF_SANDBOX_K8S_NAMESPACE.
+#   environment variables: EVS_SANDBOX_BACKEND, EVS_SANDBOX_KUBECONFIG,
+#   EVS_SANDBOX_K8S_NAMESPACE.

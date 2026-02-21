@@ -1,12 +1,13 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { ArrowUp, Paperclip, ImageIcon, ChevronDown, Sparkles, Box, Loader2, AlertTriangle, ExternalLink, MessageCircleQuestion, Send, Clock, Square, Terminal, Globe, GitBranch, X } from 'lucide-react'
-import { AgentMode, SessionStatus, type AgentDefinition, type AgentSession } from '@/server/agents'
+import { AgentMode, SessionStatus, type AgentDefinition, type AgentSession, type AgentSessionTurn } from '@/server/agents'
 import { TurnCard } from './turn-card'
 import { ToolCallCard, SANDBOX_TOOLS, SANDBOX_TOOL_LABELS } from './tool-call-card'
 import { SpawnCard } from './spawn-card'
-import { useSessionEvents, useCompleteSession, useSteerSession, useAgent, useAgents, type AgentStreamEvent, type ToolResultCacheEntry } from '@/hooks/deployments/use-agents'
+import { useSessionEvents, useCompleteSession, useSteerSession, useAgent, useAgents, useAgentCapabilities, type AgentStreamEvent, type ToolResultCacheEntry } from '@/hooks/deployments/use-agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
-import { Button, toast } from '@everstack/ui/components'
+import { Button, TooltipProvider, toast } from '@everstack/ui/components'
+import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { ui } from '@everstack/ui'
 import { AgentMarkdown } from './agent-markdown'
 import { useAnimatedNumber } from '@/hooks/use-animated-number'
@@ -18,7 +19,7 @@ import { MentionText } from './mention-text'
 import { MentionComposerInput, type MentionComposerInputHandle } from './mention-composer-input'
 import { useGitHubRepositories, useGitHubBranches, useGitHubRepoTree } from '@/hooks/integrations/use-github'
 
-const { Sheet, SheetContent, SheetHeader, SheetBody, SheetTitle, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } = ui
+const { Sheet, SheetContent, SheetHeader, SheetBody, SheetTitle, Select, SelectTrigger, SelectValue, SelectContent, SelectItem, Tooltip } = ui
 
 const SESSION_STATUS_STYLES: Record<number, { label: string; className: string }> = {
     [SessionStatus.CREATED]: { label: 'Created', className: 'bg-brand-main-700/40 text-brand-main-200' },
@@ -323,6 +324,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     const [userInput, setUserInput] = useState('')
     const [pendingMessage, setPendingMessage] = useState<string | null>(null)
     const [queuedMessage, setQueuedMessage] = useState<string | null>(null)
+    const [feedbackByTurn, setFeedbackByTurn] = useState<Record<string, 'up' | 'down' | null>>({})
     const { events, isStreaming, startTurn, stopStream, clearEvents, toolResultsCache, exposedURLs } = useSessionEvents(session.id, session.status)
     const completeMutation = useCompleteSession()
     const steerSessionMutation = useSteerSession()
@@ -337,6 +339,11 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     const [liveToolDetailsOverride, setLiveToolDetailsOverride] = useState<'auto' | 'open' | 'closed'>(
         TIMELINE_DEBUG_TRACE_PANEL ? 'open' : 'auto',
     )
+
+    // Web search toggle (sticky per-session)
+    const [webSearchEnabled, setWebSearchEnabled] = useState(false)
+    const { data: capabilities } = useAgentCapabilities()
+    const webSearchAvailable = capabilities?.web_search_available ?? false
 
     // File mention dropdown state
     const [mentionOpen, setMentionOpen] = useState(false)
@@ -439,8 +446,51 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
             }
         }
 
-        await startTurn(input)
-    }, [session.id, startTurn, steerSessionMutation, subagents])
+        await startTurn(input, { enableWebSearch: webSearchEnabled })
+    }, [session.id, startTurn, steerSessionMutation, subagents, webSearchEnabled])
+
+    const handleCopyTurn = useCallback(async (turn: AgentSessionTurn) => {
+        if (!turn.assistantOutput) return
+        try {
+            await copyToClipboard(turn.assistantOutput)
+            toast.success('Copied response')
+        } catch {
+            toast.error('Failed to copy response')
+        }
+    }, [])
+
+    const handleShareTurn = useCallback(async (turn: AgentSessionTurn) => {
+        const parts = [] as string[]
+        if (turn.userInput) parts.push(`User:\n${turn.userInput}`)
+        if (turn.assistantOutput) parts.push(`Assistant:\n${turn.assistantOutput}`)
+        if (parts.length === 0) return
+        try {
+            await copyToClipboard(parts.join('\n\n'))
+            toast.success('Copied share snippet')
+        } catch {
+            toast.error('Failed to copy share snippet')
+        }
+    }, [])
+
+    const handleRetryTurn = useCallback(async (turn: AgentSessionTurn) => {
+        if (!turn.userInput) {
+            toast.error('No user input to retry')
+            return
+        }
+        if (isStreaming) {
+            toast.error('Wait for the current turn to finish')
+            return
+        }
+        await startTurnWithMentionRouting(turn.userInput)
+    }, [isStreaming, startTurnWithMentionRouting])
+
+    const handleFeedback = useCallback((turnId: string, value: 'up' | 'down') => {
+        setFeedbackByTurn((prev) => ({
+            ...prev,
+            [turnId]: prev[turnId] === value ? null : value,
+        }))
+        toast.success('Thanks for the feedback')
+    }, [])
 
     // Build repo context for the file mention dropdown
     const mentionRepoContext = useMemo(() => {
@@ -779,9 +829,21 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
 
     const spawnGroups = useMemo(() => groupSpawnEvents(events), [events])
 
+    // Extract user input from turn.start event — used when messages arrive
+    // from external sources (Discord, Slack) where pendingMessage isn't set.
+    const externalUserInput = useMemo(() => {
+        if (pendingMessage) return null // UI-initiated message already displayed
+        for (const e of events) {
+            if (e.type === 'turn.start' && e.data?.user_input) {
+                return e.data.user_input as string
+            }
+        }
+        return null
+    }, [events, pendingMessage])
+
     // Derive the current thinking/processing phase from events
     const thinkingPhase = useMemo(() => {
-        if (!isStreaming || !pendingMessage) return null
+        if (!isStreaming || (!pendingMessage && !externalUserInput)) return null
         if (events.length === 0) return 'Thinking'
 
         // Walk events to determine current phase
@@ -795,7 +857,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         if (types.has('session.start')) return 'Analyzing'
 
         return 'Thinking'
-    }, [isStreaming, pendingMessage, events, streamingText, toolCallStarts, spawnGroups])
+    }, [isStreaming, pendingMessage, externalUserInput, events, streamingText, toolCallStarts, spawnGroups])
 
     const sandboxState = useMemo(() => {
         let isReady = false
@@ -1063,784 +1125,818 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     }, [events])
 
     return (
-        <div className="flex flex-col h-full">
-            {/* Status bar */}
-            <div className="shrink-0 flex items-center justify-between px-4 py-2.5 border-b border-brand-main-800/30">
-                <div className="flex items-center gap-3">
-                    <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium ${statusStyle.className}`}>
-                        {statusStyle.label}
-                    </span>
-                    <span className="text-xs text-white/30">
-                        {session.turnCount} turn{session.turnCount !== 1 ? 's' : ''}
-                    </span>
-                    <LiveTokenCounter
-                        persistedTokens={session.totalTokens}
-                        events={events}
-                        isStreaming={isStreaming}
-                    />
-                    {isStreaming && (
-                        <span className="flex items-center gap-1.5 text-[10px] text-blue-400">
-                            <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
-                            Streaming
+        <TooltipProvider>
+            <div className="flex flex-col h-full">
+                {/* Status bar */}
+                <div className="shrink-0 flex items-center justify-between px-4 py-2.5 border-b border-brand-main-800/30">
+                    <div className="flex items-center gap-3">
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium ${statusStyle.className}`}>
+                            {statusStyle.label}
                         </span>
-                    )}
-                    {(sandboxState.isReady || sandboxToolCalls.length > 0) && (
-                        <button
-                            type="button"
-                            onClick={() => setSandboxSheetOpen(true)}
-                            className="flex items-center gap-1.5 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
-                        >
-                            {sandboxToolCalls.some((tc) => tc.status === 'running') ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                                <Box className="w-3 h-3" />
-                            )}
-                            Sandbox active
-                            {sandboxToolCalls.length > 0 && (
-                                <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 font-medium">
-                                    {sandboxToolCalls.length}
-                                </span>
-                            )}
-                        </button>
-                    )}
-                    {(() => {
-                        const urlEntries = Object.entries(exposedURLs)
-                        if (urlEntries.length === 0) return null
-                        if (urlEntries.length === 1) {
-                            const [, url] = urlEntries[0]
-                            return (
-                                <a
-                                    href={url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="flex items-center gap-1.5 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
-                                >
-                                    <Globe className="w-3 h-3" />
-                                    Open App
-                                    <ExternalLink className="w-2.5 h-2.5" />
-                                </a>
-                            )
-                        }
-                        return (
-                            <div className="relative">
-                                <button
-                                    type="button"
-                                    onClick={() => setUrlDropdownOpen((v) => !v)}
-                                    className="flex items-center gap-1.5 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
-                                >
-                                    <Globe className="w-3 h-3" />
-                                    Open App
-                                    <ChevronDown className="w-2.5 h-2.5" />
-                                </button>
-                                {urlDropdownOpen && (
-                                    <div className="absolute top-full left-0 mt-1 z-50 min-w-[140px] rounded-md border border-brand-main-700/50 bg-brand-main-900 shadow-lg py-1">
-                                        {urlEntries.map(([port, url]) => (
-                                            <a
-                                                key={port}
-                                                href={url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-cyan-300 hover:bg-brand-main-800 transition-colors"
-                                            >
-                                                Port {port}
-                                                <ExternalLink className="w-2.5 h-2.5 ml-auto opacity-50" />
-                                            </a>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        )
-                    })()}
-                </div>
-                <div className="flex items-center gap-3">
-                    <span className="text-[10px] text-white/20 font-mono">{session.id.slice(0, 12)}</span>
-                    {isActive && !isStreaming && !sessionDormant && (
-                        <button
-                            type="button"
-                            onClick={handleEndSession}
-                            disabled={completeMutation.isPending}
-                            className="text-[10px] text-white/40 hover:text-white/60 transition-colors px-2.5 py-1 rounded-md border border-brand-main-700/30 hover:border-brand-main-600/50"
-                        >
-                            {completeMutation.isPending ? 'Closing...' : 'Close'}
-                        </button>
-                    )}
-                </div>
-            </div>
-
-            {/* Chat area */}
-            <div
-                ref={scrollRef}
-                onScroll={handleScroll}
-                className="flex-1 overflow-y-auto min-h-0"
-            >
-                <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-                    {/* Empty state */}
-                    {session.turns.length === 0 && !pendingMessage && events.length === 0 && (
-                        <div className="flex flex-col items-center justify-center py-24 text-white/20">
-                            <Sparkles className="w-8 h-8 mb-3 text-brand-secondary-500/30" />
-                            <p className="text-sm">Start a conversation with the agent</p>
-                        </div>
-                    )}
-
-                    {/* Persisted turns */}
-                    {session.turns.map((turn) => (
-                        <TurnCard
-                            key={turn.id}
-                            turn={turn}
-                            sessionId={session.id}
-                            toolResultsCache={toolResultsCache}
-                            hideSandboxTools
-                            toolCallView={TIMELINE_PHASE_SUMMARY ? 'summary' : 'full'}
-                            showFailedToolCallsOnly={TIMELINE_SHOW_FAILED_ONLY}
+                        <span className="text-xs text-white/30">
+                            {session.turnCount} turn{session.turnCount !== 1 ? 's' : ''}
+                        </span>
+                        <LiveTokenCounter
+                            persistedTokens={session.totalTokens}
+                            events={events}
+                            isStreaming={isStreaming}
                         />
-                    ))}
-
-                    {/* Pending user message */}
-                    {pendingMessage && (
-                        <div className="flex justify-end">
-                            <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{pendingMessage}</MentionText>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Queued message — rendered above input area instead */}
-
-                    {/* Thinking indicator — shown before first meaningful event */}
-                    {thinkingPhase && (
-                        <div className="flex gap-3">
-                            <div className="shrink-0 w-6 h-6 rounded-full bg-brand-secondary-500/15 flex items-center justify-center mt-0.5">
-                                <Sparkles className="w-3.5 h-3.5 text-brand-secondary-400" />
-                            </div>
-                            <div className="flex items-center gap-2 text-sm text-white/40">
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                <span>{thinkingPhase}</span>
-                                <span className="flex gap-0.5">
-                                    <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:0ms]" />
-                                    <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:150ms]" />
-                                    <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:300ms]" />
-                                </span>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Live streaming content */}
-                    {events.length > 0 && (
-                        <div className="space-y-4">
-                            {/* Live tool calls (sandbox tools shown in sheet instead) */}
-                            {nonSandboxToolCalls.length > 0 && TIMELINE_PHASE_SUMMARY && (
-                                <div className="flex items-center gap-2 rounded px-3 py-2 border border-brand-main-700/40 bg-brand-main-900/40">
-                                    <Terminal className="w-3.5 h-3.5 text-brand-main-300" />
-                                    <span className="text-xs text-white/70">
-                                        Used {nonSandboxToolCalls.length} tool{nonSandboxToolCalls.length === 1 ? '' : 's'}
-                                        {liveToolBreakdown && <span className="text-white/45"> ({liveToolBreakdown})</span>}
-                                        {failedNonSandboxToolCalls.length > 0 && (
-                                            <span className="text-red-400"> ({failedNonSandboxToolCalls.length} failed)</span>
-                                        )}
+                        {isStreaming && (
+                            <span className="flex items-center gap-1.5 text-[10px] text-blue-400">
+                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
+                                Streaming
+                            </span>
+                        )}
+                        {(sandboxState.isReady || sandboxToolCalls.length > 0) && (
+                            <button
+                                type="button"
+                                onClick={() => setSandboxSheetOpen(true)}
+                                className="flex items-center gap-1.5 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
+                            >
+                                {sandboxToolCalls.some((tc) => tc.status === 'running') ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                    <Box className="w-3 h-3" />
+                                )}
+                                Sandbox active
+                                {sandboxToolCalls.length > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 font-medium">
+                                        {sandboxToolCalls.length}
                                     </span>
+                                )}
+                            </button>
+                        )}
+                        {(() => {
+                            const urlEntries = Object.entries(exposedURLs)
+                            if (urlEntries.length === 0) return null
+                            if (urlEntries.length === 1) {
+                                const [, url] = urlEntries[0]
+                                return (
+                                    <a
+                                        href={url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="flex items-center gap-1.5 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
+                                    >
+                                        <Globe className="w-3 h-3" />
+                                        Open App
+                                        <ExternalLink className="w-2.5 h-2.5" />
+                                    </a>
+                                )
+                            }
+                            return (
+                                <div className="relative">
                                     <button
                                         type="button"
-                                        onClick={() => setLiveToolDetailsOverride(showLiveToolDetails ? 'closed' : 'open')}
-                                        className="ml-auto text-[11px] text-cyan-300 hover:text-cyan-200 transition-colors"
+                                        onClick={() => setUrlDropdownOpen((v) => !v)}
+                                        className="flex items-center gap-1.5 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
                                     >
-                                        {showLiveToolDetails ? 'Hide details' : 'Debug details'}
+                                        <Globe className="w-3 h-3" />
+                                        Open App
+                                        <ChevronDown className="w-2.5 h-2.5" />
                                     </button>
-                                </div>
-                            )}
-                            {liveDetailedToolCalls.map((tc, i) => (
-                                <ToolCallCard
-                                    key={`${tc.toolCallId}-${i}`}
-                                    toolCallId={tc.toolCallId}
-                                    toolName={tc.toolName}
-                                    toolArgs={tc.toolArgs}
-                                    toolResult={tc.ended?.toolResult}
-                                    toolSuccess={tc.ended?.toolSuccess}
-                                    toolDurationMs={tc.ended?.toolDurationMs}
-                                    status={tc.status}
-                                />
-                            ))}
-
-                            {/* Inline sandbox indicator — stays visible throughout streaming, not just while running */}
-                            {sandboxToolCalls.length > 0 && (() => {
-                                const runningSandbox = sandboxToolCalls.filter((tc) => tc.status === 'running')
-                                const completedCount = sandboxToolCalls.filter((tc) => tc.status === 'done').length
-                                const failedCount = sandboxToolCalls.filter((tc) => tc.status === 'failed').length
-                                const isRunning = runningSandbox.length > 0
-                                const current = isRunning ? runningSandbox[runningSandbox.length - 1] : sandboxToolCalls[sandboxToolCalls.length - 1]
-                                const label = SANDBOX_TOOL_LABELS[current.toolName] ?? current.toolName
-                                return (
-                                    <button
-                                        type="button"
-                                        onClick={() => setSandboxSheetOpen(true)}
-                                        className="flex items-center gap-2 w-full rounded px-3 py-2 border border-cyan-500/15 bg-cyan-500/5 hover:bg-cyan-500/10 transition-colors text-left"
-                                    >
-                                        {isRunning ? (
-                                            <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
-                                        ) : (
-                                            <Box className="w-3.5 h-3.5 text-cyan-400/70 shrink-0" />
-                                        )}
-                                        <span className="text-xs text-cyan-300">
-                                            {isRunning ? (
-                                                <>Running in sandbox: <span className="font-medium">{label}</span></>
-                                            ) : (
-                                                <>Sandbox: {completedCount} completed{failedCount > 0 && <span className="text-red-400">, {failedCount} failed</span>}</>
-                                            )}
-                                        </span>
-                                        {sandboxToolCalls.length > 1 && (
-                                            <span className="ml-auto px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 text-[10px] font-medium">
-                                                {sandboxToolCalls.length} ops
-                                            </span>
-                                        )}
-                                    </button>
-                                )
-                            })()}
-
-                            {/* Spawn cards */}
-                            {spawnGroups.map((spawn) => (
-                                <SpawnCard
-                                    key={spawn.key}
-                                    task={spawn.task}
-                                    depth={spawn.depth}
-                                    agentId={spawn.agentId}
-                                    events={spawn.events}
-                                    status={spawn.status}
-                                    tokensUsed={spawn.tokensUsed}
-                                />
-                            ))}
-
-                            {/* Fallback events */}
-                            {fallbackEvents.map((fe, i) => (
-                                <div
-                                    key={`fallback-${i}`}
-                                    className={`flex items-center gap-2 rounded px-3 py-2 text-xs border ${fe.type === 'fallback.succeeded'
-                                        ? 'bg-green-500/10 text-green-400 border-green-500/15'
-                                        : fe.type === 'fallback.failed'
-                                            ? 'bg-red-500/10 text-red-400 border-red-500/15'
-                                            : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/15'
-                                        }`}
-                                >
-                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                    <span>
-                                        {fe.type === 'fallback.triggered' && (
-                                            <>Fallback: {fe.fallbackFromModel} → {fe.fallbackToModel} (attempt {fe.fallbackAttempt})</>
-                                        )}
-                                        {fe.type === 'fallback.succeeded' && (
-                                            <>Fallback succeeded: using {fe.fallbackToModel}</>
-                                        )}
-                                        {fe.type === 'fallback.failed' && (
-                                            <>Fallback exhausted: all models failed</>
-                                        )}
-                                    </span>
-                                </div>
-                            ))}
-
-                            {/* Port exposure events */}
-                            {portExposeEvents.map((pe, i) => {
-                                const data = pe.data || {}
-                                const url = data.url as string | undefined
-                                const port = data.port as number | undefined
-                                return (
-                                    <div
-                                        key={`port-${i}`}
-                                        className="flex items-center gap-2 rounded px-3 py-2 text-xs border bg-cyan-500/8 text-cyan-300 border-cyan-500/15"
-                                    >
-                                        <Box className="w-3.5 h-3.5 shrink-0 text-cyan-400/70" />
-                                        <span>Port {port} exposed</span>
-                                        {url && (
-                                            <a
-                                                href={url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="ml-1 inline-flex items-center gap-1 font-mono text-cyan-300 hover:text-cyan-200 underline underline-offset-2 decoration-cyan-500/30 hover:decoration-cyan-400/50 transition-colors"
-                                            >
-                                                {url}
-                                                <ExternalLink className="w-3 h-3" />
-                                            </a>
-                                        )}
-                                    </div>
-                                )
-                            })}
-
-                            {/* Sandbox error */}
-                            {sandboxState.hasError && (
-                                <div className="rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-400 border border-red-500/15">
-                                    Sandbox error: {sandboxState.errorMsg}
-                                </div>
-                            )}
-
-                            {/* Resolved user input exchanges */}
-                            {resolvedUserInputs.map((ui) => (
-                                <div key={`ui-resolved-${ui.inputId}`} className="space-y-2">
-                                    <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
-                                        <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
-                                        <div className="text-sm text-white/80">{ui.question}</div>
-                                    </div>
-                                    <div className="flex justify-end">
-                                        <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                            <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{ui.response}</MentionText>
-                                        </div>
-                                    </div>
-                                </div>
-                            ))}
-
-                            {/* Cancelled user input */}
-                            {cancelledUserInputs.map((ui) => (
-                                <div key={`ui-cancelled-${ui.inputId}`} className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-yellow-500/20 bg-yellow-500/5">
-                                    <Clock className="w-4 h-4 text-yellow-400 shrink-0 mt-0.5" />
-                                    <div>
-                                        <div className="text-sm text-white/70">{ui.question}</div>
-                                        <div className="text-xs text-yellow-400/70 mt-1">No response received ({ui.reason})</div>
-                                    </div>
-                                </div>
-                            ))}
-
-                            {/* Pending user input card (ask_user) */}
-                            {pendingUserInput && !submittedUserInput && (
-                                <div className="rounded-xl border border-brand-secondary-500/30 bg-brand-secondary-500/5 p-4 space-y-3">
-                                    <div className="flex items-start gap-2.5">
-                                        <MessageCircleQuestion className="w-5 h-5 text-brand-secondary-400 shrink-0 mt-0.5" />
-                                        <div>
-                                            <div className="text-sm text-white/90 font-medium">Agent needs your input</div>
-                                            <div className="text-sm text-white/70 mt-1">{pendingUserInput.question}</div>
-                                        </div>
-                                    </div>
-
-                                    {pendingUserInput.options.length > 0 && (
-                                        <div className="flex flex-wrap gap-1.5 ml-7">
-                                            {pendingUserInput.options.map((opt, i) => (
-                                                <button
-                                                    key={i}
-                                                    type="button"
-                                                    onClick={() => handleUserInputSubmit(opt)}
-                                                    disabled={userInputSubmitting}
-                                                    className="px-3 py-1.5 rounded-md border border-brand-main-600 bg-brand-main-800/40 hover:border-brand-secondary-500/60 hover:bg-brand-main-700/50 transition-colors text-xs text-white/80 disabled:opacity-50"
+                                    {urlDropdownOpen && (
+                                        <div className="absolute top-full left-0 mt-1 z-50 min-w-[140px] rounded-md border border-brand-main-700/50 bg-brand-main-900 shadow-lg py-1">
+                                            {urlEntries.map(([port, url]) => (
+                                                <a
+                                                    key={port}
+                                                    href={url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-cyan-300 hover:bg-brand-main-800 transition-colors"
                                                 >
-                                                    {opt}
-                                                </button>
+                                                    Port {port}
+                                                    <ExternalLink className="w-2.5 h-2.5 ml-auto opacity-50" />
+                                                </a>
                                             ))}
                                         </div>
                                     )}
+                                </div>
+                            )
+                        })()}
+                    </div>
+                    <div className="flex items-center gap-3">
+                        <span className="text-[10px] text-white/20 font-mono">{session.id.slice(0, 12)}</span>
+                        {isActive && !isStreaming && !sessionDormant && (
+                            <button
+                                type="button"
+                                onClick={handleEndSession}
+                                disabled={completeMutation.isPending}
+                                className="text-[10px] text-white/40 hover:text-white/60 transition-colors px-2.5 py-1 rounded-md border border-brand-main-700/30 hover:border-brand-main-600/50"
+                            >
+                                {completeMutation.isPending ? 'Closing...' : 'Close'}
+                            </button>
+                        )}
+                    </div>
+                </div>
 
-                                    {/* Only show freeform text input when no options are provided */}
-                                    {pendingUserInput.options.length === 0 && (
-                                        <div className="flex gap-2 ml-7">
-                                            <input
-                                                type="text"
-                                                value={userInputResponse}
-                                                onChange={(e) => setUserInputResponse(e.target.value)}
-                                                onKeyDown={(e) => {
-                                                    if (e.key === 'Enter' && !e.shiftKey && userInputResponse.trim()) {
-                                                        e.preventDefault()
-                                                        handleUserInputSubmit(userInputResponse.trim())
-                                                    }
-                                                }}
-                                                placeholder="Type your response..."
-                                                disabled={userInputSubmitting}
-                                                className="flex-1 bg-brand-main-900/60 border border-brand-main-600 rounded px-3 py-2 text-sm text-white placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500 disabled:opacity-50"
-                                            />
+                {/* Chat area */}
+                <div
+                    ref={scrollRef}
+                    onScroll={handleScroll}
+                    className="flex-1 overflow-y-auto min-h-0"
+                >
+                    <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+                        {/* Empty state */}
+                        {session.turns.length === 0 && !pendingMessage && events.length === 0 && (
+                            <div className="flex flex-col items-center justify-center py-24 text-white/20">
+                                <Sparkles className="w-8 h-8 mb-3 text-brand-secondary-500/30" />
+                                <p className="text-sm">Start a conversation with the agent</p>
+                            </div>
+                        )}
+
+                        {/* Persisted turns */}
+                        {session.turns.map((turn) => (
+                            <TurnCard
+                                key={turn.id}
+                                turn={turn}
+                                sessionId={session.id}
+                                toolResultsCache={toolResultsCache}
+                                hideSandboxTools
+                                toolCallView={TIMELINE_PHASE_SUMMARY ? 'summary' : 'full'}
+                                showFailedToolCallsOnly={TIMELINE_SHOW_FAILED_ONLY}
+                                onCopy={handleCopyTurn}
+                                onRetry={handleRetryTurn}
+                                onShare={handleShareTurn}
+                                onFeedback={handleFeedback}
+                                feedbackValue={feedbackByTurn[turn.id] ?? null}
+                                disableActions={isStreaming}
+                            />
+                        ))}
+
+                        {/* Pending user message (UI-initiated or external source) */}
+                        {(pendingMessage || externalUserInput) && (
+                            <div className="flex justify-end">
+                                <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
+                                    <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{pendingMessage ?? externalUserInput}</MentionText>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Queued message — rendered above input area instead */}
+
+                        {/* Thinking indicator — shown before first meaningful event */}
+                        {thinkingPhase && (
+                            <div className="flex gap-3">
+                                <div className="shrink-0 w-6 h-6 rounded-full bg-brand-secondary-500/15 flex items-center justify-center mt-0.5">
+                                    <Sparkles className="w-3.5 h-3.5 text-brand-secondary-400" />
+                                </div>
+                                <div className="flex items-center gap-2 text-sm text-white/40">
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    <span>{thinkingPhase}</span>
+                                    <span className="flex gap-0.5">
+                                        <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:0ms]" />
+                                        <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:150ms]" />
+                                        <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:300ms]" />
+                                    </span>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Live streaming content */}
+                        {events.length > 0 && (
+                            <div className="space-y-4">
+                                {/* Live tool calls (sandbox tools shown in sheet instead) */}
+                                {nonSandboxToolCalls.length > 0 && TIMELINE_PHASE_SUMMARY && (
+                                    <div className="flex items-center gap-2 rounded px-3 py-2 border border-brand-main-700/40 bg-brand-main-900/40">
+                                        <Terminal className="w-3.5 h-3.5 text-brand-main-300" />
+                                        <span className="text-xs text-white/70">
+                                            Used {nonSandboxToolCalls.length} tool{nonSandboxToolCalls.length === 1 ? '' : 's'}
+                                            {liveToolBreakdown && <span className="text-white/45"> ({liveToolBreakdown})</span>}
+                                            {failedNonSandboxToolCalls.length > 0 && (
+                                                <span className="text-red-400"> ({failedNonSandboxToolCalls.length} failed)</span>
+                                            )}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setLiveToolDetailsOverride(showLiveToolDetails ? 'closed' : 'open')}
+                                            className="ml-auto text-[11px] text-cyan-300 hover:text-cyan-200 transition-colors"
+                                        >
+                                            {showLiveToolDetails ? 'Hide details' : 'Debug details'}
+                                        </button>
+                                    </div>
+                                )}
+                                {liveDetailedToolCalls.map((tc, i) => (
+                                    <ToolCallCard
+                                        key={`${tc.toolCallId}-${i}`}
+                                        toolCallId={tc.toolCallId}
+                                        toolName={tc.toolName}
+                                        toolArgs={tc.toolArgs}
+                                        toolResult={tc.ended?.toolResult}
+                                        toolSuccess={tc.ended?.toolSuccess}
+                                        toolDurationMs={tc.ended?.toolDurationMs}
+                                        status={tc.status}
+                                    />
+                                ))}
+
+                                {/* Inline sandbox indicator — stays visible throughout streaming, not just while running */}
+                                {sandboxToolCalls.length > 0 && (() => {
+                                    const runningSandbox = sandboxToolCalls.filter((tc) => tc.status === 'running')
+                                    const completedCount = sandboxToolCalls.filter((tc) => tc.status === 'done').length
+                                    const failedCount = sandboxToolCalls.filter((tc) => tc.status === 'failed').length
+                                    const isRunning = runningSandbox.length > 0
+                                    const current = isRunning ? runningSandbox[runningSandbox.length - 1] : sandboxToolCalls[sandboxToolCalls.length - 1]
+                                    const label = SANDBOX_TOOL_LABELS[current.toolName] ?? current.toolName
+                                    return (
+                                        <button
+                                            type="button"
+                                            onClick={() => setSandboxSheetOpen(true)}
+                                            className="flex items-center gap-2 w-full rounded px-3 py-2 border border-cyan-500/15 bg-cyan-500/5 hover:bg-cyan-500/10 transition-colors text-left"
+                                        >
+                                            {isRunning ? (
+                                                <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
+                                            ) : (
+                                                <Box className="w-3.5 h-3.5 text-cyan-400/70 shrink-0" />
+                                            )}
+                                            <span className="text-xs text-cyan-300">
+                                                {isRunning ? (
+                                                    <>Running in sandbox: <span className="font-medium">{label}</span></>
+                                                ) : (
+                                                    <>Sandbox: {completedCount} completed{failedCount > 0 && <span className="text-red-400">, {failedCount} failed</span>}</>
+                                                )}
+                                            </span>
+                                            {sandboxToolCalls.length > 1 && (
+                                                <span className="ml-auto px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 text-[10px] font-medium">
+                                                    {sandboxToolCalls.length} ops
+                                                </span>
+                                            )}
+                                        </button>
+                                    )
+                                })()}
+
+                                {/* Spawn cards */}
+                                {spawnGroups.map((spawn) => (
+                                    <SpawnCard
+                                        key={spawn.key}
+                                        task={spawn.task}
+                                        depth={spawn.depth}
+                                        agentId={spawn.agentId}
+                                        events={spawn.events}
+                                        status={spawn.status}
+                                        tokensUsed={spawn.tokensUsed}
+                                    />
+                                ))}
+
+                                {/* Fallback events */}
+                                {fallbackEvents.map((fe, i) => (
+                                    <div
+                                        key={`fallback-${i}`}
+                                        className={`flex items-center gap-2 rounded px-3 py-2 text-xs border ${fe.type === 'fallback.succeeded'
+                                            ? 'bg-green-500/10 text-green-400 border-green-500/15'
+                                            : fe.type === 'fallback.failed'
+                                                ? 'bg-red-500/10 text-red-400 border-red-500/15'
+                                                : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/15'
+                                            }`}
+                                    >
+                                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                        <span>
+                                            {fe.type === 'fallback.triggered' && (
+                                                <>Fallback: {fe.fallbackFromModel} → {fe.fallbackToModel} (attempt {fe.fallbackAttempt})</>
+                                            )}
+                                            {fe.type === 'fallback.succeeded' && (
+                                                <>Fallback succeeded: using {fe.fallbackToModel}</>
+                                            )}
+                                            {fe.type === 'fallback.failed' && (
+                                                <>Fallback exhausted: all models failed</>
+                                            )}
+                                        </span>
+                                    </div>
+                                ))}
+
+                                {/* Port exposure events */}
+                                {portExposeEvents.map((pe, i) => {
+                                    const data = pe.data || {}
+                                    const url = data.url as string | undefined
+                                    const port = data.port as number | undefined
+                                    return (
+                                        <div
+                                            key={`port-${i}`}
+                                            className="flex items-center gap-2 rounded px-3 py-2 text-xs border bg-cyan-500/8 text-cyan-300 border-cyan-500/15"
+                                        >
+                                            <Box className="w-3.5 h-3.5 shrink-0 text-cyan-400/70" />
+                                            <span>Port {port} exposed</span>
+                                            {url && (
+                                                <a
+                                                    href={url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="ml-1 inline-flex items-center gap-1 font-mono text-cyan-300 hover:text-cyan-200 underline underline-offset-2 decoration-cyan-500/30 hover:decoration-cyan-400/50 transition-colors"
+                                                >
+                                                    {url}
+                                                    <ExternalLink className="w-3 h-3" />
+                                                </a>
+                                            )}
+                                        </div>
+                                    )
+                                })}
+
+                                {/* Sandbox error */}
+                                {sandboxState.hasError && (
+                                    <div className="rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-400 border border-red-500/15">
+                                        Sandbox error: {sandboxState.errorMsg}
+                                    </div>
+                                )}
+
+                                {/* Resolved user input exchanges */}
+                                {resolvedUserInputs.map((ui) => (
+                                    <div key={`ui-resolved-${ui.inputId}`} className="space-y-2">
+                                        <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
+                                            <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
+                                            <div className="text-sm text-white/80">{ui.question}</div>
+                                        </div>
+                                        <div className="flex justify-end">
+                                            <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
+                                                <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{ui.response}</MentionText>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+
+                                {/* Cancelled user input */}
+                                {cancelledUserInputs.map((ui) => (
+                                    <div key={`ui-cancelled-${ui.inputId}`} className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-yellow-500/20 bg-yellow-500/5">
+                                        <Clock className="w-4 h-4 text-yellow-400 shrink-0 mt-0.5" />
+                                        <div>
+                                            <div className="text-sm text-white/70">{ui.question}</div>
+                                            <div className="text-xs text-yellow-400/70 mt-1">No response received ({ui.reason})</div>
+                                        </div>
+                                    </div>
+                                ))}
+
+                                {/* Pending user input card (ask_user) */}
+                                {pendingUserInput && !submittedUserInput && (
+                                    <div className="rounded-xl border border-brand-secondary-500/30 bg-brand-secondary-500/5 p-4 space-y-3">
+                                        <div className="flex items-start gap-2.5">
+                                            <MessageCircleQuestion className="w-5 h-5 text-brand-secondary-400 shrink-0 mt-0.5" />
+                                            <div>
+                                                <div className="text-sm text-white/90 font-medium">Agent needs your input</div>
+                                                <div className="text-sm text-white/70 mt-1">{pendingUserInput.question}</div>
+                                            </div>
+                                        </div>
+
+                                        {pendingUserInput.options.length > 0 && (
+                                            <div className="flex flex-wrap gap-1.5 ml-7">
+                                                {pendingUserInput.options.map((opt, i) => (
+                                                    <button
+                                                        key={i}
+                                                        type="button"
+                                                        onClick={() => handleUserInputSubmit(opt)}
+                                                        disabled={userInputSubmitting}
+                                                        className="px-3 py-1.5 rounded-md border border-brand-main-600 bg-brand-main-800/40 hover:border-brand-secondary-500/60 hover:bg-brand-main-700/50 transition-colors text-xs text-white/80 disabled:opacity-50"
+                                                    >
+                                                        {opt}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        {/* Only show freeform text input when no options are provided */}
+                                        {pendingUserInput.options.length === 0 && (
+                                            <div className="flex gap-2 ml-7">
+                                                <input
+                                                    type="text"
+                                                    value={userInputResponse}
+                                                    onChange={(e) => setUserInputResponse(e.target.value)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter' && !e.shiftKey && userInputResponse.trim()) {
+                                                            e.preventDefault()
+                                                            handleUserInputSubmit(userInputResponse.trim())
+                                                        }
+                                                    }}
+                                                    placeholder="Type your response..."
+                                                    disabled={userInputSubmitting}
+                                                    className="flex-1 bg-brand-main-900/60 border border-brand-main-600 rounded px-3 py-2 text-sm text-white placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500 disabled:opacity-50"
+                                                />
+                                                <Button
+                                                    size="xs"
+                                                    variant="default"
+                                                    type="button"
+                                                    onClick={() => handleUserInputSubmit(userInputResponse.trim())}
+                                                    disabled={userInputSubmitting || !userInputResponse.trim()}
+                                                >
+                                                    {userInputSubmitting ? (
+                                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                                    ) : (
+                                                        <Send className="w-4 h-4" />
+                                                    )}
+                                                </Button>
+                                            </div>
+                                        )}
+
+                                        <div className="flex items-center gap-1.5 ml-7 text-[10px] text-white/30">
+                                            <Loader2 className="w-3 h-3 animate-spin" />
+                                            Waiting for your response...
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Show submitted user input as a chat bubble (only if not already shown via resolved events) */}
+                                {submittedUserInput && resolvedUserInputs.length === 0 && (
+                                    <div className="flex justify-end">
+                                        <div className="max-w-[80%] rounded bg-brand-secondary-700/15 px-4 py-2">
+                                            <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{submittedUserInput}</MentionText>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Streaming assistant text */}
+                                {streamingText && (
+                                    <div className="min-w-0">
+                                        <div className="w-full rounded-2xl border border-brand-main-700/40 px-4 py-3 text-sm text-white/90">
+                                            <AgentMarkdown variant="chat" isStreaming={isStreaming}>{streamingText}</AgentMarkdown>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* Template selection cards — rendered outside events block
+                        so they persist after streaming events are cleared */}
+                        {pendingTemplates && pendingTemplates.length > 0 && (
+                            <div className="space-y-2">
+                                <div className="flex items-center gap-2">
+                                    <Box className="w-3 h-3 text-brand-secondary-400/70" />
+                                    <span className="text-[11px] text-white/50">Pick an environment</span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {pendingTemplates.map((tpl) => (
+                                        <button
+                                            key={tpl.id}
+                                            type="button"
+                                            onClick={() => handleTemplateSelect(tpl.slug, tpl.name)}
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-brand-main-600 bg-brand-main-800/40 hover:border-brand-secondary-500/60 hover:bg-brand-main-700/50 transition-colors text-left"
+                                        >
+                                            <Iconify.Icon icon={tpl.icon} className="w-3.5 h-3.5 shrink-0" style={{ color: tpl.iconColor }} />
+                                            <span className="text-xs font-medium text-white/90">{tpl.name}</span>
+                                            <span className="text-[10px] text-white/35">{tpl.description}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Scroll-to-bottom button */}
+                    {!autoScroll && (
+                        <button
+                            type="button"
+                            onClick={scrollToBottom}
+                            className="sticky bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-brand-main-800/90 border border-brand-main-700/50 text-xs text-white/50 hover:text-white/70 transition-colors shadow-lg backdrop-blur-sm"
+                        >
+                            <ChevronDown className="w-3 h-3" />
+                            New messages
+                        </button>
+                    )}
+                </div>
+
+                {/* Input area */}
+                {isActive && (
+                    <div className="shrink-0 border-t border-brand-main-800/30">
+                        <div className="max-w-3xl mx-auto px-4 py-3">
+                            {/* Queued message banner */}
+                            {queuedMessage && (
+                                <div className="mb-2 flex items-start gap-2 rounded border border-brand-main-700/40 bg-brand-main-900/60 px-3 py-2">
+                                    <div className="flex items-center gap-1.5 shrink-0 mt-0.5">
+                                        <Loader2 className="w-3 h-3 animate-spin text-white/30" />
+                                        <span className="text-[10px] font-medium uppercase tracking-wider text-white/30">Queued</span>
+                                    </div>
+                                    <MentionText className="text-sm text-white/50 whitespace-pre-wrap break-words min-w-0 flex-1">{queuedMessage}</MentionText>
+                                    <button
+                                        type="button"
+                                        onClick={() => setQueuedMessage(null)}
+                                        className="shrink-0 p-0.5 rounded text-white/20 hover:text-white/50 transition-colors"
+                                        title="Cancel queued message"
+                                    >
+                                        <X className="w-3.5 h-3.5" />
+                                    </button>
+                                </div>
+                            )}
+                            <div className="relative rounded border border-brand-main-600 bg-brand-main-950 focus-within:ring-1 focus-within:ring-brand-secondary-500 transition-colors">
+                                {mentionOpen && showAgentMentionDropdown && (
+                                    <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded shadow-xl overflow-hidden">
+                                        <div className="flex items-center gap-2 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40">
+                                            <span>Subagents</span>
+                                            <span className="text-white/25">({agentMentionSuggestions.length})</span>
+                                        </div>
+                                        <div className="max-h-[240px] overflow-y-auto">
+                                            {agentMentionSuggestions.map((item, index) => (
+                                                <button
+                                                    key={item.agent.id}
+                                                    type="button"
+                                                    onClick={() => handleAgentMentionSelect(item)}
+                                                    onMouseEnter={() => setSelectedAgentMentionIndex(index)}
+                                                    className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors ${index === selectedAgentMentionIndex ? 'bg-brand-main-700/50' : 'hover:bg-brand-main-800/50'
+                                                        }`}
+                                                >
+                                                    <span
+                                                        className="h-2 w-2 shrink-0 rounded-full border border-white/20"
+                                                        style={{ backgroundColor: item.agent.color || '#64748b' }}
+                                                    />
+                                                    <span className="truncate text-white/85">{item.agent.name}</span>
+                                                    {item.agent.mentionAlias && (
+                                                        <span className="rounded bg-brand-main-800/80 px-1 py-0.5 text-[10px] text-white/50">@{item.agent.mentionAlias}</span>
+                                                    )}
+                                                    <span className="ml-auto text-[10px] text-white/30">insert</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                                {mentionOpen && !showAgentMentionDropdown && (
+                                    <FileMentionDropdown
+                                        ref={mentionDropdownRef}
+                                        sessionId={session.id}
+                                        isOpen={mentionOpen}
+                                        filter={mentionFilter}
+                                        onSelect={handleMentionSelect}
+                                        onClose={() => setMentionOpen(false)}
+                                        repoContext={mentionRepoContext}
+                                    />
+                                )}
+                                <MentionComposerInput
+                                    ref={composerRef}
+                                    value={userInput}
+                                    onValueCursorChange={handleInputChange}
+                                    onKeyDown={handleKeyDown}
+                                    placeholder={isStreaming ? 'Type a message to queue for after this turn...' : sessionDormant ? 'Send a message to resume this session...' : 'Message agent... (type @ for files or subagents)'}
+                                />
+                                <div className="flex items-center justify-between px-2 pb-2">
+                                    <div className="flex items-center gap-0.5">
+                                        <Button
+                                            size="xs"
+                                            variant="transparent"
+                                            title="Attach files (coming soon)"
+                                            disabled
+                                            className="rounded-sm text-white/25 hover:text-white/50 hover:bg-brand-main-800/50 transition-colors disabled:hover:bg-transparent disabled:hover:text-white/25 disabled:cursor-not-allowed"
+                                        >
+                                            <Paperclip className="w-4 h-4" />
+                                        </Button>
+                                        <Button size="xs"
+                                            variant="transparent"
+                                            type="button"
+                                            title="Attach images (coming soon)"
+                                            disabled
+                                            className="rounded-sm text-white/25 hover:text-white/50 hover:bg-brand-main-800/50 transition-colors disabled:hover:bg-transparent disabled:hover:text-white/25 disabled:cursor-not-allowed"
+                                        >
+                                            <ImageIcon className="w-4 h-4" />
+                                        </Button>
+                                        <Tooltip
+                                            content={
+                                                !webSearchAvailable
+                                                    ? 'Web search unavailable — set EVS_BRAVE_SEARCH_API_KEY on the server'
+                                                    : webSearchEnabled
+                                                        ? 'Web search enabled — click to disable'
+                                                        : 'Enable web search'
+                                            }
+                                            side="top"
+                                        >
+                                            <Button
+                                                size="xs"
+                                                variant="transparent"
+                                                type="button"
+                                                disabled={!webSearchAvailable}
+                                                onClick={() => setWebSearchEnabled((v) => !v)}
+                                                className={`rounded-sm transition-colors ${!webSearchAvailable
+                                                    ? 'text-white/25 disabled:cursor-not-allowed disabled:hover:bg-transparent'
+                                                    : webSearchEnabled
+                                                        ? 'text-blue-400 bg-blue-500/15 hover:bg-blue-500/25'
+                                                        : 'text-white/35 hover:text-white/60 hover:bg-brand-main-800/50'
+                                                    }`}
+                                            >
+                                                <Globe className="w-4 h-4" />
+                                            </Button>
+                                        </Tooltip>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        {isStreaming && (
                                             <Button
                                                 size="xs"
                                                 variant="default"
                                                 type="button"
-                                                onClick={() => handleUserInputSubmit(userInputResponse.trim())}
-                                                disabled={userInputSubmitting || !userInputResponse.trim()}
+                                                onClick={handleStop}
+                                                className="bg-red-500/15 hover:bg-red-500/25 text-red-400 border-red-500/20"
                                             >
-                                                {userInputSubmitting ? (
-                                                    <Loader2 className="w-4 h-4 animate-spin" />
-                                                ) : (
-                                                    <Send className="w-4 h-4" />
-                                                )}
+                                                <Square className="w-3.5 h-3.5" />
+                                                <span className="ml-1 text-xs">Stop</span>
                                             </Button>
-                                        </div>
-                                    )}
-
-                                    <div className="flex items-center gap-1.5 ml-7 text-[10px] text-white/30">
-                                        <Loader2 className="w-3 h-3 animate-spin" />
-                                        Waiting for your response...
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* Show submitted user input as a chat bubble (only if not already shown via resolved events) */}
-                            {submittedUserInput && resolvedUserInputs.length === 0 && (
-                                <div className="flex justify-end">
-                                    <div className="max-w-[80%] rounded bg-brand-secondary-700/15 px-4 py-2">
-                                        <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{submittedUserInput}</MentionText>
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* Streaming assistant text */}
-                            {streamingText && (
-                                <div className="min-w-0">
-                                    <div className="w-full rounded-2xl border border-brand-main-700/40 px-4 py-3 text-sm text-white/90">
-                                        <AgentMarkdown variant="chat" isStreaming={isStreaming}>{streamingText}</AgentMarkdown>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Template selection cards — rendered outside events block
-                        so they persist after streaming events are cleared */}
-                    {pendingTemplates && pendingTemplates.length > 0 && (
-                        <div className="space-y-2">
-                            <div className="flex items-center gap-2">
-                                <Box className="w-3 h-3 text-brand-secondary-400/70" />
-                                <span className="text-[11px] text-white/50">Pick an environment</span>
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                                {pendingTemplates.map((tpl) => (
-                                    <button
-                                        key={tpl.id}
-                                        type="button"
-                                        onClick={() => handleTemplateSelect(tpl.slug, tpl.name)}
-                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-brand-main-600 bg-brand-main-800/40 hover:border-brand-secondary-500/60 hover:bg-brand-main-700/50 transition-colors text-left"
-                                    >
-                                        <Iconify.Icon icon={tpl.icon} className="w-3.5 h-3.5 shrink-0" style={{ color: tpl.iconColor }} />
-                                        <span className="text-xs font-medium text-white/90">{tpl.name}</span>
-                                        <span className="text-[10px] text-white/35">{tpl.description}</span>
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-                </div>
-
-                {/* Scroll-to-bottom button */}
-                {!autoScroll && (
-                    <button
-                        type="button"
-                        onClick={scrollToBottom}
-                        className="sticky bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-brand-main-800/90 border border-brand-main-700/50 text-xs text-white/50 hover:text-white/70 transition-colors shadow-lg backdrop-blur-sm"
-                    >
-                        <ChevronDown className="w-3 h-3" />
-                        New messages
-                    </button>
-                )}
-            </div>
-
-            {/* Input area */}
-            {isActive && (
-                <div className="shrink-0 border-t border-brand-main-800/30">
-                    <div className="max-w-3xl mx-auto px-4 py-3">
-                        {/* Queued message banner */}
-                        {queuedMessage && (
-                            <div className="mb-2 flex items-start gap-2 rounded border border-brand-main-700/40 bg-brand-main-900/60 px-3 py-2">
-                                <div className="flex items-center gap-1.5 shrink-0 mt-0.5">
-                                    <Loader2 className="w-3 h-3 animate-spin text-white/30" />
-                                    <span className="text-[10px] font-medium uppercase tracking-wider text-white/30">Queued</span>
-                                </div>
-                                <MentionText className="text-sm text-white/50 whitespace-pre-wrap break-words min-w-0 flex-1">{queuedMessage}</MentionText>
-                                <button
-                                    type="button"
-                                    onClick={() => setQueuedMessage(null)}
-                                    className="shrink-0 p-0.5 rounded text-white/20 hover:text-white/50 transition-colors"
-                                    title="Cancel queued message"
-                                >
-                                    <X className="w-3.5 h-3.5" />
-                                </button>
-                            </div>
-                        )}
-                        <div className="relative rounded border border-brand-main-600 bg-brand-main-950 focus-within:ring-1 focus-within:ring-brand-secondary-500 transition-colors">
-                            {mentionOpen && showAgentMentionDropdown && (
-                                <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded shadow-xl overflow-hidden">
-                                    <div className="flex items-center gap-2 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40">
-                                        <span>Subagents</span>
-                                        <span className="text-white/25">({agentMentionSuggestions.length})</span>
-                                    </div>
-                                    <div className="max-h-[240px] overflow-y-auto">
-                                        {agentMentionSuggestions.map((item, index) => (
-                                            <button
-                                                key={item.agent.id}
+                                        )}
+                                        {!isStreaming && userInput.trim() && (
+                                            <span className="text-[11px] text-brand-main-300 font-light hidden sm:flex items-center gap-1 select-none">
+                                                <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">↵</kbd>
+                                                to send ·
+                                                <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">⇧↵</kbd>
+                                                for newline
+                                            </span>
+                                        )}
+                                        {userInput.trim() && (
+                                            <Button
+                                                size="xs"
+                                                variant="default"
                                                 type="button"
-                                                onClick={() => handleAgentMentionSelect(item)}
-                                                onMouseEnter={() => setSelectedAgentMentionIndex(index)}
-                                                className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors ${index === selectedAgentMentionIndex ? 'bg-brand-main-700/50' : 'hover:bg-brand-main-800/50'
-                                                    }`}
+                                                onClick={handleSend}
+                                                disabled={isStreaming && queuedMessage !== null}
+                                                title={isStreaming ? 'Queue message for after this turn' : undefined}
                                             >
-                                                <span
-                                                    className="h-2 w-2 shrink-0 rounded-full border border-white/20"
-                                                    style={{ backgroundColor: item.agent.color || '#64748b' }}
+                                                <ArrowUp className="w-4 h-4" />
+                                            </Button>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="mt-2 px-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-700/70 bg-brand-main-900/55 px-2 py-1 text-white/70">
+                                            <Box className="w-3 h-3 text-white/50" />
+                                            Local
+                                        </span>
+                                        <Select
+                                            value={contextPath}
+                                            onValueChange={setContextPath}
+                                        >
+                                            <SelectTrigger size="sm" className="h-7 w-auto min-w-0 gap-1 border-brand-main-700/70 bg-brand-main-900/55 text-[11px] font-mono text-white/75 px-2">
+                                                <span className="text-white/45 text-[11px] mr-0.5">Path</span>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {contextPathOptions.map((path) => (
+                                                    <SelectItem key={path} value={path}>{path}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                        <Select
+                                            value={permissionProfile}
+                                            onValueChange={setPermissionProfile}
+                                        >
+                                            <SelectTrigger size="sm" className="h-7 w-auto min-w-0 gap-1 border-brand-main-700/70 bg-brand-main-900/55 text-[11px] text-white/75 px-2">
+                                                <span className="text-white/45 text-[11px] mr-0.5">Permissions</span>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="default">Default</SelectItem>
+                                                <SelectItem value="read_only">Read only</SelectItem>
+                                                <SelectItem value="elevated">Elevated</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => setContextEditorOpen((v) => !v)}
+                                            className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-700/70 bg-brand-main-900/55 px-2 py-1 text-white/70 hover:text-white/90 hover:border-brand-main-600 transition-colors"
+                                        >
+                                            <GitBranch className="w-3 h-3 text-white/50" />
+                                            <span className="font-mono text-[11px]">
+                                                {branchInput.trim() || sessionRepoContext.branch || 'default'}
+                                            </span>
+                                            <ChevronDown className={`w-3 h-3 text-white/40 transition-transform ${contextEditorOpen ? 'rotate-180' : ''}`} />
+                                        </button>
+                                        {contextSaveStatus === 'saving' && (
+                                            <Loader2 className="w-3 h-3 text-white/30 animate-spin" />
+                                        )}
+                                        {contextSaveStatus === 'saved' && (
+                                            <span className="text-[10px] text-brand-secondary-400">Saved</span>
+                                        )}
+                                        {contextSaveStatus === 'error' && (
+                                            <span className="text-[10px] text-red-400">Failed</span>
+                                        )}
+                                    </div>
+                                </div>
+                                {contextEditorOpen && (
+                                    <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-brand-main-700/50 bg-brand-main-900/35 p-2">
+                                        <div className="space-y-1">
+                                            <span className="text-[10px] text-white/40">Repository</span>
+                                            {gitInstallationId > 0 && gitHubRepos.length > 0 ? (
+                                                <Select
+                                                    value={parsedRepo?.fullName ?? '__custom__'}
+                                                    onValueChange={(value) => {
+                                                        if (value === '__custom__') return
+                                                        setRepoInput(value)
+                                                        const selectedRepo = gitHubRepos.find((r) => r.fullName === value)
+                                                        if (selectedRepo && !branchInput) {
+                                                            setBranchInput(selectedRepo.defaultBranch || '')
+                                                        }
+                                                    }}
+                                                >
+                                                    <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80">
+                                                        <SelectValue placeholder="Select repository" />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        {gitHubRepos.map((repo) => (
+                                                            <SelectItem key={repo.id} value={repo.fullName}>{repo.fullName}</SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            ) : (
+                                                <input
+                                                    type="text"
+                                                    value={repoInput}
+                                                    onChange={(e) => setRepoInput(e.target.value)}
+                                                    placeholder={sessionRepoContext.repo ?? 'owner/repo'}
+                                                    className="w-full h-8 rounded border border-brand-main-700/70 bg-brand-main-950/70 px-2 text-[11px] font-mono text-white/80 placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500"
                                                 />
-                                                <span className="truncate text-white/85">{item.agent.name}</span>
-                                                {item.agent.mentionAlias && (
-                                                    <span className="rounded bg-brand-main-800/80 px-1 py-0.5 text-[10px] text-white/50">@{item.agent.mentionAlias}</span>
-                                                )}
-                                                <span className="ml-auto text-[10px] text-white/30">insert</span>
-                                            </button>
-                                        ))}
+                                            )}
+                                        </div>
+                                        <div className="space-y-1">
+                                            <span className="text-[10px] text-white/40">Branch</span>
+                                            {gitInstallationId > 0 && parsedRepo && gitHubBranches.length > 0 ? (
+                                                <Select
+                                                    value={branchInput || '__default__'}
+                                                    onValueChange={(value) => setBranchInput(value === '__default__' ? '' : value)}
+                                                >
+                                                    <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80">
+                                                        <SelectValue placeholder="Select branch" />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="__default__">Default branch</SelectItem>
+                                                        {gitHubBranches.map((branch) => (
+                                                            <SelectItem key={branch.name} value={branch.name}>{branch.name}</SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            ) : (
+                                                <input
+                                                    type="text"
+                                                    value={branchInput}
+                                                    onChange={(e) => setBranchInput(e.target.value)}
+                                                    placeholder={sessionRepoContext.branch ?? 'main'}
+                                                    className="w-full h-8 rounded border border-brand-main-700/70 bg-brand-main-950/70 px-2 text-[11px] font-mono text-white/80 placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500"
+                                                />
+                                            )}
+                                        </div>
                                     </div>
+                                )}
+                                <div className="mt-1.5 text-[10px] text-white/35">
+                                    {sessionRepoContext.repo
+                                        ? `Using repo ${sessionRepoContext.repo} at ${contextPath}.`
+                                        : `Using ${contextPath}.`}
                                 </div>
-                            )}
-                            {mentionOpen && !showAgentMentionDropdown && (
-                                <FileMentionDropdown
-                                    ref={mentionDropdownRef}
-                                    sessionId={session.id}
-                                    isOpen={mentionOpen}
-                                    filter={mentionFilter}
-                                    onSelect={handleMentionSelect}
-                                    onClose={() => setMentionOpen(false)}
-                                    repoContext={mentionRepoContext}
-                                />
-                            )}
-                            <MentionComposerInput
-                                ref={composerRef}
-                                value={userInput}
-                                onValueCursorChange={handleInputChange}
-                                onKeyDown={handleKeyDown}
-                                placeholder={isStreaming ? 'Type a message to queue for after this turn...' : sessionDormant ? 'Send a message to resume this session...' : 'Message agent... (type @ for files or subagents)'}
-                            />
-                            <div className="flex items-center justify-between px-2 pb-2">
-                                <div className="flex items-center gap-0.5">
-                                    <Button
-                                        size="xs"
-                                        variant="transparent"
-                                        title="Attach files (coming soon)"
-                                        disabled
-                                        className="rounded-sm text-white/25 hover:text-white/50 hover:bg-brand-main-800/50 transition-colors disabled:hover:bg-transparent disabled:hover:text-white/25 disabled:cursor-not-allowed"
-                                    >
-                                        <Paperclip className="w-4 h-4" />
-                                    </Button>
-                                    <Button size="xs"
-                                        variant="transparent"
-                                        type="button"
-                                        title="Attach images (coming soon)"
-                                        disabled
-                                        className="rounded-sm text-white/25 hover:text-white/50 hover:bg-brand-main-800/50 transition-colors disabled:hover:bg-transparent disabled:hover:text-white/25 disabled:cursor-not-allowed"
-                                    >
-                                        <ImageIcon className="w-4 h-4" />
-                                    </Button>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    {isStreaming && (
-                                        <Button
-                                            size="xs"
-                                            variant="default"
-                                            type="button"
-                                            onClick={handleStop}
-                                            className="bg-red-500/15 hover:bg-red-500/25 text-red-400 border-red-500/20"
-                                        >
-                                            <Square className="w-3.5 h-3.5" />
-                                            <span className="ml-1 text-xs">Stop</span>
-                                        </Button>
-                                    )}
-                                    {!isStreaming && userInput.trim() && (
-                                        <span className="text-[11px] text-brand-main-300 font-light hidden sm:flex items-center gap-1 select-none">
-                                            <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">↵</kbd>
-                                            to send ·
-                                            <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">⇧↵</kbd>
-                                            for newline
-                                        </span>
-                                    )}
-                                    {userInput.trim() && (
-                                        <Button
-                                            size="xs"
-                                            variant="default"
-                                            type="button"
-                                            onClick={handleSend}
-                                            disabled={isStreaming && queuedMessage !== null}
-                                            title={isStreaming ? 'Queue message for after this turn' : undefined}
-                                        >
-                                            <ArrowUp className="w-4 h-4" />
-                                        </Button>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-                        <div className="mt-2 px-1">
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-700/70 bg-brand-main-900/55 px-2 py-1 text-white/70">
-                                        <Box className="w-3 h-3 text-white/50" />
-                                        Local
-                                    </span>
-                                    <Select
-                                        value={contextPath}
-                                        onValueChange={setContextPath}
-                                    >
-                                        <SelectTrigger size="sm" className="h-7 w-auto min-w-0 gap-1 border-brand-main-700/70 bg-brand-main-900/55 text-[11px] font-mono text-white/75 px-2">
-                                            <span className="text-white/45 text-[11px] mr-0.5">Path</span>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {contextPathOptions.map((path) => (
-                                                <SelectItem key={path} value={path}>{path}</SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                    <Select
-                                        value={permissionProfile}
-                                        onValueChange={setPermissionProfile}
-                                    >
-                                        <SelectTrigger size="sm" className="h-7 w-auto min-w-0 gap-1 border-brand-main-700/70 bg-brand-main-900/55 text-[11px] text-white/75 px-2">
-                                            <span className="text-white/45 text-[11px] mr-0.5">Permissions</span>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="default">Default</SelectItem>
-                                            <SelectItem value="read_only">Read only</SelectItem>
-                                            <SelectItem value="elevated">Elevated</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                    <button
-                                        type="button"
-                                        onClick={() => setContextEditorOpen((v) => !v)}
-                                        className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-700/70 bg-brand-main-900/55 px-2 py-1 text-white/70 hover:text-white/90 hover:border-brand-main-600 transition-colors"
-                                    >
-                                        <GitBranch className="w-3 h-3 text-white/50" />
-                                        <span className="font-mono text-[11px]">
-                                            {branchInput.trim() || sessionRepoContext.branch || 'default'}
-                                        </span>
-                                        <ChevronDown className={`w-3 h-3 text-white/40 transition-transform ${contextEditorOpen ? 'rotate-180' : ''}`} />
-                                    </button>
-                                    {contextSaveStatus === 'saving' && (
-                                        <Loader2 className="w-3 h-3 text-white/30 animate-spin" />
-                                    )}
-                                    {contextSaveStatus === 'saved' && (
-                                        <span className="text-[10px] text-brand-secondary-400">Saved</span>
-                                    )}
-                                    {contextSaveStatus === 'error' && (
-                                        <span className="text-[10px] text-red-400">Failed</span>
-                                    )}
-                                </div>
-                            </div>
-                            {contextEditorOpen && (
-                                <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-brand-main-700/50 bg-brand-main-900/35 p-2">
-                                    <div className="space-y-1">
-                                        <span className="text-[10px] text-white/40">Repository</span>
-                                        {gitInstallationId > 0 && gitHubRepos.length > 0 ? (
-                                            <Select
-                                                value={parsedRepo?.fullName ?? '__custom__'}
-                                                onValueChange={(value) => {
-                                                    if (value === '__custom__') return
-                                                    setRepoInput(value)
-                                                    const selectedRepo = gitHubRepos.find((r) => r.fullName === value)
-                                                    if (selectedRepo && !branchInput) {
-                                                        setBranchInput(selectedRepo.defaultBranch || '')
-                                                    }
-                                                }}
-                                            >
-                                                <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80">
-                                                    <SelectValue placeholder="Select repository" />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {gitHubRepos.map((repo) => (
-                                                        <SelectItem key={repo.id} value={repo.fullName}>{repo.fullName}</SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        ) : (
-                                            <input
-                                                type="text"
-                                                value={repoInput}
-                                                onChange={(e) => setRepoInput(e.target.value)}
-                                                placeholder={sessionRepoContext.repo ?? 'owner/repo'}
-                                                className="w-full h-8 rounded border border-brand-main-700/70 bg-brand-main-950/70 px-2 text-[11px] font-mono text-white/80 placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500"
-                                            />
-                                        )}
-                                    </div>
-                                    <div className="space-y-1">
-                                        <span className="text-[10px] text-white/40">Branch</span>
-                                        {gitInstallationId > 0 && parsedRepo && gitHubBranches.length > 0 ? (
-                                            <Select
-                                                value={branchInput || '__default__'}
-                                                onValueChange={(value) => setBranchInput(value === '__default__' ? '' : value)}
-                                            >
-                                                <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80">
-                                                    <SelectValue placeholder="Select branch" />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="__default__">Default branch</SelectItem>
-                                                    {gitHubBranches.map((branch) => (
-                                                        <SelectItem key={branch.name} value={branch.name}>{branch.name}</SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        ) : (
-                                            <input
-                                                type="text"
-                                                value={branchInput}
-                                                onChange={(e) => setBranchInput(e.target.value)}
-                                                placeholder={sessionRepoContext.branch ?? 'main'}
-                                                className="w-full h-8 rounded border border-brand-main-700/70 bg-brand-main-950/70 px-2 text-[11px] font-mono text-white/80 placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500"
-                                            />
-                                        )}
-                                    </div>
-                                </div>
-                            )}
-                            <div className="mt-1.5 text-[10px] text-white/35">
-                                {sessionRepoContext.repo
-                                    ? `Using repo ${sessionRepoContext.repo} at ${contextPath}.`
-                                    : `Using ${contextPath}.`}
                             </div>
                         </div>
                     </div>
-                </div>
-            )}
+                )}
 
-            {/* Sandbox operations side sheet */}
-            <Sheet open={sandboxSheetOpen} onOpenChange={setSandboxSheetOpen}>
-                <SheetContent side="right" className="sm:max-w-lg" overlayClassName="bg-transparent">
-                    <SheetHeader>
-                        <SheetTitle className="flex items-center gap-2 text-base">
-                            <Terminal className="w-4 h-4 text-cyan-400" />
-                            Sandbox Operations
-                            {sandboxToolCalls.length > 0 && (
-                                <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 text-xs font-medium">
-                                    {sandboxToolCalls.length}
-                                </span>
-                            )}
-                        </SheetTitle>
-                    </SheetHeader>
-                    <SheetBody className="py-4">
-                        {sandboxToolCalls.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center py-16 text-white/20">
-                                <Terminal className="w-8 h-8 mb-3 text-cyan-500/20" />
-                                <p className="text-sm">No sandbox operations yet</p>
-                            </div>
-                        ) : (
-                            <div className="space-y-3">
-                                {sandboxToolCalls.map((tc, i) => {
-                                    const prevTurn = i > 0 ? sandboxToolCalls[i - 1].turnNumber : undefined
-                                    const showTurnLabel = tc.turnNumber != null && tc.turnNumber !== prevTurn
-                                    return (
-                                        <div key={tc.key}>
-                                            {showTurnLabel && (
-                                                <div className="text-[10px] text-white/20 mb-1.5 pl-1">
-                                                    Turn {tc.turnNumber}
-                                                </div>
-                                            )}
-                                            <ToolCallCard
-                                                toolCallId={tc.toolCallId}
-                                                toolName={tc.toolName}
-                                                toolArgs={tc.toolArgs}
-                                                toolResult={tc.toolResult}
-                                                toolSuccess={tc.toolSuccess}
-                                                toolDurationMs={tc.toolDurationMs}
-                                                status={tc.status}
-                                                sandboxId={tc.sandboxId}
-                                                sandboxExitCode={tc.sandboxExitCode}
-                                                sandboxDurationMs={tc.sandboxDurationMs}
-                                                sandboxParentDurationMs={tc.sandboxParentDurationMs}
-                                                sessionId={tc.sessionId}
-                                            />
-                                        </div>
-                                    )
-                                })}
-                                {sandboxToolCalls.some((tc) => tc.status === 'running') && (
-                                    <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-cyan-500/5 border border-cyan-500/10">
-                                        <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
-                                        <span className="text-xs text-cyan-300/70">Executing in sandbox...</span>
-                                    </div>
+                {/* Sandbox operations side sheet */}
+                <Sheet open={sandboxSheetOpen} onOpenChange={setSandboxSheetOpen}>
+                    <SheetContent side="right" className="sm:max-w-lg" overlayClassName="bg-transparent">
+                        <SheetHeader>
+                            <SheetTitle className="flex items-center gap-2 text-base">
+                                <Terminal className="w-4 h-4 text-cyan-400" />
+                                Sandbox Operations
+                                {sandboxToolCalls.length > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 text-xs font-medium">
+                                        {sandboxToolCalls.length}
+                                    </span>
                                 )}
-                            </div>
-                        )}
-                    </SheetBody>
-                </SheetContent>
-            </Sheet>
-        </div>
+                            </SheetTitle>
+                        </SheetHeader>
+                        <SheetBody className="py-4">
+                            {sandboxToolCalls.length === 0 ? (
+                                <div className="flex flex-col items-center justify-center py-16 text-white/20">
+                                    <Terminal className="w-8 h-8 mb-3 text-cyan-500/20" />
+                                    <p className="text-sm">No sandbox operations yet</p>
+                                </div>
+                            ) : (
+                                <div className="space-y-3">
+                                    {sandboxToolCalls.map((tc, i) => {
+                                        const prevTurn = i > 0 ? sandboxToolCalls[i - 1].turnNumber : undefined
+                                        const showTurnLabel = tc.turnNumber != null && tc.turnNumber !== prevTurn
+                                        return (
+                                            <div key={tc.key}>
+                                                {showTurnLabel && (
+                                                    <div className="text-[10px] text-white/20 mb-1.5 pl-1">
+                                                        Turn {tc.turnNumber}
+                                                    </div>
+                                                )}
+                                                <ToolCallCard
+                                                    toolCallId={tc.toolCallId}
+                                                    toolName={tc.toolName}
+                                                    toolArgs={tc.toolArgs}
+                                                    toolResult={tc.toolResult}
+                                                    toolSuccess={tc.toolSuccess}
+                                                    toolDurationMs={tc.toolDurationMs}
+                                                    status={tc.status}
+                                                    sandboxId={tc.sandboxId}
+                                                    sandboxExitCode={tc.sandboxExitCode}
+                                                    sandboxDurationMs={tc.sandboxDurationMs}
+                                                    sandboxParentDurationMs={tc.sandboxParentDurationMs}
+                                                    sessionId={tc.sessionId}
+                                                />
+                                            </div>
+                                        )
+                                    })}
+                                    {sandboxToolCalls.some((tc) => tc.status === 'running') && (
+                                        <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-cyan-500/5 border border-cyan-500/10">
+                                            <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
+                                            <span className="text-xs text-cyan-300/70">Executing in sandbox...</span>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </SheetBody>
+                    </SheetContent>
+                </Sheet>
+            </div>
+        </TooltipProvider>
     )
 }

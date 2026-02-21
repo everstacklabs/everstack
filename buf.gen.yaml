@@ -15,9 +15,5 @@ plugins:
   - protoc_builtin: validate
     out: .artifacts/grpc
     opt: lang=go
-  - protoc_builtin: authoption
-    out: .artifacts/grpc
-  - protoc_builtin: zitadel
-    out: .artifacts/grpc
   - protoc_builtin: connect-go
     out: .artifacts/grpc

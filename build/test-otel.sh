@@ -16,7 +16,7 @@ NC='\033[0m' # No Color
 # Configuration
 GATEWAY_URL="${GATEWAY_URL:-http://100.64.0.1:8089}"
 CLICKHOUSE_HOST="${CLICKHOUSE_HOST:-localhost}"
-API_KEY="${MF_API_KEY:-sk-mf-test}"
+API_KEY="${EVS_API_KEY:-sk-mf-test}"
 
 echo "📋 Configuration:"
 echo "  Gateway URL: $GATEWAY_URL"

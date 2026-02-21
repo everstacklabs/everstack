@@ -54,7 +54,7 @@ func TestApplyTemplatePreservingSessionFields(t *testing.T) {
 
 	templateCfg := sandbox.SandboxConfig{
 		Enabled:              true,
-		Image:                "everstack/sandbox:node-dev",
+		Image:                "everstacklabs/sandbox:node-dev",
 		CPULimit:             1,
 		MemoryMB:             512,
 		DiskMB:               1024,

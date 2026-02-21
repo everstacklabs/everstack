@@ -3,11 +3,25 @@ import { DocsLayout } from 'fumadocs-ui/layouts/docs';
 import { createServerFn } from '@tanstack/react-start';
 import { source } from '@/lib/source';
 import browserCollections from 'fumadocs-mdx:collections/browser';
-import { DocsBody, DocsDescription, DocsPage, DocsTitle } from 'fumadocs-ui/layouts/docs/page';
+import {
+  DocsBody,
+  DocsDescription,
+  DocsPage,
+  DocsTitle,
+} from 'fumadocs-ui/layouts/docs/page';
 import defaultMdxComponents from 'fumadocs-ui/mdx';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
+import { APIPlayground } from '@/components/api-playground';
+import { APILayout, APIHeader, APIContent, APITryIt, APIRequest, APIResponse } from '@/components/api-layout';
+import { Mermaid } from '@/components/mermaid';
 import { baseOptions } from '@/lib/layout.shared';
 import { useFumadocsLoader } from 'fumadocs-core/source/client';
 import { Suspense } from 'react';
+import { BookOpen, Code, Rocket, Terminal } from 'lucide-react';
 
 export const Route = createFileRoute('/docs/$')({
   component: Page,
@@ -28,6 +42,7 @@ const serverLoader = createServerFn({
     if (!page) throw notFound();
 
     return {
+      url: page.url,
       path: page.path,
       pageTree: await source.serializePageTree(source.getPageTree()),
     };
@@ -36,19 +51,43 @@ const serverLoader = createServerFn({
 const clientLoader = browserCollections.docs.createClientLoader({
   component(
     { toc, frontmatter, default: MDX },
-    // you can define props for the component
-    props: {
-      className?: string;
+    _props: {
+      url: string;
+      path: string;
     },
   ) {
+    const isFull = frontmatter.full === true;
+
     return (
-      <DocsPage toc={toc} {...props}>
-        <DocsTitle>{frontmatter.title}</DocsTitle>
-        <DocsDescription>{frontmatter.description}</DocsDescription>
+      <DocsPage
+        {...(isFull
+          ? { full: true, breadcrumb: { includeRoot: true } }
+          : { toc, tableOfContent: { style: 'clerk' as const }, breadcrumb: { includeRoot: true } })}
+      >
+        {!isFull && <DocsTitle>{frontmatter.title}</DocsTitle>}
+        {!isFull && <DocsDescription>{frontmatter.description}</DocsDescription>}
         <DocsBody>
           <MDX
             components={{
               ...defaultMdxComponents,
+              Tabs,
+              Tab,
+              Steps,
+              Step,
+              Accordion,
+              Accordions,
+              File,
+              Files,
+              Folder,
+              TypeTable,
+              APIPlayground,
+              APILayout,
+              APIHeader,
+              APIContent,
+              APITryIt,
+              APIRequest,
+              APIResponse,
+              Mermaid,
             }}
           />
         </DocsBody>
@@ -61,12 +100,26 @@ function Page() {
   const data = useFumadocsLoader(Route.useLoaderData());
 
   return (
-    <DocsLayout {...baseOptions()} tree={data.pageTree}>
-      <Suspense>
-        {clientLoader.useContent(data.path, {
-          className: '',
-        })}
-      </Suspense>
+    <DocsLayout
+      {...baseOptions()}
+      tree={data.pageTree}
+      sidebar={{
+        tabs: {
+          transform(option) {
+            const icons: Record<string, React.ReactNode> = {
+              '/docs/documentation': <BookOpen />,
+              '/docs/deployment': <Rocket />,
+              '/docs/api-reference': <Code />,
+              '/docs/cli': <Terminal />,
+            };
+            return { ...option, icon: icons[option.url] ?? option.icon };
+          },
+        },
+        defaultOpenLevel: 1,
+        collapsible: true,
+      }}
+    >
+      <Suspense>{clientLoader.useContent(data.path, data)}</Suspense>
     </DocsLayout>
   );
 }

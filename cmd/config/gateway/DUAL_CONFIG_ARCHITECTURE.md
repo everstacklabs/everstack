@@ -141,7 +141,7 @@ mf serve --config gateway.yaml
 ```bash
 # Platform-managed configuration
 export MF_PLATFORM_ENABLED=true
-export MF_PLATFORM_URL="https://platform.everstack.ai"
+export MF_PLATFORM_URL="https://platform.everstack.com"
 export MF_PLATFORM_API_KEY="your-api-key"
 export MF_GATEWAY_INSTANCE_ID="gateway-123"
 mf serve --platform-config

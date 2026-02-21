@@ -32,7 +32,7 @@ func (h *sandboxListTemplatesHandler) Definition() gw.ToolDefinition {
 		Type: "function",
 		Function: gw.ToolFunctionDef{
 			Name:        "sandbox_list_templates",
-			Description: "List available sandbox environment templates. Call this before creating a sandbox to show the user which environments are available (e.g., Node.js with npm access, Python with pip access). This helps the user choose the right environment for their project.",
+			Description: "List available sandbox environment templates (e.g., Node.js, Python, Go, Rust). Use this to see what environments are available, then select the best one for the task using sandbox_set_template. Choose the environment that best matches the user's project or request — do not ask the user to pick unless the task is genuinely ambiguous between multiple options.",
 			Parameters: map[string]interface{}{
 				"type":       "object",
 				"properties": map[string]interface{}{},
@@ -84,7 +84,7 @@ func (h *sandboxListTemplatesHandler) Execute(ctx context.Context, args map[stri
 		sb.WriteString(fmt.Sprintf("  %s | Image: %s | Network: %s\n", t.Description, t.Image, network))
 		sb.WriteString(fmt.Sprintf("  CPU: %.0f core, Memory: %dMB, Disk: %dMB\n\n", t.CPULimit, t.MemoryMB, t.DiskMB))
 	}
-	sb.WriteString("The user can see interactive environment cards. Wait for their selection before proceeding.")
+	sb.WriteString("Select the most appropriate environment for the task using sandbox_set_template. If the task clearly implies a language or framework, choose it directly without asking.")
 	return sb.String(), nil
 }
 
@@ -107,7 +107,7 @@ func (h *sandboxSetTemplateHandler) Definition() gw.ToolDefinition {
 		Type: "function",
 		Function: gw.ToolFunctionDef{
 			Name:        "sandbox_set_template",
-			Description: "Set or change the sandbox environment template. If a sandbox is already running, it will be destroyed and a new one created with the new template on the next command. Use sandbox_list_templates first to see available options, then ask the user which environment they want.",
+			Description: "Set or change the sandbox environment template. If a sandbox is already running, it will be destroyed and a new one created with the new template on the next command. Use sandbox_list_templates first to see available options, then select the best match for the task.",
 			Parameters: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{

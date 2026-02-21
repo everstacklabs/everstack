@@ -9,7 +9,7 @@
 #     --name everstack-otel-collector \
 #     --network host \
 #     otel/opentelemetry-collector-contrib:latest \
-#     --config=<(curl -s https://raw.githubusercontent.com/everstacklabs/everstack/main/cmd/config/otel/defaults/otel-collector-default.yaml)
+#     --config=<(curl -s https://raw.githubusercontent.com/everstack/everstack/main/cmd/config/otel/defaults/otel-collector-default.yaml)
 #
 # Or save this config and run:
 #   docker run -d \

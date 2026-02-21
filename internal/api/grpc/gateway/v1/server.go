@@ -28,6 +28,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	_ "github.com/everstacklabs/everstack/internal/providers/anthropic"
 	_ "github.com/everstacklabs/everstack/internal/providers/cohere"
+	_ "github.com/everstacklabs/everstack/internal/providers/deepseek"
 	_ "github.com/everstacklabs/everstack/internal/providers/google"
 	_ "github.com/everstacklabs/everstack/internal/providers/huggingface"
 	_ "github.com/everstacklabs/everstack/internal/providers/mistral"

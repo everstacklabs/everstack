@@ -165,7 +165,7 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 			
 			-- Observation type breakdown
 			groupArray((ObservationType, 1)) as observation_type_counts,
-			groupArray((ObservationType, Duration)) as observation_type_durations
+			groupArray((ObservationType, toInt64(Duration))) as observation_type_durations
 		FROM everstack.otel_traces
 		%s
 		GROUP BY TraceId

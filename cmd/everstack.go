@@ -59,7 +59,7 @@ var (
 
 func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server) *cobra.Command {
 	rootCmd := &cobra.Command{
-		Use:   "mf",
+		Use:   "evs",
 		Short: "The Everstack CLI lets you interact with Everstack",
 		Long:  "The Everstack CLI lets you interact with Everstack",
 		// RunE: func(cmd *cobra.Command, args []string) error {
@@ -73,20 +73,20 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	// Ensure flags are parsed before running update check
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
 		if noUpdateCheck {
-			_ = os.Setenv("MF_NO_UPDATE_CHECK", "1")
+			_ = os.Setenv("EVS_NO_UPDATE_CHECK", "1")
 		}
 		updatecheck.CheckForUpdate(rootCmd.Version)
 	}
 
 	viper.AutomaticEnv()
-	viper.SetEnvPrefix("MF")
+	viper.SetEnvPrefix("EVS")
 	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	viper.SetConfigType("yaml")
 
 	cobra.OnInitialize(initConfig, initDefaults)
 
 	rootCmd.PersistentFlags().StringArrayVar(&configFiles, "config", nil, "path to config file to overwrite system defaults")
-	rootCmd.PersistentFlags().BoolVar(&noUpdateCheck, "no-update-check", false, "disable automatic update checks (env: MF_NO_UPDATE_CHECK)")
+	rootCmd.PersistentFlags().BoolVar(&noUpdateCheck, "no-update-check", false, "disable automatic update checks (env: EVS_NO_UPDATE_CHECK)")
 
 	// Set embedded services defaults (security policies, activation, etc.)
 	servicescfg.SetEmbeddedDefaults(servicesDefaults)

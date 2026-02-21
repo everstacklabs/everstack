@@ -1,8 +1,9 @@
 import { useState, useMemo } from 'react'
 import { useCollections, useMemoryAnalytics } from '@/hooks/deployments/use-memory'
-import { Loader } from '@everstack/ui/components'
+import { Button, Loader } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { MemoryAnalyticsChart } from './memory-analytics-chart'
+import { MemoryServiceError } from '@/server/memory'
 
 type TimeRange = '1h' | '6h' | '24h' | '7d' | '30d'
 
@@ -37,18 +38,14 @@ export function OverviewTab() {
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70">
+            <div className="flex-1 flex items-center justify-center text-white/70 -mt-20">
                 <Loader loaderText="Loading memory overview..." />
             </div>
         )
     }
 
     if (error) {
-        return (
-            <div className="flex-1 flex items-center justify-center text-red-400">
-                Error loading overview: {error.message}
-            </div>
-        )
+        const isServiceDown = error instanceof MemoryServiceError && error.detail.includes('connection refused')
     }
 
     if (!collections || collections.length === 0) {

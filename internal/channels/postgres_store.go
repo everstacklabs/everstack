@@ -1,0 +1,199 @@
+package channels
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/jmoiron/sqlx"
+)
+
+// PostgresStore implements ChannelStore using PostgreSQL.
+type PostgresStore struct {
+	db *sqlx.DB
+}
+
+// NewPostgresStore creates a new PostgresStore.
+func NewPostgresStore(db *sqlx.DB) *PostgresStore {
+	return &PostgresStore{db: db}
+}
+
+func (s *PostgresStore) CreateChannelConfig(ctx context.Context, cfg *ChannelConfigRecord) error {
+	query := `
+		INSERT INTO everstack.channel_configs (
+			id, tenant_id, agent_id, platform, name, enabled, session_mode,
+			credentials_encrypted, platform_config,
+			max_messages_per_minute, max_sessions_per_user,
+			response_format, max_response_length, max_tokens_per_day,
+			idle_session_ttl_seconds, coalesce_window_ms, instance_affinity
+		) VALUES (
+			$1, $2, $3, $4, $5, $6, $7,
+			$8, $9,
+			$10, $11,
+			$12, $13, $14,
+			$15, $16, $17
+		)`
+	_, err := s.db.ExecContext(ctx, query,
+		cfg.ID, cfg.TenantID, cfg.AgentID, cfg.Platform, cfg.Name, cfg.Enabled, cfg.SessionMode,
+		cfg.CredentialsEncrypted, cfg.PlatformConfig,
+		cfg.MaxMessagesPerMinute, cfg.MaxSessionsPerUser,
+		cfg.ResponseFormat, cfg.MaxResponseLength, cfg.MaxTokensPerDay,
+		cfg.IdleSessionTTLSeconds, cfg.CoalesceWindowMs, cfg.InstanceAffinity,
+	)
+	return err
+}
+
+func (s *PostgresStore) GetChannelConfig(ctx context.Context, id, tenantID string) (*ChannelConfigRecord, error) {
+	var cfg ChannelConfigRecord
+	query := `SELECT * FROM everstack.channel_configs WHERE id = $1 AND tenant_id = $2`
+	if err := s.db.GetContext(ctx, &cfg, query, id, tenantID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func (s *PostgresStore) UpdateChannelConfig(ctx context.Context, cfg *ChannelConfigRecord) error {
+	query := `
+		UPDATE everstack.channel_configs SET
+			agent_id = $1, name = $2, enabled = $3, session_mode = $4,
+			credentials_encrypted = $5, platform_config = $6,
+			max_messages_per_minute = $7, max_sessions_per_user = $8,
+			response_format = $9, max_response_length = $10, max_tokens_per_day = $11,
+			idle_session_ttl_seconds = $12, coalesce_window_ms = $13,
+			instance_affinity = $14, updated_at = NOW()
+		WHERE id = $15 AND tenant_id = $16`
+	_, err := s.db.ExecContext(ctx, query,
+		cfg.AgentID, cfg.Name, cfg.Enabled, cfg.SessionMode,
+		cfg.CredentialsEncrypted, cfg.PlatformConfig,
+		cfg.MaxMessagesPerMinute, cfg.MaxSessionsPerUser,
+		cfg.ResponseFormat, cfg.MaxResponseLength, cfg.MaxTokensPerDay,
+		cfg.IdleSessionTTLSeconds, cfg.CoalesceWindowMs,
+		cfg.InstanceAffinity, cfg.ID, cfg.TenantID,
+	)
+	return err
+}
+
+func (s *PostgresStore) DeleteChannelConfig(ctx context.Context, id, tenantID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM everstack.channel_configs WHERE id = $1 AND tenant_id = $2`, id, tenantID)
+	return err
+}
+
+func (s *PostgresStore) ListChannelConfigs(ctx context.Context, tenantID string, platform *string, agentID *string, enabled *bool, limit, offset int32) ([]*ChannelConfigRecord, int32, error) {
+	where := "WHERE tenant_id = $1"
+	args := []interface{}{tenantID}
+	argIdx := 2
+
+	if platform != nil {
+		where += fmt.Sprintf(" AND platform = $%d", argIdx)
+		args = append(args, *platform)
+		argIdx++
+	}
+	if agentID != nil {
+		where += fmt.Sprintf(" AND agent_id = $%d", argIdx)
+		args = append(args, *agentID)
+		argIdx++
+	}
+	if enabled != nil {
+		where += fmt.Sprintf(" AND enabled = $%d", argIdx)
+		args = append(args, *enabled)
+		argIdx++
+	}
+
+	// Count
+	var total int32
+	countQ := "SELECT COUNT(*) FROM everstack.channel_configs " + where
+	if err := s.db.GetContext(ctx, &total, countQ, args...); err != nil {
+		return nil, 0, err
+	}
+
+	// Fetch
+	if limit <= 0 {
+		limit = 50
+	}
+	fetchQ := fmt.Sprintf("SELECT * FROM everstack.channel_configs %s ORDER BY created_at DESC LIMIT $%d OFFSET $%d", where, argIdx, argIdx+1)
+	args = append(args, limit, offset)
+
+	var configs []*ChannelConfigRecord
+	if err := s.db.SelectContext(ctx, &configs, fetchQ, args...); err != nil {
+		return nil, 0, err
+	}
+	return configs, total, nil
+}
+
+func (s *PostgresStore) ListEnabledChannelConfigs(ctx context.Context) ([]*ChannelConfigRecord, error) {
+	var configs []*ChannelConfigRecord
+	query := `SELECT * FROM everstack.channel_configs WHERE enabled = true ORDER BY created_at ASC`
+	if err := s.db.SelectContext(ctx, &configs, query); err != nil {
+		return nil, err
+	}
+	return configs, nil
+}
+
+// ─── Session Mapping Operations ─────────────────────────────────────
+
+func (s *PostgresStore) FindSessionMapping(ctx context.Context, channelConfigID, platformChannelRef, platformUserID, platformThreadRef string) (*SessionMappingRecord, error) {
+	var mapping SessionMappingRecord
+	query := `
+		SELECT * FROM everstack.channel_session_mappings
+		WHERE channel_config_id = $1
+		  AND platform_channel_ref = $2
+		  AND platform_user_id = $3
+		  AND platform_thread_ref = $4
+		ORDER BY created_at DESC
+		LIMIT 1`
+	if err := s.db.GetContext(ctx, &mapping, query, channelConfigID, platformChannelRef, platformUserID, platformThreadRef); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &mapping, nil
+}
+
+func (s *PostgresStore) CreateSessionMapping(ctx context.Context, mapping *SessionMappingRecord) error {
+	query := `
+		INSERT INTO everstack.channel_session_mappings (
+			id, channel_config_id, platform_channel_ref, platform_user_id,
+			platform_user_name, platform_thread_ref, agent_session_id
+		) VALUES ($1, $2, $3, $4, $5, $6, $7)`
+	_, err := s.db.ExecContext(ctx, query,
+		mapping.ID, mapping.ChannelConfigID, mapping.PlatformChannelRef,
+		mapping.PlatformUserID, mapping.PlatformUserName,
+		mapping.PlatformThreadRef, mapping.AgentSessionID,
+	)
+	return err
+}
+
+func (s *PostgresStore) UpdateMappingLastMessage(ctx context.Context, mappingID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE everstack.channel_session_mappings SET last_message_at = NOW() WHERE id = $1`, mappingID)
+	return err
+}
+
+func (s *PostgresStore) ListSessionMappings(ctx context.Context, channelConfigID string, limit, offset int32) ([]*SessionMappingRecord, int32, error) {
+	var total int32
+	if err := s.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM everstack.channel_session_mappings WHERE channel_config_id = $1`, channelConfigID); err != nil {
+		return nil, 0, err
+	}
+
+	if limit <= 0 {
+		limit = 50
+	}
+	var mappings []*SessionMappingRecord
+	query := `SELECT * FROM everstack.channel_session_mappings WHERE channel_config_id = $1 ORDER BY last_message_at DESC LIMIT $2 OFFSET $3`
+	if err := s.db.SelectContext(ctx, &mappings, query, channelConfigID, limit, offset); err != nil {
+		return nil, 0, err
+	}
+	return mappings, total, nil
+}
+
+func (s *PostgresStore) DeleteExpiredMappings(ctx context.Context, olderThan time.Time) (int64, error) {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM everstack.channel_session_mappings WHERE last_message_at < $1`, olderThan)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}

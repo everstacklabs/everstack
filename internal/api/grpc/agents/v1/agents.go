@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
+	agentskills "github.com/everstacklabs/everstack/internal/agents/skills"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -1895,6 +1897,14 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	// Parse spawn config and sandbox config, wire tool interceptor if any synthetic tools are enabled
 	spawnConfig := agenttools.ParseSpawnConfig(agentConfig)
 	sandboxConfig := sandbox.ParseSandboxConfig(agentConfig)
+	forkConfig := agentrt.ParseForkConfig(agentConfig)
+	monitorConfig := agentrt.ParseMonitorConfig(agentConfig)
+	digestConfig := agentrt.ParseDigestConfig(agentConfig)
+
+	// Phase holders — created early, emitters wired post-PrepareSession
+	var taskQueue *agentrt.LocalTaskQueue
+	var forkManager *agentrt.ForkManager
+	var monitor *agentrt.Monitor
 	executionMode, persistenceMode, templateConfigured := classifySessionModes(agentConfig, sandboxConfig)
 	gitRepoConfigured := strings.TrimSpace(sandboxConfig.GitRepoURL) != ""
 	span.SetAttributes(
@@ -1911,9 +1921,18 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	loopInput.TemplateConfigured = templateConfigured
 
 	hasMemory := s.memoryStore != nil && s.memoryEmbedder != nil
-	braveAPIKey := os.Getenv("MF_BRAVE_SEARCH_API_KEY")
+	braveAPIKey := os.Getenv("EVS_BRAVE_SEARCH_API_KEY")
+	jinaAPIKey := os.Getenv("EVS_JINA_API_KEY")
+	enableWebSearch := req.Msg.GetEnableWebSearch() && braveAPIKey != ""
 	if sandboxConfig.Enabled {
 		loopInput.SystemPrompt = augmentSandboxSystemPrompt(loopInput.SystemPrompt, sandboxConfig)
+	}
+
+	// When the user toggles web search on, inject web tool names into the
+	// tools allowlist so they pass the interceptor filter.
+	if enableWebSearch {
+		webTools := []string{"web_search", "web_fetch"}
+		loopInput.Tools = appendUnique(loopInput.Tools, webTools...)
 	}
 
 	logger.WithFields(
@@ -1925,12 +1944,17 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		"git_repo_configured", gitRepoConfigured,
 		"sandbox_mgr_available", s.sandboxMgr != nil,
 		"spawn_enabled", spawnConfig.Enabled,
+		"spawn_async", spawnConfig.Async,
+		"fork_enabled", forkConfig.Enabled,
+		"monitor_enabled", monitorConfig.Enabled,
+		"digest_enabled", digestConfig.Enabled,
 		"has_memory", hasMemory,
 		"has_web_search", braveAPIKey != "",
+		"enable_web_search_toggle", enableWebSearch,
 	).Debug("agents: synthetic tool config")
 
-	// Create interceptor if spawn, sandbox, or memory is available
-	if spawnConfig.Enabled || (sandboxConfig.Enabled && s.sandboxMgr != nil) || hasMemory {
+	// Create interceptor if spawn, sandbox, memory, web search, or triggers are available
+	if spawnConfig.Enabled || forkConfig.Enabled || (sandboxConfig.Enabled && s.sandboxMgr != nil) || hasMemory || enableWebSearch || s.triggerStore != nil {
 		interceptor := agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
 
 		// Register spawn handler
@@ -1946,8 +1970,41 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				DB:                 s.db,
 				TaskPermissionMode: taskPermissionMode,
 				ParentMode:         agentMode,
+				BranchStore:        s.branchStore,
 			}
 			interceptor.RegisterHandler(spawnHandler)
+
+			// Register parallel_tasks handler (opt-in via agent's tools allowlist)
+			interceptor.RegisterHandler(&agenttools.ParallelTasksHandler{
+				ServerCtx:   s.ctx,
+				Registry:    s.engine.GetRegistry(),
+				Router:      s.engine.GetRouter(),
+				ToolLoop:    s.sessionMgr.GetToolLoop(),
+				Tracker:     spawnTracker,
+				Interceptor: interceptor,
+				ParentInput: loopInput,
+				BranchStore: s.branchStore,
+			})
+
+			// Phase 1 (Task): wire async task queue if spawn.async is enabled
+			if spawnConfig.Async {
+				taskQueue = agentrt.NewLocalTaskQueue(spawnConfig.MaxConcurrentTasks, nil)
+				spawnHandler.TaskQueue = taskQueue
+				loopInput.TaskResultCh = taskQueue.ResultCh()
+				interceptor.RegisterHandler(&agenttools.CheckTaskHandler{TaskQueue: taskQueue})
+			}
+		}
+
+		// Phase 2 (Fork): register fork handler
+		if forkConfig.Enabled {
+			forkManager = agentrt.NewForkManager(forkConfig, s.engine, nil)
+			forkManager.BranchStore = s.branchStore
+			loopInput.ForkResultCh = forkManager.ResultCh()
+			forkHandler := &agenttools.ForkHandler{
+				ForkManager: forkManager,
+				ParentInput: loopInput,
+			}
+			interceptor.RegisterHandler(forkHandler)
 		}
 
 		// Register sandbox handlers
@@ -1966,8 +2023,6 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				PortExposureBaseDomain:  s.portExposureBaseDomain,
 				PortExposureTLSEnabled:  s.portExposureTLSEnabled,
 				PortExposureListenPort:  s.portExposureListenPort,
-				BraveAPIKey:             braveAPIKey,
-				HTTPClient:              http.DefaultClient,
 			}
 			handlers := agenttools.NewSandboxHandlers(sandboxCtx)
 			logger.WithFields(
@@ -1977,6 +2032,18 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			for _, h := range handlers {
 				interceptor.RegisterHandler(h)
 			}
+		}
+
+		// Register web search/fetch handlers (standalone — not sandbox-gated)
+		if enableWebSearch {
+			interceptor.RegisterHandler(&agenttools.WebSearchHandler{
+				APIKey:     braveAPIKey,
+				HTTPClient: http.DefaultClient,
+			})
+			interceptor.RegisterHandler(&agenttools.WebFetchHandler{
+				HTTPClient: http.DefaultClient,
+				JinaAPIKey: jinaAPIKey,
+			})
 		}
 
 		// Register memory handlers (always-on when backend is configured)
@@ -1995,7 +2062,75 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			})
 		}
 
+		// Register trigger self-management tools (opt-in via agent tools allowlist)
+		if s.triggerStore != nil {
+			interceptor.RegisterHandler(&agenttools.TriggerCreateHandler{
+				Store: s.triggerStore, TenantID: tenantID, AgentID: agent.ID,
+			})
+			interceptor.RegisterHandler(&agenttools.TriggerListHandler{
+				Store: s.triggerStore, TenantID: tenantID, AgentID: agent.ID,
+			})
+			interceptor.RegisterHandler(&agenttools.TriggerDeleteHandler{
+				Store: s.triggerStore, TenantID: tenantID, AgentID: agent.ID,
+			})
+		}
+
 		loopInput.Interceptor = interceptor
+	}
+
+	// Phase 3 (Monitor): context compaction — no interceptor needed
+	if monitorConfig.Enabled {
+		monitor = agentrt.NewMonitor(monitorConfig, s.engine, nil, swt.Session.ID)
+		loopInput.CompactCh = monitor.CompactCh()
+		loopInput.Monitor = monitor
+	}
+
+	// Phase 4 (Digest): knowledge bulletin from agent memories
+	if digestConfig.Enabled && s.agentMemStore != nil {
+		dm := s.sessionMgr.GetDigestManager()
+		if dm == nil {
+			dm = agentrt.NewDigestManager(digestConfig, s.engine, s.agentMemStore, s.db)
+			s.sessionMgr.SetDigestManager(dm)
+		}
+		dm.EnsureWorker(agent.ID, tenantID)
+		loopInput.DigestBulletin = dm.GetBulletin(agent.ID)
+	}
+
+	// Augment system prompt with autonomous capability guidance
+	loopInput.SystemPrompt = augmentCapabilitiesSystemPrompt(loopInput.SystemPrompt, spawnConfig, forkConfig, monitorConfig)
+
+	// Wire persistent agent memory provider if configured
+	memoryConfig := agentmem.ParseMemoryConfig(agentConfig)
+	if memoryConfig != nil && s.agentMemStore != nil {
+		extractionModel := agent.Model // use agent's model for extraction; could be overridden
+		if em, ok := agentConfig["memory_extraction_model"].(string); ok && em != "" {
+			extractionModel = em
+		}
+		loopInput.MemoryProvider = agentmem.NewAgentMemoryProvider(
+			s.agentMemStore,
+			s.memoryStore,
+			s.memoryEmbedder,
+			s.engine.GetRouter(),
+			extractionModel,
+			*memoryConfig,
+		)
+		logger.WithFields(
+			"session_id", swt.Session.ID,
+			"agent_id", agent.ID,
+			"auto_retrieve", memoryConfig.AutoRetrieve,
+			"auto_extract", memoryConfig.AutoExtract,
+			"scope", memoryConfig.Scope,
+		).Info("agents: persistent memory enabled")
+	}
+
+	// Wire installed skills for system prompt injection
+	if skillDefs := agentskills.ParseSkillsConfig(agentConfig); len(skillDefs) > 0 {
+		for _, sd := range skillDefs {
+			loopInput.Skills = append(loopInput.Skills, agentrt.SkillEntry{
+				Name:    sd.Name,
+				Content: sd.Content,
+			})
+		}
 	}
 
 	// Determine streaming preference
@@ -2115,9 +2250,36 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 					spawnHandler.ParentEmitter = emitter
 				}
 			}
+			if handler, ok := interceptor.Handlers["parallel_tasks"]; ok {
+				if ptHandler, ok := handler.(*agenttools.ParallelTasksHandler); ok {
+					ptHandler.Emitter = emitter
+				}
+			}
 		}
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
 			agenttools.WireSandboxEmitter(interceptor, emitter)
+		}
+
+		// Wire web handler emitters
+		if handler, ok := interceptor.Handlers["web_search"]; ok {
+			if wsh, ok := handler.(*agenttools.WebSearchHandler); ok {
+				wsh.Emitter = emitter
+			}
+		}
+		if handler, ok := interceptor.Handlers["web_fetch"]; ok {
+			if wfh, ok := handler.(*agenttools.WebFetchHandler); ok {
+				wfh.Emitter = emitter
+			}
+		}
+
+		// Phase 1: wire task queue emitter
+		if taskQueue != nil {
+			taskQueue.SetEmitter(emitter)
+		}
+
+		// Phase 2: wire fork manager emitter
+		if forkManager != nil {
+			forkManager.SetEmitter(emitter)
 		}
 
 		// Register ask_user handler — channels are now wired by PrepareSession
@@ -2127,6 +2289,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			RequestCh:  loopInput.UserInputReqCh,
 			ResponseCh: loopInput.UserInputRespCh,
 		})
+	}
+
+	// Phase 3: wire monitor emitter (outside interceptor block — monitor is not a tool handler)
+	if monitor != nil {
+		monitor.SetEmitter(emitter)
 	}
 
 	// Attach event sink BEFORE launching so no events are missed
@@ -2574,13 +2741,48 @@ func strPtr(s string) *string {
 	return &s
 }
 
+func augmentCapabilitiesSystemPrompt(base string, spawnConfig agenttools.SpawnConfig, forkConfig agentrt.ForkConfig, monitorConfig agentrt.MonitorConfig) string {
+	var parts []string
+
+	if spawnConfig.Enabled && spawnConfig.Async {
+		parts = append(parts, `## Async Sub-Agent Spawning
+You can delegate tasks to sub-agents using the spawn_agent tool. In async mode, spawns return immediately and run in the background. Use check_task to poll their status. Use this when:
+- A task is independent and can run concurrently with the current conversation
+- You need to parallelize work across multiple sub-agents
+- A task may take long and you don't want to block the conversation`)
+	}
+
+	if forkConfig.Enabled {
+		parts = append(parts, `## Context Forking
+You have access to the fork tool. Use it to branch the current conversation context for independent reasoning. The fork runs concurrently and its conclusion is automatically injected back. Use this when:
+- You need to deeply analyze a specific sub-problem without losing your current train of thought
+- You want to explore an approach speculatively before committing
+- A question requires focused reasoning that would derail the main conversation flow`)
+	}
+
+	if monitorConfig.Enabled {
+		parts = append(parts, `## Context Window Management
+Context compaction is active. When the conversation grows long, older messages will be automatically summarized to free context space. This is transparent to you — continue the conversation normally. If you notice context summaries appearing, they represent condensed versions of earlier exchanges.`)
+	}
+
+	if len(parts) == 0 {
+		return base
+	}
+	guidance := strings.Join(parts, "\n\n")
+	if strings.TrimSpace(base) == "" {
+		return guidance
+	}
+	return base + "\n\n" + guidance
+}
+
 func augmentSandboxSystemPrompt(base string, sandboxConfig sandbox.SandboxConfig) string {
 	workflowGuidance := `When using sandbox tools, follow this workflow:
 1. For full-stack requests, create and run backend first.
 2. Expose backend port and capture the public URL.
 3. Build frontend next and configure API calls to that exposed backend URL (never localhost).
 4. Start frontend with explicit host/port/strictPort, then expose frontend port.
-5. After each server start, confirm with sandbox_list_ports and fix failures before ending the turn.`
+5. After each server start, verify with sandbox_list_ports and fix failures before ending the turn.
+6. Be decisive — choose the right tools and environment based on the task. Do not ask the user to make choices you can infer from context.`
 
 	workflowMarker := "When using sandbox tools, follow this workflow:"
 	repoMarker := "Git repository context for this session:"
@@ -2598,8 +2800,8 @@ func augmentSandboxSystemPrompt(base string, sandboxConfig sandbox.SandboxConfig
 - Preconfigured repo: %s
 - Branch: %s
 - The repository is mounted read-only at /repo once the sandbox is created.
-- Use sandbox_list_files on /repo to confirm access before asking the user for repository details.
-- If /repo is unavailable, diagnose with sandbox tools and report the concrete error before requesting owner/repo from the user.`, sandboxConfig.GitRepoURL, branch)
+- Use sandbox_list_files on /repo to verify access.
+- If /repo is unavailable, diagnose with sandbox tools and report the concrete error.`, sandboxConfig.GitRepoURL, branch)
 		guidanceParts = append(guidanceParts, repoGuidance)
 	}
 
@@ -3353,6 +3555,39 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 	}), nil
 }
 
+// sandboxCronToProto converts a SandboxCronReadModel to its protobuf representation.
+func sandboxCronToProto(c agentsquery.SandboxCronReadModel) *agentspb.SandboxCron {
+	pb := &agentspb.SandboxCron{
+		Id:             c.ID,
+		TenantId:       c.TenantID,
+		SandboxId:      c.SandboxID,
+		SessionId:      c.SessionID,
+		Name:           c.Name,
+		Schedule:       c.Schedule,
+		Command:        c.Command,
+		WorkDir:        c.WorkDir,
+		TimeoutSeconds: int32(c.TimeoutSeconds),
+		Enabled:        c.Enabled,
+		AutoRecreate:   c.AutoRecreate,
+		RunCount:       int32(c.RunCount),
+		ErrorCount:     int32(c.ErrorCount),
+	}
+	if c.LastRunAt.Valid {
+		if t, err := time.Parse(time.RFC3339Nano, c.LastRunAt.String); err == nil {
+			pb.LastRunAt = timestamppb.New(t)
+		}
+	}
+	if c.NextRunAt.Valid {
+		if t, err := time.Parse(time.RFC3339Nano, c.NextRunAt.String); err == nil {
+			pb.NextRunAt = timestamppb.New(t)
+		}
+	}
+	if c.LastError.Valid {
+		pb.LastError = c.LastError.String
+	}
+	return pb
+}
+
 func (s *Server) UpdateCron(ctx context.Context, req *connect.Request[agentspb.UpdateCronRequest]) (*connect.Response[agentspb.UpdateCronResponse], error) {
 	if s.sandboxMgr == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
@@ -3411,21 +3646,7 @@ func (s *Server) UpdateCron(ctx context.Context, req *connect.Request[agentspb.U
 	}
 
 	return connect.NewResponse(&agentspb.UpdateCronResponse{
-		Cron: &agentspb.SandboxCron{
-			Id:             c.ID,
-			TenantId:       c.TenantID,
-			SandboxId:      c.SandboxID,
-			SessionId:      c.SessionID,
-			Name:           c.Name,
-			Schedule:       c.Schedule,
-			Command:        c.Command,
-			WorkDir:        c.WorkDir,
-			TimeoutSeconds: int32(c.TimeoutSeconds),
-			Enabled:        c.Enabled,
-			AutoRecreate:   c.AutoRecreate,
-			RunCount:       int32(c.RunCount),
-			ErrorCount:     int32(c.ErrorCount),
-		},
+		Cron: sandboxCronToProto(c),
 	}), nil
 }
 
@@ -3505,21 +3726,7 @@ func (s *Server) ListCrons(ctx context.Context, req *connect.Request[agentspb.Li
 
 	resp := &agentspb.ListCronsResponse{Total: total}
 	for _, c := range crons {
-		resp.Crons = append(resp.Crons, &agentspb.SandboxCron{
-			Id:             c.ID,
-			TenantId:       c.TenantID,
-			SandboxId:      c.SandboxID,
-			SessionId:      c.SessionID,
-			Name:           c.Name,
-			Schedule:       c.Schedule,
-			Command:        c.Command,
-			WorkDir:        c.WorkDir,
-			TimeoutSeconds: int32(c.TimeoutSeconds),
-			Enabled:        c.Enabled,
-			AutoRecreate:   c.AutoRecreate,
-			RunCount:       int32(c.RunCount),
-			ErrorCount:     int32(c.ErrorCount),
-		})
+		resp.Crons = append(resp.Crons, sandboxCronToProto(c))
 	}
 
 	return connect.NewResponse(resp), nil
@@ -4086,4 +4293,18 @@ func approvalReviewToProto(rm *agentsquery.ApprovalReviewReadModel) *agentspb.Ap
 	}
 
 	return review
+}
+
+// appendUnique appends items to a slice only if they aren't already present.
+func appendUnique(slice []string, items ...string) []string {
+	existing := make(map[string]struct{}, len(slice))
+	for _, s := range slice {
+		existing[s] = struct{}{}
+	}
+	for _, item := range items {
+		if _, ok := existing[item]; !ok {
+			slice = append(slice, item)
+		}
+	}
+	return slice
 }

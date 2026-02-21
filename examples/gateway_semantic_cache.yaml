@@ -6,7 +6,7 @@ server:
     port: 8089
     external_domain: localhost
   cors:
-    enabled: true # MF_CORS_ENABLED
+    enabled: true # EVS_CORS_ENABLED
     allow_credentials: true
     allowed_origins:
       - "http://localhost:3000"
@@ -62,7 +62,7 @@ database:
   clickhouse:
 # Authentication Configuration
 auth:
-  mode: "builtin" # MF_AUTH_MODE (none, builtin, oidc)
+  mode: "builtin" # EVS_AUTH_MODE (none, builtin, oidc)
   builtin:
     session_secure: true
     session_same_site: "none"
@@ -171,12 +171,10 @@ gateway:
 features:
   enable_memory: true
   memory:
-    backend: "qdrant"
+    backend: pgvector # was: qdrant
     embedding_models:
-      - model: "text-embedding-3-small"
+      - model: text-embedding-3-small
         dimension: 1536
-    qdrant:
-      address: "localhost:6334"
   # Fast-path engine for ultra-low latency
   isolated_functions:
     pool:

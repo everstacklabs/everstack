@@ -89,6 +89,13 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 
 		// Validate API key presence
 		validateStart := time.Now()
+
+		// Deployment invoke endpoints use their own Bearer-token auth (deployment API keys)
+		if strings.HasPrefix(path, "/v1/deploy/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		// Explicitly reject Authorization header for non-exempt routes
 		if hasAuthBearer(r.Header) {
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid authorization token; use "+common.EverstackApiKey, correlationID)

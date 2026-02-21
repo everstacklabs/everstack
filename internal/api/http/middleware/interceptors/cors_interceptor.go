@@ -17,6 +17,7 @@ var (
 			"http://localhost:4321",
 			"http://localhost:5173",
 			"http://localhost:8089",
+			"https://portal.everstack.com",
 		},
 		AllowCredentials: true,
 		AllowedHeaders: []string{

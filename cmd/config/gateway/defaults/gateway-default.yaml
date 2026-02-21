@@ -2,28 +2,28 @@
 # Everstack Default Configuration
 # =============================================================================
 # This is the bundled default configuration that allows zero-config startup.
-# All values can be overridden via environment variables with the MF_ prefix.
+# All values can be overridden via environment variables with the EVS_ prefix.
 #
 # For the complete list of supported environment variables, see:
 #   cmd/config/gateway/validator/envvars.go
 #
 # Common Environment Variables:
-#   MF_DATABASE_MODE=hybrid              -> database.mode (single or hybrid)
-#   MF_POSTGRES_DSN=postgres://...       -> database.postgres.dsn
-#   MF_CLICKHOUSE_DSN=clickhouse://...   -> database.clickhouse.dsn
-#   MF_SERVER_PORT=8089                  -> server.config.port
-#   MF_CACHE_TYPE=redis                  -> cache.type
-#   MF_CACHE_REDIS_ADDRESS=redis:6379    -> cache.redis.address
-#   MF_TELEMETRY_ENABLED=true            -> server.telemetry.otel.enabled
-#   MF_TELEMETRY_OTEL_COLLECTOR_URL=...  -> server.telemetry.otel.collector_url
+#   EVS_DATABASE_MODE=hybrid              -> database.mode (single or hybrid)
+#   EVS_POSTGRES_DSN=postgres://...       -> database.postgres.dsn
+#   EVS_CLICKHOUSE_DSN=clickhouse://...   -> database.clickhouse.dsn
+#   EVS_SERVER_PORT=8089                  -> server.config.port
+#   EVS_CACHE_TYPE=redis                  -> cache.type
+#   EVS_CACHE_REDIS_ADDRESS=redis:6379    -> cache.redis.address
+#   EVS_TELEMETRY_ENABLED=true            -> server.telemetry.otel.enabled
+#   EVS_TELEMETRY_OTEL_COLLECTOR_URL=...  -> server.telemetry.otel.collector_url
 #
 # For production, provide your own config via:
 #   1. --config flag:     mf serve --config /path/to/gateway.yaml
 #   2. --config with URL: mf serve --config https://example.com/gateway.yaml
-#   3. Environment var:   export MF_CONFIG_URL=https://example.com/gateway.yaml
+#   3. Environment var:   export EVS_CONFIG_URL=https://example.com/gateway.yaml
 #   4. Mount volume:      docker run -v ./gateway.yaml:/app/config/gateway.yaml ...
 #
-# For remote configs with authentication, set MF_CONFIG_AUTH_TOKEN.
+# For remote configs with authentication, set EVS_CONFIG_AUTH_TOKEN.
 # =============================================================================
 
 server:
@@ -49,12 +49,12 @@ server:
 
   # Telemetry configuration (OTEL logging and tracing)
   # Disabled by default to avoid connection errors when OTEL collector is not available
-  # Enable by setting MF_TELEMETRY_ENABLED=true and MF_TELEMETRY_OTEL_COLLECTOR_URL
+  # Enable by setting EVS_TELEMETRY_ENABLED=true and EVS_TELEMETRY_OTEL_COLLECTOR_URL
   telemetry:
     otel:
       enabled: false # Set to true when you have an OTEL collector running
       mode: "embedded" # "embedded" for self-hosted, "external" for cloud
-      collector_url: "localhost:4317" # Override with MF_TELEMETRY_OTEL_COLLECTOR_URL
+      collector_url: "localhost:4317" # Override with EVS_TELEMETRY_OTEL_COLLECTOR_URL
       service_name: "everstack-gateway"
       tenant_type: "self_hosted"
       instance_owner: "user"
@@ -85,23 +85,25 @@ server:
     allow_credentials: true
 
   security:
-    # API key hash secret - override with MF_SERVER_SECURITY_API_KEY_HASH_SECRET
+    # API key hash secret - override with EVS_SERVER_SECURITY_API_KEY_HASH_SECRET
     api_key_hash_secret: "change-me-in-production-use-a-random-64-char-hex-string"
 
 # =============================================================================
 # Database Configuration
 # =============================================================================
 # Override with environment variables:
-#   MF_DATABASE_MODE=hybrid (single or hybrid; hybrid uses Postgres + ClickHouse)
+#   EVS_DATABASE_MODE=hybrid (single or hybrid; hybrid uses Postgres + ClickHouse)
+#   EVS_POSTGRES_DSN=postgres://user:pass@host:5432/dbname
+#   EVS_CLICKHOUSE_DSN=clickhouse://user:pass@host:9000/dbname
 
 database:
   # Mode: "single" (default) uses only one database, "hybrid" uses Postgres + ClickHouse
-  # Override with MF_DATABASE_MODE environment variable
+  # Override with EVS_DATABASE_MODE environment variable
   mode: "hybrid"
   type: "postgres"
   postgres:
     # DSN format: postgres://user:password@host:port/database?sslmode=disable
-    # Override by setting MF_POSTGRES_DSN environment variable (takes precedence)
+    # Override by setting EVS_POSTGRES_DSN environment variable (takes precedence)
     dsn: "postgres://postgres:postgres@localhost:5432/everstack?sslmode=disable"
     max_open_conns: 100
     max_idle_conns: 50
@@ -109,7 +111,7 @@ database:
 
   clickhouse:
     # DSN format: clickhouse://user:password@host:9000/database
-    # Override by setting MF_CLICKHOUSE_DSN environment variable (takes precedence)
+    # Override by setting EVS_CLICKHOUSE_DSN environment variable (takes precedence)
     dsn: "clickhouse://clickhouse:clickhouse@localhost:9000/everstack"
     max_open_conns: 50
     max_idle_conns: 25
@@ -126,11 +128,11 @@ database:
 #   - "oidc"    : OpenID Connect (Keycloak, Auth0, Okta, Authelia, etc.)
 #
 # Environment variables:
-#   MF_AUTH_MODE=builtin
-#   MF_AUTH_BUILTIN_SESSION_SECRET=your-secret
-#   MF_AUTH_OIDC_ISSUER_URL=https://...
-#   MF_AUTH_OIDC_CLIENT_ID=everstack
-#   MF_AUTH_OIDC_CLIENT_SECRET=secret
+#   EVS_AUTH_MODE=builtin
+#   EVS_AUTH_BUILTIN_SESSION_SECRET=your-secret
+#   EVS_AUTH_OIDC_ISSUER_URL=https://...
+#   EVS_AUTH_OIDC_CLIENT_ID=everstack
+#   EVS_AUTH_OIDC_CLIENT_SECRET=secret
 
 auth:
   mode: "none" # Options: none, builtin, oidc
@@ -150,7 +152,7 @@ auth:
   # oidc:
   #   issuer_url: "https://auth.example.com/realms/everstack"
   #   client_id: "everstack"
-  #   client_secret: ""           # Or use MF_AUTH_OIDC_CLIENT_SECRET env var
+  #   client_secret: ""           # Or use EVS_AUTH_OIDC_CLIENT_SECRET env var
   #   redirect_uri: "http://localhost:8089/auth/callback"
   #   scopes: ["openid", "profile", "email"]
   #   admin_claim: "groups"       # JWT claim for role checking (optional)
@@ -160,8 +162,8 @@ auth:
 # Cache Configuration
 # =============================================================================
 # Override with environment variables:
-#   MF_CACHE_TYPE=redis
-#   MF_CACHE_REDIS_ADDRESS=redis:6379
+#   EVS_CACHE_TYPE=redis
+#   EVS_CACHE_REDIS_ADDRESS=redis:6379
 
 cache:
   enabled: true

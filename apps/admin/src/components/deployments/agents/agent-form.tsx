@@ -1,18 +1,21 @@
-import { useState, useMemo, useEffect } from 'react'
-import { X, ChevronUp, ChevronDown } from 'lucide-react'
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
+import { X, ChevronUp, ChevronDown, Search, ChevronRight, Loader2, BookOpen, Sparkles } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { useCreateAgent, useUpdateAgent } from '@/hooks/deployments/use-agents'
 import { useFunctions } from '@/hooks/deployments/use-functions'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { useGitHubInstallations, useGitHubRepositories, useGitHubBranches } from '@/hooks/integrations/use-github'
+import { useCollections } from '@/hooks/deployments/use-memory'
 import { AgentMode, TaskPermissionMode, type AgentDefinition } from '@/server/agents'
+import { getApiBaseUrl } from '@/lib/api-url'
 
 const {
     Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody,
     Button, Input, Label, Textarea, Switch,
     Select, SelectTrigger, SelectValue, SelectContent, SelectItem, SelectGroup, SelectLabel,
     Tabs, TabsContent, TabsList, TabsTrigger,
+    Popover, PopoverTrigger, PopoverContent,
 } = ui
 
 const brandSelectTriggerClass = 'w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200'
@@ -23,8 +26,69 @@ const DEFAULT_MAX_STEPS = ''
 const DEFAULT_WORKING_DIRECTORY = '/workspace'
 const DEFAULT_AGENT_COLOR = '#64748b'
 
+const AGENT_COLORS = [
+    { hex: '#64748b', label: 'Slate' },
+    { hex: '#6b7280', label: 'Gray' },
+    { hex: '#ef4444', label: 'Red' },
+    { hex: '#f97316', label: 'Orange' },
+    { hex: '#eab308', label: 'Yellow' },
+    { hex: '#22c55e', label: 'Green' },
+    { hex: '#14b8a6', label: 'Teal' },
+    { hex: '#3b82f6', label: 'Blue' },
+    { hex: '#6366f1', label: 'Indigo' },
+    { hex: '#a855f7', label: 'Purple' },
+    { hex: '#ec4899', label: 'Pink' },
+    { hex: '#f43f5e', label: 'Rose' },
+] as const
+
 type AgentModeValue = 'primary' | 'subagent'
 type TaskPermissionValue = 'ask' | 'always' | 'deny'
+
+interface InstalledSkill {
+    name: string
+    description: string
+    source: string
+    content: string
+    installed_at: string
+}
+
+interface RegistrySkill {
+    source: string
+    skillId: string
+    name: string
+    installs: number
+}
+
+type RegistryView = 'all-time' | 'trending' | 'hot'
+
+const REGISTRY_VIEWS: { key: RegistryView; label: string }[] = [
+    { key: 'all-time', label: 'All Time' },
+    { key: 'trending', label: 'Trending' },
+    { key: 'hot', label: 'Hot' },
+]
+
+function registryInstallSpec(skill: RegistrySkill): string {
+    const repoName = skill.source.split('/').pop()
+    if (repoName === skill.skillId) return skill.source
+    return `${skill.source}/${skill.skillId}`
+}
+
+function formatInstalls(n: number): string {
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
+    return String(n)
+}
+
+function parseExistingSkillsConfig(agent?: AgentDefinition | null): InstalledSkill[] {
+    try {
+        const cfg = agent?.config as Record<string, any> | undefined
+        const skills = cfg?.skills
+        if (!Array.isArray(skills)) return []
+        return skills.filter((s: any) => s && typeof s.content === 'string' && s.content.length > 0) as InstalledSkill[]
+    } catch {
+        return []
+    }
+}
 
 interface AgentFormProps {
     open: boolean
@@ -36,16 +100,88 @@ function parseExistingSpawnConfig(agent?: AgentDefinition | null) {
     try {
         const cfg = agent?.config as Record<string, any> | undefined
         const spawn = cfg?.spawn as Record<string, any> | undefined
-        if (!spawn) return { enabled: false, maxDepth: 3, maxTotalSpawns: 10, childTimeout: 120, tokenBudget: 100000 }
+        if (!spawn) return { enabled: false, maxDepth: 3, maxTotalSpawns: 10, childTimeout: 120, tokenBudget: 100000, planningMode: 'off' as string, plannerModel: 'gpt-4o-mini' as string }
         return {
             enabled: spawn.enabled === true,
             maxDepth: typeof spawn.maxDepth === 'number' ? spawn.maxDepth : 3,
             maxTotalSpawns: typeof spawn.maxTotalSpawns === 'number' ? spawn.maxTotalSpawns : 10,
             childTimeout: typeof spawn.childTimeout === 'number' ? spawn.childTimeout : 120,
             tokenBudget: typeof spawn.totalTokenBudget === 'number' ? spawn.totalTokenBudget : 100000,
+            planningMode: typeof spawn.planning_mode === 'string' ? spawn.planning_mode : 'off',
+            plannerModel: typeof spawn.planner_model === 'string' ? spawn.planner_model : 'gpt-4o-mini',
         }
     } catch {
-        return { enabled: false, maxDepth: 3, maxTotalSpawns: 10, childTimeout: 120, tokenBudget: 100000 }
+        return { enabled: false, maxDepth: 3, maxTotalSpawns: 10, childTimeout: 120, tokenBudget: 100000, planningMode: 'off' as string, plannerModel: 'gpt-4o-mini' as string }
+    }
+}
+
+function parseExistingSpawnAsync(agent?: AgentDefinition | null) {
+    try {
+        const cfg = agent?.config as Record<string, any> | undefined
+        const spawn = cfg?.spawn as Record<string, any> | undefined
+        return spawn?.async === true
+    } catch { return false }
+}
+
+function parseExistingForkConfig(agent?: AgentDefinition | null) {
+    try {
+        const cfg = agent?.config as Record<string, any> | undefined
+        const fork = cfg?.fork as Record<string, any> | undefined
+        if (!fork) return { enabled: false, maxConcurrent: 3, timeout: 120 }
+        return {
+            enabled: fork.enabled === true,
+            maxConcurrent: typeof fork.max_concurrent === 'number' ? fork.max_concurrent : 3,
+            timeout: typeof fork.timeout === 'number' ? fork.timeout : 120,
+        }
+    } catch { return { enabled: false, maxConcurrent: 3, timeout: 120 } }
+}
+
+function parseExistingMonitorConfig(agent?: AgentDefinition | null) {
+    try {
+        const cfg = agent?.config as Record<string, any> | undefined
+        const mon = cfg?.monitor as Record<string, any> | undefined
+        if (!mon) return { enabled: false, maxContextTokens: 128000, summarizationModel: 'gpt-4o-mini' }
+        return {
+            enabled: mon.enabled === true,
+            maxContextTokens: typeof mon.max_context_tokens === 'number' ? mon.max_context_tokens : 128000,
+            summarizationModel: typeof mon.summarization_model === 'string' ? mon.summarization_model : 'gpt-4o-mini',
+        }
+    } catch { return { enabled: false, maxContextTokens: 128000, summarizationModel: 'gpt-4o-mini' } }
+}
+
+function parseExistingDigestConfig(agent?: AgentDefinition | null) {
+    try {
+        const cfg = agent?.config as Record<string, any> | undefined
+        const digest = cfg?.digest as Record<string, any> | undefined
+        if (!digest) return { enabled: false, refreshInterval: 3600, digestModel: 'gpt-4o-mini', maxBulletinSize: 4000 }
+        return {
+            enabled: digest.enabled === true,
+            refreshInterval: typeof digest.refresh_interval === 'number' ? digest.refresh_interval : 3600,
+            digestModel: typeof digest.digest_model === 'string' ? digest.digest_model : 'gpt-4o-mini',
+            maxBulletinSize: typeof digest.max_bulletin_size === 'number' ? digest.max_bulletin_size : 4000,
+        }
+    } catch { return { enabled: false, refreshInterval: 3600, digestModel: 'gpt-4o-mini', maxBulletinSize: 4000 } }
+}
+
+function parseExistingMemoryConfig(agent?: AgentDefinition | null) {
+    try {
+        const cfg = agent?.config as Record<string, any> | undefined
+        const mem = cfg?.memory as Record<string, any> | undefined
+        if (!mem) {
+            return { enabled: false, scope: 'agent', autoRetrieve: true, autoExtract: true, topK: 10, collections: [] as string[] }
+        }
+        const rawCollections = mem.collections
+        const collections = Array.isArray(rawCollections) ? rawCollections.filter((c: any) => typeof c === 'string') : []
+        return {
+            enabled: mem.enabled === true,
+            scope: String(mem.scope ?? mem.scope ?? 'agent'),
+            autoRetrieve: mem.auto_retrieve !== false && mem.autoRetrieve !== false,
+            autoExtract: mem.auto_extract !== false && mem.autoExtract !== false,
+            topK: Number(mem.auto_retrieve_top_k ?? mem.autoRetrieveTopK ?? 10),
+            collections: collections as string[],
+        }
+    } catch {
+        return { enabled: false, scope: 'agent', autoRetrieve: true, autoExtract: true, topK: 10, collections: [] as string[] }
     }
 }
 
@@ -173,23 +309,6 @@ function parseMaxStepsInput(agent?: AgentDefinition | null): string {
     return DEFAULT_MAX_STEPS
 }
 
-function normalizeHexColor(value: string): string | null {
-    const raw = value.trim()
-    if (!raw) return null
-
-    if (/^#[0-9a-f]{3}$/i.test(raw)) {
-        const [, r, g, b] = raw.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i) ?? []
-        if (!r || !g || !b) return null
-        return `#${r}${r}${g}${g}${b}${b}`.toLowerCase()
-    }
-
-    if (/^#[0-9a-f]{6}$/i.test(raw)) {
-        return raw.toLowerCase()
-    }
-
-    return null
-}
-
 function parseGitHubRepo(value: string): { owner: string; repo: string; fullName: string } | null {
     const raw = value.trim()
     if (!raw) return null
@@ -241,6 +360,28 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     const [spawnMaxTotalSpawns, setSpawnMaxTotalSpawns] = useState(existingSpawn.maxTotalSpawns)
     const [spawnChildTimeout, setSpawnChildTimeout] = useState(existingSpawn.childTimeout)
     const [spawnTokenBudget, setSpawnTokenBudget] = useState(existingSpawn.tokenBudget)
+    const [spawnPlanningMode, setSpawnPlanningMode] = useState(existingSpawn.planningMode)
+    const [spawnPlannerModel, setSpawnPlannerModel] = useState(existingSpawn.plannerModel)
+    const [spawnAsync, setSpawnAsync] = useState(parseExistingSpawnAsync(agent))
+
+    // Fork config state
+    const existingFork = parseExistingForkConfig(agent)
+    const [forkEnabled, setForkEnabled] = useState(existingFork.enabled)
+    const [forkMaxConcurrent, setForkMaxConcurrent] = useState(existingFork.maxConcurrent)
+    const [forkTimeout, setForkTimeout] = useState(existingFork.timeout)
+
+    // Monitor config state
+    const existingMonitor = parseExistingMonitorConfig(agent)
+    const [monitorEnabled, setMonitorEnabled] = useState(existingMonitor.enabled)
+    const [monitorMaxContextTokens, setMonitorMaxContextTokens] = useState(existingMonitor.maxContextTokens)
+    const [monitorSummarizationModel, setMonitorSummarizationModel] = useState(existingMonitor.summarizationModel)
+
+    // Digest config state
+    const existingDigest = parseExistingDigestConfig(agent)
+    const [digestEnabled, setDigestEnabled] = useState(existingDigest.enabled)
+    const [digestRefreshInterval, setDigestRefreshInterval] = useState(existingDigest.refreshInterval)
+    const [digestModel, setDigestModel] = useState(existingDigest.digestModel)
+    const [digestMaxBulletinSize, setDigestMaxBulletinSize] = useState(existingDigest.maxBulletinSize)
 
     const existingSandbox = parseExistingSandboxConfig(agent)
     const [sandboxEnabled, setSandboxEnabled] = useState(existingSandbox.enabled)
@@ -258,14 +399,40 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         existingSandbox.gitInstallationId > 0 ? String(existingSandbox.gitInstallationId) : '',
     )
 
+    // Memory config state
+    const existingMemory = parseExistingMemoryConfig(agent)
+    const [memoryEnabled, setMemoryEnabled] = useState(existingMemory.enabled)
+    const [memoryScope, setMemoryScope] = useState(existingMemory.scope)
+    const [memoryAutoRetrieve, setMemoryAutoRetrieve] = useState(existingMemory.autoRetrieve)
+    const [memoryAutoExtract, setMemoryAutoExtract] = useState(existingMemory.autoExtract)
+    const [memoryTopK, setMemoryTopK] = useState(existingMemory.topK)
+    const [memoryCollections, setMemoryCollections] = useState<string[]>(existingMemory.collections)
+    const { data: availableCollections = [] } = useCollections()
+
+    // Skills config state
+    const existingSkills = parseExistingSkillsConfig(agent)
+    const [skills, setSkills] = useState<InstalledSkill[]>(existingSkills)
+    const [skillSpecInput, setSkillSpecInput] = useState('')
+    const [skillResolving, setSkillResolving] = useState(false)
+    const [skillSearch, setSkillSearch] = useState('')
+    const [debouncedSkillSearch, setDebouncedSkillSearch] = useState('')
+    const [registryView, setRegistryView] = useState<RegistryView>('all-time')
+    const [registrySkills, setRegistrySkills] = useState<RegistrySkill[]>([])
+    const [registryHasMore, setRegistryHasMore] = useState(false)
+    const [registryPage, setRegistryPage] = useState(0)
+    const [registryLoading, setRegistryLoading] = useState(false)
+    const [searchResults, setSearchResults] = useState<RegistrySkill[]>([])
+    const [searchCount, setSearchCount] = useState(0)
+    const [searchLoading, setSearchLoading] = useState(false)
+    const [customSkillOpen, setCustomSkillOpen] = useState(false)
+    const skillsScrollRef = useRef<HTMLDivElement>(null)
+
     const existingFallback = parseExistingFallbackConfig(agent)
     const [fallbackEnabled, setFallbackEnabled] = useState(existingFallback.enabled)
     const [fallbackModels, setFallbackModels] = useState<string[]>(existingFallback.models)
     const [fallbackModelToAdd, setFallbackModelToAdd] = useState('')
     const [activeTab, setActiveTab] = useState('basics')
     const [gitRepoSearch, setGitRepoSearch] = useState('')
-    const colorPickerValue = normalizeHexColor(color) ?? DEFAULT_AGENT_COLOR
-
     // Determine if the selected model is from an OpenAI provider
     const isOpenAIModel = useMemo(() => {
         if (!model || gatewayModels.length === 0) return false
@@ -342,6 +509,25 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         setSpawnMaxTotalSpawns(spawn.maxTotalSpawns)
         setSpawnChildTimeout(spawn.childTimeout)
         setSpawnTokenBudget(spawn.tokenBudget)
+        setSpawnPlanningMode(spawn.planningMode)
+        setSpawnPlannerModel(spawn.plannerModel)
+        setSpawnAsync(parseExistingSpawnAsync(agent))
+
+        const fork = parseExistingForkConfig(agent)
+        setForkEnabled(fork.enabled)
+        setForkMaxConcurrent(fork.maxConcurrent)
+        setForkTimeout(fork.timeout)
+
+        const mon = parseExistingMonitorConfig(agent)
+        setMonitorEnabled(mon.enabled)
+        setMonitorMaxContextTokens(mon.maxContextTokens)
+        setMonitorSummarizationModel(mon.summarizationModel)
+
+        const dig = parseExistingDigestConfig(agent)
+        setDigestEnabled(dig.enabled)
+        setDigestRefreshInterval(dig.refreshInterval)
+        setDigestModel(dig.digestModel)
+        setDigestMaxBulletinSize(dig.maxBulletinSize)
 
         setSandboxEnabled(sb.enabled)
         setSandboxImage(sb.image)
@@ -361,6 +547,16 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         setFallbackModelToAdd('')
         setActiveTab('basics')
         setGitRepoSearch('')
+
+        setSkills(parseExistingSkillsConfig(agent))
+        setSkillSpecInput('')
+        setSkillSearch('')
+        setDebouncedSkillSearch('')
+        setRegistryView('all-time')
+        setRegistrySkills([])
+        setRegistryPage(0)
+        setSearchResults([])
+        setCustomSkillOpen(false)
     }, [open, agent?.id])
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -410,9 +606,64 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
                 maxTotalSpawns: spawnMaxTotalSpawns,
                 childTimeout: spawnChildTimeout,
                 totalTokenBudget: spawnTokenBudget,
+                planning_mode: spawnPlanningMode,
+                planner_model: spawnPlannerModel,
+                async: spawnAsync,
             }
         } else {
             delete config.spawn
+        }
+
+        if (forkEnabled) {
+            config.fork = {
+                enabled: true,
+                max_concurrent: forkMaxConcurrent,
+                timeout: forkTimeout,
+            }
+        } else {
+            delete config.fork
+        }
+
+        if (monitorEnabled) {
+            config.monitor = {
+                enabled: true,
+                max_context_tokens: monitorMaxContextTokens,
+                summarization_model: monitorSummarizationModel,
+            }
+        } else {
+            delete config.monitor
+        }
+
+        if (digestEnabled) {
+            config.digest = {
+                enabled: true,
+                refresh_interval: digestRefreshInterval,
+                digest_model: digestModel,
+                max_bulletin_size: digestMaxBulletinSize,
+            }
+        } else {
+            delete config.digest
+        }
+
+        // Build memory config (independent of sandbox)
+        if (memoryEnabled) {
+            config.memory = {
+                enabled: true,
+                scope: memoryScope,
+                auto_retrieve: memoryAutoRetrieve,
+                auto_retrieve_top_k: memoryTopK,
+                auto_extract: memoryAutoExtract,
+                ...(memoryCollections.length > 0 ? { collections: memoryCollections } : {}),
+            }
+        } else {
+            delete config.memory
+        }
+
+        // Skills config
+        if (skills.length > 0) {
+            config.skills = skills
+        } else {
+            delete config.skills
         }
 
         if (sandboxEnabled) {
@@ -543,5 +794,131 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
             return next
         })
     }
+
+    const resolveAndInstallSkill = useCallback(async (spec: string) => {
+        if (!spec.trim()) return
+        setSkillResolving(true)
+        try {
+            const baseUrl = getApiBaseUrl()
+            const res = await fetch(`${baseUrl}/v1/agents/skills/resolve`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ spec: spec.trim() }),
+            })
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({ error: 'Failed to resolve skill' }))
+                toast.error(err.error || 'Failed to resolve skill')
+                return
+            }
+            const data = await res.json()
+            const resolved: InstalledSkill[] = data.skills ?? []
+            if (resolved.length === 0) {
+                toast.error('No skills found')
+                return
+            }
+            setSkills((prev) => {
+                const existing = new Set(prev.map((s) => s.source))
+                const newSkills = resolved.filter((s) => !existing.has(s.source))
+                if (newSkills.length === 0) {
+                    toast.info('Skill already installed')
+                    return prev
+                }
+                toast.success(`Installed ${newSkills.length} skill${newSkills.length > 1 ? 's' : ''}`)
+                return [...prev, ...newSkills]
+            })
+            setSkillSpecInput('')
+        } catch {
+            toast.error('Failed to resolve skill')
+        } finally {
+            setSkillResolving(false)
+        }
+    }, [])
+
+    const removeSkill = useCallback((source: string) => {
+        setSkills((prev) => prev.filter((s) => s.source !== source))
+    }, [])
+
+    const installedNames = useMemo(() => new Set(skills.map((s) => s.name.toLowerCase())), [skills])
+
+    // Debounce skill search
+    useEffect(() => {
+        if (skillSearch.length === 0) { setDebouncedSkillSearch(''); return }
+        if (skillSearch.length < 2) return
+        const timer = setTimeout(
+            () => setDebouncedSkillSearch(skillSearch),
+            Math.max(150, 350 - 50 * skillSearch.length),
+        )
+        return () => clearTimeout(timer)
+    }, [skillSearch])
+
+    // Fetch registry browse results
+    const fetchRegistryBrowse = useCallback(async (view: RegistryView, page: number, append: boolean) => {
+        setRegistryLoading(true)
+        try {
+            const baseUrl = getApiBaseUrl()
+            const res = await fetch(`${baseUrl}/v1/agents/skills/registry/browse?view=${view}&page=${page}`)
+            if (!res.ok) return
+            const data = await res.json()
+            const newSkills: RegistrySkill[] = data.skills ?? []
+            setRegistrySkills((prev) => append ? [...prev, ...newSkills] : newSkills)
+            setRegistryHasMore(data.hasMore ?? false)
+            setRegistryPage(page)
+        } catch { /* noop */ } finally {
+            setRegistryLoading(false)
+        }
+    }, [])
+
+    // Fetch search results
+    useEffect(() => {
+        if (!debouncedSkillSearch || debouncedSkillSearch.length < 2) {
+            setSearchResults([])
+            return
+        }
+        let cancelled = false
+        setSearchLoading(true)
+        const baseUrl = getApiBaseUrl()
+        fetch(`${baseUrl}/v1/agents/skills/registry/search?q=${encodeURIComponent(debouncedSkillSearch)}&limit=50`)
+            .then((res) => res.ok ? res.json() : null)
+            .then((data) => {
+                if (cancelled || !data) return
+                setSearchResults(data.skills ?? [])
+                setSearchCount(data.count ?? 0)
+            })
+            .catch(() => { })
+            .finally(() => { if (!cancelled) setSearchLoading(false) })
+        return () => { cancelled = true }
+    }, [debouncedSkillSearch])
+
+    // Load initial browse on tab open / view change
+    useEffect(() => {
+        if (activeTab === 'skills' && !debouncedSkillSearch) {
+            fetchRegistryBrowse(registryView, 0, false)
+        }
+    }, [activeTab, registryView, debouncedSkillSearch, fetchRegistryBrowse])
+
+    // Infinite scroll for registry browse — listens on the sheet's scroll container
+    const handleSkillsScroll = useCallback(() => {
+        if (!registryHasMore || registryLoading || debouncedSkillSearch) return
+        // The sheet itself is the scroll container (SheetContent with overflow-y-auto)
+        const el = skillsScrollRef.current?.closest('[data-radix-scroll-area-viewport], [class*="overflow-y-auto"]') as HTMLElement | null
+        if (!el) return
+        const { scrollTop, scrollHeight, clientHeight } = el
+        if (scrollHeight - scrollTop - clientHeight < 300) {
+            fetchRegistryBrowse(registryView, registryPage + 1, true)
+        }
+    }, [registryHasMore, registryLoading, debouncedSkillSearch, registryView, registryPage, fetchRegistryBrowse])
+
+    useEffect(() => {
+        if (activeTab !== 'skills') return
+        // Find the sheet scroll container
+        const sentinel = skillsScrollRef.current
+        const el = sentinel?.closest('[data-radix-scroll-area-viewport], [class*="overflow-y-auto"]') as HTMLElement | null
+        if (!el) return
+        el.addEventListener('scroll', handleSkillsScroll)
+        return () => el.removeEventListener('scroll', handleSkillsScroll)
+    }, [handleSkillsScroll, activeTab])
+
+    const displayedRegistrySkills = debouncedSkillSearch ? searchResults : registrySkills
+    const isRegistryLoading = debouncedSkillSearch ? searchLoading : registryLoading
 
 }

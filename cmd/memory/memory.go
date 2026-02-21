@@ -28,9 +28,9 @@ func New() *cobra.Command {
 		Long:  "CLI for managing vector memory collections, adding documents, querying, and viewing analytics.",
 	}
 
-	cmd.PersistentFlags().StringVar(&apiURL, "api-url", envOrDefault("MF_API_URL", "http://localhost:8080"), "API server base URL")
-	cmd.PersistentFlags().StringVar(&apiKey, "api-key", envOrDefault("MF_API_KEY", ""), "API key for authentication")
-	cmd.PersistentFlags().StringVar(&tenantID, "tenant-id", envOrDefault("MF_TENANT_ID", ""), "tenant ID")
+	cmd.PersistentFlags().StringVar(&apiURL, "api-url", envOrDefault("EVS_API_URL", "http://localhost:8080"), "API server base URL")
+	cmd.PersistentFlags().StringVar(&apiKey, "api-key", envOrDefault("EVS_API_KEY", ""), "API key for authentication")
+	cmd.PersistentFlags().StringVar(&tenantID, "tenant-id", envOrDefault("EVS_TENANT_ID", ""), "tenant ID")
 
 	cmd.AddCommand(newCollectionsCmd())
 	cmd.AddCommand(newQueryCmd())

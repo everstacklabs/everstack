@@ -43,18 +43,22 @@ type AgentDefinitionReadModel struct {
 
 // AgentSessionReadModel maps to everstack.agent_sessions table.
 type AgentSessionReadModel struct {
-	ID          string         `db:"id" json:"id"`
-	TenantID    string         `db:"tenant_id" json:"tenant_id"`
-	AgentID     string         `db:"agent_id" json:"agent_id"`
-	Status      string         `db:"status" json:"status"`
-	TurnCount   int32          `db:"turn_count" json:"turn_count"`
-	TotalTokens int32          `db:"total_tokens" json:"total_tokens"`
-	Metadata    []byte         `db:"metadata" json:"metadata"`
-	CreatedAt   string         `db:"created_at" json:"created_at"`
-	UpdatedAt   string         `db:"updated_at" json:"updated_at"`
-	CompletedAt sql.NullString `db:"completed_at" json:"completed_at"`
-	InstanceID  sql.NullString `db:"instance_id" json:"instance_id"`
-	HeartbeatAt sql.NullString `db:"heartbeat_at" json:"heartbeat_at"`
+	ID               string         `db:"id" json:"id"`
+	TenantID         string         `db:"tenant_id" json:"tenant_id"`
+	AgentID          string         `db:"agent_id" json:"agent_id"`
+	Status           string         `db:"status" json:"status"`
+	TurnCount        int32          `db:"turn_count" json:"turn_count"`
+	TotalTokens      int32          `db:"total_tokens" json:"total_tokens"`
+	Metadata         []byte         `db:"metadata" json:"metadata"`
+	CreatedAt        string         `db:"created_at" json:"created_at"`
+	UpdatedAt        string         `db:"updated_at" json:"updated_at"`
+	CompletedAt      sql.NullString `db:"completed_at" json:"completed_at"`
+	InstanceID       sql.NullString `db:"instance_id" json:"instance_id"`
+	HeartbeatAt      sql.NullString `db:"heartbeat_at" json:"heartbeat_at"`
+	Source           string         `db:"source" json:"source"`
+	ChannelConfigID  sql.NullString `db:"channel_config_id" json:"channel_config_id"`
+	PlatformUserID   sql.NullString `db:"platform_user_id" json:"platform_user_id"`
+	PlatformUserName sql.NullString `db:"platform_user_name" json:"platform_user_name"`
 }
 
 // AgentSessionTurnReadModel maps to everstack.agent_session_turns table.

@@ -37,6 +37,17 @@ import type {
     PendingToolCall,
     ToolCallDecision,
     AgentEvent,
+    ListAgentMemoriesRequest,
+    ListAgentMemoriesResponse,
+    CreateAgentMemoryRequest,
+    CreateAgentMemoryResponse,
+    DeleteAgentMemoryRequest,
+    DeleteAgentMemoryResponse,
+    UpdateAgentMemoryRequest,
+    UpdateAgentMemoryResponse,
+    DeactivateAgentMemoryRequest,
+    DeactivateAgentMemoryResponse,
+    AgentMemoryEntry,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 import {
     ListAgentsRequestSchema,
@@ -53,6 +64,11 @@ import {
     SubmitReviewRequestSchema,
     GetReviewRequestSchema,
     ListReviewsRequestSchema,
+    ListAgentMemoriesRequestSchema,
+    CreateAgentMemoryRequestSchema,
+    DeleteAgentMemoryRequestSchema,
+    UpdateAgentMemoryRequestSchema,
+    DeactivateAgentMemoryRequestSchema,
     SessionStatus,
     TurnStatus,
     ApprovalReviewStatus,
@@ -328,6 +344,113 @@ export async function listReviews(params: ListReviewsParams = {}): Promise<ListR
     return agentsClient.listReviews(req)
 }
 
+// ─── Agent Memory ────────────────────────────────────────────────────
+
+export type ListAgentMemoriesParams = {
+    tenantId?: string
+    agentId: string
+    memoryType?: string
+    scope?: string
+    activeOnly?: boolean
+    limit?: number
+    offset?: number
+}
+
+export async function listAgentMemories(params: ListAgentMemoriesParams): Promise<ListAgentMemoriesResponse> {
+    const req: ListAgentMemoriesRequest = create(ListAgentMemoriesRequestSchema, {
+        tenantId: params.tenantId ?? '',
+        agentId: params.agentId,
+        memoryType: params.memoryType,
+        scope: params.scope,
+        activeOnly: params.activeOnly,
+        limit: params.limit,
+        offset: params.offset,
+    })
+    return agentsClient.listAgentMemories(req)
+}
+
+export type CreateAgentMemoryParams = {
+    tenantId?: string
+    agentId: string
+    memoryType: string
+    content: string
+    factKey?: string
+    confidence?: number
+    scope?: string
+}
+
+export async function createAgentMemory(params: CreateAgentMemoryParams): Promise<CreateAgentMemoryResponse> {
+    const req: CreateAgentMemoryRequest = create(CreateAgentMemoryRequestSchema, {
+        tenantId: params.tenantId ?? '',
+        agentId: params.agentId,
+        memoryType: params.memoryType,
+        content: params.content,
+        factKey: params.factKey,
+        confidence: params.confidence ?? 1.0,
+        scope: params.scope ?? 'agent',
+    })
+    return agentsClient.createAgentMemory(req)
+}
+
+export type UpdateAgentMemoryParams = {
+    tenantId?: string
+    memoryId: string
+    content: string
+    factKey?: string
+    confidence?: number
+}
+
+export async function updateAgentMemory(params: UpdateAgentMemoryParams): Promise<UpdateAgentMemoryResponse> {
+    const req: UpdateAgentMemoryRequest = create(UpdateAgentMemoryRequestSchema, {
+        tenantId: params.tenantId ?? '',
+        memoryId: params.memoryId,
+        content: params.content,
+        factKey: params.factKey,
+        confidence: params.confidence ?? 1.0,
+    })
+    return agentsClient.updateAgentMemory(req)
+}
+
+export type DeactivateAgentMemoryParams = {
+    tenantId?: string
+    memoryId: string
+}
+
+export async function deactivateAgentMemory(params: DeactivateAgentMemoryParams): Promise<DeactivateAgentMemoryResponse> {
+    const req: DeactivateAgentMemoryRequest = create(DeactivateAgentMemoryRequestSchema, {
+        tenantId: params.tenantId ?? '',
+        memoryId: params.memoryId,
+    })
+    return agentsClient.deactivateAgentMemory(req)
+}
+
+export type DeleteAgentMemoryParams = {
+    tenantId?: string
+    memoryId: string
+}
+
+export async function deleteAgentMemory(params: DeleteAgentMemoryParams): Promise<DeleteAgentMemoryResponse> {
+    const req: DeleteAgentMemoryRequest = create(DeleteAgentMemoryRequestSchema, {
+        tenantId: params.tenantId ?? '',
+        memoryId: params.memoryId,
+    })
+    return agentsClient.deleteAgentMemory(req)
+}
+
+// ─── Agent Capabilities ──────────────────────────────────────────────
+
+export interface AgentCapabilities {
+    web_search_available: boolean
+}
+
+export async function getAgentCapabilities(): Promise<AgentCapabilities> {
+    const response = await fetch(`${baseUrl}/v1/agents/capabilities`)
+    if (!response.ok) {
+        return { web_search_available: false }
+    }
+    return response.json()
+}
+
 export { SessionStatus, TurnStatus, ApprovalReviewStatus, ApprovalAction, AgentMode, TaskPermissionMode }
 export type {
     AgentDefinition,
@@ -337,4 +460,5 @@ export type {
     PendingToolCall,
     ToolCallDecision,
     AgentEvent,
+    AgentMemoryEntry,
 }

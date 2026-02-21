@@ -219,6 +219,11 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                 href: '/deployments/memory' as const,
                 icon: 'lucide:brain',
             },
+            {
+                name: 'Channels',
+                href: '/deployments/channels' as const,
+                icon: 'lucide:message-square',
+            },
             ...((featureSet?.has(FeatureKey.MODEL_MANAGEMENT)) ? [{
                 name: 'Models',
                 href: '/deployments/models' as const,

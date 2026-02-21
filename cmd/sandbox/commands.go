@@ -834,8 +834,10 @@ Use --identity-file to specify a key explicitly.`,
 				}
 				auth, err := signShellAuth(signID, identityFile)
 				if err != nil {
-					return fmt.Errorf("shell authentication failed: %w", err)
+					return fmt.Errorf("shell authentication failed: %w\n\nEnsure your public key is registered:\n  mf sandbox ssh-keys add --name \"my-key\" --file ~/.ssh/<your-key>.pub\n\nOr specify the key explicitly:\n  mf sandbox ssh %s --identity-file ~/.ssh/<your-key>", err, args[0])
 				}
+
+				fmt.Fprintf(cmd.ErrOrStderr(), "  %sauth:%s  %s (%s)\n\n", ansiDim, ansiReset, auth.Fingerprint, auth.Algorithm)
 
 				return runWebSocketShell(cmd.Context(), apiURL, args[0], info, auth)
 			}

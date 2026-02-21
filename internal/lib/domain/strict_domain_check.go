@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gorilla/mux"
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
+	"github.com/gorilla/mux"
 )
 
 // EnforceExternalDomain rejects requests whose Host (or X-Forwarded-Host) does not

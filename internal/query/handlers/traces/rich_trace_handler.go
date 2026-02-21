@@ -30,7 +30,7 @@ func (h *RichTraceQueryHandler) GetTraceByID(ctx context.Context, traceID string
 	query := `
 		SELECT 
 			Timestamp, TraceId, SpanId, ParentSpanId, SpanName, SpanKind,
-			ServiceName, Duration, StatusCode, StatusMessage,
+			ServiceName, toInt64(Duration) as Duration, StatusCode, StatusMessage,
 			SpanAttributes, ResourceAttributes
 		FROM everstack.otel_traces
 		WHERE TraceId = ?
@@ -93,7 +93,7 @@ func (h *RichTraceQueryHandler) ListTraces(ctx context.Context, filter TraceFilt
 	queryBuilder.WriteString(`
 		SELECT 
 			Timestamp, TraceId, SpanId, ParentSpanId, SpanName, SpanKind,
-			ServiceName, Duration, StatusCode, StatusMessage,
+			ServiceName, toInt64(Duration) as Duration, StatusCode, StatusMessage,
 			SpanAttributes, ResourceAttributes
 		FROM everstack.otel_traces
 		WHERE 1=1

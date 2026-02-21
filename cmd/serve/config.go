@@ -22,7 +22,7 @@ const (
 	// DefaultConfigPath is the path to the embedded default config within the Docker image
 	DefaultConfigPath = "/app/config/default.yaml"
 	// EnvConfigURL is the environment variable for specifying a remote config URL
-	EnvConfigURL = "MF_CONFIG_URL"
+	EnvConfigURL = "EVS_CONFIG_URL"
 )
 
 // gatewayReloader is the minimal interface required from the gateway server
@@ -43,7 +43,7 @@ type EmbeddedDefaults struct {
 
 // resolveConfigPath determines the config source using the following resolution order:
 // 1. If --config is specified (via viper) → use that (can be local path or URL)
-// 2. If MF_CONFIG_URL env is set → use that URL
+// 2. If EVS_CONFIG_URL env is set → use that URL
 // 3. If /app/config/gateway.yaml exists (mounted volume) → use that
 // 4. If /app/config/default.yaml exists (bundled default) → use that
 // 5. Otherwise → fatal error
@@ -55,7 +55,7 @@ func resolveConfigPath() string {
 		return configPath
 	}
 
-	// 2. Check MF_CONFIG_URL environment variable
+	// 2. Check EVS_CONFIG_URL environment variable
 	if configURL := os.Getenv(EnvConfigURL); configURL != "" {
 		logger.Infof("Using config from %s environment variable", EnvConfigURL)
 		return configURL
@@ -79,10 +79,10 @@ func resolveConfigPath() string {
 
   1. --config flag:     mf serve --config /path/to/gateway.yaml
   2. --config with URL: mf serve --config https://example.com/gateway.yaml
-  3. Environment var:   export MF_CONFIG_URL=https://example.com/gateway.yaml
+  3. Environment var:   export EVS_CONFIG_URL=https://example.com/gateway.yaml
   4. Mount volume:      docker run -v ./gateway.yaml:/app/config/gateway.yaml ...
 
-For authenticated remote configs, set MF_CONFIG_AUTH_TOKEN with your bearer token.
+For authenticated remote configs, set EVS_CONFIG_AUTH_TOKEN with your bearer token.
 `)
 	return ""
 }

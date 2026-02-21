@@ -101,11 +101,27 @@ func Load(path string) (*ServicesConfig, error) {
 		_ = vp.MergeInConfig()
 	}
 
+	// 4. Enable environment variable overrides (highest priority)
+	vp.SetEnvPrefix("EVS")
 	vp.AutomaticEnv()
 	vp.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 
 	// Explicitly bind environment variables for nested structs
 	// Viper's AutomaticEnv doesn't automatically bind nested fields
+
+	// M2M authentication settings
+	_ = vp.BindEnv("security.m2m.enabled", "EVS_SECURITY_M2M_ENABLED")
+	_ = vp.BindEnv("security.m2m.provider", "EVS_M2M_PROVIDER")
+
+	// Simple JWT provider settings
+	_ = vp.BindEnv("security.m2m.simple.signing_key", "EVS_M2M_SIGNING_KEY")
+	_ = vp.BindEnv("security.m2m.simple.issuer", "EVS_M2M_ISSUER")
+	_ = vp.BindEnv("security.m2m.simple.audience", "EVS_M2M_AUDIENCE")
+	_ = vp.BindEnv("security.m2m.simple.token_ttl", "EVS_M2M_TOKEN_TTL")
+
+	// Auth service config (for standalone auth service deployments)
+	_ = vp.BindEnv("services.auth.database.dsn", "EVS_SERVICES_AUTH_DATABASE_DSN")
+	_ = vp.BindEnv("services.auth.http.address", "EVS_SERVICES_AUTH_HTTP_ADDRESS")
 
 	// Merge into global Viper so policy.FromGlobal() can access bypass rules
 	globalViper := viper.GetViper()
@@ -130,6 +146,13 @@ func Load(path string) (*ServicesConfig, error) {
 // The external file is NOT required - embedded defaults are sufficient.
 // This allows users to provide custom overrides if needed.
 func defaultPath() string {
+	if p := os.Getenv("EVS_CONFIG_PATH"); strings.TrimSpace(p) != "" {
+		return p
+	}
+	// Legacy env var support
+	if p := os.Getenv("EVS_SERVICES_CONFIG"); strings.TrimSpace(p) != "" {
+		return p
+	}
 	// Check common locations for optional override file
 	candidates := []string{
 		"cmd/config/local.yaml",       // New location (dev overrides)

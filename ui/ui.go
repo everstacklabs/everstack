@@ -15,9 +15,9 @@ import (
 )
 
 var (
-	uiDist = "ui/dist" // In Docker: /app/ui/dist; Local dev: apps/admin/dist (set via MF_UI_DIST)
-	uiURL  = ""        // Empty = serve from disk (production); set MF_UI_PROXY_URL="http://localhost:3000" for dev hot reload
-	// Static configuration (prefer editing here over envs). Only MF_UI_PROXY_URL
+	uiDist = "ui/dist" // In Docker: /app/ui/dist; Local dev: apps/admin/dist (set via EVS_UI_DIST)
+	uiURL  = ""        // Empty = serve from disk (production); set EVS_UI_PROXY_URL="http://localhost:3000" for dev hot reload
+	// Static configuration (prefer editing here over envs). Only EVS_UI_PROXY_URL
 	// is read from the environment for dev proxying.
 	UIRootOverride         = ""                             // absolute/relative path; if empty, use uiDist
 	SSRURL                 = ""                             // optional SSR server (TanStack Start); if empty, SSR disabled
@@ -32,10 +32,10 @@ var (
 // NewSPAHandler serves a built single-page app (SPA) from disk with a
 // fallback to index.html for client-side routes.
 //
-// It serves from MF_UI_DIST if set; otherwise tries apps/web/out then apps/web/dist.
+// It serves from EVS_UI_DIST if set; otherwise tries apps/web/out then apps/web/dist.
 func NewSPAHandler() http.Handler {
 	// Prefer dev proxy for hot-reload if configured
-	proxy := strings.TrimSpace(os.Getenv("MF_UI_PROXY_URL"))
+	proxy := strings.TrimSpace(os.Getenv("EVS_UI_PROXY_URL"))
 	if proxy == "" {
 		proxy = strings.TrimSpace(uiURL)
 	}
@@ -85,8 +85,8 @@ func NewSPAHandler() http.Handler {
 	// Select root directory
 	var root string
 	{
-		// Check MF_UI_DIST env var for runtime override (e.g., local dev)
-		envDist := strings.TrimSpace(os.Getenv("MF_UI_DIST"))
+		// Check EVS_UI_DIST env var for runtime override (e.g., local dev)
+		envDist := strings.TrimSpace(os.Getenv("EVS_UI_DIST"))
 
 		candidates := []string{
 			strings.TrimSpace(UIRootOverride),

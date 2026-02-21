@@ -34,14 +34,14 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 	}
 
 	sqlQuery := `
-		SELECT 
+		SELECT
 			TraceId,
 			SpanId,
 			ParentSpanId,
 			SpanName,
 			SpanKind,
 			Timestamp,
-			Duration,
+			toInt64(Duration) as Duration,
 			StatusCode,
 			StatusMessage,
 			SpanAttributes,
@@ -450,14 +450,14 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 
 	// First, get all spans for the trace from otel_traces (includes events)
 	sqlQuery := `
-		SELECT 
+		SELECT
 			TraceId,
 			SpanId,
 			ParentSpanId,
 			SpanName,
 			SpanKind,
 			Timestamp,
-			Duration,
+			toInt64(Duration) as Duration,
 			StatusCode,
 			StatusMessage,
 			SpanAttributes,

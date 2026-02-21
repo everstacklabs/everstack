@@ -131,7 +131,7 @@ func (h *DetailedTraceHandler) Handle(ctx context.Context, q query.Query) (inter
 		SELECT 
 			Timestamp, TraceId, SpanId, ParentSpanId, TraceState, SpanName, SpanKind,
 			ServiceName, ResourceAttributes, ScopeName, ScopeVersion,
-			SpanAttributes, Duration, StatusCode, StatusMessage,
+			SpanAttributes, toInt64(Duration) as Duration, StatusCode, StatusMessage,
 			Events.Timestamp as EventTimestamps,
 			Events.Name as EventNames,
 			Events.Attributes as EventAttributes,

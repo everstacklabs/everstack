@@ -92,11 +92,11 @@ func TestWebSearchHandler_HTTPError(t *testing.T) {
 	result, err := h.Execute(context.Background(), map[string]interface{}{
 		"query": "test",
 	})
-	if err != nil {
-		t.Fatalf("unexpected error (should return graceful message): %v", err)
+	if err == nil {
+		t.Fatalf("expected error, got result: %s", result)
 	}
-	if !strings.Contains(result, "429") {
-		t.Errorf("result should contain status code 429, got: %s", result)
+	if !strings.Contains(err.Error(), "status 429") {
+		t.Errorf("error should contain status code 429, got: %s", err.Error())
 	}
 }
 

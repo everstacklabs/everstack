@@ -84,6 +84,7 @@ type LoopInput struct {
 	Tools              []string
 	Sampling           gw.SamplingParams
 	UserInput          string
+	UserID             *string // End-user ID for user-scoped memory
 	AgentMode          string
 	TaskPermissionMode string
 	WorkingDirectory   string
@@ -115,6 +116,50 @@ type LoopInput struct {
 		ExecuteSyntheticTool(ctx context.Context, name string, argsJSON string) (string, error)
 		CollectExposedURLs() []string
 	}
+
+	// Persistent agent memory provider (nil = disabled).
+	// When set, memories are auto-retrieved into the system prompt and
+	// facts/instructions are auto-extracted at turn end.
+	MemoryProvider AgentMemoryProvider
+
+	// Task planner (nil = disabled). Set when planning_mode is "on".
+	Planner        *TaskPlanner
+	PlannerConfig  PlannerConfig
+	AvailableAgents []AgentCatalogEntry // Agent definitions available for planning
+	ToolNames      []string            // Tool names available for planning
+	SpawnPlan      *SpawnPlan          // Set after planner runs (before loop)
+	PlanContext    string              // Injected into system prompt when plan exists
+	SpawnConfig    *SpawnConfig        // Mutable spawn config adjusted by planner
+
+	// Phase 1: Async Task Queue — completed task results injected between iterations
+	TaskResultCh <-chan TaskResult
+
+	// Phase 2: Fork — fork conclusions injected between iterations
+	ForkResultCh <-chan ForkResult
+
+	// Phase 3: Monitor — compaction requests applied at top of iteration
+	CompactCh <-chan CompactRequest
+	Monitor   *Monitor
+
+	// Phase 4: Digest — bulletin injected into system prompt
+	DigestBulletin string
+
+	// Installed skills — injected into system prompt
+	Skills []SkillEntry
+}
+
+// SkillEntry holds a resolved skill's name and content for system prompt injection.
+type SkillEntry struct {
+	Name    string
+	Content string
+}
+
+// AgentMemoryProvider is the interface for persistent agent memory.
+type AgentMemoryProvider interface {
+	RetrieveContext(ctx context.Context, agentID, tenantID, userInput string, userID *string) (string, []string, error)
+	ExtractFromTurn(ctx context.Context, agentID, tenantID, sessionID, userInput, assistantOutput string, turnNumber int32, userID *string) error
+	SummarizeSession(ctx context.Context, agentID, tenantID, sessionID string, messages []gw.Message) error
+	IncrementAccess(ctx context.Context, memoryIDs []string) error
 }
 
 // Loop orchestrates the agentic loop: LLM call -> detect tool calls -> execute tools -> repeat.
@@ -200,9 +245,51 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 
 	// Append system prompt if not already present
 	if input.SystemPrompt != "" && len(state.Messages) == 0 {
+		systemPrompt := input.SystemPrompt
+
+		// Phase 4: Inject digest bulletin into system prompt
+		if input.DigestBulletin != "" {
+			systemPrompt = systemPrompt + "\n\n## Agent Knowledge Bulletin\n" + input.DigestBulletin
+		}
+
+		// Inject installed skills into system prompt
+		if len(input.Skills) > 0 {
+			var blocks []string
+			for _, s := range input.Skills {
+				blocks = append(blocks, fmt.Sprintf("## Skill: %s\n%s", s.Name, s.Content))
+			}
+			systemPrompt += "\n\n" + strings.Join(blocks, "\n\n")
+		}
+
+		// Auto-retrieve persistent memories and append to system prompt
+		if input.MemoryProvider != nil {
+			memCtx, memCancel := context.WithTimeout(ctx, 5*time.Second)
+			memoryBlock, memoryIDs, memErr := input.MemoryProvider.RetrieveContext(
+				memCtx, input.AgentID, input.TenantID, input.UserInput, input.UserID,
+			)
+			memCancel()
+			if memErr != nil {
+				logger.WithFields(
+					"agent_id", input.AgentID,
+					"session_id", input.SessionID,
+					"error", memErr.Error(),
+				).Warn("agent loop: memory retrieval failed, continuing without memory")
+			} else if memoryBlock != "" {
+				systemPrompt = systemPrompt + "\n" + memoryBlock
+				// Track access in background
+				if len(memoryIDs) > 0 {
+					go func() {
+						accessCtx, accessCancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer accessCancel()
+						_ = input.MemoryProvider.IncrementAccess(accessCtx, memoryIDs)
+					}()
+				}
+			}
+		}
+
 		state.Messages = append(state.Messages, gw.Message{
 			Role:    gw.RoleSystem,
-			Content: []gw.ContentPart{{Type: "text", Text: strPtr(input.SystemPrompt)}},
+			Content: []gw.ContentPart{{Type: "text", Text: strPtr(systemPrompt)}},
 		})
 	}
 
@@ -248,11 +335,16 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 	// Replace turnCtx with span context so child spans are nested under the turn
 	turnCtx = turnCtxSpan
 
+	turnStartData := map[string]interface{}{}
+	if input.UserInput != "" {
+		turnStartData["user_input"] = input.UserInput
+	}
 	l.emitter.Emit(Event{
 		Type:       EventTurnStart,
 		SessionID:  input.SessionID,
 		TurnNumber: state.TurnNumber,
 		Timestamp:  time.Now(),
+		Data:       turnStartData,
 	})
 
 	// Tracks partial streamed text across chunks so we can preserve it on cancellation/error
@@ -322,6 +414,47 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 
 		state.IterationCount++
 		partialStreamedText.Reset()
+
+		// Phase 3: Drain CompactCh — apply any pending compaction requests
+		if input.CompactCh != nil {
+			for {
+				select {
+				case req, ok := <-input.CompactCh:
+					if !ok {
+						break
+					}
+					if req.ReplaceEnd <= len(state.Messages) && req.ReplaceStart >= 0 && req.ReplaceStart < req.ReplaceEnd {
+						// Replace the message range with the summary
+						newMessages := make([]gw.Message, 0, len(state.Messages)-req.ReplaceEnd+req.ReplaceStart+1)
+						newMessages = append(newMessages, state.Messages[:req.ReplaceStart]...)
+						newMessages = append(newMessages, req.SummaryMessage)
+						newMessages = append(newMessages, state.Messages[req.ReplaceEnd:]...)
+						state.Messages = newMessages
+
+						l.emitter.Emit(Event{
+							Type:       EventCompactionApplied,
+							SessionID:  input.SessionID,
+							TurnNumber: state.TurnNumber,
+							Timestamp:  time.Now(),
+							Data: map[string]interface{}{
+								"tier":         string(req.Tier),
+								"freed_tokens": req.FreedTokens,
+								"new_count":    len(state.Messages),
+							},
+						})
+
+						logger.WithFields(
+							"session_id", input.SessionID,
+							"tier", string(req.Tier),
+							"freed_tokens", req.FreedTokens,
+						).Info("loop: applied context compaction")
+					}
+				default:
+					goto compactDone
+				}
+			}
+		compactDone:
+		}
 
 		// Truncate conversation history to fit within the configured limit.
 		// Always preserves the system prompt (first message) and the most recent
@@ -442,6 +575,11 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		state.CumulativeUsage.PromptTokens += resp.Usage.PromptTokens
 		state.CumulativeUsage.CompletionTokens += resp.Usage.CompletionTokens
 		state.CumulativeUsage.TotalTokens += resp.Usage.TotalTokens
+
+		// Phase 3: Notify Monitor of token usage (non-blocking, runs in background)
+		if input.Monitor != nil {
+			go input.Monitor.ObserveTurnEnd(turnCtx, state.Messages, resp.Usage.PromptTokens)
+		}
 
 		l.emitter.Emit(Event{
 			Type:       EventLLMEnd,
@@ -1121,6 +1259,90 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 				// No steer message available, continue
 			}
 		}
+
+		// Phase 1: Drain TaskResultCh — inject completed task results
+		if input.TaskResultCh != nil {
+			for {
+				select {
+				case result, ok := <-input.TaskResultCh:
+					if !ok {
+						goto taskDrainDone
+					}
+					var content string
+					switch result.Status {
+					case TaskStatusCompleted:
+						content = fmt.Sprintf("[Background task %s completed]\nResult: %s", result.TaskID, result.Result)
+					case TaskStatusFailed:
+						content = fmt.Sprintf("[Background task %s failed]\nError: %s", result.TaskID, result.Error)
+					case TaskStatusCancelled:
+						content = fmt.Sprintf("[Background task %s was cancelled]", result.TaskID)
+					default:
+						continue
+					}
+					state.Messages = append(state.Messages, gw.Message{
+						Role:    gw.RoleSystem,
+						Content: []gw.ContentPart{{Type: "text", Text: strPtr(content)}},
+					})
+					l.emitter.Emit(Event{
+						Type:       EventSteerReceived,
+						SessionID:  input.SessionID,
+						TurnNumber: state.TurnNumber,
+						Timestamp:  time.Now(),
+						Data: map[string]interface{}{
+							"role":    "system",
+							"content": content,
+							"source":  "task_result",
+							"task_id": result.TaskID,
+						},
+					})
+				default:
+					goto taskDrainDone
+				}
+			}
+		taskDrainDone:
+		}
+
+		// Phase 2: Drain ForkResultCh — inject fork conclusions
+		if input.ForkResultCh != nil {
+			for {
+				select {
+				case result, ok := <-input.ForkResultCh:
+					if !ok {
+						goto forkDrainDone
+					}
+					var content string
+					switch result.Status {
+					case "completed":
+						content = fmt.Sprintf("[Fork conclusion (re: %s)]\n%s", result.Instruction, result.Conclusion)
+					case "failed":
+						content = fmt.Sprintf("[Fork failed (re: %s)]\nError: %s", result.Instruction, result.Error)
+					case "cancelled":
+						content = fmt.Sprintf("[Fork cancelled (re: %s)]", result.Instruction)
+					default:
+						continue
+					}
+					state.Messages = append(state.Messages, gw.Message{
+						Role:    gw.RoleSystem,
+						Content: []gw.ContentPart{{Type: "text", Text: strPtr(content)}},
+					})
+					l.emitter.Emit(Event{
+						Type:       EventSteerReceived,
+						SessionID:  input.SessionID,
+						TurnNumber: state.TurnNumber,
+						Timestamp:  time.Now(),
+						Data: map[string]interface{}{
+							"role":    "system",
+							"content": content,
+							"source":  "fork_result",
+							"fork_id": result.ForkID,
+						},
+					})
+				default:
+					goto forkDrainDone
+				}
+			}
+		forkDrainDone:
+		}
 	}
 
 	// Build final tool calls JSON for persistence
@@ -1168,6 +1390,25 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			"turn_tool_errors":        turnToolErrors,
 		},
 	})
+
+	// Auto-extract facts/instructions from this turn (non-blocking)
+	if input.MemoryProvider != nil && state.LastAssistantText != "" {
+		go func() {
+			extractCtx, extractCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer extractCancel()
+			if extractErr := input.MemoryProvider.ExtractFromTurn(
+				extractCtx, input.AgentID, input.TenantID, input.SessionID,
+				input.UserInput, state.LastAssistantText, state.TurnNumber, input.UserID,
+			); extractErr != nil {
+				logger.WithFields(
+					"agent_id", input.AgentID,
+					"session_id", input.SessionID,
+					"turn", state.TurnNumber,
+					"error", extractErr.Error(),
+				).Warn("agent loop: memory extraction failed")
+			}
+		}()
+	}
 
 	return state, nil
 }

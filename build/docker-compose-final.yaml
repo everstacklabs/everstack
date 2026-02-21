@@ -16,13 +16,13 @@ name: "everstack"
 #
 # 3. Remote config URL via environment variable:
 #    environment:
-#      - MF_CONFIG_URL=https://example.com/config/gateway.yaml
+#      - EVS_CONFIG_URL=https://example.com/config/gateway.yaml
 #    (no command override needed - uses default 'serve')
 #
 # 4. Private remote config with authentication:
 #    environment:
-#      - MF_CONFIG_URL=https://api.github.com/repos/org/repo/contents/gateway.yaml
-#      - MF_CONFIG_AUTH_TOKEN=YOUR_PROVIDER_API_KEY
+#      - EVS_CONFIG_URL=https://api.github.com/repos/org/repo/contents/gateway.yaml
+#      - EVS_CONFIG_AUTH_TOKEN=ghp_your_github_token_here
 #
 # 5. Zero-config startup (uses bundled defaults + env vars):
 #    Remove the 'command' line and volume mount - just set env vars below
@@ -41,7 +41,7 @@ services:
     # Default: Uses bundled default config at /app/config/default.yaml
     # The serve command will auto-detect config in this order:
     # 1. --config flag (if provided)
-    # 2. MF_CONFIG_URL env var (if set)
+    # 2. EVS_CONFIG_URL env var (if set)
     # 3. /app/config/gateway.yaml (if mounted)
     # 4. /app/config/default.yaml (bundled default)
     command: 'serve'
@@ -57,54 +57,56 @@ services:
       # Remote Config Authentication (for private repos/URLs)
       # =======================================================================
       # Uncomment and set your token for authenticated remote configs:
-      # - MF_CONFIG_AUTH_TOKEN=YOUR_PROVIDER_API_KEY
+      # - EVS_CONFIG_AUTH_TOKEN=ghp_your_github_personal_access_token
       
-      # Or use MF_CONFIG_URL instead of --config flag:
-      # - MF_CONFIG_URL=https://example.com/config/gateway.yaml
+      # Or use EVS_CONFIG_URL instead of --config flag:
+      # - EVS_CONFIG_URL=https://example.com/config/gateway.yaml
       
       # =======================================================================
       # Database configuration (DSN format)
       # =======================================================================
       # Enable hybrid mode to use both Postgres (transactional) and ClickHouse (analytics/logs)
-      - MF_DATABASE_MODE=hybrid
+      - EVS_DATABASE_MODE=hybrid
+      - EVS_POSTGRES_DSN=postgres://postgres:postgres@db:5432/everstack?sslmode=disable
       
       # =======================================================================
       # Redis configuration
       # =======================================================================
-      - MF_CACHE_REDIS_ADDRESS=redis:6379
-      - MF_CACHE_REDIS_PASSWORD="YOUR_VALUE"
+      - EVS_CACHE_REDIS_ADDRESS=redis:6379
+      - EVS_CACHE_REDIS_PASSWORD=mysecretpassword
       
       # =======================================================================
       # ClickHouse configuration (for hybrid mode analytics)
       # =======================================================================
+      - EVS_CLICKHOUSE_DSN=clickhouse://clickhouse:clickhouse@clickhouse:9000/everstack
       
       # =======================================================================
       # Server configuration
       # =======================================================================
-      - MF_SERVER_PORT=8089
-      - MF_SERVER_HOST=0.0.0.0
+      - EVS_SERVER_PORT=8089
+      - EVS_SERVER_HOST=0.0.0.0
       
       # =======================================================================
       # OpenTelemetry Configuration
       # =======================================================================
       # Enable OTEL logging and tracing
-      - MF_SERVER_TELEMETRY_OTEL_ENABLED=true
-      - MF_SERVER_TELEMETRY_OTEL_MODE=external
-      - MF_SERVER_TELEMETRY_OTEL_COLLECTOR_URL=otel-collector:4317
-      - MF_SERVER_TELEMETRY_OTEL_SERVICE_NAME=everstack-gateway
-      - MF_SERVER_TELEMETRY_OTEL_TENANT_TYPE=self_hosted
-      - MF_SERVER_TELEMETRY_OTEL_INSTANCE_OWNER=user
+      - EVS_SERVER_TELEMETRY_OTEL_ENABLED=true
+      - EVS_SERVER_TELEMETRY_OTEL_MODE=external
+      - EVS_SERVER_TELEMETRY_OTEL_COLLECTOR_URL=otel-collector:4317
+      - EVS_SERVER_TELEMETRY_OTEL_SERVICE_NAME=everstack-gateway
+      - EVS_SERVER_TELEMETRY_OTEL_TENANT_TYPE=self_hosted
+      - EVS_SERVER_TELEMETRY_OTEL_INSTANCE_OWNER=user
       
       # Optional: Enable tracing (10% sampling)
-      - MF_SERVER_TELEMETRY_OTEL_TRACING_ENABLED=true
-      - MF_SERVER_TELEMETRY_OTEL_TRACING_SAMPLING_RATE=0.1
+      - EVS_SERVER_TELEMETRY_OTEL_TRACING_ENABLED=true
+      - EVS_SERVER_TELEMETRY_OTEL_TRACING_SAMPLING_RATE=0.1
       
       # =======================================================================
       # Feature flags
       # =======================================================================
-      - MF_FEATURES_GATEWAY_ENABLE_STREAMING=true
-      - MF_FEATURES_GATEWAY_ENABLE_RESPONSE_CACHING=true
-      - MF_FEATURES_GATEWAY_ENABLE_REQUEST_LOGGING=true
+      - EVS_FEATURES_GATEWAY_ENABLE_STREAMING=true
+      - EVS_FEATURES_GATEWAY_ENABLE_RESPONSE_CACHING=true
+      - EVS_FEATURES_GATEWAY_ENABLE_REQUEST_LOGGING=true
       
     volumes:
       # Optional: Mount your own config file

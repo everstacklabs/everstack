@@ -34,7 +34,7 @@ var TemplateCatalog = []Template{
 		Description: "JavaScript/TypeScript — npm & yarn access with git/curl available. Use Vite for frontend apps.",
 		Icon:        "simple-icons:nodedotjs",
 		IconColor:   "#5FA04E",
-		Image:       "everstack/sandbox:base",
+		Image:       "everstacklabs/sandbox:base",
 		CPULimit:    1.0,
 		MemoryMB:    512,
 		DiskMB:      1024,

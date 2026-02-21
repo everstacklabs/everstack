@@ -56,6 +56,9 @@ type SessionManager struct {
 	bridgeCh      <-chan ApprovalDecision
 	bridgeCancel  context.CancelFunc
 	bridgeDone    chan struct{}
+
+	// Phase 4: Digest manager (server-level, shared across sessions)
+	digestManager *DigestManager
 }
 
 // NewSessionManager creates a new session manager.
@@ -552,6 +555,13 @@ func (m *SessionManager) GracefulShutdown(ctx context.Context) error {
 		}
 	}
 
+	// Stop digest manager
+	if m.digestManager != nil {
+		if err := m.digestManager.Shutdown(ctx); err != nil {
+			logger.WithError(err).Warn("session_manager: failed to shutdown digest manager")
+		}
+	}
+
 	m.mu.RLock()
 	runners := make([]*SessionRunner, 0, len(m.runners))
 	for _, r := range m.runners {
@@ -912,6 +922,16 @@ func (m *SessionManager) SubmitUserInput(ctx context.Context, inputID string, te
 // Deprecated: this method will be removed in a future release.
 func (m *SessionManager) SetSandboxCleanup(fn func(ctx context.Context, sessionID string) error) {
 	// Intentionally does nothing. Sandbox lifecycle is decoupled from sessions.
+}
+
+// SetDigestManager sets the digest manager for this session manager.
+func (m *SessionManager) SetDigestManager(dm *DigestManager) {
+	m.digestManager = dm
+}
+
+// GetDigestManager returns the digest manager, or nil.
+func (m *SessionManager) GetDigestManager() *DigestManager {
+	return m.digestManager
 }
 
 // GetToolLoop returns the session manager's tool loop manager.

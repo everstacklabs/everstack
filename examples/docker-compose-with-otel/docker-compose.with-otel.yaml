@@ -2,7 +2,7 @@
 # This example shows how to run Everstack Gateway with OTEL telemetry enabled
 #
 # Usage:
-#   1. Export OTEL config: mf otel export -o otel-collector-config.yaml
+#   1. Export OTEL config: evs otel export -o otel-collector-config.yaml
 #   2. Start services: docker-compose -f docker-compose.with-otel.yaml up -d
 #
 # Or use the one-liner setup (see below)
@@ -107,19 +107,21 @@ services:
       - "8089:8089"
     environment:
       # Database
-      MF_DATABASE_MODE: hybrid
+      EVS_DATABASE_MODE: hybrid
+      EVS_POSTGRES_DSN: postgres://postgres:postgres@postgres:5432/everstack?sslmode=disable
+      EVS_CLICKHOUSE_DSN: clickhouse://clickhouse:clickhouse@clickhouse:9000/everstack
       
       # Cache
-      MF_CACHE_TYPE: redis
-      MF_CACHE_REDIS_ADDRESS: redis:6379
+      EVS_CACHE_TYPE: redis
+      EVS_CACHE_REDIS_ADDRESS: redis:6379
       
       # Telemetry (ENABLED)
-      MF_TELEMETRY_ENABLED: "true"
-      MF_TELEMETRY_OTLP_ENDPOINT: otel-collector:4317
-      MF_TELEMETRY_SERVICE_NAME: everstack-gateway
+      EVS_TELEMETRY_ENABLED: "true"
+      EVS_TELEMETRY_OTLP_ENDPOINT: otel-collector:4317
+      EVS_TELEMETRY_SERVICE_NAME: everstack-gateway
       
       # Security
-      MF_SERVER_SECURITY_API_KEY_HASH_SECRET: "YOUR_VALUE"
+      EVS_SERVER_SECURITY_API_KEY_HASH_SECRET: change-me-in-production-use-a-random-64-char-hex-string
     depends_on:
       postgres:
         condition: service_healthy

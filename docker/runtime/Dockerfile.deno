@@ -1,5 +1,5 @@
 # Runtime image for Deno isolated function execution
-# Build: docker build -t ghcr.io/everstack/runtime:deno -f Dockerfile.deno .
+# Build: docker build -t ghcr.io/everstacklabs/runtime:deno -f Dockerfile.deno .
 
 FROM --platform=linux/amd64 denoland/deno:alpine-1.40.2
 

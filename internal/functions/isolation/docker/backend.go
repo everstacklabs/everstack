@@ -54,7 +54,7 @@ type Config struct {
 	Host          string   // Docker host (default: auto-detect)
 	AutoDetect    bool     // Auto-detect Docker socket location (default: true)
 	FallbackHosts []string // Additional hosts to try if auto-detection fails
-	ImagePrefix   string   // Image prefix (default: ghcr.io/everstack/runtime)
+	ImagePrefix   string   // Image prefix (default: ghcr.io/everstacklabs/runtime)
 	NetworkMode   string   // Docker network mode (default: none)
 	AutoPull      bool     // Auto-pull images if missing (default: true)
 
@@ -71,7 +71,7 @@ func DefaultConfig() Config {
 	return Config{
 		Config:          isolation.DefaultConfig(),
 		AutoDetect:      true,
-		ImagePrefix:     "ghcr.io/everstack/runtime",
+		ImagePrefix:     "ghcr.io/everstacklabs/runtime",
 		NetworkMode:     "none",
 		AutoPull:        true,
 		ContainerPrefix: "everstack-fn-",

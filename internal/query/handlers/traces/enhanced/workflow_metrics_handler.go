@@ -196,7 +196,7 @@ func (h *WorkflowMetricsHandler) queryStepMetrics(ctx context.Context, workflowI
 			t.StepNumber,
 			t.NodeName,
 			t.ObservationType,
-			t.Duration,
+			toInt64(t.Duration) as Duration,
 			toFloat64OrZero(t.SpanAttributes['cost.estimated_usd']) as cost,
 			toInt64OrZero(t.SpanAttributes['llm.usage.total_tokens']) as tokens,
 			t.StatusCode

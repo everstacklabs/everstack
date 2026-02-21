@@ -26,9 +26,9 @@ func New() *cobra.Command {
 		Long:  "Manage sandbox instances, command execution, networking, and SSH access from the Everstack CLI.",
 	}
 
-	cmd.PersistentFlags().StringVar(&apiURL, "api-url", envOrDefault("MF_API_URL", "http://localhost:8089"), "API server base URL")
-	cmd.PersistentFlags().StringVar(&apiKey, "api-key", envOrDefault("MF_API_KEY", ""), "API key for authentication")
-	cmd.PersistentFlags().StringVar(&tenantID, "tenant-id", envOrDefault("MF_TENANT_ID", ""), "tenant ID")
+	cmd.PersistentFlags().StringVar(&apiURL, "api-url", envOrDefault("EVS_API_URL", "http://localhost:8089"), "API server base URL")
+	cmd.PersistentFlags().StringVar(&apiKey, "api-key", envOrDefault("EVS_API_KEY", ""), "API key for authentication")
+	cmd.PersistentFlags().StringVar(&tenantID, "tenant-id", envOrDefault("EVS_TENANT_ID", ""), "tenant ID")
 	cmd.PersistentFlags().DurationVar(&requestTimeout, "timeout", 30*time.Second, "request timeout")
 	cmd.PersistentFlags().BoolVar(&outputJSON, "json", false, "output JSON")
 
@@ -74,7 +74,7 @@ func printKV(cmd *cobra.Command, rows map[string]string) {
 
 func requireTenantForScaffold() error {
 	if tenantID == "" {
-		return fmt.Errorf("--tenant-id (or MF_TENANT_ID) is required for this command")
+		return fmt.Errorf("--tenant-id (or EVS_TENANT_ID) is required for this command")
 	}
 	return nil
 }

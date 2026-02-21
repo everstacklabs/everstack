@@ -182,7 +182,7 @@ func LoadServerConfig(userConfig *Config, defaults *DefaultConfigs) (*ServerConf
 
 		// Auto-detect development environment
 		isDev := false
-		if env := os.Getenv("MF_ENV"); env == "development" || env == "dev" {
+		if env := os.Getenv("EVS_ENV"); env == "development" || env == "dev" {
 			isDev = true
 		} else if env := os.Getenv("GO_ENV"); env == "development" || env == "dev" {
 			isDev = true

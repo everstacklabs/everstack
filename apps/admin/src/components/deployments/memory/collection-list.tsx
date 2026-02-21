@@ -3,7 +3,7 @@ import { Button, Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { useNavigate } from '@tanstack/react-router'
-import type { MemoryCollection } from '@/server/memory'
+import { MemoryServiceError, type MemoryCollection } from '@/server/memory'
 
 interface Props {
     onCreateClick: () => void
@@ -23,11 +23,7 @@ export function CollectionList({ onCreateClick }: Props) {
     }
 
     if (error) {
-        return (
-            <div className="flex-1 flex items-center justify-center text-red-400">
-                Error loading collections: {error.message}
-            </div>
-        )
+        const isServiceDown = error instanceof MemoryServiceError && error.detail.includes('connection refused')
     }
 
     if (!collections || collections.length === 0) {

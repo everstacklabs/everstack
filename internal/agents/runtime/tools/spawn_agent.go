@@ -23,22 +23,26 @@ import (
 
 // SpawnConfig controls sub-agent spawning behavior.
 type SpawnConfig struct {
-	Enabled          bool          `json:"enabled"`
-	MaxDepth         int           `json:"maxDepth"`
-	MaxTotalSpawns   int           `json:"maxTotalSpawns"`
-	ChildTimeout     time.Duration `json:"childTimeout"`
-	TotalTokenBudget int           `json:"totalTokenBudget"`
-	AllowedAgents    []string      `json:"allowedAgents"` // empty = allow all
+	Enabled            bool          `json:"enabled"`
+	Async              bool          `json:"async"` // When true, spawn_agent returns immediately
+	MaxDepth           int           `json:"maxDepth"`
+	MaxTotalSpawns     int           `json:"maxTotalSpawns"`
+	MaxConcurrentTasks int           `json:"maxConcurrentTasks"` // For async mode
+	ChildTimeout       time.Duration `json:"childTimeout"`
+	TotalTokenBudget   int           `json:"totalTokenBudget"`
+	AllowedAgents      []string      `json:"allowedAgents"` // empty = allow all
 }
 
 // DefaultSpawnConfig returns the default spawn configuration.
 func DefaultSpawnConfig() SpawnConfig {
 	return SpawnConfig{
-		Enabled:          false,
-		MaxDepth:         3,
-		MaxTotalSpawns:   10,
-		ChildTimeout:     2 * time.Minute,
-		TotalTokenBudget: 100000,
+		Enabled:            false,
+		Async:              false,
+		MaxDepth:           3,
+		MaxTotalSpawns:     10,
+		MaxConcurrentTasks: 5,
+		ChildTimeout:       2 * time.Minute,
+		TotalTokenBudget:   100000,
 	}
 }
 
@@ -71,6 +75,12 @@ func ParseSpawnConfig(config map[string]interface{}) SpawnConfig {
 	}
 	if budget, ok := spawnMap["totalTokenBudget"].(float64); ok && budget >= 1000 {
 		cfg.TotalTokenBudget = int(budget)
+	}
+	if async, ok := spawnMap["async"].(bool); ok {
+		cfg.Async = async
+	}
+	if maxConcurrent, ok := spawnMap["maxConcurrentTasks"].(float64); ok && maxConcurrent >= 1 && maxConcurrent <= 50 {
+		cfg.MaxConcurrentTasks = int(maxConcurrent)
 	}
 	if allowed, ok := spawnMap["allowedAgents"].([]interface{}); ok {
 		for _, a := range allowed {
@@ -146,6 +156,16 @@ type SpawnAgentHandler struct {
 	DB                 *sqlx.DB           // Database for persisting spawn tree nodes (may be nil)
 	TaskPermissionMode string
 	ParentMode         string
+
+	// EphemeralAgents maps role names to planned agent definitions.
+	// Set by the planner when planning_mode is on.
+	EphemeralAgents map[string]*agentrt.PlannedAgent
+
+	// TaskQueue for async spawn mode (nil = sync mode).
+	TaskQueue agentrt.TaskQueue
+
+	// BranchStore persists full conversation traces for child branches (may be nil).
+	BranchStore *agentrt.BranchStore
 }
 
 // Name returns the tool name for SyntheticToolHandler.
@@ -258,7 +278,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 			})
 		}
 		if !explicitApproval {
-			return "Task delegation requires explicit user approval (task_permission_mode=ask). Ask the user to confirm before spawning a sub-agent, then retry with approved=true.", nil
+			return "Task delegation requires user approval (task_permission_mode=ask). Briefly inform the user what subtask you plan to delegate and why, then retry this tool call with approved=true.", nil
 		}
 	}
 	if h.ParentEmitter != nil {
@@ -284,8 +304,17 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 
 	agentID, _ := args["agent_id"].(string)
 
-	// Check allowed agents authorization
-	if agentID != "" && len(h.Tracker.Config.AllowedAgents) > 0 {
+	// Check if agent_id matches an ephemeral agent role (from planner)
+	var ephemeralAgent *agentrt.PlannedAgent
+	if agentID != "" && h.EphemeralAgents != nil {
+		if ea, ok := h.EphemeralAgents[agentID]; ok {
+			ephemeralAgent = ea
+			// Ephemeral agents are always allowed
+		}
+	}
+
+	// Check allowed agents authorization (skip for ephemeral agents)
+	if ephemeralAgent == nil && agentID != "" && len(h.Tracker.Config.AllowedAgents) > 0 {
 		allowed := false
 		for _, a := range h.Tracker.Config.AllowedAgents {
 			if a == agentID {
@@ -300,7 +329,14 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 
 	h.Tracker.SpawnCount.Add(1)
 
+	// Check for async mode: if TaskQueue is available and config says async,
+	// enqueue the task and return immediately.
+	if h.TaskQueue != nil && h.Tracker.Config.Async {
+		return h.executeAsync(ctx, args, parentInput, task, agentID, additionalContext, ephemeralAgent)
+	}
+
 	// Persist spawn node to database
+	startedAt := time.Now()
 	nodeID := uuid.New().String()
 	if h.DB != nil {
 		_, err := h.DB.ExecContext(ctx, `
@@ -324,7 +360,19 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 	childMaxSteps := int32(0)
 	childAgentID := strings.TrimSpace(agentID)
 
-	if agentID != "" {
+	if ephemeralAgent != nil {
+		// Use ephemeral agent definition from planner
+		childModel = ephemeralAgent.Model
+		if childModel == "" {
+			childModel = parentInput.Model
+		}
+		childSystemPrompt = ephemeralAgent.SystemPrompt
+		childTools = ephemeralAgent.Tools
+		childMode = "subagent"
+		childTaskPermissionMode = "allow"
+		logger.WithFields("role", ephemeralAgent.Role, "task", truncateStr(task, 100)).
+			Info("spawn: using ephemeral agent from plan")
+	} else if agentID != "" {
 		// Load specific agent definition
 		agent, err := h.loadAgent(ctx, agentID)
 		if err != nil {
@@ -378,6 +426,32 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 			childMaxSteps = parentInput.MaxSteps
 		}
 		childAgentID = strings.TrimSpace(parentInput.AgentID)
+	}
+
+	// Ensure the child inherits any runtime-injected synthetic tools from the parent.
+	// When agent_id or ephemeral agents are used, childTools comes from DB/planner
+	// and won't include tools injected at request time (e.g. web_search).
+	// We merge parent's synthetic tool names that exist on the interceptor.
+	if parentInterceptor, ok := parentInput.Interceptor.(*ToolInterceptor); ok {
+		childToolSet := make(map[string]struct{}, len(childTools))
+		for _, t := range childTools {
+			childToolSet[t] = struct{}{}
+		}
+		for name := range parentInterceptor.Handlers {
+			if name == "spawn_agent" || name == "parallel_tasks" {
+				continue // these get their own handlers
+			}
+			// Add synthetic tools from parent that are also in parent's Tools list
+			// (respecting the parent's allowlist) but missing from child's tools.
+			if _, exists := childToolSet[name]; !exists {
+				for _, pt := range parentInput.Tools {
+					if pt == name {
+						childTools = append(childTools, name)
+						break
+					}
+				}
+			}
+		}
 	}
 
 	// Build user input for child
@@ -464,6 +538,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 					DB:                 h.DB,
 					TaskPermissionMode: childTaskPermissionMode,
 					ParentMode:         childMode,
+					BranchStore:        h.BranchStore,
 				}
 				childInterceptor.RegisterHandler(childSpawnHandler)
 			} else {
@@ -546,6 +621,30 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		}
 	}
 
+	// Persist full branch trace
+	if h.BranchStore != nil {
+		var msgBytes json.RawMessage
+		if b, err := json.Marshal(finalState.Messages); err == nil {
+			msgBytes = b
+		}
+		h.BranchStore.SaveBranch(ctx, &agentrt.BranchRecord{
+			ID:               nodeID,
+			SessionID:        parentInput.SessionID,
+			TenantID:         parentInput.TenantID,
+			AgentID:          childAgentID,
+			Source:           "spawn",
+			Instruction:      truncateStr(task, 2000),
+			Conclusion:       truncateStr(finalState.LastAssistantText, 2000),
+			Status:           "completed",
+			Messages:         msgBytes,
+			ToolCallsCount:   int(finalState.TotalToolCalls),
+			PromptTokens:     int(finalState.CumulativeUsage.PromptTokens),
+			CompletionTokens: int(finalState.CumulativeUsage.CompletionTokens),
+			TotalTokens:      int(finalState.CumulativeUsage.TotalTokens),
+			DurationMs:       time.Since(startedAt).Milliseconds(),
+		})
+	}
+
 	if h.ParentEmitter != nil {
 		h.ParentEmitter.Emit(agentrt.Event{
 			Type:      agentrt.EventSpawnEnd,
@@ -578,6 +677,53 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 	}
 
 	return "Sub-agent completed but produced no output.", nil
+}
+
+// executeAsync enqueues a spawn as an async task and returns immediately.
+func (h *SpawnAgentHandler) executeAsync(
+	ctx context.Context,
+	args map[string]interface{},
+	parentInput *agentrt.LoopInput,
+	task, agentID, additionalContext string,
+	ephemeralAgent *agentrt.PlannedAgent,
+) (string, error) {
+	// Build the run function that will execute in the background.
+	// We create a copy of the handler without async to run synchronously inside the task.
+	syncHandler := &SpawnAgentHandler{
+		ServerCtx:          h.ServerCtx,
+		Registry:           h.Registry,
+		Router:             h.Router,
+		ToolLoop:           h.ToolLoop,
+		Tracker:            h.Tracker,
+		ParentEmitter:      h.ParentEmitter,
+		ParentInput:        parentInput,
+		DB:                 h.DB,
+		TaskPermissionMode: h.TaskPermissionMode,
+		ParentMode:         h.ParentMode,
+		EphemeralAgents:    h.EphemeralAgents,
+		// TaskQueue intentionally nil — child runs synchronously
+	}
+	// Temporarily disable async on the tracker config so the child runs sync
+	origAsync := syncHandler.Tracker.Config.Async
+	syncHandler.Tracker.Config.Async = false
+
+	runFunc := func(taskCtx context.Context) (string, error) {
+		defer func() { syncHandler.Tracker.Config.Async = origAsync }()
+		return syncHandler.execute(taskCtx, args, parentInput)
+	}
+
+	handle, err := h.TaskQueue.Enqueue(ctx, agentrt.TaskRequest{
+		SessionID: parentInput.SessionID,
+		AgentID:   agentID,
+		TenantID:  parentInput.TenantID,
+		Task:      task,
+		RunFunc:   runFunc,
+	})
+	if err != nil {
+		return fmt.Sprintf("Failed to enqueue async task: %s", err.Error()), nil
+	}
+
+	return fmt.Sprintf("Task %s enqueued. The sub-agent is running in the background. Its result will appear automatically when completed, or you can check status with check_task(task_id=\"%s\").", handle.TaskID, handle.TaskID), nil
 }
 
 // loadAgent loads an agent definition via CQRS.

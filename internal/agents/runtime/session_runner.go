@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -124,6 +125,24 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 			},
 		})
 
+		// Run the task planner if configured (before the agentic loop)
+		if input.Planner != nil && input.PlannerConfig.PlanningMode == PlanningModeOn {
+			plan, planErr := input.Planner.Plan(spanCtx, input.UserInput, input.AvailableAgents, input.ToolNames, input.PlannerConfig, sr.emitter, sr.sessionID)
+			if planErr != nil {
+				logger.WithFields("session_id", sr.sessionID).WithError(planErr).
+					Warn("session_runner: planner failed, proceeding without plan")
+			} else if plan != nil && plan.Strategy != "single" {
+				input.SpawnPlan = plan
+				// Inject plan context into system prompt
+				input.PlanContext = formatPlanContext(plan)
+				// Adjust spawn config from plan
+				if input.SpawnConfig != nil {
+					input.SpawnConfig.MaxTotalSpawns = plan.AdjustedConfig.MaxTotalSpawns
+					input.SpawnConfig.Enabled = true
+				}
+			}
+		}
+
 		logger.WithFields("session_id", sr.sessionID).Info("session_runner: calling loop.Run")
 
 		// Run the agentic loop (use span context so child spans are nested)
@@ -168,6 +187,23 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 					"error", cpErr.Error(),
 				).Error("session runner: checkpoint failed")
 			}
+		}
+
+		// Auto-summarize session for persistent memory (non-blocking)
+		if input.MemoryProvider != nil && len(sr.state.Messages) > 0 {
+			go func() {
+				sumCtx, sumCancel := context.WithTimeout(context.Background(), 60*time.Second)
+				defer sumCancel()
+				if sumErr := input.MemoryProvider.SummarizeSession(
+					sumCtx, input.AgentID, input.TenantID, sr.sessionID, sr.state.Messages,
+				); sumErr != nil {
+					logger.WithFields(
+						"agent_id", input.AgentID,
+						"session_id", sr.sessionID,
+						"error", sumErr.Error(),
+					).Warn("session runner: memory summarization failed")
+				}
+			}()
 		}
 
 		endEvent := Event{
@@ -249,3 +285,35 @@ func (sr *SessionRunner) LastError() error {
 	}
 	return v.(error)
 }
+
+// formatPlanContext generates system prompt additions describing the spawn plan.
+func formatPlanContext(plan *SpawnPlan) string {
+	if plan == nil || len(plan.SubAgents) == 0 {
+		return ""
+	}
+
+	ctx := "\n\n## Task Execution Plan\n"
+	ctx += "Strategy: " + plan.Strategy + "\n\n"
+	ctx += "You have planned the following sub-agents for this task:\n"
+
+	for i, agent := range plan.SubAgents {
+		ctx += fmt.Sprintf("%d. **%s**: %s\n", i+1, agent.Role, agent.Task)
+		if len(agent.DependsOn) > 0 {
+			ctx += "   Depends on: " + fmt.Sprintf("%v", agent.DependsOn) + "\n"
+		}
+	}
+
+	ctx += "\nUse the spawn_agent tool to spawn each sub-agent by role name. "
+	ctx += "Available roles: "
+	for i, agent := range plan.SubAgents {
+		if i > 0 {
+			ctx += ", "
+		}
+		ctx += agent.Role
+	}
+	ctx += "\n"
+
+	return ctx
+}
+
+

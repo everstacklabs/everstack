@@ -12,6 +12,12 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
+// CronNotifier is called when a cron job with channel notification fires.
+// Implemented by the channel manager to send messages back to messaging platforms.
+type CronNotifier interface {
+	SendCronNotification(ctx context.Context, channelConfigID, channelRef, threadRef, message string) error
+}
+
 // CronScheduler periodically checks for due cron jobs and executes them.
 // Follows the Reaper pattern: cancel func + done channel + ticker.
 type CronScheduler struct {
@@ -20,6 +26,7 @@ type CronScheduler struct {
 	parser   cron.Parser
 	cancel   context.CancelFunc
 	done     chan struct{}
+	notifier CronNotifier // optional: sends channel notifications when crons fire
 }
 
 // SandboxCron represents a cron schedule for automated sandbox execution.
@@ -43,6 +50,13 @@ type SandboxCron struct {
 	SandboxConfig  json.RawMessage `json:"sandbox_config" db:"sandbox_config"`
 	CreatedAt      time.Time       `json:"created_at" db:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at" db:"updated_at"`
+
+	// Channel notification — when set, the scheduler sends a message to
+	// the originating channel when the cron fires.
+	ChannelConfigID sql.NullString `json:"channel_config_id,omitempty" db:"channel_config_id"`
+	ChannelRef      sql.NullString `json:"channel_ref,omitempty" db:"channel_ref"`
+	ThreadRef       sql.NullString `json:"thread_ref,omitempty" db:"thread_ref"`
+	NotifyMessage   sql.NullString `json:"notify_message,omitempty" db:"notify_message"`
 }
 
 // NewCronScheduler creates and starts a new cron scheduler.
@@ -130,6 +144,7 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 	}
 
 	var execErr string
+	var execOutput string
 	var durationMs int64
 	if err != nil {
 		execErr = err.Error()
@@ -150,7 +165,30 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 		} else if result.ExitCode != 0 {
 			execErr = fmt.Sprintf("exit code %d", result.ExitCode)
 		}
+		execOutput = strings.TrimSpace(result.Stdout)
 	}
+
+	// Send channel notification if configured
+	if s.notifier != nil && c.ChannelConfigID.Valid && c.ChannelRef.Valid {
+		notifyMsg := c.NotifyMessage.String
+		if notifyMsg == "" {
+			// Use command output as the notification, or fall back to cron name
+			notifyMsg = execOutput
+			if notifyMsg == "" {
+				notifyMsg = fmt.Sprintf("Cron job \"%s\" completed.", c.Name)
+			}
+		}
+		if execErr != "" {
+			notifyMsg = fmt.Sprintf("Cron job \"%s\" failed: %s", c.Name, execErr)
+		}
+		if notifyErr := s.notifier.SendCronNotification(ctx, c.ChannelConfigID.String, c.ChannelRef.String, c.ThreadRef.String, notifyMsg); notifyErr != nil {
+			logger.WithFields("cron_id", c.ID, "error", notifyErr.Error()).
+				Warn("cron_scheduler: failed to send channel notification")
+		}
+	}
+
+	// Reset keep-warm clock to end-of-execution.
+	s.manager.touchLastUsed(c.SessionID)
 
 	// Record trigger
 	const triggerQ = `
@@ -194,6 +232,11 @@ func (s *CronScheduler) calculateNextRun(schedule string) *time.Time {
 	}
 	next := sched.Next(time.Now())
 	return &next
+}
+
+// SetNotifier sets the channel notifier for cron notifications.
+func (s *CronScheduler) SetNotifier(n CronNotifier) {
+	s.notifier = n
 }
 
 // Stop shuts down the cron scheduler and waits for it to finish.

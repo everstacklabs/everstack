@@ -133,8 +133,8 @@ via process substitution or a temporary file.`,
 			}
 
 			fmt.Fprintln(w, "# Then enable telemetry in gateway:")
-			fmt.Fprintln(w, "export MF_TELEMETRY_ENABLED=true")
-			fmt.Fprintln(w, "export MF_TELEMETRY_OTLP_ENDPOINT=\"localhost:4317\"")
+			fmt.Fprintln(w, "export EVS_TELEMETRY_ENABLED=true")
+			fmt.Fprintln(w, "export EVS_TELEMETRY_OTLP_ENDPOINT=\"localhost:4317\"")
 
 			return nil
 		},

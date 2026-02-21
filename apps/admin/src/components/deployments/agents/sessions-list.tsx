@@ -6,6 +6,7 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { toast } from '@everstack/ui/components'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { useNavigate } from '@tanstack/react-router'
+import { PlatformSourceBadge } from '@/components/deployments/channels/channel-status-badge'
 
 const SESSION_STATUS_STYLES: Record<number, { label: string; className: string }> = {
     [SessionStatus.CREATED]: { label: 'Created', className: 'bg-brand-main-700/40 text-brand-main-200' },
@@ -87,6 +88,16 @@ export function SessionsList({ sessions }: SessionsListProps) {
                         {style.label}
                     </span>
                 )
+            },
+        },
+        {
+            id: 'source',
+            header: 'Source',
+            width: 100,
+            minWidth: 80,
+            render: (session: AgentSession) => {
+                const source = (session as any).source ?? 'admin_ui'
+                return <PlatformSourceBadge source={source} />
             },
         },
         {
