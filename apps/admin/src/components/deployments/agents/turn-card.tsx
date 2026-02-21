@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
+import { Copy, RotateCcw, Share2, ThumbsDown, ThumbsUp, Link as LinkIcon } from 'lucide-react'
 import type { AgentSessionTurn } from '@/server/agents'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 import { ToolCallCard, SANDBOX_TOOLS } from './tool-call-card'
 import { AgentMarkdown } from './agent-markdown'
 import { MentionText } from './mention-text'
 import type { ToolResultCacheEntry } from './session-timeline'
+import { ui } from '@everstack/ui'
 
 interface ToolCall {
     id: string
@@ -31,6 +33,12 @@ interface TurnCardProps {
     toolCallView?: 'full' | 'summary'
     /** In summary mode, show only failed calls until expanded. */
     showFailedToolCallsOnly?: boolean
+    onCopy?: (turn: AgentSessionTurn) => void
+    onRetry?: (turn: AgentSessionTurn) => void
+    onShare?: (turn: AgentSessionTurn) => void
+    onFeedback?: (turnId: string, value: 'up' | 'down') => void
+    feedbackValue?: 'up' | 'down' | null
+    disableActions?: boolean
 }
 
 function formatToolBreakdown(toolNames: string[]): string {
@@ -49,6 +57,44 @@ function formatToolBreakdown(toolNames: string[]): string {
     return extra > 0 ? `${top.join(', ')} +${extra} more` : top.join(', ')
 }
 
+const { Tooltip } = ui
+
+function parseSearchSources(text: string): Array<{ title: string; url: string; description: string }> {
+    const sources: Array<{ title: string; url: string; description: string }> = []
+    const re = /\d+\.\s+\*\*(.+?)\*\*\s+\((\S+?)\)\n\s+(.+?)(?=\n\n|\n\d+\.|\s*$)/gs
+    let m: RegExpExecArray | null
+    while ((m = re.exec(text)) !== null) {
+        sources.push({ title: m[1], url: m[2], description: m[3].trim() })
+    }
+    return sources
+}
+
+function normalizeUrl(raw: string): string {
+    return raw.replace(/[),.;!?]+$/g, '')
+}
+
+function extractLinksFromMarkdown(text: string): string[] {
+    const urls = new Set<string>()
+    const markdownLink = /\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/g
+    const bareUrl = /https?:\/\/[^)\s]+/g
+    let match: RegExpExecArray | null
+    while ((match = markdownLink.exec(text)) !== null) {
+        urls.add(normalizeUrl(match[1]))
+    }
+    while ((match = bareUrl.exec(text)) !== null) {
+        urls.add(normalizeUrl(match[0]))
+    }
+    return Array.from(urls)
+}
+
+function extractDomain(url: string): string {
+    try {
+        return new URL(url).hostname.replace(/^www\./, '')
+    } catch {
+        return url
+    }
+}
+
 export function TurnCard({
     turn,
     sessionId,
@@ -56,6 +102,12 @@ export function TurnCard({
     hideSandboxTools,
     toolCallView = 'full',
     showFailedToolCallsOnly = false,
+    onCopy,
+    onRetry,
+    onShare,
+    onFeedback,
+    feedbackValue = null,
+    disableActions = false,
 }: TurnCardProps) {
     const [toolCallDetailsOverride, setToolCallDetailsOverride] = useState<'auto' | 'open' | 'closed'>('auto')
 
@@ -93,6 +145,30 @@ export function TurnCard({
         () => formatToolBreakdown(visibleToolCalls.map((tc) => tc.function.name)),
         [visibleToolCalls],
     )
+
+    const sources = useMemo(() => {
+        const collected: Array<{ title: string; url: string; description: string }> = []
+        for (const tc of visibleToolCalls) {
+            if (tc.function.name !== 'web_search') continue
+            const cached = toolResultsCache?.[tc.id]
+            const toolResult = tc.result ?? cached?.toolResult
+            if (!toolResult) continue
+            collected.push(...parseSearchSources(toolResult))
+        }
+        const byUrl = new Map<string, { title: string; url: string; description: string }>()
+        for (const src of collected) {
+            if (!byUrl.has(src.url)) byUrl.set(src.url, src)
+        }
+        return Array.from(byUrl.values())
+    }, [toolResultsCache, visibleToolCalls])
+
+    const linkEmbeds = useMemo(() => {
+        if (!turn.assistantOutput) return []
+        const links = extractLinksFromMarkdown(turn.assistantOutput)
+        if (sources.length === 0) return links
+        const sourceUrls = new Set(sources.map((src) => src.url))
+        return links.filter((url) => !sourceUrls.has(url))
+    }, [sources, turn.assistantOutput])
 
     const latencyMs = typeof turn.latencyMs === 'bigint' ? safeBigIntToNumber(turn.latencyMs) : Number(turn.latencyMs)
 
@@ -163,6 +239,136 @@ export function TurnCard({
                 <div className="min-w-0">
                     <div className="w-full rounded-2xl border border-brand-main-700/40 px-4 py-3 text-sm text-white/90">
                         <AgentMarkdown variant="chat">{turn.assistantOutput}</AgentMarkdown>
+                        {(onCopy || onRetry || onShare || onFeedback) && (
+                            <div className="mt-2 flex items-center justify-end gap-1.5">
+                                {onCopy && (
+                                    <Tooltip content="Copy response" side="top">
+                                        <button
+                                            type="button"
+                                            onClick={() => onCopy(turn)}
+                                            disabled={disableActions}
+                                            className="inline-flex items-center justify-center w-7 h-7 rounded text-white/40 hover:text-white/70 hover:bg-brand-main-800/50 transition-colors disabled:opacity-40"
+                                        >
+                                            <Copy className="w-3.5 h-3.5" />
+                                        </button>
+                                    </Tooltip>
+                                )}
+                                {onRetry && (
+                                    <Tooltip content="Retry" side="top">
+                                        <button
+                                            type="button"
+                                            onClick={() => onRetry(turn)}
+                                            disabled={disableActions || !turn.userInput}
+                                            className="inline-flex items-center justify-center w-7 h-7 rounded text-white/40 hover:text-white/70 hover:bg-brand-main-800/50 transition-colors disabled:opacity-40"
+                                        >
+                                            <RotateCcw className="w-3.5 h-3.5" />
+                                        </button>
+                                    </Tooltip>
+                                )}
+                                {onShare && (
+                                    <Tooltip content="Share" side="top">
+                                        <button
+                                            type="button"
+                                            onClick={() => onShare(turn)}
+                                            disabled={disableActions}
+                                            className="inline-flex items-center justify-center w-7 h-7 rounded text-white/40 hover:text-white/70 hover:bg-brand-main-800/50 transition-colors disabled:opacity-40"
+                                        >
+                                            <Share2 className="w-3.5 h-3.5" />
+                                        </button>
+                                    </Tooltip>
+                                )}
+                                {onFeedback && (
+                                    <div className="inline-flex items-center gap-1 rounded px-1 py-1">
+                                        <Tooltip content="Helpful" side="top">
+                                            <button
+                                                type="button"
+                                                onClick={() => onFeedback(turn.id, 'up')}
+                                                disabled={disableActions}
+                                                className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
+                                                    feedbackValue === 'up'
+                                                        ? 'text-green-300 bg-green-500/10'
+                                                        : 'text-white/40 hover:text-white/70 hover:bg-brand-main-800/50'
+                                                }`}
+                                            >
+                                                <ThumbsUp className="w-3.5 h-3.5" />
+                                            </button>
+                                        </Tooltip>
+                                        <Tooltip content="Not helpful" side="top">
+                                            <button
+                                                type="button"
+                                                onClick={() => onFeedback(turn.id, 'down')}
+                                                disabled={disableActions}
+                                                className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
+                                                    feedbackValue === 'down'
+                                                        ? 'text-red-300 bg-red-500/10'
+                                                        : 'text-white/40 hover:text-white/70 hover:bg-brand-main-800/50'
+                                                }`}
+                                            >
+                                                <ThumbsDown className="w-3.5 h-3.5" />
+                                            </button>
+                                        </Tooltip>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                        {sources.length > 0 && (
+                            <div className="mt-3">
+                                <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-white/30 mb-2">
+                                    Sources
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    {sources.map((src, i) => {
+                                        const domain = extractDomain(src.url)
+                                        return (
+                                            <a
+                                                key={`${src.url}-${i}`}
+                                                href={src.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="rounded-lg bg-brand-main-800/40 border border-brand-main-700/30 hover:border-blue-500/30 hover:bg-brand-main-800/60 transition-colors p-2.5"
+                                            >
+                                                <div className="flex items-center gap-2 mb-1.5 min-w-0">
+                                                    <img
+                                                        src={`https://www.google.com/s2/favicons?domain=${domain}&sz=32`}
+                                                        alt=""
+                                                        className="w-3.5 h-3.5 rounded-sm shrink-0"
+                                                        loading="lazy"
+                                                    />
+                                                    <span className="text-[9px] text-white/30 truncate">{domain}</span>
+                                                </div>
+                                                <div className="text-[11px] text-white/80 font-medium leading-tight line-clamp-2">
+                                                    {src.title}
+                                                </div>
+                                                <div className="text-[10px] text-white/40 leading-tight mt-1 line-clamp-2">
+                                                    {src.description}
+                                                </div>
+                                            </a>
+                                        )
+                                    })}
+                                </div>
+                            </div>
+                        )}
+                        {linkEmbeds.length > 0 && (
+                            <div className="mt-3">
+                                <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-white/30 mb-2">
+                                    Links
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                    {linkEmbeds.map((url) => (
+                                        <a
+                                            key={url}
+                                            href={url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-2 rounded-full border border-brand-main-700/40 bg-brand-main-900/40 px-3 py-1.5 text-[11px] text-white/70 hover:text-white/90 hover:border-brand-secondary-500/40 transition-colors"
+                                        >
+                                            <LinkIcon className="w-3 h-3 text-white/40" />
+                                            <span className="max-w-[220px] truncate">{extractDomain(url)}</span>
+                                        </a>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </div>
             )}

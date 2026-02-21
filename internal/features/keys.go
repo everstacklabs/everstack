@@ -12,22 +12,23 @@ import (
 )
 
 // Baked-in edge distribution defaults.
-// Users do not configure these — the poller auto-starts when MF_MANIFEST_PUBLIC_KEY is set.
+// Users do not configure these — the poller auto-starts when EVS_MANIFEST_PUBLIC_KEY is set.
 const (
+	defaultEdgeURL      = "https://features.everstack.com"
 	defaultPollInterval = 60 * time.Second
 )
 
-// DefaultEdgeURL returns the baked-in edge URL, overridable via MF_FEATURES_EDGE_URL.
+// DefaultEdgeURL returns the baked-in edge URL, overridable via EVS_FEATURES_EDGE_URL.
 func DefaultEdgeURL() string {
-	if v := os.Getenv("MF_FEATURES_EDGE_URL"); v != "" {
+	if v := os.Getenv("EVS_FEATURES_EDGE_URL"); v != "" {
 		return v
 	}
 	return defaultEdgeURL
 }
 
-// DefaultPollInterval returns the baked-in poll interval, overridable via MF_FEATURES_POLL_INTERVAL.
+// DefaultPollInterval returns the baked-in poll interval, overridable via EVS_FEATURES_POLL_INTERVAL.
 func DefaultPollInterval() time.Duration {
-	if v := os.Getenv("MF_FEATURES_POLL_INTERVAL"); v != "" {
+	if v := os.Getenv("EVS_FEATURES_POLL_INTERVAL"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {
 			return d
 		}
@@ -35,9 +36,9 @@ func DefaultPollInterval() time.Duration {
 	return defaultPollInterval
 }
 
-// DefaultCacheDir returns the baked-in cache directory, overridable via MF_FEATURES_CACHE_DIR.
+// DefaultCacheDir returns the baked-in cache directory, overridable via EVS_FEATURES_CACHE_DIR.
 func DefaultCacheDir() string {
-	if v := os.Getenv("MF_FEATURES_CACHE_DIR"); v != "" {
+	if v := os.Getenv("EVS_FEATURES_CACHE_DIR"); v != "" {
 		return v
 	}
 	home, _ := os.UserHomeDir()
@@ -45,24 +46,24 @@ func DefaultCacheDir() string {
 }
 
 // LoadPublicKeysFromEnv loads manifest verification public keys from environment.
-// Looks for MF_MANIFEST_PUBLIC_KEY (base64-encoded Ed25519 public key).
+// Looks for EVS_MANIFEST_PUBLIC_KEY (base64-encoded Ed25519 public key).
 // Returns a map of key ID -> public key for key rotation support.
 func LoadPublicKeysFromEnv() map[string]ed25519.PublicKey {
 	keys := make(map[string]ed25519.PublicKey)
 
-	pubKeyB64 := os.Getenv("MF_MANIFEST_PUBLIC_KEY")
+	pubKeyB64 := os.Getenv("EVS_MANIFEST_PUBLIC_KEY")
 	if pubKeyB64 == "" {
 		return keys
 	}
 
 	pubBytes, err := base64.StdEncoding.DecodeString(pubKeyB64)
 	if err != nil {
-		logger.WithError(err).Warn("features: failed to decode MF_MANIFEST_PUBLIC_KEY")
+		logger.WithError(err).Warn("features: failed to decode EVS_MANIFEST_PUBLIC_KEY")
 		return keys
 	}
 
 	if len(pubBytes) != ed25519.PublicKeySize {
-		logger.Warnf("features: invalid MF_MANIFEST_PUBLIC_KEY size: got %d, expected %d", len(pubBytes), ed25519.PublicKeySize)
+		logger.Warnf("features: invalid EVS_MANIFEST_PUBLIC_KEY size: got %d, expected %d", len(pubBytes), ed25519.PublicKeySize)
 		return keys
 	}
 

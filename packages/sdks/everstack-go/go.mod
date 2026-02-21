@@ -1,1 +1,1 @@
-module github.com/everstacklabs/everstack
+module github.com/everstacklabs/everstack-go

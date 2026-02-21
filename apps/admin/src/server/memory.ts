@@ -53,6 +53,25 @@ export interface MemoryAnalytics {
 
 // ─── ConnectRPC Transport ───────────────────────────────────────────
 
+function friendlyMemoryError(status: number, raw: string): string {
+    if (raw.includes('connection refused') || raw.includes('Unavailable'))
+        return 'Memory service is currently unavailable. The vector database may be starting up or unreachable.'
+    if (status === 401 || status === 403) return 'You do not have permission to access the memory service.'
+    if (status === 404) return 'Memory service endpoint not found. Please check your deployment configuration.'
+    return 'An unexpected error occurred with the memory service. Please try again later.'
+}
+
+export class MemoryServiceError extends Error {
+    status: number
+    detail: string
+    constructor(status: number, detail: string, friendly: string) {
+        super(friendly)
+        this.name = 'MemoryServiceError'
+        this.status = status
+        this.detail = detail
+    }
+}
+
 async function connectRPC<TReq, TResp>(method: string, body: TReq): Promise<TResp> {
     const res = await fetch(`${rpcBase}/${method}`, {
         method: 'POST',
@@ -62,7 +81,7 @@ async function connectRPC<TReq, TResp>(method: string, body: TReq): Promise<TRes
     })
     if (!res.ok) {
         const text = await res.text()
-        throw new Error(`Memory API error ${res.status}: ${text}`)
+        throw new MemoryServiceError(res.status, text, friendlyMemoryError(res.status, text))
     }
     return res.json()
 }

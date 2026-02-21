@@ -27,7 +27,7 @@ func (h *AskUserHandler) Definition() gw.ToolDefinition {
 		Type: "function",
 		Function: gw.ToolFunctionDef{
 			Name:        "ask_user",
-			Description: "Ask the user a question and wait for their response. Use this when you need clarification, a decision, or user input before proceeding. The user will see your question in the chat interface and can type a response or choose from provided options.",
+			Description: "Ask the user a question and wait for their response. ONLY use this tool when you genuinely cannot proceed without information the user has not provided and that you cannot reasonably infer from context. Do NOT use this to confirm actions, ask for permission, or seek validation — just proceed with the best approach. Examples of valid uses: the user's request is truly ambiguous with multiple conflicting interpretations, or you need credentials/secrets the user hasn't shared.",
 			Parameters: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{

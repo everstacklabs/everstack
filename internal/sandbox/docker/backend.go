@@ -48,7 +48,7 @@ type DockerBackend struct {
 // DockerConfig holds configuration for the Docker sandbox backend.
 type DockerConfig struct {
 	Host        string // Docker host (auto-detect if empty)
-	ImagePrefix string // e.g., "ghcr.io/everstack/sandbox"
+	ImagePrefix string // e.g., "ghcr.io/everstacklabs/sandbox"
 	LabelPrefix string // e.g., "everstack.sandbox"
 	AutoPull    bool
 	AutoBuild   bool // Build from embedded Dockerfile if pull fails
@@ -57,7 +57,7 @@ type DockerConfig struct {
 // DefaultDockerConfig returns sensible defaults.
 func DefaultDockerConfig() DockerConfig {
 	return DockerConfig{
-		ImagePrefix: "ghcr.io/everstack/sandbox",
+		ImagePrefix: "ghcr.io/everstacklabs/sandbox",
 		LabelPrefix: "everstack.sandbox",
 		AutoPull:    true,
 		AutoBuild:   true,
@@ -317,15 +317,15 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 //   - In that setup, running sandboxes on the gateway container's network makes
 //     container-to-container routing work for exposed ports.
 //
-// Override: MF_SANDBOX_DOCKER_NETWORK takes precedence when set.
+// Override: EVS_SANDBOX_DOCKER_NETWORK takes precedence when set.
 func (b *DockerBackend) resolveContainerNetworkMode(ctx context.Context, requested string) string {
 	if requested == "none" {
 		return "none"
 	}
 
-	if forced := strings.TrimSpace(os.Getenv("MF_SANDBOX_DOCKER_NETWORK")); forced != "" {
+	if forced := strings.TrimSpace(os.Getenv("EVS_SANDBOX_DOCKER_NETWORK")); forced != "" {
 		logger.WithFields("network_mode", forced).
-			Info("docker_sandbox: using network mode from MF_SANDBOX_DOCKER_NETWORK")
+			Info("docker_sandbox: using network mode from EVS_SANDBOX_DOCKER_NETWORK")
 		return forced
 	}
 

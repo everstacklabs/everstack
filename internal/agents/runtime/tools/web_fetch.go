@@ -7,13 +7,17 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 )
 
 // WebFetchHandler handles the web_fetch synthetic tool for fetching web page content.
 type WebFetchHandler struct {
 	HTTPClient *http.Client
+	JinaAPIKey string // optional — empty = local-only extraction
+	Emitter    *agentrt.Emitter
 }
 
 func (h *WebFetchHandler) Name() string { return "web_fetch" }
@@ -57,6 +61,79 @@ func (h *WebFetchHandler) Execute(ctx context.Context, args map[string]interface
 		maxLength = int(m)
 	}
 
+	// Emit fetch start event
+	if h.Emitter != nil {
+		h.Emitter.Emit(agentrt.Event{
+			Type:      agentrt.EventWebFetchStart,
+			Timestamp: time.Now(),
+			Data:      map[string]interface{}{"url": rawURL, "max_length": maxLength},
+		})
+	}
+
+	// Try Jina Reader API first if API key is set
+	method := "local"
+	if h.JinaAPIKey != "" {
+		content, err := h.fetchViaJina(ctx, rawURL, maxLength)
+		if err == nil {
+			method = "jina"
+			if h.Emitter != nil {
+				h.Emitter.Emit(agentrt.Event{
+					Type:      agentrt.EventWebFetchComplete,
+					Timestamp: time.Now(),
+					Data:      map[string]interface{}{"url": rawURL, "method": method, "length": len(content)},
+				})
+			}
+			return content, nil
+		}
+		// Fall through to local extraction on Jina failure
+	}
+
+	result, err := h.fetchLocal(ctx, rawURL, maxLength)
+	if h.Emitter != nil {
+		h.Emitter.Emit(agentrt.Event{
+			Type:      agentrt.EventWebFetchComplete,
+			Timestamp: time.Now(),
+			Data:      map[string]interface{}{"url": rawURL, "method": method, "length": len(result)},
+		})
+	}
+	return result, err
+}
+
+// fetchViaJina uses the Jina Reader API (r.jina.ai) to extract clean markdown from a URL.
+func (h *WebFetchHandler) fetchViaJina(ctx context.Context, rawURL string, maxLength int) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://r.jina.ai/"+rawURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("jina request creation failed: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+h.JinaAPIKey)
+	req.Header.Set("Accept", "text/markdown")
+	req.Header.Set("X-Return-Format", "markdown")
+
+	resp, err := h.HTTPClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("jina fetch failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("jina returned status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+	if err != nil {
+		return "", fmt.Errorf("jina read failed: %w", err)
+	}
+
+	content := strings.TrimSpace(string(body))
+	if len(content) > maxLength {
+		content = content[:maxLength]
+	}
+
+	return fmt.Sprintf("Content from %s (via Jina Reader, %d characters):\n\n%s", rawURL, len(content), content), nil
+}
+
+// fetchLocal is the local fallback that fetches and extracts text from a URL.
+func (h *WebFetchHandler) fetchLocal(ctx context.Context, rawURL string, maxLength int) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)

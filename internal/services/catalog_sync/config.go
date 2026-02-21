@@ -37,20 +37,20 @@ type Config struct {
 func DefaultConfig() *Config {
 	// Determine source type from environment
 	source := "remote"
-	if envSource := os.Getenv("MF_CATALOG_SOURCE"); envSource != "" {
+	if envSource := os.Getenv("EVS_CATALOG_SOURCE"); envSource != "" {
 		source = envSource
 	}
 
 	// Allow override of remote URL via environment variable
 	// Points to the public model-catalog repository
 	remoteURL := "https://raw.githubusercontent.com/everstacklabs/model-catalog/main"
-	if envURL := os.Getenv("MF_CATALOG_URL"); envURL != "" {
+	if envURL := os.Getenv("EVS_CATALOG_URL"); envURL != "" {
 		remoteURL = envURL
 	}
 
 	// Allow override of local path via environment variable
 	localPath := "model-catalog"
-	if envPath := os.Getenv("MF_CATALOG_LOCAL_PATH"); envPath != "" {
+	if envPath := os.Getenv("EVS_CATALOG_LOCAL_PATH"); envPath != "" {
 		localPath = envPath
 	}
 
@@ -58,7 +58,7 @@ func DefaultConfig() *Config {
 	// Default to enabled since remote catalog is publicly available at:
 	// https://github.com/everstacklabs/model-catalog
 	enableAutoSync := true
-	if os.Getenv("MF_CATALOG_SYNC_ENABLED") == "false" {
+	if os.Getenv("EVS_CATALOG_SYNC_ENABLED") == "false" {
 		enableAutoSync = false
 	}
 

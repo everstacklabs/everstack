@@ -54,6 +54,38 @@ const (
 	EventFallbackTriggered EventType = "fallback.triggered"
 	EventFallbackSucceeded EventType = "fallback.succeeded"
 	EventFallbackFailed    EventType = "fallback.failed"
+
+	// Planner lifecycle events
+	EventPlanStart    EventType = "plan.start"
+	EventPlanComplete EventType = "plan.complete"
+
+	// Async task lifecycle events (Phase 1)
+	EventTaskEnqueued  EventType = "task.enqueued"
+	EventTaskStarted   EventType = "task.started"
+	EventTaskCompleted EventType = "task.completed"
+	EventTaskFailed    EventType = "task.failed"
+	EventTaskCancelled EventType = "task.cancelled"
+
+	// Fork lifecycle events (Phase 2)
+	EventForkStart     EventType = "fork.start"
+	EventForkCompleted EventType = "fork.completed"
+	EventForkFailed    EventType = "fork.failed"
+	EventForkCancelled EventType = "fork.cancelled"
+
+	// Web search/fetch lifecycle events
+	EventWebSearchStart   EventType = "web.search.start"
+	EventWebSearchResults EventType = "web.search.results"
+	EventWebFetchStart    EventType = "web.fetch.start"
+	EventWebFetchComplete EventType = "web.fetch.complete"
+
+	// Compaction lifecycle events (Phase 3)
+	EventCompactionTriggered EventType = "compaction.triggered"
+	EventCompactionApplied   EventType = "compaction.applied"
+	EventCompactionFailed    EventType = "compaction.failed"
+
+	// Digest lifecycle events (Phase 4)
+	EventDigestRefreshed EventType = "digest.refreshed"
+	EventDigestFailed    EventType = "digest.failed"
 )
 
 // Event represents a single runtime lifecycle event.

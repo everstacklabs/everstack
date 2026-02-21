@@ -90,7 +90,7 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 
 	imageName := config.Image
 	if imageName == "" {
-		imageName = "everstack/sandbox:base"
+		imageName = "everstacklabs/sandbox:base"
 	}
 
 	falseVal := false

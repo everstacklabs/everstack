@@ -68,7 +68,7 @@ func (h *ManifestHandler) Start(w http.ResponseWriter, r *http.Request) {
 	returnTo := normalizeReturnTo(r.URL.Query().Get("return_to"))
 	ownerInput := r.URL.Query().Get("owner")
 	if strings.TrimSpace(ownerInput) == "" {
-		ownerInput = os.Getenv("MF_GITHUB_DEFAULT_OWNER")
+		ownerInput = os.Getenv("EVS_GITHUB_DEFAULT_OWNER")
 	}
 	owner, err := normalizeGitHubOwner(ownerInput)
 	if err != nil {
@@ -157,7 +157,7 @@ func (h *ManifestHandler) Start(w http.ResponseWriter, r *http.Request) {
         try {
           const backUrl = {{ printf "%q" .BackURL }};
           const state = {{ printf "%q" .State }};
-          const replayKey = "mf_gh_manifest_submitted_" + state;
+          const replayKey = "evs_gh_manifest_submitted_" + state;
           if (window.sessionStorage && sessionStorage.getItem(replayKey) === "1") {
             window.location.replace(backUrl || "/settings/integrations");
             return;
@@ -309,7 +309,7 @@ func manifestCreationURL(state, owner string) string {
 }
 
 func publicBaseURL(r *http.Request) string {
-	if v := strings.TrimSpace(os.Getenv("MF_GITHUB_PUBLIC_URL")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("EVS_GITHUB_PUBLIC_URL")); v != "" {
 		return strings.TrimSuffix(v, "/")
 	}
 	proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))

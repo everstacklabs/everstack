@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { Terminal, Database, ChevronRight, ChevronDown, Box, ExternalLink, GitBranch } from 'lucide-react'
+import { Terminal, Database, ChevronRight, ChevronDown, Box, ExternalLink, GitBranch, Globe } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 
@@ -29,6 +29,24 @@ export const SANDBOX_TOOL_LABELS: Record<string, string> = {
 
 const SPAWN_TOOLS = new Set(['spawn_agent'])
 const MEMORY_TOOLS = new Set(['memory_store', 'memory_query', 'memory_search'])
+const WEB_TOOLS = new Set(['web_search', 'web_fetch'])
+
+const TOOL_LABELS: Record<string, string> = {
+    ...{
+        sandbox_execute: 'Terminal',
+        sandbox_shell: 'Terminal',
+        sandbox_write_file: 'Write File',
+        sandbox_read_file: 'Read File',
+        sandbox_list_files: 'List Files',
+        sandbox_expose_port: 'Expose Port',
+        sandbox_unexpose_port: 'Close Port',
+        sandbox_list_ports: 'List Ports',
+        sandbox_list_templates: 'List Templates',
+        sandbox_set_template: 'Set Template',
+    },
+    web_search: 'Web Search',
+    web_fetch: 'Web Fetch',
+}
 
 interface ToolCallCardProps {
     toolCallId: string
@@ -489,6 +507,169 @@ function MemoryResult({ result }: { result: string }) {
     return <GenericJson text={JSON.stringify(parsed, null, 2)} label="Result" />
 }
 
+/** Parse a domain from a URL string */
+function extractDomain(url: string): string {
+    try {
+        return new URL(url).hostname.replace(/^www\./, '')
+    } catch {
+        return url
+    }
+}
+
+/** Parse search result entries from the numbered markdown format */
+function parseSearchSources(text: string): Array<{ title: string; url: string; description: string }> {
+    const sources: Array<{ title: string; url: string; description: string }> = []
+    // Match pattern: N. **Title** (URL)\n   Description
+    const re = /\d+\.\s+\*\*(.+?)\*\*\s+\((\S+?)\)\n\s+(.+?)(?=\n\n|\n\d+\.|\s*$)/gs
+    let m: RegExpExecArray | null
+    while ((m = re.exec(text)) !== null) {
+        sources.push({ title: m[1], url: m[2], description: m[3].trim() })
+    }
+    return sources
+}
+
+/** Render web_search arguments: show query prominently */
+function WebSearchArgs({ args }: { args: string }) {
+    const parsed = tryParseJson(args)
+    if (!parsed) return <GenericJson text={args} />
+
+    const query = parsed.query ?? parsed.q ?? parsed.search
+    const maxResults = parsed.max_results
+
+    return (
+        <div className="space-y-2">
+            {query && (
+                <div className="flex items-start gap-2 rounded-md bg-blue-500/8 border border-blue-500/15 px-3 py-2">
+                    <Globe className="w-3.5 h-3.5 text-blue-400/70 shrink-0 mt-0.5" />
+                    <span className="text-[11px] text-blue-300/90 font-medium">{query}</span>
+                    {maxResults && (
+                        <span className="ml-auto text-[10px] text-white/30 shrink-0">max {maxResults}</span>
+                    )}
+                </div>
+            )}
+        </div>
+    )
+}
+
+/** Perplexity-style source cards for web_search results */
+function WebSearchResult({ result }: { result: string }) {
+    const sources = useMemo(() => parseSearchSources(result), [result])
+
+    if (sources.length === 0) {
+        return (
+            <div>
+                <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Result</div>
+                <div className="rounded-md bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
+                    <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all">{result}</pre>
+                </div>
+            </div>
+        )
+    }
+
+    return (
+        <div className="space-y-2">
+            <div className="flex items-center justify-between">
+                <div className="text-[10px] uppercase tracking-wider text-white/30">
+                    {sources.length} source{sources.length !== 1 ? 's' : ''}
+                </div>
+                <div className="text-[10px] text-white/20">Top results</div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {sources.map((src, i) => {
+                    const domain = extractDomain(src.url)
+                    return (
+                        <a
+                            key={i}
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-lg bg-brand-main-800/50 border border-brand-main-700/30 hover:border-blue-500/30 hover:bg-brand-main-800/70 transition-all p-2.5 group"
+                        >
+                            <div className="flex items-center justify-between mb-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <span className="flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/15 text-[9px] font-bold text-blue-400 shrink-0">
+                                        {i + 1}
+                                    </span>
+                                    <img
+                                        src={`https://www.google.com/s2/favicons?domain=${domain}&sz=32`}
+                                        alt=""
+                                        className="w-3.5 h-3.5 rounded-sm shrink-0"
+                                        loading="lazy"
+                                    />
+                                    <span className="text-[9px] text-white/30 truncate">{domain}</span>
+                                </div>
+                                <span className="text-[9px] text-white/20 group-hover:text-white/40">Open</span>
+                            </div>
+                            <div className="text-[11px] text-white/80 font-medium leading-tight line-clamp-2 group-hover:text-white/95 transition-colors">
+                                {src.title}
+                            </div>
+                            <div className="text-[10px] text-white/40 leading-tight mt-1 line-clamp-3">
+                                {src.description}
+                            </div>
+                        </a>
+                    )
+                })}
+            </div>
+        </div>
+    )
+}
+
+/** Render web_fetch arguments: show URL prominently */
+function WebFetchArgs({ args }: { args: string }) {
+    const parsed = tryParseJson(args)
+    if (!parsed) return <GenericJson text={args} />
+
+    const url = parsed.url
+    const maxLength = parsed.max_length
+
+    return (
+        <div className="space-y-2">
+            {url && (
+                <div className="flex items-start gap-2 rounded-md bg-blue-500/8 border border-blue-500/15 px-3 py-2">
+                    <Globe className="w-3.5 h-3.5 text-blue-400/70 shrink-0 mt-0.5" />
+                    <code className="text-[11px] font-mono text-blue-300/90 whitespace-pre-wrap break-all">{url}</code>
+                    {maxLength && (
+                        <span className="ml-auto text-[10px] text-white/30 shrink-0">max {maxLength.toLocaleString()} chars</span>
+                    )}
+                </div>
+            )}
+        </div>
+    )
+}
+
+/** Render web_fetch result: clean content block with extraction method */
+function WebFetchResult({ result }: { result: string }) {
+    const isJina = result.includes('(via Jina Reader,')
+    const methodBadge = isJina ? 'Jina' : 'Local'
+
+    // Extract char count from the "N characters" in the header
+    const charMatch = result.match(/(\d+) characters\)/)
+    const charCount = charMatch ? parseInt(charMatch[1], 10) : null
+
+    // Strip the header line to show just the content
+    const contentStart = result.indexOf('\n\n')
+    const content = contentStart >= 0 ? result.slice(contentStart + 2) : result
+
+    return (
+        <div className="space-y-2">
+            <div className="flex items-center gap-2">
+                <span className="text-[10px] uppercase tracking-wider text-white/30">Content</span>
+                <span className={`px-1.5 py-0.5 rounded text-[9px] font-medium ${
+                    isJina ? 'bg-blue-500/15 text-blue-400' : 'bg-white/5 text-white/40'
+                }`}>
+                    {methodBadge}
+                </span>
+                {charCount != null && (
+                    <span className="text-[10px] text-white/25">{charCount.toLocaleString()} chars</span>
+                )}
+            </div>
+            <div className="rounded-md bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
+                <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all">{content}</pre>
+            </div>
+        </div>
+    )
+}
+
 /** Generic JSON block used as fallback */
 function GenericJson({ text, label = 'Arguments' }: { text: string; label?: string }) {
     return (
@@ -520,6 +701,7 @@ export function ToolCallCard({
     const isPortTool = toolName === 'sandbox_expose_port' || toolName === 'sandbox_unexpose_port' || toolName === 'sandbox_list_ports'
     const isSpawn = SPAWN_TOOLS.has(toolName)
     const isMemory = MEMORY_TOOLS.has(toolName)
+    const isWeb = WEB_TOOLS.has(toolName)
 
     const statusIndicator =
         status === 'running' ? (
@@ -536,6 +718,8 @@ export function ToolCallCard({
         <GitBranch className="w-3 h-3 text-white/25" />
     ) : isMemory ? (
         <Database className="w-3 h-3 text-white/25" />
+    ) : isWeb ? (
+        <Globe className="w-3 h-3 text-blue-400/50" />
     ) : null
 
     const formattedArgs = useMemo(() => {
@@ -565,7 +749,7 @@ export function ToolCallCard({
                 >
                     {statusIndicator}
                     {toolIcon}
-                    <span className="text-xs font-mono text-white/40">{SANDBOX_TOOL_LABELS[toolName] ?? toolName}</span>
+                    <span className="text-xs font-mono text-white/40">{TOOL_LABELS[toolName] ?? toolName}</span>
                     {toolDurationMs != null && toolDurationMs > 0 && (
                         <span className="text-[10px] text-white/20 ml-auto">{toolDurationMs}ms</span>
                     )}
@@ -597,6 +781,7 @@ export function ToolCallCard({
                         isSandbox ? <SandboxArgs args={toolArgs} toolName={toolName} /> :
                         isSpawn ? <SpawnArgs args={toolArgs} /> :
                         isMemory ? <MemoryArgs args={toolArgs} /> :
+                        isWeb ? (toolName === 'web_search' ? <WebSearchArgs args={toolArgs} /> : <WebFetchArgs args={toolArgs} />) :
                         <GenericJson text={formattedArgs!} />
                     )}
 
@@ -606,6 +791,7 @@ export function ToolCallCard({
                         isSandbox ? <SandboxResult result={toolResult} /> :
                         isSpawn ? <SpawnResult result={toolResult} /> :
                         isMemory ? <MemoryResult result={toolResult} /> :
+                        isWeb ? (toolName === 'web_search' ? <WebSearchResult result={toolResult} /> : <WebFetchResult result={toolResult} />) :
                         <GenericJson text={formattedResult!} label="Result" />
                     )}
                 </div>

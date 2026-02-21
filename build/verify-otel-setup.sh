@@ -48,7 +48,7 @@ echo ""
 
 # Check 3: Gateway Config
 echo "3️⃣  Checking Gateway Config..."
-CONFIG_FILE="/home/user/Documents/projects/development/startups/everstacklabs/everstack/examples/gateway_hybrid.yaml"
+CONFIG_FILE="/home/user/Documents/projects/development/startups/everstack/everstack/examples/gateway_hybrid.yaml"
 if [ -f "$CONFIG_FILE" ]; then
     echo -e "   ${GREEN}✓${NC} Config file exists: $CONFIG_FILE"
     

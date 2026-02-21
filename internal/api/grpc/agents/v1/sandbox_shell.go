@@ -122,11 +122,13 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 	}
 	defer shell.Conn.Close()
 
-	done := make(chan struct{})
+	shellDone := make(chan struct{})
 
-	// Goroutine: read from shell → write to WebSocket
+	// Goroutine: read from shell → write to WebSocket.
+	// When the shell exits, cancel ctx so that conn.Read in the main loop unblocks.
 	go func() {
-		defer close(done)
+		defer close(shellDone)
+		defer cancel()
 		buf := make([]byte, 4096)
 		for {
 			n, err := shell.Conn.Read(buf)
@@ -146,17 +148,15 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 
 	// Main loop: read from WebSocket → write to shell
 	for {
-		select {
-		case <-done:
-			conn.Close(websocket.StatusNormalClosure, "shell exited")
-			return
-		case <-ctx.Done():
-			return
-		default:
-		}
-
 		_, data, err := conn.Read(ctx)
 		if err != nil {
+			// If the shell exited (context cancelled by goroutine above),
+			// send a clean close frame so the client knows the session ended.
+			select {
+			case <-shellDone:
+				conn.Close(websocket.StatusNormalClosure, "shell exited")
+			default:
+			}
 			return
 		}
 

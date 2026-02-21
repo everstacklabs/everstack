@@ -1,8 +1,14 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useAgent, useSessions } from '@/hooks/deployments/use-agents'
 import { SessionsList } from '@/components/deployments/agents'
+import { AgentMemoryTab } from '@/components/deployments/agents/agent-memory-tab'
+import { AgentDeploymentsTab } from '@/components/deployments/agents/agent-deployments-tab'
+import { AgentTriggersTab } from '@/components/deployments/agents/agent-triggers-tab'
 import { Loader } from '@everstack/ui/components'
+import { ui } from '@everstack/ui'
 import { formatTimestamp } from '@everstack/utils/functions/index'
+
+const { Tabs, TabsList, TabsTrigger, TabsContent } = ui
 
 export const Route = createFileRoute('/deployments/agents/$agentId')({
     component: AgentDetailPage,
@@ -32,67 +38,7 @@ function AgentDetailPage() {
         )
     }
 
-    return (
-        <div className="flex flex-col h-full w-full">
-            <div className="flex-1 overflow-y-auto p-4 space-y-6">
-                {/* Agent status */}
-                <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium text-white">{agent.name}</span>
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${agent.enabled ? 'bg-green-500/20 text-green-300' : 'bg-gray-500/20 text-gray-400'}`}>
-                        {agent.enabled ? 'Enabled' : 'Disabled'}
-                    </span>
-                </div>
-                {/* Config panel */}
-                <div className="grid grid-cols-2 gap-4">
-                    <ConfigField label="Model" value={agent.model} mono />
-                    <ConfigField label="Description" value={agent.description || '-'} />
-                    <ConfigField label="Max Turns" value={String(agent.maxTurns)} />
-                    <ConfigField label="Max Tool Calls / Turn" value={String(agent.maxToolCallsPerTurn)} />
-                    <ConfigField label="Created" value={formatTimestamp(agent.createdAt)} />
-                    <ConfigField label="Updated" value={formatTimestamp(agent.updatedAt)} />
-                </div>
-
-                {agent.systemPrompt && (
-                    <div className="space-y-1">
-                        <div className="text-xs text-white/40 uppercase tracking-wider">System Prompt</div>
-                        <div className="rounded-md bg-brand-main-800/50 p-3 text-sm text-white/70 whitespace-pre-wrap">
-                            {agent.systemPrompt}
-                        </div>
-                    </div>
-                )}
-
-                {agent.tools.length > 0 && (
-                    <div className="space-y-1">
-                        <div className="text-xs text-white/40 uppercase tracking-wider">Tools ({agent.tools.length})</div>
-                        <div className="flex flex-wrap gap-2">
-                            {agent.tools.map((tool) => (
-                                <span key={tool} className="px-2 py-1 rounded text-xs bg-purple-500/20 text-purple-300 font-mono">
-                                    {tool}
-                                </span>
-                            ))}
-                        </div>
-                    </div>
-                )}
-
-                {/* Recent sessions */}
-                <div className="space-y-2">
-                    <div className="text-xs text-white/40 uppercase tracking-wider">Recent Sessions ({sessions.length})</div>
-                    {sessions.length > 0 ? (
-                        <SessionsList sessions={sessions} />
-                    ) : (
-                        <div className="text-sm text-white/50 py-4 text-center">No sessions yet</div>
-                    )}
-                </div>
-            </div>
-        </div>
-    )
 }
 
 function ConfigField({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-    return (
-        <div className="space-y-0.5">
-            <div className="text-[10px] text-white/40 uppercase tracking-wider">{label}</div>
-            <div className={`text-sm text-white/80 ${mono ? 'font-mono' : ''}`}>{value}</div>
-        </div>
-    )
 }

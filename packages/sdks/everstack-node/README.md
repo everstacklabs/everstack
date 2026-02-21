@@ -1,6 +1,6 @@
 # @everstack/everstack
 
-Official Node.js SDK for the Everstack AI Gateway. Provides an OpenAI-style API with type-safe model selection across multiple AI providers.
+Official Node.js SDK for the everstack AI Gateway. Provides an OpenAI-style API with type-safe model selection across multiple AI providers.
 
 ## Installation
 
@@ -15,10 +15,10 @@ yarn add @everstack/everstack
 ## Quick Start
 
 ```typescript
-import Everstack from "@everstack/everstack";
+import everstack from "@everstack/everstack";
 
-const client = new Everstack({
-  apiKey: process.env.EVERSTACK_API_KEY!,
+const client = new everstack({
+  apiKey: process.env.everstack_API_KEY!,
 });
 
 const response = await client.chat.completions.create({
@@ -44,9 +44,9 @@ console.log(response.choices[0].message.content);
 ### Chat Completions
 
 ```typescript
-import Everstack from "@everstack/everstack";
+import everstack from "@everstack/everstack";
 
-const client = new Everstack({ apiKey: "pk_..." });
+const client = new everstack({ apiKey: "pk_..." });
 
 // Non-streaming
 const response = await client.chat.completions.create({
@@ -112,7 +112,10 @@ const coll = await client.memory.collections.create({
 // Add documents (automatically chunked and embedded)
 await client.memory.collections.addDocuments("product-docs", {
   documents: [
-    { content: "Everstack routes AI requests across providers.", source: "intro.md" },
+    {
+      content: "everstack routes AI requests across providers.",
+      source: "intro.md",
+    },
     { content: "Authentication uses API keys.", source: "auth.md" },
   ],
 });
@@ -139,9 +142,9 @@ await client.memory.collections.delete("product-docs");
 The SDK provides full TypeScript autocomplete for all supported models:
 
 ```typescript
-import Everstack, { type AllModels } from '@everstack/everstack';
+import everstack, { type AllModels } from '@everstack/everstack';
 
-const client = new Everstack({ apiKey: 'pk_...' });
+const client = new everstack({ apiKey: 'pk_...' });
 
 // Autocomplete shows all available models
 await client.chat.completions.create({
@@ -188,14 +191,14 @@ console.log(meta?.capabilities); // ['chat', 'function_calling', 'vision']
 
 ## OpenAI SDK Compatibility
 
-You can use the official OpenAI SDK with Everstack by configuring the base URL and headers:
+You can use the official OpenAI SDK with everstack by configuring the base URL and headers:
 
 ```typescript
 import OpenAI from "openai";
-import { createHeaders, EVERSTACK_GATEWAY_URL } from "@everstack/everstack";
+import { createHeaders, everstack_GATEWAY_URL } from "@everstack/everstack";
 
 const openai = new OpenAI({
-  baseURL: EVERSTACK_GATEWAY_URL,
+  baseURL: everstack_GATEWAY_URL,
   apiKey: "ignored", // Required by OpenAI SDK but not used
   defaultHeaders: createHeaders({
     apiKey: "pk_...",
@@ -219,7 +222,7 @@ const openai = new OpenAI(
   createOpenAIConfig({
     apiKey: "pk_...",
     provider: "@openai",
-  })
+  }),
 );
 ```
 
@@ -228,7 +231,7 @@ const openai = new OpenAI(
 The SDK provides typed errors for common failure cases:
 
 ```typescript
-import Everstack, {
+import everstack, {
   APIError,
   AuthenticationError,
   RateLimitError,
@@ -255,7 +258,7 @@ try {
 ### Client Options
 
 ```typescript
-const client = new Everstack({
+const client = new everstack({
   // Required
   apiKey: "pk_...",
 
@@ -272,7 +275,7 @@ const client = new Everstack({
 
 ## Gateway Configuration
 
-For configuring the Everstack gateway itself:
+For configuring the everstack gateway itself:
 
 ```typescript
 import { allModels, type GatewayConfig } from "@everstack/everstack/config";

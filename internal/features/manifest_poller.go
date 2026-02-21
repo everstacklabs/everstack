@@ -17,6 +17,7 @@ import (
 
 // PollerConfig configures the manifest poller
 type PollerConfig struct {
+	// EdgeURL is the base URL for the edge endpoint (e.g., https://features.everstack.com)
 	EdgeURL string
 
 	// PollInterval is how often to fetch new manifests (default: 60s)

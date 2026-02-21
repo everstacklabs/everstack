@@ -223,11 +223,11 @@ func resolveDSN(dialect string, cmd *cobra.Command) string {
 	// environment variables
 	switch strings.ToLower(dialect) {
 	case "postgres":
-		if env := os.Getenv("MF_DATABASE_POSTGRES_DSN"); strings.TrimSpace(env) != "" {
+		if env := os.Getenv("EVS_DATABASE_POSTGRES_DSN"); strings.TrimSpace(env) != "" {
 			return env
 		}
 	case "clickhouse":
-		if env := os.Getenv("MF_DATABASE_CLICKHOUSE_DSN"); strings.TrimSpace(env) != "" {
+		if env := os.Getenv("EVS_DATABASE_CLICKHOUSE_DSN"); strings.TrimSpace(env) != "" {
 			return env
 		}
 	}

@@ -659,4 +659,237 @@ service AgentsService {
     };
     option (google.api.http) = {get: "/v1/sandbox/{sandbox_id}/ssh/info"};
   }
+
+  // --- Persistent Agent Memory ---
+
+  rpc ListAgentMemories(ListAgentMemoriesRequest) returns (ListAgentMemoriesResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List persistent memories for an agent"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/{agent_id}/memories"};
+  }
+
+  rpc CreateAgentMemory(CreateAgentMemoryRequest) returns (CreateAgentMemoryResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Manually create a persistent memory entry"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/{agent_id}/memories"
+      body: "*"
+    };
+  }
+
+  rpc UpdateAgentMemory(UpdateAgentMemoryRequest) returns (UpdateAgentMemoryResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Update a persistent memory entry"}
+      }
+    };
+    option (google.api.http) = {
+      patch: "/v1/agents/memories/{memory_id}"
+      body: "*"
+    };
+  }
+
+  rpc DeactivateAgentMemory(DeactivateAgentMemoryRequest) returns (DeactivateAgentMemoryResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Soft-delete (deactivate) a persistent memory entry"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/memories/{memory_id}/deactivate"
+      body: "*"
+    };
+  }
+
+  rpc DeleteAgentMemory(DeleteAgentMemoryRequest) returns (DeleteAgentMemoryResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete a persistent memory entry"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/agents/memories/{memory_id}"};
+  }
+
+  // --- Agent Deployments (Agent-as-API) ---
+
+  rpc DeployAgent(DeployAgentRequest) returns (DeployAgentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Deploy an agent as an API endpoint"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/{agent_id}/deploy"
+      body: "*"
+    };
+  }
+
+  rpc ListDeployments(ListDeploymentsRequest) returns (ListDeploymentsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List deployments for an agent"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/{agent_id}/deployments"};
+  }
+
+  rpc GetDeployment(GetDeploymentRequest) returns (GetDeploymentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get a deployment by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/deployments/{id}"};
+  }
+
+  rpc UpdateDeployment(UpdateDeploymentRequest) returns (UpdateDeploymentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Update a deployment's status or limits"}
+      }
+    };
+    option (google.api.http) = {
+      patch: "/v1/deployments/{id}"
+      body: "*"
+    };
+  }
+
+  rpc CreateDeploymentKey(CreateDeploymentKeyRequest) returns (CreateDeploymentKeyResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create an API key for a deployment"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/deployments/{deployment_id}/keys"
+      body: "*"
+    };
+  }
+
+  rpc ListDeploymentKeys(ListDeploymentKeysRequest) returns (ListDeploymentKeysResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List API keys for a deployment"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/deployments/{deployment_id}/keys"};
+  }
+
+  rpc RevokeDeploymentKey(RevokeDeploymentKeyRequest) returns (RevokeDeploymentKeyResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Revoke an API key for a deployment"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/deployments/keys/{key_id}"};
+  }
+
+  rpc ListDeploymentInvocations(ListDeploymentInvocationsRequest) returns (ListDeploymentInvocationsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List invocation history for a deployment"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/deployments/{deployment_id}/invocations"};
+  }
+
+  // ─── Agent Triggers ──────────────────────────────────────────────
+
+  rpc CreateAgentTrigger(CreateAgentTriggerRequest) returns (CreateAgentTriggerResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a trigger for an agent"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/{agent_id}/triggers"
+      body: "*"
+    };
+  }
+
+  rpc ListAgentTriggers(ListAgentTriggersRequest) returns (ListAgentTriggersResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List triggers for an agent"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/{agent_id}/triggers"};
+  }
+
+  rpc GetAgentTrigger(GetAgentTriggerRequest) returns (GetAgentTriggerResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get a trigger by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agent-triggers/{id}"};
+  }
+
+  rpc UpdateAgentTrigger(UpdateAgentTriggerRequest) returns (UpdateAgentTriggerResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Update a trigger"}
+      }
+    };
+    option (google.api.http) = {
+      patch: "/v1/agent-triggers/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteAgentTrigger(DeleteAgentTriggerRequest) returns (DeleteAgentTriggerResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete a trigger"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/agent-triggers/{id}"};
+  }
+
+  rpc TestAgentTrigger(TestAgentTriggerRequest) returns (TestAgentTriggerResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Test fire a trigger with a synthetic payload"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agent-triggers/{id}/test"
+      body: "*"
+    };
+  }
+
+  rpc ListAgentTriggerExecutions(ListAgentTriggerExecutionsRequest) returns (ListAgentTriggerExecutionsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List execution history for a trigger"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agent-triggers/{trigger_id}/executions"};
+  }
 }

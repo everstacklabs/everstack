@@ -8,7 +8,8 @@ import (
 type EnvVar struct {
 	// ConfigKey is the dot-notation key in the config (e.g., "database.mode")
 	ConfigKey string
-	EnvName   string
+	// EnvName is the environment variable name (e.g., "EVS_DATABASE_MODE")
+	EnvName string
 	// Description documents what this env var controls
 	Description string
 	// Required indicates if this env var is mandatory (for documentation purposes)
@@ -17,26 +18,35 @@ type EnvVar struct {
 	DefaultValue string
 }
 
+// EnvVarRegistry contains all supported environment variables for Everstack configuration.
+// This serves as both the binding registry and documentation for available env vars.
+//
+// Environment variables take precedence over config file values.
+// All env vars use the EVS_ prefix.
 var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	// Database Configuration
 	// ==========================================================================
 	{
 		ConfigKey:    "database.mode",
+		EnvName:      "EVS_DATABASE_MODE",
 		Description:  "Database mode: 'single' (Postgres only) or 'hybrid' (Postgres + ClickHouse)",
 		DefaultValue: "single",
 	},
 	{
 		ConfigKey:    "database.type",
+		EnvName:      "EVS_DATABASE_TYPE",
 		Description:  "Primary database type: 'postgres', 'clickhouse', or 'memory'",
 		DefaultValue: "postgres",
 	},
 	{
 		ConfigKey:   "database.postgres.dsn",
+		EnvName:     "EVS_POSTGRES_DSN",
 		Description: "PostgreSQL connection DSN (e.g., postgres://user:pass@host:5432/dbname?sslmode=disable)",
 	},
 	{
 		ConfigKey:   "database.clickhouse.dsn",
+		EnvName:     "EVS_CLICKHOUSE_DSN",
 		Description: "ClickHouse connection DSN (e.g., clickhouse://user:pass@host:9000/dbname)",
 	},
 
@@ -45,16 +55,19 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	{
 		ConfigKey:    "server.config.port",
+		EnvName:      "EVS_SERVER_PORT",
 		Description:  "HTTP server port",
 		DefaultValue: "8089",
 	},
 	{
 		ConfigKey:    "server.config.external_domain",
+		EnvName:      "EVS_SERVER_EXTERNAL_DOMAIN",
 		Description:  "External domain for the server (e.g., api.example.com)",
 		DefaultValue: "",
 	},
 	{
 		ConfigKey:    "server.config.external_secure",
+		EnvName:      "EVS_SERVER_EXTERNAL_SECURE",
 		Description:  "Whether external connections use HTTPS",
 		DefaultValue: "false",
 	},
@@ -64,24 +77,29 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	{
 		ConfigKey:    "cache.enabled",
+		EnvName:      "EVS_CACHE_ENABLED",
 		Description:  "Enable caching",
 		DefaultValue: "true",
 	},
 	{
 		ConfigKey:    "cache.type",
+		EnvName:      "EVS_CACHE_TYPE",
 		Description:  "Cache backend type: 'memory' or 'redis'",
 		DefaultValue: "memory",
 	},
 	{
 		ConfigKey:   "cache.redis.address",
+		EnvName:     "EVS_CACHE_REDIS_ADDRESS",
 		Description: "Redis server address (e.g., redis:6379)",
 	},
 	{
 		ConfigKey:   "cache.redis.password",
+		EnvName:     "EVS_CACHE_REDIS_PASSWORD",
 		Description: "Redis password",
 	},
 	{
 		ConfigKey:    "cache.redis.db",
+		EnvName:      "EVS_CACHE_REDIS_DB",
 		Description:  "Redis database number",
 		DefaultValue: "0",
 	},
@@ -91,15 +109,18 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	{
 		ConfigKey:    "server.telemetry.otel.enabled",
+		EnvName:      "EVS_TELEMETRY_ENABLED",
 		Description:  "Enable OpenTelemetry telemetry",
 		DefaultValue: "false",
 	},
 	{
 		ConfigKey:   "server.telemetry.otel.collector_url",
+		EnvName:     "EVS_TELEMETRY_OTLP_ENDPOINT",
 		Description: "OTLP collector endpoint (e.g., http://otel-collector:4317)",
 	},
 	{
 		ConfigKey:    "server.telemetry.otel.service_name",
+		EnvName:      "EVS_TELEMETRY_SERVICE_NAME",
 		Description:  "Service name for telemetry",
 		DefaultValue: "everstack-gateway",
 	},
@@ -109,36 +130,43 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	{
 		ConfigKey:    "features.gateway.enable_streaming",
+		EnvName:      "EVS_FEATURES_GATEWAY_ENABLE_STREAMING",
 		Description:  "Enable streaming responses",
 		DefaultValue: "true",
 	},
 	{
 		ConfigKey:    "features.gateway.enable_response_caching",
+		EnvName:      "EVS_FEATURES_GATEWAY_ENABLE_RESPONSE_CACHING",
 		Description:  "Enable response caching",
 		DefaultValue: "true",
 	},
 	{
 		ConfigKey:    "features.gateway.enable_request_logging",
+		EnvName:      "EVS_FEATURES_GATEWAY_ENABLE_REQUEST_LOGGING",
 		Description:  "Enable request logging",
 		DefaultValue: "true",
 	},
 	{
 		ConfigKey:    "features.gateway.enable_cost_tracking",
+		EnvName:      "EVS_FEATURES_GATEWAY_ENABLE_COST_TRACKING",
 		Description:  "Enable cost tracking for API calls",
 		DefaultValue: "true",
 	},
 	{
 		ConfigKey:    "features.gateway.enable_embeddings",
+		EnvName:      "EVS_FEATURES_GATEWAY_ENABLE_EMBEDDINGS",
 		Description:  "Enable embeddings endpoint",
 		DefaultValue: "true",
 	},
 	{
 		ConfigKey:    "features.gateway.enable_function_calling",
+		EnvName:      "EVS_FEATURES_GATEWAY_ENABLE_FUNCTION_CALLING",
 		Description:  "Enable function calling support",
 		DefaultValue: "true",
 	},
 	{
 		ConfigKey:    "features.fastpath.enabled",
+		EnvName:      "EVS_FEATURES_FASTPATH_ENABLED",
 		Description:  "Enable fast-path optimizations",
 		DefaultValue: "true",
 	},
@@ -148,15 +176,18 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	{
 		ConfigKey:    "server.tls.enabled",
+		EnvName:      "EVS_TLS_ENABLED",
 		Description:  "Enable TLS/HTTPS",
 		DefaultValue: "false",
 	},
 	{
 		ConfigKey:   "server.tls.cert_path",
+		EnvName:     "EVS_TLS_CERT_PATH",
 		Description: "Path to TLS certificate file",
 	},
 	{
 		ConfigKey:   "server.tls.key_path",
+		EnvName:     "EVS_TLS_KEY_PATH",
 		Description: "Path to TLS private key file",
 	},
 
@@ -165,19 +196,23 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	{
 		ConfigKey:    "server.catalog.source",
+		EnvName:      "EVS_CATALOG_SOURCE",
 		Description:  "Catalog source: 'remote' or 'local'",
 		DefaultValue: "remote",
 	},
 	{
 		ConfigKey:   "server.catalog.remote_url",
+		EnvName:     "EVS_CATALOG_REMOTE_URL",
 		Description: "URL for remote model catalog",
 	},
 	{
 		ConfigKey:   "server.catalog.local_path",
+		EnvName:     "EVS_CATALOG_LOCAL_PATH",
 		Description: "Path to local model catalog directory",
 	},
 	{
 		ConfigKey:    "server.catalog.enable_auto_sync",
+		EnvName:      "EVS_CATALOG_ENABLE_AUTO_SYNC",
 		Description:  "Enable automatic catalog syncing",
 		DefaultValue: "true",
 	},
@@ -187,6 +222,7 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	{
 		ConfigKey:    "server.cors.enabled",
+		EnvName:      "EVS_CORS_ENABLED",
 		Description:  "Enable CORS",
 		DefaultValue: "true",
 	},
@@ -196,11 +232,13 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	{
 		ConfigKey:    "server.metrics.enabled",
+		EnvName:      "EVS_METRICS_ENABLED",
 		Description:  "Enable Prometheus metrics",
 		DefaultValue: "true",
 	},
 	{
 		ConfigKey:    "server.metrics.port",
+		EnvName:      "EVS_METRICS_PORT",
 		Description:  "Metrics server port",
 		DefaultValue: "9090",
 	},
@@ -210,15 +248,18 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	{
 		ConfigKey:    "server.tracing.enabled",
+		EnvName:      "EVS_TRACING_ENABLED",
 		Description:  "Enable distributed tracing",
 		DefaultValue: "false",
 	},
 	{
 		ConfigKey:   "server.tracing.otel.endpoint",
+		EnvName:     "EVS_TRACING_OTEL_ENDPOINT",
 		Description: "OpenTelemetry tracing endpoint",
 	},
 	{
 		ConfigKey:    "server.tracing.fraction",
+		EnvName:      "EVS_TRACING_FRACTION",
 		Description:  "Sampling fraction for traces (0.0 to 1.0)",
 		DefaultValue: "0.1",
 	},
@@ -228,10 +269,12 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	{
 		ConfigKey:   "config_url",
+		EnvName:     "EVS_CONFIG_URL",
 		Description: "URL to fetch configuration from (supports http/https)",
 	},
 	{
 		ConfigKey:   "config_auth_token",
+		EnvName:     "EVS_CONFIG_AUTH_TOKEN",
 		Description: "Bearer token for authenticated remote config fetching",
 	},
 
@@ -241,16 +284,19 @@ var EnvVarRegistry = []EnvVar{
 	{},
 	{
 		ConfigKey:    "services.auth.url",
+		EnvName:      "EVS_SERVICES_AUTH_URL",
 		Description:  "Auth service URL (future)",
 		DefaultValue: "https://auth.everstack.ai",
 	},
 	{
 		ConfigKey:    "services.functions.url",
+		EnvName:      "EVS_SERVICES_FUNCTIONS_URL",
 		Description:  "Functions service URL (future)",
 		DefaultValue: "https://functions.everstack.ai",
 	},
 	{
 		ConfigKey:    "services.prompts.url",
+		EnvName:      "EVS_SERVICES_PROMPTS_URL",
 		Description:  "Prompts service URL (future)",
 		DefaultValue: "https://prompts.everstack.ai",
 	},
@@ -263,6 +309,7 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	{
 		ConfigKey:    "env",
+		EnvName:      "EVS_ENV",
 		Description:  "Environment: 'development', 'staging', 'production'",
 		DefaultValue: "production",
 	},

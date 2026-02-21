@@ -152,6 +152,9 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	wr.recordTrigger(ctx, webhook, inst.ID, status, errStr, durationMs, r, body)
 
+	// Reset keep-warm clock to end-of-execution so the idle timeout starts now.
+	wr.manager.touchLastUsed(webhook.SessionID)
+
 	// Record event
 	go wr.manager.recordEvent(webhook.SandboxID, webhook.SessionID, webhook.TenantID, EventWebhookTrigger, fmt.Sprintf("Webhook '%s' triggered", webhook.Name), map[string]interface{}{
 		"webhook_id": webhook.ID,

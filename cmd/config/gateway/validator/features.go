@@ -31,6 +31,8 @@ type McpGatewayFeaturesConfig struct {
 
 // EdgeFeaturesConfig configures edge-distributed feature flags via Cloudflare KV
 type EdgeFeaturesConfig struct {
+	// URL is the edge endpoint URL (e.g., https://features.everstack.com)
+	// If empty, edge features are disabled and the gateway relies on license refresh.
 	URL string `mapstructure:"url"`
 
 	// PollInterval is how often to fetch feature manifests from the edge.
@@ -59,7 +61,7 @@ type IsolatedFunctionsFeaturesConfig struct {
 	// Example: ["tcp://host.docker.internal:2375", "unix:///custom/docker.sock"]
 	DockerFallbackHosts []string `mapstructure:"docker_fallback_hosts"`
 
-	// ImagePrefix is the Docker image prefix for runtime images (default: ghcr.io/everstack/runtime)
+	// ImagePrefix is the Docker image prefix for runtime images (default: ghcr.io/everstacklabs/runtime)
 	ImagePrefix string `mapstructure:"image_prefix"`
 
 	// DefaultTimeoutMs is the default execution timeout in milliseconds (default: 30000)
@@ -171,7 +173,7 @@ type AuthOIDCConfig struct {
 	ClientID string `mapstructure:"client_id"`
 
 	// ClientSecret is the OIDC client secret (required)
-	// Can also be set via MF_AUTH_OIDC_CLIENT_SECRET env var
+	// Can also be set via EVS_AUTH_OIDC_CLIENT_SECRET env var
 	ClientSecret string `mapstructure:"client_secret"`
 
 	// RedirectURI is the OAuth callback URL (required)
@@ -394,14 +396,29 @@ type SandboxFeaturesConfig struct {
 	// SSH proxy configuration
 	SSH SandboxSSHConfig `mapstructure:"ssh"`
 
+	// Firecracker backend pool tuning
+	Firecracker SandboxFirecrackerConfig `mapstructure:"firecracker"`
+
 	// Global resource limits (applied regardless of backend)
-	DefaultImage   string   `mapstructure:"default_image"`
-	AllowedImages  []string `mapstructure:"allowed_images"`
-	MaxCPU         float64  `mapstructure:"max_cpu"`
-	MaxMemoryMB    int64    `mapstructure:"max_memory_mb"`
-	MaxDiskMB      int64    `mapstructure:"max_disk_mb"`
-	MaxTimeoutSecs int      `mapstructure:"max_timeout_seconds"`
-	DNSServers     []string `mapstructure:"dns_servers"`
+	DefaultImage            string   `mapstructure:"default_image"`
+	AllowedImages           []string `mapstructure:"allowed_images"`
+	MaxCPU                  float64  `mapstructure:"max_cpu"`
+	MaxMemoryMB             int64    `mapstructure:"max_memory_mb"`
+	MaxDiskMB               int64    `mapstructure:"max_disk_mb"`
+	MaxTimeoutSecs          int      `mapstructure:"max_timeout_seconds"`
+	DNSServers              []string `mapstructure:"dns_servers"`
+	DefaultKeepWarmIdleSecs int      `mapstructure:"default_keep_warm_idle_seconds"`
+	MaxConcurrentCreates    int      `mapstructure:"max_concurrent_creates"`
+}
+
+// SandboxFirecrackerConfig configures Firecracker-specific pool tuning.
+type SandboxFirecrackerConfig struct {
+	PoolMinSize        int  `mapstructure:"pool_min_size"`
+	PoolMaxSize        int  `mapstructure:"pool_max_size"`
+	PoolMaxTotal       int  `mapstructure:"pool_max_total"`
+	ReplenishIntervalMs int  `mapstructure:"replenish_interval_ms"`
+	ReplenishBatch     int  `mapstructure:"replenish_batch"`
+	WarmupOnStart      bool `mapstructure:"warmup_on_start"`
 }
 
 // SandboxSSHConfig configures the SSH proxy for sandbox access.

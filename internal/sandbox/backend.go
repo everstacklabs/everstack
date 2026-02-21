@@ -108,6 +108,10 @@ type Instance struct {
 	GitRepoURL   string `json:"git_repo_url,omitempty"`
 	GitBranch    string `json:"git_branch,omitempty"`
 	GitCommitSHA string `json:"git_commit_sha,omitempty"`
+
+	// KeepWarm indicates this sandbox should use a longer idle timeout and
+	// survive between webhook/cron invocations.
+	KeepWarm bool `json:"keep_warm"`
 }
 
 // ExecRequest defines a command to run inside a sandbox.

@@ -28,8 +28,8 @@ type cacheFile struct {
 // prints a short message to stderr if one is available. It never fails the run.
 func CheckForUpdate(currentVersion string) {
 	// Allow opt-out
-	if strings.EqualFold(os.Getenv("MF_NO_UPDATE_CHECK"), "1") || strings.EqualFold(os.Getenv("MF_NO_UPDATE_CHECK"), "true") {
-		fmt.Fprintln(os.Stderr, "Automatic update checks disabled via MF_NO_UPDATE_CHECK.")
+	if strings.EqualFold(os.Getenv("EVS_NO_UPDATE_CHECK"), "1") || strings.EqualFold(os.Getenv("EVS_NO_UPDATE_CHECK"), "true") {
+		fmt.Fprintln(os.Stderr, "Automatic update checks disabled via EVS_NO_UPDATE_CHECK.")
 		return
 	}
 
@@ -166,5 +166,5 @@ func printHint(current, latest string) {
 	// Keep output minimal and unobtrusive
 	fmt.Fprintf(os.Stderr, "\nA new Everstack version is available: %s (you have %s)\n", latest, current)
 	fmt.Fprintln(os.Stderr, "Upgrade instructions: https://github.com/everstack/releases#installation")
-	fmt.Fprintln(os.Stderr, "Disable checks with --no-update-check or MF_NO_UPDATE_CHECK=1.")
+	fmt.Fprintln(os.Stderr, "Disable checks with --no-update-check or EVS_NO_UPDATE_CHECK=1.")
 }

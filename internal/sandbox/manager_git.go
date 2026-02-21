@@ -103,7 +103,7 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 	}
 
 	// Clone using a helper Docker container running as uid 1000:1000.
-	// Token passed via MF_GIT_TOKEN env var (not in URL or args).
+	// Token passed via EVS_GIT_TOKEN env var (not in URL or args).
 	cloneURL := fmt.Sprintf("https://github.com/%s/%s.git", owner, repo)
 
 	cloneCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -118,7 +118,7 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 	// errors as cp removes partially-created directories it can't fully preserve.
 	cloneScript := fmt.Sprintf(
 		`set -eu
-printf '#!/bin/sh\necho $MF_GIT_TOKEN' > /tmp/.askpass
+printf '#!/bin/sh\necho $EVS_GIT_TOKEN' > /tmp/.askpass
 chmod 700 /tmp/.askpass
 if [ -e /clone ] && [ ! -d /clone ]; then
   echo "/clone exists but is not a directory" >&2
@@ -135,13 +135,13 @@ rm -f /tmp/.askpass`,
 
 	cmd := exec.CommandContext(cloneCtx, "docker", "run", "--rm",
 		"-v", repoHostPath+":/clone",
-		"-e", "MF_GIT_TOKEN",
+		"-e", "EVS_GIT_TOKEN",
 		"-u", "1000:1000",
-		"everstack/sandbox:base",
+		"everstacklabs/sandbox:base",
 		"sh", "-c", cloneScript,
 	)
 	// Token is provided through process environment only (never argv).
-	cmd.Env = append(os.Environ(), "MF_GIT_TOKEN="+token)
+	cmd.Env = append(os.Environ(), "EVS_GIT_TOKEN="+token)
 
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -172,7 +172,7 @@ rm -f /tmp/.askpass`,
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
 		return "", "", 0, fmt.Errorf("failed to measure cloned repo size: %w", sizeErr)
 	}
-	maxRepoMB := envInt("MF_SANDBOX_GIT_MAX_REPO_MB", 500)
+	maxRepoMB := envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500)
 	maxRepoBytes := int64(maxRepoMB) * 1024 * 1024
 	if maxRepoBytes > 0 && actualSizeBytes > maxRepoBytes {
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
@@ -181,7 +181,7 @@ rm -f /tmp/.askpass`,
 
 	// Per-tenant aggregate clone quota.
 	if m.db != nil {
-		tenantQuotaMB := envInt("MF_SANDBOX_GIT_TENANT_QUOTA_MB", 10*1024)
+		tenantQuotaMB := envInt("EVS_SANDBOX_GIT_TENANT_QUOTA_MB", 10*1024)
 		tenantQuotaBytes := int64(tenantQuotaMB) * 1024 * 1024
 		if reserveErr := m.reserveTenantStorage(ctx, tenantID, "repo_clone", actualSizeBytes, tenantQuotaBytes); reserveErr != nil {
 			_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
@@ -313,13 +313,13 @@ func (m *SandboxManager) ensureDataDirWritable() error {
 	if err := ensureDir(dir); err == nil {
 		return nil
 	} else if dir != "/var/lib/everstack/sandboxes" {
-		return fmt.Errorf("sandbox data dir unavailable (%s): %w. Set MF_SANDBOX_DATA_DIR to a writable directory", dir, err)
+		return fmt.Errorf("sandbox data dir unavailable (%s): %w. Set EVS_SANDBOX_DATA_DIR to a writable directory", dir, err)
 	}
 
 	// Dev-friendly fallback when the default /var/lib path is not writable.
 	fallback := filepath.Join(os.TempDir(), "everstack", "sandboxes")
 	if err := ensureDir(fallback); err != nil {
-		return fmt.Errorf("sandbox data dir unavailable (%s) and fallback failed (%s): %w. Set MF_SANDBOX_DATA_DIR to a writable directory", dir, fallback, err)
+		return fmt.Errorf("sandbox data dir unavailable (%s) and fallback failed (%s): %w. Set EVS_SANDBOX_DATA_DIR to a writable directory", dir, fallback, err)
 	}
 
 	logger.WithFields("from", dir, "to", fallback).

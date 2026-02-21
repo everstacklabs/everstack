@@ -19,7 +19,7 @@ func Version() string {
 		return version
 	}
 	// Prefer env override for development runs
-	if v := strings.TrimSpace(os.Getenv("MF_VERSION")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("EVS_VERSION")); v != "" {
 		version = v
 		return version
 	}

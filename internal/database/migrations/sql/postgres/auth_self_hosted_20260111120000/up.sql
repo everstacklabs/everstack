@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS everstack.organization_members (
     organization_id UUID NOT NULL REFERENCES everstack.organizations(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES everstack.users(id) ON DELETE CASCADE,
     role TEXT NOT NULL DEFAULT 'member',  -- owner, admin, member, viewer
+    invited_by UUID REFERENCES everstack.users(id),
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(organization_id, user_id)
 );

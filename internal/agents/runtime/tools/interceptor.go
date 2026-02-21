@@ -27,19 +27,31 @@ type SyntheticToolHandler interface {
 type ToolInterceptor struct {
 	Inner    *toolloop.LoopManager
 	Handlers map[string]SyntheticToolHandler
+
+	// AlwaysInclude contains tool names that bypass the agent's configured
+	// tools allowlist. Used for contextual tools injected at runtime (e.g.
+	// read_channel_history in channel sessions).
+	AlwaysInclude map[string]struct{}
 }
 
 // NewToolInterceptor creates a new interceptor wrapping the given LoopManager.
 func NewToolInterceptor(inner *toolloop.LoopManager) *ToolInterceptor {
 	return &ToolInterceptor{
-		Inner:    inner,
-		Handlers: make(map[string]SyntheticToolHandler),
+		Inner:         inner,
+		Handlers:      make(map[string]SyntheticToolHandler),
+		AlwaysInclude: make(map[string]struct{}),
 	}
 }
 
 // RegisterHandler adds a synthetic tool handler.
 func (ti *ToolInterceptor) RegisterHandler(handler SyntheticToolHandler) {
 	ti.Handlers[handler.Name()] = handler
+}
+
+// RegisterAlwaysInclude registers a handler that bypasses the agent's tool allowlist.
+func (ti *ToolInterceptor) RegisterAlwaysInclude(handler SyntheticToolHandler) {
+	ti.Handlers[handler.Name()] = handler
+	ti.AlwaysInclude[handler.Name()] = struct{}{}
 }
 
 // IsSyntheticTool checks if a tool name is handled by a synthetic handler.
@@ -95,8 +107,10 @@ func (ti *ToolInterceptor) BuildToolDefinitions(ctx context.Context, tenantID st
 	// Append synthetic tool definitions
 	for _, handler := range ti.Handlers {
 		if len(allowed) > 0 {
-			if _, ok := allowed[handler.Name()]; !ok {
-				continue
+			if _, alwaysOk := ti.AlwaysInclude[handler.Name()]; !alwaysOk {
+				if _, ok := allowed[handler.Name()]; !ok {
+					continue
+				}
 			}
 		}
 		tools = append(tools, handler.Definition())

@@ -19,7 +19,7 @@ func main() {
 	content := `package api
 
 import (
-	"github.com/everstacklabs/everstack/pkg/grpc/everstacklabs/everstack/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/everstack/v1"
 	"google.golang.org/grpc"
 )
 

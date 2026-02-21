@@ -61,7 +61,7 @@ Good for: Production, analytics, long-term storage
 
 ### Without Telemetry
 ```bash
-curl -fsSL https://raw.githubusercontent.com/everstacklabs/everstack/main/examples/docker-compose/docker-compose.without-otel.yaml | docker-compose -f - up -d
+curl -fsSL https://raw.githubusercontent.com/everstack/everstack/main/examples/docker-compose/docker-compose.without-otel.yaml | docker-compose -f - up -d
 ```
 
 ### With Telemetry
@@ -70,7 +70,7 @@ curl -fsSL https://raw.githubusercontent.com/everstacklabs/everstack/main/exampl
 mf otel export -o otel-collector-config.yaml
 
 # Start services
-curl -fsSL https://raw.githubusercontent.com/everstacklabs/everstack/main/examples/docker-compose/docker-compose.with-otel.yaml | docker-compose -f - up -d
+curl -fsSL https://raw.githubusercontent.com/everstack/everstack/main/examples/docker-compose/docker-compose.with-otel.yaml | docker-compose -f - up -d
 ```
 
 ## Service URLs
@@ -164,9 +164,9 @@ You can override any environment variable in the compose file:
 ```bash
 # Create .env file
 cat > .env <<EOF
-MF_TELEMETRY_ENABLED=true
-MF_CACHE_TYPE=redis
-MF_SERVER_PORT=8089
+EVS_TELEMETRY_ENABLED=true
+EVS_CACHE_TYPE=redis
+EVS_SERVER_PORT=8089
 EOF
 
 # Start with .env
@@ -185,7 +185,7 @@ processor export timeout: rpc error: code = Unavailable
 **Solution 1**: Disable telemetry
 ```bash
 # Edit docker-compose.with-otel.yaml
-# Set: MF_TELEMETRY_ENABLED: "false"
+# Set: EVS_TELEMETRY_ENABLED: "false"
 docker-compose -f docker-compose.with-otel.yaml up -d
 ```
 
@@ -243,9 +243,9 @@ For production deployments:
 3. **Enable TLS**:
    ```yaml
    environment:
-     MF_SERVER_TLS_ENABLED: "true"
-     MF_SERVER_TLS_CERT_PATH: /certs/server.crt
-     MF_SERVER_TLS_KEY_PATH: /certs/server.key
+     EVS_SERVER_TLS_ENABLED: "true"
+     EVS_SERVER_TLS_CERT_PATH: /certs/server.crt
+     EVS_SERVER_TLS_KEY_PATH: /certs/server.key
    ```
 
 4. **Use ClickHouse mode for OTEL**:

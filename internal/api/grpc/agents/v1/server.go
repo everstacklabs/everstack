@@ -7,7 +7,10 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	agentdeploy "github.com/everstacklabs/everstack/internal/agents/deployment"
+	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
 	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
@@ -68,6 +71,19 @@ type Server struct {
 	sshProxy    *sshpkg.Proxy
 	sshHost     string
 	sshPort     int
+
+	// Persistent agent memory store (may be nil if not configured)
+	agentMemStore agentmem.Store
+
+	// Agent deployment store (may be nil if not configured)
+	deploymentStore agentdeploy.Store
+
+	// Agent trigger store and executor (may be nil if not configured)
+	triggerStore    agenttrigger.Store
+	triggerExecutor *agenttrigger.Executor
+
+	// Branch store for persisting full conversation traces (may be nil)
+	branchStore *agentrt.BranchStore
 }
 
 // GrpcServer wraps Server for classic gRPC compatibility.
@@ -115,6 +131,36 @@ func (s *Server) SetMemoryBackend(store memory.VectorStore, embedder memory.Embe
 func (s *Server) SetMemoryConfig(model string, dimension int) {
 	s.memoryEmbeddingModel = model
 	s.memoryEmbeddingDimension = dimension
+}
+
+// SetAgentMemoryStore sets the persistent agent memory store.
+func (s *Server) SetAgentMemoryStore(store agentmem.Store) {
+	s.agentMemStore = store
+}
+
+// SetDeploymentStore sets the agent deployment store.
+func (s *Server) SetDeploymentStore(store agentdeploy.Store) {
+	s.deploymentStore = store
+}
+
+// GetDeploymentStore returns the agent deployment store (may be nil).
+func (s *Server) GetDeploymentStore() agentdeploy.Store {
+	return s.deploymentStore
+}
+
+// SetTriggerStore sets the agent trigger store.
+func (s *Server) SetTriggerStore(store agenttrigger.Store) {
+	s.triggerStore = store
+}
+
+// SetTriggerExecutor sets the agent trigger executor.
+func (s *Server) SetTriggerExecutor(executor *agenttrigger.Executor) {
+	s.triggerExecutor = executor
+}
+
+// SetBranchStore sets the branch store for persisting full conversation traces.
+func (s *Server) SetBranchStore(store *agentrt.BranchStore) {
+	s.branchStore = store
 }
 
 // SetPortExposureConfig sets the base domain, TLS flag, and listen port for constructing port URLs.
@@ -225,6 +271,22 @@ func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ s
 
 	// Memory setup endpoint (also handled via ConnectRPC wrapper, this provides REST access)
 	if err := mux.HandlePath("POST", "/v1/agents/memory/setup", s.handleMemorySetupGateway); err != nil {
+		return err
+	}
+
+	// Agent capabilities (feature flags for the UI, e.g. web search availability)
+	if err := mux.HandlePath("GET", "/v1/agents/capabilities", s.handleAgentCapabilities); err != nil {
+		return err
+	}
+
+	// Skills.sh integration — resolve from GitHub, browse & search the registry
+	if err := mux.HandlePath("POST", "/v1/agents/skills/resolve", s.handleResolveSkill); err != nil {
+		return err
+	}
+	if err := mux.HandlePath("GET", "/v1/agents/skills/registry/browse", s.handleRegistryBrowse); err != nil {
+		return err
+	}
+	if err := mux.HandlePath("GET", "/v1/agents/skills/registry/search", s.handleRegistrySearch); err != nil {
 		return err
 	}
 
@@ -849,6 +911,192 @@ func (g *GrpcServer) RevokeSandboxSSHAccess(ctx context.Context, req *agentspb.R
 func (g *GrpcServer) GetSandboxSSHInfo(ctx context.Context, req *agentspb.GetSandboxSSHInfoRequest) (*agentspb.GetSandboxSSHInfoResponse, error) {
 	cReq := &connect.Request[agentspb.GetSandboxSSHInfoRequest]{Msg: req}
 	resp, err := g.base.GetSandboxSSHInfo(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// Agent Memory GrpcServer wrappers
+
+func (g *GrpcServer) ListAgentMemories(ctx context.Context, req *agentspb.ListAgentMemoriesRequest) (*agentspb.ListAgentMemoriesResponse, error) {
+	cReq := &connect.Request[agentspb.ListAgentMemoriesRequest]{Msg: req}
+	resp, err := g.base.ListAgentMemories(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) CreateAgentMemory(ctx context.Context, req *agentspb.CreateAgentMemoryRequest) (*agentspb.CreateAgentMemoryResponse, error) {
+	cReq := &connect.Request[agentspb.CreateAgentMemoryRequest]{Msg: req}
+	resp, err := g.base.CreateAgentMemory(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) UpdateAgentMemory(ctx context.Context, req *agentspb.UpdateAgentMemoryRequest) (*agentspb.UpdateAgentMemoryResponse, error) {
+	cReq := &connect.Request[agentspb.UpdateAgentMemoryRequest]{Msg: req}
+	resp, err := g.base.UpdateAgentMemory(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DeactivateAgentMemory(ctx context.Context, req *agentspb.DeactivateAgentMemoryRequest) (*agentspb.DeactivateAgentMemoryResponse, error) {
+	cReq := &connect.Request[agentspb.DeactivateAgentMemoryRequest]{Msg: req}
+	resp, err := g.base.DeactivateAgentMemory(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DeleteAgentMemory(ctx context.Context, req *agentspb.DeleteAgentMemoryRequest) (*agentspb.DeleteAgentMemoryResponse, error) {
+	cReq := &connect.Request[agentspb.DeleteAgentMemoryRequest]{Msg: req}
+	resp, err := g.base.DeleteAgentMemory(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// Deployment GrpcServer wrappers
+
+func (g *GrpcServer) DeployAgent(ctx context.Context, req *agentspb.DeployAgentRequest) (*agentspb.DeployAgentResponse, error) {
+	cReq := &connect.Request[agentspb.DeployAgentRequest]{Msg: req}
+	resp, err := g.base.DeployAgent(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListDeployments(ctx context.Context, req *agentspb.ListDeploymentsRequest) (*agentspb.ListDeploymentsResponse, error) {
+	cReq := &connect.Request[agentspb.ListDeploymentsRequest]{Msg: req}
+	resp, err := g.base.ListDeployments(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GetDeployment(ctx context.Context, req *agentspb.GetDeploymentRequest) (*agentspb.GetDeploymentResponse, error) {
+	cReq := &connect.Request[agentspb.GetDeploymentRequest]{Msg: req}
+	resp, err := g.base.GetDeployment(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) UpdateDeployment(ctx context.Context, req *agentspb.UpdateDeploymentRequest) (*agentspb.UpdateDeploymentResponse, error) {
+	cReq := &connect.Request[agentspb.UpdateDeploymentRequest]{Msg: req}
+	resp, err := g.base.UpdateDeployment(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) CreateDeploymentKey(ctx context.Context, req *agentspb.CreateDeploymentKeyRequest) (*agentspb.CreateDeploymentKeyResponse, error) {
+	cReq := &connect.Request[agentspb.CreateDeploymentKeyRequest]{Msg: req}
+	resp, err := g.base.CreateDeploymentKey(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListDeploymentKeys(ctx context.Context, req *agentspb.ListDeploymentKeysRequest) (*agentspb.ListDeploymentKeysResponse, error) {
+	cReq := &connect.Request[agentspb.ListDeploymentKeysRequest]{Msg: req}
+	resp, err := g.base.ListDeploymentKeys(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) RevokeDeploymentKey(ctx context.Context, req *agentspb.RevokeDeploymentKeyRequest) (*agentspb.RevokeDeploymentKeyResponse, error) {
+	cReq := &connect.Request[agentspb.RevokeDeploymentKeyRequest]{Msg: req}
+	resp, err := g.base.RevokeDeploymentKey(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListDeploymentInvocations(ctx context.Context, req *agentspb.ListDeploymentInvocationsRequest) (*agentspb.ListDeploymentInvocationsResponse, error) {
+	cReq := &connect.Request[agentspb.ListDeploymentInvocationsRequest]{Msg: req}
+	resp, err := g.base.ListDeploymentInvocations(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// Trigger GrpcServer wrappers
+
+func (g *GrpcServer) CreateAgentTrigger(ctx context.Context, req *agentspb.CreateAgentTriggerRequest) (*agentspb.CreateAgentTriggerResponse, error) {
+	cReq := &connect.Request[agentspb.CreateAgentTriggerRequest]{Msg: req}
+	resp, err := g.base.CreateAgentTrigger(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListAgentTriggers(ctx context.Context, req *agentspb.ListAgentTriggersRequest) (*agentspb.ListAgentTriggersResponse, error) {
+	cReq := &connect.Request[agentspb.ListAgentTriggersRequest]{Msg: req}
+	resp, err := g.base.ListAgentTriggers(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GetAgentTrigger(ctx context.Context, req *agentspb.GetAgentTriggerRequest) (*agentspb.GetAgentTriggerResponse, error) {
+	cReq := &connect.Request[agentspb.GetAgentTriggerRequest]{Msg: req}
+	resp, err := g.base.GetAgentTrigger(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) UpdateAgentTrigger(ctx context.Context, req *agentspb.UpdateAgentTriggerRequest) (*agentspb.UpdateAgentTriggerResponse, error) {
+	cReq := &connect.Request[agentspb.UpdateAgentTriggerRequest]{Msg: req}
+	resp, err := g.base.UpdateAgentTrigger(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DeleteAgentTrigger(ctx context.Context, req *agentspb.DeleteAgentTriggerRequest) (*agentspb.DeleteAgentTriggerResponse, error) {
+	cReq := &connect.Request[agentspb.DeleteAgentTriggerRequest]{Msg: req}
+	resp, err := g.base.DeleteAgentTrigger(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) TestAgentTrigger(ctx context.Context, req *agentspb.TestAgentTriggerRequest) (*agentspb.TestAgentTriggerResponse, error) {
+	cReq := &connect.Request[agentspb.TestAgentTriggerRequest]{Msg: req}
+	resp, err := g.base.TestAgentTrigger(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListAgentTriggerExecutions(ctx context.Context, req *agentspb.ListAgentTriggerExecutionsRequest) (*agentspb.ListAgentTriggerExecutionsResponse, error) {
+	cReq := &connect.Request[agentspb.ListAgentTriggerExecutionsRequest]{Msg: req}
+	resp, err := g.base.ListAgentTriggerExecutions(ctx, cReq)
 	if err != nil {
 		return nil, err
 	}

@@ -12,21 +12,25 @@ import (
 
 // VMPoolConfig controls the warm VM pool behavior.
 type VMPoolConfig struct {
-	MinSize       int           `json:"min_size"`       // Minimum warm VMs to maintain
-	MaxSize       int           `json:"max_size"`       // Maximum warm VMs
-	MaxTotal      int           `json:"max_total"`      // Hard cap on total VMs (warm + active)
-	IdleTimeout   time.Duration `json:"idle_timeout"`   // Reclaim warm VMs after idle
-	WarmupOnStart bool          `json:"warmup_on_start"` // Pre-boot VMs on startup
+	MinSize            int           `json:"min_size"`            // Minimum warm VMs to maintain
+	MaxSize            int           `json:"max_size"`            // Maximum warm VMs
+	MaxTotal           int           `json:"max_total"`           // Hard cap on total VMs (warm + active)
+	IdleTimeout        time.Duration `json:"idle_timeout"`        // Reclaim warm VMs after idle
+	WarmupOnStart      bool          `json:"warmup_on_start"`     // Pre-boot VMs on startup
+	ReplenishInterval  time.Duration `json:"replenish_interval"`  // How often to check and replenish (default: 1s)
+	ReplenishBatch     int           `json:"replenish_batch"`     // Max VMs to create per replenish tick (default: 3)
 }
 
 // DefaultVMPoolConfig returns sensible defaults.
 func DefaultVMPoolConfig() VMPoolConfig {
 	return VMPoolConfig{
-		MinSize:       2,
-		MaxSize:       10,
-		MaxTotal:      50,
-		IdleTimeout:   5 * time.Minute,
-		WarmupOnStart: false,
+		MinSize:           2,
+		MaxSize:           10,
+		MaxTotal:          50,
+		IdleTimeout:       5 * time.Minute,
+		WarmupOnStart:     false,
+		ReplenishInterval: 1 * time.Second,
+		ReplenishBatch:    3,
 	}
 }
 
@@ -148,9 +152,21 @@ func (p *VMPool) warmup(ctx context.Context) {
 }
 
 // replenish maintains the minimum number of warm VMs.
+// Uses configurable ReplenishInterval (default 1s) and creates up to
+// ReplenishBatch VMs per tick (default 3) to recover faster from bursts.
 func (p *VMPool) replenish(ctx context.Context) {
 	defer close(p.done)
-	ticker := time.NewTicker(10 * time.Second)
+
+	interval := p.config.Pool.ReplenishInterval
+	if interval <= 0 {
+		interval = 1 * time.Second
+	}
+	batchSize := p.config.Pool.ReplenishBatch
+	if batchSize <= 0 {
+		batchSize = 3
+	}
+
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -167,23 +183,34 @@ func (p *VMPool) replenish(ctx context.Context) {
 				continue
 			}
 
-			// Boot one VM at a time to avoid thundering herd
-			id := fmt.Sprintf("warm_%d", time.Now().UnixNano())
-			vm, err := CreateVM(p.config, id, sandbox.InstanceConfig{
-				Image:   p.config.RootfsDir + "/base.ext4",
-				WorkDir: "/workspace",
-			})
-			if err != nil {
-				continue
+			// Create up to batchSize VMs per tick, capped by deficit and MaxTotal headroom.
+			toCreate := deficit
+			if toCreate > batchSize {
+				toCreate = batchSize
+			}
+			headroom := p.config.Pool.MaxTotal - total
+			if toCreate > headroom {
+				toCreate = headroom
 			}
 
-			p.mu.Lock()
-			if len(p.warm) < p.config.Pool.MaxSize {
-				p.warm = append(p.warm, vm)
-			} else {
-				go vm.Destroy(context.Background())
+			for i := 0; i < toCreate; i++ {
+				id := fmt.Sprintf("warm_%d_%d", time.Now().UnixNano(), i)
+				vm, err := CreateVM(p.config, id, sandbox.InstanceConfig{
+					Image:   p.config.RootfsDir + "/base.ext4",
+					WorkDir: "/workspace",
+				})
+				if err != nil {
+					break // stop batch on first failure
+				}
+
+				p.mu.Lock()
+				if len(p.warm) < p.config.Pool.MaxSize {
+					p.warm = append(p.warm, vm)
+				} else {
+					go vm.Destroy(context.Background())
+				}
+				p.mu.Unlock()
 			}
-			p.mu.Unlock()
 		}
 	}
 }

@@ -1,5 +1,5 @@
 # Runtime image for Node.js 20 isolated function execution
-# Build: docker build -t ghcr.io/everstack/runtime:nodejs20 -f Dockerfile.nodejs20 .
+# Build: docker build -t ghcr.io/everstacklabs/runtime:nodejs20 -f Dockerfile.nodejs20 .
 
 FROM node:20-alpine
 

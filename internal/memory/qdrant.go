@@ -90,7 +90,7 @@ func (s *QdrantStore) Close() error {
 
 // qdrantCollectionName builds a tenant-isolated Qdrant collection name.
 func qdrantCollectionName(tenantID, name string) string {
-	return fmt.Sprintf("mf_%s_%s", tenantID, name)
+	return fmt.Sprintf("evs_%s_%s", tenantID, name)
 }
 
 func (s *QdrantStore) CreateCollection(ctx context.Context, tenantID string, opts CollectionOptions) (*Collection, error) {
@@ -194,7 +194,7 @@ func (s *QdrantStore) ListCollections(ctx context.Context, tenantID string) ([]*
 		return nil, fmt.Errorf("qdrant: failed to list collections: %w", err)
 	}
 
-	prefix := fmt.Sprintf("mf_%s_", tenantID)
+	prefix := fmt.Sprintf("evs_%s_", tenantID)
 	var result []*Collection
 
 	for _, name := range names {

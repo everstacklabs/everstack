@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"net/http"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -34,9 +33,11 @@ type SandboxSessionContext struct {
 	PortExposureTLSEnabled  bool
 	PortExposureListenPort  string // e.g., "8443"; empty = default 80/443
 
-	// Web tool configuration (passed from agents.go)
-	BraveAPIKey string       // Brave Search API key (empty = web search disabled)
-	HTTPClient  *http.Client // Shared HTTP client for web tools
+	// Channel context — set when the session originates from a messaging
+	// platform. Used by the cron handler to configure channel notifications.
+	ChannelConfigID string
+	ChannelRef      string
+	ThreadRef       string
 
 	// portURLs tracks URLs from explicitly exposed sandbox ports.
 	// Written by sandbox_expose_port and sandbox_shell auto-expose;
@@ -107,13 +108,6 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 		&sandboxGrepHandler{ctx: ctx},
 		&sandboxGlobHandler{ctx: ctx},
 		&sandboxPatchHandler{ctx: ctx},
-		// Web fetch is always available (no API key needed)
-		newSandboxWebFetchHandler(ctx),
-	}
-
-	// Web search requires a Brave API key
-	if ctx.BraveAPIKey != "" {
-		handlers = append(handlers, newSandboxWebSearchHandler(ctx))
 	}
 
 	// If a repo is already configured on the session (from agent config / GitHub app
@@ -122,6 +116,15 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 	if strings.TrimSpace(ctx.Config.GitRepoURL) == "" {
 		handlers = append(handlers, &sandboxGitCloneHandler{ctx: ctx})
 	}
+
+	// Cron scheduling — always available when sandbox is enabled.
+	// Channel info is passed through so crons can notify the originating channel.
+	handlers = append(handlers, &SandboxCronHandler{
+		Ctx:             ctx,
+		ChannelConfigID: ctx.ChannelConfigID,
+		ChannelRef:      ctx.ChannelRef,
+		ThreadRef:       ctx.ThreadRef,
+	})
 
 	// Filter by configured tools if specified
 	if len(ctx.Config.Tools) > 0 {

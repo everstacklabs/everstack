@@ -20,7 +20,7 @@ func loadSecret() {
 	// Prefer config (server.yaml): server.security.api_key_hash_secret
 	secretVal = strings.TrimSpace(viper.GetString("server.security.api_key_hash_secret"))
 	if secretVal == "" {
-		secretVal = os.Getenv("MF_API_KEY_HASH_SECRET")
+		secretVal = os.Getenv("EVS_API_KEY_HASH_SECRET")
 	}
 }
 

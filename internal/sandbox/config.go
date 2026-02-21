@@ -27,6 +27,11 @@ type SandboxConfig struct {
 
 	// SSH toggle
 	SSHEnabled bool `json:"ssh_enabled"`
+
+	// KeepWarm keeps the sandbox alive between webhook/cron invocations.
+	// When true, the sandbox uses a longer idle timeout (DefaultKeepWarmIdleSecs)
+	// and is only reaped when no active triggers remain.
+	KeepWarm bool `json:"keep_warm"`
 }
 
 // defaultAllowedHosts is the set of package registries whitelisted by default.
@@ -183,6 +188,16 @@ type GlobalSandboxConfig struct {
 	// DataDir is the host-side directory for sandbox data (repo clones, snapshots).
 	// Defaults to /var/lib/everstack/sandboxes/
 	DataDir string `json:"data_dir"`
+
+	// MaxConcurrentCreates limits the number of sandbox creations running in
+	// parallel. Prevents system overload from burst traffic (e.g. 50 webhooks
+	// firing simultaneously). Default: 5.
+	MaxConcurrentCreates int `json:"max_concurrent_creates"`
+
+	// DefaultKeepWarmIdleSecs is the idle timeout for keep-warm sandboxes
+	// (those with active webhook/cron triggers). After this period of inactivity,
+	// the sandbox is eligible for reaping even if triggers exist. Default: 300 (5 min).
+	DefaultKeepWarmIdleSecs int `json:"default_keep_warm_idle_seconds"`
 }
 
 // DefaultGlobalSandboxConfig returns global config with safe defaults.
@@ -191,7 +206,7 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 		Enabled:                  false,
 		Backend:                  "docker",
 		MaxSandboxes:             50,
-		DefaultImage:             "everstack/sandbox:base",
+		DefaultImage:             "everstacklabs/sandbox:base",
 		MaxCPU:                   4.0,
 		MaxMemoryMB:              4096,
 		MaxDiskMB:                4096,
@@ -199,5 +214,7 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 		DefaultIdleRetentionSecs: 1 * 24 * 60 * 60,   // 1 day
 		MaxIdleRetentionSecs:     365 * 24 * 60 * 60,  // 1 year
 		DNSServers:               []string{"8.8.8.8", "1.1.1.1"},
+		MaxConcurrentCreates:     5,
+		DefaultKeepWarmIdleSecs: 300,
 	}
 }

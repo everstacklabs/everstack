@@ -409,9 +409,13 @@ type SandboxCronReadModel struct {
 	ErrorCount     int            `db:"error_count" json:"error_count"`
 	LastError      sql.NullString `db:"last_error" json:"last_error"`
 	AutoRecreate   bool           `db:"auto_recreate" json:"auto_recreate"`
-	SandboxConfig  []byte         `db:"sandbox_config" json:"sandbox_config"`
-	CreatedAt      string         `db:"created_at" json:"created_at"`
-	UpdatedAt      string         `db:"updated_at" json:"updated_at"`
+	SandboxConfig   []byte         `db:"sandbox_config" json:"sandbox_config"`
+	CreatedAt       string         `db:"created_at" json:"created_at"`
+	UpdatedAt       string         `db:"updated_at" json:"updated_at"`
+	ChannelConfigID sql.NullString `db:"channel_config_id" json:"channel_config_id,omitempty"`
+	ChannelRef      sql.NullString `db:"channel_ref" json:"channel_ref,omitempty"`
+	ThreadRef       sql.NullString `db:"thread_ref" json:"thread_ref,omitempty"`
+	NotifyMessage   sql.NullString `db:"notify_message" json:"notify_message,omitempty"`
 }
 
 // SandboxWebhookReadModel maps to everstack.sandbox_webhooks table.

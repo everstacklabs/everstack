@@ -14,6 +14,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"golang.org/x/sync/semaphore"
 )
 
 // SandboxManager is a process-level registry mapping sessions to sandbox instances.
@@ -40,19 +41,27 @@ type SandboxManager struct {
 
 	// GitHub App client for git operations (clone repos). Set via SetGitHubApp().
 	githubApp *github.App
+
+	// createSem limits concurrent sandbox creations to prevent system overload.
+	createSem *semaphore.Weighted
 }
 
 // NewManager creates a new SandboxManager with the given backend and global config.
 func NewManager(backend Backend, config GlobalSandboxConfig) *SandboxManager {
+	maxCreates := config.MaxConcurrentCreates
+	if maxCreates <= 0 {
+		maxCreates = 5
+	}
 	m := &SandboxManager{
 		backend:            backend,
 		globalConfig:       config,
 		instances:          make(map[string]*Instance),
 		instancesBySandbox: make(map[string]*Instance),
-		lazyGitClone:       envBool("MF_SANDBOX_GIT_LAZY_CLONE", true),
-		lazyGitClonePct:    envPercent("MF_SANDBOX_GIT_LAZY_CLONE_PERCENT", 100),
+		lazyGitClone:       envBool("EVS_SANDBOX_GIT_LAZY_CLONE", true),
+		lazyGitClonePct:    envPercent("EVS_SANDBOX_GIT_LAZY_CLONE_PERCENT", 100),
 		repoLocks:          make(map[string]*sync.Mutex),
 		eventCh:            make(chan eventEnvelope, 256),
+		createSem:          semaphore.NewWeighted(int64(maxCreates)),
 	}
 
 	m.restoreInstances()
@@ -72,7 +81,8 @@ func NewManager(backend Backend, config GlobalSandboxConfig) *SandboxManager {
 }
 
 // SetDB sets the database connection for persisting sandbox instance records.
-// Also syncs any previously restored in-memory instances to the DB.
+// Also syncs any previously restored in-memory instances to the DB and
+// proactively recreates keep-warm sandboxes that may have been lost.
 func (m *SandboxManager) SetDB(db *sqlx.DB) {
 	m.db = db
 	m.hydrateRestoredInstanceMetadataFromDB()
@@ -93,6 +103,87 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 	// TCP proxies exist for them after a restart. They'll be re-created when
 	// the agent calls sandbox_expose_port again.
 	m.closeStalePortMappings()
+
+	// Warm-on-boot: proactively recreate keep-warm sandboxes in the background.
+	go m.warmKeepAliveSandboxes()
+}
+
+// warmKeepAliveSandboxes queries the DB for sandboxes with active webhook/cron
+// triggers and ensures they are running. For Docker containers that survived
+// restart, it just sets the KeepWarm flag. For lost containers/VMs, it
+// recreates them in the background bounded by the creation semaphore.
+func (m *SandboxManager) warmKeepAliveSandboxes() {
+	if m.db == nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	type triggerRow struct {
+		ID        string          `db:"id"`
+		SessionID string          `db:"session_id"`
+		TenantID  string          `db:"tenant_id"`
+		Config    json.RawMessage `db:"config"`
+	}
+
+	const q = `
+		SELECT DISTINCT si.id, si.session_id, si.tenant_id, si.config
+		FROM everstack.sandbox_instances si
+		WHERE si.lifecycle_state IN ('running', 'stopped')
+		  AND (
+			EXISTS (SELECT 1 FROM everstack.sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.enabled AND w.auto_recreate)
+			OR EXISTS (SELECT 1 FROM everstack.sandbox_crons c WHERE c.sandbox_id = si.id AND c.enabled AND c.auto_recreate)
+		  )`
+
+	var rows []triggerRow
+	if err := m.db.SelectContext(ctx, &rows, q); err != nil {
+		logger.WithFields("error", err.Error()).
+			Warn("sandbox_manager: warm-on-boot query failed")
+		return
+	}
+
+	if len(rows) == 0 {
+		return
+	}
+
+	var needRecreate []triggerRow
+	m.mu.Lock()
+	for _, r := range rows {
+		if inst, ok := m.instancesBySandbox[r.ID]; ok {
+			// Container survived restart — just mark as keep-warm
+			inst.KeepWarm = true
+		} else {
+			needRecreate = append(needRecreate, r)
+		}
+	}
+	m.mu.Unlock()
+
+	if len(needRecreate) == 0 {
+		logger.WithFields("marked_warm", len(rows)).
+			Info("sandbox_manager: warm-on-boot complete (all containers survived)")
+		return
+	}
+
+	logger.WithFields("need_recreate", len(needRecreate), "survived", len(rows)-len(needRecreate)).
+		Info("sandbox_manager: warm-on-boot recreating lost keep-warm sandboxes")
+
+	for _, r := range needRecreate {
+		r := r
+		go func() {
+			recreateCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+
+			inst, err := m.GetOrRecreate(recreateCtx, r.SessionID, r.TenantID, r.Config)
+			if err != nil {
+				logger.WithFields("sandbox_id", r.ID, "session_id", r.SessionID, "error", err.Error()).
+					Warn("sandbox_manager: warm-on-boot failed to recreate sandbox")
+				return
+			}
+			logger.WithFields("sandbox_id", inst.ID, "session_id", r.SessionID).
+				Info("sandbox_manager: warm-on-boot recreated sandbox")
+		}()
+	}
 }
 
 // hydrateRestoredInstanceMetadataFromDB fills missing in-memory metadata for
@@ -107,10 +198,11 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		Name             string     `db:"name"`
 		LastUsedAt       *time.Time `db:"last_used_at"`
 		IdleRetentionSec int        `db:"idle_retention_secs"`
+		KeepWarm         bool       `db:"keep_warm"`
 	}
 
 	const q = `
-		SELECT COALESCE(name, '') AS name, last_used_at, COALESCE(idle_retention_secs, 0) AS idle_retention_secs
+		SELECT COALESCE(name, '') AS name, last_used_at, COALESCE(idle_retention_secs, 0) AS idle_retention_secs, COALESCE(keep_warm, false) AS keep_warm
 		FROM everstack.sandbox_instances
 		WHERE id = $1`
 
@@ -144,6 +236,9 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		}
 		if inst.IdleRetentionSecs == 0 && r.IdleRetentionSec > 0 {
 			inst.IdleRetentionSecs = r.IdleRetentionSec
+		}
+		if r.KeepWarm {
+			inst.KeepWarm = true
 		}
 	}
 }
@@ -220,7 +315,9 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 	}
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	// NOTE: Lock is released manually (not deferred) because we drop it before
+	// the expensive backend.Create call. All early-return paths below must
+	// explicitly call m.mu.Unlock().
 
 	// Double-check after acquiring write lock
 	if inst, ok := m.instances[sessionID]; ok && inst.Status == StatusRunning {
@@ -229,6 +326,7 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 		needsNetworkUpgrade := networkConfigChanged(inst, config)
 		if !needsGitUpgrade && !needsNetworkUpgrade {
 			inst.LastUsedAt = time.Now()
+			m.mu.Unlock()
 			return inst, nil
 		}
 	}
@@ -248,6 +346,7 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 
 	// Check global sandbox limit
 	if len(m.instances) >= m.globalConfig.MaxSandboxes {
+		m.mu.Unlock()
 		return nil, fmt.Errorf("sandbox limit reached (%d)", m.globalConfig.MaxSandboxes)
 	}
 
@@ -270,6 +369,7 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 			}
 		}
 		if !allowed {
+			m.mu.Unlock()
 			return nil, fmt.Errorf("image %q is not in the allowed images list", image)
 		}
 	}
@@ -309,9 +409,11 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 
 	// Git import: clone repo to host-side directory before container creation.
 	if config.GitRepoURL != "" && config.GitInstallationID <= 0 {
+		m.mu.Unlock()
 		return nil, fmt.Errorf("git_installation_id is required when git_repo_url is set")
 	}
 	if config.GitRepoURL != "" && m.backend.Name() != "docker" {
+		m.mu.Unlock()
 		return nil, ErrUnsupportedBackend
 	}
 	if config.GitRepoURL == "" {
@@ -337,6 +439,7 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 			repoHostPath, commitSHA, repoSizeBytes, cloneErr := m.cloneRepo(ctx, sandboxID, tenantID, config)
 			cloneDurationMs := time.Since(cloneStart).Milliseconds()
 			if cloneErr != nil {
+				m.mu.Unlock()
 				m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneFail, "Git clone failed", map[string]interface{}{
 					"error":             cloneErr.Error(),
 					"clone_duration_ms": cloneDurationMs,
@@ -358,11 +461,43 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 		}
 	}
 
+	// Reserve a slot with a pending placeholder so we can release the write lock
+	// before the expensive backend.Create call.
+	placeholder := &Instance{
+		ID:             sandboxID,
+		Status:         StatusPending,
+		LifecycleState: "pending",
+		Config:         instanceConfig,
+		CreatedAt:      time.Now(),
+	}
+	m.instances[sessionID] = placeholder
+	m.instancesBySandbox[sandboxID] = placeholder
+	m.mu.Unlock()
+
+	// Acquire creation semaphore to limit concurrent backend.Create calls.
+	if err := m.createSem.Acquire(ctx, 1); err != nil {
+		m.mu.Lock()
+		if cur, ok := m.instances[sessionID]; ok && cur == placeholder {
+			delete(m.instances, sessionID)
+			delete(m.instancesBySandbox, sandboxID)
+		}
+		m.mu.Unlock()
+		return nil, fmt.Errorf("sandbox creation cancelled: %w", err)
+	}
+
 	m.recordEvent(sandboxID, sessionID, tenantID, EventCreated, "Creating sandbox", map[string]interface{}{"image": image}, nil, "")
 
 	createStart := time.Now()
 	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
+	m.createSem.Release(1)
+
 	if err != nil {
+		m.mu.Lock()
+		if cur, ok := m.instances[sessionID]; ok && cur == placeholder {
+			delete(m.instances, sessionID)
+			delete(m.instancesBySandbox, sandboxID)
+		}
+		m.mu.Unlock()
 		m.recordEvent(sandboxID, sessionID, tenantID, EventError, "Failed to create sandbox", map[string]interface{}{"error": err.Error()}, nil, err.Error())
 		return nil, fmt.Errorf("failed to create sandbox: %w", err)
 	}
@@ -376,9 +511,14 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 	inst.GitRepoURL = instanceConfig.GitRepoURL
 	inst.GitBranch = instanceConfig.GitBranch
 	inst.GitCommitSHA = instanceConfig.GitCommitSHA
+	inst.KeepWarm = config.KeepWarm
 
+	// Re-acquire lock to replace the placeholder with the real instance.
+	m.mu.Lock()
 	m.instances[sessionID] = inst
 	m.instancesBySandbox[inst.ID] = inst
+	m.mu.Unlock()
+
 	m.persistInstance(inst)
 
 	m.recordEvent(sandboxID, sessionID, tenantID, EventReady, "Sandbox ready", map[string]interface{}{"image": image, "backend": inst.Backend}, &createDuration, "")
@@ -1015,9 +1155,9 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 	const q = `
 		INSERT INTO everstack.sandbox_instances
 			(id, session_id, tenant_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name,
-			 git_repo_url, git_branch, git_commit_sha, git_installation_id)
+			 git_repo_url, git_branch, git_commit_sha, git_installation_id, keep_warm)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-		        $14, $15, $16, $17)
+		        $14, $15, $16, $17, $18)
 		ON CONFLICT (id) DO UPDATE SET
 			status              = EXCLUDED.status,
 			container_id        = EXCLUDED.container_id,
@@ -1031,7 +1171,8 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 			git_repo_url        = EXCLUDED.git_repo_url,
 			git_branch          = EXCLUDED.git_branch,
 			git_commit_sha      = EXCLUDED.git_commit_sha,
-			git_installation_id = EXCLUDED.git_installation_id`
+			git_installation_id = EXCLUDED.git_installation_id,
+			keep_warm           = EXCLUDED.keep_warm`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1054,6 +1195,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		nullableString(strings.TrimSpace(inst.Config.GitBranch)),
 		nullableString(strings.TrimSpace(inst.Config.GitCommitSHA)),
 		nullableInt64(inst.Config.GitInstallationID),
+		inst.KeepWarm,
 	); err != nil {
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 			Warn("sandbox_manager: failed to persist instance to DB")
@@ -1162,7 +1304,7 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 		cfg.Image = row.Image
 	}
 
-	return &cfg, row.Image, nil
+	return &cfg, cfg.SessionID, nil
 }
 
 // AggregateStats collects resource usage stats from all running instances and
@@ -1203,6 +1345,9 @@ func (m *SandboxManager) AggregateStats(ctx context.Context) *ContainerStats {
 // calculated as LastUsedAt + IdleRetentionSecs. Instances with
 // IdleRetentionSecs == 0 never expire (pro/enterprise plans). Legacy
 // instances without idle retention fall back to the fixed ExpiresAt timestamp.
+//
+// Keep-warm sandboxes (KeepWarm=true) use DefaultKeepWarmIdleSecs as their
+// idle timeout and are skipped entirely when they still have active triggers.
 func (m *SandboxManager) GetExpiredInstances() []string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -1219,6 +1364,28 @@ func (m *SandboxManager) GetExpiredInstances() []string {
 		if inst.Status != StatusRunning {
 			continue
 		}
+
+		// Keep-warm sandboxes get a longer idle window and are skipped when
+		// active triggers still exist.
+		if inst.KeepWarm {
+			keepWarmSecs := m.globalConfig.DefaultKeepWarmIdleSecs
+			if keepWarmSecs <= 0 {
+				keepWarmSecs = 300
+			}
+			if !inst.LastUsedAt.IsZero() {
+				deadline := inst.LastUsedAt.Add(time.Duration(keepWarmSecs) * time.Second)
+				if now.Before(deadline) {
+					continue // still within keep-warm window
+				}
+			}
+			// Past keep-warm window — check if triggers are still active
+			if m.hasActiveTriggers(inst.ID) {
+				continue // triggers exist, keep alive
+			}
+			expired = append(expired, sessionID)
+			continue
+		}
+
 		if inst.IdleRetentionSecs == 0 {
 			// No expiration — sandbox lives until manually destroyed.
 			continue
@@ -1234,6 +1401,31 @@ func (m *SandboxManager) GetExpiredInstances() []string {
 		}
 	}
 	return expired
+}
+
+// hasActiveTriggers returns true when the sandbox has at least one enabled
+// webhook or cron with auto_recreate. Uses a single batched DB query.
+// Called under m.mu.RLock, so must not acquire the write lock.
+func (m *SandboxManager) hasActiveTriggers(sandboxID string) bool {
+	if m.db == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	var count int
+	const q = `
+		SELECT COUNT(*) FROM (
+			SELECT 1 FROM everstack.sandbox_webhooks
+			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
+			UNION ALL
+			SELECT 1 FROM everstack.sandbox_crons
+			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
+		) t`
+	if err := m.db.GetContext(ctx, &count, q, sandboxID); err != nil {
+		return false
+	}
+	return count > 0
 }
 
 // ============================================================================
@@ -1528,12 +1720,21 @@ func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string
 
 // GetOrRecreate returns a running sandbox or recreates it from saved config.
 // Used by cron scheduler and webhook router for auto_recreate mode.
+// Sandboxes created through this path are automatically marked as keep-warm
+// since they are bound to active triggers.
 func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID string, savedConfig json.RawMessage) (*Instance, error) {
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
 	m.mu.RUnlock()
 
 	if ok && inst.Status == StatusRunning {
+		// Ensure keep-warm flag is set on already-running sandboxes that are
+		// being accessed through trigger auto-recreate path.
+		if !inst.KeepWarm {
+			m.mu.Lock()
+			inst.KeepWarm = true
+			m.mu.Unlock()
+		}
 		m.touchLastUsed(sessionID)
 		return inst, nil
 	}
@@ -1557,6 +1758,7 @@ func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID 
 		GitRepoURL:        cfg.GitRepoURL,
 		GitBranch:         cfg.GitBranch,
 		GitInstallationID: cfg.GitInstallationID,
+		KeepWarm:          true, // auto-recreate sandboxes are always keep-warm
 	}
 
 	return m.GetOrCreate(ctx, sessionID, tenantID, sandboxCfg)

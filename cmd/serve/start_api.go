@@ -19,10 +19,15 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	agentdeploy "github.com/everstacklabs/everstack/internal/agents/deployment"
+	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
 	"github.com/everstacklabs/everstack/internal/api"
 	agents "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
 	catalog "github.com/everstacklabs/everstack/internal/api/grpc/catalog/v1"
+	channelssvc "github.com/everstacklabs/everstack/internal/api/grpc/channels/v1"
 	configsvc "github.com/everstacklabs/everstack/internal/api/grpc/config/v1"
 	events "github.com/everstacklabs/everstack/internal/api/grpc/events/v1"
 	everstackv1 "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
@@ -38,6 +43,11 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	channelpkg "github.com/everstacklabs/everstack/internal/channels"
+	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
+	slackpkg "github.com/everstacklabs/everstack/internal/channels/slack"
+	telegrampkg "github.com/everstacklabs/everstack/internal/channels/telegram"
+	"github.com/everstacklabs/everstack/internal/commands"
 	catalogCmdHandler "github.com/everstacklabs/everstack/internal/commands/handlers/catalog"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -208,7 +218,7 @@ func buildDirectExportConfig(config *validator.Config) telemetry.DirectExportCon
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, error) {
 	// Require API key hash secret
 	if !apikeylib.SecretPresent() {
-		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret or MF_API_KEY_HASH_SECRET")
+		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret or EVS_API_KEY_HASH_SECRET")
 	}
 
 	// Load services config early so bypass policies are available in global viper
@@ -429,7 +439,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Use the same secret as API key hashing (already loaded by viper)
 	apiKeySecret := apikeylib.GetSecret()
 	if apiKeySecret == "" {
-		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret in config or MF_API_KEY_HASH_SECRET env var")
+		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret in config or EVS_API_KEY_HASH_SECRET env var")
 	}
 
 	// Initialize catalog service BEFORE gateway creation for model/provider validation
@@ -476,7 +486,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
-	var userInputHandler, stopTurnHandler http.Handler
+	var userInputHandler, stopTurnHandler, agentCapabilitiesHandler http.Handler
+	var deployInvokeHandler, deployStreamHandler http.Handler
+	var triggerWebhookRouteHandler http.Handler
 	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
 	})
@@ -558,6 +570,43 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			h.ServeHTTP(w, r)
 		} else {
 			http.Error(w, `{"error":"agent session manager not available"}`, http.StatusServiceUnavailable)
+		}
+	}).Methods("POST")
+	// Agent capabilities endpoint — registered directly for admin UI compatibility.
+	router.HandleFunc("/v1/agents/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		if h := agentCapabilitiesHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"web_search_available":false}`))
+		}
+	}).Methods("GET")
+
+	// Agent deployment invoke endpoints — registered before api.NewAPI() so they
+	// take precedence over the /v1 gRPC-gateway catch-all. These use their own
+	// Bearer-token auth (deployment API keys), not admin API keys.
+	router.HandleFunc("/v1/deploy/{agent_id}/invoke", func(w http.ResponseWriter, r *http.Request) {
+		if h := deployInvokeHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			http.Error(w, `{"error":"agent deployment handler not available"}`, http.StatusServiceUnavailable)
+		}
+	}).Methods("POST", "OPTIONS")
+	router.HandleFunc("/v1/deploy/{agent_id}/stream", func(w http.ResponseWriter, r *http.Request) {
+		if h := deployStreamHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			http.Error(w, `{"error":"agent deployment handler not available"}`, http.StatusServiceUnavailable)
+		}
+	}).Methods("POST", "OPTIONS")
+
+	// Agent trigger webhook endpoint — registered before api.NewAPI() so it
+	// takes precedence over the /v1 gRPC-gateway catch-all. Uses HMAC auth.
+	router.HandleFunc("/v1/triggers/webhook/{path}", func(w http.ResponseWriter, r *http.Request) {
+		if h := triggerWebhookRouteHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			http.Error(w, `{"error":"trigger webhook handler not available"}`, http.StatusServiceUnavailable)
 		}
 	}).Methods("POST")
 
@@ -909,9 +958,72 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(), gwServer.GetRouter(), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
 
+	// Initialize persistent agent memory store
+	if agentsDB != nil {
+		agentMemStore := agentmem.NewPostgresStore(agentsDB)
+		agentsServer.SetAgentMemoryStore(agentMemStore)
+		logger.Info("agent memory: persistent memory store initialized")
+	}
+
+	// Initialize branch store for persisting full conversation traces
+	if agentsDB != nil {
+		branchStore := agentrt.NewBranchStore(agentsDB)
+		agentsServer.SetBranchStore(branchStore)
+		logger.Info("agent branches: branch store initialized")
+	}
+
+	// Initialize agent deployment store, invoker, and HTTP invoke handlers
+	if agentsDB != nil {
+		deployStore := agentdeploy.NewPostgresStore(agentsDB)
+		agentsServer.SetDeploymentStore(deployStore)
+		var cmdBus commands.CommandBus
+		var qryBus query.QueryBus
+		if agentsCqrsSystem != nil {
+			cmdBus = agentsCqrsSystem.CommandBus
+			qryBus = agentsCqrsSystem.QueryBus
+		}
+		deployInvoker := agentdeploy.NewInvoker(agentsServer.GetSessionManager(), cmdBus, qryBus)
+		dh := agentdeploy.NewHandler(deployStore, deployInvoker)
+		deployInvokeHandler = http.HandlerFunc(dh.HandleInvoke)
+		deployStreamHandler = http.HandlerFunc(dh.HandleStream)
+		logger.Info("agent deployments: invoke endpoints wired at /v1/deploy/{agent_id}/invoke|stream")
+	}
+
+	// Initialize agent trigger store, executor, scheduler, webhook handler, event subscriber
+	if agentsDB != nil {
+		triggerStore := agenttrigger.NewPostgresStore(agentsDB)
+		agentsServer.SetTriggerStore(triggerStore)
+
+		var triggerCmdBus commands.CommandBus
+		var triggerQryBus query.QueryBus
+		if agentsCqrsSystem != nil {
+			triggerCmdBus = agentsCqrsSystem.CommandBus
+			triggerQryBus = agentsCqrsSystem.QueryBus
+		}
+		triggerExecutor := agenttrigger.NewExecutor(triggerStore, agentsServer.GetSessionManager(), triggerCmdBus, triggerQryBus)
+		agentsServer.SetTriggerExecutor(triggerExecutor)
+
+		// Cron scheduler
+		triggerScheduler := agenttrigger.NewScheduler(triggerStore, triggerExecutor, agentsDB)
+		go triggerScheduler.Start(ctx)
+
+		// Webhook handler
+		triggerWebhookHandler := agenttrigger.NewWebhookHandler(triggerStore, triggerExecutor)
+		triggerWebhookRouteHandler = http.HandlerFunc(triggerWebhookHandler.Handle)
+
+		// Event subscriber
+		if agentsCqrsSystem != nil && agentsCqrsSystem.EventBus != nil {
+			triggerEventSub := agenttrigger.NewEventSubscriber(triggerStore, triggerExecutor, agentsCqrsSystem.EventBus)
+			triggerEventSub.Start(ctx)
+		}
+
+		logger.Info("agent triggers: scheduler, webhook handler, and event subscriber initialized")
+	}
+
 	// Wire user input (ask_user) HTTP handler (pre-registered on router before /v1 middleware chain)
 	userInputHandler = http.HandlerFunc(agentsServer.HandleSubmitUserInputHTTP)
 	stopTurnHandler = http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP)
+	agentCapabilitiesHandler = http.HandlerFunc(agentsServer.HandleAgentCapabilitiesHTTP)
 
 	// Initialize sandbox backend if Docker or Kubernetes is available
 	var sandboxCronScheduler *sandbox.CronScheduler
@@ -1018,9 +1130,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			var ghApp *ghpkg.App
 
 			// Legacy static app credentials (optional). Manifest mode does not need these env vars.
-			ghAppID := os.Getenv("MF_GITHUB_APP_ID")
-			ghPrivateKey := os.Getenv("MF_GITHUB_APP_PRIVATE_KEY")
-			ghWebhookSecret := os.Getenv("MF_GITHUB_WEBHOOK_SECRET")
+			ghAppID := os.Getenv("EVS_GITHUB_APP_ID")
+			ghPrivateKey := os.Getenv("EVS_GITHUB_APP_PRIVATE_KEY")
+			ghWebhookSecret := os.Getenv("EVS_GITHUB_WEBHOOK_SECRET")
 			if ghAppID != "" && ghPrivateKey != "" && ghWebhookSecret != "" {
 				appID := int64(0)
 				if _, err := fmt.Sscanf(ghAppID, "%d", &appID); err == nil && appID > 0 {
@@ -1035,7 +1147,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 						logger.WithFields("app_id", appID).Info("github: legacy static app credentials loaded")
 					}
 				} else {
-					logger.Warnf("github: invalid MF_GITHUB_APP_ID: %s", ghAppID)
+					logger.Warnf("github: invalid EVS_GITHUB_APP_ID: %s", ghAppID)
 				}
 			}
 
@@ -1084,10 +1196,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 
 				// 2. Env vars override YAML
-				if v := os.Getenv("MF_SSH_LISTEN_ADDR"); v != "" {
+				if v := os.Getenv("EVS_SSH_LISTEN_ADDR"); v != "" {
 					sshListenAddr = v
 				}
-				if v := os.Getenv("MF_SSH_HOST"); v != "" {
+				if v := os.Getenv("EVS_SSH_HOST"); v != "" {
 					sshHost = v
 				}
 
@@ -1257,10 +1369,47 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
-	// Register graceful shutdown for agent sessions, sandboxes, and cron scheduler
+	// ─── Channel Connectors (Discord, Slack, Telegram) ──────────────
+	var channelMgr *channelpkg.ChannelManager
+	if agentsDB != nil {
+		channelStore := channelpkg.NewPostgresStore(agentsDB)
+		hostName, _ := os.Hostname()
+		agentLister := channelpkg.NewDBAgentLister(agentsDB)
+		dispatcher := channelpkg.NewAgentDispatcher(agentLister, agentsDB)
+		channelMgr = channelpkg.NewChannelManager(channelStore, agentsServer, agentsDB, hostName, nil, dispatcher, agentLister)
+
+		// Register platform connector factories
+		channelMgr.RegisterFactory(channelpkg.PlatformDiscord, discordpkg.Factory)
+		channelMgr.RegisterFactory(channelpkg.PlatformSlack, slackpkg.Factory)
+		channelMgr.RegisterFactory(channelpkg.PlatformTelegram, telegrampkg.Factory)
+
+		// Start connectors in background
+		go func() {
+			if err := channelMgr.Start(ctx); err != nil {
+				logger.WithError(err).Error("channels: failed to start channel manager")
+			}
+		}()
+
+		// Register gRPC service
+		channelsServer := channelssvc.CreateServer(ctx, channelStore, channelMgr)
+		if err := apis.RegisterService(ctx, channelsServer); err != nil {
+			logger.WithError(err).Warn("channels: failed to register channels service")
+		}
+		logger.Info("channels: channel manager and gRPC service initialized")
+
+		// Wire cron scheduler → channel manager for notifications
+		if sandboxCronScheduler != nil {
+			sandboxCronScheduler.SetNotifier(channelMgr)
+		}
+	}
+
+	// Register graceful shutdown for agent sessions, sandboxes, channels, and cron scheduler
 	if mgr := agentsServer.GetSessionManager(); mgr != nil {
 		origShutdown := mgr.GracefulShutdown
 		globalAgentsShutdown = func(shutdownCtx context.Context) error {
+			if channelMgr != nil {
+				_ = channelMgr.Stop(shutdownCtx)
+			}
 			if sandboxCronScheduler != nil {
 				sandboxCronScheduler.Stop()
 			}
@@ -1501,7 +1650,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist
-	// or MF_UI_DIST if provided, with index.html fallback for client routes.
+	// or EVS_UI_DIST if provided, with index.html fallback for client routes.
 
 	// Initialize rate limit monitoring with provider catalog
 	if cat, err := ratelimit.NewCatalogFromDefaults(); err == nil {
@@ -1620,11 +1769,11 @@ func getEnvOrDefault(key, defaultVal string) string {
 }
 
 // resolveSandboxDataDir returns a writable sandbox data directory.
-// If MF_SANDBOX_DATA_DIR is set, it must be writable.
+// If EVS_SANDBOX_DATA_DIR is set, it must be writable.
 // If not set, it falls back from /var/lib/everstack/sandboxes to a temp dir for local dev.
 func resolveSandboxDataDir() (string, error) {
 	const defaultDir = "/var/lib/everstack/sandboxes"
-	configuredDir := strings.TrimSpace(os.Getenv("MF_SANDBOX_DATA_DIR"))
+	configuredDir := strings.TrimSpace(os.Getenv("EVS_SANDBOX_DATA_DIR"))
 	dir := configuredDir
 	if dir == "" {
 		dir = defaultDir
@@ -1661,12 +1810,12 @@ func resolveSandboxDataDir() (string, error) {
 	if err := ensureWritable(dir); err == nil {
 		return dir, nil
 	} else if configuredDir != "" {
-		return "", fmt.Errorf("sandbox data dir unavailable (%s): %w. Set MF_SANDBOX_DATA_DIR to a writable directory", dir, err)
+		return "", fmt.Errorf("sandbox data dir unavailable (%s): %w. Set EVS_SANDBOX_DATA_DIR to a writable directory", dir, err)
 	}
 
 	fallback := filepath.Join(os.TempDir(), "everstack", "sandboxes")
 	if err := ensureWritable(fallback); err != nil {
-		return "", fmt.Errorf("sandbox data dir unavailable (%s) and fallback failed (%s): %w. Set MF_SANDBOX_DATA_DIR to a writable directory", dir, fallback, err)
+		return "", fmt.Errorf("sandbox data dir unavailable (%s) and fallback failed (%s): %w. Set EVS_SANDBOX_DATA_DIR to a writable directory", dir, fallback, err)
 	}
 
 	logger.WithFields("from", dir, "to", fallback).
@@ -1676,14 +1825,14 @@ func resolveSandboxDataDir() (string, error) {
 
 // initSandboxManager creates a sandbox manager backed by Docker or Kubernetes.
 // If cfg is non-nil and enabled, the YAML features.sandbox config is used.
-// Otherwise, falls back to env vars (MF_SANDBOX_BACKEND, etc.) for backward compat.
+// Otherwise, falls back to env vars (EVS_SANDBOX_BACKEND, etc.) for backward compat.
 // Returns nil if the selected backend is not available.
 func initSandboxManager(cfg *validator.SandboxFeaturesConfig) *sandbox.SandboxManager {
 	// Determine backend type: YAML config takes precedence, then env var, then default "docker".
 	backendType := "docker"
 	if cfg != nil && cfg.Backend != "" {
 		backendType = cfg.Backend
-	} else if v := os.Getenv("MF_SANDBOX_BACKEND"); v != "" {
+	} else if v := os.Getenv("EVS_SANDBOX_BACKEND"); v != "" {
 		backendType = v
 	}
 
@@ -1698,13 +1847,13 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig) *sandbox.SandboxMa
 		// YAML config takes precedence, then env vars
 		if cfg != nil && cfg.Kubernetes.Kubeconfig != "" {
 			k8sCfg.Kubeconfig = cfg.Kubernetes.Kubeconfig
-		} else if v := os.Getenv("MF_SANDBOX_KUBECONFIG"); v != "" {
+		} else if v := os.Getenv("EVS_SANDBOX_KUBECONFIG"); v != "" {
 			k8sCfg.Kubeconfig = v
 		}
 		if cfg != nil && cfg.Kubernetes.Namespace != "" {
 			k8sCfg.Namespace = cfg.Kubernetes.Namespace
 		} else {
-			k8sCfg.Namespace = getEnvOrDefault("MF_SANDBOX_K8S_NAMESPACE", "everstack-sandboxes")
+			k8sCfg.Namespace = getEnvOrDefault("EVS_SANDBOX_K8S_NAMESPACE", "everstack-sandboxes")
 		}
 		if cfg != nil && cfg.Kubernetes.ImagePullPolicy != "" {
 			k8sCfg.ImagePullPolicy = cfg.Kubernetes.ImagePullPolicy
@@ -1742,7 +1891,7 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig) *sandbox.SandboxMa
 	globalCfg := sandbox.DefaultGlobalSandboxConfig()
 	globalCfg.Enabled = true
 	globalCfg.Backend = backendType
-	if dataDir := strings.TrimSpace(os.Getenv("MF_SANDBOX_DATA_DIR")); dataDir != "" {
+	if dataDir := strings.TrimSpace(os.Getenv("EVS_SANDBOX_DATA_DIR")); dataDir != "" {
 		globalCfg.DataDir = dataDir
 	}
 
@@ -1767,6 +1916,12 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig) *sandbox.SandboxMa
 		}
 		if len(cfg.DNSServers) > 0 {
 			globalCfg.DNSServers = cfg.DNSServers
+		}
+		if cfg.DefaultKeepWarmIdleSecs > 0 {
+			globalCfg.DefaultKeepWarmIdleSecs = cfg.DefaultKeepWarmIdleSecs
+		}
+		if cfg.MaxConcurrentCreates > 0 {
+			globalCfg.MaxConcurrentCreates = cfg.MaxConcurrentCreates
 		}
 	}
 

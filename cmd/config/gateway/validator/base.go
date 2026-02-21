@@ -73,7 +73,7 @@ func IsRemoteURL(path string) bool {
 
 // fetchRemoteConfig fetches configuration from a remote URL with optional bearer token authentication.
 // It supports retry logic with exponential backoff and validates TLS certificates.
-// The bearer token is read from the MF_CONFIG_AUTH_TOKEN environment variable.
+// The bearer token is read from the EVS_CONFIG_AUTH_TOKEN environment variable.
 func fetchRemoteConfig(configURL string) ([]byte, error) {
 	// Validate URL scheme - only allow http/https for security
 	parsedURL, err := url.Parse(configURL)
@@ -120,7 +120,7 @@ func doFetchRemoteConfig(client *http.Client, configURL string) ([]byte, error) 
 	}
 
 	// Add bearer token authentication if provided
-	if token := os.Getenv("MF_CONFIG_AUTH_TOKEN"); token != "" {
+	if token := os.Getenv("EVS_CONFIG_AUTH_TOKEN"); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
@@ -180,7 +180,7 @@ func redactURLAuth(rawURL string) string {
 // It supports:
 // - Local file paths (e.g., "/app/config/gateway.yaml")
 // - Remote URLs (e.g., "https://example.com/config.yaml")
-// - Bearer token authentication via MF_CONFIG_AUTH_TOKEN environment variable
+// - Bearer token authentication via EVS_CONFIG_AUTH_TOKEN environment variable
 func LoadConfig(configPath string) (*Config, error) {
 	var data []byte
 	var err error
@@ -207,10 +207,10 @@ func LoadConfig(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("failed to expand environment variables in config: %w", err)
 	}
 
-	// Parse expanded YAML with isolated Viper that still honors MF_* overrides
+	// Parse expanded YAML with isolated Viper that still honors EVS_* overrides
 	v := viper.New()
 	v.SetConfigType("yaml")
-	v.SetEnvPrefix("MF")
+	v.SetEnvPrefix("EVS")
 	v.AutomaticEnv()
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	if err := v.ReadConfig(strings.NewReader(expanded)); err != nil {

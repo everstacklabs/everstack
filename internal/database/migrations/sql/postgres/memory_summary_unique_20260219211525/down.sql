@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS everstack.idx_agent_memories_unique_session_summary;

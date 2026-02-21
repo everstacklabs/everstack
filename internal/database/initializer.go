@@ -6,14 +6,17 @@ import (
 	"os"
 	"strings"
 
+	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/database/dialect"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
-	"github.com/jmoiron/sqlx"
 )
 
 // Environment variable names for database DSN overrides
-const ()
+const (
+	EnvPostgresDSN   = "EVS_POSTGRES_DSN"
+	EnvClickHouseDSN = "EVS_CLICKHOUSE_DSN"
+)
 
 // getPostgresDSN returns the Postgres DSN, preferring environment variable over config
 func getPostgresDSN(cfg *validator.Config) string {

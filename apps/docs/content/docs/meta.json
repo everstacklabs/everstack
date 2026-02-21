@@ -1,0 +1,8 @@
+{
+  "pages": [
+    "documentation",
+    "deployment",
+    "api-reference",
+    "cli"
+  ]
+}

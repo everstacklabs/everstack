@@ -13,6 +13,7 @@ import {
     steerSession,
     listReviews,
     submitReview,
+    getAgentCapabilities,
     type ListAgentsParams,
     type CreateAgentParams,
     type UpdateAgentParams,
@@ -24,6 +25,7 @@ import {
     type AgentDefinition,
     type AgentSession,
     type ApprovalReview,
+    type AgentCapabilities,
     ApprovalReviewStatus,
     AgentMode,
     SessionStatus,
@@ -45,6 +47,7 @@ import { useAgentSessionStore, type ToolResultCacheEntry } from '@/stores/agent-
 const AGENTS_QUERY_KEY = ['agents']
 const SESSIONS_QUERY_KEY = ['agent-sessions']
 const REVIEWS_QUERY_KEY = ['agent-reviews']
+const CAPABILITIES_QUERY_KEY = ['agent-capabilities']
 
 function useOrganizationId(): string {
     const { data: session } = useSession()
@@ -74,12 +77,11 @@ export function useAgents(params: Omit<ListAgentsParams, 'tenantId'> = {}): UseQ
             })
             return response.agents ?? []
         },
-        enabled: !!orgId,
+        enabled: true,
         refetchOnWindowFocus: false,
-        refetchOnMount: false,
+        refetchOnMount: true,
         staleTime: 30_000,
-        retry: false,
-        retryOnMount: false,
+        retry: 1,
     })
 }
 
@@ -98,6 +100,17 @@ export function useAgent(id: string): UseQueryResult<AgentDefinition | undefined
         refetchOnMount: true,
         staleTime: 30_000,
         retry: false,
+    })
+}
+
+// ─── Agent Capabilities ─────────────────────────────────────────────
+
+export function useAgentCapabilities(): UseQueryResult<AgentCapabilities, Error> {
+    return useQuery({
+        queryKey: CAPABILITIES_QUERY_KEY,
+        queryFn: getAgentCapabilities,
+        staleTime: 5 * 60 * 1000,
+        refetchOnWindowFocus: false,
     })
 }
 
@@ -189,8 +202,25 @@ export function useSession_(id: string): UseQueryResult<AgentSession | undefined
             query.refetch()
         }, 1000)
         return () => clearInterval(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [turnsIncomplete])
+
+    // Poll for updates on active sessions (running, waiting_for_input, etc.)
+    // that aren't streaming via SSE. This covers channel sessions where the
+    // runner goes idle between turns (Discord/Slack messages arrive externally).
+    const isActive = session != null && session.status !== SessionStatus.COMPLETED
+        && session.status !== SessionStatus.FAILED && session.status !== SessionStatus.CANCELLED
+    const storeEntry = useAgentSessionStore((s) => s.sessions[id])
+    const isStreaming = storeEntry?.isStreaming ?? false
+
+    useEffect(() => {
+        if (!isActive || isStreaming) return
+        const timer = setInterval(() => {
+            query.refetch()
+        }, 3000)
+        return () => clearInterval(timer)
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isActive, isStreaming])
 
     return query
 }
@@ -338,17 +368,21 @@ export function useSessionEvents(sessionId: string, sessionStatus?: number) {
     const toolResultsCache = entry?.toolResultsCache ?? EMPTY_CACHE
     const exposedURLs = entry?.exposedURLs ?? EMPTY_URLS
 
-    // Auto-subscribe when session is RUNNING — no cleanup (connection lives in store)
-    const isSessionRunning = sessionStatus === SessionStatus.RUNNING
+    // Auto-subscribe for active sessions (running or waiting for input).
+    // Channel sessions spend most time in WAITING_FOR_INPUT between turns,
+    // but a new Discord/Slack message can re-launch them at any time.
+    const isSessionActive = sessionStatus === SessionStatus.RUNNING
+        || sessionStatus === SessionStatus.WAITING_FOR_INPUT
+        || sessionStatus === SessionStatus.WAITING_FOR_APPROVAL
     useEffect(() => {
-        if (!isSessionRunning || !sessionId) return
+        if (!isSessionActive || !sessionId) return
         useAgentSessionStore.getState().subscribe(sessionId, sessionStatus!, queryClient)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isSessionRunning, sessionId])
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isSessionActive, sessionId])
 
-    const startTurn = useCallback(async (userInput: string) => {
+    const startTurn = useCallback(async (userInput: string, options?: { enableWebSearch?: boolean }) => {
         if (!sessionId || !orgId) return
-        await useAgentSessionStore.getState().startTurn(sessionId, orgId, userInput, queryClient)
+        await useAgentSessionStore.getState().startTurn(sessionId, orgId, userInput, queryClient, options)
     }, [sessionId, orgId, queryClient])
 
     const stopStream = useCallback(() => {

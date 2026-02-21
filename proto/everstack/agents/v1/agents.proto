@@ -66,6 +66,7 @@ message AgentDefinition {
   optional string working_directory = 19;
   optional string mention_alias = 20;
   AgentExecutionPolicy execution_policy = 21;
+  optional AgentMemoryConfig memory_config = 22;
 }
 
 // AgentSession is an execution instance of an agent.
@@ -137,6 +138,7 @@ message CreateAgentRequest {
   optional string working_directory = 15;
   optional string mention_alias = 16;
   AgentExecutionPolicy execution_policy = 17;
+  optional AgentMemoryConfig memory_config = 18;
 }
 
 message CreateAgentResponse {
@@ -186,6 +188,7 @@ message UpdateAgentRequest {
   optional string working_directory = 17;
   optional string mention_alias = 18;
   AgentExecutionPolicy execution_policy = 19;
+  optional AgentMemoryConfig memory_config = 20;
 }
 
 message UpdateAgentResponse {
@@ -298,6 +301,7 @@ message RunTurnStreamRequest {
   string session_id = 2;
   string user_input = 3;
   bool enable_streaming = 4;
+  bool enable_web_search = 5;
 }
 
 message AgentEvent {
@@ -1188,4 +1192,363 @@ message GetSandboxSSHInfoResponse {
   string host = 3;
   int32 port = 4;
   string host_fingerprint = 5;
+}
+
+// --- Persistent Agent Memory ---
+
+// AgentMemoryConfig configures persistent memory for an agent.
+message AgentMemoryConfig {
+  bool enabled = 1;
+  string scope = 2;              // "agent" | "user" | "global"
+  bool auto_retrieve = 3;
+  int32 auto_retrieve_top_k = 4; // default: 10
+  bool auto_extract = 5;
+}
+
+// AgentMemoryEntry represents a single persistent memory entry.
+message AgentMemoryEntry {
+  string id = 1;
+  string agent_id = 2;
+  string tenant_id = 3;
+  string memory_type = 4;       // fact | instruction | session_summary | document
+  string content = 5;
+  optional string fact_key = 6;
+  float confidence = 7;
+  string source = 8;            // auto_extracted | user_explicit | tool_stored | consolidation
+  string scope = 9;
+  optional string user_id = 10;
+  int32 access_count = 11;
+  bool is_active = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp updated_at = 14;
+  optional string source_session_id = 15;
+  optional int32 source_turn_number = 16;
+  optional string superseded_by = 17;
+  optional google.protobuf.Timestamp last_accessed_at = 18;
+}
+
+message ListAgentMemoriesRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+  optional string memory_type = 3;
+  optional string scope = 4;
+  optional bool active_only = 5;
+  optional int32 limit = 6;
+  optional int32 offset = 7;
+}
+
+message ListAgentMemoriesResponse {
+  repeated AgentMemoryEntry memories = 1;
+  int32 total = 2;
+}
+
+message CreateAgentMemoryRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+  string memory_type = 3;
+  string content = 4;
+  optional string fact_key = 5;
+  float confidence = 6;
+  string scope = 7;
+}
+
+message CreateAgentMemoryResponse {
+  AgentMemoryEntry memory = 1;
+}
+
+message UpdateAgentMemoryRequest {
+  string tenant_id = 1;
+  string memory_id = 2;
+  string content = 3;
+  optional string fact_key = 4;
+  float confidence = 5;
+}
+
+message UpdateAgentMemoryResponse {
+  AgentMemoryEntry memory = 1;
+}
+
+message DeactivateAgentMemoryRequest {
+  string tenant_id = 1;
+  string memory_id = 2;
+}
+
+message DeactivateAgentMemoryResponse {
+  bool success = 1;
+}
+
+message DeleteAgentMemoryRequest {
+  string tenant_id = 1;
+  string memory_id = 2;
+}
+
+message DeleteAgentMemoryResponse {
+  bool success = 1;
+}
+
+// ─── Agent Deployments (Agent-as-API) ──────────────────────────────
+
+message AgentDeployment {
+  string id = 1;
+  string tenant_id = 2;
+  string agent_id = 3;
+  string name = 4;
+  int32 version = 5;
+  string status = 6;
+  string description = 7;
+  string changelog = 8;
+  int32 rate_limit_rpm = 9;
+  int32 max_concurrent_sessions = 10;
+  int32 max_turns_per_session = 11;
+  int32 session_timeout_seconds = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp updated_at = 14;
+  string deployed_by = 15;
+  bool disable_session_tracking = 16;  // when true, API invocations do NOT create agent_sessions entries
+}
+
+message DeploymentKey {
+  string id = 1;
+  string deployment_id = 2;
+  string name = 3;
+  string key_prefix = 4;
+  bool is_active = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  google.protobuf.Timestamp last_used_at = 7;
+  google.protobuf.Timestamp created_at = 8;
+}
+
+message DeploymentInvocation {
+  string id = 1;
+  string deployment_id = 2;
+  string status = 3;
+  int32 turns = 4;
+  int32 prompt_tokens = 5;
+  int32 completion_tokens = 6;
+  int32 duration_ms = 7;
+  string error_message = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp completed_at = 10;
+}
+
+// Deploy Agent
+message DeployAgentRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+  string name = 3;
+  string description = 4;
+  string changelog = 5;
+  int32 rate_limit_rpm = 6;
+  int32 max_concurrent_sessions = 7;
+  int32 max_turns_per_session = 8;
+  int32 session_timeout_seconds = 9;
+  bool disable_session_tracking = 10;  // when true, API invocations are private (no agent_sessions entries)
+}
+message DeployAgentResponse {
+  AgentDeployment deployment = 1;
+}
+
+// List Deployments
+message ListDeploymentsRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+  int32 limit = 3;
+  int32 offset = 4;
+}
+message ListDeploymentsResponse {
+  repeated AgentDeployment deployments = 1;
+  int32 total = 2;
+}
+
+// Get Deployment
+message GetDeploymentRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+message GetDeploymentResponse {
+  AgentDeployment deployment = 1;
+}
+
+// Update Deployment
+message UpdateDeploymentRequest {
+  string tenant_id = 1;
+  string id = 2;
+  string status = 3;
+  int32 rate_limit_rpm = 4;
+  int32 max_concurrent_sessions = 5;
+  int32 max_turns_per_session = 6;
+  int32 session_timeout_seconds = 7;
+  optional bool disable_session_tracking = 8;
+}
+message UpdateDeploymentResponse {
+  AgentDeployment deployment = 1;
+}
+
+// Deployment Keys
+message CreateDeploymentKeyRequest {
+  string tenant_id = 1;
+  string deployment_id = 2;
+  string name = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+message CreateDeploymentKeyResponse {
+  DeploymentKey key = 1;
+  string raw_key = 2;
+}
+
+message ListDeploymentKeysRequest {
+  string tenant_id = 1;
+  string deployment_id = 2;
+}
+message ListDeploymentKeysResponse {
+  repeated DeploymentKey keys = 1;
+}
+
+message RevokeDeploymentKeyRequest {
+  string tenant_id = 1;
+  string key_id = 2;
+}
+message RevokeDeploymentKeyResponse {}
+
+// Deployment Invocations
+message ListDeploymentInvocationsRequest {
+  string tenant_id = 1;
+  string deployment_id = 2;
+  int32 limit = 3;
+  int32 offset = 4;
+}
+message ListDeploymentInvocationsResponse {
+  repeated DeploymentInvocation invocations = 1;
+  int32 total = 2;
+}
+
+// ─── Agent Triggers ──────────────────────────────────────────────────
+
+message AgentTrigger {
+  string id = 1;
+  string tenant_id = 2;
+  string agent_id = 3;
+  string name = 4;
+  string trigger_type = 5;       // cron | webhook | event
+  bool enabled = 6;
+  string cron_expression = 7;
+  string cron_timezone = 8;
+  string webhook_path = 9;
+  string event_source_agent_id = 10;
+  string event_type = 11;
+  string input_template = 12;
+  int32 max_retries = 13;
+  int32 timeout_seconds = 14;
+  int32 max_concurrent = 15;
+  string circuit_state = 16;
+  int32 consecutive_failures = 17;
+  google.protobuf.Timestamp created_at = 18;
+  google.protobuf.Timestamp updated_at = 19;
+  int32 retry_delay_seconds = 20;
+  google.protobuf.Struct event_filter = 21;
+}
+
+message AgentTriggerExecution {
+  string id = 1;
+  string trigger_id = 2;
+  string session_id = 3;
+  string status = 4;
+  string input_rendered = 5;
+  string output_preview = 6;
+  string error_message = 7;
+  int32 attempt = 8;
+  int32 duration_ms = 9;
+  google.protobuf.Timestamp started_at = 10;
+  google.protobuf.Timestamp completed_at = 11;
+}
+
+// Create Agent Trigger
+message CreateAgentTriggerRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+  string name = 3;
+  string trigger_type = 4;
+  string cron_expression = 5;
+  string cron_timezone = 6;
+  string event_source_agent_id = 7;
+  string event_type = 8;
+  google.protobuf.Struct event_filter = 9;
+  string input_template = 10;
+  int32 max_retries = 11;
+  int32 retry_delay_seconds = 12;
+  int32 timeout_seconds = 13;
+  int32 max_concurrent = 14;
+}
+message CreateAgentTriggerResponse {
+  AgentTrigger trigger = 1;
+  string webhook_secret = 2;    // only set for webhook triggers (raw secret, shown once)
+  string webhook_url = 3;       // full URL for webhook triggers
+}
+
+// List Agent Triggers
+message ListAgentTriggersRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+}
+message ListAgentTriggersResponse {
+  repeated AgentTrigger triggers = 1;
+}
+
+// Get Agent Trigger
+message GetAgentTriggerRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+message GetAgentTriggerResponse {
+  AgentTrigger trigger = 1;
+}
+
+// Update Agent Trigger
+message UpdateAgentTriggerRequest {
+  string tenant_id = 1;
+  string id = 2;
+  string name = 3;
+  bool enabled = 4;
+  string cron_expression = 5;
+  string cron_timezone = 6;
+  string event_source_agent_id = 7;
+  string event_type = 8;
+  google.protobuf.Struct event_filter = 9;
+  string input_template = 10;
+  int32 max_retries = 11;
+  int32 retry_delay_seconds = 12;
+  int32 timeout_seconds = 13;
+  int32 max_concurrent = 14;
+}
+message UpdateAgentTriggerResponse {
+  AgentTrigger trigger = 1;
+}
+
+// Delete Agent Trigger
+message DeleteAgentTriggerRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+message DeleteAgentTriggerResponse {}
+
+// Test Agent Trigger
+message TestAgentTriggerRequest {
+  string tenant_id = 1;
+  string id = 2;
+  google.protobuf.Struct test_payload = 3;
+}
+message TestAgentTriggerResponse {
+  AgentTriggerExecution execution = 1;
+}
+
+// List Agent Trigger Executions
+message ListAgentTriggerExecutionsRequest {
+  string tenant_id = 1;
+  string trigger_id = 2;
+  int32 limit = 3;
+  int32 offset = 4;
+}
+message ListAgentTriggerExecutionsResponse {
+  repeated AgentTriggerExecution executions = 1;
+  int32 total = 2;
 }

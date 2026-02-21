@@ -133,7 +133,7 @@ export function AgentList({ onEdit }: AgentListProps) {
             minWidth: 60,
             render: (agent: AgentDefinition) => (
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/20 text-purple-300">
-                    {agent.tools.length}
+                    {agent.tools?.length ?? 0}
                 </span>
             ),
         },

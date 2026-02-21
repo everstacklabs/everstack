@@ -33,7 +33,7 @@ interface AgentSessionState {
     sessions: Record<string, SessionEntry>
 
     subscribe: (sessionId: string, sessionStatus: number, queryClient: QueryClient) => void
-    startTurn: (sessionId: string, orgId: string, userInput: string, queryClient: QueryClient) => Promise<void>
+    startTurn: (sessionId: string, orgId: string, userInput: string, queryClient: QueryClient, options?: { enableWebSearch?: boolean }) => Promise<void>
     stopStream: (sessionId: string, orgId: string, queryClient: QueryClient) => Promise<void>
     clearEvents: (sessionId: string) => void
     updateToolResultsCache: (sessionId: string, entries: Record<string, ToolResultCacheEntry>) => void
@@ -96,6 +96,8 @@ function pruneEvents(events: AgentStreamEvent[]): AgentStreamEvent[] {
 
 // SessionStatus.RUNNING from the proto enum
 const SESSION_STATUS_RUNNING = 2
+const SESSION_STATUS_WAITING_FOR_INPUT = 3
+const SESSION_STATUS_WAITING_FOR_APPROVAL = 4
 
 export const useAgentSessionStore = create<AgentSessionState>()(
     devtools(
@@ -103,17 +105,25 @@ export const useAgentSessionStore = create<AgentSessionState>()(
             sessions: {},
 
             subscribe: (sessionId, sessionStatus, queryClient) => {
-                if (sessionStatus !== SESSION_STATUS_RUNNING) return
+                // Allow subscribing for any active session status — channel
+                // sessions spend most time in WAITING_FOR_INPUT between turns.
+                const isActiveStatus = sessionStatus === SESSION_STATUS_RUNNING
+                    || sessionStatus === SESSION_STATUS_WAITING_FOR_INPUT
+                    || sessionStatus === SESSION_STATUS_WAITING_FOR_APPROVAL
+                if (!isActiveStatus) return
 
                 const state = get()
                 const existing = state.sessions[sessionId]
 
-                // Idempotent: already streaming via subscribe or turn → skip
-                if (existing?.isStreaming) return
+                // Idempotent: already streaming or already has an active subscribe connection → skip
+                if (existing?.isStreaming || existing?.subscribeAbort) return
 
                 const controller = new AbortController()
 
-                // Mark streaming immediately
+                // Store the abort controller but do NOT set isStreaming yet.
+                // We only set isStreaming: true once we confirm the SSE
+                // connection is active (non-204 response). This prevents
+                // UI flicker during polling retries.
                 set((s) => {
                     const sessions = ensureEntry(s.sessions, sessionId)
                     return {
@@ -121,7 +131,6 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                             ...sessions,
                             [sessionId]: {
                                 ...sessions[sessionId],
-                                isStreaming: true,
                                 subscribeAbort: controller,
                                 lastActiveAt: Date.now(),
                             },
@@ -142,17 +151,55 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                         })
 
                         if (response.status === 204) {
-                            console.log('[agent-session-store] Session not running (204), skipping subscribe')
-                            set((s) => ({
-                                sessions: {
-                                    ...s.sessions,
-                                    [sessionId]: {
-                                        ...(s.sessions[sessionId] ?? createDefaultEntry()),
-                                        isStreaming: false,
-                                        subscribeAbort: null,
+                            console.log('[agent-session-store] Session not running (204), will retry')
+                            // Session runner not active — may be idle between turns
+                            // (e.g. channel session). Refetch data and retry subscribe
+                            // in case a new turn starts shortly.
+                            queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY })
+
+                            // Retry subscribe after a delay — handles channel sessions
+                            // where a Discord/Slack message may re-launch the runner.
+                            const retryCount = (get().sessions[sessionId] as any)?._subscribeRetries ?? 0
+                            if (retryCount < 20 && !controller.signal.aborted) {
+                                set((s) => ({
+                                    sessions: {
+                                        ...s.sessions,
+                                        [sessionId]: {
+                                            ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                                            isStreaming: false,
+                                            // Keep controller reference but track retries
+                                            subscribeAbort: controller,
+                                            _subscribeRetries: retryCount + 1,
+                                        } as any,
                                     },
-                                },
-                            }))
+                                }))
+                                await new Promise((r) => setTimeout(r, 3000))
+                                if (!controller.signal.aborted) {
+                                    // Clear subscribeAbort before re-invoking so
+                                    // the idempotency check allows re-entry.
+                                    set((s) => ({
+                                        sessions: {
+                                            ...s.sessions,
+                                            [sessionId]: {
+                                                ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                                                subscribeAbort: null,
+                                            },
+                                        },
+                                    }))
+                                    get().subscribe(sessionId, sessionStatus, queryClient)
+                                }
+                            } else {
+                                set((s) => ({
+                                    sessions: {
+                                        ...s.sessions,
+                                        [sessionId]: {
+                                            ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                                            isStreaming: false,
+                                            subscribeAbort: null,
+                                        },
+                                    },
+                                }))
+                            }
                             return
                         }
 
@@ -170,6 +217,18 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                             }))
                             return
                         }
+
+                        // Now we know the stream is active — mark isStreaming
+                        set((s) => ({
+                            sessions: {
+                                ...s.sessions,
+                                [sessionId]: {
+                                    ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                                    isStreaming: true,
+                                    lastActiveAt: Date.now(),
+                                },
+                            },
+                        }))
 
                         await consumeSSEStream(
                             response,
@@ -213,7 +272,8 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                                     isStreaming: false,
                                     subscribeAbort: null,
                                     stoppedByUser: false,
-                                },
+                                    _subscribeRetries: 0,
+                                } as any,
                             },
                         }))
 
@@ -224,12 +284,21 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                             setTimeout(() => {
                                 queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY })
                             }, 1000)
+
+                            // Re-subscribe after a short delay — handles channel
+                            // sessions that may get a new turn from Discord/Slack.
+                            setTimeout(() => {
+                                const current = get().sessions[sessionId]
+                                if (!current?.isStreaming && !current?.subscribeAbort && !current?.stoppedByUser) {
+                                    get().subscribe(sessionId, sessionStatus, queryClient)
+                                }
+                            }, 2000)
                         }
                     }
                 })()
             },
 
-            startTurn: async (sessionId, orgId, userInput, queryClient) => {
+            startTurn: async (sessionId, orgId, userInput, queryClient, options) => {
                 if (!sessionId || !orgId) return
 
                 const state = get()
@@ -272,6 +341,7 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                             tenant_id: orgId,
                             user_input: userInput,
                             enable_streaming: true,
+                            enable_web_search: options?.enableWebSearch ?? false,
                         }),
                         signal: turnController.signal,
                     })

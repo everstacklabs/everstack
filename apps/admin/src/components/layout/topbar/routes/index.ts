@@ -4,7 +4,7 @@ import { ObservabilityLogsActions, ObservabilityTracesActions, ObservabilityMetr
 import { LicenseStatusAndUsageActions } from './license'
 import { AccountProfileActions } from './account'
 import { GatewayConfigActions, GatewayMcpGatewayActions } from './gateway'
-import { DeploymentsFunctionsActions, DeploymentsStudioActions, DeploymentsStudioNewActions, DeploymentsSandboxesActions, DeploymentsSandboxesNewActions, DeploymentsAgentsActions, DeploymentsAgentsDetailActions, DeploymentsAgentsSessionDetailActions, DeploymentsMemoryActions, DeploymentsMemoryDetailActions } from './deployments'
+import { DeploymentsFunctionsActions, DeploymentsStudioActions, DeploymentsStudioNewActions, DeploymentsSandboxesActions, DeploymentsSandboxesNewActions, DeploymentsAgentsActions, DeploymentsAgentsDetailActions, DeploymentsAgentsSessionDetailActions, DeploymentsMemoryActions, DeploymentsMemoryDetailActions, DeploymentsChannelsActions } from './deployments'
 export const routeActions: RouteActions = {
     '/vault': {
         "/api-keys": VaultApiKeysActions,
@@ -44,6 +44,7 @@ export const routeActions: RouteActions = {
         "/sandboxes/new": DeploymentsSandboxesNewActions,
         "/memory": DeploymentsMemoryActions,
         "/memory/*": DeploymentsMemoryDetailActions,
+        "/channels": DeploymentsChannelsActions,
     }
 }
 

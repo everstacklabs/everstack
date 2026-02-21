@@ -1,42 +1,68 @@
-@import 'tailwindcss';
-@import 'fumadocs-ui/css/neutral.css';
-@import 'fumadocs-ui/css/preset.css';
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
 
-/* 
-@theme {
-  --color-fd-background: oklch(0.141 0.005 285.823);
-  --color-fd-foreground: oklch(0.958 0.02 292.22);
-  --color-fd-muted: oklch(0.1456 0.0088 273.8726);
-  --color-fd-muted-foreground: hsla(0, 0%, 70%, 0.8);
-  --color-fd-popover: oklch(0.958 0.02 292.22);
-  --color-fd-popover-foreground: oklch(0.25 0.138 281.71);
-  --color-fd-card: oklch(0.1456 0.0088 273.8726);
-  --color-fd-card-foreground: oklch(0.958 0.02 292.22);
-  --color-fd-border: hsla(0, 0%, 40%, 20%);
-  --color-fd-primary: hsl(0, 0%, 98%);
-  --color-fd-primary-foreground: oklch(0.958 0.02 292.22);
-  --color-fd-secondary: hsl(0, 0%, 12.9%);
-  --color-fd-secondary-foreground: hsl(0, 0%, 92%);
-  --color-fd-accent: oklch(0.622 0.197 286.55);
-  --color-fd-accent-foreground: hsl(0, 0%, 92%);
-  --color-fd-ring: hsl(0, 0%, 54.9%);
+/*
+ * Everstack brand theme for Fumadocs
+ *
+ * How it works:
+ *   @theme {} → registers Tailwind design tokens AND sets :root (light mode) defaults
+ *   .dark {}  → overrides CSS custom properties at runtime when dark class is present
+ *
+ * Brand palette (from packages/tailwind-config/shared-styles.css):
+ *   brand-main: neutral dark blue-gray  (hue ~268-286)
+ *   brand-secondary: purple accent      (hue ~282-292)
+ */
+
+:root {
+  --fd-layout-width: 80%;
 }
 
+/* ── Light mode defaults (overrides Fumadocs neutral light) ── */
+@theme {
+  --color-fd-background: oklch(0.985 0 0);
+  --color-fd-foreground: oklch(0.141 0.005 285.823);
+  --color-fd-card: oklch(0.975 0.001 286.375);
+  --color-fd-card-foreground: oklch(0.141 0.005 285.823);
+  --color-fd-popover: oklch(0.985 0 0);
+  --color-fd-popover-foreground: oklch(0.141 0.005 285.823);
+  --color-fd-muted: oklch(0.967 0.001 286.375);
+  --color-fd-muted-foreground: oklch(0.552 0.016 285.938);
+  --color-fd-secondary: oklch(0.967 0.001 286.375);
+  --color-fd-secondary-foreground: oklch(0.21 0.006 285.885);
+  --color-fd-accent: oklch(0.958 0.02 292.22);
+  --color-fd-accent-foreground: oklch(0.21 0.006 285.885);
+  --color-fd-primary: oklch(0.545 0.239 284.39);
+  --color-fd-primary-foreground: oklch(0.985 0 0);
+  --color-fd-border: oklch(0.92 0.004 286.32);
+  --color-fd-ring: oklch(0.871 0.006 286.286);
+}
+
+/* ── Dark mode overrides (overrides Fumadocs neutral .dark) ── */
 .dark {
-  --color-fd-background: oklch(0.141 0.005 285.823);
-  --color-fd-foreground: oklch(0.958 0.02 292.22);
-  --color-fd-muted: oklch(0.1456 0.0088 273.8726);
-  --color-fd-muted-foreground: hsla(0, 0%, 70%, 0.8);
-  --color-fd-popover: oklch(0.958 0.02 292.22);
-  --color-fd-popover-foreground: oklch(0.25 0.138 281.71);
-  --color-fd-card: oklch(0.1456 0.0088 273.8726);
-  --color-fd-card-foreground: oklch(0.958 0.02 292.22);
-  --color-fd-border: hsla(0, 0%, 40%, 20%);
-  --color-fd-primary: hsl(0, 0%, 98%);
-  --color-fd-primary-foreground: oklch(0.958 0.02 292.22);
-  --color-fd-secondary: hsl(0, 0%, 12.9%);
-  --color-fd-secondary-foreground: hsl(0, 0%, 92%);
-  --color-fd-accent: oklch(0.622 0.197 286.55);
-  --color-fd-accent-foreground: hsl(0, 0%, 92%);
-  --color-fd-ring: hsl(0, 0%, 54.9%);
-}  */
+  --color-fd-background: oklch(0.1456 0.0088 273.8726); /* brand-main-950 */
+  --color-fd-foreground: oklch(0.985 0 0);
+  --color-fd-card: oklch(0.1823 0.0107 268.1014); /* brand-main-900 */
+  --color-fd-card-foreground: oklch(0.985 0 0);
+  --color-fd-popover: oklch(0.1823 0.0107 268.1014); /* brand-main-900 */
+  --color-fd-popover-foreground: oklch(0.985 0 0);
+  --color-fd-muted: oklch(0.2091 0.0147 266.8769); /* brand-main-800 */
+  --color-fd-muted-foreground: oklch(0.705 0.015 286.067);
+  --color-fd-secondary: oklch(0.274 0.006 286.033);
+  --color-fd-secondary-foreground: oklch(0.985 0 0);
+  --color-fd-accent: oklch(0.2091 0.0147 266.8769); /* brand-main-800 */
+  --color-fd-accent-foreground: oklch(0.985 0 0);
+  --color-fd-primary: oklch(0.694 0.158 287.83); /* brand-secondary-400 */
+  --color-fd-primary-foreground: oklch(0.985 0 0);
+  --color-fd-border: oklch(0.274 0.006 286.033);
+  --color-fd-ring: oklch(0.442 0.017 285.786);
+}
+
+/* Sidebar in dark mode — slightly distinct surface */
+.dark #nd-sidebar {
+  --color-fd-muted: oklch(0.2091 0.0147 266.8769); /* brand-main-800 */
+  --color-fd-secondary: oklch(0.2313 0.0203 267.7859); /* brand-main-700 */
+  --color-fd-muted-foreground: oklch(
+    0.7606 0.0088 271.3593
+  ); /* brand-main-100 */
+}

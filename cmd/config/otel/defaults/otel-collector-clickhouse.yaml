@@ -23,7 +23,7 @@
 #     -e CLICKHOUSE_USERNAME=clickhouse \
 #     -e CLICKHOUSE_PASSWORD=clickhouse \
 #     otel/opentelemetry-collector-contrib:latest \
-#     --config=<(curl -s https://raw.githubusercontent.com/everstacklabs/everstack/main/cmd/config/otel/defaults/otel-collector-clickhouse.yaml)
+#     --config=<(curl -s https://raw.githubusercontent.com/everstack/everstack/main/cmd/config/otel/defaults/otel-collector-clickhouse.yaml)
 # =============================================================================
 
 receivers:
