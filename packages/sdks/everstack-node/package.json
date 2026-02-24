@@ -36,7 +36,7 @@
     "@connectrpc/connect": "^2.0.0",
     "@connectrpc/connect-node": "^2.1.0",
     "@connectrpc/connect-web": "^2.0.0",
-    "@everstack/proto": "^1.2.0"
+    "@everstack/proto": "workspace:*"
   },
   "devDependencies": {
     "@everstack/typescript-config": "workspace:*",
