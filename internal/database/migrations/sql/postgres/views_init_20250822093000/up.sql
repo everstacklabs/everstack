@@ -1,6 +1,6 @@
 -- Create views for read models (Postgres)
 
-CREATE OR REPLACE VIEW everstack.chat_sessions_view AS
+CREATE OR REPLACE VIEW chat_sessions_view AS
 SELECT 
     CAST(payload->>'session_id' AS TEXT) as id,
     CAST(payload->>'user_id' AS TEXT) as user_id,
@@ -21,10 +21,10 @@ SELECT
     CAST(payload->>'error_message' AS TEXT) as error_message,
     payload->'metadata' as metadata,
     CAST(payload->>'correlation_id' AS TEXT) as correlation_id
-FROM everstack.events 
+FROM events 
 WHERE type = 'chat.session.started';
 
-CREATE OR REPLACE VIEW everstack.model_usage_stats_view AS
+CREATE OR REPLACE VIEW model_usage_stats_view AS
 SELECT 
     CAST(payload->>'provider' AS TEXT) as provider,
     CAST(payload->>'model' AS TEXT) as model,
@@ -38,14 +38,14 @@ SELECT
     SUM(CAST(payload->>'tokens_used' AS BIGINT)) as total_tokens_used,
     SUM(CAST(payload->>'cost' AS NUMERIC)) as total_cost,
     MAX(TO_TIMESTAMP(created_at)) as updated_at
-FROM everstack.events 
+FROM events 
 WHERE type IN ('chat.session.started', 'embedding.request.completed')
 GROUP BY 
     CAST(payload->>'provider' AS TEXT),
     CAST(payload->>'model' AS TEXT),
     DATE_TRUNC('hour', TO_TIMESTAMP(created_at));
 
-CREATE OR REPLACE VIEW everstack.load_balancer_stats_view AS
+CREATE OR REPLACE VIEW load_balancer_stats_view AS
 SELECT 
     DATE_TRUNC('hour', TO_TIMESTAMP(created_at)) as period,
     CAST(payload->>'strategy' AS TEXT) as strategy,
@@ -61,14 +61,14 @@ SELECT
     COUNT(CASE WHEN payload->>'fallback_success' = 'true' THEN 1 END) as fallback_success,
     COUNT(CASE WHEN payload->>'success' = 'false' THEN 1 END) as total_failures,
     MAX(TO_TIMESTAMP(created_at)) as updated_at
-FROM everstack.events 
+FROM events 
 WHERE type = 'load_balancer.request.completed'
 GROUP BY 
     DATE_TRUNC('hour', TO_TIMESTAMP(created_at)),
     CAST(payload->>'strategy' AS TEXT),
     CAST(payload->>'key_source' AS TEXT);
 
-CREATE OR REPLACE VIEW everstack.error_rates_view AS
+CREATE OR REPLACE VIEW error_rates_view AS
 SELECT 
     CAST(payload->>'provider' AS TEXT) as provider,
     CAST(payload->>'model' AS TEXT) as model,
@@ -80,7 +80,7 @@ SELECT
     0 as total_count,
     0.0 as error_rate,
     MAX(TO_TIMESTAMP(created_at)) as updated_at
-FROM everstack.events 
+FROM events 
 WHERE type IN ('chat.session.error', 'embedding.request.error')
 GROUP BY 
     CAST(payload->>'provider' AS TEXT),
@@ -89,7 +89,7 @@ GROUP BY
     CAST(payload->>'error_code' AS TEXT),
     DATE_TRUNC('hour', TO_TIMESTAMP(created_at));
 
-CREATE OR REPLACE VIEW everstack.model_configs_view AS
+CREATE OR REPLACE VIEW model_configs_view AS
 SELECT DISTINCT ON (provider, model_id)
     CAST(payload->>'provider' AS TEXT) as provider,
     CAST(payload->>'model_id' AS TEXT) as model_id,
@@ -100,11 +100,11 @@ SELECT DISTINCT ON (provider, model_id)
     TO_TIMESTAMP(created_at) as created_at,
     TO_TIMESTAMP(created_at) as updated_at,
     CAST(payload->>'version' AS INT) as version
-FROM everstack.events 
+FROM events 
 WHERE type = 'model.config.changed'
 ORDER BY provider, model_id, created_at DESC;
 
-CREATE OR REPLACE VIEW everstack.api_key_usage_view AS
+CREATE OR REPLACE VIEW api_key_usage_view AS
 SELECT 
     CAST(payload->>'api_key_hash' AS TEXT) as api_key_hash,
     CAST(payload->>'user_id' AS TEXT) as user_id,
@@ -116,7 +116,7 @@ SELECT
     COUNT(CASE WHEN payload->>'success' = 'false' THEN 1 END)::FLOAT / COUNT(*)::FLOAT * 100 as error_rate,
     MAX(TO_TIMESTAMP(created_at)) as last_activity_at,
     MAX(TO_TIMESTAMP(created_at)) as updated_at
-FROM everstack.events 
+FROM events 
 WHERE type IN ('chat.session.started', 'embedding.request.started')
   AND payload->>'api_key_hash' IS NOT NULL
 GROUP BY 

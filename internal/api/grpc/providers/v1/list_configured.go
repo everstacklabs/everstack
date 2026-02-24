@@ -102,9 +102,10 @@ func convertProviderStatus(status *provider_config.ProviderStatus) *providerspb.
 		}
 
 		protoStatus.Configuration = &providerspb.ProviderConfiguration{
-			Id:             status.Configuration.ID,
-			ProviderName:   status.Configuration.ProviderName,
-			ApiKey:         status.Configuration.APIKeyEncrypted,
+			Id:           status.Configuration.ID,
+			ProviderName: status.Configuration.ProviderName,
+			// Never return raw provider API keys to the UI.
+			ApiKey:         maskAPIKey(status.Configuration.APIKeyEncrypted),
 			EnabledModels:  status.Configuration.EnabledModels,
 			CustomBaseUrl:  baseURL,
 			CustomSettings: customSettings,

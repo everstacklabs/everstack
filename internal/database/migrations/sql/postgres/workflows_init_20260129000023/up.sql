@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS everstack.workflows (
+CREATE TABLE IF NOT EXISTS workflows (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL,
     name VARCHAR(255) NOT NULL,
@@ -13,5 +13,5 @@ CREATE TABLE IF NOT EXISTS everstack.workflows (
     CONSTRAINT uq_workflows_tenant_name UNIQUE(tenant_id, name)
 );
 
-CREATE INDEX IF NOT EXISTS idx_workflows_tenant_id ON everstack.workflows(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_workflows_enabled ON everstack.workflows(enabled);
+CREATE INDEX IF NOT EXISTS idx_workflows_tenant_id ON workflows(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_workflows_enabled ON workflows(enabled);

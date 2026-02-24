@@ -1,5 +1,5 @@
 -- MCP Server Registry
-CREATE TABLE IF NOT EXISTS everstack.mcp_servers (
+CREATE TABLE IF NOT EXISTS mcp_servers (
     id              BIGSERIAL PRIMARY KEY,
     tenant_id       VARCHAR(255) NOT NULL,
     name            VARCHAR(255) NOT NULL,
@@ -18,13 +18,13 @@ CREATE TABLE IF NOT EXISTS everstack.mcp_servers (
     deleted_at      TIMESTAMPTZ,
     UNIQUE(tenant_id, name)
 );
-CREATE INDEX IF NOT EXISTS idx_mcp_servers_tenant ON everstack.mcp_servers (tenant_id);
-CREATE INDEX IF NOT EXISTS idx_mcp_servers_tenant_enabled ON everstack.mcp_servers (tenant_id, enabled) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_mcp_servers_tenant ON mcp_servers (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_mcp_servers_tenant_enabled ON mcp_servers (tenant_id, enabled) WHERE deleted_at IS NULL;
 
 -- Discovered tools for each MCP server
-CREATE TABLE IF NOT EXISTS everstack.mcp_server_tools (
+CREATE TABLE IF NOT EXISTS mcp_server_tools (
     id              BIGSERIAL PRIMARY KEY,
-    server_id       BIGINT       NOT NULL REFERENCES everstack.mcp_servers(id) ON DELETE CASCADE,
+    server_id       BIGINT       NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
     name            VARCHAR(255) NOT NULL,
     description     TEXT         NOT NULL DEFAULT '',
     input_schema    JSONB        NOT NULL DEFAULT '{}',
@@ -33,12 +33,12 @@ CREATE TABLE IF NOT EXISTS everstack.mcp_server_tools (
     last_seen_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     UNIQUE(server_id, name)
 );
-CREATE INDEX IF NOT EXISTS idx_mcp_server_tools_server ON everstack.mcp_server_tools (server_id);
+CREATE INDEX IF NOT EXISTS idx_mcp_server_tools_server ON mcp_server_tools (server_id);
 
 -- Tool call audit log
-CREATE TABLE IF NOT EXISTS everstack.mcp_tool_calls (
+CREATE TABLE IF NOT EXISTS mcp_tool_calls (
     id          BIGSERIAL PRIMARY KEY,
-    server_id   BIGINT       NOT NULL REFERENCES everstack.mcp_servers(id) ON DELETE CASCADE,
+    server_id   BIGINT       NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
     tool_name   VARCHAR(255) NOT NULL,
     tenant_id   VARCHAR(255) NOT NULL,
     status      VARCHAR(50)  NOT NULL DEFAULT 'success',
@@ -48,5 +48,5 @@ CREATE TABLE IF NOT EXISTS everstack.mcp_tool_calls (
     error       TEXT         NOT NULL DEFAULT '',
     created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS idx_mcp_tool_calls_server ON everstack.mcp_tool_calls (server_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_mcp_tool_calls_tenant ON everstack.mcp_tool_calls (tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mcp_tool_calls_server ON mcp_tool_calls (server_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mcp_tool_calls_tenant ON mcp_tool_calls (tenant_id, created_at DESC);

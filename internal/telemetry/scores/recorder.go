@@ -54,7 +54,7 @@ func (r *Recorder) Record(ctx context.Context, score *Score) error {
 
 	// Insert into ClickHouse
 	query := `
-		INSERT INTO everstack.otel_trace_scores (
+		INSERT INTO otel_trace_scores (
 			ScoreId, TraceId, ObservationId, Timestamp, CreatedAt, UpdatedAt,
 			Name, Source, DataType,
 			NumericValue, StringValue, BooleanValue,
@@ -115,7 +115,7 @@ func (r *Recorder) RecordBatch(ctx context.Context, scores []*Score) error {
 	defer tx.Rollback()
 
 	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO everstack.otel_trace_scores (
+		INSERT INTO otel_trace_scores (
 			ScoreId, TraceId, ObservationId, Timestamp, CreatedAt, UpdatedAt,
 			Name, Source, DataType,
 			NumericValue, StringValue, BooleanValue,
@@ -196,7 +196,7 @@ func (r *Recorder) GetScoresByTrace(ctx context.Context, traceID string) ([]*Sco
 			Name, Source, DataType,
 			NumericValue, StringValue, BooleanValue,
 			Comment, AuthorUserId, ConfigId, QueueId, Metadata, Environment
-		FROM everstack.otel_trace_scores
+		FROM otel_trace_scores
 		WHERE TraceId = ?
 		ORDER BY Timestamp DESC
 	`

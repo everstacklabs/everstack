@@ -55,7 +55,7 @@ SELECT
     created_at,
     updated_at,
     version
-FROM everstack.model_configs_view
+FROM model_configs_view
 WHERE 1=1
   AND (:provider IS NULL OR provider = :provider)
   AND (:enabled IS NULL OR enabled = :enabled)

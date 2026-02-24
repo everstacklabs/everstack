@@ -337,28 +337,26 @@ export function ConfigureProviderSheet({ open, onOpenChange, providerName }: Con
                     ) : (
                         <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
                             <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col min-h-0">
-                                <div>
-                                    <TabsList className="w-full bg-brand-main-800/50 border-b rounded-none border-brand-main-500 h-auto grid grid-cols-3 gap-1 px-2">
+                                <TabsList className="mt-2 ml-4 w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
                                         <TabsTrigger
                                             value="general"
-                                            className="rounded data-[state=active]:bg-brand-secondary-300 data-[state=active]:text-brand-secondary-800  text-white/60 hover:text-white py-1 transition-all text-xs font-medium"
+                                            className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
                                         >
                                             General
                                         </TabsTrigger>
                                         <TabsTrigger
                                             value="parameters"
-                                            className="rounded data-[state=active]:bg-brand-secondary-300 data-[state=active]:text-brand-secondary-800  text-white/60 hover:text-white transition-all py-2 text-xs font-medium"
+                                            className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
                                         >
                                             Parameters
                                         </TabsTrigger>
                                         <TabsTrigger
                                             value="models"
-                                            className="rounded data-[state=active]:bg-brand-secondary-300 data-[state=active]:text-brand-secondary-800  text-white/60 hover:text-white transition-all py-2 text-xs font-medium"
+                                            className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
                                         >
                                             Models
                                         </TabsTrigger>
                                     </TabsList>
-                                </div>
 
                                 <div className="flex-1 overflow-y-auto scrollbar-macos pb-10 px-4">
                                     <TabsContent value="general" className="space-y-6 mt-0 h-full">

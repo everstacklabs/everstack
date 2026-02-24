@@ -1,8 +1,8 @@
 -- Cron schedules for automated sandbox execution
-CREATE TABLE IF NOT EXISTS everstack.sandbox_crons (
+CREATE TABLE IF NOT EXISTS sandbox_crons (
     id              BIGSERIAL PRIMARY KEY,
     tenant_id       VARCHAR(255) NOT NULL,
-    sandbox_id      VARCHAR(255) NOT NULL REFERENCES everstack.sandbox_instances(id),
+    sandbox_id      VARCHAR(255) NOT NULL REFERENCES sandbox_instances(id),
     session_id      VARCHAR(255) NOT NULL,
     name            VARCHAR(255) NOT NULL,
     schedule        VARCHAR(100) NOT NULL,
@@ -22,16 +22,16 @@ CREATE TABLE IF NOT EXISTS everstack.sandbox_crons (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_crons_tenant
-    ON everstack.sandbox_crons (tenant_id);
+    ON sandbox_crons (tenant_id);
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_crons_next_run
-    ON everstack.sandbox_crons (next_run_at) WHERE enabled = true;
+    ON sandbox_crons (next_run_at) WHERE enabled = true;
 
 -- Webhook triggers for sandbox execution via HTTP
-CREATE TABLE IF NOT EXISTS everstack.sandbox_webhooks (
+CREATE TABLE IF NOT EXISTS sandbox_webhooks (
     id                BIGSERIAL PRIMARY KEY,
     tenant_id         VARCHAR(255) NOT NULL,
-    sandbox_id        VARCHAR(255) NOT NULL REFERENCES everstack.sandbox_instances(id),
+    sandbox_id        VARCHAR(255) NOT NULL REFERENCES sandbox_instances(id),
     session_id        VARCHAR(255) NOT NULL,
     name              VARCHAR(255) NOT NULL,
     path              VARCHAR(255) NOT NULL UNIQUE,
@@ -52,13 +52,13 @@ CREATE TABLE IF NOT EXISTS everstack.sandbox_webhooks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_webhooks_tenant
-    ON everstack.sandbox_webhooks (tenant_id);
+    ON sandbox_webhooks (tenant_id);
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_webhooks_path
-    ON everstack.sandbox_webhooks (path) WHERE enabled = true;
+    ON sandbox_webhooks (path) WHERE enabled = true;
 
 -- Trigger execution history for both crons and webhooks
-CREATE TABLE IF NOT EXISTS everstack.sandbox_triggers (
+CREATE TABLE IF NOT EXISTS sandbox_triggers (
     id              BIGSERIAL PRIMARY KEY,
     trigger_type    VARCHAR(20) NOT NULL,
     trigger_id      BIGINT NOT NULL,
@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS everstack.sandbox_triggers (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_triggers_type_id
-    ON everstack.sandbox_triggers (trigger_type, trigger_id, created_at DESC);
+    ON sandbox_triggers (trigger_type, trigger_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_triggers_sandbox
-    ON everstack.sandbox_triggers (sandbox_id, created_at DESC);
+    ON sandbox_triggers (sandbox_id, created_at DESC);

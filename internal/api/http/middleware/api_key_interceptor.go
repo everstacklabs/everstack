@@ -2,11 +2,15 @@ package middleware
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
@@ -33,6 +37,8 @@ type APIKeyInterceptor struct {
 	cache        map[string]apiKeyCacheEntry
 	mu           sync.RWMutex
 	cacheTTL     time.Duration
+	sessionDB    *sqlx.DB // direct DB session validation for self-hosted mode
+	sessionCache sync.Map // map[token]apiKeyCacheEntry
 }
 
 // NewAPIKeyInterceptor creates a new API key interceptor with policy loaded from global config
@@ -87,6 +93,16 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 
+		// Self-hosted session auth: validate session cookie directly against DB
+		if i.sessionDB != nil {
+			if cookie, err := r.Cookie("es_everstack_session"); err == nil && cookie.Value != "" {
+				if i.validateSessionDB(r.Context(), cookie.Value) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+		}
+
 		// Validate API key presence
 		validateStart := time.Now()
 
@@ -102,7 +118,6 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 		if !i.validateAPIKey(r) {
-			i.writeErrorResponse(w, http.StatusUnauthorized, "API key is required", correlationID)
 			return
 		}
 		validateDuration := time.Since(validateStart)
@@ -139,7 +154,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 
 		// Prefer HMAC hash when configured; else fallback to legacy
 		hash := ""
-		if hv, ok := apikeylib.Hash(apiKey); ok {
+		if hv, ok := apikeylib.HashFromContext(r.Context(), apiKey); ok {
 			hash = hv
 		} else {
 			hash = chat.HashAPIKey(apiKey)
@@ -346,6 +361,56 @@ func (i *APIKeyInterceptor) writeErrorResponse(w http.ResponseWriter, statusCode
 	}
 
 	w.Write(responseJSON)
+}
+
+// NewAPIKeyInterceptorWithSessionDB creates an interceptor with direct DB session validation
+// for self-hosted instances.
+func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, db *sqlx.DB) *APIKeyInterceptor {
+	return &APIKeyInterceptor{
+		allowMissing: allowMissing,
+		policy:       apilic.FromGlobal(),
+		cache:        make(map[string]apiKeyCacheEntry, 1024),
+		cacheTTL:     60 * time.Second,
+		sessionDB:    db,
+	}
+}
+
+// validateSessionDB validates a session token directly against the database (self-hosted mode).
+// Results are cached to avoid hitting the DB on every request.
+func (i *APIKeyInterceptor) validateSessionDB(ctx context.Context, token string) bool {
+	// Check session cache first
+	if cached, ok := i.sessionCache.Load(token); ok {
+		if entry, ok := cached.(apiKeyCacheEntry); ok {
+			if time.Now().Before(entry.expiresAt) {
+				return entry.valid
+			}
+			i.sessionCache.Delete(token)
+		}
+	}
+
+	// Query sessions table directly
+	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	var expiresAt time.Time
+	err := i.sessionDB.QueryRowContext(queryCtx,
+		`SELECT expires_at FROM sessions WHERE token = $1`, token,
+	).Scan(&expiresAt)
+
+	valid := err == nil && !errors.Is(err, sql.ErrNoRows) && time.Now().Before(expiresAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		logger.WithFields(map[string]interface{}{
+			"error": err.Error(),
+		}).Warn("apikey: self-hosted session DB lookup failed")
+	}
+
+	// Cache result
+	i.sessionCache.Store(token, apiKeyCacheEntry{
+		valid:     valid,
+		expiresAt: time.Now().Add(i.cacheTTL),
+	})
+
+	return valid
 }
 
 // WithAPIKeyValidation is a convenience function that creates an interceptor and wraps a handler

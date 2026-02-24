@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "github.com/ClickHouse/clickhouse-go/v2"
@@ -44,7 +45,18 @@ type Config struct {
 func Open(ctx context.Context, cfg Config) (*Conn, error) {
 	switch cfg.Type {
 	case TypePostgres:
-		db, err := sqlx.Open("pgx", cfg.DSN)
+		dsn := cfg.DSN
+		// Set default search_path so unqualified table names resolve to the
+		// everstack schema. In shared/multi-tenant mode the tenant middleware
+		// overrides this per-request on a dedicated connection.
+		if !strings.Contains(dsn, "search_path") {
+			if strings.Contains(dsn, "?") {
+				dsn += "&search_path=everstack,public"
+			} else {
+				dsn += "?search_path=everstack,public"
+			}
+		}
+		db, err := sqlx.Open("pgx", dsn)
 		if err != nil {
 			return nil, fmt.Errorf("postgres open: %w", err)
 		}

@@ -1,5 +1,5 @@
 -- Agent forks (context branches)
-CREATE TABLE IF NOT EXISTS everstack.agent_forks (
+CREATE TABLE IF NOT EXISTS agent_forks (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     session_id VARCHAR(255) NOT NULL,
     tenant_id UUID NOT NULL,
@@ -15,6 +15,6 @@ CREATE TABLE IF NOT EXISTS everstack.agent_forks (
     completed_at TIMESTAMPTZ
 );
 
-CREATE INDEX idx_agent_forks_session ON everstack.agent_forks (session_id);
-CREATE INDEX idx_agent_forks_tenant ON everstack.agent_forks (tenant_id);
-CREATE INDEX idx_agent_forks_status ON everstack.agent_forks (status) WHERE status = 'running';
+CREATE INDEX idx_agent_forks_session ON agent_forks (session_id);
+CREATE INDEX idx_agent_forks_tenant ON agent_forks (tenant_id);
+CREATE INDEX idx_agent_forks_status ON agent_forks (status) WHERE status = 'running';

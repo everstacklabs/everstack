@@ -17,7 +17,7 @@ func FailOrphanedSessions(db *sqlx.DB, instanceID string) {
 	defer cancel()
 
 	res, err := db.ExecContext(ctx,
-		`UPDATE everstack.agent_sessions
+		`UPDATE agent_sessions
 		 SET status = 'failed', completed_at = NOW()
 		 WHERE instance_id = $1
 		   AND status IN ('running', 'waiting_for_approval')`,

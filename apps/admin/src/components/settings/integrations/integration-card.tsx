@@ -20,15 +20,15 @@ type IntegrationCardProps = {
 const STATUS_META: Record<IntegrationStatus, { label: string; className: string }> = {
     live: {
         label: 'Live',
-        className: 'border-brand-secondary-500/50 bg-brand-secondary-600/15 text-brand-secondary-200',
+        className: 'border-zinc-500/40 bg-zinc-800/30 text-zinc-300',
     },
     beta: {
         label: 'Beta',
-        className: 'border-brand-main-400/50 bg-brand-main-700/40 text-brand-main-100',
+        className: 'border-zinc-500/40 bg-zinc-800/30 text-zinc-300',
     },
     coming_soon: {
         label: 'Coming Soon',
-        className: 'border-brand-main-600 bg-brand-main-800/40 text-zinc-300',
+        className: 'border-zinc-600/40 bg-zinc-800/20 text-zinc-400',
     },
 }
 
@@ -45,7 +45,7 @@ export function IntegrationCard({
     const meta = STATUS_META[status]
 
     return (
-        <Card className="border-brand-main-600 bg-brand-main-950/45 h-[260px] gap-4 py-4 rounded-lg">
+        <Card className="border-brand-main-500/50 bg-brand-main-900/50 h-[260px] gap-4 py-4 rounded-lg">
             <CardHeader className="space-y-2 px-4">
                 <div className="flex items-start justify-between gap-4">
                     <div className="space-y-1.5">

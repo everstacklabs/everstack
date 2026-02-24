@@ -33,7 +33,7 @@ func (r *ModelRepository) UpsertModel(ctx context.Context, providerName, modelNa
 	}
 
 	query := `
-		INSERT INTO everstack.provider_model_status (
+		INSERT INTO provider_model_status (
 			id, provider_name, model_name, status, freshness, marked_new_at,
 			created_at, updated_at
 		) VALUES (
@@ -43,10 +43,10 @@ func (r *ModelRepository) UpsertModel(ctx context.Context, providerName, modelNa
 		DO UPDATE SET
 			status = 'available',
 			freshness = CASE 
-				WHEN everstack.provider_model_status.freshness = 'new' THEN 'new'
+				WHEN provider_model_status.freshness = 'new' THEN 'new'
 				ELSE $4
 			END,
-			marked_new_at = COALESCE(everstack.provider_model_status.marked_new_at, $5),
+			marked_new_at = COALESCE(provider_model_status.marked_new_at, $5),
 			updated_at = $7
 	`
 
@@ -65,7 +65,7 @@ func (r *ModelRepository) MarkDeprecated(ctx context.Context, providerName, mode
 	now := time.Now()
 
 	query := `
-		UPDATE everstack.provider_model_status
+		UPDATE provider_model_status
 		SET status = 'deprecated',
 		    deprecated_at = $1,
 		    updated_at = $2
@@ -94,7 +94,7 @@ func (r *ModelRepository) UpdateFreshness(ctx context.Context, threshold time.Du
 	cutoffTime := time.Now().Add(-threshold)
 
 	query := `
-		UPDATE everstack.provider_model_status
+		UPDATE provider_model_status
 		SET freshness = 'stable',
 		    updated_at = $1
 		WHERE freshness = 'new' 
@@ -124,7 +124,7 @@ func (r *ModelRepository) GetModelStatus(ctx context.Context, providerName, mode
 	query := `
 		SELECT id, provider_name, model_name, status, freshness, marked_new_at,
 		       deprecated_at, created_at, updated_at
-		FROM everstack.provider_model_status
+		FROM provider_model_status
 		WHERE provider_name = $1 AND model_name = $2
 	`
 
@@ -144,7 +144,7 @@ func (r *ModelRepository) ListByProvider(ctx context.Context, providerName strin
 	query := `
 		SELECT id, provider_name, model_name, status, freshness, marked_new_at,
 		       deprecated_at, created_at, updated_at
-		FROM everstack.provider_model_status
+		FROM provider_model_status
 		WHERE provider_name = $1
 		ORDER BY 
 			CASE status
@@ -175,7 +175,7 @@ func (r *ModelRepository) ListAll(ctx context.Context) ([]*ModelStatus, error) {
 	query := `
 		SELECT id, provider_name, model_name, status, freshness, marked_new_at,
 		       deprecated_at, created_at, updated_at
-		FROM everstack.provider_model_status
+		FROM provider_model_status
 		ORDER BY provider_name ASC, model_name ASC
 	`
 

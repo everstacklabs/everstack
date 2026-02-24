@@ -53,14 +53,14 @@ func GetAnalytics(ctx context.Context, db *sqlx.DB, tenantID string, from, to ti
 			COUNT(*)::int AS cnt,
 			COALESCE(AVG(latency_ms), 0) AS avg_lat,
 			COUNT(*) FILTER (WHERE error_message IS NOT NULL)::int AS err_cnt
-		FROM everstack.memory_request_log
-		WHERE tenant_id = $1 AND created_at >= $2 AND created_at <= $3
+		FROM memory_request_log
+		WHERE created_at >= $1 AND created_at <= $2
 		GROUP BY bucket, operation
 		ORDER BY bucket
 	`, interval)
 
 	var rows []bucketRow
-	if err := db.SelectContext(ctx, &rows, bucketQuery, tenantID, from, to); err != nil {
+	if err := db.SelectContext(ctx, &rows, bucketQuery, from, to); err != nil {
 		return nil, fmt.Errorf("analytics bucket query: %w", err)
 	}
 
@@ -110,9 +110,9 @@ func GetAnalytics(ctx context.Context, db *sqlx.DB, tenantID string, from, to ti
 			COUNT(*)::int AS total_requests,
 			COUNT(*) FILTER (WHERE error_message IS NOT NULL)::int AS total_errors,
 			COALESCE(AVG(latency_ms), 0) AS avg_latency_ms
-		FROM everstack.memory_request_log
-		WHERE tenant_id = $1 AND created_at >= $2 AND created_at <= $3
-	`, tenantID, from, to)
+		FROM memory_request_log
+		WHERE created_at >= $1 AND created_at <= $2
+	`, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("analytics summary query: %w", err)
 	}
@@ -125,13 +125,13 @@ func GetAnalytics(ctx context.Context, db *sqlx.DB, tenantID string, from, to ti
 	var topColls []collRow
 	err = db.SelectContext(ctx, &topColls, `
 		SELECT collection_name, COUNT(*)::int AS request_count
-		FROM everstack.memory_request_log
-		WHERE tenant_id = $1 AND created_at >= $2 AND created_at <= $3
+		FROM memory_request_log
+		WHERE created_at >= $1 AND created_at <= $2
 			AND collection_name != ''
 		GROUP BY collection_name
 		ORDER BY request_count DESC
 		LIMIT 5
-	`, tenantID, from, to)
+	`, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("analytics top collections query: %w", err)
 	}

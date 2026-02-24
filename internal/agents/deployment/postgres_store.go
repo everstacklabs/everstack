@@ -22,7 +22,7 @@ func NewPostgresStore(db *sqlx.DB) *PostgresStore {
 
 func (s *PostgresStore) CreateDeployment(ctx context.Context, d *Deployment) error {
 	q := `
-		INSERT INTO everstack.agent_deployments (
+		INSERT INTO agent_deployments (
 			tenant_id, agent_id, name, version, status,
 			agent_config_snapshot,
 			rate_limit_rpm, rate_limit_burst, spend_limit_daily_cents,
@@ -54,7 +54,7 @@ func (s *PostgresStore) CreateDeployment(ctx context.Context, d *Deployment) err
 
 func (s *PostgresStore) GetDeployment(ctx context.Context, id string) (*Deployment, error) {
 	var d Deployment
-	q := `SELECT * FROM everstack.agent_deployments WHERE id = $1`
+	q := `SELECT * FROM agent_deployments WHERE id = $1`
 	if err := s.db.GetContext(ctx, &d, q, id); err != nil {
 		return nil, fmt.Errorf("get deployment: %w", err)
 	}
@@ -64,12 +64,12 @@ func (s *PostgresStore) GetDeployment(ctx context.Context, id string) (*Deployme
 func (s *PostgresStore) GetActiveDeployment(ctx context.Context, agentID string, version *int) (*Deployment, error) {
 	var d Deployment
 	if version != nil {
-		q := `SELECT * FROM everstack.agent_deployments WHERE agent_id = $1 AND version = $2`
+		q := `SELECT * FROM agent_deployments WHERE agent_id = $1 AND version = $2`
 		if err := s.db.GetContext(ctx, &d, q, agentID, *version); err != nil {
 			return nil, fmt.Errorf("get deployment by version: %w", err)
 		}
 	} else {
-		q := `SELECT * FROM everstack.agent_deployments WHERE agent_id = $1 AND status = 'active' ORDER BY version DESC LIMIT 1`
+		q := `SELECT * FROM agent_deployments WHERE agent_id = $1 AND status = 'active' ORDER BY version DESC LIMIT 1`
 		if err := s.db.GetContext(ctx, &d, q, agentID); err != nil {
 			return nil, fmt.Errorf("get active deployment: %w", err)
 		}
@@ -91,21 +91,15 @@ func (s *PostgresStore) ListDeployments(ctx context.Context, agentID, tenantID s
 		args = append(args, agentID)
 		argIdx++
 	}
-	if tenantID != "" {
-		where += fmt.Sprintf(" AND tenant_id = $%d", argIdx)
-		args = append(args, tenantID)
-		argIdx++
-	}
-
 	// Count
 	var total int
-	countQ := "SELECT COUNT(*) FROM everstack.agent_deployments " + where
+	countQ := "SELECT COUNT(*) FROM agent_deployments " + where
 	if err := s.db.GetContext(ctx, &total, countQ, args...); err != nil {
 		return nil, 0, fmt.Errorf("count deployments: %w", err)
 	}
 
 	// List
-	q := fmt.Sprintf("SELECT * FROM everstack.agent_deployments %s ORDER BY version DESC LIMIT $%d OFFSET $%d", where, argIdx, argIdx+1)
+	q := fmt.Sprintf("SELECT * FROM agent_deployments %s ORDER BY version DESC LIMIT $%d OFFSET $%d", where, argIdx, argIdx+1)
 	args = append(args, limit, offset)
 
 	var deployments []*Deployment
@@ -117,7 +111,7 @@ func (s *PostgresStore) ListDeployments(ctx context.Context, agentID, tenantID s
 
 func (s *PostgresStore) UpdateDeployment(ctx context.Context, d *Deployment) error {
 	q := `
-		UPDATE everstack.agent_deployments SET
+		UPDATE agent_deployments SET
 			status = $2,
 			rate_limit_rpm = $3,
 			max_concurrent_sessions = $4,
@@ -138,7 +132,7 @@ func (s *PostgresStore) UpdateDeployment(ctx context.Context, d *Deployment) err
 
 func (s *PostgresStore) CreateKey(ctx context.Context, key *DeploymentKey) error {
 	q := `
-		INSERT INTO everstack.agent_deployment_keys (
+		INSERT INTO agent_deployment_keys (
 			tenant_id, deployment_id, key_hash, key_prefix, name, expires_at
 		) VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, created_at`
@@ -149,7 +143,7 @@ func (s *PostgresStore) CreateKey(ctx context.Context, key *DeploymentKey) error
 
 func (s *PostgresStore) GetKeyByHash(ctx context.Context, hash string) (*DeploymentKey, error) {
 	var key DeploymentKey
-	q := `SELECT * FROM everstack.agent_deployment_keys WHERE key_hash = $1 AND is_active = TRUE`
+	q := `SELECT * FROM agent_deployment_keys WHERE key_hash = $1 AND is_active = TRUE`
 	if err := s.db.GetContext(ctx, &key, q, hash); err != nil {
 		return nil, fmt.Errorf("get key by hash: %w", err)
 	}
@@ -158,7 +152,7 @@ func (s *PostgresStore) GetKeyByHash(ctx context.Context, hash string) (*Deploym
 
 func (s *PostgresStore) ListKeys(ctx context.Context, deploymentID string) ([]*DeploymentKey, error) {
 	var keys []*DeploymentKey
-	q := `SELECT * FROM everstack.agent_deployment_keys WHERE deployment_id = $1 ORDER BY created_at DESC`
+	q := `SELECT * FROM agent_deployment_keys WHERE deployment_id = $1 ORDER BY created_at DESC`
 	if err := s.db.SelectContext(ctx, &keys, q, deploymentID); err != nil {
 		return nil, fmt.Errorf("list keys: %w", err)
 	}
@@ -166,13 +160,13 @@ func (s *PostgresStore) ListKeys(ctx context.Context, deploymentID string) ([]*D
 }
 
 func (s *PostgresStore) RevokeKey(ctx context.Context, keyID string) error {
-	q := `UPDATE everstack.agent_deployment_keys SET is_active = FALSE WHERE id = $1`
+	q := `UPDATE agent_deployment_keys SET is_active = FALSE WHERE id = $1`
 	_, err := s.db.ExecContext(ctx, q, keyID)
 	return err
 }
 
 func (s *PostgresStore) TouchKeyLastUsed(ctx context.Context, keyID string) error {
-	q := `UPDATE everstack.agent_deployment_keys SET last_used_at = NOW() WHERE id = $1`
+	q := `UPDATE agent_deployment_keys SET last_used_at = NOW() WHERE id = $1`
 	_, err := s.db.ExecContext(ctx, q, keyID)
 	return err
 }
@@ -181,7 +175,7 @@ func (s *PostgresStore) TouchKeyLastUsed(ctx context.Context, keyID string) erro
 
 func (s *PostgresStore) RecordInvocation(ctx context.Context, inv *Invocation) error {
 	q := `
-		INSERT INTO everstack.agent_deployment_invocations (
+		INSERT INTO agent_deployment_invocations (
 			tenant_id, deployment_id, session_id, key_id, status,
 			input_preview, client_ip, user_agent
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -195,7 +189,7 @@ func (s *PostgresStore) RecordInvocation(ctx context.Context, inv *Invocation) e
 func (s *PostgresStore) CompleteInvocation(ctx context.Context, id string, sessionID string, status string, output string, turns, promptTokens, completionTokens, durationMs int) error {
 	now := time.Now()
 	q := `
-		UPDATE everstack.agent_deployment_invocations SET
+		UPDATE agent_deployment_invocations SET
 			session_id = $2,
 			status = $3,
 			output_preview = $4,
@@ -219,13 +213,13 @@ func (s *PostgresStore) ListInvocations(ctx context.Context, deploymentID string
 	}
 
 	var total int
-	countQ := `SELECT COUNT(*) FROM everstack.agent_deployment_invocations WHERE deployment_id = $1`
+	countQ := `SELECT COUNT(*) FROM agent_deployment_invocations WHERE deployment_id = $1`
 	if err := s.db.GetContext(ctx, &total, countQ, deploymentID); err != nil {
 		return nil, 0, fmt.Errorf("count invocations: %w", err)
 	}
 
 	var invocations []*Invocation
-	q := `SELECT * FROM everstack.agent_deployment_invocations WHERE deployment_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`
+	q := `SELECT * FROM agent_deployment_invocations WHERE deployment_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`
 	if err := s.db.SelectContext(ctx, &invocations, q, deploymentID, limit, offset); err != nil {
 		return nil, 0, fmt.Errorf("list invocations: %w", err)
 	}

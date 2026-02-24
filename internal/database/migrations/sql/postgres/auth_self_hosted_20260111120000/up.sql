@@ -2,7 +2,7 @@
 -- Adds support for email/password auth, magic links, and team invitations
 
 -- Users table (core identity)
-CREATE TABLE IF NOT EXISTS everstack.users (
+CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     external_id TEXT UNIQUE,  -- WorkOS user ID for Cloud edition (nullable for self-hosted)
     email TEXT NOT NULL UNIQUE,
@@ -12,13 +12,13 @@ CREATE TABLE IF NOT EXISTS everstack.users (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_users_email ON everstack.users(email);
-CREATE INDEX IF NOT EXISTS idx_users_external_id ON everstack.users(external_id) WHERE external_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_users_external_id ON users(external_id) WHERE external_id IS NOT NULL;
 
 -- Sessions table
-CREATE TABLE IF NOT EXISTS everstack.sessions (
+CREATE TABLE IF NOT EXISTS sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES everstack.users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     token TEXT NOT NULL UNIQUE,
     expires_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -26,12 +26,12 @@ CREATE TABLE IF NOT EXISTS everstack.sessions (
     user_agent TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_sessions_token ON everstack.sessions(token);
-CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON everstack.sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON everstack.sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
+CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
 
 -- Organizations table
-CREATE TABLE IF NOT EXISTS everstack.organizations (
+CREATE TABLE IF NOT EXISTS organizations (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     slug TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
@@ -39,50 +39,50 @@ CREATE TABLE IF NOT EXISTS everstack.organizations (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_organizations_slug ON everstack.organizations(slug);
+CREATE INDEX IF NOT EXISTS idx_organizations_slug ON organizations(slug);
 
 -- Organization members (many-to-many relationship)
-CREATE TABLE IF NOT EXISTS everstack.organization_members (
+CREATE TABLE IF NOT EXISTS organization_members (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL REFERENCES everstack.organizations(id) ON DELETE CASCADE,
-    user_id UUID NOT NULL REFERENCES everstack.users(id) ON DELETE CASCADE,
+    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role TEXT NOT NULL DEFAULT 'member',  -- owner, admin, member, viewer
-    invited_by UUID REFERENCES everstack.users(id),
+    invited_by UUID REFERENCES users(id),
     joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(organization_id, user_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_org_members_org_id ON everstack.organization_members(organization_id);
-CREATE INDEX IF NOT EXISTS idx_org_members_user_id ON everstack.organization_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_org_members_org_id ON organization_members(organization_id);
+CREATE INDEX IF NOT EXISTS idx_org_members_user_id ON organization_members(user_id);
 
 -- User credentials (for self-hosted password auth)
-CREATE TABLE IF NOT EXISTS everstack.user_credentials (
-    user_id UUID PRIMARY KEY REFERENCES everstack.users(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS user_credentials (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     password_hash TEXT NOT NULL,  -- Argon2id hash
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Team invitations
-CREATE TABLE IF NOT EXISTS everstack.invitations (
+CREATE TABLE IF NOT EXISTS invitations (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     email TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'member',  -- admin, member, viewer
     token TEXT NOT NULL UNIQUE,
-    invited_by UUID REFERENCES everstack.users(id) ON DELETE SET NULL,
-    organization_id UUID REFERENCES everstack.organizations(id) ON DELETE CASCADE,
+    invited_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    organization_id UUID REFERENCES organizations(id) ON DELETE CASCADE,
     expires_at TIMESTAMPTZ NOT NULL,
     accepted_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_invitations_token ON everstack.invitations(token);
-CREATE INDEX IF NOT EXISTS idx_invitations_email ON everstack.invitations(email);
-CREATE INDEX IF NOT EXISTS idx_invitations_org_id ON everstack.invitations(organization_id);
+CREATE INDEX IF NOT EXISTS idx_invitations_token ON invitations(token);
+CREATE INDEX IF NOT EXISTS idx_invitations_email ON invitations(email);
+CREATE INDEX IF NOT EXISTS idx_invitations_org_id ON invitations(organization_id);
 
 -- Magic link tokens (for passwordless login)
-CREATE TABLE IF NOT EXISTS everstack.magic_link_tokens (
+CREATE TABLE IF NOT EXISTS magic_link_tokens (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     email TEXT NOT NULL,
     token TEXT NOT NULL UNIQUE,
@@ -91,11 +91,11 @@ CREATE TABLE IF NOT EXISTS everstack.magic_link_tokens (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_magic_link_tokens_token ON everstack.magic_link_tokens(token);
-CREATE INDEX IF NOT EXISTS idx_magic_link_tokens_email ON everstack.magic_link_tokens(email);
+CREATE INDEX IF NOT EXISTS idx_magic_link_tokens_token ON magic_link_tokens(token);
+CREATE INDEX IF NOT EXISTS idx_magic_link_tokens_email ON magic_link_tokens(email);
 
 -- Instance auth configuration (stores auth mode and settings)
-CREATE TABLE IF NOT EXISTS everstack.auth_config (
+CREATE TABLE IF NOT EXISTS auth_config (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     auth_mode TEXT NOT NULL DEFAULT 'self_hosted',  -- 'cloud' or 'self_hosted'
     allow_registration BOOLEAN NOT NULL DEFAULT false,  -- Only first user can register
@@ -105,6 +105,6 @@ CREATE TABLE IF NOT EXISTS everstack.auth_config (
 );
 
 -- Insert default auth config for self-hosted mode
-INSERT INTO everstack.auth_config (auth_mode, allow_registration)
+INSERT INTO auth_config (auth_mode, allow_registration)
 VALUES ('self_hosted', false)
 ON CONFLICT DO NOTHING;

@@ -100,7 +100,7 @@ func (s *CronScheduler) tick() {
 	// Query due crons using advisory lock to prevent double execution
 	var crons []SandboxCron
 	const q = `
-		SELECT * FROM everstack.sandbox_crons
+		SELECT * FROM sandbox_crons
 		WHERE enabled = true AND next_run_at <= NOW()
 		ORDER BY next_run_at ASC
 		LIMIT 20`
@@ -192,7 +192,7 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 
 	// Record trigger
 	const triggerQ = `
-		INSERT INTO everstack.sandbox_triggers
+		INSERT INTO sandbox_triggers
 			(trigger_type, trigger_id, sandbox_id, status, error, duration_ms)
 		VALUES ('cron', $1, $2, $3, NULLIF($4, ''), $5)`
 	status := "completed"
@@ -214,7 +214,7 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 	// Update cron: next_run_at, run_count, error_count
 	nextRun := s.calculateNextRun(c.Schedule)
 	updateQ := `
-		UPDATE everstack.sandbox_crons SET
+		UPDATE sandbox_crons SET
 			last_run_at = NOW(),
 			next_run_at = $1,
 			run_count = run_count + 1,

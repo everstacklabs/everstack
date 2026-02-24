@@ -55,6 +55,9 @@ func ProviderLatencyMsEWMA() int64 { return atomic.LoadInt64(&providerLatencyMsE
 
 // Shared handler for ChatCompletion across Connect & gRPC
 func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.ChatCompletionRequest, send func(*gatewaypb.ChatCompletionResponse) error) error {
+	if err := base.EnsureProvidersForRequest(ctx); err != nil {
+		logger.WithFields("error", err.Error()).Warn("gateway: failed to refresh tenant providers for chat request")
+	}
 	if base.router == nil {
 		base.bootstrapFromConfig()
 	}
@@ -1315,6 +1318,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 // Shared handler for Embeddings across Connect & gRPC
 func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.EmbeddingsRequest, send func(*gatewaypb.EmbeddingsResponse) error) error {
+	if err := base.EnsureProvidersForRequest(ctx); err != nil {
+		logger.WithFields("error", err.Error()).Warn("gateway: failed to refresh tenant providers for embeddings request")
+	}
 	if base.router == nil {
 		base.bootstrapFromConfig()
 	}

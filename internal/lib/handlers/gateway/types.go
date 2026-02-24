@@ -105,13 +105,14 @@ type ToolFunctionDef struct {
 
 // ChatCompletionRequest is the normalized chat request shape across providers.
 type ChatCompletionRequest struct {
-	Model      string                 `json:"model"`
-	Messages   []Message              `json:"messages"`
-	Tools      []ToolDefinition       `json:"tools,omitempty"`       // Available tools
-	ToolChoice interface{}            `json:"tool_choice,omitempty"` // "auto", "none", or specific tool
-	Sampling   SamplingParams         `json:"sampling,omitempty"`
-	Stream     bool                   `json:"stream,omitempty"`
-	Metadata   map[string]interface{} `json:"metadata,omitempty"`
+	Model           string                 `json:"model"`
+	Messages        []Message              `json:"messages"`
+	Tools           []ToolDefinition       `json:"tools,omitempty"`       // Available tools
+	ToolChoice      interface{}            `json:"tool_choice,omitempty"` // "auto", "none", or specific tool
+	Sampling        SamplingParams         `json:"sampling,omitempty"`
+	Stream          bool                   `json:"stream,omitempty"`
+	Metadata        map[string]interface{} `json:"metadata,omitempty"`
+	UseResponsesAPI bool                   `json:"-"` // When true, provider uses /v1/responses instead of /v1/chat/completions
 }
 
 // ChatCompletionResponse is the normalized non-streaming response shape.

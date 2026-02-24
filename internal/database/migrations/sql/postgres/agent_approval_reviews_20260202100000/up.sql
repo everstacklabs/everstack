@@ -1,6 +1,6 @@
-CREATE TABLE IF NOT EXISTS everstack.agent_approval_reviews (
+CREATE TABLE IF NOT EXISTS agent_approval_reviews (
     id UUID PRIMARY KEY,
-    session_id UUID NOT NULL REFERENCES everstack.agent_sessions(id) ON DELETE CASCADE,
+    session_id UUID NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
     tenant_id UUID NOT NULL,
     agent_id UUID NOT NULL,
     turn_number INTEGER NOT NULL,
@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS everstack.agent_approval_reviews (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_approval_reviews_pending ON everstack.agent_approval_reviews(status) WHERE status = 'pending';
-CREATE INDEX IF NOT EXISTS idx_approval_reviews_pending_expires ON everstack.agent_approval_reviews(expires_at) WHERE status = 'pending';
-CREATE INDEX IF NOT EXISTS idx_approval_reviews_session ON everstack.agent_approval_reviews(session_id);
-CREATE INDEX IF NOT EXISTS idx_approval_reviews_tenant_status ON everstack.agent_approval_reviews(tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_approval_reviews_pending ON agent_approval_reviews(status) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_approval_reviews_pending_expires ON agent_approval_reviews(expires_at) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_approval_reviews_session ON agent_approval_reviews(session_id);
+CREATE INDEX IF NOT EXISTS idx_approval_reviews_tenant_status ON agent_approval_reviews(tenant_id, status);

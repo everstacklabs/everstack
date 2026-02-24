@@ -52,7 +52,7 @@ func (h *ChatCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 
 	// hash API key
 	hashVal := HashAPIKey(chatCmd.APIKey)
-	if hv, ok := apikeylib.Hash(chatCmd.APIKey); ok {
+	if hv, ok := apikeylib.HashFromContext(ctx, chatCmd.APIKey); ok {
 		hashVal = hv
 	}
 	// 1. Chat session started event

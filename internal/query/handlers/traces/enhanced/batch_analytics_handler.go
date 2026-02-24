@@ -166,7 +166,7 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 			-- Observation type breakdown
 			groupArray((ObservationType, 1)) as observation_type_counts,
 			groupArray((ObservationType, toInt64(Duration))) as observation_type_durations
-		FROM everstack.otel_traces
+		FROM otel_traces
 		%s
 		GROUP BY TraceId
 		ORDER BY start_time DESC
@@ -276,7 +276,7 @@ func (h *BatchAnalyticsHandler) queryResourceMetrics(ctx context.Context, traceI
 			max(MemoryUsedBytes) as peak_memory,
 			avg(CpuUsagePercent) as avg_cpu,
 			max(CpuUsagePercent) as peak_cpu
-		FROM everstack.otel_resource_metrics
+		FROM otel_resource_metrics
 		WHERE TraceId = ?
 	`
 

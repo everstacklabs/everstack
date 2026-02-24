@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.channel_message_log;
+DROP TABLE IF EXISTS channel_message_log;

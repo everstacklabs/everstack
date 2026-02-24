@@ -132,6 +132,21 @@ func (r *Registry) Register(provider Provider) {
 	r.byName[provider.Name()] = provider
 }
 
+// Reset replaces all registered providers with the provided map.
+// Keeps the same Registry pointer so existing references remain valid.
+func (r *Registry) Reset(providers map[string]Provider) {
+	if r.byName == nil {
+		r.byName = make(map[string]Provider, len(providers))
+	} else {
+		for k := range r.byName {
+			delete(r.byName, k)
+		}
+	}
+	for name, provider := range providers {
+		r.byName[name] = provider
+	}
+}
+
 // Get returns a provider by its canonical name.
 func (r *Registry) Get(name string) (Provider, bool) {
 	p, ok := r.byName[name]

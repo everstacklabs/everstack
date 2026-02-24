@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
@@ -24,8 +27,9 @@ import (
 )
 
 const (
-	cacheExpiration = 5 * time.Minute
-	cacheCleanup    = 10 * time.Minute
+	cacheExpiration        = 5 * time.Minute
+	cacheCleanup           = 10 * time.Minute
+	sessionCacheExpiration = 2 * time.Minute
 )
 
 // cacheEntry holds cached API key validation results
@@ -39,6 +43,8 @@ type APIKeyConnectInterceptor struct {
 	allowMissing bool
 	policy       *apilic.Policy
 	cache        sync.Map // map[string]cacheEntry
+	sessionDB    *sqlx.DB // direct DB session validation for self-hosted mode (nil = disabled)
+	sessionCache sync.Map // map[token]cacheEntry (session validation cache)
 }
 
 // NewAPIKeyInterceptor constructs an interceptor with API key validation and caching.
@@ -63,7 +69,25 @@ func NewAPIKeyInterceptorWithPolicy(allowMissing bool, policy *apilic.Policy) *A
 	return interceptor
 }
 
-// cleanupCache periodically removes expired entries
+// NewAPIKeyInterceptorWithSessionDB constructs an interceptor with direct DB session validation
+// for self-hosted instances. When sessionDB is set, session cookies are validated directly
+// against the sessions table as an alternative to API key authentication.
+func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, policy *apilic.Policy, db *sqlx.DB) *APIKeyConnectInterceptor {
+	if policy == nil {
+		policy = apilic.FromGlobal()
+	}
+	interceptor := &APIKeyConnectInterceptor{
+		allowMissing: allowMissing,
+		policy:       policy,
+		sessionDB:    db,
+	}
+
+	go interceptor.cleanupCache()
+
+	return interceptor
+}
+
+// cleanupCache periodically removes expired entries from both API key and session caches
 func (i *APIKeyConnectInterceptor) cleanupCache() {
 	ticker := time.NewTicker(cacheCleanup)
 	defer ticker.Stop()
@@ -74,6 +98,14 @@ func (i *APIKeyConnectInterceptor) cleanupCache() {
 			if entry, ok := value.(cacheEntry); ok {
 				if now.After(entry.expiresAt) {
 					i.cache.Delete(key)
+				}
+			}
+			return true
+		})
+		i.sessionCache.Range(func(key, value interface{}) bool {
+			if entry, ok := value.(cacheEntry); ok {
+				if now.After(entry.expiresAt) {
+					i.sessionCache.Delete(key)
 				}
 			}
 			return true
@@ -183,6 +215,16 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		return nil
 	}
 
+	// Self-hosted session auth: validate session cookie directly against DB
+	if i.sessionDB != nil {
+		if token := extractSessionCookie(hdr, "es_everstack_session"); token != "" {
+			if i.validateSessionDB(ctx, token) {
+				logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Authenticated via self-hosted session cookie")
+				return nil
+			}
+		}
+	}
+
 	// Allow M2M authenticated requests to pass through (validated by M2M interceptor later)
 	// M2M requests have either x-mf-service-token or x-mf-instance-id headers with a signature
 	if hasM2MAuth(hdr) {
@@ -195,7 +237,6 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	if key == "" {
 		return i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
-			mferrors.CreateEverstackError(nil, "API key is required", ""),
 			correlationID,
 		)
 	}
@@ -298,6 +339,58 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 
 		return next(ctx, conn)
 	}
+}
+
+// validateSessionDB validates a session token directly against the database (self-hosted mode).
+// Results are cached for sessionCacheExpiration to avoid hitting the DB on every request.
+func (i *APIKeyConnectInterceptor) validateSessionDB(ctx context.Context, token string) bool {
+	// Check session cache first
+	if cached, ok := i.sessionCache.Load(token); ok {
+		if entry, ok := cached.(cacheEntry); ok {
+			if time.Now().Before(entry.expiresAt) {
+				return entry.valid
+			}
+			i.sessionCache.Delete(token)
+		}
+	}
+
+	// Query sessions table directly
+	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	var expiresAt time.Time
+	err := i.sessionDB.QueryRowContext(queryCtx,
+		`SELECT expires_at FROM sessions WHERE token = $1`, token,
+	).Scan(&expiresAt)
+
+	valid := err == nil && !errors.Is(err, sql.ErrNoRows) && time.Now().Before(expiresAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		logger.WithFields("error", err.Error()).Warn("apikey: self-hosted session DB lookup failed")
+	}
+
+	// Cache result
+	i.sessionCache.Store(token, cacheEntry{
+		valid:     valid,
+		expiresAt: time.Now().Add(sessionCacheExpiration),
+	})
+
+	return valid
+}
+
+// extractSessionCookie extracts a specific cookie value from the Cookie header.
+func extractSessionCookie(hdr http.Header, name string) string {
+	cookieHeader := hdr.Get("Cookie")
+	if cookieHeader == "" {
+		return ""
+	}
+	header := http.Header{}
+	header.Add("Cookie", cookieHeader)
+	request := http.Request{Header: header}
+	cookie, err := request.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
 }
 
 // hasAuthBearer checks if Authorization header contains a Bearer token

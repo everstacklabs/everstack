@@ -60,7 +60,7 @@ func (hw *HeartbeatWriter) tick() {
 	defer cancel()
 
 	res, err := hw.db.ExecContext(ctx,
-		`UPDATE everstack.agent_sessions
+		`UPDATE agent_sessions
 		 SET heartbeat_at = NOW()
 		 WHERE instance_id = $1
 		   AND status IN ('running', 'waiting_for_approval')`,
@@ -125,7 +125,7 @@ func (sd *StaleDetector) tick() {
 	// Only fail sessions owned by OTHER instances to avoid self-reaping
 	// during GC pauses or temporary slowdowns.
 	res, err := sd.db.ExecContext(ctx,
-		`UPDATE everstack.agent_sessions
+		`UPDATE agent_sessions
 		 SET status = 'failed', completed_at = NOW()
 		 WHERE heartbeat_at < NOW() - `+staleThresholdClause+`
 		   AND status IN ('running', 'waiting_for_approval')

@@ -7,6 +7,36 @@
  * 3. Auto-detect from current window location (dynamic, for embedded admin UI)
  * 4. Fallback to localhost (development)
  */
+function isLocalHost(host: string): boolean {
+    const h = host.toLowerCase()
+    return h === 'localhost' || h === '127.0.0.1' || h === '::1'
+}
+
+function shouldUseCurrentOriginForApiUrl(candidate: string): boolean {
+    if (typeof window === 'undefined' || !window.location) return false
+
+    try {
+        const candidateUrl = new URL(candidate)
+        const pageHost = window.location.hostname.toLowerCase()
+        const candidateHost = candidateUrl.hostname.toLowerCase()
+
+        // Avoid hardcoded localhost when page is opened on a tenant/domain host.
+        if (isLocalHost(candidateHost) && !isLocalHost(pageHost)) {
+            return true
+        }
+
+        // If page is on a tenant subdomain but API points at the parent host,
+        // force same-origin so tenant routing/auth context is preserved.
+        if (candidateHost !== pageHost && pageHost.endsWith(`.${candidateHost}`)) {
+            return true
+        }
+    } catch {
+        // If candidate is invalid, caller should use it as-is.
+    }
+
+    return false
+}
+
 export function getApiBaseUrl(): string {
     // Get Vite env var first (works in both dev and production builds)
     const env = (
@@ -18,28 +48,8 @@ export function getApiBaseUrl(): string {
     // In development, always use explicit env var if provided
     const explicit = env.VITE_API_BASE_URL
     if (explicit) {
-        // Guard against cross-site cookie auth breakage:
-        // when the app is opened on a remote host but API is hardcoded to localhost.
-        if (typeof window !== "undefined" && window.location) {
-            try {
-                const explicitUrl = new URL(explicit)
-                const pageHost = window.location.hostname.toLowerCase()
-                const explicitHost = explicitUrl.hostname.toLowerCase()
-                const explicitIsLocal =
-                    explicitHost === "localhost" ||
-                    explicitHost === "127.0.0.1" ||
-                    explicitHost === "::1"
-                const pageIsLocal =
-                    pageHost === "localhost" ||
-                    pageHost === "127.0.0.1" ||
-                    pageHost === "::1"
-
-                if (explicitIsLocal && !pageIsLocal) {
-                    return `${window.location.protocol}//${window.location.host}`
-                }
-            } catch {
-                // If explicit isn't a valid URL, keep existing behavior and return it.
-            }
+        if (shouldUseCurrentOriginForApiUrl(explicit)) {
+            return `${window.location.protocol}//${window.location.host}`
         }
 
         return explicit
@@ -47,7 +57,11 @@ export function getApiBaseUrl(): string {
 
     // Prefer runtime-injected env from the server (production)
     if (typeof window !== "undefined" && (window as any).__env && (window as any).__env.VITE_API_BASE_URL) {
-        return (window as any).__env.VITE_API_BASE_URL as string
+        const runtimeBase = (window as any).__env.VITE_API_BASE_URL as string
+        if (shouldUseCurrentOriginForApiUrl(runtimeBase)) {
+            return `${window.location.protocol}//${window.location.host}`
+        }
+        return runtimeBase
     }
 
     // Prefer same-origin (window) when available - for embedded admin UI
@@ -72,6 +86,9 @@ export function getClientApiBaseUrl(): string {
     // Use the same detection logic but ensure we're client-side
     const env = (window as any).__env__ || {};
     if (env.VITE_API_BASE_URL) {
+        if (shouldUseCurrentOriginForApiUrl(env.VITE_API_BASE_URL)) {
+            return `${window.location.protocol}//${window.location.host}`;
+        }
         return env.VITE_API_BASE_URL;
     }
 

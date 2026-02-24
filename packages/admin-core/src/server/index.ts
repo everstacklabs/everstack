@@ -10,5 +10,3 @@ export * from './logs'
 export * from './traces'
 export * from './catalog'
 export * from './events'
-
-

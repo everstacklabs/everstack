@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.channel_configs;
+DROP TABLE IF EXISTS channel_configs;

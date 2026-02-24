@@ -772,7 +772,7 @@ func (s *Server) handleSandboxEventsSSE(w http.ResponseWriter, r *http.Request, 
 
 	// Send initial batch
 	var events []sandbox.SandboxEvent
-	const initialQ = `SELECT * FROM everstack.sandbox_events WHERE sandbox_id = $1 ORDER BY created_at ASC LIMIT 200`
+	const initialQ = `SELECT * FROM sandbox_events WHERE sandbox_id = $1 ORDER BY created_at ASC LIMIT 200`
 	if err := db.SelectContext(r.Context(), &events, initialQ, sandboxID); err == nil {
 		for _, e := range events {
 			data, _ := json.Marshal(e)
@@ -794,7 +794,7 @@ func (s *Server) handleSandboxEventsSSE(w http.ResponseWriter, r *http.Request, 
 			return
 		case <-ticker.C:
 			var newEvents []sandbox.SandboxEvent
-			const pollQ = `SELECT * FROM everstack.sandbox_events WHERE sandbox_id = $1 AND id > $2 ORDER BY created_at ASC LIMIT 50`
+			const pollQ = `SELECT * FROM sandbox_events WHERE sandbox_id = $1 AND id > $2 ORDER BY created_at ASC LIMIT 50`
 			if err := db.SelectContext(r.Context(), &newEvents, pollQ, sandboxID, lastID); err != nil {
 				continue
 			}

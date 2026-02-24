@@ -51,7 +51,7 @@ func (r *Repository) List(ctx context.Context) ([]*CustomModel, error) {
 	query := `
 		SELECT id, provider_name, model_name, display_name, model_metadata,
 		       source, is_active, created_at, updated_at
-		FROM everstack.custom_models
+		FROM custom_models
 		ORDER BY provider_name ASC, display_name ASC
 	`
 
@@ -77,7 +77,7 @@ func (r *Repository) ListByProvider(ctx context.Context, providerName string) ([
 	query := `
 		SELECT id, provider_name, model_name, display_name, model_metadata,
 		       source, is_active, created_at, updated_at
-		FROM everstack.custom_models
+		FROM custom_models
 		WHERE provider_name = $1
 		ORDER BY display_name ASC
 	`
@@ -104,7 +104,7 @@ func (r *Repository) ListActiveByProvider(ctx context.Context, providerName stri
 	query := `
 		SELECT id, provider_name, model_name, display_name, model_metadata,
 		       source, is_active, created_at, updated_at
-		FROM everstack.custom_models
+		FROM custom_models
 		WHERE provider_name = $1 AND is_active = true
 		ORDER BY display_name ASC
 	`
@@ -131,7 +131,7 @@ func (r *Repository) Get(ctx context.Context, providerName, modelName string) (*
 	query := `
 		SELECT id, provider_name, model_name, display_name, model_metadata,
 		       source, is_active, created_at, updated_at
-		FROM everstack.custom_models
+		FROM custom_models
 		WHERE provider_name = $1 AND model_name = $2
 	`
 
@@ -155,7 +155,7 @@ func (r *Repository) GetByID(ctx context.Context, id string) (*CustomModel, erro
 	query := `
 		SELECT id, provider_name, model_name, display_name, model_metadata,
 		       source, is_active, created_at, updated_at
-		FROM everstack.custom_models
+		FROM custom_models
 		WHERE id = $1
 	`
 
@@ -178,7 +178,7 @@ func (r *Repository) GetByID(ctx context.Context, id string) (*CustomModel, erro
 func (r *Repository) Exists(ctx context.Context, providerName, modelName string) (bool, error) {
 	query := `
 		SELECT EXISTS(
-			SELECT 1 FROM everstack.custom_models 
+			SELECT 1 FROM custom_models 
 			WHERE provider_name = $1 AND model_name = $2
 		)
 	`
@@ -204,7 +204,7 @@ func (r *Repository) Create(ctx context.Context, model *CustomModel) error {
 	}
 
 	query := `
-		INSERT INTO everstack.custom_models 
+		INSERT INTO custom_models 
 		(id, provider_name, model_name, display_name, model_metadata, source, is_active, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING id, created_at, updated_at
@@ -252,7 +252,7 @@ func (r *Repository) Update(ctx context.Context, model *CustomModel) error {
 	}
 
 	query := `
-		UPDATE everstack.custom_models
+		UPDATE custom_models
 		SET display_name = $1,
 		    model_metadata = $2,
 		    is_active = $3,
@@ -286,7 +286,7 @@ func (r *Repository) Update(ctx context.Context, model *CustomModel) error {
 // Delete removes a custom model
 func (r *Repository) Delete(ctx context.Context, id string) error {
 	query := `
-		DELETE FROM everstack.custom_models
+		DELETE FROM custom_models
 		WHERE id = $1
 	`
 
@@ -310,7 +310,7 @@ func (r *Repository) Delete(ctx context.Context, id string) error {
 // DeleteByProviderAndModel removes a custom model by provider and model name
 func (r *Repository) DeleteByProviderAndModel(ctx context.Context, providerName, modelName string) error {
 	query := `
-		DELETE FROM everstack.custom_models
+		DELETE FROM custom_models
 		WHERE provider_name = $1 AND model_name = $2
 	`
 
@@ -334,7 +334,7 @@ func (r *Repository) DeleteByProviderAndModel(ctx context.Context, providerName,
 // SetActive sets the active status of a custom model
 func (r *Repository) SetActive(ctx context.Context, id string, isActive bool) error {
 	query := `
-		UPDATE everstack.custom_models
+		UPDATE custom_models
 		SET is_active = $1,
 		    updated_at = $2
 		WHERE id = $3

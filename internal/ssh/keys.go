@@ -114,7 +114,7 @@ func (s *KeyStore) AddKey(ctx context.Context, userID, tenantID, name, publicKey
 
 	var key UserSSHKey
 	err = s.db.QueryRowxContext(ctx, `
-		INSERT INTO everstack.user_ssh_keys (user_id, tenant_id, name, public_key, fingerprint, key_type)
+		INSERT INTO user_ssh_keys (user_id, tenant_id, name, public_key, fingerprint, key_type)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, user_id, tenant_id, name, public_key, fingerprint, key_type, last_used_at, created_at`,
 		userID, tenantID, name, publicKey, fingerprint, keyType,
@@ -130,9 +130,9 @@ func (s *KeyStore) ListKeys(ctx context.Context, userID, tenantID string) ([]Use
 	var keys []UserSSHKey
 	err := s.db.SelectContext(ctx, &keys, `
 		SELECT id, user_id, tenant_id, name, public_key, fingerprint, key_type, last_used_at, created_at
-		FROM everstack.user_ssh_keys
-		WHERE user_id = $1 AND tenant_id = $2
-		ORDER BY created_at DESC`, userID, tenantID)
+		FROM user_ssh_keys
+		WHERE user_id = $1
+		ORDER BY created_at DESC`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list SSH keys: %w", err)
 	}
@@ -144,9 +144,8 @@ func (s *KeyStore) ListKeysByTenant(ctx context.Context, tenantID string) ([]Use
 	var keys []UserSSHKey
 	err := s.db.SelectContext(ctx, &keys, `
 		SELECT id, user_id, tenant_id, name, public_key, fingerprint, key_type, last_used_at, created_at
-		FROM everstack.user_ssh_keys
-		WHERE tenant_id = $1
-		ORDER BY created_at DESC`, tenantID)
+		FROM user_ssh_keys
+		ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list SSH keys by tenant: %w", err)
 	}
@@ -156,8 +155,8 @@ func (s *KeyStore) ListKeysByTenant(ctx context.Context, tenantID string) ([]Use
 // DeleteKey removes an SSH key by ID, scoped to tenant and owner.
 func (s *KeyStore) DeleteKey(ctx context.Context, keyID int64, tenantID, userID string) error {
 	result, err := s.db.ExecContext(ctx, `
-		DELETE FROM everstack.user_ssh_keys
-		WHERE id = $1 AND tenant_id = $2 AND user_id = $3`, keyID, tenantID, userID)
+		DELETE FROM user_ssh_keys
+		WHERE id = $1 AND user_id = $2`, keyID, userID)
 	if err != nil {
 		return fmt.Errorf("failed to delete SSH key: %w", err)
 	}
@@ -172,8 +171,8 @@ func (s *KeyStore) DeleteKey(ctx context.Context, keyID int64, tenantID, userID 
 // Any authenticated user within the tenant can delete any key in that tenant.
 func (s *KeyStore) DeleteKeyByTenant(ctx context.Context, keyID int64, tenantID string) error {
 	result, err := s.db.ExecContext(ctx, `
-		DELETE FROM everstack.user_ssh_keys
-		WHERE id = $1 AND tenant_id = $2`, keyID, tenantID)
+		DELETE FROM user_ssh_keys
+		WHERE id = $1`, keyID)
 	if err != nil {
 		return fmt.Errorf("failed to delete SSH key: %w", err)
 	}
@@ -189,8 +188,8 @@ func (s *KeyStore) LookupKeyByFingerprint(ctx context.Context, tenantID, fingerp
 	var key UserSSHKey
 	err := s.db.QueryRowxContext(ctx, `
 		SELECT id, user_id, tenant_id, name, public_key, fingerprint, key_type, last_used_at, created_at
-		FROM everstack.user_ssh_keys
-		WHERE tenant_id = $1 AND fingerprint = $2`, tenantID, fingerprint).StructScan(&key)
+		FROM user_ssh_keys
+		WHERE fingerprint = $1`, fingerprint).StructScan(&key)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +199,7 @@ func (s *KeyStore) LookupKeyByFingerprint(ctx context.Context, tenantID, fingerp
 // TouchKeyLastUsed updates the last_used_at timestamp for a key.
 func (s *KeyStore) TouchKeyLastUsed(ctx context.Context, keyID int64) {
 	_, _ = s.db.ExecContext(ctx, `
-		UPDATE everstack.user_ssh_keys SET last_used_at = NOW() WHERE id = $1`, keyID)
+		UPDATE user_ssh_keys SET last_used_at = NOW() WHERE id = $1`, keyID)
 }
 
 // ─── Access CRUD ────────────────────────────────────────────────────────
@@ -208,7 +207,7 @@ func (s *KeyStore) TouchKeyLastUsed(ctx context.Context, keyID int64) {
 // GrantAccess grants SSH access to a sandbox for a user.
 func (s *KeyStore) GrantAccess(ctx context.Context, sandboxID, userID, tenantID, grantedBy string) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO everstack.sandbox_ssh_access (sandbox_id, user_id, tenant_id, granted_by)
+		INSERT INTO sandbox_ssh_access (sandbox_id, user_id, tenant_id, granted_by)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (sandbox_id, user_id) DO NOTHING`,
 		sandboxID, userID, tenantID, grantedBy)
@@ -221,9 +220,9 @@ func (s *KeyStore) GrantAccess(ctx context.Context, sandboxID, userID, tenantID,
 // RevokeAccess revokes SSH access from a user for a sandbox.
 func (s *KeyStore) RevokeAccess(ctx context.Context, sandboxID, userID, tenantID string) error {
 	result, err := s.db.ExecContext(ctx, `
-		DELETE FROM everstack.sandbox_ssh_access
-		WHERE sandbox_id = $1 AND user_id = $2 AND tenant_id = $3`,
-		sandboxID, userID, tenantID)
+		DELETE FROM sandbox_ssh_access
+		WHERE sandbox_id = $1 AND user_id = $2`,
+		sandboxID, userID)
 	if err != nil {
 		return fmt.Errorf("failed to revoke SSH access: %w", err)
 	}
@@ -238,9 +237,9 @@ func (s *KeyStore) RevokeAccess(ctx context.Context, sandboxID, userID, tenantID
 func (s *KeyStore) CheckAccess(ctx context.Context, sandboxID, userID, tenantID string) (bool, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM everstack.sandbox_ssh_access
-		WHERE sandbox_id = $1 AND user_id = $2 AND tenant_id = $3`,
-		sandboxID, userID, tenantID).Scan(&count)
+		SELECT COUNT(*) FROM sandbox_ssh_access
+		WHERE sandbox_id = $1 AND user_id = $2`,
+		sandboxID, userID).Scan(&count)
 	if err != nil {
 		return false, err
 	}
@@ -252,7 +251,7 @@ func (s *KeyStore) ListAccessBySandbox(ctx context.Context, sandboxID string) ([
 	var grants []SSHAccess
 	err := s.db.SelectContext(ctx, &grants, `
 		SELECT id, sandbox_id, user_id, tenant_id, granted_by, created_at
-		FROM everstack.sandbox_ssh_access
+		FROM sandbox_ssh_access
 		WHERE sandbox_id = $1
 		ORDER BY created_at`, sandboxID)
 	if err != nil {

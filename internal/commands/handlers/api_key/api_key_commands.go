@@ -11,22 +11,25 @@ import (
 // CreateApiKeyCommand requests creation of an API key record.
 type CreateApiKeyCommand struct {
 	commands.BaseCommand
-	Name      string `json:"name"`
-	Type      string `json:"type"`
-	Plaintext string `json:"plaintext"`
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	Plaintext  string `json:"plaintext"`
+	OrgID      string `json:"org_id"`
+	InstanceID string `json:"instance_id"`
 }
 
-func NewCreateApiKeyCommand(name, keyType, plaintext, userID, traceID string) *CreateApiKeyCommand {
+func NewCreateApiKeyCommand(name, keyType, plaintext, userID, orgID, instanceID string) *CreateApiKeyCommand {
 	return &CreateApiKeyCommand{
 		BaseCommand: commands.BaseCommand{
 			ID:        uuid.New().String(),
 			Timestamp: time.Now(),
 			UserID:    userID,
-			TraceID:   traceID,
 		},
-		Name:      name,
-		Type:      keyType,
-		Plaintext: plaintext,
+		Name:       name,
+		Type:       keyType,
+		Plaintext:  plaintext,
+		OrgID:      orgID,
+		InstanceID: instanceID,
 	}
 }
 

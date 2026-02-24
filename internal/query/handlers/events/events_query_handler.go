@@ -8,6 +8,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/database/sqlutil"
 	eventspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/events/v1"
 )
@@ -46,8 +47,8 @@ SELECT id,
        payload,
        payload_size_bytes,
        blob_id
-FROM everstack.events
-WHERE 1=1
+FROM events
+WHERE tenant_id = :tenant_id
   {{and_type}}
   {{and_api_hash}}
   {{and_from}}
@@ -55,7 +56,7 @@ WHERE 1=1
 ORDER BY toDateTime(created_at) DESC, id DESC
 LIMIT :limit`
 
-	args := map[string]any{"limit": limit}
+	args := map[string]any{"limit": limit, "tenant_id": database.TenantSchemaFromContext(ctx)}
 	if req.Type != "" {
 		query = strings.ReplaceAll(query, "{{and_type}}", "AND type = :type")
 		args["type"] = req.Type
@@ -131,11 +132,11 @@ SELECT id,
        payload,
        payload_size_bytes,
        blob_id
-FROM everstack.events
-WHERE id = :id
+FROM events
+WHERE tenant_id = :tenant_id AND id = :id
 LIMIT 1`
 
-	bound, bindArgs, err := sqlutil.BindNamed(dialect, query, map[string]any{"id": req.Id})
+	bound, bindArgs, err := sqlutil.BindNamed(dialect, query, map[string]any{"id": req.Id, "tenant_id": database.TenantSchemaFromContext(ctx)})
 	if err != nil {
 		return nil, err
 	}
@@ -176,11 +177,11 @@ func GetEventPayload(ctx context.Context, sys *cqrs.System, req *eventspb.GetEve
 
 	query := `
 SELECT coalesce(e.payload, b.content) AS payload
-FROM everstack.events e
-LEFT JOIN everstack.event_blobs b ON e.blob_id = b.blob_id
-WHERE e.id = :id
+FROM events e
+LEFT JOIN event_blobs b ON e.blob_id = b.blob_id AND b.tenant_id = :tenant_id
+WHERE e.tenant_id = :tenant_id AND e.id = :id
 LIMIT 1`
-	bound, bindArgs, err := sqlutil.BindNamed(dialect, query, map[string]any{"id": req.Id})
+	bound, bindArgs, err := sqlutil.BindNamed(dialect, query, map[string]any{"id": req.Id, "tenant_id": database.TenantSchemaFromContext(ctx)})
 	if err != nil {
 		return nil, err
 	}

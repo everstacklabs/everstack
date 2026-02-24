@@ -1,5 +1,5 @@
 -- Memory collections (always created — backend-agnostic metadata)
-CREATE TABLE IF NOT EXISTS everstack.memory_collections (
+CREATE TABLE IF NOT EXISTS memory_collections (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL,
     name VARCHAR(255) NOT NULL,
@@ -15,9 +15,9 @@ CREATE TABLE IF NOT EXISTS everstack.memory_collections (
 );
 
 -- Memory documents (always created — backend-agnostic)
-CREATE TABLE IF NOT EXISTS everstack.memory_documents (
+CREATE TABLE IF NOT EXISTS memory_documents (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    collection_id UUID NOT NULL REFERENCES everstack.memory_collections(id) ON DELETE CASCADE,
+    collection_id UUID NOT NULL REFERENCES memory_collections(id) ON DELETE CASCADE,
     tenant_id UUID NOT NULL,
     content TEXT NOT NULL,
     metadata JSONB DEFAULT '{}',
@@ -27,10 +27,10 @@ CREATE TABLE IF NOT EXISTS everstack.memory_documents (
 
 -- Memory embeddings base table (pgvector embedding column added on-demand
 -- via memory.EnsurePgVector() when the memory feature is enabled)
-CREATE TABLE IF NOT EXISTS everstack.memory_embeddings (
+CREATE TABLE IF NOT EXISTS memory_embeddings (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    document_id UUID NOT NULL REFERENCES everstack.memory_documents(id) ON DELETE CASCADE,
-    collection_id UUID NOT NULL REFERENCES everstack.memory_collections(id) ON DELETE CASCADE,
+    document_id UUID NOT NULL REFERENCES memory_documents(id) ON DELETE CASCADE,
+    collection_id UUID NOT NULL REFERENCES memory_collections(id) ON DELETE CASCADE,
     chunk_text TEXT NOT NULL,
     chunk_index INTEGER NOT NULL DEFAULT 0,
     metadata JSONB DEFAULT '{}',
@@ -38,8 +38,8 @@ CREATE TABLE IF NOT EXISTS everstack.memory_embeddings (
 );
 
 -- Indexes on base tables
-CREATE INDEX IF NOT EXISTS idx_memory_collections_tenant ON everstack.memory_collections (tenant_id);
-CREATE INDEX IF NOT EXISTS idx_memory_documents_collection ON everstack.memory_documents (collection_id);
-CREATE INDEX IF NOT EXISTS idx_memory_documents_tenant ON everstack.memory_documents (tenant_id);
-CREATE INDEX IF NOT EXISTS idx_memory_embeddings_collection ON everstack.memory_embeddings (collection_id);
-CREATE INDEX IF NOT EXISTS idx_memory_embeddings_document ON everstack.memory_embeddings (document_id);
+CREATE INDEX IF NOT EXISTS idx_memory_collections_tenant ON memory_collections (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_memory_documents_collection ON memory_documents (collection_id);
+CREATE INDEX IF NOT EXISTS idx_memory_documents_tenant ON memory_documents (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_memory_embeddings_collection ON memory_embeddings (collection_id);
+CREATE INDEX IF NOT EXISTS idx_memory_embeddings_document ON memory_embeddings (document_id);

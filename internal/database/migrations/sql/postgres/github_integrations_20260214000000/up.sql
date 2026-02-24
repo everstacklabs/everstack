@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS everstack.github_app_installations (
+CREATE TABLE IF NOT EXISTS github_app_installations (
     id                    BIGSERIAL PRIMARY KEY,
     tenant_id             VARCHAR(255) NOT NULL,
     installation_id       BIGINT NOT NULL UNIQUE,
@@ -14,13 +14,13 @@ CREATE TABLE IF NOT EXISTS everstack.github_app_installations (
 );
 
 CREATE INDEX IF NOT EXISTS idx_github_installations_tenant
-    ON everstack.github_app_installations (tenant_id) WHERE status = 'active';
+    ON github_app_installations (tenant_id) WHERE status = 'active';
 
 -- Webhook delivery deduplication (replay protection)
-CREATE TABLE IF NOT EXISTS everstack.github_webhook_deliveries (
+CREATE TABLE IF NOT EXISTS github_webhook_deliveries (
     delivery_id  VARCHAR(255) PRIMARY KEY,
     received_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_github_webhook_deliveries_ttl
-    ON everstack.github_webhook_deliveries (received_at);
+    ON github_webhook_deliveries (received_at);

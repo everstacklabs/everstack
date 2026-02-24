@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.memory_request_log;
+DROP TABLE IF EXISTS memory_request_log;

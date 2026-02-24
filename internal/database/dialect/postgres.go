@@ -16,5 +16,5 @@ func (Postgres) EnsureSchema(ctx context.Context, db *sqlx.DB) error {
 }
 
 func (Postgres) InsertEventQuery() string {
-	return `INSERT INTO everstack.events(stream, id, type, payload, created_at) VALUES ($1,$2,$3,$4,$5)`
+	return `INSERT INTO events(stream, id, type, payload, created_at) VALUES ($1,$2,$3,$4,$5)`
 }

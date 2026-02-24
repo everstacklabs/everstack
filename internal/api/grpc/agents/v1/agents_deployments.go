@@ -232,7 +232,7 @@ func (s *Server) CreateDeploymentKey(ctx context.Context, req *connect.Request[a
 	}
 
 	// Generate the key
-	rawKey, keyHash, keyPrefix, ok := deployment.GenerateDeploymentKey()
+	rawKey, keyHash, keyPrefix, ok := deployment.GenerateDeploymentKey(ctx)
 	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to generate API key — hash secret not configured"))
 	}

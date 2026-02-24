@@ -1,6 +1,6 @@
-CREATE TABLE IF NOT EXISTS everstack.sandbox_ports (
+CREATE TABLE IF NOT EXISTS sandbox_ports (
     id              BIGSERIAL PRIMARY KEY,
-    sandbox_id      VARCHAR(255) NOT NULL REFERENCES everstack.sandbox_instances(id) ON DELETE CASCADE,
+    sandbox_id      VARCHAR(255) NOT NULL REFERENCES sandbox_instances(id) ON DELETE CASCADE,
     session_id      VARCHAR(255) NOT NULL,
     tenant_id       VARCHAR(255) NOT NULL,
     port            INT NOT NULL,
@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS everstack.sandbox_ports (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_ports_subdomain_active
-    ON everstack.sandbox_ports (subdomain) WHERE status = 'active';
+    ON sandbox_ports (subdomain) WHERE status = 'active';
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_ports_sandbox_active
-    ON everstack.sandbox_ports (sandbox_id) WHERE status = 'active';
+    ON sandbox_ports (sandbox_id) WHERE status = 'active';

@@ -36,7 +36,7 @@ func (r *Repository) Get(ctx context.Context, section string) (*RuntimeConfigSec
 
 	query := `
 		SELECT id, section, config, version, updated_by, updated_at, created_at
-		FROM everstack.runtime_config
+		FROM runtime_config
 		WHERE section = $1
 	`
 
@@ -55,7 +55,7 @@ func (r *Repository) Get(ctx context.Context, section string) (*RuntimeConfigSec
 func (r *Repository) GetAll(ctx context.Context) ([]*RuntimeConfigSection, error) {
 	query := `
 		SELECT id, section, config, version, updated_by, updated_at, created_at
-		FROM everstack.runtime_config
+		FROM runtime_config
 		ORDER BY section ASC
 	`
 
@@ -79,7 +79,7 @@ func (r *Repository) Update(ctx context.Context, section string, config json.Raw
 	}
 
 	query := `
-		UPDATE everstack.runtime_config
+		UPDATE runtime_config
 		SET config = $1,
 		    version = version + 1,
 		    updated_by = $2,
@@ -109,7 +109,7 @@ func (r *Repository) UpdateWithVersion(ctx context.Context, section string, conf
 	}
 
 	query := `
-		UPDATE everstack.runtime_config
+		UPDATE runtime_config
 		SET config = $1,
 		    version = version + 1,
 		    updated_by = $2,
@@ -149,11 +149,11 @@ func (r *Repository) Create(ctx context.Context, section string, config json.Raw
 	}
 
 	query := `
-		INSERT INTO everstack.runtime_config (id, section, config, version, updated_by, updated_at, created_at)
+		INSERT INTO runtime_config (id, section, config, version, updated_by, updated_at, created_at)
 		VALUES ($1, $2, $3, 1, $4, $5, $5)
 		ON CONFLICT (section) DO UPDATE SET
 			config = EXCLUDED.config,
-			version = everstack.runtime_config.version + 1,
+			version = runtime_config.version + 1,
 			updated_by = EXCLUDED.updated_by,
 			updated_at = EXCLUDED.updated_at
 		RETURNING id, section, config, version, updated_by, updated_at, created_at

@@ -20,8 +20,53 @@ import { APILayout, APIHeader, APIContent, APITryIt, APIRequest, APIResponse } f
 import { Mermaid } from '@/components/mermaid';
 import { baseOptions } from '@/lib/layout.shared';
 import { useFumadocsLoader } from 'fumadocs-core/source/client';
-import { Suspense } from 'react';
+import { createContext, Suspense, use } from 'react';
 import { BookOpen, Code, Rocket, Terminal } from 'lucide-react';
+import { SidebarItem } from 'fumadocs-ui/components/sidebar/base';
+import { usePathname } from 'fumadocs-core/framework';
+import type { Item as PageTreeItem } from 'fumadocs-core/page-tree';
+
+function isActive(href: string, pathname: string): boolean {
+  const norm = (s: string) => (s.length > 1 && s.endsWith('/') ? s.slice(0, -1) : s);
+  return norm(href) === norm(pathname);
+}
+
+const MethodMapContext = createContext<Record<string, string>>({});
+
+const ITEM_CLASS = [
+  'relative flex flex-row items-center gap-2 rounded py-1.5 text-start text-fd-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0',
+  'transition-colors hover:bg-fd-accent/50 hover:text-fd-accent-foreground/80 hover:transition-none border-none before:border-none',
+  'data-[active=true]:bg-fd-primary/10 data-[active=true]:rounded data-[active=true]:font-medium data-[active=true]:text-fd-primary',
+].join(' ');
+
+function SidebarItemWithMethod({ item }: { item: PageTreeItem }) {
+  const apiMethodByUrl = use(MethodMapContext);
+  const pathname = usePathname();
+  const method = apiMethodByUrl[item.url];
+  const active = isActive(item.url, pathname);
+  return (
+    <SidebarItem
+      href={item.url}
+      external={item.external}
+      active={active}
+      icon={item.icon}
+      className={ITEM_CLASS}
+    >
+      {method ? (
+        <span className="api-sidebar-item__content">
+          <span className="api-sidebar-item__badge" data-method={method}>
+            {method}
+          </span>
+          <span className="api-sidebar-item__label">{item.name}</span>
+        </span>
+      ) : (
+        <span className="api-sidebar-item__content">
+          <span className="api-sidebar-item__label">{item.name}</span>
+        </span>
+      )}
+    </SidebarItem>
+  );
+}
 
 export const Route = createFileRoute('/docs/$')({
   component: Page,
@@ -41,10 +86,39 @@ const serverLoader = createServerFn({
     const page = source.getPage(slugs);
     if (!page) throw notFound();
 
+    const apiMethodByUrl: Record<string, string> = {};
+    const methodRegex = /method=["'](get|post|put|patch|delete|head|options)["']/i;
+    const { readFile } = await import('node:fs/promises');
+    const path = await import('node:path');
+    const pages = source.getPages();
+
+    await Promise.all(
+      pages.map(async (docPage) => {
+        if (!docPage.url.startsWith('/docs/api-reference')) return;
+        const absolutePath = docPage.absolutePath;
+        const fallbackPath = path.join(
+          process.cwd(),
+          'apps/docs/content/docs',
+          docPage.path.replace(/^docs\//, ''),
+        );
+        const filePath = absolutePath ?? fallbackPath;
+        try {
+          const content = await readFile(filePath, 'utf8');
+          const match = methodRegex.exec(content);
+          if (match) {
+            apiMethodByUrl[docPage.url] = match[1].toUpperCase();
+          }
+        } catch {
+          // ignore missing or unreadable files
+        }
+      }),
+    );
+
     return {
       url: page.url,
       path: page.path,
       pageTree: await source.serializePageTree(source.getPageTree()),
+      apiMethodByUrl,
     };
   });
 
@@ -98,28 +172,34 @@ const clientLoader = browserCollections.docs.createClientLoader({
 
 function Page() {
   const data = useFumadocsLoader(Route.useLoaderData());
+  const apiMethodByUrl = data.apiMethodByUrl ?? {};
 
   return (
-    <DocsLayout
-      {...baseOptions()}
-      tree={data.pageTree}
-      sidebar={{
-        tabs: {
-          transform(option) {
-            const icons: Record<string, React.ReactNode> = {
-              '/docs/documentation': <BookOpen />,
-              '/docs/deployment': <Rocket />,
-              '/docs/api-reference': <Code />,
-              '/docs/cli': <Terminal />,
-            };
-            return { ...option, icon: icons[option.url] ?? option.icon };
+    <MethodMapContext value={apiMethodByUrl}>
+      <DocsLayout
+        {...baseOptions()}
+        tree={data.pageTree}
+        sidebar={{
+          tabs: {
+            transform(option) {
+              const icons: Record<string, React.ReactNode> = {
+                '/docs/documentation': <BookOpen className='w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5' />,
+                '/docs/deployment': <Rocket className='w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5' />,
+                '/docs/api-reference': <Code className='w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5' />,
+                '/docs/cli': <Terminal className='w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5' />,
+              };
+              return { ...option, icon: icons[option.url] ?? option.icon };
+            },
           },
-        },
-        defaultOpenLevel: 1,
-        collapsible: true,
-      }}
-    >
-      <Suspense>{clientLoader.useContent(data.path, data)}</Suspense>
-    </DocsLayout>
+          components: {
+            Item: SidebarItemWithMethod,
+          },
+          defaultOpenLevel: 1,
+          collapsible: true,
+        }}
+      >
+        <Suspense>{clientLoader.useContent(data.path, data)}</Suspense>
+      </DocsLayout>
+    </MethodMapContext>
   );
 }

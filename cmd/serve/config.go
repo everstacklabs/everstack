@@ -12,8 +12,10 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/idgenerator"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/jmoiron/sqlx"
 	"github.com/mitchellh/mapstructure"
 	"github.com/spf13/viper"
 )
@@ -39,6 +41,17 @@ type EmbeddedDefaults struct {
 	Guardrails []byte
 	Alerts     []byte
 	Agents     []byte
+
+	// SharedDB is a pre-opened tenant-aware database connection (from pgxpool).
+	// When set, startAPI skips database.InitializeFromConfig and uses this
+	// connection instead. Used by the cloud control plane to run the gateway
+	// API on a shared Postgres instance with per-tenant search_path.
+	SharedDB *database.Conn
+
+	// SharedAnalytics is a pre-opened tenant-aware ClickHouse connection.
+	// When set alongside SharedDB, startAPI uses hybrid mode with per-tenant
+	// ClickHouse database switching via USE {database}.
+	SharedAnalytics *sqlx.DB
 }
 
 // resolveConfigPath determines the config source using the following resolution order:

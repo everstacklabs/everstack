@@ -199,7 +199,7 @@ rm -f /tmp/.askpass`,
 	// Persist git info to DB
 	if m.db != nil {
 		const q = `
-			UPDATE everstack.sandbox_instances
+			UPDATE sandbox_instances
 			SET git_repo_url = $2, git_branch = $3, git_commit_sha = $4,
 			    git_installation_id = $5, git_cloned_at = NOW()
 			WHERE id = $1`
@@ -217,7 +217,7 @@ func (m *SandboxManager) cleanupSandboxData(sandboxID string) {
 	tenantID := ""
 	if m.db != nil {
 		_ = m.db.QueryRowxContext(context.Background(),
-			`SELECT tenant_id FROM everstack.sandbox_instances WHERE id = $1`, sandboxID).Scan(&tenantID)
+			`SELECT tenant_id FROM sandbox_instances WHERE id = $1`, sandboxID).Scan(&tenantID)
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
@@ -403,12 +403,12 @@ func (m *SandboxManager) reserveTenantStorage(ctx context.Context, tenantID, res
 		return nil
 	}
 	const q = `
-		INSERT INTO everstack.tenant_storage_usage (tenant_id, resource_type, total_bytes, updated_at)
+		INSERT INTO tenant_storage_usage (tenant_id, resource_type, total_bytes, updated_at)
 		VALUES ($1, $2, $3, NOW())
 		ON CONFLICT (tenant_id, resource_type) DO UPDATE
-		SET total_bytes = everstack.tenant_storage_usage.total_bytes + EXCLUDED.total_bytes,
+		SET total_bytes = tenant_storage_usage.total_bytes + EXCLUDED.total_bytes,
 		    updated_at = NOW()
-		WHERE everstack.tenant_storage_usage.total_bytes + EXCLUDED.total_bytes <= $4
+		WHERE tenant_storage_usage.total_bytes + EXCLUDED.total_bytes <= $4
 		RETURNING total_bytes`
 	var total int64
 	err := m.db.QueryRowxContext(ctx, q, tenantID, resourceType, deltaBytes, limitBytes).Scan(&total)
@@ -426,11 +426,11 @@ func (m *SandboxManager) releaseTenantStorage(ctx context.Context, tenantID, res
 		return nil
 	}
 	const q = `
-		UPDATE everstack.tenant_storage_usage
-		SET total_bytes = GREATEST(total_bytes - $3, 0),
+		UPDATE tenant_storage_usage
+		SET total_bytes = GREATEST(total_bytes - $2, 0),
 		    updated_at = NOW()
-		WHERE tenant_id = $1 AND resource_type = $2`
-	if _, err := m.db.ExecContext(ctx, q, tenantID, resourceType, deltaBytes); err != nil {
+		WHERE resource_type = $1`
+	if _, err := m.db.ExecContext(ctx, q, resourceType, deltaBytes); err != nil {
 		return err
 	}
 	return nil

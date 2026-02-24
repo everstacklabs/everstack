@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS everstack.sandbox_instances (
+CREATE TABLE IF NOT EXISTS sandbox_instances (
     id VARCHAR(255) PRIMARY KEY,
     session_id VARCHAR(255) NOT NULL,
     tenant_id VARCHAR(255) NOT NULL,
@@ -15,18 +15,18 @@ CREATE TABLE IF NOT EXISTS everstack.sandbox_instances (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_instances_session
-    ON everstack.sandbox_instances(session_id);
+    ON sandbox_instances(session_id);
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_instances_tenant
-    ON everstack.sandbox_instances(tenant_id);
+    ON sandbox_instances(tenant_id);
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_instances_status
-    ON everstack.sandbox_instances(status)
+    ON sandbox_instances(status)
     WHERE status IN ('pending', 'running');
 
-CREATE TABLE IF NOT EXISTS everstack.sandbox_executions (
+CREATE TABLE IF NOT EXISTS sandbox_executions (
     id VARCHAR(255) PRIMARY KEY,
-    sandbox_id VARCHAR(255) NOT NULL REFERENCES everstack.sandbox_instances(id),
+    sandbox_id VARCHAR(255) NOT NULL REFERENCES sandbox_instances(id),
     session_id VARCHAR(255) NOT NULL,
     tool_name VARCHAR(100) NOT NULL,
     tool_call_id VARCHAR(255),
@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS everstack.sandbox_executions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_executions_sandbox
-    ON everstack.sandbox_executions(sandbox_id);
+    ON sandbox_executions(sandbox_id);
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_executions_session
-    ON everstack.sandbox_executions(session_id);
+    ON sandbox_executions(session_id);

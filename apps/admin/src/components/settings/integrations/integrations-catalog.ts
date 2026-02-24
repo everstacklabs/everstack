@@ -51,17 +51,6 @@ export const integrationsCatalog: IntegrationCatalogItem[] = [
         keywords: ['atlassian', 'repo', 'source code'],
     },
     {
-        id: 'slack',
-        type: 'placeholder',
-        name: 'Slack',
-        icon: 'mdi:slack',
-        category: 'Collaboration',
-        status: 'coming_soon',
-        description: 'Route agent updates and alerts directly into channels.',
-        capabilities: ['Channel notifications', 'Approval workflows'],
-        keywords: ['chat', 'alerts', 'ops', 'notifications'],
-    },
-    {
         id: 'linear',
         type: 'placeholder',
         name: 'Linear',

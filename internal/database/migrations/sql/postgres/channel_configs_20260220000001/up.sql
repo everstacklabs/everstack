@@ -1,8 +1,8 @@
 -- channel_configs: messaging platform bindings to agents
-CREATE TABLE IF NOT EXISTS everstack.channel_configs (
+CREATE TABLE IF NOT EXISTS channel_configs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL,
-    agent_id UUID NOT NULL REFERENCES everstack.agent_definitions(id),
+    agent_id UUID NOT NULL REFERENCES agent_definitions(id),
     platform VARCHAR(20) NOT NULL,  -- discord, slack, telegram
     name VARCHAR(255) NOT NULL,
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS everstack.channel_configs (
     CONSTRAINT uq_channel_configs_tenant_name UNIQUE(tenant_id, name)
 );
 
-CREATE INDEX idx_channel_configs_tenant_id ON everstack.channel_configs(tenant_id);
-CREATE INDEX idx_channel_configs_agent_id ON everstack.channel_configs(agent_id);
-CREATE INDEX idx_channel_configs_platform ON everstack.channel_configs(platform);
-CREATE INDEX idx_channel_configs_enabled ON everstack.channel_configs(enabled);
+CREATE INDEX idx_channel_configs_tenant_id ON channel_configs(tenant_id);
+CREATE INDEX idx_channel_configs_agent_id ON channel_configs(agent_id);
+CREATE INDEX idx_channel_configs_platform ON channel_configs(platform);
+CREATE INDEX idx_channel_configs_enabled ON channel_configs(enabled);

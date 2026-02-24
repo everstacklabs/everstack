@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -89,8 +90,17 @@ func NewSPAHandler() http.Handler {
 			if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 				scheme = "https"
 			}
-			host := r.Host
-			inject := fmt.Sprintf("<script>window.__env=Object.assign(window.__env||{}, {VITE_API_BASE_URL: '%s://%s'});</script>", scheme, host)
+			host := r.Header.Get("X-Forwarded-Host")
+			if host == "" {
+				host = r.Host
+			}
+			cloudURL := os.Getenv("EVS_CLOUD_URL")
+			envObj := fmt.Sprintf("{VITE_API_BASE_URL: '%s://%s'", scheme, host)
+			if cloudURL != "" {
+				envObj += fmt.Sprintf(", CLOUD_URL: '%s'", cloudURL)
+			}
+			envObj += "}"
+			inject := fmt.Sprintf("<script>window.__env=Object.assign(window.__env||{}, %s);</script>", envObj)
 			html := string(b)
 			if idx := strings.Index(strings.ToLower(html), "</head>"); idx != -1 {
 				html = html[:idx] + inject + html[idx:]

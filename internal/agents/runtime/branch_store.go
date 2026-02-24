@@ -55,7 +55,7 @@ func (s *BranchStore) SaveBranch(ctx context.Context, b *BranchRecord) error {
 	}
 
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO everstack.agent_branches
+		INSERT INTO agent_branches
 			(id, session_id, batch_id, tenant_id, agent_id, source, instruction,
 			 conclusion, status, messages, tool_calls_count, prompt_tokens,
 			 completion_tokens, total_tokens, duration_ms, completed_at)
@@ -81,7 +81,7 @@ func (s *BranchStore) GetBranch(ctx context.Context, id string) (*BranchRecord, 
 		SELECT id, session_id, batch_id, tenant_id, agent_id, source, instruction,
 		       conclusion, status, messages, tool_calls_count, prompt_tokens,
 		       completion_tokens, total_tokens, duration_ms, created_at, completed_at
-		FROM everstack.agent_branches WHERE id = $1
+		FROM agent_branches WHERE id = $1
 	`, id)
 	if err != nil {
 		return nil, err
@@ -99,7 +99,7 @@ func (s *BranchStore) ListBySession(ctx context.Context, sessionID string) ([]*B
 		SELECT id, session_id, batch_id, tenant_id, agent_id, source, instruction,
 		       conclusion, status, messages, tool_calls_count, prompt_tokens,
 		       completion_tokens, total_tokens, duration_ms, created_at, completed_at
-		FROM everstack.agent_branches WHERE session_id = $1 ORDER BY created_at
+		FROM agent_branches WHERE session_id = $1 ORDER BY created_at
 	`, sessionID)
 	return branches, err
 }
@@ -114,7 +114,7 @@ func (s *BranchStore) ListByBatch(ctx context.Context, batchID string) ([]*Branc
 		SELECT id, session_id, batch_id, tenant_id, agent_id, source, instruction,
 		       conclusion, status, messages, tool_calls_count, prompt_tokens,
 		       completion_tokens, total_tokens, duration_ms, created_at, completed_at
-		FROM everstack.agent_branches WHERE batch_id = $1::uuid ORDER BY created_at
+		FROM agent_branches WHERE batch_id = $1::uuid ORDER BY created_at
 	`, batchID)
 	return branches, err
 }

@@ -120,7 +120,7 @@ func (h *RealTimeMetricsQueryHandler) getActiveConnections(ctx context.Context) 
 func (h *RealTimeMetricsQueryHandler) getRequestsPerSecond(ctx context.Context) (float64, error) {
 	query := `
 	SELECT COUNT(*)::FLOAT / 60.0 as rps
-	FROM everstack.events 
+	FROM events 
 	WHERE type IN ('chat.session.started', 'embedding.request.started')
 	AND created_at >= EXTRACT(EPOCH FROM NOW() - INTERVAL '1 minute')`
 
@@ -133,7 +133,7 @@ func (h *RealTimeMetricsQueryHandler) getRequestsPerSecond(ctx context.Context) 
 func (h *RealTimeMetricsQueryHandler) getAverageLatency(ctx context.Context) (float64, error) {
 	query := `
 	SELECT AVG(CAST(payload->>'latency_ms' AS NUMERIC)) as avg_latency
-	FROM everstack.events 
+	FROM events 
 	WHERE type IN ('chat.session.completed', 'embedding.request.completed')
 	AND created_at >= EXTRACT(EPOCH FROM NOW() - INTERVAL '5 minutes')
 	AND payload->>'latency_ms' IS NOT NULL`
@@ -162,7 +162,7 @@ func (h *RealTimeMetricsQueryHandler) getErrorRate(ctx context.Context) (float64
 		SELECT 
 			COUNT(CASE WHEN type LIKE '%.error' THEN 1 END) as error_count,
 			COUNT(*) as total_count
-		FROM everstack.events 
+		FROM events 
 		WHERE created_at >= EXTRACT(EPOCH FROM NOW() - INTERVAL '1 hour')
 		AND type IN ('chat.session.started', 'chat.session.error', 'embedding.request.started', 'embedding.request.error')
 	) stats`
@@ -181,7 +181,7 @@ func (h *RealTimeMetricsQueryHandler) getTopModels(ctx context.Context) ([]Model
 		COUNT(*) as request_count,
 		AVG(CAST(payload->>'latency_ms' AS NUMERIC)) as avg_latency_ms,
 		COUNT(CASE WHEN payload->>'success' = 'true' THEN 1 END)::FLOAT / COUNT(*)::FLOAT * 100 as success_rate
-	FROM everstack.events 
+	FROM events 
 	WHERE type IN ('chat.session.started', 'embedding.request.started')
 	AND created_at >= EXTRACT(EPOCH FROM NOW() - INTERVAL '1 hour')
 	AND payload->>'provider' IS NOT NULL
@@ -244,7 +244,7 @@ func (h *RealTimeMetricsQueryHandler) getProviderHealth(ctx context.Context) ([]
 		CAST(payload->>'provider' AS TEXT) as provider,
 		AVG(CAST(payload->>'latency_ms' AS NUMERIC)) as avg_response_time,
 		COUNT(CASE WHEN payload->>'success' = 'false' THEN 1 END)::FLOAT / COUNT(*)::FLOAT * 100 as error_rate
-	FROM everstack.events 
+	FROM events 
 	WHERE type IN ('chat.session.completed', 'embedding.request.completed')
 	AND created_at >= EXTRACT(EPOCH FROM NOW() - INTERVAL '10 minutes')
 	AND payload->>'provider' IS NOT NULL

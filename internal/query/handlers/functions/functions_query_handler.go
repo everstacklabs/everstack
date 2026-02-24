@@ -12,7 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 )
 
-// FunctionReadModel maps to everstack.functions table
+// FunctionReadModel maps to functions table
 type FunctionReadModel struct {
 	ID                   string         `db:"id" json:"id"`
 	TenantID             string         `db:"tenant_id" json:"tenant_id"`
@@ -152,18 +152,10 @@ func (h *FunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 	var out FunctionReadModel
 	var err error
 
-	// If tenant_id is provided, filter by it; otherwise get by ID only (self-hosted mode)
-	if qry.TenantID != "" {
-		err = h.db.GetContext(ctx, &out, `
-			SELECT * FROM everstack.functions
-			WHERE id = $1 AND tenant_id = $2
-		`, qry.ID, qry.TenantID)
-	} else {
-		err = h.db.GetContext(ctx, &out, `
-			SELECT * FROM everstack.functions
-			WHERE id = $1
-		`, qry.ID)
-	}
+	err = h.db.GetContext(ctx, &out, `
+		SELECT * FROM functions
+		WHERE id = $1
+	`, qry.ID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -206,18 +198,10 @@ func (h *FunctionByNameQueryHandler) Handle(ctx context.Context, q query.Query) 
 	var out FunctionReadModel
 	var err error
 
-	// If tenant_id is provided, filter by it; otherwise get by name only (self-hosted mode)
-	if qry.TenantID != "" {
-		err = h.db.GetContext(ctx, &out, `
-			SELECT * FROM everstack.functions
-			WHERE name = $1 AND tenant_id = $2 AND enabled = true
-		`, qry.Name, qry.TenantID)
-	} else {
-		err = h.db.GetContext(ctx, &out, `
-			SELECT * FROM everstack.functions
-			WHERE name = $1 AND enabled = true
-		`, qry.Name)
-	}
+	err = h.db.GetContext(ctx, &out, `
+		SELECT * FROM functions
+		WHERE name = $1 AND enabled = true
+	`, qry.Name)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -262,17 +246,9 @@ func (h *ListFunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (
 	var args []interface{}
 	var argIndex int
 
-	if qry.TenantID != "" {
-		queryStr = `SELECT * FROM everstack.functions WHERE tenant_id = $1`
-		args = []interface{}{qry.TenantID}
-		argIndex = 2
-		logger.WithFields("tenant_id", qry.TenantID).Info("functions: listing with tenant filter")
-	} else {
-		queryStr = `SELECT * FROM everstack.functions WHERE 1=1`
-		args = []interface{}{}
-		argIndex = 1
-		logger.Info("functions: listing ALL functions (no tenant filter - self-hosted mode)")
-	}
+	queryStr = `SELECT * FROM functions WHERE 1=1`
+	args = []interface{}{}
+	argIndex = 1
 
 	if qry.Mode != nil {
 		queryStr += fmt.Sprintf(" AND mode = $%d", argIndex)

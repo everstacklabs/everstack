@@ -124,7 +124,7 @@ func (m *SandboxManager) writeEvent(env eventEnvelope) {
 	}
 
 	const q = `
-		INSERT INTO everstack.sandbox_events
+		INSERT INTO sandbox_events
 			(sandbox_id, session_id, tenant_id, event_type, message, metadata, duration_ms, error)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''))`
 

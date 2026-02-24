@@ -42,7 +42,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 	// Phase 1: Claim (running → stopping)
 	var id string
 	err := m.db.QueryRowxContext(ctx, `
-		UPDATE everstack.sandbox_instances
+		UPDATE sandbox_instances
 		SET lifecycle_state = 'stopping'
 		WHERE id = $1 AND lifecycle_state = 'running'
 		RETURNING id`, sandboxID).Scan(&id)
@@ -139,7 +139,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 	// Phase 3: Finalize (stopping → stopped)
 	revivableUntil := m.resolveRevivableUntil(tenantID)
 	res, err := m.db.ExecContext(ctx, `
-		UPDATE everstack.sandbox_instances
+		UPDATE sandbox_instances
 		SET lifecycle_state = 'stopped', stopped_at = NOW(),
 		    workspace_snapshot_ref = $2, revivable_until = $3
 		WHERE id = $1 AND lifecycle_state = 'stopping'`,
@@ -183,7 +183,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	// Phase 1: Claim (stopped → reviving, also check revivable_until)
 	var snapshotRef string
 	err := m.db.QueryRowxContext(ctx, `
-		UPDATE everstack.sandbox_instances
+		UPDATE sandbox_instances
 		SET lifecycle_state = 'reviving'
 		WHERE id = $1 AND lifecycle_state = 'stopped'
 		  AND (revivable_until IS NULL OR revivable_until > NOW())
@@ -279,7 +279,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 
 	// Phase 3: Finalize (reviving → running)
 	res, err := m.db.ExecContext(ctx, `
-		UPDATE everstack.sandbox_instances
+		UPDATE sandbox_instances
 		SET lifecycle_state = 'running', container_id = $2,
 		    stopped_at = NULL, workspace_snapshot_ref = NULL
 		WHERE id = $1 AND lifecycle_state = 'reviving'`,
@@ -325,7 +325,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 
 	err = tx.QueryRowxContext(ctx, `
 		SELECT lifecycle_state
-		FROM everstack.sandbox_instances
+		FROM sandbox_instances
 		WHERE id = $1
 		FOR UPDATE`, sandboxID).Scan(&prevState)
 	if err != nil {
@@ -339,16 +339,16 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	// Already terminated or stuck in terminating — delete the record and all related rows.
 	if prevState == LifecycleTerminated || prevState == LifecycleTerminating {
 		for _, child := range []string{
-			"everstack.sandbox_events",
-			"everstack.sandbox_executions",
-			"everstack.sandbox_crons",
-			"everstack.sandbox_webhooks",
+			"sandbox_events",
+			"sandbox_executions",
+			"sandbox_crons",
+			"sandbox_webhooks",
 		} {
 			if _, err = tx.ExecContext(ctx, `DELETE FROM `+child+` WHERE sandbox_id = $1`, sandboxID); err != nil {
 				return fmt.Errorf("failed to delete from %s: %w", child, err)
 			}
 		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM everstack.sandbox_instances WHERE id = $1`, sandboxID); err != nil {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM sandbox_instances WHERE id = $1`, sandboxID); err != nil {
 			return fmt.Errorf("failed to delete terminated sandbox record: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
@@ -372,7 +372,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	}
 
 	if _, err = tx.ExecContext(ctx, `
-		UPDATE everstack.sandbox_instances
+		UPDATE sandbox_instances
 		SET lifecycle_state = 'terminating'
 		WHERE id = $1 AND lifecycle_state = $2`, sandboxID, prevState); err != nil {
 		return fmt.Errorf("failed to claim terminate transition: %w", err)
@@ -394,7 +394,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 
 	// Phase 4: Finalize (terminating → terminated)
 	res, err := m.db.ExecContext(ctx, `
-		UPDATE everstack.sandbox_instances
+		UPDATE sandbox_instances
 		SET lifecycle_state = 'terminated', destroyed_at = NOW(),
 		    destroy_reason = 'terminated'
 		WHERE id = $1 AND lifecycle_state = 'terminating'`,
@@ -428,7 +428,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 }
 
 // terminateWithoutLifecycleRow performs best-effort termination when the lifecycle
-// row is missing from everstack.sandbox_instances.
+// row is missing from sandbox_instances.
 func (m *SandboxManager) terminateWithoutLifecycleRow(ctx context.Context, sandboxID string) error {
 	resolvedID := sandboxID
 	foundRuntime := false
@@ -528,7 +528,7 @@ func (m *SandboxManager) findInstanceBySandboxID(sandboxID string) *Instance {
 // lifecycle_state matches one of those values.
 func (m *SandboxManager) compensateLifecycle(ctx context.Context, sandboxID, targetState string, expectedCurrent ...string) {
 	q := `
-		UPDATE everstack.sandbox_instances
+		UPDATE sandbox_instances
 		SET lifecycle_state = $2
 		WHERE id = $1`
 	args := []interface{}{sandboxID, targetState}

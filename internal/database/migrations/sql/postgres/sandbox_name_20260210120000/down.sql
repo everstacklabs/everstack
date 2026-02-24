@@ -1,1 +1,1 @@
-ALTER TABLE everstack.sandbox_instances DROP COLUMN IF EXISTS name;
+ALTER TABLE sandbox_instances DROP COLUMN IF EXISTS name;

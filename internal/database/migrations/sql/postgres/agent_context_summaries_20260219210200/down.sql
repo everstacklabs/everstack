@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.agent_context_summaries;
+DROP TABLE IF EXISTS agent_context_summaries;

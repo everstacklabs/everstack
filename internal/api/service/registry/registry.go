@@ -57,8 +57,16 @@ func (r *Registry) SetDatabase(conn *database.Conn, writer database.Writer) {
 // BuildInterceptors returns the interceptor chain for a service based on policy.
 // It always includes base interceptors, and conditionally adds M2M/JWT.
 func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect.Interceptor {
+	// Use DB-backed session interceptor for self-hosted (validates session cookies
+	// directly against the sessions table), or standard policy-only interceptor
+	var apiKeyInterceptor connect.Interceptor
+	if r.DBConn != nil && r.DBConn.RW != nil {
+		apiKeyInterceptor = middleware.NewAPIKeyInterceptorWithSessionDB(false, r.LP, r.DBConn.RW)
+	} else {
+		apiKeyInterceptor = middleware.NewAPIKeyInterceptorWithPolicy(false, r.LP)
+	}
 	base := []connect.Interceptor{
-		middleware.NewAPIKeyInterceptorWithPolicy(false, r.LP), // require API key, use registry's policy
+		apiKeyInterceptor,
 	}
 
 	base = append(base,

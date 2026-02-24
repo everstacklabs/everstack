@@ -22,7 +22,7 @@ func NewPostgresStore(db *sqlx.DB) *PostgresStore {
 
 func (s *PostgresStore) CreateTrigger(ctx context.Context, t *Trigger) error {
 	q := `
-		INSERT INTO everstack.agent_triggers (
+		INSERT INTO agent_triggers (
 			tenant_id, agent_id, name, trigger_type, enabled,
 			cron_expression, cron_timezone,
 			webhook_secret_hash, webhook_path,
@@ -47,7 +47,7 @@ func (s *PostgresStore) CreateTrigger(ctx context.Context, t *Trigger) error {
 
 func (s *PostgresStore) GetTrigger(ctx context.Context, id string) (*Trigger, error) {
 	var t Trigger
-	q := `SELECT * FROM everstack.agent_triggers WHERE id = $1`
+	q := `SELECT * FROM agent_triggers WHERE id = $1`
 	if err := s.db.GetContext(ctx, &t, q, id); err != nil {
 		return nil, fmt.Errorf("get trigger: %w", err)
 	}
@@ -56,8 +56,8 @@ func (s *PostgresStore) GetTrigger(ctx context.Context, id string) (*Trigger, er
 
 func (s *PostgresStore) ListTriggers(ctx context.Context, agentID, tenantID string) ([]*Trigger, error) {
 	var triggers []*Trigger
-	q := `SELECT * FROM everstack.agent_triggers WHERE agent_id = $1 AND tenant_id = $2 ORDER BY created_at DESC`
-	if err := s.db.SelectContext(ctx, &triggers, q, agentID, tenantID); err != nil {
+	q := `SELECT * FROM agent_triggers WHERE agent_id = $1 ORDER BY created_at DESC`
+	if err := s.db.SelectContext(ctx, &triggers, q, agentID); err != nil {
 		return nil, fmt.Errorf("list triggers: %w", err)
 	}
 	return triggers, nil
@@ -65,7 +65,7 @@ func (s *PostgresStore) ListTriggers(ctx context.Context, agentID, tenantID stri
 
 func (s *PostgresStore) UpdateTrigger(ctx context.Context, t *Trigger) error {
 	q := `
-		UPDATE everstack.agent_triggers SET
+		UPDATE agent_triggers SET
 			name = $2,
 			enabled = $3,
 			cron_expression = NULLIF($4, ''),
@@ -92,7 +92,7 @@ func (s *PostgresStore) UpdateTrigger(ctx context.Context, t *Trigger) error {
 }
 
 func (s *PostgresStore) DeleteTrigger(ctx context.Context, id string) error {
-	q := `DELETE FROM everstack.agent_triggers WHERE id = $1`
+	q := `DELETE FROM agent_triggers WHERE id = $1`
 	_, err := s.db.ExecContext(ctx, q, id)
 	return err
 }
@@ -101,7 +101,7 @@ func (s *PostgresStore) DeleteTrigger(ctx context.Context, id string) error {
 
 func (s *PostgresStore) ListEnabledCronTriggers(ctx context.Context) ([]*Trigger, error) {
 	var triggers []*Trigger
-	q := `SELECT * FROM everstack.agent_triggers WHERE trigger_type = 'cron' AND enabled = TRUE AND circuit_state != 'open'`
+	q := `SELECT * FROM agent_triggers WHERE trigger_type = 'cron' AND enabled = TRUE AND circuit_state != 'open'`
 	if err := s.db.SelectContext(ctx, &triggers, q); err != nil {
 		return nil, fmt.Errorf("list cron triggers: %w", err)
 	}
@@ -112,7 +112,7 @@ func (s *PostgresStore) ListEnabledCronTriggers(ctx context.Context) ([]*Trigger
 
 func (s *PostgresStore) GetTriggerByWebhookPath(ctx context.Context, path string) (*Trigger, error) {
 	var t Trigger
-	q := `SELECT * FROM everstack.agent_triggers WHERE webhook_path = $1 AND trigger_type = 'webhook' AND enabled = TRUE`
+	q := `SELECT * FROM agent_triggers WHERE webhook_path = $1 AND trigger_type = 'webhook' AND enabled = TRUE`
 	if err := s.db.GetContext(ctx, &t, q, path); err != nil {
 		return nil, fmt.Errorf("get trigger by webhook path: %w", err)
 	}
@@ -123,7 +123,7 @@ func (s *PostgresStore) GetTriggerByWebhookPath(ctx context.Context, path string
 
 func (s *PostgresStore) ListEventTriggers(ctx context.Context, sourceAgentID, eventType string) ([]*Trigger, error) {
 	var triggers []*Trigger
-	q := `SELECT * FROM everstack.agent_triggers
+	q := `SELECT * FROM agent_triggers
 		WHERE trigger_type = 'event' AND enabled = TRUE AND circuit_state != 'open'
 		AND event_source_agent_id = $1::UUID AND event_type = $2`
 	if err := s.db.SelectContext(ctx, &triggers, q, sourceAgentID, eventType); err != nil {
@@ -136,7 +136,7 @@ func (s *PostgresStore) ListEventTriggers(ctx context.Context, sourceAgentID, ev
 
 func (s *PostgresStore) IncrementFailures(ctx context.Context, id string) (int, error) {
 	var count int
-	q := `UPDATE everstack.agent_triggers SET consecutive_failures = consecutive_failures + 1, updated_at = NOW()
+	q := `UPDATE agent_triggers SET consecutive_failures = consecutive_failures + 1, updated_at = NOW()
 		WHERE id = $1 RETURNING consecutive_failures`
 	if err := s.db.QueryRowxContext(ctx, q, id).Scan(&count); err != nil {
 		return 0, fmt.Errorf("increment failures: %w", err)
@@ -145,25 +145,25 @@ func (s *PostgresStore) IncrementFailures(ctx context.Context, id string) (int, 
 }
 
 func (s *PostgresStore) ResetFailures(ctx context.Context, id string) error {
-	q := `UPDATE everstack.agent_triggers SET consecutive_failures = 0, updated_at = NOW() WHERE id = $1`
+	q := `UPDATE agent_triggers SET consecutive_failures = 0, updated_at = NOW() WHERE id = $1`
 	_, err := s.db.ExecContext(ctx, q, id)
 	return err
 }
 
 func (s *PostgresStore) OpenCircuit(ctx context.Context, id string) error {
-	q := `UPDATE everstack.agent_triggers SET circuit_state = 'open', circuit_opened_at = NOW(), updated_at = NOW() WHERE id = $1`
+	q := `UPDATE agent_triggers SET circuit_state = 'open', circuit_opened_at = NOW(), updated_at = NOW() WHERE id = $1`
 	_, err := s.db.ExecContext(ctx, q, id)
 	return err
 }
 
 func (s *PostgresStore) HalfOpenCircuit(ctx context.Context, id string) error {
-	q := `UPDATE everstack.agent_triggers SET circuit_state = 'half_open', updated_at = NOW() WHERE id = $1`
+	q := `UPDATE agent_triggers SET circuit_state = 'half_open', updated_at = NOW() WHERE id = $1`
 	_, err := s.db.ExecContext(ctx, q, id)
 	return err
 }
 
 func (s *PostgresStore) CloseCircuit(ctx context.Context, id string) error {
-	q := `UPDATE everstack.agent_triggers SET circuit_state = 'closed', consecutive_failures = 0, circuit_opened_at = NULL, updated_at = NOW() WHERE id = $1`
+	q := `UPDATE agent_triggers SET circuit_state = 'closed', consecutive_failures = 0, circuit_opened_at = NULL, updated_at = NOW() WHERE id = $1`
 	_, err := s.db.ExecContext(ctx, q, id)
 	return err
 }
@@ -172,7 +172,7 @@ func (s *PostgresStore) CloseCircuit(ctx context.Context, id string) error {
 
 func (s *PostgresStore) RecordExecution(ctx context.Context, e *Execution) error {
 	q := `
-		INSERT INTO everstack.agent_trigger_executions (
+		INSERT INTO agent_trigger_executions (
 			tenant_id, trigger_id, session_id, status, trigger_payload,
 			input_rendered, attempt
 		) VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -186,7 +186,7 @@ func (s *PostgresStore) RecordExecution(ctx context.Context, e *Execution) error
 func (s *PostgresStore) CompleteExecution(ctx context.Context, id string, status ExecutionStatus, output, errorMsg string, durationMs int) error {
 	now := time.Now()
 	q := `
-		UPDATE everstack.agent_trigger_executions SET
+		UPDATE agent_trigger_executions SET
 			status = $2,
 			output_preview = $3,
 			error_message = NULLIF($4, ''),
@@ -203,13 +203,13 @@ func (s *PostgresStore) ListExecutions(ctx context.Context, triggerID string, li
 	}
 
 	var total int
-	countQ := `SELECT COUNT(*) FROM everstack.agent_trigger_executions WHERE trigger_id = $1`
+	countQ := `SELECT COUNT(*) FROM agent_trigger_executions WHERE trigger_id = $1`
 	if err := s.db.GetContext(ctx, &total, countQ, triggerID); err != nil {
 		return nil, 0, fmt.Errorf("count executions: %w", err)
 	}
 
 	var executions []*Execution
-	q := `SELECT * FROM everstack.agent_trigger_executions WHERE trigger_id = $1 ORDER BY started_at DESC LIMIT $2 OFFSET $3`
+	q := `SELECT * FROM agent_trigger_executions WHERE trigger_id = $1 ORDER BY started_at DESC LIMIT $2 OFFSET $3`
 	if err := s.db.SelectContext(ctx, &executions, q, triggerID, limit, offset); err != nil {
 		return nil, 0, fmt.Errorf("list executions: %w", err)
 	}
@@ -218,7 +218,7 @@ func (s *PostgresStore) ListExecutions(ctx context.Context, triggerID string, li
 
 func (s *PostgresStore) CountRunningExecutions(ctx context.Context, triggerID string) (int, error) {
 	var count int
-	q := `SELECT COUNT(*) FROM everstack.agent_trigger_executions WHERE trigger_id = $1 AND status IN ('pending', 'running')`
+	q := `SELECT COUNT(*) FROM agent_trigger_executions WHERE trigger_id = $1 AND status IN ('pending', 'running')`
 	if err := s.db.GetContext(ctx, &count, q, triggerID); err != nil {
 		return 0, fmt.Errorf("count running executions: %w", err)
 	}

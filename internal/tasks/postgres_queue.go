@@ -41,7 +41,7 @@ func (q *PostgresTaskQueue) Enqueue(ctx context.Context, task *Task) error {
 	metadataJSON, _ := json.Marshal(task.Metadata)
 
 	_, err := q.db.ExecContext(ctx,
-		`INSERT INTO everstack.agent_tasks
+		`INSERT INTO agent_tasks
 		 (id, type, tenant_id, status, payload, priority, max_retries, timeout_seconds, callback_url, metadata, created_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 		task.ID, task.Type, task.TenantID, string(task.Status),
@@ -67,10 +67,10 @@ func (q *PostgresTaskQueue) Dequeue(ctx context.Context, taskType string) (*Task
 		// Use SELECT FOR UPDATE SKIP LOCKED for safe concurrent dequeue
 		var row taskRow
 		err := q.db.GetContext(ctx, &row,
-			`UPDATE everstack.agent_tasks
+			`UPDATE agent_tasks
 			 SET status = 'running', started_at = NOW(), worker_id = $1
 			 WHERE id = (
-			     SELECT id FROM everstack.agent_tasks
+			     SELECT id FROM agent_tasks
 			     WHERE type = $2 AND status = 'pending'
 			     ORDER BY priority DESC, created_at ASC
 			     LIMIT 1
@@ -95,7 +95,7 @@ func (q *PostgresTaskQueue) Dequeue(ctx context.Context, taskType string) (*Task
 
 func (q *PostgresTaskQueue) Complete(ctx context.Context, taskID string, result []byte) error {
 	_, err := q.db.ExecContext(ctx,
-		`UPDATE everstack.agent_tasks SET status = 'completed', result = $1, completed_at = NOW() WHERE id = $2`,
+		`UPDATE agent_tasks SET status = 'completed', result = $1, completed_at = NOW() WHERE id = $2`,
 		result, taskID,
 	)
 	if err != nil {
@@ -113,7 +113,7 @@ func (q *PostgresTaskQueue) Complete(ctx context.Context, taskID string, result 
 
 func (q *PostgresTaskQueue) Fail(ctx context.Context, taskID string, errMsg string) error {
 	_, err := q.db.ExecContext(ctx,
-		`UPDATE everstack.agent_tasks SET status = 'failed', error = $1, completed_at = NOW() WHERE id = $2`,
+		`UPDATE agent_tasks SET status = 'failed', error = $1, completed_at = NOW() WHERE id = $2`,
 		errMsg, taskID,
 	)
 	if err != nil {
@@ -130,7 +130,7 @@ func (q *PostgresTaskQueue) Fail(ctx context.Context, taskID string, errMsg stri
 
 func (q *PostgresTaskQueue) Cancel(ctx context.Context, taskID string) error {
 	_, err := q.db.ExecContext(ctx,
-		`UPDATE everstack.agent_tasks SET status = 'cancelled', completed_at = NOW() WHERE id = $1`,
+		`UPDATE agent_tasks SET status = 'cancelled', completed_at = NOW() WHERE id = $1`,
 		taskID,
 	)
 	if err != nil {
@@ -145,7 +145,7 @@ func (q *PostgresTaskQueue) GetTask(ctx context.Context, taskID string) (*Task, 
 		`SELECT id, type, tenant_id, status, payload, result, error, priority,
 		        max_retries, retry_count, timeout_seconds, callback_url, metadata,
 		        created_at, started_at, completed_at, worker_id
-		 FROM everstack.agent_tasks WHERE id = $1`, taskID)
+		 FROM agent_tasks WHERE id = $1`, taskID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("task %s not found", taskID)
@@ -189,15 +189,10 @@ func (q *PostgresTaskQueue) ListTasks(ctx context.Context, opts ListTasksOptions
 	query := `SELECT id, type, tenant_id, status, payload, result, error, priority,
 	                 max_retries, retry_count, timeout_seconds, callback_url, metadata,
 	                 created_at, started_at, completed_at, worker_id
-	          FROM everstack.agent_tasks WHERE 1=1`
+	          FROM agent_tasks WHERE 1=1`
 	args := []interface{}{}
 	argIdx := 1
 
-	if opts.TenantID != "" {
-		query += fmt.Sprintf(" AND tenant_id = $%d", argIdx)
-		args = append(args, opts.TenantID)
-		argIdx++
-	}
 	if opts.Type != "" {
 		query += fmt.Sprintf(" AND type = $%d", argIdx)
 		args = append(args, opts.Type)
@@ -247,7 +242,7 @@ func (q *PostgresTaskQueue) notifySubscribers(taskID string, task *Task) {
 	q.mu.Unlock()
 }
 
-// taskRow maps to the everstack.agent_tasks table.
+// taskRow maps to the agent_tasks table.
 type taskRow struct {
 	ID             string         `db:"id"`
 	Type           string         `db:"type"`

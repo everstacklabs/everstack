@@ -16,6 +16,14 @@ type Service struct {
 	repo    *provider_config.Repository
 }
 
+func isMaskedKeyPlaceholder(key string) bool {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return false
+	}
+	return strings.Contains(trimmed, "*")
+}
+
 // ProviderStatus represents the merged view of catalog and configuration
 type ProviderStatus struct {
 	Catalog               *provider_catalog.ProviderCatalogEntry
@@ -164,11 +172,12 @@ func (s *Service) ConfigureProvider(ctx context.Context, req ConfigureProviderRe
 
 	// Determine API key to use
 	var encryptedKey string
-	if req.APIKey != "" {
+	inputKey := strings.TrimSpace(req.APIKey)
+	if inputKey != "" && !isMaskedKeyPlaceholder(inputKey) {
 		// New API key provided - use it
 		// TODO: Encrypt API key before storing
 		// For now, we'll store it as-is (should be encrypted in production)
-		encryptedKey = req.APIKey
+		encryptedKey = inputKey
 	} else if existingConfig != nil {
 		// No new API key provided - keep existing one
 		encryptedKey = existingConfig.APIKeyEncrypted
@@ -215,9 +224,9 @@ func (s *Service) ConfigureProvider(ctx context.Context, req ConfigureProviderRe
 
 	// Determine API key source
 	apiKeySource := "yaml"
-	if req.APIKey != "" {
+	if inputKey != "" && !isMaskedKeyPlaceholder(inputKey) {
 		// If API key is provided and it's not an env variable reference, it's from UI
-		if !strings.HasPrefix(req.APIKey, "${") {
+		if !strings.HasPrefix(inputKey, "${") {
 			apiKeySource = "ui"
 		}
 	} else if existingConfig != nil {

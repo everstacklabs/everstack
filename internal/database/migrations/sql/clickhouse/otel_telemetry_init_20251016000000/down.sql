@@ -1,4 +1,4 @@
 -- Drop OTEL tables
-DROP TABLE IF EXISTS everstack.otel_traces;
-DROP TABLE IF EXISTS everstack.otel_logs;
+DROP TABLE IF EXISTS otel_traces;
+DROP TABLE IF EXISTS otel_logs;
 

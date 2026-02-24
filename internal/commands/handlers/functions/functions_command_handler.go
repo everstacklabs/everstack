@@ -44,7 +44,7 @@ func (h *FunctionsCommandHandler) handleCreate(ctx context.Context, cmd *CreateF
 
 	// Use "default" tenant for self-hosted mode
 	// Use a fixed UUID for self-hosted mode (single tenant)
-	// This UUID is deterministic: uuid.NewSHA1(uuid.NameSpaceDNS, []byte("everstack.self-hosted"))
+	// This UUID is deterministic: uuid.NewSHA1(uuid.NameSpaceDNS, []byte("self-hosted"))
 	tenantID := cmd.TenantID
 	if tenantID == "" {
 		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
@@ -105,7 +105,7 @@ func (h *FunctionsCommandHandler) handleUpdate(ctx context.Context, cmd *UpdateF
 
 	// Use "default" tenant for self-hosted mode
 	// Use a fixed UUID for self-hosted mode (single tenant)
-	// This UUID is deterministic: uuid.NewSHA1(uuid.NameSpaceDNS, []byte("everstack.self-hosted"))
+	// This UUID is deterministic: uuid.NewSHA1(uuid.NameSpaceDNS, []byte("self-hosted"))
 	tenantID := cmd.TenantID
 	if tenantID == "" {
 		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
@@ -180,7 +180,7 @@ func (h *FunctionsCommandHandler) handleDelete(ctx context.Context, cmd *DeleteF
 
 	// Use "default" tenant for self-hosted mode
 	// Use a fixed UUID for self-hosted mode (single tenant)
-	// This UUID is deterministic: uuid.NewSHA1(uuid.NameSpaceDNS, []byte("everstack.self-hosted"))
+	// This UUID is deterministic: uuid.NewSHA1(uuid.NameSpaceDNS, []byte("self-hosted"))
 	tenantID := cmd.TenantID
 	if tenantID == "" {
 		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"

@@ -133,7 +133,7 @@ func (h *SandboxCronHandler) createCron(ctx context.Context, args map[string]int
 	}
 
 	const q = `
-		INSERT INTO everstack.sandbox_crons
+		INSERT INTO sandbox_crons
 			(tenant_id, sandbox_id, session_id, name, schedule, command, work_dir, timeout_seconds,
 			 auto_recreate, sandbox_config, next_run_at, channel_config_id, channel_ref, thread_ref, notify_message)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
@@ -168,10 +168,10 @@ func (h *SandboxCronHandler) listCrons(ctx context.Context) (string, error) {
 	var crons []sandbox.SandboxCron
 	err := db.SelectContext(ctx, &crons,
 		`SELECT id, name, schedule, command, enabled, last_run_at, next_run_at, run_count, error_count
-		 FROM everstack.sandbox_crons
-		 WHERE session_id = $1 AND tenant_id = $2
+		 FROM sandbox_crons
+		 WHERE session_id = $1
 		 ORDER BY created_at DESC`,
-		h.Ctx.SessionID, h.Ctx.TenantID,
+		h.Ctx.SessionID,
 	)
 	if err != nil {
 		return "", fmt.Errorf("list crons: %w", err)
@@ -211,8 +211,8 @@ func (h *SandboxCronHandler) deleteCron(ctx context.Context, args map[string]int
 	}
 
 	result, err := db.ExecContext(ctx,
-		`DELETE FROM everstack.sandbox_crons WHERE id = $1 AND session_id = $2 AND tenant_id = $3`,
-		int64(cronID), h.Ctx.SessionID, h.Ctx.TenantID,
+		`DELETE FROM sandbox_crons WHERE id = $1 AND session_id = $2`,
+		int64(cronID), h.Ctx.SessionID,
 	)
 	if err != nil {
 		return "", fmt.Errorf("delete cron: %w", err)

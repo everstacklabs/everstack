@@ -1,2 +1,2 @@
-DROP TABLE IF EXISTS everstack.github_webhook_deliveries;
-DROP TABLE IF EXISTS everstack.github_app_installations;
+DROP TABLE IF EXISTS github_webhook_deliveries;
+DROP TABLE IF EXISTS github_app_installations;

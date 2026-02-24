@@ -385,7 +385,7 @@ type FastPathConnectionPoolConfig struct {
 // SandboxFeaturesConfig configures the sandbox backend for agent code execution.
 type SandboxFeaturesConfig struct {
 	Enabled bool   `mapstructure:"enabled"`
-	Backend string `mapstructure:"backend"` // "docker" (default) or "kubernetes"
+	Backend string `mapstructure:"backend"` // "docker" (default), "kubernetes", or "firecracker"
 
 	Docker     SandboxDockerFeaturesConfig     `mapstructure:"docker"`
 	Kubernetes SandboxKubernetesFeaturesConfig `mapstructure:"kubernetes"`
@@ -413,12 +413,16 @@ type SandboxFeaturesConfig struct {
 
 // SandboxFirecrackerConfig configures Firecracker-specific pool tuning.
 type SandboxFirecrackerConfig struct {
-	PoolMinSize        int  `mapstructure:"pool_min_size"`
-	PoolMaxSize        int  `mapstructure:"pool_max_size"`
-	PoolMaxTotal       int  `mapstructure:"pool_max_total"`
-	ReplenishIntervalMs int  `mapstructure:"replenish_interval_ms"`
-	ReplenishBatch     int  `mapstructure:"replenish_batch"`
-	WarmupOnStart      bool `mapstructure:"warmup_on_start"`
+	BinaryPath          string `mapstructure:"binary"` // Path to firecracker binary
+	KernelPath          string `mapstructure:"kernel"` // Path to guest kernel image (vmlinux)
+	RootfsDir           string `mapstructure:"rootfs_dir"`
+	WorkDir             string `mapstructure:"work_dir"`
+	PoolMinSize         int    `mapstructure:"pool_min_size"`
+	PoolMaxSize         int    `mapstructure:"pool_max_size"`
+	PoolMaxTotal        int    `mapstructure:"pool_max_total"`
+	ReplenishIntervalMs int    `mapstructure:"replenish_interval_ms"`
+	ReplenishBatch      int    `mapstructure:"replenish_batch"`
+	WarmupOnStart       bool   `mapstructure:"warmup_on_start"`
 }
 
 // SandboxSSHConfig configures the SSH proxy for sandbox access.

@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS everstack.github_apps (
+CREATE TABLE IF NOT EXISTS github_apps (
     id                        BIGSERIAL PRIMARY KEY,
     tenant_id                 VARCHAR(255) NOT NULL UNIQUE,
     app_id                    BIGINT NOT NULL UNIQUE,
@@ -15,9 +15,9 @@ CREATE TABLE IF NOT EXISTS everstack.github_apps (
 );
 
 CREATE INDEX IF NOT EXISTS idx_github_apps_tenant_status
-    ON everstack.github_apps (tenant_id, status);
+    ON github_apps (tenant_id, status);
 
-CREATE TABLE IF NOT EXISTS everstack.github_manifest_sessions (
+CREATE TABLE IF NOT EXISTS github_manifest_sessions (
     state        VARCHAR(255) PRIMARY KEY,
     tenant_id    VARCHAR(255) NOT NULL,
     webhook_key  VARCHAR(255) NOT NULL,
@@ -28,10 +28,10 @@ CREATE TABLE IF NOT EXISTS everstack.github_manifest_sessions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_github_manifest_sessions_expires
-    ON everstack.github_manifest_sessions (expires_at);
+    ON github_manifest_sessions (expires_at);
 
-ALTER TABLE everstack.github_app_installations
-    ADD COLUMN IF NOT EXISTS github_app_id BIGINT REFERENCES everstack.github_apps(id) ON DELETE SET NULL;
+ALTER TABLE github_app_installations
+    ADD COLUMN IF NOT EXISTS github_app_id BIGINT REFERENCES github_apps(id) ON DELETE SET NULL;
 
 CREATE INDEX IF NOT EXISTS idx_github_installations_app
-    ON everstack.github_app_installations (github_app_id);
+    ON github_app_installations (github_app_id);

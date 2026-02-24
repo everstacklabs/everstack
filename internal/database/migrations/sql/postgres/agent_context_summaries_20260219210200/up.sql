@@ -1,5 +1,5 @@
 -- Agent context summaries (compaction history)
-CREATE TABLE IF NOT EXISTS everstack.agent_context_summaries (
+CREATE TABLE IF NOT EXISTS agent_context_summaries (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     session_id VARCHAR(255) NOT NULL,
     tenant_id UUID NOT NULL,
@@ -12,5 +12,5 @@ CREATE TABLE IF NOT EXISTS everstack.agent_context_summaries (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_agent_context_summaries_session ON everstack.agent_context_summaries (session_id);
-CREATE INDEX idx_agent_context_summaries_tenant ON everstack.agent_context_summaries (tenant_id);
+CREATE INDEX idx_agent_context_summaries_session ON agent_context_summaries (session_id);
+CREATE INDEX idx_agent_context_summaries_tenant ON agent_context_summaries (tenant_id);

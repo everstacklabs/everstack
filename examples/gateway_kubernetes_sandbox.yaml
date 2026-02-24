@@ -70,7 +70,7 @@ features:
   # configured at the agent definition level via the Admin UI or API.
   sandbox:
     enabled: true
-    backend: "kubernetes"        # "docker" (default) or "kubernetes"
+    backend: "kubernetes"        # "docker" (default), "kubernetes", or "firecracker" (Linux + /dev/kvm required)
 
     # Docker backend settings (used when backend: "docker")
     docker:
@@ -85,6 +85,19 @@ features:
       image_pull_policy: "IfNotPresent"
       service_account: "default"
       node_selector: {}          # Optional node targeting
+
+    # Firecracker backend settings (used when backend: "firecracker")
+    firecracker:
+      binary: "/usr/bin/firecracker"
+      kernel: "/var/lib/everstack/vmlinux.bin"
+      rootfs_dir: "/var/lib/everstack/rootfs"
+      work_dir: "/var/lib/everstack/vms"
+      pool_min_size: 2
+      pool_max_size: 10
+      pool_max_total: 50
+      replenish_interval_ms: 1000
+      replenish_batch: 3
+      warmup_on_start: false
 
     # Global resource limits (applied regardless of backend)
     default_image: "everstack/sandbox:base"

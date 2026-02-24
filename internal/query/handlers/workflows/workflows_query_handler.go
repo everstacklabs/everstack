@@ -12,7 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 )
 
-// WorkflowReadModel maps to everstack.workflows table
+// WorkflowReadModel maps to workflows table
 type WorkflowReadModel struct {
 	ID          string         `db:"id" json:"id"`
 	TenantID    string         `db:"tenant_id" json:"tenant_id"`
@@ -104,17 +104,10 @@ func (h *WorkflowsQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 	var out WorkflowReadModel
 	var err error
 
-	if qry.TenantID != "" {
-		err = h.db.GetContext(ctx, &out, `
-			SELECT * FROM everstack.workflows
-			WHERE id = $1 AND tenant_id = $2
-		`, qry.ID, qry.TenantID)
-	} else {
-		err = h.db.GetContext(ctx, &out, `
-			SELECT * FROM everstack.workflows
-			WHERE id = $1
-		`, qry.ID)
-	}
+	err = h.db.GetContext(ctx, &out, `
+		SELECT * FROM workflows
+		WHERE id = $1
+	`, qry.ID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -157,15 +150,9 @@ func (h *ListWorkflowsQueryHandler) Handle(ctx context.Context, q query.Query) (
 	var args []interface{}
 	var argIndex int
 
-	if qry.TenantID != "" {
-		queryStr = `SELECT * FROM everstack.workflows WHERE tenant_id = $1`
-		args = []interface{}{qry.TenantID}
-		argIndex = 2
-	} else {
-		queryStr = `SELECT * FROM everstack.workflows WHERE 1=1`
-		args = []interface{}{}
-		argIndex = 1
-	}
+	queryStr = `SELECT * FROM workflows WHERE 1=1`
+	args = []interface{}{}
+	argIndex = 1
 
 	if qry.Enabled != nil {
 		queryStr += fmt.Sprintf(" AND enabled = $%d", argIndex)
@@ -204,7 +191,7 @@ func (h *ListWorkflowsQueryHandler) Handle(ctx context.Context, q query.Query) (
 	return out, nil
 }
 
-// WorkflowVersionEntryReadModel maps to rows from everstack.events for version history
+// WorkflowVersionEntryReadModel maps to rows from events for version history
 type WorkflowVersionEntryReadModel struct {
 	EventType string `db:"type"`
 	Payload   []byte `db:"payload"`
@@ -317,7 +304,7 @@ func (h *WorkflowAtVersionQueryHandler) Handle(ctx context.Context, q query.Quer
 	if h.dialect == "clickhouse" {
 		var all []WorkflowVersionEntryReadModel
 		err = h.db.SelectContext(ctx, &all, `
-			SELECT type, payload, created_at FROM everstack.events
+			SELECT type, payload, created_at FROM events
 			WHERE stream = 'workflows'
 			  AND type IN ('workflow.created', 'workflow.updated')
 			ORDER BY created_at ASC
@@ -329,8 +316,7 @@ func (h *WorkflowAtVersionQueryHandler) Handle(ctx context.Context, q query.Quer
 					continue
 				}
 				evtID, _ := m["id"].(string)
-				evtTenant, _ := m["tenant_id"].(string)
-				if evtID == qry.WorkflowID && evtTenant == qry.TenantID {
+				if evtID == qry.WorkflowID {
 					out = append(out, evt)
 					if int32(len(out)) >= qry.Version {
 						break
@@ -340,14 +326,13 @@ func (h *WorkflowAtVersionQueryHandler) Handle(ctx context.Context, q query.Quer
 		}
 	} else {
 		err = h.db.SelectContext(ctx, &out, `
-			SELECT type, payload, created_at FROM everstack.events
+			SELECT type, payload, created_at FROM events
 			WHERE stream = 'workflows'
 			  AND type IN ('workflow.created', 'workflow.updated')
 			  AND payload->>'id' = $1
-			  AND payload->>'tenant_id' = $2
 			ORDER BY created_at ASC
-			LIMIT $3
-		`, qry.WorkflowID, qry.TenantID, qry.Version)
+			LIMIT $2
+		`, qry.WorkflowID, qry.Version)
 	}
 
 	if err != nil {
@@ -389,7 +374,7 @@ func (h *WorkflowVersionHistoryQueryHandler) Handle(ctx context.Context, q query
 		// for the stream and filter by ID/tenant in Go.
 		var all []WorkflowVersionEntryReadModel
 		err = h.db.SelectContext(ctx, &all, `
-			SELECT type, payload, created_at FROM everstack.events
+			SELECT type, payload, created_at FROM events
 			WHERE stream = 'workflows'
 			  AND type IN ('workflow.created', 'workflow.updated')
 			ORDER BY created_at ASC
@@ -401,21 +386,19 @@ func (h *WorkflowVersionHistoryQueryHandler) Handle(ctx context.Context, q query
 					continue
 				}
 				evtID, _ := m["id"].(string)
-				evtTenant, _ := m["tenant_id"].(string)
-				if evtID == qry.WorkflowID && evtTenant == qry.TenantID {
+				if evtID == qry.WorkflowID {
 					out = append(out, evt)
 				}
 			}
 		}
 	} else {
 		err = h.db.SelectContext(ctx, &out, `
-			SELECT type, payload, created_at FROM everstack.events
+			SELECT type, payload, created_at FROM events
 			WHERE stream = 'workflows'
 			  AND type IN ('workflow.created', 'workflow.updated')
 			  AND payload->>'id' = $1
-			  AND payload->>'tenant_id' = $2
 			ORDER BY created_at ASC
-		`, qry.WorkflowID, qry.TenantID)
+		`, qry.WorkflowID)
 	}
 
 	if err != nil {

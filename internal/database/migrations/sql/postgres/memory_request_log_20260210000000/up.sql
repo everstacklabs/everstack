@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS everstack.memory_request_log (
+CREATE TABLE IF NOT EXISTS memory_request_log (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id VARCHAR(255) NOT NULL,
     collection_id VARCHAR(255),
@@ -15,6 +15,6 @@ CREATE TABLE IF NOT EXISTS everstack.memory_request_log (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_mrl_tenant_time ON everstack.memory_request_log (tenant_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_mrl_collection ON everstack.memory_request_log (collection_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_mrl_trace ON everstack.memory_request_log (trace_id) WHERE trace_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_mrl_tenant_time ON memory_request_log (tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mrl_collection ON memory_request_log (collection_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mrl_trace ON memory_request_log (trace_id) WHERE trace_id IS NOT NULL;

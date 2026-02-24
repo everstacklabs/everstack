@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.agent_approval_reviews;
+DROP TABLE IF EXISTS agent_approval_reviews;

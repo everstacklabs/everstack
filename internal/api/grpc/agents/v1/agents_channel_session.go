@@ -523,7 +523,7 @@ func (s *Server) prepareAndLaunchChannelSession(
 		InitialState: result.initialState,
 	}
 
-	emitter, err := s.sessionMgr.PrepareSession(sessionID, agent.ID, result.loopInput.TenantID, result.loopInput, config)
+	emitter, err := s.sessionMgr.PrepareSession(ctx, sessionID, agent.ID, result.loopInput.TenantID, result.loopInput, config)
 	if err != nil {
 		return nil, fmt.Errorf("prepare session: %w", err)
 	}

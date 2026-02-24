@@ -1,11 +1,11 @@
 -- Rollback self-hosted authentication tables
 -- WARNING: This will delete all user data!
 
-DROP TABLE IF EXISTS everstack.auth_config;
-DROP TABLE IF EXISTS everstack.magic_link_tokens;
-DROP TABLE IF EXISTS everstack.invitations;
-DROP TABLE IF EXISTS everstack.user_credentials;
-DROP TABLE IF EXISTS everstack.organization_members;
-DROP TABLE IF EXISTS everstack.organizations;
-DROP TABLE IF EXISTS everstack.sessions;
-DROP TABLE IF EXISTS everstack.users;
+DROP TABLE IF EXISTS auth_config;
+DROP TABLE IF EXISTS magic_link_tokens;
+DROP TABLE IF EXISTS invitations;
+DROP TABLE IF EXISTS user_credentials;
+DROP TABLE IF EXISTS organization_members;
+DROP TABLE IF EXISTS organizations;
+DROP TABLE IF EXISTS sessions;
+DROP TABLE IF EXISTS users;

@@ -62,7 +62,7 @@ func ContextWithClaims(ctx context.Context, claims *SessionClaims) context.Conte
 
 // InterceptorConfig configures the session auth interceptor.
 type InterceptorConfig struct {
-	// DB is the database connection to the auth database (everstack.sessions table)
+	// DB is the database connection to the auth database (sessions table)
 	DB *sqlx.DB
 
 	// CookieName is the name of the session cookie (e.g., "everstack_session")
@@ -196,6 +196,8 @@ func (i *Interceptor) lookupSession(ctx context.Context, token string) (*Session
 	}
 
 	var session Session
+	query := `SELECT id, user_id, token, expires_at, created_at, ip_address, user_agent 
+	          FROM sessions WHERE token = $1`
 	err := i.config.DB.GetContext(ctx, &session, query, token)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errors.New("session: invalid or expired session")

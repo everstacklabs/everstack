@@ -132,7 +132,7 @@ func (s *Store) UpsertInstallation(ctx context.Context, inst *Installation) erro
 		return err
 	}
 	const q = `
-		INSERT INTO everstack.github_app_installations
+		INSERT INTO github_app_installations
 			(tenant_id, installation_id, account_login, account_type, app_id,
 			 permissions, repository_selection, status, installed_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -162,11 +162,11 @@ func (s *Store) ListActiveInstallations(ctx context.Context, tenantID string) ([
 	const q = `
 		SELECT id, tenant_id, installation_id, account_login, account_type, app_id,
 		       permissions, repository_selection, status, installed_by, created_at, updated_at
-		FROM everstack.github_app_installations
-		WHERE tenant_id = $1 AND status = 'active'
+		FROM github_app_installations
+		WHERE status = 'active'
 		ORDER BY created_at DESC`
 
-	if err := s.db.SelectContext(ctx, &installations, q, tenantID); err != nil {
+	if err := s.db.SelectContext(ctx, &installations, q); err != nil {
 		return nil, wrapSchemaError(err)
 	}
 	return installations, nil
@@ -181,7 +181,7 @@ func (s *Store) GetInstallation(ctx context.Context, installationID int64) (*Ins
 	const q = `
 		SELECT id, tenant_id, installation_id, account_login, account_type, app_id,
 		       permissions, repository_selection, status, installed_by, created_at, updated_at
-		FROM everstack.github_app_installations
+		FROM github_app_installations
 		WHERE installation_id = $1`
 
 	if err := s.db.GetContext(ctx, &inst, q, installationID); err != nil {
@@ -200,10 +200,10 @@ func (s *Store) GetInstallationForTenant(ctx context.Context, tenantID string, i
 	const q = `
 		SELECT id, tenant_id, installation_id, account_login, account_type, app_id,
 		       permissions, repository_selection, status, installed_by, created_at, updated_at
-		FROM everstack.github_app_installations
-		WHERE tenant_id = $1 AND installation_id = $2 AND status = 'active'`
+		FROM github_app_installations
+		WHERE installation_id = $1 AND status = 'active'`
 
-	if err := s.db.GetContext(ctx, &inst, q, tenantID, installationID); err != nil {
+	if err := s.db.GetContext(ctx, &inst, q, installationID); err != nil {
 		return nil, wrapSchemaError(err)
 	}
 	return &inst, nil
@@ -215,11 +215,11 @@ func (s *Store) RemoveInstallation(ctx context.Context, tenantID string, install
 		return err
 	}
 	const q = `
-		UPDATE everstack.github_app_installations
+		UPDATE github_app_installations
 		SET status = 'removed', updated_at = NOW()
-		WHERE tenant_id = $1 AND installation_id = $2 AND status = 'active'`
+		WHERE installation_id = $1 AND status = 'active'`
 
-	result, err := s.db.ExecContext(ctx, q, tenantID, installationID)
+	result, err := s.db.ExecContext(ctx, q, installationID)
 	if err != nil {
 		return wrapSchemaError(err)
 	}
@@ -239,7 +239,7 @@ func (s *Store) SuspendInstallation(ctx context.Context, installationID int64) e
 		return err
 	}
 	const q = `
-		UPDATE everstack.github_app_installations
+		UPDATE github_app_installations
 		SET status = 'suspended', updated_at = NOW()
 		WHERE installation_id = $1 AND status = 'active'`
 
@@ -253,7 +253,7 @@ func (s *Store) UnsuspendInstallation(ctx context.Context, installationID int64)
 		return err
 	}
 	const q = `
-		UPDATE everstack.github_app_installations
+		UPDATE github_app_installations
 		SET status = 'active', updated_at = NOW()
 		WHERE installation_id = $1 AND status = 'suspended'`
 
@@ -266,7 +266,7 @@ func (s *Store) DeleteInstallation(ctx context.Context, installationID int64) er
 	if err := s.ensureDB(); err != nil {
 		return err
 	}
-	const q = `DELETE FROM everstack.github_app_installations WHERE installation_id = $1`
+	const q = `DELETE FROM github_app_installations WHERE installation_id = $1`
 	_, err := s.db.ExecContext(ctx, q, installationID)
 	return wrapSchemaError(err)
 }
@@ -279,7 +279,7 @@ func (s *Store) CheckDeliveryID(ctx context.Context, deliveryID string) (bool, e
 		return false, err
 	}
 	const q = `
-		INSERT INTO everstack.github_webhook_deliveries (delivery_id)
+		INSERT INTO github_webhook_deliveries (delivery_id)
 		VALUES ($1)
 		ON CONFLICT DO NOTHING
 		RETURNING delivery_id`
@@ -302,7 +302,7 @@ func (s *Store) CleanupExpiredDeliveries(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	const q = `
-		DELETE FROM everstack.github_webhook_deliveries
+		DELETE FROM github_webhook_deliveries
 		WHERE received_at < NOW() - INTERVAL '24 hours'`
 
 	result, err := s.db.ExecContext(ctx, q)
@@ -318,7 +318,7 @@ func (s *Store) CreateManifestSession(ctx context.Context, session *ManifestSess
 		return err
 	}
 	const q = `
-		INSERT INTO everstack.github_manifest_sessions
+		INSERT INTO github_manifest_sessions
 			(state, tenant_id, webhook_key, return_to, expires_at)
 		VALUES ($1, $2, $3, $4, $5)`
 
@@ -332,7 +332,7 @@ func (s *Store) ConsumeManifestSession(ctx context.Context, state string) (*Mani
 		return nil, err
 	}
 	const q = `
-		UPDATE everstack.github_manifest_sessions
+		UPDATE github_manifest_sessions
 		SET used_at = NOW()
 		WHERE state = $1
 		  AND used_at IS NULL
@@ -369,7 +369,7 @@ func (s *Store) UpsertTenantApp(ctx context.Context, tenantID string, appID int6
 	}
 
 	const q = `
-		INSERT INTO everstack.github_apps
+		INSERT INTO github_apps
 			(tenant_id, app_id, app_slug, app_name, private_key_encrypted,
 			 webhook_secret_encrypted, webhook_key, setup_url, html_url, status)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active')
@@ -407,11 +407,11 @@ func (s *Store) GetAppByTenant(ctx context.Context, tenantID string) (*AppRecord
 		SELECT id, tenant_id, app_id, app_slug, app_name, private_key_encrypted,
 		       webhook_secret_encrypted, webhook_key, COALESCE(setup_url, '') AS setup_url,
 		       COALESCE(html_url, '') AS html_url, status, created_at, updated_at
-		FROM everstack.github_apps
-		WHERE tenant_id = $1 AND status = 'active'`
+		FROM github_apps
+		WHERE status = 'active'`
 
 	var rec AppRecord
-	err := s.db.GetContext(ctx, &rec, q, tenantID)
+	err := s.db.GetContext(ctx, &rec, q)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrGitHubAppNotFound
@@ -430,7 +430,7 @@ func (s *Store) GetAppByWebhookKey(ctx context.Context, webhookKey string) (*App
 		SELECT id, tenant_id, app_id, app_slug, app_name, private_key_encrypted,
 		       webhook_secret_encrypted, webhook_key, COALESCE(setup_url, '') AS setup_url,
 		       COALESCE(html_url, '') AS html_url, status, created_at, updated_at
-		FROM everstack.github_apps
+		FROM github_apps
 		WHERE webhook_key = $1 AND status = 'active'`
 
 	var rec AppRecord

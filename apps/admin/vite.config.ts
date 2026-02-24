@@ -12,6 +12,9 @@ export default defineConfig(({ mode }) => {
 
 
 
+  const allowedHosts = env.VITE_ALLOWED_HOSTS
+    ? env.VITE_ALLOWED_HOSTS.split(',').map((host) => host.trim()).filter(Boolean)
+    : true
 
   return {
     plugins: [
@@ -31,6 +34,9 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       // Allow requests from the Go server proxy
       cors: true,
+      // Dynamic tenant subdomains (e.g. *.127.0.0.1.sslip.io) should work in local dev
+      // without manually updating this file. Set VITE_ALLOWED_HOSTS to tighten the list.
+      allowedHosts,
       proxy: {
       },
       fs: {

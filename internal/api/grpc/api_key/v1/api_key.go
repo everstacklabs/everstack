@@ -6,10 +6,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
 
 	"connectrpc.com/connect"
 	api_keycmd "github.com/everstacklabs/everstack/internal/commands/handlers/api_key"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikey "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
@@ -42,7 +44,14 @@ func (s *Server) CreateApiKey(ctx context.Context, req *connect.Request[api_keyp
 	prefix := fmt.Sprintf("%s%s-", acct, apiVersion)
 	plaintext := prefix + raw
 
-	cmd := api_keycmd.NewCreateApiKeyCommand(req.Msg.GetName(), req.Msg.GetType().String(), plaintext, req.Msg.GetUserId(), "")
+	// Resolve org_id and instance_id for tenant isolation
+	orgID := contextkeys.GetTenantID(ctx)
+	if orgID == "" {
+		orgID = os.Getenv("EVS_ORG_ID")
+	}
+	instanceID := os.Getenv("EVS_INSTANCE_ID")
+
+	cmd := api_keycmd.NewCreateApiKeyCommand(req.Msg.GetName(), req.Msg.GetType().String(), plaintext, req.Msg.GetUserId(), orgID, instanceID)
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -122,13 +131,22 @@ func (s *Server) ListApiKeys(ctx context.Context, req *connect.Request[api_keypb
 
 	// Convert the request parameters
 	userID := req.Msg.GetUserId()
-	orgID := req.Msg.GetOrgId()
+	// Resolve org_id: prefer context, then EVS_ORG_ID env var, then request param
+	orgID := contextkeys.GetTenantID(ctx)
+	if orgID == "" {
+		orgID = os.Getenv("EVS_ORG_ID")
+	}
+	if orgID == "" {
+		orgID = req.Msg.GetOrgId()
+	}
+	// Instance-level isolation: each managed instance only sees its own keys
+	instanceID := os.Getenv("EVS_INSTANCE_ID")
 	var typeStr string
 	if req.Msg.GetType() != api_keypb.ApiKeyType_API_KEY_TYPE_UNSPECIFIED {
 		typeStr = req.Msg.GetType().String()
 	}
 
-	q := apikey.NewListApiKeysQuery(userID, orgID, typeStr, "")
+	q := apikey.NewListApiKeysQuery(userID, orgID, instanceID, typeStr, "")
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)

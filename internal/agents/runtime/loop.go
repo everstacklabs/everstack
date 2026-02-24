@@ -476,6 +476,9 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 
 		// Build request
 		req := l.engine.BuildChatRequest(input.Model, messagesToSend, toolDefs, input.Sampling)
+		if input.APIType == "responses" {
+			req.UseResponsesAPI = true
+		}
 
 		l.emitter.Emit(Event{
 			Type:       EventLLMStart,

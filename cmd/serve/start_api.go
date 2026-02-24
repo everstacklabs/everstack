@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +71,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
+	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
@@ -215,10 +217,21 @@ func buildDirectExportConfig(config *validator.Config) telemetry.DirectExportCon
 	return cfg
 }
 
+// StartAPI is the exported entry point for building the gateway API.
+// It can be called by the cloud control plane with a pre-opened SharedDB.
+func StartAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, error) {
+	return startAPI(ctx, config, configPath, embeddedDefaults, router)
+}
+
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, error) {
-	// Require API key hash secret
-	if !apikeylib.SecretPresent() {
+	// In shared gateway mode (SharedDB provided), per-tenant API key secrets
+	// come from context so we skip the global secret check.
+	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
+	if !sharedMode && !apikeylib.SecretPresent() {
 		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret or EVS_API_KEY_HASH_SECRET")
+	}
+	if sharedMode {
+		ctx = context.WithValue(ctx, contextkeys.SharedGatewayMode, true)
 	}
 
 	// Load services config early so bypass policies are available in global viper
@@ -245,9 +258,27 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	initRes, err := database.InitializeFromConfig(ctx, config)
-	if err != nil {
-		return nil, err
+	// In shared gateway mode, use the pre-opened tenant-aware DB pool.
+	// IMPORTANT: CQRS events always stay in Postgres (per-tenant via SET search_path).
+	// ClickHouse is only used for analytics/traces, NOT for the event store.
+	// Using hybrid CQRS in shared mode would read events from ClickHouse (which is
+	// empty for existing tenants) and show the activation screen.
+	var initRes *database.InitResult
+	if sharedMode {
+		initRes = &database.InitResult{
+			Mode:    "single",
+			Primary: embeddedDefaults.SharedDB,
+		}
+		// Attach ClickHouse for analytics/traces only (not for CQRS event store)
+		if embeddedDefaults.SharedAnalytics != nil {
+			initRes.Analytics = embeddedDefaults.SharedAnalytics
+		}
+	} else {
+		var err error
+		initRes, err = database.InitializeFromConfig(ctx, config)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Initialize OpenTelemetry if enabled
@@ -344,8 +375,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}
 
-		// Register trace handlers if ClickHouse is available (hybrid mode or ClickHouse-only mode)
-		if strings.ToLower(initRes.Mode) == "hybrid" && config != nil && config.Database != nil && config.Database.ClickHouse.DSN != "" {
+		// Register trace handlers if ClickHouse is available (hybrid mode, or shared mode with analytics)
+		hasClickHouse := (strings.ToLower(initRes.Mode) == "hybrid" || initRes.Analytics != nil) && config != nil && config.Database != nil && config.Database.ClickHouse.DSN != ""
+		if hasClickHouse {
 			// Parse ClickHouse DSN to extract connection parameters
 			// Format: clickhouse://user:password@host:port/database
 			dsn := config.Database.ClickHouse.DSN
@@ -360,6 +392,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				if err != nil {
 					logger.WithError(err).Warn("Failed to create native ClickHouse connection for traces")
 				} else {
+					// ClickHouse: shared single-database with tenant_id column filtering.
+					// No per-tenant USE {database} wrapping needed.
 					if err := sys.RegisterTraceHandlers(chConn); err != nil {
 						logger.WithError(err).Warn("Failed to register trace handlers")
 					} else {
@@ -373,22 +407,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if initRes.Primary.RW != nil {
 			ctx = context.WithValue(ctx, contextkeys.PrimaryDB, initRes.Primary.RW)
 		}
-		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
-
-		}
-
-		if redisClient != nil {
-		}
-
-		sharedLE.SetFeaturesCallback(func(features map[string]*middleware.FeatureRelease) {
-			for key, f := range features {
-			}
-		})
 
 	}
 
 	var instanceMgr *instance.Manager
-	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+	if !sharedMode && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		actCfg := instance.Config{}
 		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
 		}
@@ -436,9 +459,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Initialize encryption service for API key encryption/decryption
-	// Use the same secret as API key hashing (already loaded by viper)
-	apiKeySecret := apikeylib.GetSecret()
-	if apiKeySecret == "" {
+	// Use the same secret as API key hashing (already loaded by viper).
+	// In shared gateway mode, per-tenant secrets come from context so skip this check.
+	if !sharedMode && apikeylib.GetSecret() == "" {
 		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret in config or EVS_API_KEY_HASH_SECRET env var")
 	}
 
@@ -1428,7 +1451,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Persist health status to DB on every background check
 		mcpHealth.SetOnHealthUpdate(func(serverID string, status mcp.HealthStatus) {
 			_, _ = agentsDB.ExecContext(ctx,
-				`UPDATE everstack.mcp_servers SET health_status = $1, health_last_check = NOW() WHERE id = $2`,
+				`UPDATE mcp_servers SET health_status = $1, health_last_check = NOW() WHERE id = $2`,
 				string(status), serverID,
 			)
 		})
@@ -1649,6 +1672,59 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		apis.EnableServerReflection()
 	}
 
+	// Auth Service proxy for managed (cloud) instances.
+	// Proxies /api/auth/* and /everstack.auth.v1.AuthService/ to the auth service
+	// so OAuth callbacks set cookies on the instance's domain.
+	if authServiceURL := os.Getenv("EVS_AUTH_SERVICE_URL"); authServiceURL != "" {
+		authTarget, err := url.Parse(authServiceURL)
+		if err != nil {
+			logger.WithError(err).Warn("auth_proxy: invalid EVS_AUTH_SERVICE_URL, skipping")
+		} else {
+			authProxy := nethttputil.NewSingleHostReverseProxy(authTarget)
+			originalDirector := authProxy.Director
+			authProxy.Director = func(req *http.Request) {
+				// Preserve the original instance domain so the auth service knows
+				// where to redirect (for cookie domain and redirect URIs).
+				// Prefer existing X-Forwarded-Host (set by control plane proxy)
+				// over req.Host (which may be the container's internal address).
+				fwdHost := req.Header.Get("X-Forwarded-Host")
+				if fwdHost == "" {
+					fwdHost = req.Host
+				}
+				fwdProto := req.Header.Get("X-Forwarded-Proto")
+				if fwdProto == "" {
+					if req.TLS != nil {
+						fwdProto = "https"
+					} else {
+						fwdProto = "http"
+					}
+				}
+				originalDirector(req)
+				req.Header.Set("X-Forwarded-Host", fwdHost)
+				req.Header.Set("X-Forwarded-Proto", fwdProto)
+				req.Host = authTarget.Host
+			}
+			authProxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
+				logger.WithFields("path", r.URL.Path, "error", e.Error()).Error("auth proxy error")
+				http.Error(w, "Auth service unavailable", http.StatusBadGateway)
+			}
+
+			// Proxy HTTP auth endpoints (/api/auth/signin, /api/auth/callback, etc.)
+			// Register on the top-level router with a PathPrefix to ensure gorilla mux
+			// matches these before the SPA catch-all.
+			authHTTPHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				authProxy.ServeHTTP(w, r)
+			})
+			router.PathPrefix("/api/auth/").Handler(authHTTPHandler)
+
+			// Proxy AuthService ConnectRPC endpoints
+			apis.RegisterHandlerPrefixes(authHTTPHandler, "/everstack.auth.v1.AuthService/")
+			apis.AddExternalServicePrefixes("/everstack.auth.v1.AuthService/")
+
+			logger.WithFields("url", authServiceURL).Info("Auth service proxy registered for managed instance")
+		}
+	}
+
 	// Serve the web UI (SPA) at "/". This will serve files from apps/web/dist
 	// or EVS_UI_DIST if provided, with index.html fallback for client routes.
 
@@ -1672,7 +1748,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	router.PathPrefix("/").MatcherFunc(func(r *http.Request, rm *mux.RouteMatch) bool {
 		// Don't match paths handled by explicit routes (OAuth, webhooks, etc.)
 		p := r.URL.Path
-		return !strings.HasPrefix(p, "/mcp/oauth/")
+		if strings.HasPrefix(p, "/mcp/oauth/") {
+			return false
+		}
+		if strings.HasPrefix(p, "/api/auth/") {
+			return false
+		}
+		return true
 	}).Handler(spaHandler)
 
 	// Watch the config file and hot-reload gateway/features without restart
@@ -1768,6 +1850,73 @@ func getEnvOrDefault(key, defaultVal string) string {
 	return defaultVal
 }
 
+// getEnvIntOrDefault returns a parsed int env var value or the default.
+func getEnvIntOrDefault(key string, defaultVal int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return defaultVal
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		logger.WithFields("key", key, "value", v).Warn("sandbox: invalid integer env var; using default")
+		return defaultVal
+	}
+	return n
+}
+
+func ensureWritableDir(path string) error {
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("path is empty")
+	}
+	if err := os.MkdirAll(path, 0755); err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("not a directory: %s", path)
+	}
+	f, err := os.CreateTemp(path, ".mf-fc-writecheck-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return nil
+}
+
+func validateFirecrackerConfig(cfg sandboxfirecracker.FirecrackerConfig) error {
+	if runtime.GOOS != "linux" {
+		return fmt.Errorf("firecracker backend requires Linux host, got %s", runtime.GOOS)
+	}
+	if strings.TrimSpace(cfg.BinaryPath) == "" {
+		return fmt.Errorf("firecracker binary path is empty")
+	}
+	if strings.TrimSpace(cfg.KernelPath) == "" {
+		return fmt.Errorf("firecracker kernel path is empty")
+	}
+	if strings.TrimSpace(cfg.RootfsDir) == "" {
+		return fmt.Errorf("firecracker rootfs_dir is empty")
+	}
+	if strings.TrimSpace(cfg.WorkDir) == "" {
+		return fmt.Errorf("firecracker work_dir is empty")
+	}
+	if _, err := os.Stat(cfg.KernelPath); err != nil {
+		return fmt.Errorf("kernel image not accessible at %s: %w", cfg.KernelPath, err)
+	}
+	baseRootfs := filepath.Join(cfg.RootfsDir, "base.ext4")
+	if _, err := os.Stat(baseRootfs); err != nil {
+		return fmt.Errorf("base rootfs image not accessible at %s: %w", baseRootfs, err)
+	}
+	if err := ensureWritableDir(cfg.WorkDir); err != nil {
+		return fmt.Errorf("work_dir not writable (%s): %w", cfg.WorkDir, err)
+	}
+	return nil
+}
+
 // resolveSandboxDataDir returns a writable sandbox data directory.
 // If EVS_SANDBOX_DATA_DIR is set, it must be writable.
 // If not set, it falls back from /var/lib/everstack/sandboxes to a temp dir for local dev.
@@ -1823,7 +1972,7 @@ func resolveSandboxDataDir() (string, error) {
 	return fallback, nil
 }
 
-// initSandboxManager creates a sandbox manager backed by Docker or Kubernetes.
+// initSandboxManager creates a sandbox manager backed by Docker, Kubernetes, or Firecracker.
 // If cfg is non-nil and enabled, the YAML features.sandbox config is used.
 // Otherwise, falls back to env vars (EVS_SANDBOX_BACKEND, etc.) for backward compat.
 // Returns nil if the selected backend is not available.
@@ -1840,6 +1989,97 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig) *sandbox.SandboxMa
 	var err error
 
 	switch backendType {
+	case "firecracker":
+		if runtime.GOOS != "linux" {
+			err = fmt.Errorf("firecracker backend requires Linux host, got %s", runtime.GOOS)
+			break
+		}
+
+		fcCfg := sandboxfirecracker.DefaultFirecrackerConfig()
+
+		// YAML config takes precedence, then env vars.
+		if cfg != nil {
+			if cfg.Firecracker.BinaryPath != "" {
+				fcCfg.BinaryPath = cfg.Firecracker.BinaryPath
+			}
+			if cfg.Firecracker.KernelPath != "" {
+				fcCfg.KernelPath = cfg.Firecracker.KernelPath
+			}
+			if cfg.Firecracker.RootfsDir != "" {
+				fcCfg.RootfsDir = cfg.Firecracker.RootfsDir
+			}
+			if cfg.Firecracker.WorkDir != "" {
+				fcCfg.WorkDir = cfg.Firecracker.WorkDir
+			}
+			if cfg.Firecracker.PoolMinSize > 0 {
+				fcCfg.Pool.MinSize = cfg.Firecracker.PoolMinSize
+			}
+			if cfg.Firecracker.PoolMaxSize > 0 {
+				fcCfg.Pool.MaxSize = cfg.Firecracker.PoolMaxSize
+			}
+			if cfg.Firecracker.PoolMaxTotal > 0 {
+				fcCfg.Pool.MaxTotal = cfg.Firecracker.PoolMaxTotal
+			}
+			if cfg.Firecracker.ReplenishIntervalMs > 0 {
+				fcCfg.Pool.ReplenishInterval = time.Duration(cfg.Firecracker.ReplenishIntervalMs) * time.Millisecond
+			}
+			if cfg.Firecracker.ReplenishBatch > 0 {
+				fcCfg.Pool.ReplenishBatch = cfg.Firecracker.ReplenishBatch
+			}
+			if cfg.Firecracker.WarmupOnStart {
+				fcCfg.Pool.WarmupOnStart = true
+			}
+		}
+
+		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_BINARY")); v != "" {
+			fcCfg.BinaryPath = v
+		}
+		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_KERNEL")); v != "" {
+			fcCfg.KernelPath = v
+		}
+		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_ROOTFS_DIR")); v != "" {
+			fcCfg.RootfsDir = v
+		}
+		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_WORK_DIR")); v != "" {
+			fcCfg.WorkDir = v
+		}
+		fcCfg.Pool.MinSize = getEnvIntOrDefault("EVS_SANDBOX_FIRECRACKER_POOL_MIN_SIZE", fcCfg.Pool.MinSize)
+		fcCfg.Pool.MaxSize = getEnvIntOrDefault("EVS_SANDBOX_FIRECRACKER_POOL_MAX_SIZE", fcCfg.Pool.MaxSize)
+		fcCfg.Pool.MaxTotal = getEnvIntOrDefault("EVS_SANDBOX_FIRECRACKER_POOL_MAX_TOTAL", fcCfg.Pool.MaxTotal)
+		fcCfg.Pool.ReplenishBatch = getEnvIntOrDefault("EVS_SANDBOX_FIRECRACKER_REPLENISH_BATCH", fcCfg.Pool.ReplenishBatch)
+		if intervalMs := getEnvIntOrDefault("EVS_SANDBOX_FIRECRACKER_REPLENISH_INTERVAL_MS", int(fcCfg.Pool.ReplenishInterval.Milliseconds())); intervalMs > 0 {
+			fcCfg.Pool.ReplenishInterval = time.Duration(intervalMs) * time.Millisecond
+		}
+
+		// If a global sandbox data dir is explicitly set and firecracker-specific
+		// paths are not, derive sensible defaults under that directory.
+		if dataDir := strings.TrimSpace(os.Getenv("EVS_SANDBOX_DATA_DIR")); dataDir != "" {
+			if cfg == nil || cfg.Firecracker.RootfsDir == "" {
+				if strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_ROOTFS_DIR")) == "" {
+					fcCfg.RootfsDir = filepath.Join(dataDir, "rootfs")
+				}
+			}
+			if cfg == nil || cfg.Firecracker.WorkDir == "" {
+				if strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_WORK_DIR")) == "" {
+					fcCfg.WorkDir = filepath.Join(dataDir, "vms")
+				}
+			}
+		}
+
+		if fcCfg.Pool.MinSize > fcCfg.Pool.MaxSize {
+			err = fmt.Errorf("invalid firecracker pool config: min_size (%d) > max_size (%d)", fcCfg.Pool.MinSize, fcCfg.Pool.MaxSize)
+			break
+		}
+		if fcCfg.Pool.MaxSize > fcCfg.Pool.MaxTotal {
+			err = fmt.Errorf("invalid firecracker pool config: max_size (%d) > max_total (%d)", fcCfg.Pool.MaxSize, fcCfg.Pool.MaxTotal)
+			break
+		}
+		if err = validateFirecrackerConfig(fcCfg); err != nil {
+			break
+		}
+
+		backend, err = sandboxfirecracker.New(fcCfg)
+
 	case "kubernetes":
 		k8sCfg := sandboxk8s.KubernetesConfig{
 			LabelPrefix: "everstack.sandbox",

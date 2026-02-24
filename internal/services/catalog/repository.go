@@ -86,7 +86,7 @@ func NewRepository(db *sqlx.DB) *Repository {
 func (r *Repository) GetLatestMetadata(ctx context.Context) (*CatalogMetadataDB, error) {
 	query := `
 		SELECT id, version, source, synced_at, checksum, models_count, providers_count, created_at
-		FROM everstack.catalog_metadata
+		FROM catalog_metadata
 		ORDER BY synced_at DESC
 		LIMIT 1
 	`
@@ -106,7 +106,7 @@ func (r *Repository) GetLatestMetadata(ctx context.Context) (*CatalogMetadataDB,
 func (r *Repository) GetAllProviders(ctx context.Context) ([]*CatalogProvider, error) {
 	query := `
 		SELECT id, name, display_name, base_url, api_version, config, created_at, updated_at
-		FROM everstack.catalog_providers
+		FROM catalog_providers
 		ORDER BY name ASC
 	`
 
@@ -131,7 +131,7 @@ func (r *Repository) GetAllProviders(ctx context.Context) ([]*CatalogProvider, e
 func (r *Repository) GetProvider(ctx context.Context, name string) (*CatalogProvider, error) {
 	query := `
 		SELECT id, name, display_name, base_url, api_version, config, created_at, updated_at
-		FROM everstack.catalog_providers
+		FROM catalog_providers
 		WHERE name = $1
 	`
 
@@ -156,7 +156,7 @@ func (r *Repository) GetAllModels(ctx context.Context) ([]*CatalogModel, error) 
 		SELECT id, provider_name, model_name, display_name, max_tokens, max_completion_tokens,
 		       input_cost_per_1k, output_cost_per_1k, capabilities, status, config,
 		       created_at, updated_at
-		FROM everstack.catalog_models
+		FROM catalog_models
 		ORDER BY provider_name ASC, model_name ASC
 	`
 
@@ -183,7 +183,7 @@ func (r *Repository) GetModelsByProvider(ctx context.Context, providerName strin
 		SELECT id, provider_name, model_name, display_name, max_tokens, max_completion_tokens,
 		       input_cost_per_1k, output_cost_per_1k, capabilities, status, config,
 		       created_at, updated_at
-		FROM everstack.catalog_models
+		FROM catalog_models
 		WHERE provider_name = $1
 		ORDER BY model_name ASC
 	`
@@ -211,7 +211,7 @@ func (r *Repository) GetModel(ctx context.Context, providerName, modelName strin
 		SELECT id, provider_name, model_name, display_name, max_tokens, max_completion_tokens,
 		       input_cost_per_1k, output_cost_per_1k, capabilities, status, config,
 		       created_at, updated_at
-		FROM everstack.catalog_models
+		FROM catalog_models
 		WHERE provider_name = $1 AND model_name = $2
 	`
 
@@ -241,10 +241,10 @@ func (r *Repository) SyncCatalog(ctx context.Context, providers []*CatalogProvid
 	defer tx.Rollback()
 
 	// Clear existing catalog data
-	if _, err := tx.ExecContext(ctx, "DELETE FROM everstack.catalog_models"); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM catalog_models"); err != nil {
 		return fmt.Errorf("failed to clear catalog_models: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM everstack.catalog_providers"); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM catalog_providers"); err != nil {
 		return fmt.Errorf("failed to clear catalog_providers: %w", err)
 	}
 
@@ -258,7 +258,7 @@ func (r *Repository) SyncCatalog(ctx context.Context, providers []*CatalogProvid
 		}
 
 		query := `
-			INSERT INTO everstack.catalog_providers 
+			INSERT INTO catalog_providers 
 			(id, name, display_name, base_url, api_version, config, created_at, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		`
@@ -288,7 +288,7 @@ func (r *Repository) SyncCatalog(ctx context.Context, providers []*CatalogProvid
 		}
 
 		query := `
-			INSERT INTO everstack.catalog_models 
+			INSERT INTO catalog_models 
 			(id, provider_name, model_name, display_name, max_tokens, max_completion_tokens,
 			 input_cost_per_1k, output_cost_per_1k, capabilities, status, config, created_at, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
@@ -319,7 +319,7 @@ func (r *Repository) SyncCatalog(ctx context.Context, providers []*CatalogProvid
 
 	// Insert metadata
 	metadataQuery := `
-		INSERT INTO everstack.catalog_metadata 
+		INSERT INTO catalog_metadata 
 		(id, version, source, synced_at, checksum, models_count, providers_count, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	`

@@ -21,7 +21,7 @@ func NewPostgresStore(db *sqlx.DB) *PostgresStore {
 
 func (s *PostgresStore) Save(ctx context.Context, m *AgentMemory) error {
 	const q = `
-		INSERT INTO everstack.agent_memories (
+		INSERT INTO agent_memories (
 			tenant_id, agent_id, scope, user_id, memory_type, content,
 			fact_key, confidence, source, source_session_id, source_turn_number,
 			metadata, embedding_collection_id, is_active
@@ -55,7 +55,7 @@ func (s *PostgresStore) SaveBatch(ctx context.Context, memories []*AgentMemory) 
 	defer tx.Rollback() //nolint:errcheck
 
 	const q = `
-		INSERT INTO everstack.agent_memories (
+		INSERT INTO agent_memories (
 			tenant_id, agent_id, scope, user_id, memory_type, content,
 			fact_key, confidence, source, source_session_id, source_turn_number,
 			metadata, embedding_collection_id, is_active
@@ -85,7 +85,7 @@ func (s *PostgresStore) SaveBatch(ctx context.Context, memories []*AgentMemory) 
 func (s *PostgresStore) Get(ctx context.Context, id string) (*AgentMemory, error) {
 	var m AgentMemory
 	err := s.db.GetContext(ctx, &m,
-		`SELECT * FROM everstack.agent_memories WHERE id = $1`, id)
+		`SELECT * FROM agent_memories WHERE id = $1`, id)
 	if err != nil {
 		return nil, fmt.Errorf("get memory %s: %w", id, err)
 	}
@@ -95,7 +95,7 @@ func (s *PostgresStore) Get(ctx context.Context, id string) (*AgentMemory, error
 func (s *PostgresStore) List(ctx context.Context, opts ListOptions) ([]*AgentMemory, error) {
 	where, args := buildWhereClause(opts)
 	q := fmt.Sprintf(
-		`SELECT * FROM everstack.agent_memories %s ORDER BY created_at DESC LIMIT $%d OFFSET $%d`,
+		`SELECT * FROM agent_memories %s ORDER BY created_at DESC LIMIT $%d OFFSET $%d`,
 		where, len(args)+1, len(args)+2,
 	)
 	limit := opts.Limit
@@ -113,7 +113,7 @@ func (s *PostgresStore) List(ctx context.Context, opts ListOptions) ([]*AgentMem
 
 func (s *PostgresStore) Count(ctx context.Context, opts ListOptions) (int64, error) {
 	where, args := buildWhereClause(opts)
-	q := fmt.Sprintf(`SELECT COUNT(*) FROM everstack.agent_memories %s`, where)
+	q := fmt.Sprintf(`SELECT COUNT(*) FROM agent_memories %s`, where)
 
 	var count int64
 	if err := s.db.GetContext(ctx, &count, q, args...); err != nil {
@@ -124,13 +124,13 @@ func (s *PostgresStore) Count(ctx context.Context, opts ListOptions) (int64, err
 
 func (s *PostgresStore) Deactivate(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE everstack.agent_memories SET is_active = FALSE, updated_at = NOW() WHERE id = $1`, id)
+		`UPDATE agent_memories SET is_active = FALSE, updated_at = NOW() WHERE id = $1`, id)
 	return err
 }
 
 func (s *PostgresStore) Supersede(ctx context.Context, oldID, newID string) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE everstack.agent_memories SET is_active = FALSE, superseded_by = $2, updated_at = NOW() WHERE id = $1`,
+		`UPDATE agent_memories SET is_active = FALSE, superseded_by = $2, updated_at = NOW() WHERE id = $1`,
 		oldID, newID)
 	return err
 }
@@ -140,7 +140,7 @@ func (s *PostgresStore) IncrementAccess(ctx context.Context, ids []string) error
 		return nil
 	}
 	q, args, err := sqlx.In(
-		`UPDATE everstack.agent_memories SET access_count = access_count + 1, last_accessed_at = $1, updated_at = $1 WHERE id IN (?)`,
+		`UPDATE agent_memories SET access_count = access_count + 1, last_accessed_at = $1, updated_at = $1 WHERE id IN (?)`,
 		time.Now(),
 	)
 	if err != nil {
@@ -161,7 +161,7 @@ func (s *PostgresStore) IncrementAccess(ctx context.Context, ids []string) error
 	_ = args
 
 	query := fmt.Sprintf(
-		`UPDATE everstack.agent_memories SET access_count = access_count + 1, last_accessed_at = $1, updated_at = $2 WHERE id IN (%s)`,
+		`UPDATE agent_memories SET access_count = access_count + 1, last_accessed_at = $1, updated_at = $2 WHERE id IN (%s)`,
 		strings.Join(placeholders, ","),
 	)
 	_, err = s.db.ExecContext(ctx, query, qArgs...)
@@ -170,28 +170,28 @@ func (s *PostgresStore) IncrementAccess(ctx context.Context, ids []string) error
 
 func (s *PostgresStore) DeleteByAgent(ctx context.Context, agentID, tenantID string) error {
 	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM everstack.agent_memories WHERE agent_id = $1 AND tenant_id = $2`,
-		agentID, tenantID)
+		`DELETE FROM agent_memories WHERE agent_id = $1`,
+		agentID)
 	return err
 }
 
 func (s *PostgresStore) Update(ctx context.Context, id string, content string, factKey *string, confidence float64) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE everstack.agent_memories SET content = $2, fact_key = $3, confidence = $4, updated_at = NOW() WHERE id = $1`,
+		`UPDATE agent_memories SET content = $2, fact_key = $3, confidence = $4, updated_at = NOW() WHERE id = $1`,
 		id, content, factKey, confidence)
 	return err
 }
 
 func (s *PostgresStore) Delete(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM everstack.agent_memories WHERE id = $1`, id)
+		`DELETE FROM agent_memories WHERE id = $1`, id)
 	return err
 }
 
 func (s *PostgresStore) FindByFactKey(ctx context.Context, agentID, factKey string) (*AgentMemory, error) {
 	var m AgentMemory
 	err := s.db.GetContext(ctx, &m,
-		`SELECT * FROM everstack.agent_memories WHERE agent_id = $1 AND fact_key = $2 AND is_active = TRUE LIMIT 1`,
+		`SELECT * FROM agent_memories WHERE agent_id = $1 AND fact_key = $2 AND is_active = TRUE LIMIT 1`,
 		agentID, factKey)
 	if err != nil {
 		if err.Error() == "sql: no rows in result set" {
@@ -204,7 +204,7 @@ func (s *PostgresStore) FindByFactKey(ctx context.Context, agentID, factKey stri
 
 func (s *PostgresStore) UpsertSummary(ctx context.Context, m *AgentMemory) error {
 	const q = `
-		INSERT INTO everstack.agent_memories (
+		INSERT INTO agent_memories (
 			tenant_id, agent_id, scope, user_id, memory_type, content,
 			fact_key, confidence, source, source_session_id, source_turn_number,
 			metadata, embedding_collection_id, is_active
@@ -232,7 +232,7 @@ func (s *PostgresStore) UpsertSummary(ctx context.Context, m *AgentMemory) error
 func (s *PostgresStore) FindByContent(ctx context.Context, agentID string, memoryType MemoryType, content string) (*AgentMemory, error) {
 	var m AgentMemory
 	err := s.db.GetContext(ctx, &m,
-		`SELECT * FROM everstack.agent_memories WHERE agent_id = $1 AND memory_type = $2 AND content = $3 AND is_active = TRUE LIMIT 1`,
+		`SELECT * FROM agent_memories WHERE agent_id = $1 AND memory_type = $2 AND content = $3 AND is_active = TRUE LIMIT 1`,
 		agentID, memoryType, content)
 	if err != nil {
 		if err.Error() == "sql: no rows in result set" {
@@ -252,11 +252,6 @@ func buildWhereClause(opts ListOptions) (string, []interface{}) {
 	if opts.AgentID != "" {
 		conditions = append(conditions, fmt.Sprintf("agent_id = $%d", argIdx))
 		args = append(args, opts.AgentID)
-		argIdx++
-	}
-	if opts.TenantID != "" {
-		conditions = append(conditions, fmt.Sprintf("tenant_id = $%d", argIdx))
-		args = append(args, opts.TenantID)
 		argIdx++
 	}
 	if opts.MemoryType != nil {

@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
+	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
@@ -178,9 +180,13 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	aggregated := make(map[string]*factory.AggregatedInput)
 	dbSamplingConfigs := make(map[string]gw.SamplingParams)
 
-	// Load whitelisted models from catalog service for validation
+	// Load whitelisted models from catalog service for optional validation.
+	// In shared/cloud mode, DB provider configuration is the runtime source of truth,
+	// so we do NOT gate enabled_models by catalog whitelist.
 	var allowed map[string]map[string]struct{}
 	var catalogCache *catalogsvc.Cache
+	if sharedMode, _ := ctx.Value(contextkeys.SharedGatewayMode).(bool); sharedMode {
+	}
 	if catalogSvcAny := ctx.Value(contextkeys.CatalogService); catalogSvcAny != nil {
 		if catalogSvc, ok := catalogSvcAny.(*catalogsvc.Service); ok {
 			allowed = catalogSvc.GetModelWhitelist()
@@ -196,10 +202,11 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 
 		provider := strings.ToLower(config.ProviderName)
 
-		// Filter models using whitelist if available
+		// Filter models only when whitelist enforcement is enabled.
+		// Shared/cloud mode uses DB-configured models directly.
 		var filtered []string
 		for _, model := range config.EnabledModels {
-			if allowed == nil {
+			if !enforceCatalogWhitelist || allowed == nil {
 				filtered = append(filtered, model)
 				continue
 			}
@@ -333,10 +340,24 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		}
 	}
 
-	// Update server state
-	s.reg = reg
-	s.router = gw.NewRouter(reg, modelMap)
+	// Update server state while keeping pointer identity stable so other
+	// components (agents/workflows/memory) that hold registry/router pointers
+	// observe refreshed provider data.
+	s.mu.Lock()
+	if s.reg == nil {
+		s.reg = reg
+	} else {
+		s.reg.Reset(reg.All())
+	}
+
+	if s.router == nil {
+		s.router = gw.NewRouter(s.reg, modelMap)
+	} else {
+		s.router.SetRegistry(s.reg)
+		s.router.SetModelToProvider(modelMap)
+	}
 	s.router.SetModelRoutes(modelRoutes)
+	s.mu.Unlock()
 
 	// Store DB sampling configs
 	s.dbSamplingConfigsMutex.Lock()
@@ -374,8 +395,24 @@ func (s *Server) RefreshProviders(ctx context.Context, providerRepo *provider_co
 
 // seedDatabaseFromYAML loads provider configs from YAML and saves to database (one-time seeding)
 func (s *Server) seedDatabaseFromYAML(ctx context.Context, providerRepo *provider_config.Repository, apiKeyRepo provider_api_keys.Repository) error {
-	if s.cfg == nil || len(s.cfg.Models) == 0 {
-		return fmt.Errorf("no models in YAML config to seed")
+	if s.cfg == nil {
+		return fmt.Errorf("no gateway config available to seed")
+	}
+
+	// Shared gateway runs with a minimal in-memory config (gateway.models is empty).
+	// In that mode, build seed models from the loaded catalog + provider env vars.
+	if len(s.cfg.Models) == 0 {
+		sharedMode, _ := s.ctx.Value(contextkeys.SharedGatewayMode).(bool)
+		if sharedMode {
+			if seeded := s.buildSharedSeedModelsFromCatalog(); len(seeded) > 0 {
+				s.cfg.Models = seeded
+				logger.Infof("gateway: shared mode built %d provider seed entries from catalog", len(seeded))
+			}
+		}
+	}
+
+	if len(s.cfg.Models) == 0 {
+		return fmt.Errorf("no models in gateway config to seed")
 	}
 
 	// Use existing config_sync logic to load and save
@@ -409,6 +446,91 @@ func (s *Server) seedDatabaseFromYAML(ctx context.Context, providerRepo *provide
 	}
 
 	return nil
+}
+
+// buildSharedSeedModelsFromCatalog builds gateway.models entries for shared mode
+// from the loaded catalog. Only providers with a configured API key env var are
+// included (except ollama, which can run without an API key).
+func (s *Server) buildSharedSeedModelsFromCatalog() []validator.ModelConfig {
+	catalogSvcAny := s.ctx.Value(contextkeys.CatalogService)
+	if catalogSvcAny == nil {
+		logger.Warn("gateway: shared seed skipped, catalog service not available")
+		return nil
+	}
+	catalogSvc, ok := catalogSvcAny.(*catalogsvc.Service)
+	if !ok || catalogSvc == nil {
+		logger.Warn("gateway: shared seed skipped, invalid catalog service in context")
+		return nil
+	}
+
+	cache := catalogSvc.GetCache()
+	if cache == nil {
+		logger.Warn("gateway: shared seed skipped, catalog cache not available")
+		return nil
+	}
+
+	whitelist := cache.GetModelWhitelist()
+	if len(whitelist) == 0 {
+		logger.Warn("gateway: shared seed skipped, catalog whitelist is empty")
+		return nil
+	}
+
+	providers := make([]string, 0, len(whitelist))
+	for provider := range whitelist {
+		providers = append(providers, provider)
+	}
+	sort.Strings(providers)
+
+	out := make([]validator.ModelConfig, 0, len(providers))
+	for _, provider := range providers {
+		modelDefs, ok := cache.GetAllModels(provider)
+		if !ok || len(modelDefs) == 0 {
+			continue
+		}
+
+		models := make([]string, 0, len(modelDefs))
+		for _, m := range modelDefs {
+			if m == nil || m.Name == "" {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(m.Status), "deprecated") {
+				continue
+			}
+			models = append(models, m.Name)
+		}
+		if len(models) == 0 {
+			continue
+		}
+
+		pd, _ := cache.GetProvider(provider)
+		envVar := ""
+		baseURL := ""
+		if pd != nil {
+			envVar = strings.TrimSpace(pd.Auth.EnvVar)
+			baseURL = strings.TrimSpace(pd.BaseURL)
+		}
+
+		apiKey := ""
+		if envVar != "" {
+			apiKey = strings.TrimSpace(os.Getenv(envVar))
+		}
+
+		// Most providers require an API key; Ollama can run keyless locally.
+		if apiKey == "" && provider != "ollama" {
+			continue
+		}
+
+		out = append(out, validator.ModelConfig{
+			Provider: provider,
+			Model:    models,
+			APIKey:   apiKey,
+			BaseURL:  baseURL,
+			// Pick one stable default model if multiple providers are available.
+			Default: len(out) == 0,
+		})
+	}
+
+	return out
 }
 
 // markFailedKey marks an API key as temporarily failed (due to auth error)

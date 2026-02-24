@@ -15,7 +15,7 @@ import (
 // Sandbox Read Models
 // ============================================================================
 
-// SandboxInstanceReadModel maps to everstack.sandbox_instances table.
+// SandboxInstanceReadModel maps to sandbox_instances table.
 type SandboxInstanceReadModel struct {
 	ID                string         `db:"id" json:"id"`
 	SessionID         string         `db:"session_id" json:"session_id"`
@@ -42,7 +42,7 @@ type SandboxInstanceReadModel struct {
 	StoppedAt         sql.NullString `db:"stopped_at" json:"stopped_at"`
 }
 
-// SandboxExecutionReadModel maps to everstack.sandbox_executions table.
+// SandboxExecutionReadModel maps to sandbox_executions table.
 type SandboxExecutionReadModel struct {
 	ID         string         `db:"id" json:"id"`
 	SandboxID  string         `db:"sandbox_id" json:"sandbox_id"`
@@ -145,10 +145,10 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 		lifecycle_state,
 		revivable_until,
 		stopped_at
-	FROM everstack.sandbox_instances
-	WHERE tenant_id = $1`
-	args := []interface{}{qry.TenantID}
-	argIndex := 2
+	FROM sandbox_instances
+	WHERE 1=1`
+	args := []interface{}{}
+	argIndex := 1
 
 	if qry.Status != nil {
 		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
@@ -175,9 +175,9 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 	}
 
 	// Get total count
-	countQuery := `SELECT COUNT(*) FROM everstack.sandbox_instances WHERE tenant_id = $1`
-	countArgs := []interface{}{qry.TenantID}
-	countArgIndex := 2
+	countQuery := `SELECT COUNT(*) FROM sandbox_instances WHERE 1=1`
+	countArgs := []interface{}{}
+	countArgIndex := 1
 	if qry.Status != nil {
 		countQuery += fmt.Sprintf(" AND status = $%d", countArgIndex)
 		countArgs = append(countArgs, *qry.Status)
@@ -217,11 +217,10 @@ func (h *ListSandboxExecutionsQueryHandler) Handle(ctx context.Context, q query.
 		"correlation_id", correlationID,
 	).Debug("executing list sandbox executions query")
 
-	queryStr := `SELECT se.* FROM everstack.sandbox_executions se
-		JOIN everstack.sandbox_instances si ON se.sandbox_id = si.id
-		WHERE si.tenant_id = $1 AND se.sandbox_id = $2`
-	args := []interface{}{qry.TenantID, qry.SandboxID}
-	argIndex := 3
+	queryStr := `SELECT se.* FROM sandbox_executions se
+		WHERE se.sandbox_id = $1`
+	args := []interface{}{qry.SandboxID}
+	argIndex := 2
 
 	queryStr += " ORDER BY se.created_at DESC"
 
@@ -244,10 +243,9 @@ func (h *ListSandboxExecutionsQueryHandler) Handle(ctx context.Context, q query.
 	// Get total count
 	var total int
 	_ = h.db.GetContext(ctx, &total, `
-		SELECT COUNT(*) FROM everstack.sandbox_executions se
-		JOIN everstack.sandbox_instances si ON se.sandbox_id = si.id
-		WHERE si.tenant_id = $1 AND se.sandbox_id = $2
-	`, qry.TenantID, qry.SandboxID)
+		SELECT COUNT(*) FROM sandbox_executions
+		WHERE sandbox_id = $1
+	`, qry.SandboxID)
 
 	return &SandboxExecutionsResult{Executions: out, Total: total}, nil
 }
@@ -262,7 +260,7 @@ type SandboxExecutionsResult struct {
 // Sandbox Events Read Model & Query
 // ============================================================================
 
-// SandboxEventReadModel maps to everstack.sandbox_events table.
+// SandboxEventReadModel maps to sandbox_events table.
 type SandboxEventReadModel struct {
 	ID         int64          `db:"id" json:"id"`
 	SandboxID  string         `db:"sandbox_id" json:"sandbox_id"`
@@ -316,11 +314,10 @@ func (h *ListSandboxEventsQueryHandler) Handle(ctx context.Context, q query.Quer
 		"correlation_id", correlationID,
 	).Debug("executing list sandbox events query")
 
-	queryStr := `SELECT se.* FROM everstack.sandbox_events se
-		JOIN everstack.sandbox_instances si ON se.sandbox_id = si.id
-		WHERE si.tenant_id = $1 AND se.sandbox_id = $2`
-	args := []interface{}{qry.TenantID, qry.SandboxID}
-	argIndex := 3
+	queryStr := `SELECT se.* FROM sandbox_events se
+		WHERE se.sandbox_id = $1`
+	args := []interface{}{qry.SandboxID}
+	argIndex := 2
 
 	if qry.EventType != nil {
 		queryStr += fmt.Sprintf(" AND se.event_type = $%d", argIndex)
@@ -347,12 +344,11 @@ func (h *ListSandboxEventsQueryHandler) Handle(ctx context.Context, q query.Quer
 	}
 
 	// Get total count
-	countQuery := `SELECT COUNT(*) FROM everstack.sandbox_events se
-		JOIN everstack.sandbox_instances si ON se.sandbox_id = si.id
-		WHERE si.tenant_id = $1 AND se.sandbox_id = $2`
-	countArgs := []interface{}{qry.TenantID, qry.SandboxID}
+	countQuery := `SELECT COUNT(*) FROM sandbox_events se
+		WHERE se.sandbox_id = $1`
+	countArgs := []interface{}{qry.SandboxID}
 	if qry.EventType != nil {
-		countQuery += " AND se.event_type = $3"
+		countQuery += " AND se.event_type = $2"
 		countArgs = append(countArgs, *qry.EventType)
 	}
 	var total int
@@ -371,7 +367,7 @@ type SandboxEventsResult struct {
 // Sandbox Port Mappings Read Model & Query
 // ============================================================================
 
-// SandboxPortMappingReadModel maps to everstack.sandbox_ports table.
+// SandboxPortMappingReadModel maps to sandbox_ports table.
 type SandboxPortMappingReadModel struct {
 	ID            int64          `db:"id" json:"id"`
 	SandboxID     string         `db:"sandbox_id" json:"sandbox_id"`
@@ -391,7 +387,7 @@ type SandboxPortMappingReadModel struct {
 // Sandbox Crons & Webhooks Read Models
 // ============================================================================
 
-// SandboxCronReadModel maps to everstack.sandbox_crons table.
+// SandboxCronReadModel maps to sandbox_crons table.
 type SandboxCronReadModel struct {
 	ID             int64          `db:"id" json:"id"`
 	TenantID       string         `db:"tenant_id" json:"tenant_id"`
@@ -418,7 +414,7 @@ type SandboxCronReadModel struct {
 	NotifyMessage   sql.NullString `db:"notify_message" json:"notify_message,omitempty"`
 }
 
-// SandboxWebhookReadModel maps to everstack.sandbox_webhooks table.
+// SandboxWebhookReadModel maps to sandbox_webhooks table.
 type SandboxWebhookReadModel struct {
 	ID              int64          `db:"id" json:"id"`
 	TenantID        string         `db:"tenant_id" json:"tenant_id"`
@@ -442,7 +438,7 @@ type SandboxWebhookReadModel struct {
 	UpdatedAt       string         `db:"updated_at" json:"updated_at"`
 }
 
-// SandboxTriggerReadModel maps to everstack.sandbox_triggers table.
+// SandboxTriggerReadModel maps to sandbox_triggers table.
 type SandboxTriggerReadModel struct {
 	ID             int64          `db:"id" json:"id"`
 	TriggerType    string         `db:"trigger_type" json:"trigger_type"`

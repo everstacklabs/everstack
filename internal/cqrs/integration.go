@@ -253,6 +253,31 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 	return nil
 }
 
+// RegisterAnalyticsHandlers registers (or re-registers) analytics and log query
+// handlers that require ClickHouse. This is called separately in shared gateway
+// mode where the CQRS system is created with NewSystem (no AnalyticsDB) but a
+// tenant-aware ClickHouse pool is available for reads.
+func (s *System) RegisterAnalyticsHandlers(chDB *sqlx.DB) error {
+	if chDB == nil {
+		return fmt.Errorf("nil ClickHouse DB")
+	}
+	// Re-register analytics handlers with ClickHouse dialect (overrides Postgres ones)
+	s.QueryBus.RegisterHandler(analyticsHandler.NewAnalyticsQueryHandler(chDB, "clickhouse"))
+	s.QueryBus.RegisterHandler(analyticsHandler.NewChatHistoryQueryHandler(chDB, "clickhouse"))
+	s.QueryBus.RegisterHandler(errorRatesHandler.NewErrorRatesQueryHandler(chDB, "clickhouse"))
+
+	// Register logs handler (was skipped in registerDefaultHandlers because AnalyticsDB was nil)
+	catalog, err := provider_catalog.New()
+	if err != nil {
+		logger.WithError(err).Warn("failed to initialize provider catalog for logs handler")
+	} else {
+		s.QueryBus.RegisterHandler(logsQueryHandler.NewLogsQueryHandler(chDB, catalog))
+	}
+
+	logger.Debug("Analytics/logs query handlers registered with ClickHouse")
+	return nil
+}
+
 // RegisterTraceHandlers registers trace query handlers with a native ClickHouse connection
 // This must be called separately after system initialization if trace support is needed
 func (s *System) RegisterTraceHandlers(conn clickhouse.Conn) error {

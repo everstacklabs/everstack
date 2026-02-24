@@ -14,6 +14,7 @@ import (
 
 	"database/sql"
 
+	_ "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
@@ -83,6 +84,152 @@ func EnsureForService(ctx context.Context, db *sqlx.DB, dialect, service string)
 		return fmt.Errorf("migrations validation failed (%s:%s): %w", dialect, service, err)
 	}
 	return MigrateUpForService(ctx, db, dialect, service)
+}
+
+// EnsureOnSchema runs gateway migrations inside a specific Postgres schema.
+// It acquires a dedicated connection from the pool, sets search_path to the
+// target schema, creates a local schema_migrations table there, then applies
+// pending common + postgres migrations. This is used by the cloud orchestrator
+// to provision tenant schemas.
+func EnsureOnSchema(ctx context.Context, db *sqlx.DB, schemaName string) error {
+	if db == nil {
+		return errors.New("nil db")
+	}
+	conn, err := db.Connx(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire connection: %w", err)
+	}
+	defer func() {
+		// Reset search_path before returning the connection to the pool.
+		// Without this, the pooled connection retains the tenant search_path
+		// and subsequent queries on the same pool may resolve to the wrong schema.
+		_, _ = conn.ExecContext(ctx, "SET search_path TO everstack, public")
+		conn.Close()
+	}()
+
+	// Set search_path so all unqualified table names resolve to the tenant schema.
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET search_path TO %s, public", schemaName)); err != nil {
+		return fmt.Errorf("set search_path to %s: %w", schemaName, err)
+	}
+
+	// Create schema_migrations in the tenant schema (unqualified).
+	if _, err := conn.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    dialect    TEXT    NOT NULL,
+    version    BIGINT  NOT NULL,
+    name       TEXT    NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (dialect, version)
+);`); err != nil {
+		return fmt.Errorf("create schema_migrations in %s: %w", schemaName, err)
+	}
+
+	// Wrap the connection as a sqlx.DB-like interface by using the conn's
+	// underlying *sql.Conn through a single-connection pool trick.
+	// Since sqlx.Conn implements the same query methods, we create a thin
+	// wrapper DB that always uses this connection.
+	wrapper := &connDB{conn: conn}
+
+	// Load applied migrations from the tenant's schema_migrations table.
+	applied, err := loadAppliedOnConn(ctx, wrapper)
+	if err != nil {
+		return fmt.Errorf("load applied migrations for %s: %w", schemaName, err)
+	}
+
+	// Apply common migrations first, then postgres-specific.
+	for _, dialect := range []string{"common", "postgres"} {
+		ups, err := loadMigrationsFromDisk(dialect, DirUp)
+		if err != nil {
+			return fmt.Errorf("load %s migrations: %w", dialect, err)
+		}
+		sort.Slice(ups, func(i, j int) bool { return ups[i].Version < ups[j].Version })
+
+		for _, m := range ups {
+			key := fmt.Sprintf("%s:%d", dialectKey(dialect), m.Version)
+			if _, ok := applied[key]; ok {
+				continue
+			}
+			// Skip system-level migrations in tenant schemas.
+			// These operate on the global "system" schema (e.g. instances table)
+			// and must only run once in the default/everstack schema.
+			if isTenantExcludedMigration(m.Name) {
+				continue
+			}
+			logger.Infof("migrations[%s]: applying %s_%014d", schemaName, m.Name, m.Version)
+			if err := execSQLOnConn(ctx, wrapper, m.SQL); err != nil {
+				return fmt.Errorf("apply migration %s in %s: %w", m.Name, schemaName, err)
+			}
+			if _, err := conn.ExecContext(ctx,
+				`INSERT INTO schema_migrations(dialect, version, name) VALUES ($1,$2,$3)`,
+				dialectKey(dialect), m.Version, m.Name,
+			); err != nil {
+				return fmt.Errorf("record migration %s in %s: %w", m.Name, schemaName, err)
+			}
+			applied[key] = struct{}{}
+		}
+	}
+	return nil
+}
+
+// connDB wraps a *sqlx.Conn to satisfy the execer interface used by migration helpers.
+type connDB struct {
+	conn *sqlx.Conn
+}
+
+func (c *connDB) ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
+	return c.conn.ExecContext(ctx, query, args...)
+}
+
+func (c *connDB) QueryxContext(ctx context.Context, query string, args ...interface{}) (*sqlx.Rows, error) {
+	return c.conn.QueryxContext(ctx, query, args...)
+}
+
+func (c *connDB) BeginTxx(ctx context.Context, opts *sql.TxOptions) (*sqlx.Tx, error) {
+	return c.conn.BeginTxx(ctx, opts)
+}
+
+func loadAppliedOnConn(ctx context.Context, db *connDB) (map[string]struct{}, error) {
+	rows, err := db.QueryxContext(ctx, `SELECT dialect, version FROM schema_migrations`)
+	if err != nil {
+		return map[string]struct{}{}, nil // table may not exist yet
+	}
+	defer rows.Close()
+	out := make(map[string]struct{})
+	for rows.Next() {
+		var d string
+		var v int64
+		if err := rows.Scan(&d, &v); err != nil {
+			return nil, err
+		}
+		out[fmt.Sprintf("%s:%d", d, v)] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
+func execSQLOnConn(ctx context.Context, db *connDB, sqlStr string) error {
+	stripped := stripSQLComments(sqlStr)
+	parts := splitStatements(stripped)
+	tx, _ := db.BeginTxx(ctx, nil)
+	useTx := tx != nil
+	for _, p := range parts {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		if useTx {
+			if _, err := tx.ExecContext(ctx, p); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+		} else {
+			if _, err := db.ExecContext(ctx, p); err != nil {
+				return err
+			}
+		}
+	}
+	if useTx {
+		return tx.Commit()
+	}
+	return nil
 }
 
 // Validate checks migration files and DB state for issues.
@@ -958,4 +1105,24 @@ func LoadServiceDiskForCLI(service, dialect string) ([]Migration, error) {
 	}
 	sort.Slice(ups, func(i, j int) bool { return ups[i].Version < ups[j].Version })
 	return ups, nil
+}
+
+// tenantExcludedPrefixes lists migration name prefixes that should be skipped
+// when applying migrations to a tenant schema. These are system-level
+// migrations that operate on global objects (e.g. the "system" schema)
+// and must only run once in the default/everstack schema.
+var tenantExcludedPrefixes = []string{
+	"instances_",      // system.instances table (references system. schema)
+	"device_signing",  // device signing keys (global, not per-tenant)
+}
+
+// isTenantExcludedMigration returns true if the named migration should be
+// skipped in per-tenant schema provisioning.
+func isTenantExcludedMigration(name string) bool {
+	for _, prefix := range tenantExcludedPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }

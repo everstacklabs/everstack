@@ -62,8 +62,8 @@ func (s *Server) handleOAuthInitiate(w http.ResponseWriter, r *http.Request) {
 	// Load server URL from DB
 	var serverURL string
 	err = s.db.QueryRowContext(ctx,
-		`SELECT url FROM everstack.mcp_servers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
-		serverID, tenantID,
+		`SELECT url FROM mcp_servers WHERE id = $1 AND deleted_at IS NULL`,
+		serverID,
 	).Scan(&serverURL)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "server not found")
@@ -124,7 +124,7 @@ func (s *Server) handleOAuthInitiate(w http.ResponseWriter, r *http.Request) {
 
 	// Store state in DB
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO everstack.mcp_oauth_states (tenant_id, server_id, state, code_verifier, redirect_uri, token_endpoint, client_id, client_secret)
+		`INSERT INTO mcp_oauth_states (tenant_id, server_id, state, code_verifier, redirect_uri, token_endpoint, client_id, client_secret)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		tenantID, serverID, state, verifier, redirectURI, discovery.TokenEndpoint, clientID, clientSecret,
 	)
@@ -177,7 +177,7 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	)
 	err := s.db.QueryRowContext(ctx,
 		`SELECT server_id, tenant_id, code_verifier, redirect_uri, token_endpoint, client_id, client_secret, expires_at
-		 FROM everstack.mcp_oauth_states WHERE state = $1`, state,
+		 FROM mcp_oauth_states WHERE state = $1`, state,
 	).Scan(&serverID, &tenantID, &codeVerifier, &redirectURI, &tokenEndpoint, &clientID, &clientSecret, &expiresAt)
 	if err != nil {
 		writeOAuthCallbackError(w, "Invalid or expired OAuth state")
@@ -192,7 +192,7 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 
 	// Delete used state
 	_, _ = s.db.ExecContext(ctx,
-		`DELETE FROM everstack.mcp_oauth_states WHERE state = $1`, state)
+		`DELETE FROM mcp_oauth_states WHERE state = $1`, state)
 
 	// Exchange code for tokens
 	tokens, err := mcp.ExchangeCode(ctx, tokenEndpoint, code, codeVerifier, redirectURI, clientID, clientSecret)
@@ -218,9 +218,9 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	authConfigJSON, _ := json.Marshal(authConfig)
 
 	_, err = s.db.ExecContext(ctx,
-		`UPDATE everstack.mcp_servers SET auth_type = 'oauth2', auth_config = $1, updated_at = NOW()
-		 WHERE id = $2 AND tenant_id = $3 AND deleted_at IS NULL`,
-		string(authConfigJSON), serverID, tenantID,
+		`UPDATE mcp_servers SET auth_type = 'oauth2', auth_config = $1, updated_at = NOW()
+		 WHERE id = $2 AND deleted_at IS NULL`,
+		string(authConfigJSON), serverID,
 	)
 	if err != nil {
 		logger.Error("failed to update server auth config", "error", err, "server_id", serverID)
@@ -262,8 +262,8 @@ func (s *Server) reRegisterServerWithAuth(ctx context.Context, serverID int64, t
 	)
 	err := s.db.QueryRowContext(ctx,
 		`SELECT name, url, transport_type, auth_type, auth_config, headers, stdio_config, enabled
-		 FROM everstack.mcp_servers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
-		serverID, tenantID,
+		 FROM mcp_servers WHERE id = $1 AND deleted_at IS NULL`,
+		serverID,
 	).Scan(&name, &serverURL, &transportType, &authType, &authConfigJSON, &headersJSON, &stdioConfigJSON, &enabled)
 	if err != nil {
 		logger.Error("failed to load server for re-registration", "error", err, "server_id", serverID)
@@ -309,9 +309,9 @@ func (s *Server) makeTokenUpdateCallback(serverID int64, tenantID string) func(*
 		authConfigJSON, _ := json.Marshal(authConfig)
 
 		_, err := s.db.ExecContext(s.ctx,
-			`UPDATE everstack.mcp_servers SET auth_config = $1, updated_at = NOW()
-			 WHERE id = $2 AND tenant_id = $3 AND deleted_at IS NULL`,
-			string(authConfigJSON), serverID, tenantID,
+			`UPDATE mcp_servers SET auth_config = $1, updated_at = NOW()
+			 WHERE id = $2 AND deleted_at IS NULL`,
+			string(authConfigJSON), serverID,
 		)
 		if err != nil {
 			logger.Error("failed to persist refreshed tokens", "error", err, "server_id", serverID)

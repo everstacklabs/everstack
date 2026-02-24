@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.agent_forks;
+DROP TABLE IF EXISTS agent_forks;

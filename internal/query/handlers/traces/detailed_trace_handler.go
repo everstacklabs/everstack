@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 )
@@ -126,9 +127,16 @@ func (h *DetailedTraceHandler) Handle(ctx context.Context, q query.Query) (inter
 		return nil, fmt.Errorf("invalid query type for DetailedTraceHandler")
 	}
 
+	tenantID := database.TenantSchemaFromContext(ctx)
+
+	tenantFilter := ""
+	if tenantID != "" {
+		tenantFilter = "AND ResourceAttributes['tenant.id'] = ?"
+	}
+
 	// Query all spans for the trace
-	sqlQuery := `
-		SELECT 
+	sqlQuery := fmt.Sprintf(`
+		SELECT
 			Timestamp, TraceId, SpanId, ParentSpanId, TraceState, SpanName, SpanKind,
 			ServiceName, ResourceAttributes, ScopeName, ScopeVersion,
 			SpanAttributes, toInt64(Duration) as Duration, StatusCode, StatusMessage,
@@ -139,12 +147,17 @@ func (h *DetailedTraceHandler) Handle(ctx context.Context, q query.Query) (inter
 			Links.SpanId as LinkSpanIds,
 			Links.TraceState as LinkTraceStates,
 			Links.Attributes as LinkAttributes
-		FROM everstack.otel_traces
-		WHERE TraceId = ?
+		FROM otel_traces
+		WHERE TraceId = ? %s
 		ORDER BY Timestamp ASC
-	`
+	`, tenantFilter)
 
-	rows, err := h.conn.Query(ctx, sqlQuery, detailedQuery.TraceID)
+	args := []interface{}{detailedQuery.TraceID}
+	if tenantID != "" {
+		args = append(args, tenantID)
+	}
+
+	rows, err := h.conn.Query(ctx, sqlQuery, args...)
 	if err != nil {
 		logger.WithFields("trace_id", detailedQuery.TraceID, "error", err.Error()).Error("failed to query detailed trace")
 		return nil, fmt.Errorf("failed to query detailed trace: %w", err)

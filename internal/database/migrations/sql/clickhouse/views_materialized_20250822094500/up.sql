@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS everstack.mv_model_usage_hourly
+CREATE TABLE IF NOT EXISTS mv_model_usage_hourly
 (
   provider String,
   model String,
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS everstack.mv_model_usage_hourly
 ENGINE = AggregatingMergeTree()
 ORDER BY (provider, model, period);
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS everstack.mv_model_usage_hourly_mv TO everstack.mv_model_usage_hourly AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_model_usage_hourly_mv TO mv_model_usage_hourly AS
 SELECT
   JSONExtractString(payload, 'provider') AS provider,
   JSONExtractString(payload, 'model') AS model,
@@ -30,10 +30,10 @@ SELECT
   toUInt64(JSONExtractInt(payload, 'tokens_used')) AS total_tokens_used,
   toFloat64(JSONExtractFloat(payload, 'cost')) AS total_cost,
   toDateTime(created_at) AS updated_at
-FROM everstack.events
+FROM events
 WHERE type IN ('chat.session.started','embedding.request.completed');
 
-CREATE VIEW IF NOT EXISTS everstack.model_usage_stats_view AS
+CREATE VIEW IF NOT EXISTS model_usage_stats_view AS
 SELECT
   provider,
   model,
@@ -47,11 +47,11 @@ SELECT
   total_tokens_used,
   total_cost,
   updated_at
-FROM everstack.mv_model_usage_hourly FINAL;
+FROM mv_model_usage_hourly FINAL;
 
 -- 2) Load balancer hourly rollup (SimpleAggregateFunction numeric columns)
 
-CREATE TABLE IF NOT EXISTS everstack.mv_lb_hourly
+CREATE TABLE IF NOT EXISTS mv_lb_hourly
 (
   period DateTime,
   strategy String,
@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS everstack.mv_lb_hourly
 ENGINE = AggregatingMergeTree()
 ORDER BY (period, strategy, key_source);
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS everstack.mv_lb_hourly_mv TO everstack.mv_lb_hourly AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_lb_hourly_mv TO mv_lb_hourly AS
 SELECT
   toStartOfHour(toDateTime(created_at)) AS period,
   JSONExtractString(payload, 'strategy') AS strategy,
@@ -79,10 +79,10 @@ SELECT
   toUInt64(JSONExtractBool(payload, 'fallback_success')) AS fallback_success,
   toUInt64(NOT JSONExtractBool(payload, 'success')) AS total_failures,
   toDateTime(created_at) AS updated_at
-FROM everstack.events
+FROM events
 WHERE type = 'load_balancer.request.completed';
 
-CREATE VIEW IF NOT EXISTS everstack.load_balancer_stats_view AS
+CREATE VIEW IF NOT EXISTS load_balancer_stats_view AS
 SELECT
   period,
   strategy,
@@ -95,9 +95,9 @@ SELECT
   fallback_success,
   total_failures,
   updated_at
-FROM everstack.mv_lb_hourly FINAL;
+FROM mv_lb_hourly FINAL;
 
-CREATE TABLE IF NOT EXISTS everstack.mv_api_key_usage_hourly
+CREATE TABLE IF NOT EXISTS mv_api_key_usage_hourly
 (
   api_key_hash String,
   user_id String,
@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS everstack.mv_api_key_usage_hourly
 ENGINE = AggregatingMergeTree()
 ORDER BY (api_key_hash, user_id, period);
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS everstack.mv_api_key_usage_hourly_mv TO everstack.mv_api_key_usage_hourly AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_api_key_usage_hourly_mv TO mv_api_key_usage_hourly AS
 SELECT
   JSONExtractString(payload, 'api_key_hash') AS api_key_hash,
   JSONExtractString(payload, 'user_id') AS user_id,
@@ -125,12 +125,12 @@ SELECT
   max(toDateTime(created_at)) AS last_activity_at,
   max(toDateTime(created_at)) AS updated_at,
   uniqCombined64State(JSONExtractString(payload, 'session_id')) AS unique_sessions_state
-FROM everstack.events
+FROM events
 WHERE type IN ('chat.session.started','embedding.request.started')
   AND JSONExtractString(payload, 'api_key_hash') IS NOT NULL
 GROUP BY api_key_hash, user_id, period;
 
-CREATE VIEW IF NOT EXISTS everstack.api_key_usage_view AS
+CREATE VIEW IF NOT EXISTS api_key_usage_view AS
 SELECT
   api_key_hash,
   user_id,
@@ -142,11 +142,11 @@ SELECT
   if(request_count = 0, 0.0, round(toFloat64(error_count) / toFloat64(request_count) * 100, 2)) AS error_rate,
   last_activity_at,
   updated_at
-FROM everstack.mv_api_key_usage_hourly FINAL;
+FROM mv_api_key_usage_hourly FINAL;
 
 -- 4) Chat sessions denormalized table + MV + compatibility view
 
-CREATE TABLE IF NOT EXISTS everstack.chat_sessions
+CREATE TABLE IF NOT EXISTS chat_sessions
 (
   id String,
   user_id String,
@@ -168,7 +168,7 @@ CREATE TABLE IF NOT EXISTS everstack.chat_sessions
 ENGINE = MergeTree
 ORDER BY (id, created_at);
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS everstack.mv_chat_sessions TO everstack.chat_sessions AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_chat_sessions TO chat_sessions AS
 SELECT 
   JSONExtractString(payload, 'session_id') AS id,
   JSONExtractString(payload, 'user_id') AS user_id,
@@ -186,11 +186,11 @@ SELECT
   JSONExtractRaw(payload, 'metadata') AS metadata,
   JSONExtractString(payload, 'correlation_id') AS correlation_id,
   toDateTime(created_at) AS created_at
-FROM everstack.events
+FROM events
 WHERE type = 'chat.session.started';
 
 
-CREATE VIEW IF NOT EXISTS everstack.chat_sessions_view AS
+CREATE VIEW IF NOT EXISTS chat_sessions_view AS
 SELECT
   id,
   user_id,
@@ -207,4 +207,4 @@ SELECT
   error_message,
   metadata,
   correlation_id
-FROM everstack.chat_sessions;
+FROM chat_sessions;

@@ -34,15 +34,17 @@ func (q GetApiKeyByIDQuery) Validate() error {
 	return nil
 }
 
-// APIKeyReadModel maps to everstack.api_keys
+// APIKeyReadModel maps to api_keys
 type APIKeyReadModel struct {
-	ID          string `db:"id" json:"id"`
-	Name        string `db:"name" json:"name"`
-	Hash        string `db:"hash" json:"hash"`
-	Type        string `db:"type" json:"type"`
-	SensitiveID string `db:"sensitive_id" json:"sensitive_id"`
-	CreatedAt   string `db:"created_at" json:"created_at"`
-	UpdatedAt   string `db:"updated_at" json:"updated_at"`
+	ID          string  `db:"id" json:"id"`
+	Name        string  `db:"name" json:"name"`
+	Hash        string  `db:"hash" json:"hash"`
+	Type        string  `db:"type" json:"type"`
+	SensitiveID string  `db:"sensitive_id" json:"sensitive_id"`
+	OrgID       *string `db:"org_id" json:"org_id,omitempty"`
+	InstanceID  *string `db:"instance_id" json:"instance_id,omitempty"`
+	CreatedAt   string  `db:"created_at" json:"created_at"`
+	UpdatedAt   string  `db:"updated_at" json:"updated_at"`
 }
 
 // ApiKeyQueryHandler handles GetApiKeyByID queries.
@@ -68,7 +70,7 @@ func (h *ApiKeyQueryHandler) Handle(ctx context.Context, q query.Query) (interfa
 	).Debug("executing get api key by id query")
 
 	var out APIKeyReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, created_at, updated_at FROM everstack.api_keys WHERE id = $1`, qry.ID)
+	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, created_at, updated_at FROM api_keys WHERE id = $1`, qry.ID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -124,7 +126,7 @@ func (h *ApiKeyByHashQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	).Debug("executing get api key by hash query")
 
 	var out APIKeyReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, created_at, updated_at FROM everstack.api_keys WHERE hash = $1 AND COALESCE(revoked, FALSE) = FALSE`, qry.Hash)
+	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, created_at, updated_at FROM api_keys WHERE hash = $1 AND COALESCE(revoked, FALSE) = FALSE`, qry.Hash)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -142,17 +144,19 @@ func (h *ApiKeyByHashQueryHandler) Handle(ctx context.Context, q query.Query) (i
 // ListApiKeysQuery retrieves all API keys (not revoked).
 type ListApiKeysQuery struct {
 	query.BaseQuery
-	UserID string `json:"user_id"`
-	OrgID  string `json:"org_id"`
-	Type   string `json:"type"`
+	UserID     string `json:"user_id"`
+	OrgID      string `json:"org_id"`
+	InstanceID string `json:"instance_id"`
+	Type       string `json:"type"`
 }
 
-func NewListApiKeysQuery(userID, orgID, type_, traceID string) *ListApiKeysQuery {
+func NewListApiKeysQuery(userID, orgID, instanceID, type_, traceID string) *ListApiKeysQuery {
 	return &ListApiKeysQuery{
-		BaseQuery: query.BaseQuery{},
-		UserID:    userID,
-		OrgID:     orgID,
-		Type:      type_,
+		BaseQuery:  query.BaseQuery{},
+		UserID:     userID,
+		OrgID:      orgID,
+		InstanceID: instanceID,
+		Type:       type_,
 	}
 }
 
@@ -184,14 +188,21 @@ func (h *ListApiKeysQueryHandler) Handle(ctx context.Context, q query.Query) (in
 		"query_type", qry.QueryType(),
 		"user_id", qry.UserID,
 		"org_id", qry.OrgID,
+		"instance_id", qry.InstanceID,
 		"type", qry.Type,
 		"correlation_id", correlationID,
 	).Debug("executing list api keys query")
 
 	// Build the query with optional filters
-	query := `SELECT id, name, hash, type, sensitive_id, created_at, updated_at FROM everstack.api_keys WHERE COALESCE(revoked, FALSE) = FALSE`
+	query := `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, created_at, updated_at FROM api_keys WHERE COALESCE(revoked, FALSE) = FALSE`
 	args := []interface{}{}
 	argIndex := 1
+
+	if qry.InstanceID != "" {
+		query += fmt.Sprintf(" AND instance_id = $%d", argIndex)
+		args = append(args, qry.InstanceID)
+		argIndex++
+	}
 
 	if qry.UserID != "" {
 		query += fmt.Sprintf(" AND user_id = $%d", argIndex)

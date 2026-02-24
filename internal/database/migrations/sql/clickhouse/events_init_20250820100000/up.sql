@@ -1,6 +1,6 @@
 CREATE DATABASE IF NOT EXISTS everstack;
 
-CREATE TABLE IF NOT EXISTS everstack.events
+CREATE TABLE IF NOT EXISTS events
 (
     stream String,
     id String,

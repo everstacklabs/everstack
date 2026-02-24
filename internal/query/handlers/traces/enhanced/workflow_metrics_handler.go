@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 )
@@ -77,8 +78,15 @@ func (h *WorkflowMetricsHandler) Handle(ctx context.Context, q query.Query) (int
 		return nil, fmt.Errorf("invalid query type for WorkflowMetricsHandler")
 	}
 
+	tenantID := database.TenantSchemaFromContext(ctx)
+
 	whereConditions := []string{}
 	args := []interface{}{}
+
+	if tenantID != "" {
+		whereConditions = append(whereConditions, "t.ResourceAttributes['tenant.id'] = ?")
+		args = append(args, tenantID)
+	}
 
 	if metricsQuery.WorkflowID != "" {
 		whereConditions = append(whereConditions, "wm.WorkflowId = ?")
@@ -122,8 +130,8 @@ func (h *WorkflowMetricsHandler) Handle(ctx context.Context, q query.Query) (int
 			countIf(t.StatusCode = 'ERROR') as failed_steps,
 			toInt64(sum(t.Duration)) as total_duration_ns,
 			avgIf(1, t.StatusCode = 'OK') as success_rate
-		FROM everstack.otel_workflow_metadata wm
-		INNER JOIN everstack.otel_traces t ON wm.TraceId = t.TraceId
+		FROM otel_workflow_metadata wm
+		INNER JOIN otel_traces t ON wm.TraceId = t.TraceId
 		%s
 		GROUP BY wm.WorkflowId, wm.WorkflowType, wm.WorkflowName
 	`, whereClause)
@@ -191,7 +199,14 @@ func (h *WorkflowMetricsHandler) Handle(ctx context.Context, q query.Query) (int
 }
 
 func (h *WorkflowMetricsHandler) queryStepMetrics(ctx context.Context, workflowID string) ([]StepMetrics, error) {
-	sqlQuery := `
+	tenantID := database.TenantSchemaFromContext(ctx)
+
+	tenantFilter := ""
+	if tenantID != "" {
+		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+	}
+
+	sqlQuery := fmt.Sprintf(`
 		SELECT
 			t.StepNumber,
 			t.NodeName,
@@ -200,13 +215,18 @@ func (h *WorkflowMetricsHandler) queryStepMetrics(ctx context.Context, workflowI
 			toFloat64OrZero(t.SpanAttributes['cost.estimated_usd']) as cost,
 			toInt64OrZero(t.SpanAttributes['llm.usage.total_tokens']) as tokens,
 			t.StatusCode
-		FROM everstack.otel_workflow_metadata wm
-		INNER JOIN everstack.otel_traces t ON wm.TraceId = t.TraceId
-		WHERE wm.WorkflowId = ? AND t.StepNumber IS NOT NULL
+		FROM otel_workflow_metadata wm
+		INNER JOIN otel_traces t ON wm.TraceId = t.TraceId
+		WHERE wm.WorkflowId = ? AND t.StepNumber IS NOT NULL %s
 		ORDER BY t.StepNumber ASC
-	`
+	`, tenantFilter)
 
-	rows, err := h.conn.Query(ctx, sqlQuery, workflowID)
+	queryArgs := []interface{}{workflowID}
+	if tenantID != "" {
+		queryArgs = append(queryArgs, tenantID)
+	}
+
+	rows, err := h.conn.Query(ctx, sqlQuery, queryArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query step metrics: %w", err)
 	}

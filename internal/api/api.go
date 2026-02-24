@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 	"connectrpc.com/grpcreflect"
 	"github.com/gorilla/mux"
+	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
@@ -130,7 +131,13 @@ func NewAPI(
 		}
 
 		// Apply API key validation middleware (require API keys)
-		handler = httpmw.WithAPIKeyValidation(handler, false) // false = require API key
+		// For self-hosted: use DB-backed session validation so session cookies work behind reverse proxies
+		if db, ok := ctx.Value(contextkeys.PrimaryDB).(*sqlx.DB); ok && db != nil {
+			interceptor := httpmw.NewAPIKeyInterceptorWithSessionDB(false, db)
+			handler = interceptor.WithAPIKeyValidation(handler)
+		} else {
+			handler = httpmw.WithAPIKeyValidation(handler, false) // false = require API key
+		}
 
 		// Inject fast-path engine from startup ctx into each HTTP request context
 		if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {

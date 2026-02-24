@@ -83,7 +83,7 @@ func (r *Reaper) sweep() {
 	if r.manager.db != nil {
 		var stoppedIDs []string
 		err := r.manager.db.SelectContext(ctx, &stoppedIDs, `
-			SELECT id FROM everstack.sandbox_instances
+			SELECT id FROM sandbox_instances
 			WHERE lifecycle_state = 'stopped'
 			  AND revivable_until IS NOT NULL
 			  AND revivable_until < NOW()
@@ -101,7 +101,7 @@ func (r *Reaper) sweep() {
 		// Pass 3: Failed → terminate
 		var failedIDs []string
 		err = r.manager.db.SelectContext(ctx, &failedIDs, `
-			SELECT id FROM everstack.sandbox_instances
+			SELECT id FROM sandbox_instances
 			WHERE lifecycle_state = 'failed'
 			LIMIT 50`)
 		if err == nil && len(failedIDs) > 0 {
@@ -117,7 +117,7 @@ func (r *Reaper) sweep() {
 		// Pass 4: Stuck intermediate states → force to failed (for >10min stuck)
 		var stuckIDs []string
 		err = r.manager.db.SelectContext(ctx, &stuckIDs, `
-			SELECT id FROM everstack.sandbox_instances
+			SELECT id FROM sandbox_instances
 			WHERE lifecycle_state IN ('stopping', 'reviving')
 			  AND updated_at < NOW() - INTERVAL '10 minutes'
 			LIMIT 50`)
@@ -131,7 +131,7 @@ func (r *Reaper) sweep() {
 		// Retry stuck terminating
 		var stuckTerminating []string
 		err = r.manager.db.SelectContext(ctx, &stuckTerminating, `
-			SELECT id FROM everstack.sandbox_instances
+			SELECT id FROM sandbox_instances
 			WHERE lifecycle_state = 'terminating'
 			  AND updated_at < NOW() - INTERVAL '10 minutes'
 			LIMIT 50`)

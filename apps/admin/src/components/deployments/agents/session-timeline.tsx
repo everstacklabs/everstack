@@ -17,7 +17,8 @@ import { extractMentionTokens, isPathLikeMentionFilter, parseMention } from '@/l
 import { FileMentionDropdown, type FileMentionDropdownHandle } from './file-mention-dropdown'
 import { MentionText } from './mention-text'
 import { MentionComposerInput, type MentionComposerInputHandle } from './mention-composer-input'
-import { useGitHubRepositories, useGitHubBranches, useGitHubRepoTree } from '@/hooks/integrations/use-github'
+import { useGitHubInstallations, useGitHubRepositories, useGitHubBranches, useGitHubRepoTree } from '@/hooks/integrations/use-github'
+import { useNavigate } from '@tanstack/react-router'
 
 const { Sheet, SheetContent, SheetHeader, SheetBody, SheetTitle, Select, SelectTrigger, SelectValue, SelectContent, SelectItem, Tooltip } = ui
 
@@ -359,6 +360,9 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     const [branchInput, setBranchInput] = useState('')
     const [contextEditorOpen, setContextEditorOpen] = useState(false)
     const [contextSaveStatus, setContextSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+    const navigate = useNavigate()
+    const { data: gitHubInstallations } = useGitHubInstallations()
+    const isGitHubConnected = (gitHubInstallations?.length ?? 0) > 0
 
     const agentGitInstallationId = useMemo(() => {
         const cfg = agent?.config as Record<string, any> | undefined
@@ -788,24 +792,51 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
 
     const streamingText = rawStreamingText
 
-    const toolCallStarts = events.filter(
-        (e) => e.type === 'tool_call.start' && !(e as any).spawnDepth && !(e as any).spawn_depth
-    )
-    const toolCallEnds = events.filter(
-        (e) => e.type === 'tool_call.end' && !(e as any).spawnDepth && !(e as any).spawn_depth
-    )
+    const toolCallStarts = useMemo(() => {
+        const starts = events.filter(
+            (e) => e.type === 'tool_call.start' && !(e as any).spawnDepth && !(e as any).spawn_depth
+        )
+        const seen = new Set<string>()
+        const deduped: AgentStreamEvent[] = []
+        for (const e of starts) {
+            const key = e.toolCallId
+                ? `id:${e.toolCallId}`
+                : `sig:${e.toolName ?? ''}:${e.toolArgs ?? ''}`
+            if (seen.has(key)) continue
+            seen.add(key)
+            deduped.push(e)
+        }
+        return deduped
+    }, [events])
+    const toolCallEndByKey = useMemo(() => {
+        const ends = events.filter(
+            (e) => e.type === 'tool_call.end' && !(e as any).spawnDepth && !(e as any).spawn_depth
+        )
+        const byKey = new Map<string, AgentStreamEvent>()
+        for (const e of ends) {
+            const key = e.toolCallId
+                ? `id:${e.toolCallId}`
+                : `sig:${e.toolName ?? ''}:${e.toolArgs ?? ''}`
+            // Keep latest end event for this key.
+            byKey.set(key, e)
+        }
+        return byKey
+    }, [events])
     const nonSandboxToolCalls = useMemo(() => {
         return toolCallStarts
             .filter((tc) => !SANDBOX_TOOLS.has(tc.toolName))
             .map((tc) => {
-                const ended = toolCallEnds.find((e) => e.toolCallId === tc.toolCallId)
+                const key = tc.toolCallId
+                    ? `id:${tc.toolCallId}`
+                    : `sig:${tc.toolName ?? ''}:${tc.toolArgs ?? ''}`
+                const ended = toolCallEndByKey.get(key)
                 return {
                     ...tc,
                     ended,
                     status: ended ? (ended.toolSuccess ? 'done' as const : 'failed' as const) : 'running' as const,
                 }
             })
-    }, [toolCallEnds, toolCallStarts])
+    }, [toolCallEndByKey, toolCallStarts])
     const failedNonSandboxToolCalls = useMemo(
         () => nonSandboxToolCalls.filter((tc) => tc.status === 'failed'),
         [nonSandboxToolCalls],
@@ -937,9 +968,12 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         // 2. Live streaming events
         for (const tc of toolCallStarts) {
             if (!SANDBOX_TOOLS.has(tc.toolName)) continue
-            const ended = toolCallEnds.find((e) => e.toolCallId === tc.toolCallId)
+            const key = tc.toolCallId
+                ? `id:${tc.toolCallId}`
+                : `sig:${tc.toolName ?? ''}:${tc.toolArgs ?? ''}`
+            const ended = toolCallEndByKey.get(key)
             calls.push({
-                key: `live-${tc.toolCallId}`,
+                key: `live-${tc.toolCallId || key}`,
                 toolCallId: tc.toolCallId,
                 toolName: tc.toolName,
                 toolArgs: tc.toolArgs,
@@ -956,7 +990,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         }
 
         return calls
-    }, [session.turns, session.id, toolCallStarts, toolCallEnds, sandboxState.sandboxId])
+    }, [session.turns, session.id, toolCallStarts, toolCallEndByKey, sandboxState.sandboxId])
 
     const portExposeEvents = useMemo(() => {
         return events.filter((e) => e.type === 'sandbox.port.expose')
@@ -1803,68 +1837,83 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                     </div>
                                 </div>
                                 {contextEditorOpen && (
-                                    <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-brand-main-700/50 bg-brand-main-900/35 p-2">
-                                        <div className="space-y-1">
-                                            <span className="text-[10px] text-white/40">Repository</span>
-                                            {gitInstallationId > 0 && gitHubRepos.length > 0 ? (
-                                                <Select
-                                                    value={parsedRepo?.fullName ?? '__custom__'}
-                                                    onValueChange={(value) => {
-                                                        if (value === '__custom__') return
-                                                        setRepoInput(value)
-                                                        const selectedRepo = gitHubRepos.find((r) => r.fullName === value)
-                                                        if (selectedRepo && !branchInput) {
-                                                            setBranchInput(selectedRepo.defaultBranch || '')
-                                                        }
-                                                    }}
-                                                >
-                                                    <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80">
-                                                        <SelectValue placeholder="Select repository" />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        {gitHubRepos.map((repo) => (
-                                                            <SelectItem key={repo.id} value={repo.fullName}>{repo.fullName}</SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            ) : (
-                                                <input
-                                                    type="text"
-                                                    value={repoInput}
-                                                    onChange={(e) => setRepoInput(e.target.value)}
-                                                    placeholder={sessionRepoContext.repo ?? 'owner/repo'}
-                                                    className="w-full h-8 rounded border border-brand-main-700/70 bg-brand-main-950/70 px-2 text-[11px] font-mono text-white/80 placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500"
-                                                />
-                                            )}
+                                    isGitHubConnected ? (
+                                        <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-brand-main-700/50 bg-brand-main-900/35 p-2">
+                                            <div className="space-y-1">
+                                                <span className="text-[10px] text-white/40">Repository</span>
+                                                {gitInstallationId > 0 && gitHubRepos.length > 0 ? (
+                                                    <Select
+                                                        value={parsedRepo?.fullName ?? '__custom__'}
+                                                        onValueChange={(value) => {
+                                                            if (value === '__custom__') return
+                                                            setRepoInput(value)
+                                                            const selectedRepo = gitHubRepos.find((r) => r.fullName === value)
+                                                            if (selectedRepo && !branchInput) {
+                                                                setBranchInput(selectedRepo.defaultBranch || '')
+                                                            }
+                                                        }}
+                                                    >
+                                                        <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80">
+                                                            <SelectValue placeholder="Select repository" />
+                                                        </SelectTrigger>
+                                                        <SelectContent>
+                                                            {gitHubRepos.map((repo) => (
+                                                                <SelectItem key={repo.id} value={repo.fullName}>{repo.fullName}</SelectItem>
+                                                            ))}
+                                                        </SelectContent>
+                                                    </Select>
+                                                ) : (
+                                                    <Select disabled>
+                                                        <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 opacity-50">
+                                                            <SelectValue placeholder="Select repository" />
+                                                        </SelectTrigger>
+                                                        <SelectContent />
+                                                    </Select>
+                                                )}
+                                            </div>
+                                            <div className="space-y-1">
+                                                <span className="text-[10px] text-white/40">Branch</span>
+                                                {gitInstallationId > 0 && parsedRepo && gitHubBranches.length > 0 ? (
+                                                    <Select
+                                                        value={branchInput || '__default__'}
+                                                        onValueChange={(value) => setBranchInput(value === '__default__' ? '' : value)}
+                                                    >
+                                                        <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80">
+                                                            <SelectValue placeholder="Select branch" />
+                                                        </SelectTrigger>
+                                                        <SelectContent>
+                                                            <SelectItem value="__default__">Default branch</SelectItem>
+                                                            {gitHubBranches.map((branch) => (
+                                                                <SelectItem key={branch.name} value={branch.name}>{branch.name}</SelectItem>
+                                                            ))}
+                                                        </SelectContent>
+                                                    </Select>
+                                                ) : (
+                                                    <Select disabled>
+                                                        <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 opacity-50">
+                                                            <SelectValue placeholder="Select branch" />
+                                                        </SelectTrigger>
+                                                        <SelectContent />
+                                                    </Select>
+                                                )}
+                                            </div>
                                         </div>
-                                        <div className="space-y-1">
-                                            <span className="text-[10px] text-white/40">Branch</span>
-                                            {gitInstallationId > 0 && parsedRepo && gitHubBranches.length > 0 ? (
-                                                <Select
-                                                    value={branchInput || '__default__'}
-                                                    onValueChange={(value) => setBranchInput(value === '__default__' ? '' : value)}
-                                                >
-                                                    <SelectTrigger size="sm" className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80">
-                                                        <SelectValue placeholder="Select branch" />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="__default__">Default branch</SelectItem>
-                                                        {gitHubBranches.map((branch) => (
-                                                            <SelectItem key={branch.name} value={branch.name}>{branch.name}</SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            ) : (
-                                                <input
-                                                    type="text"
-                                                    value={branchInput}
-                                                    onChange={(e) => setBranchInput(e.target.value)}
-                                                    placeholder={sessionRepoContext.branch ?? 'main'}
-                                                    className="w-full h-8 rounded border border-brand-main-700/70 bg-brand-main-950/70 px-2 text-[11px] font-mono text-white/80 placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500"
-                                                />
-                                            )}
+                                    ) : (
+                                        <div className="mt-2 flex items-center gap-3 rounded-md border border-brand-main-700/50 bg-brand-main-900/35 p-3">
+                                            <Iconify.Icon icon="mdi:github" className="w-5 h-5 text-white/40 shrink-0" />
+                                            <div className="flex-1 min-w-0">
+                                                <p className="text-[11px] text-white/60">Connect GitHub to select repositories and branches.</p>
+                                            </div>
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-7 text-[11px] shrink-0"
+                                                onClick={() => navigate({ to: '/settings/integrations', search: { integration: 'github' } })}
+                                            >
+                                                Connect
+                                            </Button>
                                         </div>
-                                    </div>
+                                    )
                                 )}
                                 <div className="mt-1.5 text-[10px] text-white/35">
                                     {sessionRepoContext.repo

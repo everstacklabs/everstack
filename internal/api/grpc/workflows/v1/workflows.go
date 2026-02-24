@@ -323,13 +323,12 @@ func (s *Server) SaveWorkflowDraft(ctx context.Context, req *connect.Request[wor
 		argIdx++
 	}
 
-	// WHERE clause args
-	args = append(args, workflowID, tenantID)
+	// WHERE clause — schema isolation handles tenancy, so filter by id only.
+	args = append(args, workflowID)
 	query := fmt.Sprintf(
-		"UPDATE everstack.workflows SET %s WHERE id = $%d AND tenant_id = $%d",
+		"UPDATE workflows SET %s WHERE id = $%d",
 		joinStrings(setClauses, ", "),
 		argIdx,
-		argIdx+1,
 	)
 
 	if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
@@ -340,8 +339,8 @@ func (s *Server) SaveWorkflowDraft(ctx context.Context, req *connect.Request[wor
 	// Re-query to return updated workflow
 	var rm workflowsquery.WorkflowReadModel
 	err := s.db.GetContext(ctx, &rm,
-		"SELECT * FROM everstack.workflows WHERE id = $1 AND tenant_id = $2",
-		workflowID, tenantID,
+		"SELECT * FROM workflows WHERE id = $1",
+		workflowID,
 	)
 	if err != nil {
 		logger.WithFields("workflow_id", workflowID, "error", err.Error()).Warn("failed to re-query after draft save")
@@ -376,11 +375,11 @@ func (s *Server) PublishWorkflow(ctx context.Context, req *connect.Request[workf
 	}
 	defer tx.Rollback()
 
-	// Read current workflow state
+	// Read current workflow state — schema isolation handles tenancy.
 	var rm workflowsquery.WorkflowReadModel
 	err = tx.GetContext(ctx, &rm,
-		"SELECT * FROM everstack.workflows WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
-		workflowID, tenantID,
+		"SELECT * FROM workflows WHERE id = $1 FOR UPDATE",
+		workflowID,
 	)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -389,11 +388,12 @@ func (s *Server) PublishWorkflow(ctx context.Context, req *connect.Request[workf
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to read workflow: %w", err))
 	}
 
-	// Increment version and enable
+	// Increment version and enable — use the row's actual tenant_id
+	// to avoid mismatches with legacy placeholder values.
 	newVersion := rm.Version + 1
 	_, err = tx.ExecContext(ctx,
-		"UPDATE everstack.workflows SET version = $1, enabled = true, updated_at = NOW() WHERE id = $2 AND tenant_id = $3",
-		newVersion, workflowID, tenantID,
+		"UPDATE workflows SET version = $1, enabled = true, updated_at = NOW() WHERE id = $2",
+		newVersion, workflowID,
 	)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update workflow: %w", err))
@@ -406,7 +406,7 @@ func (s *Server) PublishWorkflow(ctx context.Context, req *connect.Request[workf
 	}
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO everstack.workflow_versions
+		INSERT INTO workflow_versions
 			(workflow_id, tenant_id, version, name, description, nodes, edges, viewport, variables, published_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())`,
 		workflowID, tenantID, newVersion, rm.Name, description,
@@ -423,8 +423,8 @@ func (s *Server) PublishWorkflow(ctx context.Context, req *connect.Request[workf
 	// Re-query to return updated workflow
 	var updated workflowsquery.WorkflowReadModel
 	if err := s.db.GetContext(ctx, &updated,
-		"SELECT * FROM everstack.workflows WHERE id = $1 AND tenant_id = $2",
-		workflowID, tenantID,
+		"SELECT * FROM workflows WHERE id = $1",
+		workflowID,
 	); err != nil {
 		logger.WithFields("workflow_id", workflowID, "error", err.Error()).Warn("failed to re-query after publish")
 		return connect.NewResponse(&workflowspb.PublishWorkflowResponse{
@@ -455,8 +455,8 @@ func (s *Server) UnpublishWorkflow(ctx context.Context, req *connect.Request[wor
 	}
 
 	_, err := s.db.ExecContext(ctx,
-		"UPDATE everstack.workflows SET enabled = false, updated_at = NOW() WHERE id = $1 AND tenant_id = $2",
-		workflowID, tenantID,
+		"UPDATE workflows SET enabled = false, updated_at = NOW() WHERE id = $1",
+		workflowID,
 	)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to unpublish workflow: %w", err))
@@ -465,8 +465,8 @@ func (s *Server) UnpublishWorkflow(ctx context.Context, req *connect.Request[wor
 	// Re-query to return updated workflow
 	var rm workflowsquery.WorkflowReadModel
 	if err := s.db.GetContext(ctx, &rm,
-		"SELECT * FROM everstack.workflows WHERE id = $1 AND tenant_id = $2",
-		workflowID, tenantID,
+		"SELECT * FROM workflows WHERE id = $1",
+		workflowID,
 	); err != nil {
 		logger.WithFields("workflow_id", workflowID, "error", err.Error()).Warn("failed to re-query after unpublish")
 		return connect.NewResponse(&workflowspb.UnpublishWorkflowResponse{
@@ -539,18 +539,19 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		return connect.NewError(connect.CodeInternal, err)
 	}
 
-	if res == nil {
-		return connect.NewError(connect.CodeNotFound, errors.New("workflow not found"))
-	}
-
+	// Unwrap the query bus Response wrapper to get the raw result.
 	var data interface{} = res
 	if resp, ok := res.(*query.Response); ok {
 		data = resp.Data
 	}
 
+	if data == nil {
+		return connect.NewError(connect.CodeNotFound, errors.New("workflow not found"))
+	}
+
 	rm, ok := data.(*workflowsquery.WorkflowReadModel)
 	if !ok {
-		return connect.NewError(connect.CodeInternal, errors.New("unexpected data type"))
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("unexpected query result type %T", data))
 	}
 
 	// 2. Build executable graph
@@ -606,7 +607,7 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		inputJSON, _ := json.Marshal(req.Msg.GetMessages())
 		metadataJSON, _ := json.Marshal(req.Msg.GetMetadata())
 		dbCtx, dbCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, dbErr := s.db.ExecContext(dbCtx, `INSERT INTO everstack.workflow_executions
+		_, dbErr := s.db.ExecContext(dbCtx, `INSERT INTO workflow_executions
 			(id, workflow_id, tenant_id, correlation_id, trigger_type, status, input_messages, request_metadata, started_at)
 			VALUES ($1, $2, $3, $4, $5, 'running', $6, $7, NOW())`,
 			executionID, workflowID, tenantID, correlationID, triggerType, inputJSON, metadataJSON)
@@ -768,7 +769,7 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		go func() {
 			dbCtx, dbCancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer dbCancel()
-			_, dbErr := db.ExecContext(dbCtx, `UPDATE everstack.workflow_executions
+			_, dbErr := db.ExecContext(dbCtx, `UPDATE workflow_executions
 				SET status=$1, output_content=$2, node_timings=$3, events=$4,
 					resolved_model=$5, resolved_provider=$6,
 					prompt_tokens=$7, completion_tokens=$8, total_tokens=$9,
@@ -821,9 +822,9 @@ func (s *Server) ListWorkflowExecutions(ctx context.Context, req *connect.Reques
 	}
 
 	// Build query with optional status filter
-	baseQuery := `FROM everstack.workflow_executions WHERE workflow_id = $1 AND tenant_id = $2`
-	args := []interface{}{workflowID, tenantID}
-	argIdx := 3
+	baseQuery := `FROM workflow_executions WHERE workflow_id = $1`
+	args := []interface{}{workflowID}
+	argIdx := 2
 
 	statusFilter := req.Msg.GetStatusFilter()
 	if statusFilter != "" {
@@ -974,8 +975,8 @@ func (s *Server) GetWorkflowExecution(ctx context.Context, req *connect.Request[
 		resolved_model, resolved_provider,
 		prompt_tokens, completion_tokens, total_tokens,
 		error_message, started_at, completed_at, duration_ms
-		FROM everstack.workflow_executions WHERE id = $1 AND tenant_id = $2`,
-		executionID, tenantID)
+		FROM workflow_executions WHERE id = $1`,
+		executionID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("execution not found"))
@@ -1078,8 +1079,8 @@ func (s *Server) replayWorkflowExecutionInternal(ctx context.Context, req *conne
 	}
 	var row execRow
 	err := s.db.GetContext(ctx, &row,
-		`SELECT workflow_id, input_messages, request_metadata FROM everstack.workflow_executions WHERE id = $1 AND tenant_id = $2`,
-		executionID, tenantID)
+		`SELECT workflow_id, input_messages, request_metadata FROM workflow_executions WHERE id = $1`,
+		executionID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return connect.NewError(connect.CodeNotFound, errors.New("execution not found"))
@@ -1286,10 +1287,10 @@ func (s *Server) GetWorkflowVersionHistory(ctx context.Context, req *connect.Req
 		var rows []versionRow
 		err := s.db.SelectContext(ctx, &rows, `
 			SELECT version, name, description, nodes, edges, viewport, published_at
-			FROM everstack.workflow_versions
-			WHERE workflow_id = $1 AND tenant_id = $2
+			FROM workflow_versions
+			WHERE workflow_id = $1
 			ORDER BY version ASC
-		`, workflowID, tenantID)
+		`, workflowID)
 		if err != nil {
 			logger.WithFields("workflow_id", workflowID, "error", err.Error()).
 				Error("failed to query workflow_versions")
@@ -1398,9 +1399,9 @@ func (s *Server) GetWorkflowAtVersion(ctx context.Context, req *connect.Request[
 		var row snapshotRow
 		err := s.db.GetContext(ctx, &row, `
 			SELECT workflow_id, tenant_id, version, name, description, nodes, edges, viewport, published_at
-			FROM everstack.workflow_versions
-			WHERE workflow_id = $1 AND tenant_id = $2 AND version = $3
-		`, workflowID, tenantID, version)
+			FROM workflow_versions
+			WHERE workflow_id = $1 AND version = $2
+		`, workflowID, version)
 		if err != nil {
 			if err == sql.ErrNoRows {
 				return nil, connect.NewError(connect.CodeNotFound, errors.New("version not found"))
@@ -1417,9 +1418,9 @@ func (s *Server) GetWorkflowAtVersion(ctx context.Context, req *connect.Request[
 		var prevRow snapshotRow
 		prevErr := s.db.GetContext(ctx, &prevRow, `
 			SELECT workflow_id, tenant_id, version, name, description, nodes, edges, viewport, published_at
-			FROM everstack.workflow_versions
-			WHERE workflow_id = $1 AND tenant_id = $2 AND version = $3
-		`, workflowID, tenantID, version-1)
+			FROM workflow_versions
+			WHERE workflow_id = $1 AND version = $2
+		`, workflowID, version-1)
 		if prevErr != nil {
 			// No previous version — this is the first publish
 			changes = []string{"Initial publish"}

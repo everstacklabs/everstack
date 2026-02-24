@@ -50,9 +50,9 @@ const STATUS_LABELS: Record<IntegrationStatus, string> = {
 }
 
 const STATUS_TONE: Record<IntegrationStatus, string> = {
-    live: 'border-brand-secondary-500/60 bg-brand-secondary-600/15 text-brand-secondary-200',
-    beta: 'border-brand-main-500 bg-brand-main-800/45 text-brand-main-100',
-    coming_soon: 'border-brand-main-600 bg-brand-main-900/40 text-zinc-300',
+    live: 'border-zinc-500/40 bg-zinc-800/30 text-zinc-300',
+    beta: 'border-zinc-500/40 bg-zinc-800/30 text-zinc-300',
+    coming_soon: 'border-zinc-600/40 bg-zinc-800/20 text-zinc-400',
 }
 
 function formatDate(value?: string): string {

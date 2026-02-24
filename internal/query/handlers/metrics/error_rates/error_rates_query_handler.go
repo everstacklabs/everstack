@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/database/sqlutil"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -61,15 +62,16 @@ SELECT
         ELSE 0.0 
     END as error_rate,
     updated_at
-FROM everstack.error_rates_view err
+FROM error_rates_view err
 LEFT JOIN (
     SELECT 
         {{period_hour_from_created_at}} as period,
         {{json_provider}} as provider,
         {{json_model}} as model,
         COUNT(*) as total_count
-    FROM everstack.events 
-    WHERE type IN ('chat.session.started', 'embedding.request.started')
+    FROM events
+    WHERE tenant_id = :tenant_id
+      AND type IN ('chat.session.started', 'embedding.request.started')
     GROUP BY 
         {{period_hour_from_created_at}},
         {{json_provider}},
@@ -109,6 +111,7 @@ LIMIT :limit OFFSET :offset`)
 	}
 
 	args := map[string]any{
+		"tenant_id":  database.TenantSchemaFromContext(ctx),
 		"provider":   provider,
 		"model":      model,
 		"error_type": errorType,

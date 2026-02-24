@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS everstack.agent_branches (
+CREATE TABLE IF NOT EXISTS agent_branches (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     session_id VARCHAR(255) NOT NULL,
     batch_id UUID,
@@ -18,6 +18,6 @@ CREATE TABLE IF NOT EXISTS everstack.agent_branches (
     completed_at TIMESTAMPTZ
 );
 
-CREATE INDEX idx_agent_branches_session ON everstack.agent_branches (session_id);
-CREATE INDEX idx_agent_branches_batch ON everstack.agent_branches (batch_id) WHERE batch_id IS NOT NULL;
-CREATE INDEX idx_agent_branches_tenant ON everstack.agent_branches (tenant_id);
+CREATE INDEX idx_agent_branches_session ON agent_branches (session_id);
+CREATE INDEX idx_agent_branches_batch ON agent_branches (batch_id) WHERE batch_id IS NOT NULL;
+CREATE INDEX idx_agent_branches_tenant ON agent_branches (tenant_id);

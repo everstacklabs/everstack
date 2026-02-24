@@ -39,7 +39,7 @@ func (s *Server) RegisterMcpServer(ctx context.Context, req *connect.Request[mcp
 	// Insert into database
 	var serverID int64
 	err = s.db.QueryRowContext(ctx,
-		`INSERT INTO everstack.mcp_servers (tenant_id, name, url, transport_type, auth_type, auth_config, tool_filter, headers, stdio_config, enabled)
+		`INSERT INTO mcp_servers (tenant_id, name, url, transport_type, auth_type, auth_config, tool_filter, headers, stdio_config, enabled)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		 RETURNING id`,
 		tenantID, req.Msg.Name, req.Msg.Url, transportType, authType, authConfig, toolFilter, headers, stdioConfig, req.Msg.Enabled,
@@ -123,17 +123,16 @@ func (s *Server) GetMcpServer(ctx context.Context, req *connect.Request[mcppb.Ge
 // ─── ListMcpServers ─────────────────────────────────────────────────
 
 func (s *Server) ListMcpServers(ctx context.Context, req *connect.Request[mcppb.ListMcpServersRequest]) (*connect.Response[mcppb.ListMcpServersResponse], error) {
-	tenantID, err := s.resolveTenantID(ctx, req.Msg.TenantId)
-	if err != nil {
+	if _, err := s.resolveTenantID(ctx, req.Msg.TenantId); err != nil {
 		return nil, err
 	}
 
 	query := `SELECT s.id, s.tenant_id, s.name, s.url, s.transport_type, s.auth_type, s.auth_config, s.tool_filter, s.headers, s.stdio_config, s.enabled, s.health_status, s.health_last_check, s.created_at, s.updated_at,
 	                 COALESCE(t.tool_count, 0) AS tool_count
-	          FROM everstack.mcp_servers s
-	          LEFT JOIN (SELECT server_id, COUNT(*)::int AS tool_count FROM everstack.mcp_server_tools GROUP BY server_id) t ON t.server_id = s.id
-	          WHERE s.tenant_id = $1 AND s.deleted_at IS NULL`
-	args := []interface{}{tenantID}
+	          FROM mcp_servers s
+	          LEFT JOIN (SELECT server_id, COUNT(*)::int AS tool_count FROM mcp_server_tools GROUP BY server_id) t ON t.server_id = s.id
+	          WHERE s.deleted_at IS NULL`
+	args := []interface{}{}
 	if req.Msg.EnabledOnly {
 		query += ` AND s.enabled = true`
 	}
@@ -211,15 +210,15 @@ func (s *Server) UpdateMcpServer(ctx context.Context, req *connect.Request[mcppb
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("no fields to update"))
 	}
 
-	query := "UPDATE everstack.mcp_servers SET "
+	query := "UPDATE mcp_servers SET "
 	for i, s := range sets {
 		if i > 0 {
 			query += ", "
 		}
 		query += s
 	}
-	query += fmt.Sprintf(" WHERE id = $%d AND tenant_id = $%d AND deleted_at IS NULL", argIdx, argIdx+1)
-	args = append(args, serverID, tenantID)
+	query += fmt.Sprintf(" WHERE id = $%d AND deleted_at IS NULL", argIdx)
+	args = append(args, serverID)
 
 	result, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -255,8 +254,8 @@ func (s *Server) DeleteMcpServer(ctx context.Context, req *connect.Request[mcppb
 
 	// Soft delete
 	result, err := s.db.ExecContext(ctx,
-		`UPDATE everstack.mcp_servers SET deleted_at = NOW() WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
-		serverID, tenantID,
+		`UPDATE mcp_servers SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL`,
+		serverID,
 	)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("delete mcp server: %w", err))
@@ -283,7 +282,7 @@ func (s *Server) persistTool(ctx context.Context, serverID int64, t mcp.ToolInfo
 	inputSchema, _ := json.Marshal(t.InputSchema)
 	annotations, _ := json.Marshal(t.Annotations)
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO everstack.mcp_server_tools (server_id, name, description, input_schema, annotations)
+		`INSERT INTO mcp_server_tools (server_id, name, description, input_schema, annotations)
 		 VALUES ($1, $2, $3, $4, $5)
 		 ON CONFLICT (server_id, name) DO UPDATE SET
 		   description = EXCLUDED.description,
@@ -298,7 +297,7 @@ func (s *Server) persistTool(ctx context.Context, serverID int64, t mcp.ToolInfo
 func (s *Server) loadServerFromDB(ctx context.Context, id int64) (*mcppb.McpServer, error) {
 	row := s.db.QueryRowContext(ctx,
 		`SELECT id, tenant_id, name, url, transport_type, auth_type, auth_config, tool_filter, headers, stdio_config, enabled, health_status, health_last_check, created_at, updated_at
-		 FROM everstack.mcp_servers WHERE id = $1 AND deleted_at IS NULL`, id)
+		 FROM mcp_servers WHERE id = $1 AND deleted_at IS NULL`, id)
 
 	srv, err := scanSingleRow(row)
 	if err != nil {
@@ -311,7 +310,7 @@ func (s *Server) loadServerFromDB(ctx context.Context, id int64) (*mcppb.McpServ
 	// Attach tool count
 	var toolCount int32
 	_ = s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM everstack.mcp_server_tools WHERE server_id = $1`, id).Scan(&toolCount)
+		`SELECT COUNT(*) FROM mcp_server_tools WHERE server_id = $1`, id).Scan(&toolCount)
 	srv.ToolCount = toolCount
 
 	return srv, nil

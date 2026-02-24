@@ -95,7 +95,7 @@ export function useAgent(id: string): UseQueryResult<AgentDefinition | undefined
             const response = await getAgent(id, orgId)
             return response.agent
         },
-        enabled: !!id && !!orgId,
+        enabled: !!id,
         refetchOnWindowFocus: false,
         refetchOnMount: true,
         staleTime: 30_000,
@@ -163,7 +163,7 @@ export function useSessions(params: Omit<ListSessionsParams, 'tenantId'> = {}): 
             const response = await listSessions({ ...params, tenantId: orgId })
             return response.sessions ?? []
         },
-        enabled: !!orgId,
+        enabled: true,
         refetchOnWindowFocus: true,
         refetchOnMount: true,
         staleTime: 0,
@@ -180,7 +180,7 @@ export function useSession_(id: string): UseQueryResult<AgentSession | undefined
             const response = await getSession(id, orgId)
             return response.session
         },
-        enabled: !!id && !!orgId,
+        enabled: !!id,
         refetchOnWindowFocus: false,
         refetchOnMount: true,
         staleTime: 30_000,

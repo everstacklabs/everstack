@@ -42,6 +42,11 @@ type SessionRunner struct {
 	// User input (ask_user) channels — always wired when ask_user tool is available
 	userInputRecvCh     <-chan UserInputRequest // user input handler reads from this
 	loopUserInputRespCh chan UserInputResponse  // user input handler writes to this, tool reads
+
+	// tenantSchema is the Postgres schema name (e.g. "inst_xxx") captured from
+	// the launch context. Used by background goroutines that need to issue DB
+	// operations after the original request context is gone.
+	tenantSchema string
 }
 
 // NewSessionRunner creates a new session runner.
@@ -178,8 +183,11 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 
 		// Checkpoint with an independent context so that turn data is persisted
 		// even when the run context was cancelled (user cancel, timeout, shutdown).
+		// Use WithoutCancel(runCtx) to preserve tenant/correlation context values
+		// required by tenant-aware DB routing in CQRS projections.
 		if sr.config.CheckpointFunc != nil {
-			cpCtx, cpCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			cpBase := context.WithoutCancel(runCtx)
+			cpCtx, cpCancel := context.WithTimeout(cpBase, 10*time.Second)
 			defer cpCancel()
 			if cpErr := sr.config.CheckpointFunc(cpCtx, sr.state); cpErr != nil {
 				logger.WithFields(
@@ -192,7 +200,8 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 		// Auto-summarize session for persistent memory (non-blocking)
 		if input.MemoryProvider != nil && len(sr.state.Messages) > 0 {
 			go func() {
-				sumCtx, sumCancel := context.WithTimeout(context.Background(), 60*time.Second)
+				sumBase := context.WithoutCancel(runCtx)
+				sumCtx, sumCancel := context.WithTimeout(sumBase, 60*time.Second)
 				defer sumCancel()
 				if sumErr := input.MemoryProvider.SummarizeSession(
 					sumCtx, input.AgentID, input.TenantID, sr.sessionID, sr.state.Messages,
@@ -315,5 +324,3 @@ func formatPlanContext(plan *SpawnPlan) string {
 
 	return ctx
 }
-
-

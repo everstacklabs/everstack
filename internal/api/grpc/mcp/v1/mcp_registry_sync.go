@@ -35,8 +35,8 @@ func (s *Server) ensureServerRegistered(ctx context.Context, tenantID, serverID 
 	)
 	err := s.db.QueryRowContext(ctx,
 		`SELECT name, url, transport_type, auth_type, auth_config, headers, stdio_config, enabled
-		 FROM everstack.mcp_servers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
-		serverIDInt, tenantID,
+		 FROM mcp_servers WHERE id = $1 AND deleted_at IS NULL`,
+		serverIDInt,
 	).Scan(&name, &serverURL, &transportType, &authType, &authConfigJSON, &headersJSON, &stdioConfigJSON, &enabled)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -81,12 +81,12 @@ func (s *Server) resolveServerIDForToolFromDB(ctx context.Context, tenantID, too
 	var serverID int64
 	err := s.db.QueryRowContext(ctx,
 		`SELECT t.server_id
-		 FROM everstack.mcp_server_tools t
-		 JOIN everstack.mcp_servers s ON s.id = t.server_id
-		 WHERE s.tenant_id = $1 AND s.deleted_at IS NULL AND s.enabled = true AND t.name = $2
+		 FROM mcp_server_tools t
+		 JOIN mcp_servers s ON s.id = t.server_id
+		 WHERE s.deleted_at IS NULL AND s.enabled = true AND t.name = $1
 		 ORDER BY t.last_seen_at DESC
 		 LIMIT 1`,
-		tenantID, toolName,
+		toolName,
 	).Scan(&serverID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

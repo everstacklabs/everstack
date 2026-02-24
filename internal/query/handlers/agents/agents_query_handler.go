@@ -16,7 +16,7 @@ import (
 // Read Models
 // ============================================================================
 
-// AgentDefinitionReadModel maps to everstack.agent_definitions table.
+// AgentDefinitionReadModel maps to agent_definitions table.
 type AgentDefinitionReadModel struct {
 	ID                  string         `db:"id" json:"id"`
 	TenantID            string         `db:"tenant_id" json:"tenant_id"`
@@ -41,7 +41,7 @@ type AgentDefinitionReadModel struct {
 	DeletedAt           sql.NullString `db:"deleted_at" json:"deleted_at"`
 }
 
-// AgentSessionReadModel maps to everstack.agent_sessions table.
+// AgentSessionReadModel maps to agent_sessions table.
 type AgentSessionReadModel struct {
 	ID               string         `db:"id" json:"id"`
 	TenantID         string         `db:"tenant_id" json:"tenant_id"`
@@ -61,7 +61,7 @@ type AgentSessionReadModel struct {
 	PlatformUserName sql.NullString `db:"platform_user_name" json:"platform_user_name"`
 }
 
-// AgentSessionTurnReadModel maps to everstack.agent_session_turns table.
+// AgentSessionTurnReadModel maps to agent_session_turns table.
 type AgentSessionTurnReadModel struct {
 	ID               string         `db:"id" json:"id"`
 	SessionID        string         `db:"session_id" json:"session_id"`
@@ -79,7 +79,7 @@ type AgentSessionTurnReadModel struct {
 	CompletedAt      sql.NullString `db:"completed_at" json:"completed_at"`
 }
 
-// ApprovalReviewReadModel maps to everstack.agent_approval_reviews table.
+// ApprovalReviewReadModel maps to agent_approval_reviews table.
 type ApprovalReviewReadModel struct {
 	ID               string         `db:"id" json:"id"`
 	SessionID        string         `db:"session_id" json:"session_id"`
@@ -213,13 +213,10 @@ func (h *AgentByIDQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 	var out AgentDefinitionReadModel
 	var err error
 
-	if qry.TenantID == "" {
-		return nil, fmt.Errorf("tenant_id is required for getting agent")
-	}
 	err = h.db.GetContext(ctx, &out, `
-		SELECT * FROM everstack.agent_definitions
-		WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
-	`, qry.ID, qry.TenantID)
+		SELECT * FROM agent_definitions
+		WHERE id = $1 AND deleted_at IS NULL
+	`, qry.ID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -255,12 +252,9 @@ func (h *ListAgentsQueryHandler) Handle(ctx context.Context, q query.Query) (int
 	var args []interface{}
 	var argIndex int
 
-	if qry.TenantID == "" {
-		return nil, fmt.Errorf("tenant_id is required for listing agents")
-	}
-	queryStr = `SELECT * FROM everstack.agent_definitions WHERE tenant_id = $1 AND deleted_at IS NULL`
-	args = []interface{}{qry.TenantID}
-	argIndex = 2
+	queryStr = `SELECT * FROM agent_definitions WHERE deleted_at IS NULL`
+	args = []interface{}{}
+	argIndex = 1
 
 	if qry.Enabled != nil {
 		queryStr += fmt.Sprintf(" AND enabled = $%d", argIndex)
@@ -322,13 +316,10 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 	var session AgentSessionReadModel
 	var err error
 
-	if qry.TenantID == "" {
-		return nil, fmt.Errorf("tenant_id is required for getting session")
-	}
 	err = h.db.GetContext(ctx, &session, `
-		SELECT * FROM everstack.agent_sessions
-		WHERE id = $1 AND tenant_id = $2
-	`, qry.ID, qry.TenantID)
+		SELECT * FROM agent_sessions
+		WHERE id = $1
+	`, qry.ID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -339,7 +330,7 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 	// Also fetch turns
 	var turns []AgentSessionTurnReadModel
 	if err := h.db.SelectContext(ctx, &turns, `
-		SELECT * FROM everstack.agent_session_turns
+		SELECT * FROM agent_session_turns
 		WHERE session_id = $1 ORDER BY turn_number ASC
 	`, qry.ID); err != nil {
 		logger.WithFields("error", err.Error()).Warn("failed to fetch session turns")
@@ -380,12 +371,9 @@ func (h *ListSessionsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	var args []interface{}
 	var argIndex int
 
-	if qry.TenantID == "" {
-		return nil, fmt.Errorf("tenant_id is required for listing sessions")
-	}
-	queryStr = `SELECT * FROM everstack.agent_sessions WHERE tenant_id = $1`
-	args = []interface{}{qry.TenantID}
-	argIndex = 2
+	queryStr = `SELECT * FROM agent_sessions WHERE 1=1`
+	args = []interface{}{}
+	argIndex = 1
 
 	if qry.AgentID != nil {
 		queryStr += fmt.Sprintf(" AND agent_id = $%d", argIndex)
@@ -484,9 +472,9 @@ func (h *ApprovalReviewByIDQueryHandler) Handle(ctx context.Context, q query.Que
 
 	var out ApprovalReviewReadModel
 	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM everstack.agent_approval_reviews
-		WHERE id = $1 AND tenant_id = $2
-	`, qry.ReviewID, qry.TenantID)
+		SELECT * FROM agent_approval_reviews
+		WHERE id = $1
+	`, qry.ReviewID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -518,9 +506,9 @@ func (h *ListApprovalReviewsQueryHandler) Handle(ctx context.Context, q query.Qu
 		"correlation_id", correlationID,
 	).Debug("executing list approval reviews query")
 
-	queryStr := `SELECT * FROM everstack.agent_approval_reviews WHERE tenant_id = $1`
-	args := []interface{}{qry.TenantID}
-	argIndex := 2
+	queryStr := `SELECT * FROM agent_approval_reviews WHERE 1=1`
+	args := []interface{}{}
+	argIndex := 1
 
 	if qry.SessionID != nil {
 		queryStr += fmt.Sprintf(" AND session_id = $%d", argIndex)
@@ -553,9 +541,9 @@ func (h *ListApprovalReviewsQueryHandler) Handle(ctx context.Context, q query.Qu
 	}
 
 	// Get total count
-	countQuery := `SELECT COUNT(*) FROM everstack.agent_approval_reviews WHERE tenant_id = $1`
-	countArgs := []interface{}{qry.TenantID}
-	countArgIndex := 2
+	countQuery := `SELECT COUNT(*) FROM agent_approval_reviews WHERE 1=1`
+	countArgs := []interface{}{}
+	countArgIndex := 1
 	if qry.SessionID != nil {
 		countQuery += fmt.Sprintf(" AND session_id = $%d", countArgIndex)
 		countArgs = append(countArgs, *qry.SessionID)
@@ -581,7 +569,7 @@ type ApprovalReviewsResult struct {
 // Spawn Tree Queries
 // ============================================================================
 
-// SpawnTreeNodeReadModel maps to everstack.agent_spawn_trees table.
+// SpawnTreeNodeReadModel maps to agent_spawn_trees table.
 type SpawnTreeNodeReadModel struct {
 	ID               string         `db:"id" json:"id"`
 	TreeID           string         `db:"tree_id" json:"tree_id"`
@@ -665,10 +653,10 @@ func (h *GetSpawnTreeQueryHandler) Handle(ctx context.Context, q query.Query) (i
 
 	var out []SpawnTreeNodeReadModel
 	err := h.db.SelectContext(ctx, &out, `
-		SELECT * FROM everstack.agent_spawn_trees
-		WHERE tree_id = $1::uuid AND tenant_id = $2::uuid
+		SELECT * FROM agent_spawn_trees
+		WHERE tree_id = $1::uuid
 		ORDER BY depth ASC, started_at ASC
-	`, qry.TreeID, qry.TenantID)
+	`, qry.TreeID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get spawn tree: %w", err)
 	}
@@ -699,9 +687,9 @@ func (h *ListSpawnNodesQueryHandler) Handle(ctx context.Context, q query.Query) 
 		"correlation_id", correlationID,
 	).Debug("executing list spawn nodes query")
 
-	queryStr := `SELECT * FROM everstack.agent_spawn_trees WHERE tree_id = $1::uuid AND tenant_id = $2::uuid`
-	args := []interface{}{qry.SessionID, qry.TenantID}
-	argIndex := 3
+	queryStr := `SELECT * FROM agent_spawn_trees WHERE tree_id = $1::uuid`
+	args := []interface{}{qry.SessionID}
+	argIndex := 2
 
 	queryStr += " ORDER BY depth ASC, started_at ASC"
 
@@ -724,9 +712,9 @@ func (h *ListSpawnNodesQueryHandler) Handle(ctx context.Context, q query.Query) 
 	// Get total count
 	var total int
 	_ = h.db.GetContext(ctx, &total, `
-		SELECT COUNT(*) FROM everstack.agent_spawn_trees
-		WHERE tree_id = $1::uuid AND tenant_id = $2::uuid
-	`, qry.SessionID, qry.TenantID)
+		SELECT COUNT(*) FROM agent_spawn_trees
+		WHERE tree_id = $1::uuid
+	`, qry.SessionID)
 
 	return &SpawnTreeResult{Nodes: out, Total: total}, nil
 }

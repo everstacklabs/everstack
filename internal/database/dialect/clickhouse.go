@@ -16,5 +16,5 @@ func (ClickHouse) EnsureSchema(ctx context.Context, db *sqlx.DB) error {
 }
 
 func (ClickHouse) InsertEventQuery() string {
-	return `INSERT INTO everstack.events(stream, id, type, payload, created_at, payload_size_bytes, payload_hash, blob_id) VALUES (?,?,?,?,?,?,?,?)`
+	return `INSERT INTO events(tenant_id, stream, id, type, payload, created_at, payload_size_bytes, payload_hash, blob_id) VALUES (?,?,?,?,?,?,?,?,?)`
 }

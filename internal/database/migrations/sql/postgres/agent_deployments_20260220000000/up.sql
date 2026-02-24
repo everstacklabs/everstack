@@ -1,5 +1,5 @@
 -- Agent-as-API Deployments: versioned, published agent configs with own auth + limits
-CREATE TABLE IF NOT EXISTS everstack.agent_deployments (
+CREATE TABLE IF NOT EXISTS agent_deployments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL,
     agent_id UUID NOT NULL,
@@ -33,15 +33,15 @@ CREATE TABLE IF NOT EXISTS everstack.agent_deployments (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_agent_deployments_agent ON everstack.agent_deployments(agent_id);
-CREATE INDEX idx_agent_deployments_active ON everstack.agent_deployments(agent_id, status) WHERE status = 'active';
-CREATE UNIQUE INDEX idx_agent_deployments_version ON everstack.agent_deployments(agent_id, version);
+CREATE INDEX idx_agent_deployments_agent ON agent_deployments(agent_id);
+CREATE INDEX idx_agent_deployments_active ON agent_deployments(agent_id, status) WHERE status = 'active';
+CREATE UNIQUE INDEX idx_agent_deployments_version ON agent_deployments(agent_id, version);
 
 -- Per-deployment API keys (separate from admin API keys)
-CREATE TABLE IF NOT EXISTS everstack.agent_deployment_keys (
+CREATE TABLE IF NOT EXISTS agent_deployment_keys (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL,
-    deployment_id UUID NOT NULL REFERENCES everstack.agent_deployments(id) ON DELETE CASCADE,
+    deployment_id UUID NOT NULL REFERENCES agent_deployments(id) ON DELETE CASCADE,
     key_hash VARCHAR(128) NOT NULL,
     key_prefix VARCHAR(12) NOT NULL,
     name VARCHAR(255),
@@ -51,11 +51,11 @@ CREATE TABLE IF NOT EXISTS everstack.agent_deployment_keys (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_deployment_keys_hash ON everstack.agent_deployment_keys(key_hash);
-CREATE INDEX idx_deployment_keys_deployment ON everstack.agent_deployment_keys(deployment_id);
+CREATE INDEX idx_deployment_keys_hash ON agent_deployment_keys(key_hash);
+CREATE INDEX idx_deployment_keys_deployment ON agent_deployment_keys(deployment_id);
 
 -- Invocation log (lightweight, for usage tracking + debugging)
-CREATE TABLE IF NOT EXISTS everstack.agent_deployment_invocations (
+CREATE TABLE IF NOT EXISTS agent_deployment_invocations (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL,
     deployment_id UUID NOT NULL,
@@ -75,5 +75,5 @@ CREATE TABLE IF NOT EXISTS everstack.agent_deployment_invocations (
     completed_at TIMESTAMPTZ
 );
 
-CREATE INDEX idx_invocations_deployment ON everstack.agent_deployment_invocations(deployment_id, created_at DESC);
-CREATE INDEX idx_invocations_tenant ON everstack.agent_deployment_invocations(tenant_id, created_at DESC);
+CREATE INDEX idx_invocations_deployment ON agent_deployment_invocations(deployment_id, created_at DESC);
+CREATE INDEX idx_invocations_tenant ON agent_deployment_invocations(tenant_id, created_at DESC);

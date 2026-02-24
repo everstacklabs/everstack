@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 )
@@ -33,7 +34,15 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 		return nil, fmt.Errorf("invalid query type for TraceByIDHandler")
 	}
 
-	sqlQuery := `
+	tenantID := database.TenantSchemaFromContext(ctx)
+	tenantFilter := ""
+	queryArgs := []interface{}{traceQuery.TraceID}
+	if tenantID != "" {
+		tenantFilter = "AND ResourceAttributes['tenant.id'] = ?"
+		queryArgs = append(queryArgs, tenantID)
+	}
+
+	sqlQuery := fmt.Sprintf(`
 		SELECT
 			TraceId,
 			SpanId,
@@ -46,12 +55,12 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 			StatusMessage,
 			SpanAttributes,
 			ResourceAttributes
-		FROM everstack.otel_traces
-		WHERE TraceId = ?
+		FROM otel_traces
+		WHERE TraceId = ? %s
 		ORDER BY Timestamp ASC
-	`
+	`, tenantFilter)
 
-	rows, err := h.conn.Query(ctx, sqlQuery, traceQuery.TraceID)
+	rows, err := h.conn.Query(ctx, sqlQuery, queryArgs...)
 	if err != nil {
 		logger.WithFields(
 			"trace_id", traceQuery.TraceID,
@@ -120,9 +129,14 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	whereConditions := []string{} // Aggregate all spans per trace
 	args := []interface{}{}
 
-	if listQuery.TenantID != "" {
+	// Use tenant from context if not explicitly set in the query
+	tenantID := listQuery.TenantID
+	if tenantID == "" {
+		tenantID = database.TenantSchemaFromContext(ctx)
+	}
+	if tenantID != "" {
 		whereConditions = append(whereConditions, "ResourceAttributes['tenant.id'] = ?")
-		args = append(args, listQuery.TenantID)
+		args = append(args, tenantID)
 	}
 
 	if !listQuery.StartTime.IsZero() {
@@ -148,18 +162,18 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	if listQuery.CorrelationID != "" {
 		// Use subquery to find traces where ANY span has the correlation_id
 		// This is needed because correlation_id may only exist on specific spans (e.g., gateway span)
-		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM everstack.otel_traces WHERE SpanAttributes['correlation_id'] = ?)")
+		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE SpanAttributes['correlation_id'] = ?)")
 		args = append(args, listQuery.CorrelationID)
 	}
 
 	// Multi-dimension filters (P0.3)
 	if listQuery.FilterUserID != "" {
-		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM everstack.otel_traces WHERE SpanAttributes['trace.user_id'] = ?)")
+		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE SpanAttributes['trace.user_id'] = ?)")
 		args = append(args, listQuery.FilterUserID)
 	}
 
 	if listQuery.FilterSessionID != "" {
-		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM everstack.otel_traces WHERE SpanAttributes['trace.session_id'] = ?)")
+		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE SpanAttributes['trace.session_id'] = ?)")
 		args = append(args, listQuery.FilterSessionID)
 	}
 
@@ -231,7 +245,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
-		FROM everstack.otel_traces
+		FROM otel_traces
 		WHERE %s
 		GROUP BY TraceId
 		%s
@@ -374,7 +388,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
-		FROM everstack.otel_traces
+		FROM otel_traces
 		WHERE TraceId = ?
 		GROUP BY TraceId
 	`
@@ -449,7 +463,15 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 	}
 
 	// First, get all spans for the trace from otel_traces (includes events)
-	sqlQuery := `
+	treeTenantID := database.TenantSchemaFromContext(ctx)
+	treeTenantFilter := ""
+	treeArgs := []interface{}{treeQuery.TraceID}
+	if treeTenantID != "" {
+		treeTenantFilter = "AND ResourceAttributes['tenant.id'] = ?"
+		treeArgs = append(treeArgs, treeTenantID)
+	}
+
+	sqlQuery := fmt.Sprintf(`
 		SELECT
 			TraceId,
 			SpanId,
@@ -465,12 +487,12 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 			Events.Timestamp as EventTimestamps,
 			Events.Name as EventNames,
 			Events.Attributes as EventAttributes
-		FROM everstack.otel_traces
-		WHERE TraceId = ?
+		FROM otel_traces
+		WHERE TraceId = ? %s
 		ORDER BY Timestamp ASC
-	`
+	`, treeTenantFilter)
 
-	rows, err := h.conn.Query(ctx, sqlQuery, treeQuery.TraceID)
+	rows, err := h.conn.Query(ctx, sqlQuery, treeArgs...)
 	if err != nil {
 		logger.WithFields(
 			"trace_id", treeQuery.TraceID,
@@ -603,9 +625,14 @@ func (h *TraceStatsHandler) Handle(ctx context.Context, q query.Query) (interfac
 	whereConditions := []string{"1=1"}
 	args := []interface{}{}
 
-	if statsQuery.TenantID != "" {
+	// Use tenant from context if not explicitly set in the query
+	statsTenantID := statsQuery.TenantID
+	if statsTenantID == "" {
+		statsTenantID = database.TenantSchemaFromContext(ctx)
+	}
+	if statsTenantID != "" {
 		whereConditions = append(whereConditions, "TenantID = ?")
-		args = append(args, statsQuery.TenantID)
+		args = append(args, statsTenantID)
 	}
 
 	if !statsQuery.StartTime.IsZero() {
@@ -628,7 +655,7 @@ func (h *TraceStatsHandler) Handle(ctx context.Context, q query.Query) (interfac
 			sum(ErrorCount) / count(DISTINCT TraceId) as error_rate,
 			sum(SpanCount) as total_spans,
 			sum(SpanCount) / count(DISTINCT TraceId) as avg_spans_per_trace
-		FROM everstack.trace_summary
+		FROM trace_summary
 		WHERE %s
 		GROUP BY period, TenantID
 		ORDER BY period DESC

@@ -6,13 +6,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands/provider"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	"github.com/everstacklabs/everstack/internal/events"
 	providerEvents "github.com/everstacklabs/everstack/internal/events/provider"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
 )
 
 // Handler handles provider-related commands
@@ -20,6 +20,16 @@ type Handler struct {
 	repo       *provider_config.Repository
 	apiKeyRepo provider_api_keys.Repository
 	eventBus   events.Bus
+}
+
+func isMaskedKeyPlaceholder(key string) bool {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return false
+	}
+	// Treat masked UI placeholders as "no new key provided".
+	// Real API keys should never contain '*' characters.
+	return strings.Contains(trimmed, "*")
 }
 
 // NewHandler creates a new provider command handler
@@ -50,8 +60,9 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 
 	// Determine API key to use (stored as plaintext)
 	var apiKey string
-	if cmd.APIKey != "" {
-		apiKey = cmd.APIKey
+	inputKey := strings.TrimSpace(cmd.APIKey)
+	if inputKey != "" && !isMaskedKeyPlaceholder(inputKey) {
+		apiKey = inputKey
 	} else if existingConfig != nil {
 		apiKey = existingConfig.APIKeyEncrypted
 	} else {
@@ -145,7 +156,8 @@ func (h *Handler) HandleAddProviderAPIKey(ctx context.Context, cmd provider.AddP
 	if cmd.KeyName == "" {
 		return nil, fmt.Errorf("key_name is required")
 	}
-	if cmd.APIKey == "" {
+	inputKey := strings.TrimSpace(cmd.APIKey)
+	if inputKey == "" || isMaskedKeyPlaceholder(inputKey) {
 		return nil, fmt.Errorf("api_key is required")
 	}
 	if cmd.Weight <= 0 {
@@ -157,7 +169,7 @@ func (h *Handler) HandleAddProviderAPIKey(ctx context.Context, cmd provider.AddP
 		ID:               uuid.New().String(),
 		ProviderConfigID: cmd.ProviderConfigID,
 		KeyName:          cmd.KeyName,
-		KeyEncrypted:     cmd.APIKey, // Actually plaintext (field name is legacy)
+		KeyEncrypted:     inputKey, // Actually plaintext (field name is legacy)
 		Weight:           cmd.Weight,
 		IsActive:         true,
 		RateLimitData:    make(map[string]interface{}),

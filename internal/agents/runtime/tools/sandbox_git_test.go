@@ -13,7 +13,7 @@ func TestSameGitHubRepo(t *testing.T) {
 		{a: "everstacklabs/model-catalog", b: "everstacklabs/model-catalog", same: true},
 		{a: "https://github.com/everstacklabs/model-catalog", b: "everstacklabs/model-catalog", same: true},
 		{a: "https://github.com/everstacklabs/model-catalog.git", b: "git@github.com:everstacklabs/model-catalog.git", same: true},
-		{a: "EverstackLabs/Model-Catalog", b: "everstacklabs/model-catalog", same: true},
+		{a: "everstacklabs/Model-Catalog", b: "everstacklabs/model-catalog", same: true},
 		{a: "modelcontextprotocol/model-catalog", b: "everstacklabs/model-catalog", same: false},
 	}
 

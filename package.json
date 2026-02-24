@@ -20,6 +20,17 @@
     "tsup": "^8.5.0",
     "turbo": "^2.5.8"
   },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@bufbuild/buf",
+      "@parcel/watcher",
+      "@tailwindcss/oxide",
+      "esbuild",
+      "msw",
+      "oxc-resolver",
+      "unrs-resolver"
+    ]
+  },
   "packageManager": "pnpm@10.5.2",
   "engines": {
     "node": ">=20"

@@ -340,7 +340,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 	nodeID := uuid.New().String()
 	if h.DB != nil {
 		_, err := h.DB.ExecContext(ctx, `
-			INSERT INTO everstack.agent_spawn_trees
+			INSERT INTO agent_spawn_trees
 				(id, tree_id, parent_node_id, agent_id, depth, status, task, tenant_id)
 			VALUES ($1, $2::uuid, $3, $4, $5, 'running', $6, $7::uuid)
 		`, nodeID, h.Tracker.TreeID, nilIfEmpty(h.Tracker.ParentNodeID), nilIfEmptyStr(agentID),
@@ -573,7 +573,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		// Update spawn node as failed
 		if h.DB != nil {
 			_, dbErr := h.DB.ExecContext(ctx, `
-				UPDATE everstack.agent_spawn_trees
+				UPDATE agent_spawn_trees
 				SET status = 'failed', result = $1, completed_at = NOW()
 				WHERE id = $2
 			`, truncateStr(err.Error(), 2000), nodeID)
@@ -603,7 +603,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 	// Update spawn node as completed with results and token usage
 	if h.DB != nil {
 		_, dbErr := h.DB.ExecContext(ctx, `
-			UPDATE everstack.agent_spawn_trees
+			UPDATE agent_spawn_trees
 			SET status = 'completed',
 				result = $1,
 				prompt_tokens = $2,

@@ -1,6 +1,6 @@
-CREATE TABLE IF NOT EXISTS everstack.workflow_executions (
+CREATE TABLE IF NOT EXISTS workflow_executions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    workflow_id UUID NOT NULL REFERENCES everstack.workflows(id) ON DELETE CASCADE,
+    workflow_id UUID NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
     tenant_id UUID NOT NULL,
     correlation_id VARCHAR(255) NOT NULL,
     trigger_type VARCHAR(50) NOT NULL DEFAULT 'manual',   -- manual | webhook | schedule | replay
@@ -23,8 +23,8 @@ CREATE TABLE IF NOT EXISTS everstack.workflow_executions (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_workflow_executions_tenant_id ON everstack.workflow_executions(tenant_id);
-CREATE INDEX idx_workflow_executions_workflow_id ON everstack.workflow_executions(workflow_id);
-CREATE INDEX idx_workflow_executions_correlation_id ON everstack.workflow_executions(correlation_id);
-CREATE INDEX idx_workflow_executions_status ON everstack.workflow_executions(status);
-CREATE INDEX idx_workflow_executions_started_at ON everstack.workflow_executions(started_at DESC);
+CREATE INDEX idx_workflow_executions_tenant_id ON workflow_executions(tenant_id);
+CREATE INDEX idx_workflow_executions_workflow_id ON workflow_executions(workflow_id);
+CREATE INDEX idx_workflow_executions_correlation_id ON workflow_executions(correlation_id);
+CREATE INDEX idx_workflow_executions_status ON workflow_executions(status);
+CREATE INDEX idx_workflow_executions_started_at ON workflow_executions(started_at DESC);

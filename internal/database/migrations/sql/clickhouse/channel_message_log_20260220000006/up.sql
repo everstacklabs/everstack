@@ -1,6 +1,6 @@
 -- Channel message audit log (inbound/outbound messages)
 -- 30-day TTL by default, used for observability and debugging
-CREATE TABLE IF NOT EXISTS everstack.channel_message_log (
+CREATE TABLE IF NOT EXISTS channel_message_log (
     tenant_id String,
     channel_config_id String,
     session_id String,

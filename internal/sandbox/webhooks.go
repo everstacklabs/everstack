@@ -76,7 +76,7 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Look up webhook by path
 	var webhook SandboxWebhook
-	const q = `SELECT * FROM everstack.sandbox_webhooks WHERE path = $1 AND enabled = true`
+	const q = `SELECT * FROM sandbox_webhooks WHERE path = $1 AND enabled = true`
 	if err := db.GetContext(ctx, &webhook, q, path); err != nil {
 		http.Error(w, `{"error":"webhook not found"}`, http.StatusNotFound)
 		return
@@ -221,7 +221,7 @@ func (wr *WebhookRouter) recordTrigger(ctx context.Context, webhook SandboxWebho
 	headers, _ := json.Marshal(r.Header)
 
 	const triggerQ = `
-		INSERT INTO everstack.sandbox_triggers
+		INSERT INTO sandbox_triggers
 			(trigger_type, trigger_id, sandbox_id, status, error, duration_ms, webhook_method, webhook_headers, webhook_body)
 		VALUES ('webhook', $1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8)`
 
@@ -234,7 +234,7 @@ func (wr *WebhookRouter) recordTrigger(ctx context.Context, webhook SandboxWebho
 
 	// Update webhook stats
 	const updateQ = `
-		UPDATE everstack.sandbox_webhooks SET
+		UPDATE sandbox_webhooks SET
 			last_triggered_at = NOW(),
 			trigger_count = trigger_count + 1,
 			error_count = CASE WHEN $1 = '' THEN error_count ELSE error_count + 1 END,

@@ -78,8 +78,13 @@ type Server struct {
 	// Tool loop manager for serverless function execution
 	toolLoop *toolloop.LoopManager
 
+	activeProviderSchema   string
+	activeProviderLoadedAt time.Time
+
 	mu sync.RWMutex
 }
+
+const providerRefreshStaleness = 15 * time.Second
 
 // contextKey is a private type for context keys in this package.
 type contextKey string
@@ -216,11 +221,12 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 			providerRepo := providerRepoAny.(*provider_config.Repository)
 			apiKeyRepo := apiKeyRepoAny.(provider_api_keys.Repository)
 
-			// Check if DB has any configurations
+			// Seed when there are no usable provider configurations.
+			// Catalog sync can create placeholder rows (is_active=false, enabled_models=[]),
+			// so row count alone is not sufficient to decide.
 			configs, err := providerRepo.List(ctx)
-			if err == nil && len(configs) == 0 {
-				// DB is empty - seed from YAML
-				logger.Info("gateway: database is empty, seeding from YAML")
+			if err == nil && !hasUsableProviderConfig(configs) {
+				logger.Info("gateway: no usable provider configs found, seeding from YAML/catalog")
 				if err := s.seedDatabaseFromYAML(ctx, providerRepo, apiKeyRepo); err != nil {
 					logger.Warnf("gateway: failed to seed from YAML: %v", err)
 				}
@@ -252,6 +258,18 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 // CreateClassicServer builds the classic gRPC server backed by the same implementation.
 func CreateClassicServer(cfg *validator.GatewayConfig, features *validator.FeaturesConfig) gatewaypb.GatewayServiceServer {
 	return &GrpcServer{base: CreateServer(cfg, features)}
+}
+
+func hasUsableProviderConfig(configs []*provider_config.Configuration) bool {
+	for _, cfg := range configs {
+		if cfg == nil {
+			continue
+		}
+		if cfg.IsActive && len(cfg.EnabledModels) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
@@ -971,6 +989,48 @@ func (s *Server) GetRouter() *gw.Router {
 // GetRegistry returns the server's provider registry for fast-path warming.
 func (s *Server) GetRegistry() *gw.Registry {
 	return s.reg
+}
+
+func (s *Server) EnsureProvidersForRequest(ctx context.Context) error {
+	if s.ctx == nil {
+		return nil
+	}
+	sharedMode, _ := s.ctx.Value(contextkeys.SharedGatewayMode).(bool)
+	if !sharedMode {
+		return nil
+	}
+
+	if schema == "" {
+		return nil
+	}
+
+	s.mu.RLock()
+	alreadyLoaded := s.activeProviderSchema == schema && s.reg != nil && s.router != nil
+	freshEnough := alreadyLoaded && !s.activeProviderLoadedAt.IsZero() && time.Since(s.activeProviderLoadedAt) < providerRefreshStaleness
+	s.mu.RUnlock()
+	if freshEnough {
+		return nil
+	}
+
+	providerRepoAny := s.ctx.Value(contextkeys.ProviderRepo)
+	apiKeyRepoAny := s.ctx.Value(contextkeys.APIKeyRepo)
+	if providerRepoAny == nil || apiKeyRepoAny == nil {
+		return nil
+	}
+
+	providerRepo := providerRepoAny.(*provider_config.Repository)
+	apiKeyRepo := apiKeyRepoAny.(provider_api_keys.Repository)
+
+	if err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	s.activeProviderSchema = schema
+	s.activeProviderLoadedAt = time.Now()
+	s.mu.Unlock()
+
+	return nil
 }
 
 // recordUsageMetrics records request metrics to the license monitor if available.

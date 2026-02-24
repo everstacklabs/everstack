@@ -472,8 +472,8 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		return gw.ChatCompletionResponse{}, gw.ErrNotImplemented("chat_stream_unary")
 	}
 
-	// Route Responses API models (e.g. codex) to /v1/responses
-	if p.isResponsesModel(req.Model) {
+	// Route Responses API models or explicit api_type=responses to /v1/responses
+	if req.UseResponsesAPI || p.isResponsesModel(req.Model) {
 		return p.chatViaResponses(ctx, req)
 	}
 
@@ -666,8 +666,8 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		return fmt.Errorf("openai api key not provided")
 	}
 
-	// Route Responses API models (e.g. codex) to /v1/responses streaming
-	if p.isResponsesModel(req.Model) {
+	// Route Responses API models or explicit api_type=responses to /v1/responses streaming
+	if req.UseResponsesAPI || p.isResponsesModel(req.Model) {
 		return p.chatStreamViaResponses(ctx, req, onChunk)
 	}
 

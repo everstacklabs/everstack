@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 )
@@ -74,15 +75,17 @@ func (h *PerformanceBreakdownHandler) Handle(ctx context.Context, q query.Query)
 		return nil, fmt.Errorf("invalid query type for PerformanceBreakdownHandler")
 	}
 
+	tenantID := database.TenantSchemaFromContext(ctx)
+
 	// First, get total metrics for the trace
-	totalMetrics, err := h.queryTotalMetrics(ctx, breakdownQuery.TraceID)
+	totalMetrics, err := h.queryTotalMetrics(ctx, breakdownQuery.TraceID, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query total metrics: %w", err)
 	}
 
 	// If specific observation requested, return just that one
 	if breakdownQuery.ObservationID != "" {
-		entry, err := h.queryObservationMetrics(ctx, breakdownQuery.TraceID, breakdownQuery.ObservationID)
+		entry, err := h.queryObservationMetrics(ctx, breakdownQuery.TraceID, breakdownQuery.ObservationID, tenantID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to query observation metrics: %w", err)
 		}
@@ -101,14 +104,14 @@ func (h *PerformanceBreakdownHandler) Handle(ctx context.Context, q query.Query)
 	var entries []PerformanceEntry
 
 	if breakdownQuery.GroupByNode && breakdownQuery.GroupByType {
-		entries, err = h.queryGroupedByNodeAndType(ctx, breakdownQuery.TraceID)
+		entries, err = h.queryGroupedByNodeAndType(ctx, breakdownQuery.TraceID, tenantID)
 	} else if breakdownQuery.GroupByNode {
-		entries, err = h.queryGroupedByNode(ctx, breakdownQuery.TraceID)
+		entries, err = h.queryGroupedByNode(ctx, breakdownQuery.TraceID, tenantID)
 	} else if breakdownQuery.GroupByType {
-		entries, err = h.queryGroupedByType(ctx, breakdownQuery.TraceID)
+		entries, err = h.queryGroupedByType(ctx, breakdownQuery.TraceID, tenantID)
 	} else {
 		// Return all observations individually
-		entries, err = h.queryAllObservations(ctx, breakdownQuery.TraceID)
+		entries, err = h.queryAllObservations(ctx, breakdownQuery.TraceID, tenantID)
 	}
 
 	if err != nil {
@@ -128,8 +131,13 @@ func (h *PerformanceBreakdownHandler) Handle(ctx context.Context, q query.Query)
 	}, nil
 }
 
-func (h *PerformanceBreakdownHandler) queryTotalMetrics(ctx context.Context, traceID string) (*PerformanceMetricsData, error) {
-	sqlQuery := `
+func (h *PerformanceBreakdownHandler) queryTotalMetrics(ctx context.Context, traceID, tenantID string) (*PerformanceMetricsData, error) {
+	tenantFilter := ""
+	if tenantID != "" {
+		tenantFilter = "AND ResourceAttributes['tenant.id'] = ?"
+	}
+
+	sqlQuery := fmt.Sprintf(`
 		SELECT
 			sum(QueueTimeNs) as total_queue_time,
 			sum(ProcessingTimeNs) as total_processing_time,
@@ -140,11 +148,16 @@ func (h *PerformanceBreakdownHandler) queryTotalMetrics(ctx context.Context, tra
 			sum(LlmTimeToFirstTokenNs) as total_llm_ttft,
 			sum(LlmTimePerTokenNs) as total_llm_time_per_token,
 			sum(ProcessingTimeNs + NetworkLatencyNs + SerializationTimeNs + DbQueryTimeNs + CacheLookupTimeNs) as total_time
-		FROM everstack.otel_performance_metrics
-		WHERE TraceId = ?
-	`
+		FROM otel_performance_metrics
+		WHERE TraceId = ? %s
+	`, tenantFilter)
 
-	row := h.conn.QueryRow(ctx, sqlQuery, traceID)
+	args := []interface{}{traceID}
+	if tenantID != "" {
+		args = append(args, tenantID)
+	}
+
+	row := h.conn.QueryRow(ctx, sqlQuery, args...)
 
 	metrics := &PerformanceMetricsData{}
 	if err := row.Scan(
@@ -164,8 +177,13 @@ func (h *PerformanceBreakdownHandler) queryTotalMetrics(ctx context.Context, tra
 	return metrics, nil
 }
 
-func (h *PerformanceBreakdownHandler) queryObservationMetrics(ctx context.Context, traceID, observationID string) (*PerformanceEntry, error) {
-	sqlQuery := `
+func (h *PerformanceBreakdownHandler) queryObservationMetrics(ctx context.Context, traceID, observationID, tenantID string) (*PerformanceEntry, error) {
+	tenantFilter := ""
+	if tenantID != "" {
+		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+	}
+
+	sqlQuery := fmt.Sprintf(`
 		SELECT
 			t.NodeName,
 			t.ObservationType,
@@ -178,12 +196,17 @@ func (h *PerformanceBreakdownHandler) queryObservationMetrics(ctx context.Contex
 			pm.LlmTimeToFirstTokenNs,
 			pm.LlmTimePerTokenNs,
 			(pm.ProcessingTimeNs + pm.NetworkLatencyNs + pm.SerializationTimeNs + pm.DbQueryTimeNs + pm.CacheLookupTimeNs) as total_time
-		FROM everstack.otel_performance_metrics pm
-		INNER JOIN everstack.otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
-		WHERE pm.TraceId = ? AND pm.ObservationId = ?
-	`
+		FROM otel_performance_metrics pm
+		INNER JOIN otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
+		WHERE pm.TraceId = ? AND pm.ObservationId = ? %s
+	`, tenantFilter)
 
-	row := h.conn.QueryRow(ctx, sqlQuery, traceID, observationID)
+	args := []interface{}{traceID, observationID}
+	if tenantID != "" {
+		args = append(args, tenantID)
+	}
+
+	row := h.conn.QueryRow(ctx, sqlQuery, args...)
 
 	entry := &PerformanceEntry{
 		ObservationID: &observationID,
@@ -208,8 +231,13 @@ func (h *PerformanceBreakdownHandler) queryObservationMetrics(ctx context.Contex
 	return entry, nil
 }
 
-func (h *PerformanceBreakdownHandler) queryGroupedByNode(ctx context.Context, traceID string) ([]PerformanceEntry, error) {
-	sqlQuery := `
+func (h *PerformanceBreakdownHandler) queryGroupedByNode(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
+	tenantFilter := ""
+	if tenantID != "" {
+		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+	}
+
+	sqlQuery := fmt.Sprintf(`
 		SELECT
 			t.NodeName,
 			sum(pm.QueueTimeNs) as total_queue_time,
@@ -221,18 +249,28 @@ func (h *PerformanceBreakdownHandler) queryGroupedByNode(ctx context.Context, tr
 			sum(pm.LlmTimeToFirstTokenNs) as total_llm_ttft,
 			sum(pm.LlmTimePerTokenNs) as total_llm_time_per_token,
 			sum(pm.ProcessingTimeNs + pm.NetworkLatencyNs + pm.SerializationTimeNs + pm.DbQueryTimeNs + pm.CacheLookupTimeNs) as total_time
-		FROM everstack.otel_performance_metrics pm
-		INNER JOIN everstack.otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
-		WHERE pm.TraceId = ?
+		FROM otel_performance_metrics pm
+		INNER JOIN otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
+		WHERE pm.TraceId = ? %s
 		GROUP BY t.NodeName
 		ORDER BY total_time DESC
-	`
+	`, tenantFilter)
 
-	return h.queryGroupedMetrics(ctx, sqlQuery, traceID, true, false)
+	args := []interface{}{traceID}
+	if tenantID != "" {
+		args = append(args, tenantID)
+	}
+
+	return h.queryGroupedMetrics(ctx, sqlQuery, args, true, false)
 }
 
-func (h *PerformanceBreakdownHandler) queryGroupedByType(ctx context.Context, traceID string) ([]PerformanceEntry, error) {
-	sqlQuery := `
+func (h *PerformanceBreakdownHandler) queryGroupedByType(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
+	tenantFilter := ""
+	if tenantID != "" {
+		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+	}
+
+	sqlQuery := fmt.Sprintf(`
 		SELECT
 			t.ObservationType,
 			sum(pm.QueueTimeNs) as total_queue_time,
@@ -244,18 +282,28 @@ func (h *PerformanceBreakdownHandler) queryGroupedByType(ctx context.Context, tr
 			sum(pm.LlmTimeToFirstTokenNs) as total_llm_ttft,
 			sum(pm.LlmTimePerTokenNs) as total_llm_time_per_token,
 			sum(pm.ProcessingTimeNs + pm.NetworkLatencyNs + pm.SerializationTimeNs + pm.DbQueryTimeNs + pm.CacheLookupTimeNs) as total_time
-		FROM everstack.otel_performance_metrics pm
-		INNER JOIN everstack.otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
-		WHERE pm.TraceId = ?
+		FROM otel_performance_metrics pm
+		INNER JOIN otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
+		WHERE pm.TraceId = ? %s
 		GROUP BY t.ObservationType
 		ORDER BY total_time DESC
-	`
+	`, tenantFilter)
 
-	return h.queryGroupedMetrics(ctx, sqlQuery, traceID, false, true)
+	args := []interface{}{traceID}
+	if tenantID != "" {
+		args = append(args, tenantID)
+	}
+
+	return h.queryGroupedMetrics(ctx, sqlQuery, args, false, true)
 }
 
-func (h *PerformanceBreakdownHandler) queryGroupedByNodeAndType(ctx context.Context, traceID string) ([]PerformanceEntry, error) {
-	sqlQuery := `
+func (h *PerformanceBreakdownHandler) queryGroupedByNodeAndType(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
+	tenantFilter := ""
+	if tenantID != "" {
+		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+	}
+
+	sqlQuery := fmt.Sprintf(`
 		SELECT
 			t.NodeName,
 			t.ObservationType,
@@ -268,18 +316,23 @@ func (h *PerformanceBreakdownHandler) queryGroupedByNodeAndType(ctx context.Cont
 			sum(pm.LlmTimeToFirstTokenNs) as total_llm_ttft,
 			sum(pm.LlmTimePerTokenNs) as total_llm_time_per_token,
 			sum(pm.ProcessingTimeNs + pm.NetworkLatencyNs + pm.SerializationTimeNs + pm.DbQueryTimeNs + pm.CacheLookupTimeNs) as total_time
-		FROM everstack.otel_performance_metrics pm
-		INNER JOIN everstack.otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
-		WHERE pm.TraceId = ?
+		FROM otel_performance_metrics pm
+		INNER JOIN otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
+		WHERE pm.TraceId = ? %s
 		GROUP BY t.NodeName, t.ObservationType
 		ORDER BY total_time DESC
-	`
+	`, tenantFilter)
 
-	return h.queryGroupedMetrics(ctx, sqlQuery, traceID, true, true)
+	args := []interface{}{traceID}
+	if tenantID != "" {
+		args = append(args, tenantID)
+	}
+
+	return h.queryGroupedMetrics(ctx, sqlQuery, args, true, true)
 }
 
-func (h *PerformanceBreakdownHandler) queryGroupedMetrics(ctx context.Context, sqlQuery, traceID string, hasNode, hasType bool) ([]PerformanceEntry, error) {
-	rows, err := h.conn.Query(ctx, sqlQuery, traceID)
+func (h *PerformanceBreakdownHandler) queryGroupedMetrics(ctx context.Context, sqlQuery string, args []interface{}, hasNode, hasType bool) ([]PerformanceEntry, error) {
+	rows, err := h.conn.Query(ctx, sqlQuery, args...)
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("failed to query grouped metrics")
 		return nil, fmt.Errorf("failed to query grouped metrics: %w", err)
@@ -320,8 +373,13 @@ func (h *PerformanceBreakdownHandler) queryGroupedMetrics(ctx context.Context, s
 	return entries, rows.Err()
 }
 
-func (h *PerformanceBreakdownHandler) queryAllObservations(ctx context.Context, traceID string) ([]PerformanceEntry, error) {
-	sqlQuery := `
+func (h *PerformanceBreakdownHandler) queryAllObservations(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
+	tenantFilter := ""
+	if tenantID != "" {
+		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+	}
+
+	sqlQuery := fmt.Sprintf(`
 		SELECT
 			t.SpanId,
 			t.NodeName,
@@ -335,13 +393,18 @@ func (h *PerformanceBreakdownHandler) queryAllObservations(ctx context.Context, 
 			pm.LlmTimeToFirstTokenNs,
 			pm.LlmTimePerTokenNs,
 			(pm.ProcessingTimeNs + pm.NetworkLatencyNs + pm.SerializationTimeNs + pm.DbQueryTimeNs + pm.CacheLookupTimeNs) as total_time
-		FROM everstack.otel_performance_metrics pm
-		INNER JOIN everstack.otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
-		WHERE pm.TraceId = ?
+		FROM otel_performance_metrics pm
+		INNER JOIN otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
+		WHERE pm.TraceId = ? %s
 		ORDER BY total_time DESC
-	`
+	`, tenantFilter)
 
-	rows, err := h.conn.Query(ctx, sqlQuery, traceID)
+	args := []interface{}{traceID}
+	if tenantID != "" {
+		args = append(args, tenantID)
+	}
+
+	rows, err := h.conn.Query(ctx, sqlQuery, args...)
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("failed to query all observations")
 		return nil, fmt.Errorf("failed to query all observations: %w", err)

@@ -149,7 +149,7 @@ func (dm *DigestManager) GetBulletin(agentID string) string {
 	if dm.db != nil {
 		var content string
 		err := dm.db.QueryRow(
-			`SELECT content FROM everstack.agent_digests WHERE agent_id = $1 ORDER BY version DESC LIMIT 1`,
+			`SELECT content FROM agent_digests WHERE agent_id = $1 ORDER BY version DESC LIMIT 1`,
 			agentID,
 		).Scan(&content)
 		if err == nil && content != "" {
@@ -326,7 +326,7 @@ Synthesize a knowledge bulletin:`, w.config.MaxBulletinSize, memoryDump.String()
 	// Persist to DB
 	if w.db != nil {
 		_, dbErr := w.db.ExecContext(refreshCtx, `
-			INSERT INTO everstack.agent_digests (agent_id, tenant_id, content, version, memories_included, prompt_tokens, completion_tokens, total_tokens, created_at, updated_at)
+			INSERT INTO agent_digests (agent_id, tenant_id, content, version, memories_included, prompt_tokens, completion_tokens, total_tokens, created_at, updated_at)
 			VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, NOW(), NOW())
 			ON CONFLICT (agent_id, version) DO UPDATE SET content = $3, updated_at = NOW()
 		`, w.agentID, w.tenantID, content, version, len(memoryIDs),

@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.mcp_oauth_states;
+DROP TABLE IF EXISTS mcp_oauth_states;

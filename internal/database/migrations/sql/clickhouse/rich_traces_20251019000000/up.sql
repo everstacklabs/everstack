@@ -3,7 +3,7 @@
 
 -- OTEL Trace Scores table (for evaluation and quality metrics)
 -- Supports Langfuse score types: Numeric, Categorical, Boolean
-CREATE TABLE IF NOT EXISTS everstack.otel_trace_scores (
+CREATE TABLE IF NOT EXISTS otel_trace_scores (
     ScoreId String CODEC(ZSTD(1)),
     TraceId String CODEC(ZSTD(1)),
     ObservationId String CODEC(ZSTD(1)), -- Optional: can link to specific span
@@ -41,7 +41,7 @@ SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1;
 
 -- Enriched Trace View (materializes commonly queried trace attributes)
 -- Extracts session_id, user_id, tags, model info from attributes
-CREATE MATERIALIZED VIEW IF NOT EXISTS everstack.trace_details_view
+CREATE MATERIALIZED VIEW IF NOT EXISTS trace_details_view
 ENGINE = MergeTree()
 PARTITION BY toDate(Timestamp)
 ORDER BY (TraceId, Timestamp)
@@ -102,13 +102,13 @@ AS SELECT
     -- All attributes for fallback
     SpanAttributes,
     ResourceAttributes
-FROM everstack.otel_traces;
+FROM otel_traces;
 
 -- Add indexes to base traces table for common query patterns
 -- Note: These are added as ALTER statements for safety with existing data
-ALTER TABLE everstack.otel_traces ADD INDEX IF NOT EXISTS idx_user_id (SpanAttributes['trace.user_id']) TYPE bloom_filter(0.01) GRANULARITY 1;
-ALTER TABLE everstack.otel_traces ADD INDEX IF NOT EXISTS idx_session_id (SpanAttributes['trace.session_id']) TYPE bloom_filter(0.01) GRANULARITY 1;
-ALTER TABLE everstack.otel_traces ADD INDEX IF NOT EXISTS idx_model (SpanAttributes['llm.model']) TYPE bloom_filter(0.01) GRANULARITY 1;
-ALTER TABLE everstack.otel_traces ADD INDEX IF NOT EXISTS idx_observation_type (SpanAttributes['observation.type']) TYPE bloom_filter(0.01) GRANULARITY 1;
+ALTER TABLE otel_traces ADD INDEX IF NOT EXISTS idx_user_id (SpanAttributes['trace.user_id']) TYPE bloom_filter(0.01) GRANULARITY 1;
+ALTER TABLE otel_traces ADD INDEX IF NOT EXISTS idx_session_id (SpanAttributes['trace.session_id']) TYPE bloom_filter(0.01) GRANULARITY 1;
+ALTER TABLE otel_traces ADD INDEX IF NOT EXISTS idx_model (SpanAttributes['llm.model']) TYPE bloom_filter(0.01) GRANULARITY 1;
+ALTER TABLE otel_traces ADD INDEX IF NOT EXISTS idx_observation_type (SpanAttributes['observation.type']) TYPE bloom_filter(0.01) GRANULARITY 1;
 
 

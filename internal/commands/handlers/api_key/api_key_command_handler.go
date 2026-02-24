@@ -51,7 +51,7 @@ func (h *ApiKeyCommandHandler) handleCreate(ctx context.Context, cmd *CreateApiK
 
 	// compute hash
 	hashVal := chat.HashAPIKey(cmd.Plaintext)
-	if hv, ok := apikeylib.Hash(cmd.Plaintext); ok {
+	if hv, ok := apikeylib.HashFromContext(ctx, cmd.Plaintext); ok {
 		hashVal = hv
 	}
 	
@@ -65,6 +65,8 @@ func (h *ApiKeyCommandHandler) handleCreate(ctx context.Context, cmd *CreateApiK
 		"type":           cmd.Type,
 		"sensitive_id":   maskedKey,
 		"user_id":        cmd.UserID,
+		"org_id":         cmd.OrgID,
+		"instance_id":    cmd.InstanceID,
 		"created_at":     now.Format(time.RFC3339),
 		"updated_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,

@@ -1,5 +1,5 @@
 -- Agent knowledge digests (periodic bulletin synthesis)
-CREATE TABLE IF NOT EXISTS everstack.agent_digests (
+CREATE TABLE IF NOT EXISTS agent_digests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     agent_id VARCHAR(255) NOT NULL,
     tenant_id UUID NOT NULL,
@@ -13,6 +13,6 @@ CREATE TABLE IF NOT EXISTS everstack.agent_digests (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE UNIQUE INDEX idx_agent_digests_agent_version ON everstack.agent_digests (agent_id, version);
-CREATE INDEX idx_agent_digests_tenant ON everstack.agent_digests (tenant_id);
-CREATE INDEX idx_agent_digests_latest ON everstack.agent_digests (agent_id, version DESC);
+CREATE UNIQUE INDEX idx_agent_digests_agent_version ON agent_digests (agent_id, version);
+CREATE INDEX idx_agent_digests_tenant ON agent_digests (tenant_id);
+CREATE INDEX idx_agent_digests_latest ON agent_digests (agent_id, version DESC);

@@ -8,7 +8,7 @@
 -- 4. Clean separation of concerns: instance_states for activated instances,
 --    device_signing_keys for M2M authentication
 
-CREATE TABLE IF NOT EXISTS everstack.device_signing_keys (
+CREATE TABLE IF NOT EXISTS device_signing_keys (
     device_fingerprint_hash VARCHAR(64) PRIMARY KEY,  -- SHA256 hash of device fingerprint
     signing_key TEXT NOT NULL,                         -- Base64-encoded M2M signing key (32 bytes)
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
@@ -17,8 +17,8 @@ CREATE TABLE IF NOT EXISTS everstack.device_signing_keys (
 
 -- Index for efficient lookup during M2M token validation
 CREATE INDEX IF NOT EXISTS idx_device_signing_keys_updated 
-    ON everstack.device_signing_keys(updated_at);
+    ON device_signing_keys(updated_at);
 
-COMMENT ON TABLE everstack.device_signing_keys IS 'M2M signing keys synced from self-hosted gateways for authentication';
-COMMENT ON COLUMN everstack.device_signing_keys.device_fingerprint_hash IS 'SHA256 hash of device fingerprint (unique per machine)';
-COMMENT ON COLUMN everstack.device_signing_keys.signing_key IS 'Base64-encoded M2M signing key (32 bytes), synced from gateway on startup';
+COMMENT ON TABLE device_signing_keys IS 'M2M signing keys synced from self-hosted gateways for authentication';
+COMMENT ON COLUMN device_signing_keys.device_fingerprint_hash IS 'SHA256 hash of device fingerprint (unique per machine)';
+COMMENT ON COLUMN device_signing_keys.signing_key IS 'Base64-encoded M2M signing key (32 bytes), synced from gateway on startup';

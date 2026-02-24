@@ -58,17 +58,16 @@ func (s *Server) DiscoverTools(ctx context.Context, req *connect.Request[mcppb.D
 // ─── ListFederatedTools ─────────────────────────────────────────────
 
 func (s *Server) ListFederatedTools(ctx context.Context, req *connect.Request[mcppb.ListFederatedToolsRequest]) (*connect.Response[mcppb.ListFederatedToolsResponse], error) {
-	tenantID, err := s.resolveTenantID(ctx, req.Msg.TenantId)
-	if err != nil {
+	if _, err := s.resolveTenantID(ctx, req.Msg.TenantId); err != nil {
 		return nil, err
 	}
 
 	// Query from database for persistence across restarts
 	query := `SELECT t.id, t.server_id, t.name, t.description, t.input_schema, t.annotations, t.discovered_at, t.last_seen_at
-	          FROM everstack.mcp_server_tools t
-	          JOIN everstack.mcp_servers s ON s.id = t.server_id
-	          WHERE s.tenant_id = $1 AND s.deleted_at IS NULL AND s.enabled = true`
-	args := []interface{}{tenantID}
+	          FROM mcp_server_tools t
+	          JOIN mcp_servers s ON s.id = t.server_id
+	          WHERE s.deleted_at IS NULL AND s.enabled = true`
+	args := []interface{}{}
 
 	if len(req.Msg.ServerIds) > 0 {
 		// Filter by server IDs
@@ -193,7 +192,7 @@ func (s *Server) CallTool(ctx context.Context, req *connect.Request[mcppb.CallTo
 	// Persist call log
 	inputJSON := structToJSON(req.Msg.Arguments)
 	_, dbErr := s.db.ExecContext(ctx,
-		`INSERT INTO everstack.mcp_tool_calls (server_id, tool_name, tenant_id, status, input_args, output, latency_ms, error)
+		`INSERT INTO mcp_tool_calls (server_id, tool_name, tenant_id, status, input_args, output, latency_ms, error)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		mustParseInt64(req.Msg.ServerId), req.Msg.ToolName, tenantID, status, inputJSON, output, latencyMs, errMsg,
 	)

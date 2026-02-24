@@ -1,1 +1,1 @@
-ALTER TABLE everstack.workflow_executions DROP COLUMN IF EXISTS ledger;
+ALTER TABLE workflow_executions DROP COLUMN IF EXISTS ledger;

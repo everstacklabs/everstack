@@ -129,11 +129,11 @@ func (m *SandboxManager) warmKeepAliveSandboxes() {
 
 	const q = `
 		SELECT DISTINCT si.id, si.session_id, si.tenant_id, si.config
-		FROM everstack.sandbox_instances si
+		FROM sandbox_instances si
 		WHERE si.lifecycle_state IN ('running', 'stopped')
 		  AND (
-			EXISTS (SELECT 1 FROM everstack.sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.enabled AND w.auto_recreate)
-			OR EXISTS (SELECT 1 FROM everstack.sandbox_crons c WHERE c.sandbox_id = si.id AND c.enabled AND c.auto_recreate)
+			EXISTS (SELECT 1 FROM sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.enabled AND w.auto_recreate)
+			OR EXISTS (SELECT 1 FROM sandbox_crons c WHERE c.sandbox_id = si.id AND c.enabled AND c.auto_recreate)
 		  )`
 
 	var rows []triggerRow
@@ -203,7 +203,7 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 
 	const q = `
 		SELECT COALESCE(name, '') AS name, last_used_at, COALESCE(idle_retention_secs, 0) AS idle_retention_secs, COALESCE(keep_warm, false) AS keep_warm
-		FROM everstack.sandbox_instances
+		FROM sandbox_instances
 		WHERE id = $1`
 
 	m.mu.Lock()
@@ -1008,7 +1008,7 @@ func (m *SandboxManager) flushLastUsedTimestamps() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	const q = `UPDATE everstack.sandbox_instances SET last_used_at = $1 WHERE id = $2 AND status = 'running'`
+	const q = `UPDATE sandbox_instances SET last_used_at = $1 WHERE id = $2 AND status = 'running'`
 	for _, e := range entries {
 		if _, err := m.db.ExecContext(ctx, q, e.lastUsedAt, e.id); err != nil {
 			logger.WithFields("sandbox_id", e.id, "error", err.Error()).
@@ -1153,7 +1153,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 	}
 
 	const q = `
-		INSERT INTO everstack.sandbox_instances
+		INSERT INTO sandbox_instances
 			(id, session_id, tenant_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name,
 			 git_repo_url, git_branch, git_commit_sha, git_installation_id, keep_warm)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
@@ -1166,7 +1166,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 			idle_retention_secs = EXCLUDED.idle_retention_secs,
 			name                = CASE
 				WHEN EXCLUDED.name <> '' THEN EXCLUDED.name
-				ELSE everstack.sandbox_instances.name
+				ELSE sandbox_instances.name
 			END,
 			git_repo_url        = EXCLUDED.git_repo_url,
 			git_branch          = EXCLUDED.git_branch,
@@ -1233,7 +1233,7 @@ func (m *SandboxManager) markDestroyedWithReason(sandboxID string, destroyErr er
 	}
 
 	const q = `
-		UPDATE everstack.sandbox_instances
+		UPDATE sandbox_instances
 		SET status = $1, destroyed_at = NOW(), error = $2, destroy_reason = $3
 		WHERE id = $4`
 
@@ -1289,7 +1289,7 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 		Config []byte `db:"config"`
 		Image  string `db:"image"`
 	}
-	const q = `SELECT config, image FROM everstack.sandbox_instances WHERE id = $1`
+	const q = `SELECT config, image FROM sandbox_instances WHERE id = $1`
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
 		return nil, "", fmt.Errorf("sandbox instance not found: %w", err)
 	}
@@ -1416,10 +1416,10 @@ func (m *SandboxManager) hasActiveTriggers(sandboxID string) bool {
 	var count int
 	const q = `
 		SELECT COUNT(*) FROM (
-			SELECT 1 FROM everstack.sandbox_webhooks
+			SELECT 1 FROM sandbox_webhooks
 			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
 			UNION ALL
-			SELECT 1 FROM everstack.sandbox_crons
+			SELECT 1 FROM sandbox_crons
 			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
 		) t`
 	if err := m.db.GetContext(ctx, &count, q, sandboxID); err != nil {
@@ -1545,7 +1545,7 @@ func (m *SandboxManager) ListExposedPorts(ctx context.Context, sessionID string)
 	}
 
 	var mappings []PortMapping
-	const q = `SELECT * FROM everstack.sandbox_ports WHERE sandbox_id = $1 AND status = 'active' ORDER BY port`
+	const q = `SELECT * FROM sandbox_ports WHERE sandbox_id = $1 AND status = 'active' ORDER BY port`
 	if err := m.db.SelectContext(ctx, &mappings, q, inst.ID); err != nil {
 		return nil, fmt.Errorf("failed to list port mappings: %w", err)
 	}
@@ -1560,7 +1560,7 @@ func (m *SandboxManager) persistPortMapping(mapping *PortMapping) {
 	}
 
 	const q = `
-		INSERT INTO everstack.sandbox_ports
+		INSERT INTO sandbox_ports
 			(sandbox_id, session_id, tenant_id, port, protocol, subdomain, host_port, backend_target, status)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (sandbox_id, port) DO UPDATE SET
@@ -1585,7 +1585,7 @@ func (m *SandboxManager) closePortMapping(sandboxID string, port int) {
 		return
 	}
 
-	const q = `UPDATE everstack.sandbox_ports SET status = 'closed', closed_at = NOW() WHERE sandbox_id = $1 AND port = $2`
+	const q = `UPDATE sandbox_ports SET status = 'closed', closed_at = NOW() WHERE sandbox_id = $1 AND port = $2`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1603,7 +1603,7 @@ func (m *SandboxManager) closeAllPortMappings(sandboxID string) {
 		return
 	}
 
-	const q = `UPDATE everstack.sandbox_ports SET status = 'closed', closed_at = NOW() WHERE sandbox_id = $1 AND status = 'active'`
+	const q = `UPDATE sandbox_ports SET status = 'closed', closed_at = NOW() WHERE sandbox_id = $1 AND status = 'active'`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1622,7 +1622,7 @@ func (m *SandboxManager) closeStalePortMappings() {
 		return
 	}
 
-	const q = `UPDATE everstack.sandbox_ports SET status = 'closed', closed_at = NOW() WHERE status = 'active'`
+	const q = `UPDATE sandbox_ports SET status = 'closed', closed_at = NOW() WHERE status = 'active'`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1649,13 +1649,13 @@ func (m *SandboxManager) disableCronsWebhooks(sandboxID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	const cronQ = `UPDATE everstack.sandbox_crons SET enabled = false, updated_at = NOW() WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = false`
+	const cronQ = `UPDATE sandbox_crons SET enabled = false, updated_at = NOW() WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = false`
 	if _, err := m.db.ExecContext(ctx, cronQ, sandboxID); err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
 			Debug("sandbox_manager: failed to disable crons on destroy")
 	}
 
-	const webhookQ = `UPDATE everstack.sandbox_webhooks SET enabled = false, updated_at = NOW() WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = false`
+	const webhookQ = `UPDATE sandbox_webhooks SET enabled = false, updated_at = NOW() WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = false`
 	if _, err := m.db.ExecContext(ctx, webhookQ, sandboxID); err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
 			Debug("sandbox_manager: failed to disable webhooks on destroy")
@@ -1669,7 +1669,7 @@ func (m *SandboxManager) countActivePorts(sandboxID string) int {
 	}
 
 	var count int
-	const q = `SELECT COUNT(*) FROM everstack.sandbox_ports WHERE sandbox_id = $1 AND status = 'active'`
+	const q = `SELECT COUNT(*) FROM sandbox_ports WHERE sandbox_id = $1 AND status = 'active'`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1707,7 +1707,7 @@ func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string
 	}
 
 	var mapping PortMapping
-	const q = `SELECT * FROM everstack.sandbox_ports WHERE subdomain = $1 AND status = 'active'`
+	const q = `SELECT * FROM sandbox_ports WHERE subdomain = $1 AND status = 'active'`
 	if err := m.db.GetContext(ctx, &mapping, q, subdomain); err != nil {
 		return nil, fmt.Errorf("port mapping not found for subdomain %s: %w", subdomain, err)
 	}

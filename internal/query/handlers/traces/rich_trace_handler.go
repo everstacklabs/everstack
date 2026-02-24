@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 )
@@ -26,18 +27,30 @@ func NewRichTraceQueryHandler(db *sql.DB) *RichTraceQueryHandler {
 
 // GetTraceByID retrieves a single trace with all observations and scores
 func (h *RichTraceQueryHandler) GetTraceByID(ctx context.Context, traceID string) (*EverstackTrace, error) {
+	tenantID := database.TenantSchemaFromContext(ctx)
+
+	tenantFilter := ""
+	if tenantID != "" {
+		tenantFilter = "AND ResourceAttributes['tenant.id'] = ?"
+	}
+
 	// Query all spans for this trace
-	query := `
-		SELECT 
+	query := fmt.Sprintf(`
+		SELECT
 			Timestamp, TraceId, SpanId, ParentSpanId, SpanName, SpanKind,
 			ServiceName, toInt64(Duration) as Duration, StatusCode, StatusMessage,
 			SpanAttributes, ResourceAttributes
-		FROM everstack.otel_traces
-		WHERE TraceId = ?
+		FROM otel_traces
+		WHERE TraceId = ? %s
 		ORDER BY Timestamp ASC
-	`
+	`, tenantFilter)
 
-	rows, err := h.db.QueryContext(ctx, query, traceID)
+	queryArgs := []interface{}{traceID}
+	if tenantID != "" {
+		queryArgs = append(queryArgs, tenantID)
+	}
+
+	rows, err := h.db.QueryContext(ctx, query, queryArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query traces: %w", err)
 	}
@@ -89,17 +102,24 @@ func (h *RichTraceQueryHandler) GetTraceByID(ctx context.Context, traceID string
 
 // ListTraces retrieves traces with filtering
 func (h *RichTraceQueryHandler) ListTraces(ctx context.Context, filter TraceFilter) ([]EverstackTrace, error) {
+	tenantID := database.TenantSchemaFromContext(ctx)
+
 	queryBuilder := strings.Builder{}
 	queryBuilder.WriteString(`
-		SELECT 
+		SELECT
 			Timestamp, TraceId, SpanId, ParentSpanId, SpanName, SpanKind,
 			ServiceName, toInt64(Duration) as Duration, StatusCode, StatusMessage,
 			SpanAttributes, ResourceAttributes
-		FROM everstack.otel_traces
+		FROM otel_traces
 		WHERE 1=1
 	`)
 
 	args := make([]interface{}, 0)
+
+	if tenantID != "" {
+		queryBuilder.WriteString(" AND ResourceAttributes['tenant.id'] = ?")
+		args = append(args, tenantID)
+	}
 
 	// Apply filters
 	if len(filter.TraceIDs) > 0 {

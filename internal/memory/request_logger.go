@@ -41,7 +41,7 @@ func (l *RequestLogger) Log(entry RequestLog) {
 		defer cancel()
 
 		_, err := l.db.ExecContext(ctx,
-			`INSERT INTO everstack.memory_request_log
+			`INSERT INTO memory_request_log
 				(tenant_id, collection_id, collection_name, operation, caller_type, caller_id, trace_id, span_id, latency_ms, result_count, chunk_count, error_message)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 			nilIfEmpty(entry.TenantID),

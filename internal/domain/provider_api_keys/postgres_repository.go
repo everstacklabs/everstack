@@ -40,7 +40,7 @@ func (r *PostgresRepository) ListByProviderConfig(ctx context.Context, providerC
 	query := `
 		SELECT id, provider_config_id, key_name, key_encrypted, weight, is_active, 
 		       COALESCE(source, 'manual') as source, rate_limit_tracking, created_at, updated_at
-		FROM everstack.provider_api_keys
+		FROM provider_api_keys
 		WHERE provider_config_id = $1
 		ORDER BY weight DESC, created_at ASC
 	`
@@ -78,7 +78,7 @@ func (r *PostgresRepository) Create(ctx context.Context, key *ProviderAPIKey) er
 	}
 
 	query := `
-		INSERT INTO everstack.provider_api_keys 
+		INSERT INTO provider_api_keys 
 		(id, provider_config_id, key_name, key_encrypted, weight, is_active, source, rate_limit_tracking, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	`
@@ -112,7 +112,7 @@ func (r *PostgresRepository) Update(ctx context.Context, key *ProviderAPIKey) er
 	}
 
 	query := `
-		UPDATE everstack.provider_api_keys
+		UPDATE provider_api_keys
 		SET key_name = $2, key_encrypted = $3, weight = $4, is_active = $5, 
 		    rate_limit_tracking = $6, updated_at = $7
 		WHERE id = $1
@@ -146,7 +146,7 @@ func (r *PostgresRepository) Update(ctx context.Context, key *ProviderAPIKey) er
 
 // Delete deletes an API key by ID
 func (r *PostgresRepository) Delete(ctx context.Context, id string) error {
-	query := `DELETE FROM everstack.provider_api_keys WHERE id = $1`
+	query := `DELETE FROM provider_api_keys WHERE id = $1`
 
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
@@ -173,7 +173,7 @@ func (r *PostgresRepository) UpdateRateLimitData(ctx context.Context, keyID stri
 	}
 
 	query := `
-		UPDATE everstack.provider_api_keys
+		UPDATE provider_api_keys
 		SET rate_limit_tracking = $2, updated_at = $3
 		WHERE id = $1
 	`
@@ -200,7 +200,7 @@ func (r *PostgresRepository) GetByID(ctx context.Context, id string) (*ProviderA
 	query := `
 		SELECT id, provider_config_id, key_name, key_encrypted, weight, is_active, 
 		       COALESCE(source, 'manual') as source, rate_limit_tracking, created_at, updated_at
-		FROM everstack.provider_api_keys
+		FROM provider_api_keys
 		WHERE id = $1
 	`
 
@@ -275,7 +275,7 @@ func (r *PostgresRepository) fromDB(dbKey *dbProviderAPIKey) (*ProviderAPIKey, e
 func (r *PostgresRepository) UpsertConfigKey(ctx context.Context, key *ProviderAPIKey) error {
 	// Upsert: update if exists with same provider_config_id and source='config', otherwise insert
 	query := `
-		INSERT INTO everstack.provider_api_keys 
+		INSERT INTO provider_api_keys 
 		(id, provider_config_id, key_name, key_encrypted, weight, is_active, source, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, 'config', $7, $8)
 		ON CONFLICT (provider_config_id, key_name) 
@@ -284,7 +284,7 @@ func (r *PostgresRepository) UpsertConfigKey(ctx context.Context, key *ProviderA
 			weight = EXCLUDED.weight,
 			is_active = EXCLUDED.is_active,
 			updated_at = EXCLUDED.updated_at
-		WHERE everstack.provider_api_keys.source = 'config'
+		WHERE provider_api_keys.source = 'config'
 		RETURNING id, created_at, updated_at
 	`
 
@@ -323,7 +323,7 @@ func (r *PostgresRepository) UpsertConfigKey(ctx context.Context, key *ProviderA
 // DeactivateConfigKeys marks all config-sourced keys as inactive for a provider
 func (r *PostgresRepository) DeactivateConfigKeys(ctx context.Context, providerConfigID string) error {
 	query := `
-		UPDATE everstack.provider_api_keys
+		UPDATE provider_api_keys
 		SET is_active = false, updated_at = $1
 		WHERE provider_config_id = $2 AND source = 'config'
 	`

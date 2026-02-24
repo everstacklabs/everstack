@@ -13,10 +13,10 @@ import (
 
 // buildPortURL constructs the subdomain URL for an exposed sandbox port.
 // All traffic is routed through the SandboxProxy. If no base domain is
-// configured, defaults to everstack.localhost.
+// configured, defaults to localhost.
 func buildPortURL(baseDomain string, tlsEnabled bool, listenPort string, subdomain string) string {
 	if baseDomain == "" {
-		baseDomain = "everstack.localhost"
+		baseDomain = "localhost"
 	}
 
 	scheme := "http"

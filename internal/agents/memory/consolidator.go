@@ -69,7 +69,7 @@ func (c *Consolidator) Stop() {
 // RunAll runs consolidation for all agents that have active memories.
 func (c *Consolidator) RunAll(ctx context.Context) error {
 	rows, err := c.db.QueryxContext(ctx,
-		`SELECT DISTINCT agent_id, tenant_id FROM everstack.agent_memories WHERE is_active = TRUE`,
+		`SELECT DISTINCT agent_id, tenant_id FROM agent_memories WHERE is_active = TRUE`,
 	)
 	if err != nil {
 		return fmt.Errorf("list agents with memories: %w", err)
@@ -147,7 +147,7 @@ func (c *Consolidator) mergeDuplicateFacts(ctx context.Context, agentID string) 
 	// Find fact_keys with multiple active entries
 	rows, err := c.db.QueryxContext(ctx,
 		`SELECT fact_key, COUNT(*) as cnt
-		 FROM everstack.agent_memories
+		 FROM agent_memories
 		 WHERE agent_id = $1 AND is_active = TRUE AND memory_type = 'fact' AND fact_key IS NOT NULL
 		 GROUP BY fact_key
 		 HAVING COUNT(*) > 1`,
@@ -357,7 +357,7 @@ func (c *Consolidator) createRun(ctx context.Context, agentID, tenantID string) 
 	}
 
 	const q = `
-		INSERT INTO everstack.agent_memory_consolidation_runs (tenant_id, agent_id, status, started_at)
+		INSERT INTO agent_memory_consolidation_runs (tenant_id, agent_id, status, started_at)
 		VALUES ($1, $2, $3, $4)
 		RETURNING id`
 
@@ -380,7 +380,7 @@ func (c *Consolidator) completeRun(ctx context.Context, runID string, processed,
 	}
 
 	_, err := c.db.ExecContext(ctx,
-		`UPDATE everstack.agent_memory_consolidation_runs
+		`UPDATE agent_memory_consolidation_runs
 		 SET status = $1, memories_processed = $2, memories_merged = $3, completed_at = $4, error = $5
 		 WHERE id = $6`,
 		status, processed, merged, now, errStr, runID,

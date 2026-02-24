@@ -44,4 +44,13 @@ const (
 	ToolLoopEnabled
 	// IsolationAvailable stores whether Docker isolation backend is available for isolated functions.
 	IsolationAvailable
+	// APIKeyHashSecretKey stores a per-tenant HMAC secret for API key hashing.
+	APIKeyHashSecretKey
+	// SharedGatewayMode marks the gateway as running in shared (multi-tenant) mode.
+	// When true, handlers should treat the instance as managed/cloud.
+	SharedGatewayMode
+	// TenantAuthenticated marks a request as already authenticated by the
+	// tenant middleware (cloud session validated). The API key interceptor
+	// should skip its own auth check when this is set.
+	TenantAuthenticated
 )

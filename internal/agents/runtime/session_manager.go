@@ -11,10 +11,21 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/redis/go-redis/v9"
 )
+
+// bgCtxForTenant creates a background context with the tenant schema injected
+// so that DB operations route to the correct Postgres schema.
+func bgCtxForTenant(tenantID string) context.Context {
+	ctx := context.Background()
+	if tenantID != "" {
+		ctx = database.WithTenantSchema(ctx, tenantID)
+	}
+	return ctx
+}
 
 // approvalGate tracks an in-memory approval wait for a single review.
 type approvalGate struct {
@@ -123,7 +134,7 @@ func (m *SessionManager) startupSweep() {
 
 	// Expire any reviews still marked pending (previous process died)
 	res, err := m.db.ExecContext(ctx,
-		`UPDATE everstack.agent_approval_reviews
+		`UPDATE agent_approval_reviews
 		 SET status = 'expired', resolution_reason = 'process_restart', resolved_at = NOW()
 		 WHERE status = 'pending'`)
 	if err != nil {
@@ -134,7 +145,7 @@ func (m *SessionManager) startupSweep() {
 
 	// Fail any sessions stuck in waiting_for_approval or waiting_for_user_input
 	res, err = m.db.ExecContext(ctx,
-		`UPDATE everstack.agent_sessions
+		`UPDATE agent_sessions
 		 SET status = 'failed'
 		 WHERE status IN ('waiting_for_approval', 'waiting_for_user_input')`)
 	if err != nil {
@@ -182,7 +193,7 @@ func (m *SessionManager) reapExpiredReviews() {
 	}
 
 	rows, err := m.db.QueryxContext(ctx,
-		`UPDATE everstack.agent_approval_reviews
+		`UPDATE agent_approval_reviews
 		 SET status = 'expired', resolution_reason = 'timeout', resolved_at = NOW()
 		 WHERE status = 'pending' AND expires_at < NOW()
 		 RETURNING id, session_id, default_action`)
@@ -231,6 +242,7 @@ func (m *SessionManager) reapExpiredReviews() {
 // can wire event sinks BEFORE the goroutine starts emitting events.
 // After adding sinks, the caller MUST call LaunchSession to start execution.
 func (m *SessionManager) PrepareSession(
+	ctx context.Context,
 	sessionID, agentID, tenantID string,
 	input *LoopInput,
 	config SessionRunnerConfig,
@@ -258,6 +270,11 @@ func (m *SessionManager) PrepareSession(
 	// Create runner but do NOT start it yet
 	runner := NewSessionRunner(sessionID, agentID, tenantID, loop, emitter, config.InitialState, config)
 
+	// Capture the tenant schema from the request context so background
+	// goroutines can create correctly-scoped DB contexts after the
+	// original request context is gone.
+	runner.tenantSchema = database.TenantSchemaFromContext(ctx)
+
 	// Wire HITL approval channels if configured
 	if input.HITLConfig != nil {
 		approvalCh := make(chan ApprovalRequest, 1)
@@ -283,8 +300,8 @@ func (m *SessionManager) PrepareSession(
 
 	// Tag the session row with this instance and register in the router.
 	if m.db != nil {
-		if _, err := m.db.ExecContext(context.Background(),
-			`UPDATE everstack.agent_sessions SET instance_id = $1, heartbeat_at = NOW() WHERE id = $2`,
+		if _, err := m.db.ExecContext(bgCtxForTenant(runner.tenantSchema),
+			`UPDATE agent_sessions SET instance_id = $1, heartbeat_at = NOW() WHERE id = $2`,
 			m.instanceID, sessionID); err != nil {
 			logger.WithFields("session_id", sessionID, "error", err.Error()).
 				Warn("session_manager: failed to set instance_id on session")
@@ -362,9 +379,9 @@ func (m *SessionManager) LaunchSession(ctx context.Context, sessionID string, in
 				// Normal turn completion (stop, end_turn) — session can continue
 				newStatus = "waiting_for_input"
 			}
-			dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			dbCtx, dbCancel := context.WithTimeout(bgCtxForTenant(runner.tenantSchema), 5*time.Second)
 			if _, err := m.db.ExecContext(dbCtx,
-				`UPDATE everstack.agent_sessions SET status = $1, updated_at = NOW() WHERE id = $2`,
+				`UPDATE agent_sessions SET status = $1, updated_at = NOW() WHERE id = $2`,
 				newStatus, sessionID); err != nil {
 				logger.WithFields("session_id", sessionID, "status", newStatus, "error", err.Error()).
 					Warn("session_manager: failed to update session status after turn")
@@ -397,7 +414,7 @@ func (m *SessionManager) StartSession(
 	input *LoopInput,
 	config SessionRunnerConfig,
 ) (*Emitter, error) {
-	emitter, err := m.PrepareSession(sessionID, agentID, tenantID, input, config)
+	emitter, err := m.PrepareSession(ctx, sessionID, agentID, tenantID, input, config)
 	if err != nil {
 		return nil, err
 	}
@@ -574,7 +591,7 @@ func (m *SessionManager) GracefulShutdown(ctx context.Context) error {
 		expCtx, expCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer expCancel()
 		if _, err := m.db.ExecContext(expCtx,
-			`UPDATE everstack.agent_approval_reviews
+			`UPDATE agent_approval_reviews
 			 SET status = 'cancelled', resolution_reason = 'shutdown', resolved_at = NOW()
 			 WHERE status = 'pending'`); err != nil {
 			logger.WithError(err).Warn("session_manager: failed to cancel pending reviews on shutdown")
@@ -674,7 +691,7 @@ func (m *SessionManager) handleApprovalRequest(ctx context.Context, req Approval
 	// Update session status to waiting_for_approval
 	if m.db != nil {
 		if _, err := m.db.ExecContext(ctx,
-			`UPDATE everstack.agent_sessions SET status = 'waiting_for_approval' WHERE id = $1`,
+			`UPDATE agent_sessions SET status = 'waiting_for_approval' WHERE id = $1`,
 			req.SessionID); err != nil {
 			logger.WithFields(
 				"session_id", req.SessionID,
@@ -714,10 +731,10 @@ func (m *SessionManager) handleApprovalRequest(ctx context.Context, req Approval
 
 			// Update session status back to running
 			if m.db != nil {
-				dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				dbCtx, dbCancel := context.WithTimeout(bgCtxForTenant(runner.tenantSchema), 5*time.Second)
 				defer dbCancel()
 				if _, err := m.db.ExecContext(dbCtx,
-					`UPDATE everstack.agent_sessions SET status = 'running' WHERE id = $1 AND status = 'waiting_for_approval'`,
+					`UPDATE agent_sessions SET status = 'running' WHERE id = $1 AND status = 'waiting_for_approval'`,
 					req.SessionID); err != nil {
 					logger.WithFields("session_id", req.SessionID, "error", err.Error()).
 						Warn("session_manager: failed to update session status back to running")
@@ -753,7 +770,7 @@ func (m *SessionManager) SubmitReview(ctx context.Context, reviewID string, deci
 	}
 
 	res, err := m.db.ExecContext(ctx,
-		`UPDATE everstack.agent_approval_reviews
+		`UPDATE agent_approval_reviews
 		 SET status = $2, decisions = $3, resolved_at = NOW(),
 		     resolved_by = $4, resolution_reason = $5
 		 WHERE id = $1 AND status = 'pending'`,
@@ -790,7 +807,7 @@ func (m *SessionManager) SubmitReview(ctx context.Context, reviewID string, deci
 	// Look up which instance owns this session and publish to it.
 	var sessionID string
 	if err := m.db.QueryRowContext(ctx,
-		`SELECT session_id FROM everstack.agent_approval_reviews WHERE id = $1`, reviewID).Scan(&sessionID); err != nil {
+		`SELECT session_id FROM agent_approval_reviews WHERE id = $1`, reviewID).Scan(&sessionID); err != nil {
 		return fmt.Errorf("review %s: failed to look up session: %w", reviewID, err)
 	}
 
@@ -843,7 +860,7 @@ func (m *SessionManager) handleUserInputRequest(ctx context.Context, sessionID s
 	// Update session status to waiting_for_input
 	if m.db != nil {
 		if _, err := m.db.ExecContext(ctx,
-			`UPDATE everstack.agent_sessions SET status = 'waiting_for_user_input' WHERE id = $1`,
+			`UPDATE agent_sessions SET status = 'waiting_for_user_input' WHERE id = $1`,
 			sessionID); err != nil {
 			logger.WithFields(
 				"session_id", sessionID,
@@ -878,10 +895,10 @@ func (m *SessionManager) handleUserInputRequest(ctx context.Context, sessionID s
 
 			// Update session status back to running
 			if m.db != nil {
-				dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				dbCtx, dbCancel := context.WithTimeout(bgCtxForTenant(runner.tenantSchema), 5*time.Second)
 				defer dbCancel()
 				if _, err := m.db.ExecContext(dbCtx,
-					`UPDATE everstack.agent_sessions SET status = 'running' WHERE id = $1 AND status = 'waiting_for_user_input'`,
+					`UPDATE agent_sessions SET status = 'running' WHERE id = $1 AND status = 'waiting_for_user_input'`,
 					sessionID); err != nil {
 					logger.WithFields("session_id", sessionID, "error", err.Error()).
 						Warn("session_manager: failed to update session status back to running after user input")

@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.agent_digests;
+DROP TABLE IF EXISTS agent_digests;

@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.channel_session_mappings;
+DROP TABLE IF EXISTS channel_session_mappings;

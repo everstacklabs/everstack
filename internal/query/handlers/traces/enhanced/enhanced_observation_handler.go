@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 )
@@ -105,6 +106,8 @@ func (h *EnhancedObservationHandler) Handle(ctx context.Context, q query.Query) 
 		return nil, fmt.Errorf("invalid query type for EnhancedObservationHandler")
 	}
 
+	tenantID := database.TenantSchemaFromContext(ctx)
+
 	// Build dynamic query based on what data is requested
 	selectClauses := []string{
 		"t.TraceId",
@@ -125,9 +128,14 @@ func (h *EnhancedObservationHandler) Handle(ctx context.Context, q query.Query) 
 	whereConditions := []string{"t.TraceId = ?"}
 	args := []interface{}{enhancedQuery.TraceID}
 
+	if tenantID != "" {
+		whereConditions = append(whereConditions, "t.ResourceAttributes['tenant.id'] = ?")
+		args = append(args, tenantID)
+	}
+
 	// Add performance metrics if requested
 	if enhancedQuery.IncludePerf {
-		joins = append(joins, "LEFT JOIN everstack.otel_performance_metrics pm ON t.SpanId = pm.ObservationId AND t.TraceId = pm.TraceId")
+		joins = append(joins, "LEFT JOIN otel_performance_metrics pm ON t.SpanId = pm.ObservationId AND t.TraceId = pm.TraceId")
 		selectClauses = append(selectClauses,
 			"pm.QueueTimeNs",
 			"pm.ProcessingTimeNs",
@@ -142,7 +150,7 @@ func (h *EnhancedObservationHandler) Handle(ctx context.Context, q query.Query) 
 
 	// Add resource metrics if requested
 	if enhancedQuery.IncludeResources {
-		joins = append(joins, "LEFT JOIN everstack.otel_resource_metrics rm ON t.SpanId = rm.ObservationId AND t.TraceId = rm.TraceId")
+		joins = append(joins, "LEFT JOIN otel_resource_metrics rm ON t.SpanId = rm.ObservationId AND t.TraceId = rm.TraceId")
 		selectClauses = append(selectClauses,
 			"rm.MemoryUsedBytes",
 			"rm.MemoryAllocatedBytes",
@@ -157,7 +165,7 @@ func (h *EnhancedObservationHandler) Handle(ctx context.Context, q query.Query) 
 
 	// Add I/O data if requested
 	if enhancedQuery.IncludeIO {
-		joins = append(joins, "LEFT JOIN everstack.otel_observation_io io ON t.SpanId = io.ObservationId AND t.TraceId = io.TraceId")
+		joins = append(joins, "LEFT JOIN otel_observation_io io ON t.SpanId = io.ObservationId AND t.TraceId = io.TraceId")
 		selectClauses = append(selectClauses,
 			"io.InputData",
 			"io.OutputData",
@@ -170,7 +178,7 @@ func (h *EnhancedObservationHandler) Handle(ctx context.Context, q query.Query) 
 	}
 
 	// Add workflow context
-	joins = append(joins, "LEFT JOIN everstack.otel_workflow_metadata wm ON t.TraceId = wm.TraceId")
+	joins = append(joins, "LEFT JOIN otel_workflow_metadata wm ON t.TraceId = wm.TraceId")
 	selectClauses = append(selectClauses,
 		"wm.WorkflowId",
 		"wm.WorkflowType",
@@ -214,7 +222,7 @@ func (h *EnhancedObservationHandler) Handle(ctx context.Context, q query.Query) 
 	// Build final query
 	sqlQuery := fmt.Sprintf(`
 		SELECT %s
-		FROM everstack.otel_traces t
+		FROM otel_traces t
 		%s
 		WHERE %s
 		ORDER BY t.StepNumber ASC, t.Timestamp ASC

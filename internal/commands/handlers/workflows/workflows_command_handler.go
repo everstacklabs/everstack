@@ -43,9 +43,6 @@ func (h *WorkflowsCommandHandler) handleCreate(ctx context.Context, cmd *CreateW
 	now := time.Now()
 
 	tenantID := cmd.TenantID
-	if tenantID == "" {
-		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
-	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -104,9 +101,6 @@ func (h *WorkflowsCommandHandler) handleUpdate(ctx context.Context, cmd *UpdateW
 	now := time.Now()
 
 	tenantID := cmd.TenantID
-	if tenantID == "" {
-		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
-	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -160,9 +154,6 @@ func (h *WorkflowsCommandHandler) handleDelete(ctx context.Context, cmd *DeleteW
 	now := time.Now()
 
 	tenantID := cmd.TenantID
-	if tenantID == "" {
-		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
-	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,

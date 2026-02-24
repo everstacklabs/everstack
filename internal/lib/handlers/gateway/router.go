@@ -37,6 +37,14 @@ func NewRouter(registry *Registry, modelToProvider map[string]string) *Router {
 	return &Router{registry: registry, modelToProvider: modelToProvider}
 }
 
+// SetRegistry updates the provider registry reference.
+func (r *Router) SetRegistry(registry *Registry) { r.registry = registry }
+
+// SetModelToProvider updates the model->provider mapping.
+func (r *Router) SetModelToProvider(modelToProvider map[string]string) {
+	r.modelToProvider = modelToProvider
+}
+
 // SetModelRoutes configures explicit model routes (alias -> route).
 func (r *Router) SetModelRoutes(routes map[string]ModelRoute) { r.modelRoutes = routes }
 

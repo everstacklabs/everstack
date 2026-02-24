@@ -280,7 +280,7 @@ func (inv *Invoker) InvokeSync(ctx context.Context, dep *Deployment, req *Invoke
 	}
 
 	// Prepare and launch session
-	emitter, err := inv.sessionMgr.PrepareSession(sessionID, dep.AgentID, dep.TenantID, loopInput, runnerConfig)
+	emitter, err := inv.sessionMgr.PrepareSession(ctx, sessionID, dep.AgentID, dep.TenantID, loopInput, runnerConfig)
 	if err != nil {
 		return nil, fmt.Errorf("prepare session: %w", err)
 	}
@@ -414,7 +414,7 @@ func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *Invo
 		}
 	}
 
-	emitter, err := inv.sessionMgr.PrepareSession(sessionID, dep.AgentID, dep.TenantID, loopInput, runnerConfig)
+	emitter, err := inv.sessionMgr.PrepareSession(ctx, sessionID, dep.AgentID, dep.TenantID, loopInput, runnerConfig)
 	if err != nil {
 		return fmt.Errorf("prepare session: %w", err)
 	}

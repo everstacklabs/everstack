@@ -6,7 +6,7 @@
 -- Note: The OTEL collector creates this table automatically with create_schema: true
 -- This migration ensures the table exists even if collector hasn't run yet
 
-CREATE TABLE IF NOT EXISTS everstack.otel_logs (
+CREATE TABLE IF NOT EXISTS otel_logs (
     Timestamp DateTime64(9) CODEC(Delta(8), ZSTD(1)),
     TimestampTime DateTime DEFAULT toDateTime(Timestamp),
     TraceId String CODEC(ZSTD(1)),
@@ -39,7 +39,7 @@ SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1;
 -- Official ClickHouse OTEL schema for traces
 -- LLM-specific attributes (model, provider, tokens) stored in SpanAttributes map
 
-CREATE TABLE IF NOT EXISTS everstack.otel_traces (
+CREATE TABLE IF NOT EXISTS otel_traces (
     Timestamp DateTime64(9) CODEC(Delta(8), ZSTD(1)),
     TraceId String CODEC(ZSTD(1)),
     SpanId String CODEC(ZSTD(1)),

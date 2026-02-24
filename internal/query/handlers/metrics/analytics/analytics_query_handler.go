@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/database/sqlutil"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -61,8 +62,8 @@ SELECT
     total_tokens_used,
     total_cost,
     updated_at
-FROM everstack.model_usage_stats_view
-WHERE 1=1
+FROM model_usage_stats_view
+WHERE tenant_id = :tenant_id
   AND (:provider IS NULL OR provider = :provider)
   AND (:model IS NULL OR model = :model)
   AND (:start_time IS NULL OR period >= :start_time)
@@ -88,6 +89,7 @@ LIMIT :limit OFFSET :offset`
 	}
 
 	args := map[string]any{
+		"tenant_id":  database.TenantSchemaFromContext(ctx),
 		"provider":   provider,
 		"model":      model,
 		"start_time": startTime,
@@ -172,8 +174,8 @@ SELECT
     error_message,
     metadata,
     correlation_id
-FROM everstack.chat_sessions_view
-WHERE 1=1
+FROM chat_sessions_view
+WHERE tenant_id = :tenant_id
   AND (:id IS NULL OR id = :id)
   AND (:user_id IS NULL OR user_id = :user_id)
   AND (:start_time IS NULL OR started_at >= :start_time)
@@ -199,6 +201,7 @@ LIMIT :limit OFFSET :offset`
 	}
 
 	args := map[string]any{
+		"tenant_id":  database.TenantSchemaFromContext(ctx),
 		"id":         id,
 		"user_id":    userID,
 		"start_time": startTime,

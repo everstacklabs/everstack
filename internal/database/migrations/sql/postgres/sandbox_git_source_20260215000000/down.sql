@@ -1,6 +1,6 @@
-DROP TABLE IF EXISTS everstack.tenant_storage_usage;
+DROP TABLE IF EXISTS tenant_storage_usage;
 
-ALTER TABLE everstack.sandbox_instances
+ALTER TABLE sandbox_instances
     DROP COLUMN IF EXISTS git_repo_url,
     DROP COLUMN IF EXISTS git_branch,
     DROP COLUMN IF EXISTS git_commit_sha,

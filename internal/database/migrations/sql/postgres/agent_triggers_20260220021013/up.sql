@@ -1,5 +1,5 @@
 -- Agent trigger definitions
-CREATE TABLE IF NOT EXISTS everstack.agent_triggers (
+CREATE TABLE IF NOT EXISTS agent_triggers (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL,
     agent_id UUID NOT NULL,
@@ -36,16 +36,16 @@ CREATE TABLE IF NOT EXISTS everstack.agent_triggers (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_agent_triggers_agent ON everstack.agent_triggers(agent_id);
-CREATE INDEX idx_agent_triggers_cron ON everstack.agent_triggers(trigger_type, enabled) WHERE trigger_type = 'cron' AND enabled = TRUE;
-CREATE INDEX idx_agent_triggers_webhook ON everstack.agent_triggers(webhook_path) WHERE trigger_type = 'webhook';
-CREATE INDEX idx_agent_triggers_event ON everstack.agent_triggers(event_source_agent_id, event_type) WHERE trigger_type = 'event' AND enabled = TRUE;
+CREATE INDEX idx_agent_triggers_agent ON agent_triggers(agent_id);
+CREATE INDEX idx_agent_triggers_cron ON agent_triggers(trigger_type, enabled) WHERE trigger_type = 'cron' AND enabled = TRUE;
+CREATE INDEX idx_agent_triggers_webhook ON agent_triggers(webhook_path) WHERE trigger_type = 'webhook';
+CREATE INDEX idx_agent_triggers_event ON agent_triggers(event_source_agent_id, event_type) WHERE trigger_type = 'event' AND enabled = TRUE;
 
 -- Trigger execution history
-CREATE TABLE IF NOT EXISTS everstack.agent_trigger_executions (
+CREATE TABLE IF NOT EXISTS agent_trigger_executions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL,
-    trigger_id UUID NOT NULL REFERENCES everstack.agent_triggers(id) ON DELETE CASCADE,
+    trigger_id UUID NOT NULL REFERENCES agent_triggers(id) ON DELETE CASCADE,
     session_id UUID,
     status VARCHAR(20) NOT NULL,         -- pending | running | completed | failed | timeout | skipped
     trigger_payload JSONB,
@@ -58,5 +58,5 @@ CREATE TABLE IF NOT EXISTS everstack.agent_trigger_executions (
     completed_at TIMESTAMPTZ
 );
 
-CREATE INDEX idx_agent_trigger_executions_trigger ON everstack.agent_trigger_executions(trigger_id, started_at DESC);
-CREATE INDEX idx_agent_trigger_executions_status ON everstack.agent_trigger_executions(status) WHERE status IN ('pending', 'running');
+CREATE INDEX idx_agent_trigger_executions_trigger ON agent_trigger_executions(trigger_id, started_at DESC);
+CREATE INDEX idx_agent_trigger_executions_status ON agent_trigger_executions(status) WHERE status IN ('pending', 'running');

@@ -78,7 +78,7 @@ func (r *Repository) List(ctx context.Context) ([]*Configuration, error) {
 		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
 		       discovery_api_endpoint,
 		       last_used_at
-		FROM everstack.provider_configurations
+		FROM provider_configurations
 		ORDER BY provider_name ASC
 	`
 
@@ -111,7 +111,7 @@ func (r *Repository) Get(ctx context.Context, providerName string) (*Configurati
 		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
 		       discovery_api_endpoint,
 		       last_used_at
-		FROM everstack.provider_configurations
+		FROM provider_configurations
 		WHERE provider_name = $1
 	`
 
@@ -134,7 +134,7 @@ func (r *Repository) Get(ctx context.Context, providerName string) (*Configurati
 func (r *Repository) Exists(ctx context.Context, providerName string) (bool, error) {
 	query := `
 		SELECT EXISTS(
-			SELECT 1 FROM everstack.provider_configurations 
+			SELECT 1 FROM provider_configurations 
 			WHERE provider_name = $1
 		)
 	`
@@ -160,7 +160,7 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 	}
 
 	query := `
-		INSERT INTO everstack.provider_configurations 
+		INSERT INTO provider_configurations 
 		(id, provider_name, api_key_encrypted, api_key_source, enabled_models, custom_base_url, 
 		 custom_settings, is_active, created_at, updated_at, last_used_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
@@ -173,7 +173,7 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 			custom_settings = EXCLUDED.custom_settings,
 			is_active = EXCLUDED.is_active,
 			updated_at = EXCLUDED.updated_at,
-			last_used_at = COALESCE(EXCLUDED.last_used_at, everstack.provider_configurations.last_used_at)
+			last_used_at = COALESCE(EXCLUDED.last_used_at, provider_configurations.last_used_at)
 		RETURNING id, created_at, updated_at, last_used_at
 	`
 
@@ -218,7 +218,7 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 // Delete removes a provider configuration
 func (r *Repository) Delete(ctx context.Context, providerName string) error {
 	query := `
-		DELETE FROM everstack.provider_configurations
+		DELETE FROM provider_configurations
 		WHERE provider_name = $1
 	`
 
@@ -242,7 +242,7 @@ func (r *Repository) Delete(ctx context.Context, providerName string) error {
 // UpdateSyncTime updates the synced_to_yaml_at timestamp
 func (r *Repository) UpdateSyncTime(ctx context.Context, providerName string) error {
 	query := `
-		UPDATE everstack.provider_configurations
+		UPDATE provider_configurations
 		SET synced_to_yaml_at = $1
 		WHERE provider_name = $2
 	`
@@ -259,7 +259,7 @@ func (r *Repository) UpdateSyncTime(ctx context.Context, providerName string) er
 func (r *Repository) GetLastSyncTime(ctx context.Context, providerName string) (*time.Time, error) {
 	query := `
 		SELECT synced_to_yaml_at
-		FROM everstack.provider_configurations
+		FROM provider_configurations
 		WHERE provider_name = $1
 	`
 
@@ -283,7 +283,7 @@ func (r *Repository) ListActive(ctx context.Context) ([]*Configuration, error) {
 		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
 		       discovery_api_endpoint,
 		       last_used_at
-		FROM everstack.provider_configurations
+		FROM provider_configurations
 		WHERE is_active = true
 		ORDER BY provider_name ASC
 	`
@@ -358,7 +358,7 @@ func (r *Repository) UpsertFromCatalog(ctx context.Context, providerName string,
 	now := time.Now()
 
 	query := `
-		INSERT INTO everstack.provider_configurations (
+		INSERT INTO provider_configurations (
 			id, provider_name, api_key_encrypted, enabled_models, custom_settings,
 			is_active, catalog_status, is_from_catalog, catalog_synced_at,
 			created_at, updated_at
@@ -373,7 +373,7 @@ func (r *Repository) UpsertFromCatalog(ctx context.Context, providerName string,
 			is_from_catalog = true,
 			catalog_synced_at = $4,
 			updated_at = $6
-		WHERE everstack.provider_configurations.is_from_catalog = true
+		WHERE provider_configurations.is_from_catalog = true
 	`
 
 	_, err := r.db.ExecContext(ctx, query,
@@ -391,7 +391,7 @@ func (r *Repository) MarkDeprecated(ctx context.Context, providerName string) er
 	now := time.Now()
 
 	query := `
-		UPDATE everstack.provider_configurations
+		UPDATE provider_configurations
 		SET catalog_status = 'deprecated',
 		    deprecated_at = $1,
 		    updated_at = $2
@@ -427,7 +427,7 @@ func (r *Repository) ListAllWithCatalogStatus(ctx context.Context) ([]*Configura
 		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
 		       discovery_api_endpoint,
 		       last_used_at
-		FROM everstack.provider_configurations
+		FROM provider_configurations
 		ORDER BY 
 			CASE catalog_status
 				WHEN 'active' THEN 1
@@ -459,7 +459,7 @@ func (r *Repository) ListAllWithCatalogStatus(ctx context.Context) ([]*Configura
 // UpdateLastUsedAt updates the last_used_at timestamp for a provider
 func (r *Repository) UpdateLastUsedAt(ctx context.Context, providerName string) error {
 	query := `
-		UPDATE everstack.provider_configurations
+		UPDATE provider_configurations
 		SET last_used_at = $1
 		WHERE provider_name = $2
 	`

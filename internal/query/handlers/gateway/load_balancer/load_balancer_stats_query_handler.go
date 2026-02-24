@@ -56,7 +56,7 @@ SELECT
     fallback_success,
     total_failures,
     updated_at
-FROM everstack.load_balancer_stats_view
+FROM load_balancer_stats_view
 WHERE 1=1
   AND (:strategy IS NULL OR strategy = :strategy)
   AND (:start_time IS NULL OR period >= :start_time)

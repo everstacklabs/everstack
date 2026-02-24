@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.agent_spawn_trees;
+DROP TABLE IF EXISTS agent_spawn_trees;

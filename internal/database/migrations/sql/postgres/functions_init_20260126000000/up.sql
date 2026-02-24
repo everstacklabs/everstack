@@ -1,5 +1,5 @@
 -- Create functions table for serverless function definitions
-CREATE TABLE IF NOT EXISTS everstack.functions (
+CREATE TABLE IF NOT EXISTS functions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL,
     name VARCHAR(255) NOT NULL,
@@ -48,15 +48,15 @@ CREATE TABLE IF NOT EXISTS everstack.functions (
 );
 
 -- Indexes for efficient lookups
-CREATE INDEX IF NOT EXISTS idx_functions_tenant_id ON everstack.functions(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_functions_tenant_name ON everstack.functions(tenant_id, name);
-CREATE INDEX IF NOT EXISTS idx_functions_mode ON everstack.functions(mode);
-CREATE INDEX IF NOT EXISTS idx_functions_enabled ON everstack.functions(enabled);
+CREATE INDEX IF NOT EXISTS idx_functions_tenant_id ON functions(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_functions_tenant_name ON functions(tenant_id, name);
+CREATE INDEX IF NOT EXISTS idx_functions_mode ON functions(mode);
+CREATE INDEX IF NOT EXISTS idx_functions_enabled ON functions(enabled);
 
 -- Function execution audit log
-CREATE TABLE IF NOT EXISTS everstack.function_executions (
+CREATE TABLE IF NOT EXISTS function_executions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    function_id UUID NOT NULL REFERENCES everstack.functions(id) ON DELETE CASCADE,
+    function_id UUID NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
     request_id VARCHAR(255) NOT NULL,
     tenant_id UUID NOT NULL,
 
@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS everstack.function_executions (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_fn_exec_function_id ON everstack.function_executions(function_id);
-CREATE INDEX IF NOT EXISTS idx_fn_exec_tenant_id ON everstack.function_executions(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_fn_exec_request_id ON everstack.function_executions(request_id);
-CREATE INDEX IF NOT EXISTS idx_fn_exec_created_at ON everstack.function_executions(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_fn_exec_function_id ON function_executions(function_id);
+CREATE INDEX IF NOT EXISTS idx_fn_exec_tenant_id ON function_executions(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_fn_exec_request_id ON function_executions(request_id);
+CREATE INDEX IF NOT EXISTS idx_fn_exec_created_at ON function_executions(created_at DESC);

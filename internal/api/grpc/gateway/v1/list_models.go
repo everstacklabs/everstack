@@ -12,14 +12,15 @@ import (
 )
 
 // ListModels (Connect) – unary
-func (s *Server) ListModels(_ context.Context, _ *connect.Request[gatewaypb.ListModelsRequest]) (*connect.Response[gatewaypb.ListModelsResponse], error) {
+func (s *Server) ListModels(ctx context.Context, _ *connect.Request[gatewaypb.ListModelsRequest]) (*connect.Response[gatewaypb.ListModelsResponse], error) {
 	resp := &gatewaypb.ListModelsResponse{}
 
 	// Try database first (source of truth when DB is available)
+	// Use request ctx (not s.ctx) so tenant-aware DB pool sets the correct search_path.
 	if s.ctx != nil {
 		if providerRepoAny := s.ctx.Value(contextkeys.ProviderRepo); providerRepoAny != nil {
 			providerRepo := providerRepoAny.(*provider_config.Repository)
-			configs, err := providerRepo.List(s.ctx)
+			configs, err := providerRepo.List(ctx)
 			if err == nil && len(configs) > 0 {
 				byProvider := make(map[string][]string)
 				for _, config := range configs {

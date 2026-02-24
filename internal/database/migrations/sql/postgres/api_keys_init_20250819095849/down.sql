@@ -1,2 +1,2 @@
 -- write your DOWN migration SQL here
-DROP TABLE IF EXISTS everstack.api_keys;
+DROP TABLE IF EXISTS api_keys;

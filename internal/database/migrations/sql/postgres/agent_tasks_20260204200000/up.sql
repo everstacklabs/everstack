@@ -1,5 +1,5 @@
 -- Async agent task queue
-CREATE TABLE IF NOT EXISTS everstack.agent_tasks (
+CREATE TABLE IF NOT EXISTS agent_tasks (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     type VARCHAR(100) NOT NULL,
     tenant_id UUID NOT NULL,
@@ -19,8 +19,8 @@ CREATE TABLE IF NOT EXISTS everstack.agent_tasks (
     completed_at TIMESTAMPTZ
 );
 
-CREATE INDEX idx_agent_tasks_dequeue ON everstack.agent_tasks (type, status, priority DESC, created_at ASC)
+CREATE INDEX idx_agent_tasks_dequeue ON agent_tasks (type, status, priority DESC, created_at ASC)
     WHERE status = 'pending';
-CREATE INDEX idx_agent_tasks_tenant ON everstack.agent_tasks (tenant_id);
-CREATE INDEX idx_agent_tasks_status ON everstack.agent_tasks (status);
-CREATE INDEX idx_agent_tasks_worker ON everstack.agent_tasks (worker_id) WHERE worker_id IS NOT NULL;
+CREATE INDEX idx_agent_tasks_tenant ON agent_tasks (tenant_id);
+CREATE INDEX idx_agent_tasks_status ON agent_tasks (status);
+CREATE INDEX idx_agent_tasks_worker ON agent_tasks (worker_id) WHERE worker_id IS NOT NULL;

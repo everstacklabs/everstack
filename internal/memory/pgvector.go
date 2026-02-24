@@ -47,7 +47,7 @@ func EnsurePgVector(ctx context.Context, db *sqlx.DB) error {
 	// configured. Similarity indexes (ivfflat/hnsw) require a fixed dimension
 	// and are created per-collection-dimension as data is inserted.
 	if _, err := db.ExecContext(ctx,
-		`ALTER TABLE everstack.memory_embeddings ADD COLUMN IF NOT EXISTS embedding vector`); err != nil {
+		`ALTER TABLE memory_embeddings ADD COLUMN IF NOT EXISTS embedding vector`); err != nil {
 		return fmt.Errorf("pgvector: failed to add embedding column: %w", err)
 	}
 
@@ -85,7 +85,7 @@ func (s *PgVectorStore) CreateCollection(ctx context.Context, tenantID string, o
 	metadataJSON, _ := json.Marshal(opts.Metadata)
 
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO everstack.memory_collections
+		`INSERT INTO memory_collections
 		 (id, tenant_id, name, description, embedding_model, embedding_dimension, distance_metric, metadata, created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 		id, tenantID, opts.Name, opts.Description, opts.EmbeddingModel,
@@ -115,8 +115,8 @@ func (s *PgVectorStore) GetCollection(ctx context.Context, tenantID, name string
 	err := s.db.GetContext(ctx, &c,
 		`SELECT id, tenant_id, name, description, embedding_model, embedding_dimension,
 		        distance_metric, metadata, document_count, created_at, updated_at
-		 FROM everstack.memory_collections
-		 WHERE tenant_id = $1 AND name = $2`, tenantID, name)
+		 FROM memory_collections
+		 WHERE name = $1`, name)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("collection %q not found", name)
@@ -131,8 +131,8 @@ func (s *PgVectorStore) ListCollections(ctx context.Context, tenantID string) ([
 	err := s.db.SelectContext(ctx, &rows,
 		`SELECT id, tenant_id, name, description, embedding_model, embedding_dimension,
 		        distance_metric, metadata, document_count, created_at, updated_at
-		 FROM everstack.memory_collections
-		 WHERE tenant_id = $1 ORDER BY created_at DESC`, tenantID)
+		 FROM memory_collections
+		 ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list collections: %w", err)
 	}
@@ -146,8 +146,8 @@ func (s *PgVectorStore) ListCollections(ctx context.Context, tenantID string) ([
 
 func (s *PgVectorStore) DeleteCollection(ctx context.Context, tenantID, name string) error {
 	result, err := s.db.ExecContext(ctx,
-		`DELETE FROM everstack.memory_collections WHERE tenant_id = $1 AND name = $2`,
-		tenantID, name)
+		`DELETE FROM memory_collections WHERE name = $1`,
+		name)
 	if err != nil {
 		return fmt.Errorf("failed to delete collection: %w", err)
 	}
@@ -174,13 +174,13 @@ func (s *PgVectorStore) AddDocuments(ctx context.Context, collectionID string, d
 		// Get tenant_id from collection
 		var tenantID string
 		err := tx.GetContext(ctx, &tenantID,
-			`SELECT tenant_id FROM everstack.memory_collections WHERE id = $1`, collectionID)
+			`SELECT tenant_id FROM memory_collections WHERE id = $1`, collectionID)
 		if err != nil {
 			return nil, fmt.Errorf("collection not found: %w", err)
 		}
 
 		_, err = tx.ExecContext(ctx,
-			`INSERT INTO everstack.memory_documents (id, collection_id, tenant_id, content, metadata, source, created_at)
+			`INSERT INTO memory_documents (id, collection_id, tenant_id, content, metadata, source, created_at)
 			 VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
 			id, collectionID, tenantID, doc.Content, metadataJSON, doc.Source)
 		if err != nil {
@@ -190,7 +190,7 @@ func (s *PgVectorStore) AddDocuments(ctx context.Context, collectionID string, d
 
 	// Update document count
 	_, err = tx.ExecContext(ctx,
-		`UPDATE everstack.memory_collections SET document_count = document_count + $1, updated_at = NOW() WHERE id = $2`,
+		`UPDATE memory_collections SET document_count = document_count + $1, updated_at = NOW() WHERE id = $2`,
 		len(docs), collectionID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update document count: %w", err)
@@ -206,7 +206,7 @@ func (s *PgVectorStore) AddDocuments(ctx context.Context, collectionID string, d
 func (s *PgVectorStore) DeleteDocument(ctx context.Context, documentID string) error {
 	// Cascading delete handles embeddings via FK
 	result, err := s.db.ExecContext(ctx,
-		`DELETE FROM everstack.memory_documents WHERE id = $1`, documentID)
+		`DELETE FROM memory_documents WHERE id = $1`, documentID)
 	if err != nil {
 		return fmt.Errorf("failed to delete document: %w", err)
 	}
@@ -236,7 +236,7 @@ func (s *PgVectorStore) Store(ctx context.Context, collectionID string, chunks [
 		embeddingStr := formatPgVector(chunk.Embedding)
 
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO everstack.memory_embeddings
+			`INSERT INTO memory_embeddings
 			 (id, document_id, collection_id, chunk_text, chunk_index, embedding, metadata, created_at)
 			 VALUES ($1, $2, $3, $4, $5, $6::vector, $7, NOW())`,
 			id, chunk.DocumentID, collectionID, chunk.Text, chunk.ChunkIndex,
@@ -266,7 +266,7 @@ func (s *PgVectorStore) Query(ctx context.Context, collectionID string, embeddin
 
 	query := `SELECT e.document_id, e.chunk_text, e.chunk_index, e.metadata,
 	                  1 - (e.embedding <=> $1::vector) AS score
-	          FROM everstack.memory_embeddings e
+	          FROM memory_embeddings e
 	          WHERE e.collection_id = $2`
 
 	args := []interface{}{embeddingStr, collectionID}

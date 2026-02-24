@@ -1,5 +1,5 @@
 -- User SSH keys for sandbox SSH access
-CREATE TABLE IF NOT EXISTS everstack.user_ssh_keys (
+CREATE TABLE IF NOT EXISTS user_ssh_keys (
     id            BIGSERIAL PRIMARY KEY,
     user_id       VARCHAR(255) NOT NULL,
     tenant_id     VARCHAR(255) NOT NULL,
@@ -11,10 +11,10 @@ CREATE TABLE IF NOT EXISTS everstack.user_ssh_keys (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(tenant_id, fingerprint)
 );
-CREATE INDEX IF NOT EXISTS idx_user_ssh_keys_user ON everstack.user_ssh_keys (user_id, tenant_id);
+CREATE INDEX IF NOT EXISTS idx_user_ssh_keys_user ON user_ssh_keys (user_id, tenant_id);
 
 -- Per-sandbox SSH access control
-CREATE TABLE IF NOT EXISTS everstack.sandbox_ssh_access (
+CREATE TABLE IF NOT EXISTS sandbox_ssh_access (
     id          BIGSERIAL PRIMARY KEY,
     sandbox_id  VARCHAR(255) NOT NULL,
     user_id     VARCHAR(255) NOT NULL,
@@ -23,4 +23,4 @@ CREATE TABLE IF NOT EXISTS everstack.sandbox_ssh_access (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(sandbox_id, user_id)
 );
-CREATE INDEX IF NOT EXISTS idx_sandbox_ssh_access_sandbox ON everstack.sandbox_ssh_access (sandbox_id);
+CREATE INDEX IF NOT EXISTS idx_sandbox_ssh_access_sandbox ON sandbox_ssh_access (sandbox_id);

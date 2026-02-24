@@ -52,13 +52,14 @@ type Server struct {
 	engine                   *agentrt.Engine          // Agent runtime engine
 	sessionMgr               *agentrt.SessionManager  // Process-level session registry
 	db                       *sqlx.DB                 // Database for direct queries (approvals, etc.)
+	providerRefresher        tenantProviderRefresher  // Shared gateway provider refresher (optional)
 	sandboxMgr               *sandbox.SandboxManager  // Sandbox environment manager (may be nil)
 	memoryStore              memory.VectorStore       // Vector memory store (may be nil)
 	memoryEmbedder           memory.EmbedderInterface // Embedding generator for memory (may be nil)
 	memoryEmbeddingModel     string                   // Configured embedding model name
 	memoryEmbeddingDimension int                      // Configured embedding dimension
 
-	portExposureBaseDomain string // Base domain for sandbox port URLs (e.g., "sandbox.everstack.run")
+	portExposureBaseDomain string // Base domain for sandbox port URLs (e.g., "sandbox.run")
 	portExposureTLSEnabled bool   // Whether port exposure proxy uses TLS
 	portExposureListenPort string // Port the sandbox proxy listens on (e.g., "8443"); empty = default 80/443
 
@@ -92,6 +93,12 @@ type GrpcServer struct {
 	base *Server
 }
 
+// tenantProviderRefresher keeps provider registry/router in sync for the
+// active tenant schema in shared gateway mode.
+type tenantProviderRefresher interface {
+	EnsureProvidersForRequest(ctx context.Context) error
+}
+
 func CreateServer() *Server {
 	return &Server{}
 }
@@ -107,6 +114,12 @@ func CreateServerWithDeps(ctx context.Context, registry *gw.Registry, router *gw
 	engine := agentrt.NewEngine(registry, router, tl)
 	sessionMgr := agentrt.NewSessionManager(engine, tl, sys, db, redisClient...)
 	return &Server{ctx: ctx, engine: engine, sessionMgr: sessionMgr, db: db}
+}
+
+// SetProviderRefresher wires the shared gateway provider refresher so agent
+// turns run with tenant-scoped provider credentials in shared mode.
+func (s *Server) SetProviderRefresher(refresher tenantProviderRefresher) {
+	s.providerRefresher = refresher
 }
 
 // SetSandboxManager sets the sandbox manager on the server.
@@ -192,11 +205,11 @@ func (s *Server) injectPortExposureDomain(cfg *sandbox.SandboxConfig) {
 
 // buildPortURL constructs the subdomain URL for an exposed sandbox port.
 // All traffic is routed through the SandboxProxy. If no base domain is
-// configured, defaults to everstack.localhost.
+// configured, defaults to localhost.
 func (s *Server) buildPortURL(subdomain string) string {
 	baseDomain := s.portExposureBaseDomain
 	if baseDomain == "" {
-		baseDomain = "everstack.localhost"
+		baseDomain = "localhost"
 	}
 
 	scheme := "http"

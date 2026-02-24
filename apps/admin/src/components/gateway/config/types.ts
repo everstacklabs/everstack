@@ -1,14 +1,191 @@
-// Re-export types from proto for type safety
-// The proto types use camelCase which is the canonical form
-export type {
-    RateLimitConfigJson as RateLimitConfig,
-    LoadBalancerConfigJson as LoadBalancerConfig,
-    FeaturesConfigJson as FeaturesConfig,
-    CacheConfigJson as CacheConfig,
-    TelemetryConfigJson as TelemetryConfig,
-    CORSConfigJson as CORSConfig,
-    RuntimeConfigJson as RuntimeConfig,
+import type {
+  RateLimitConfigJson,
+  LoadBalancerConfigJson,
+  FeaturesConfigJson as ProtoFeaturesConfig,
+  CacheConfigJson,
+  TelemetryConfigJson,
+  CORSConfigJson,
+  RuntimeConfigJson,
 } from '@everstack/proto/everstack/config/v1/config_service_pb'
+
+export type RateLimitConfig = RateLimitConfigJson
+export type LoadBalancerConfig = LoadBalancerConfigJson
+export type CacheConfig = CacheConfigJson
+export type TelemetryConfig = TelemetryConfigJson
+export type CORSConfig = CORSConfigJson
+export type RuntimeConfig = RuntimeConfigJson
+
+export interface FeaturesConfig extends ProtoFeaturesConfig {
+  server?: {
+    enableNewLoadBalancer?: boolean
+    enableExperimentalApiV2?: boolean
+    enableDebugEndpoints?: boolean
+    enableProfiling?: boolean
+  }
+  gateway?: {
+    enableFunctionCalling?: boolean
+    enableEmbeddings?: boolean
+    enableAgents?: boolean
+    enableStreaming?: boolean
+    enableModelFineTuning?: boolean
+    enableCustomModels?: boolean
+    enableModelMetrics?: boolean
+    enableCostTracking?: boolean
+    enableResponseCaching?: boolean
+    enableRequestBatching?: boolean
+    enableConnectionPooling?: boolean
+    enableRequestLogging?: boolean
+    enablePerformanceMonitoring?: boolean
+    enableHealthChecks?: boolean
+    enableSse?: boolean
+    enableFastpath?: boolean
+    enableExactCache?: boolean
+    enableSemanticCache?: boolean
+    enableBufferPooling?: boolean
+  }
+  edge?: {
+    url?: string
+    pollInterval?: string
+    cacheDir?: string
+  }
+  enableMemory?: boolean
+  memory?: {
+    backend?: string
+    embeddingModels?: Array<{
+      model?: string
+      dimension?: number
+    }>
+    qdrant?: {
+      address?: string
+      apiKey?: string
+    }
+    pinecone?: {
+      apiKey?: string
+      cloud?: string
+      region?: string
+      environment?: string
+    }
+    weaviate?: {
+      url?: string
+      apiKey?: string
+    }
+  }
+  isolatedFunctions?: {
+    imagePrefix?: string
+    defaultTimeoutMs?: number
+    defaultMemoryMb?: number
+    dockerHost?: string
+    dockerAutoDetect?: boolean
+    dockerFallbackHosts?: string[]
+    pool?: {
+      enabled?: boolean
+      minPerRuntime?: number
+      maxPerRuntime?: number
+      idleTimeoutSeconds?: number
+      maxUses?: number
+      warmupOnStart?: boolean
+    }
+  }
+  fastpath?: {
+    enabled?: boolean
+    auth?: {
+      bloomFilterSize?: number
+      bloomFalsePositiveRate?: number
+      cacheTtl?: string
+    }
+    cache?: {
+      exact?: {
+        enabled?: boolean
+        maxEntries?: number
+        ttl?: string
+      }
+      semantic?: {
+        enabled?: boolean
+        maxEntries?: number
+        ttl?: string
+        similarityThreshold?: number
+        algorithm?: string
+        numHashes?: number
+        shingleSize?: number
+      }
+    }
+    streaming?: {
+      bufferSize?: number
+      poolSize?: number
+    }
+    connectionPool?: {
+      maxIdlePerHost?: number
+      prewarmConnections?: number
+      prewarmOnStartup?: boolean
+    }
+  }
+  sandbox?: {
+    enabled?: boolean
+    backend?: 'docker' | 'kubernetes' | 'firecracker' | string
+    defaultImage?: string
+    allowedImages?: string[]
+    dnsServers?: string[]
+    maxCpu?: number
+    maxMemoryMb?: number
+    maxDiskMb?: number
+    maxTimeoutSeconds?: number
+    defaultKeepWarmIdleSeconds?: number
+    maxConcurrentCreates?: number
+    docker?: {
+      host?: string
+      autoPull?: boolean
+      autoBuild?: boolean
+    }
+    kubernetes?: {
+      kubeconfig?: string
+      namespace?: string
+      imagePullPolicy?: string
+      serviceAccount?: string
+      nodeSelector?: Record<string, string>
+    }
+    ssh?: {
+      listenAddr?: string
+      host?: string
+    }
+    portExposure?: {
+      enabled?: boolean
+      baseDomain?: string
+      listenAddr?: string
+      maxPortsPerSandbox?: number
+      requestTimeoutSeconds?: number
+      maxRequestBodyMb?: number
+      tls?: {
+        enabled?: boolean
+        certPath?: string
+        keyPath?: string
+        autocert?: boolean
+        autocertDir?: string
+      }
+      cors?: {
+        enabled?: boolean
+        allowedOrigins?: string[]
+        allowedMethods?: string[]
+        allowedHeaders?: string[]
+        maxAgeSeconds?: number
+      }
+    }
+    firecracker?: {
+      binaryPath?: string
+      kernelPath?: string
+      rootfsDir?: string
+      workDir?: string
+      poolMinSize?: number
+      poolMaxSize?: number
+      poolMaxTotal?: number
+      replenishIntervalMs?: number
+      replenishBatch?: number
+      warmupOnStart?: boolean
+    }
+  }
+  mcpGateway?: {
+    enabled?: boolean
+  }
+}
 
 export type ViewMode = 'form' | 'yaml'
 
@@ -19,85 +196,85 @@ export type ViewMode = 'form' | 'yaml'
 // ============================================================================
 
 export interface FieldMetadata {
-    label: string
-    description: string
+  label: string
+  description: string
 }
 
 // Features config field metadata - keys match FeaturesConfigJson
 export const FEATURES_FIELD_METADATA: Record<string, FieldMetadata> = {
-    enableStreaming: {
-        label: 'Streaming',
-        description: 'Enable streaming responses from LLM providers',
-    },
-    enableEmbeddings: {
-        label: 'Embeddings',
-        description: 'Enable text embedding endpoints',
-    },
-    enableFunctionCalling: {
-        label: 'Function Calling',
-        description: 'Enable function/tool calling capabilities',
-    },
-    enableResponseCaching: {
-        label: 'Response Caching',
-        description: 'Cache responses to reduce API costs',
-    },
-    enableSse: {
-        label: 'Server-Sent Events (SSE)',
-        description: 'Enable SSE format for streaming responses',
-    },
-    enableRequestLogging: {
-        label: 'Request Logging',
-        description: 'Log all incoming requests',
-    },
-    enableHealthChecks: {
-        label: 'Health Checks',
-        description: 'Enable health check endpoints',
-    },
-    enableAgents: {
-        label: 'Agents',
-        description: 'Enable AI agent capabilities',
-    },
+  enableStreaming: {
+    label: 'Streaming',
+    description: 'Enable streaming responses from LLM providers',
+  },
+  enableEmbeddings: {
+    label: 'Embeddings',
+    description: 'Enable text embedding endpoints',
+  },
+  enableFunctionCalling: {
+    label: 'Function Calling',
+    description: 'Enable function/tool calling capabilities',
+  },
+  enableResponseCaching: {
+    label: 'Response Caching',
+    description: 'Cache responses to reduce API costs',
+  },
+  enableSse: {
+    label: 'Server-Sent Events (SSE)',
+    description: 'Enable SSE format for streaming responses',
+  },
+  enableRequestLogging: {
+    label: 'Request Logging',
+    description: 'Log all incoming requests',
+  },
+  enableHealthChecks: {
+    label: 'Health Checks',
+    description: 'Enable health check endpoints',
+  },
+  enableAgents: {
+    label: 'Agents',
+    description: 'Enable AI agent capabilities',
+  },
 } as const
 
 // Telemetry trace options metadata
 export const TELEMETRY_TRACE_METADATA: Record<string, FieldMetadata> = {
-    traceProviderCalls: {
-        label: 'Provider Calls',
-        description: 'Trace individual provider API calls',
-    },
-    traceStreamChunks: {
-        label: 'Stream Chunks',
-        description: 'Trace individual streaming chunks',
-    },
-    traceFallbacks: {
-        label: 'Fallbacks',
-        description: 'Trace fallback behavior',
-    },
+  traceProviderCalls: {
+    label: 'Provider Calls',
+    description: 'Trace individual provider API calls',
+  },
+  traceStreamChunks: {
+    label: 'Stream Chunks',
+    description: 'Trace individual streaming chunks',
+  },
+  traceFallbacks: {
+    label: 'Fallbacks',
+    description: 'Trace fallback behavior',
+  },
 } as const
 
 // Rate limit key source options
 export const RATE_LIMIT_KEY_SOURCES = [
-    { value: 'correlation', label: 'Correlation ID' },
-    { value: 'ip', label: 'IP Address' },
-    { value: 'api_key', label: 'API Key' },
+  { value: 'correlation', label: 'Correlation ID' },
+  { value: 'ip', label: 'IP Address' },
+  { value: 'api_key', label: 'API Key' },
 ] as const
 
 // Load balancer strategy options
 export const LOAD_BALANCER_STRATEGIES = [
-    { value: 'round_robin', label: 'Round Robin' },
-    { value: 'weighted', label: 'Weighted' },
-    { value: 'least_connections', label: 'Least Connections' },
+  { value: 'round_robin', label: 'Round Robin' },
+  { value: 'weighted', label: 'Weighted' },
+  { value: 'least_connections', label: 'Least Connections' },
 ] as const
 
 // Cache type options
 export const CACHE_TYPES = [
-    { value: 'memory', label: 'Memory' },
-    { value: 'redis', label: 'Redis' },
+  { value: 'memory', label: 'Memory' },
+  { value: 'redis', label: 'Redis' },
 ] as const
 
 // Telemetry granularity options
 export const TELEMETRY_GRANULARITIES = [
-    { value: 'minimal', label: 'Minimal' },
-    { value: 'standard', label: 'Standard' },
-    { value: 'detailed', label: 'Detailed' },
+  { value: 'minimal', label: 'Minimal' },
+  { value: 'standard', label: 'Standard' },
+  { value: 'detailed', label: 'Detailed' },
 ] as const

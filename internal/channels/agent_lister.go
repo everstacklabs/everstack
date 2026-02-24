@@ -15,7 +15,7 @@ type AgentLister interface {
 	ListAgents(ctx context.Context, tenantID string) ([]agentrt.AgentCatalogEntry, error)
 }
 
-// agentRow is a minimal projection of everstack.agent_definitions for dispatch matching.
+// agentRow is a minimal projection of agent_definitions for dispatch matching.
 type agentRow struct {
 	ID           string         `db:"id"`
 	Name         string         `db:"name"`
@@ -40,10 +40,10 @@ func (l *DBAgentLister) ListAgents(ctx context.Context, tenantID string) ([]agen
 	var rows []agentRow
 	err := l.db.SelectContext(ctx, &rows, `
 		SELECT id, name, description, model, tools, mention_alias
-		FROM everstack.agent_definitions
-		WHERE tenant_id = $1 AND enabled = TRUE AND hidden = FALSE AND deleted_at IS NULL
+		FROM agent_definitions
+		WHERE enabled = TRUE AND hidden = FALSE AND deleted_at IS NULL
 		ORDER BY name ASC
-	`, tenantID)
+	`)
 	if err != nil {
 		return nil, fmt.Errorf("list agents for dispatch: %w", err)
 	}
@@ -64,6 +64,6 @@ func (l *DBAgentLister) ListAgents(ctx context.Context, tenantID string) ([]agen
 // agentRowWithAlias returns the mention_alias for an agent row (used internally by dispatcher).
 func agentRowMentionAlias(ctx context.Context, db *sqlx.DB, tenantID, agentID string) string {
 	var alias sql.NullString
-	_ = db.GetContext(ctx, &alias, `SELECT mention_alias FROM everstack.agent_definitions WHERE id = $1 AND tenant_id = $2`, agentID, tenantID)
+	_ = db.GetContext(ctx, &alias, `SELECT mention_alias FROM agent_definitions WHERE id = $1`, agentID)
 	return alias.String
 }

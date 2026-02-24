@@ -142,6 +142,7 @@ message Plan {
   repeated PlanFeature features = 7;    // Available features
   repeated PlanUsageLimit usage_limits = 8; // Usage limits
   int32 seat_limit = 9;                 // Max users allowed (0 = unlimited)
+  int32 instance_limit = 10;             // Max instances allowed (0 = unlimited)
 }
 
 message PlanPricing {

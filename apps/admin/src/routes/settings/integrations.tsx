@@ -49,15 +49,15 @@ const STATUS_META: Record<
 > = {
     live: {
         label: 'Enabled',
-        className: 'border-brand-secondary-500/60 bg-brand-secondary-600/15 text-brand-secondary-200',
+        className: 'border-zinc-500/40 bg-zinc-800/30 text-zinc-300',
     },
     beta: {
         label: 'Beta',
-        className: 'border-brand-main-500 bg-brand-main-800/45 text-brand-main-100',
+        className: 'border-zinc-500/40 bg-zinc-800/30 text-zinc-300',
     },
     coming_soon: {
         label: 'Planned',
-        className: 'border-brand-main-600 bg-brand-main-900/40 text-zinc-300',
+        className: 'border-zinc-600/40 bg-zinc-800/20 text-zinc-400',
     },
 }
 
@@ -284,8 +284,8 @@ function IntegrationsPage() {
                                     className={cn(
                                         'inline-flex items-center gap-2 rounded border px-2.5 py-1 text-xs font-medium transition-colors',
                                         filter === option.value
-                                            ? 'border-brand-secondary-500 bg-brand-secondary-600/15 text-brand-secondary-200'
-                                            : 'border-brand-main-600 bg-brand-main-900/40 text-zinc-300 hover:border-brand-main-500'
+                                            ? 'border-zinc-500 bg-zinc-800/40 text-white'
+                                            : 'border-brand-main-600 bg-brand-main-900/40 text-zinc-400 hover:border-brand-main-500 hover:text-zinc-300'
                                     )}
                                 >
                                     <Iconify.Icon icon={option.icon} className="h-3.5 w-3.5" />
@@ -306,8 +306,8 @@ function IntegrationsPage() {
                                     className={cn(
                                         'inline-flex items-center rounded border px-2.5 py-1 text-xs transition-colors',
                                         category === option
-                                            ? 'border-brand-secondary-500/70 bg-brand-secondary-600/10 text-zinc-100'
-                                            : 'border-brand-main-700 bg-brand-main-900/30 text-zinc-400 hover:border-brand-main-500'
+                                            ? 'border-zinc-500 bg-zinc-800/40 text-white'
+                                            : 'border-brand-main-700 bg-brand-main-900/30 text-zinc-400 hover:border-brand-main-500 hover:text-zinc-300'
                                     )}
                                 >
                                     {option === 'all' ? 'All categories' : option}
@@ -365,10 +365,10 @@ function IntegrationsPage() {
                                 type="button"
                                 onClick={() => openDetail(integration.id)}
                                 className={cn(
-                                    'group rounded-lg border bg-brand-main-950/45 p-3 text-left transition-colors',
+                                    'group rounded-lg border bg-brand-main-900/50 p-3 text-left transition-colors',
                                     selectedIntegration?.id === integration.id
-                                        ? 'border-brand-secondary-500/70 bg-brand-main-900/60'
-                                        : 'border-brand-main-600 hover:border-brand-main-500 hover:bg-brand-main-900/45'
+                                        ? 'border-zinc-500 bg-brand-main-800/60'
+                                        : 'border-brand-main-500/50 hover:border-zinc-500/60 hover:bg-brand-main-800/40'
                                 )}
                             >
                                 <div className="flex min-w-0 items-center justify-between gap-2">

@@ -218,7 +218,7 @@ features:
   # Sandbox backend configuration
   sandbox:
     enabled: true
-    backend: "docker" # "docker" (default) or "kubernetes"
+    backend: "docker" # "docker" (default), "kubernetes", or "firecracker" (Linux + /dev/kvm required)
     docker:
       host: "" # Docker socket (empty = auto-detect)
       auto_pull: true
@@ -229,6 +229,17 @@ features:
       image_pull_policy: "IfNotPresent"
       service_account: "default"
       node_selector: {}
+    firecracker:
+      binary: "/usr/bin/firecracker"
+      kernel: "/var/lib/everstack/vmlinux.bin"
+      rootfs_dir: "/var/lib/everstack/rootfs"
+      work_dir: "/var/lib/everstack/vms"
+      pool_min_size: 2
+      pool_max_size: 10
+      pool_max_total: 50
+      replenish_interval_ms: 1000
+      replenish_batch: 3
+      warmup_on_start: false
     ssh:
       listen_addr: ":2223" # Default :2222, change to avoid OrbStack conflict
       host: "100.64.0.1" # Tailscale IP of the server machine

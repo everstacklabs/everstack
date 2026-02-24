@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -188,7 +189,7 @@ func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) (*Deploym
 	rawKey = strings.TrimSpace(rawKey)
 
 	// Hash the key
-	keyHash, ok := apikeylib.Hash(rawKey)
+	keyHash, ok := apikeylib.HashFromContext(r.Context(), rawKey)
 	if !ok {
 		// Fallback: use SHA256 directly if HMAC secret not configured
 		keyHash = utils.GenerateRandomString(0) // won't match anything
@@ -295,9 +296,9 @@ func truncate(s string, max int) string {
 
 // GenerateDeploymentKey generates a new deployment API key.
 // Returns the raw key (shown once to user) and the hash (stored).
-func GenerateDeploymentKey() (rawKey, keyHash, keyPrefix string, ok bool) {
+func GenerateDeploymentKey(ctx context.Context) (rawKey, keyHash, keyPrefix string, ok bool) {
 	raw := "evs_dk_" + utils.GenerateRandomString(24)
-	hash, hashOk := apikeylib.Hash(raw)
+	hash, hashOk := apikeylib.HashFromContext(ctx, raw)
 	if !hashOk {
 		return "", "", "", false
 	}

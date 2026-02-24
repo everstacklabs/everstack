@@ -1,6 +1,6 @@
 -- Trace summary view for quick trace lookups
 -- Aggregates span data to provide trace-level overview
-CREATE VIEW IF NOT EXISTS everstack.trace_summary AS
+CREATE VIEW IF NOT EXISTS trace_summary AS
 SELECT 
     TraceId,
     min(Timestamp) as StartTime,
@@ -12,12 +12,12 @@ SELECT
     SpanAttributes['llm.request.model'] as LLMModel,
     ResourceAttributes['tenant.id'] as TenantID,
     count() as SpanCount
-FROM everstack.otel_traces
+FROM otel_traces
 GROUP BY TraceId, RequestedModel, ServedModel, LLMModel, TenantID;
 
 -- Span hierarchy view (parent-child relationships)
 -- Provides ordered view of spans for timeline and tree visualization
-CREATE VIEW IF NOT EXISTS everstack.span_hierarchy AS
+CREATE VIEW IF NOT EXISTS span_hierarchy AS
 SELECT 
     TraceId,
     SpanId,
@@ -30,11 +30,11 @@ SELECT
     StatusMessage,
     SpanAttributes,
     ResourceAttributes
-FROM everstack.otel_traces
+FROM otel_traces
 ORDER BY TraceId, Timestamp;
 
 -- Trace errors view for quick error lookup
-CREATE VIEW IF NOT EXISTS everstack.trace_errors AS
+CREATE VIEW IF NOT EXISTS trace_errors AS
 SELECT 
     TraceId,
     SpanId,
@@ -46,13 +46,13 @@ SELECT
     SpanAttributes['llm.provider'] as Provider,
     SpanAttributes['llm.model'] as Model,
     ResourceAttributes['tenant.id'] as TenantID
-FROM everstack.otel_traces
+FROM otel_traces
 WHERE StatusCode = 'ERROR'
 ORDER BY Timestamp DESC;
 
 -- LLM operation metrics view
 -- Aggregates token usage and cost across traces
-CREATE VIEW IF NOT EXISTS everstack.llm_operation_metrics AS
+CREATE VIEW IF NOT EXISTS llm_operation_metrics AS
 SELECT 
     toDate(Timestamp) as Date,
     SpanAttributes['llm.provider'] as Provider,
@@ -64,7 +64,7 @@ SELECT
     sum(toFloat64OrZero(SpanAttributes['llm.cost'])) as TotalCost,
     avg(Duration) as AvgDuration,
     countIf(StatusCode = 'ERROR') as ErrorCount
-FROM everstack.otel_traces
+FROM otel_traces
 WHERE SpanName LIKE 'provider.%' OR SpanName = 'gateway.embeddings'
 GROUP BY Date, Provider, Model, Operation
 ORDER BY Date DESC, RequestCount DESC;

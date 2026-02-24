@@ -1,7 +1,7 @@
 -- Create runtime_config table for storing runtime-modifiable gateway configuration
 -- This table stores configuration sections that can be updated without gateway restart
 
-CREATE TABLE IF NOT EXISTS everstack.runtime_config (
+CREATE TABLE IF NOT EXISTS runtime_config (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     section TEXT NOT NULL UNIQUE,  -- 'rate_limit', 'load_balancer', 'features', 'cache', 'telemetry', 'cors'
     config JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -13,19 +13,19 @@ CREATE TABLE IF NOT EXISTS everstack.runtime_config (
 
 -- Create index on section for fast lookups
 CREATE INDEX IF NOT EXISTS idx_runtime_config_section 
-    ON everstack.runtime_config(section);
+    ON runtime_config(section);
 
 -- Add comments for documentation
-COMMENT ON TABLE everstack.runtime_config IS 'Stores runtime-modifiable gateway configuration sections';
-COMMENT ON COLUMN everstack.runtime_config.section IS 'Configuration section name: rate_limit, load_balancer, features, cache, telemetry, cors';
-COMMENT ON COLUMN everstack.runtime_config.config IS 'JSONB configuration data for the section';
-COMMENT ON COLUMN everstack.runtime_config.version IS 'Version counter for optimistic locking';
-COMMENT ON COLUMN everstack.runtime_config.updated_by IS 'UUID of user who last updated this section';
+COMMENT ON TABLE runtime_config IS 'Stores runtime-modifiable gateway configuration sections';
+COMMENT ON COLUMN runtime_config.section IS 'Configuration section name: rate_limit, load_balancer, features, cache, telemetry, cors';
+COMMENT ON COLUMN runtime_config.config IS 'JSONB configuration data for the section';
+COMMENT ON COLUMN runtime_config.version IS 'Version counter for optimistic locking';
+COMMENT ON COLUMN runtime_config.updated_by IS 'UUID of user who last updated this section';
 
 -- Seed with default configuration sections
 -- These defaults match gateway-default.yaml runtime-modifiable sections
 
-INSERT INTO everstack.runtime_config (section, config, version) VALUES
+INSERT INTO runtime_config (section, config, version) VALUES
 (
     'rate_limit',
     '{

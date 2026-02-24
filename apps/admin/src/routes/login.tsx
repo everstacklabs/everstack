@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { createFileRoute, Navigate } from '@tanstack/react-router'
 import { LoginForm } from '@/components/auth'
 import { AuthLayout } from '@/components/layout/auth-layout'
@@ -10,6 +11,15 @@ export const Route = createFileRoute('/login')({
 function LoginPage() {
     const { data: authMode, isLoading: authModeLoading } = useAuthMode()
     const { data: session, isLoading: sessionLoading } = useSession()
+
+    // Cloud mode: redirect to /api/auth/signin which the auth service handles.
+    // The auth service redirects to the cloud dashboard, which authenticates and
+    // redirects back with an exchange token.
+    useEffect(() => {
+        if (authMode?.mode === 'cloud' && !session?.authenticated) {
+            window.location.href = '/api/auth/signin'
+        }
+    }, [authMode?.mode, session?.authenticated])
 
     // Show loading state
     if (authModeLoading || sessionLoading) {
@@ -30,17 +40,12 @@ function LoginPage() {
         return <Navigate to="/register" />
     }
 
-    // If cloud mode, this page shouldn't be accessible
+    // Cloud mode: show brief redirecting state while the useEffect kicks in
     if (authMode?.mode === 'cloud') {
         return (
             <AuthLayout>
                 <div className="text-center text-zinc-400">
-                    <p>This instance uses SSO for authentication.</p>
-                    <p className="mt-2">
-                        <a href="/api/auth/signin" className="text-brand-secondary-400 hover:underline">
-                            Sign in with SSO
-                        </a>
-                    </p>
+                    <p>Redirecting to sign in...</p>
                 </div>
             </AuthLayout>
         )

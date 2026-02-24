@@ -79,7 +79,7 @@ func (s *Server) resolveTenantID(ctx context.Context, requestTenantID string) (s
 	if tenantID == "" && s.db != nil {
 		var orgID string
 		if err := s.db.GetContext(ctx, &orgID,
-			`SELECT id::text FROM everstack.organizations ORDER BY created_at ASC LIMIT 1`); err == nil && orgID != "" {
+			`SELECT id::text FROM organizations ORDER BY created_at ASC LIMIT 1`); err == nil && orgID != "" {
 			tenantID = orgID
 		}
 	}

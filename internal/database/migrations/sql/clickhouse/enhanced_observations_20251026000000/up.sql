@@ -6,19 +6,19 @@
 -- ====================================================================
 
 -- Add enhanced observability columns to existing otel_traces table
-ALTER TABLE everstack.otel_traces 
+ALTER TABLE otel_traces 
   ADD COLUMN IF NOT EXISTS StepNumber Nullable(UInt32) CODEC(ZSTD(1)),
   ADD COLUMN IF NOT EXISTS NodeName Nullable(String) CODEC(ZSTD(1)),
   ADD COLUMN IF NOT EXISTS ObservationType LowCardinality(Nullable(String)) CODEC(ZSTD(1));
 
 -- Add indexes for enhanced columns
-ALTER TABLE everstack.otel_traces 
+ALTER TABLE otel_traces 
   ADD INDEX IF NOT EXISTS idx_step_number StepNumber TYPE minmax GRANULARITY 1;
 
-ALTER TABLE everstack.otel_traces 
+ALTER TABLE otel_traces 
   ADD INDEX IF NOT EXISTS idx_node_name NodeName TYPE bloom_filter(0.01) GRANULARITY 1;
 
-ALTER TABLE everstack.otel_traces 
+ALTER TABLE otel_traces 
   ADD INDEX IF NOT EXISTS idx_observation_type ObservationType TYPE bloom_filter(0.01) GRANULARITY 1;
 
 -- ====================================================================
@@ -26,7 +26,7 @@ ALTER TABLE everstack.otel_traces
 -- ====================================================================
 
 -- Store input/output data separately to avoid bloating main traces table
-CREATE TABLE IF NOT EXISTS everstack.otel_observation_io (
+CREATE TABLE IF NOT EXISTS otel_observation_io (
     ObservationId String CODEC(ZSTD(1)),
     TraceId String CODEC(ZSTD(1)),
     Timestamp DateTime64(9) CODEC(Delta(8), ZSTD(1)),
@@ -57,7 +57,7 @@ SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1;
 -- ====================================================================
 
 -- Detailed timing breakdown for each observation
-CREATE TABLE IF NOT EXISTS everstack.otel_performance_metrics (
+CREATE TABLE IF NOT EXISTS otel_performance_metrics (
     ObservationId String CODEC(ZSTD(1)),
     TraceId String CODEC(ZSTD(1)),
     Timestamp DateTime64(9) CODEC(Delta(8), ZSTD(1)),
@@ -88,7 +88,7 @@ SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1;
 -- ====================================================================
 
 -- Resource utilization for each observation
-CREATE TABLE IF NOT EXISTS everstack.otel_resource_metrics (
+CREATE TABLE IF NOT EXISTS otel_resource_metrics (
     ObservationId String CODEC(ZSTD(1)),
     TraceId String CODEC(ZSTD(1)),
     Timestamp DateTime64(9) CODEC(Delta(8), ZSTD(1)),
@@ -126,7 +126,7 @@ SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1;
 -- ====================================================================
 
 -- Workflow execution context
-CREATE TABLE IF NOT EXISTS everstack.otel_workflow_metadata (
+CREATE TABLE IF NOT EXISTS otel_workflow_metadata (
     WorkflowId String CODEC(ZSTD(1)),
     TraceId String CODEC(ZSTD(1)),
     Timestamp DateTime64(9) CODEC(Delta(8), ZSTD(1)),
@@ -158,7 +158,7 @@ SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1;
 
 -- Trace Analytics Materialized View
 -- Pre-aggregates trace statistics for fast analytics queries
-CREATE MATERIALIZED VIEW IF NOT EXISTS everstack.trace_analytics_mv
+CREATE MATERIALIZED VIEW IF NOT EXISTS trace_analytics_mv
 ENGINE = AggregatingMergeTree()
 PARTITION BY toYYYYMM(start_time)
 ORDER BY (trace_id, toUnixTimestamp64Nano(start_time))
@@ -182,12 +182,12 @@ AS SELECT
     -- Observation type breakdown
     groupArrayState((ifNull(ObservationType, ''), 1)) as observation_type_counts_state,
     groupArrayState((ifNull(ObservationType, ''), Duration)) as observation_type_durations_state
-FROM everstack.otel_traces
+FROM otel_traces
 GROUP BY TraceId;
 
 -- Workflow Performance Materialized View
 -- Aggregates workflow-level metrics
-CREATE MATERIALIZED VIEW IF NOT EXISTS everstack.workflow_performance_mv
+CREATE MATERIALIZED VIEW IF NOT EXISTS workflow_performance_mv
 ENGINE = AggregatingMergeTree()
 PARTITION BY toYYYYMM(start_time)
 ORDER BY (workflow_type, workflow_id, toUnixTimestamp64Nano(start_time))
@@ -207,13 +207,13 @@ AS SELECT
     
     -- Success rate
     avgIfState(1, t.StatusCode = 'OK') as success_rate_state
-FROM everstack.otel_workflow_metadata wm
-INNER JOIN everstack.otel_traces t ON wm.TraceId = t.TraceId
+FROM otel_workflow_metadata wm
+INNER JOIN otel_traces t ON wm.TraceId = t.TraceId
 GROUP BY wm.WorkflowId, wm.WorkflowType, wm.WorkflowName;
 
 -- Step Execution Materialized View
 -- Tracks step-by-step execution for workflow analysis
-CREATE MATERIALIZED VIEW IF NOT EXISTS everstack.step_execution_mv
+CREATE MATERIALIZED VIEW IF NOT EXISTS step_execution_mv
 ENGINE = AggregatingMergeTree()
 PARTITION BY toYYYYMM(timestamp)
 ORDER BY (trace_id, toUnixTimestamp64Nano(timestamp))
@@ -232,7 +232,7 @@ AS SELECT
     maxState(Duration) as max_duration_state,
     minState(Duration) as min_duration_state,
     countState(*) as execution_count_state
-FROM everstack.otel_traces
+FROM otel_traces
 WHERE StepNumber IS NOT NULL
 GROUP BY TraceId, StepNumber, NodeName, ObservationType, Timestamp, Duration, StatusCode;
 
@@ -242,7 +242,7 @@ GROUP BY TraceId, StepNumber, NodeName, ObservationType, Timestamp, Duration, St
 
 -- Enhanced Observations View
 -- Combines all enhanced data for easy querying
-CREATE VIEW IF NOT EXISTS everstack.enhanced_observations_view AS
+CREATE VIEW IF NOT EXISTS enhanced_observations_view AS
 SELECT
     t.TraceId as trace_id,
     t.SpanId as observation_id,
@@ -279,19 +279,19 @@ SELECT
     wm.WorkflowId as workflow_id,
     wm.WorkflowType as workflow_type,
     wm.WorkflowName as workflow_name
-FROM everstack.otel_traces t
-LEFT JOIN everstack.otel_performance_metrics pm 
+FROM otel_traces t
+LEFT JOIN otel_performance_metrics pm 
     ON t.SpanId = pm.ObservationId AND t.TraceId = pm.TraceId
-LEFT JOIN everstack.otel_resource_metrics rm 
+LEFT JOIN otel_resource_metrics rm 
     ON t.SpanId = rm.ObservationId AND t.TraceId = rm.TraceId
-LEFT JOIN everstack.otel_observation_io io 
+LEFT JOIN otel_observation_io io 
     ON t.SpanId = io.ObservationId AND t.TraceId = io.TraceId
-LEFT JOIN everstack.otel_workflow_metadata wm 
+LEFT JOIN otel_workflow_metadata wm 
     ON t.TraceId = wm.TraceId;
 
 -- Performance Breakdown View
 -- Aggregates performance metrics by node and type
-CREATE VIEW IF NOT EXISTS everstack.performance_breakdown_view AS
+CREATE VIEW IF NOT EXISTS performance_breakdown_view AS
 SELECT
     t.TraceId as trace_id,
     t.NodeName as node,
@@ -304,10 +304,10 @@ SELECT
     sum(pm.NetworkLatencyNs) as total_network_latency_ns,
     avg(rm.CpuUsagePercent) as avg_cpu_percent,
     sum(rm.MemoryUsedBytes) as total_memory_bytes
-FROM everstack.otel_traces t
-LEFT JOIN everstack.otel_performance_metrics pm 
+FROM otel_traces t
+LEFT JOIN otel_performance_metrics pm 
     ON t.SpanId = pm.ObservationId
-LEFT JOIN everstack.otel_resource_metrics rm 
+LEFT JOIN otel_resource_metrics rm 
     ON t.SpanId = rm.ObservationId
 WHERE t.NodeName IS NOT NULL OR t.ObservationType IS NOT NULL
 GROUP BY t.TraceId, t.NodeName, t.ObservationType;

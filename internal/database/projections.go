@@ -384,10 +384,10 @@ func (pm *ProjectionManager) handleApiKeyCreated(ctx context.Context, event Even
 		return nil
 	}
 	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO everstack.api_keys (id, name, hash, type, sensitive_id, user_id, org_id, created_at, updated_at, revoked)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8::timestamptz,$9::timestamptz,FALSE)
-		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=EXCLUDED.hash, type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, updated_at=EXCLUDED.updated_at, revoked=FALSE, revoked_at=NULL
-	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["created_at"], payload["updated_at"])
+		INSERT INTO api_keys (id, name, hash, type, sensitive_id, user_id, org_id, instance_id, created_at, updated_at, revoked)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE)
+		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=EXCLUDED.hash, type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, revoked=FALSE, revoked_at=NULL
+	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"])
 	return err
 }
 
@@ -401,7 +401,7 @@ func (pm *ProjectionManager) handleApiKeyRevoked(ctx context.Context, event Even
 		return nil
 	}
 	_, err := pm.db.ExecContext(ctx, `
-		UPDATE everstack.api_keys SET revoked=TRUE, revoked_at=$2::timestamptz, updated_at=$2::timestamptz WHERE id=$1
+		UPDATE api_keys SET revoked=TRUE, revoked_at=$2::timestamptz, updated_at=$2::timestamptz WHERE id=$1
 	`, payload["id"], payload["revoked_at"])
 	return err
 }
@@ -498,7 +498,7 @@ func (pm *ProjectionManager) handleFunctionCreated(ctx context.Context, event Ev
 	}
 
 	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO everstack.functions (
+		INSERT INTO functions (
 			id, tenant_id, name, description, mode, parameters,
 			webhook_url, webhook_method, webhook_headers, webhook_timeout_ms,
 			proxy_base_url, proxy_path, proxy_method, proxy_query_mapping, proxy_header_mapping, proxy_body_mapping, proxy_response_mapping,
@@ -723,9 +723,8 @@ func (pm *ProjectionManager) handleFunctionUpdated(ctx context.Context, event Ev
 		}
 	}
 
-	query := fmt.Sprintf("UPDATE everstack.functions SET %s WHERE id = $1 AND tenant_id = $%d",
-		joinStrings(setClauses, ", "), argIndex)
-	args = append(args, payload["tenant_id"])
+	query := fmt.Sprintf("UPDATE functions SET %s WHERE id = $1",
+		joinStrings(setClauses, ", "))
 
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
@@ -742,8 +741,8 @@ func (pm *ProjectionManager) handleFunctionDeleted(ctx context.Context, event Ev
 	}
 
 	_, err := pm.db.ExecContext(ctx, `
-		DELETE FROM everstack.functions WHERE id = $1 AND tenant_id = $2
-	`, payload["id"], payload["tenant_id"])
+		DELETE FROM functions WHERE id = $1
+	`, payload["id"])
 	return err
 }
 
@@ -763,7 +762,7 @@ func (pm *ProjectionManager) handleWorkflowCreated(ctx context.Context, event Ev
 	viewportJSON, _ := json.Marshal(payload["viewport"])
 
 	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO everstack.workflows (id, tenant_id, name, description, nodes, edges, viewport, enabled, version, created_at, updated_at)
+		INSERT INTO workflows (id, tenant_id, name, description, nodes, edges, viewport, enabled, version, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz)
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, nodes=EXCLUDED.nodes, edges=EXCLUDED.edges,
@@ -825,9 +824,8 @@ func (pm *ProjectionManager) handleWorkflowUpdated(ctx context.Context, event Ev
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE everstack.workflows SET %s WHERE id = $1 AND tenant_id = $%d",
-		joinStrings(setClauses, ", "), argIndex)
-	args = append(args, payload["tenant_id"])
+	query := fmt.Sprintf("UPDATE workflows SET %s WHERE id = $1",
+		joinStrings(setClauses, ", "))
 
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
@@ -844,8 +842,8 @@ func (pm *ProjectionManager) handleWorkflowDeleted(ctx context.Context, event Ev
 	}
 
 	_, err := pm.db.ExecContext(ctx, `
-		DELETE FROM everstack.workflows WHERE id = $1 AND tenant_id = $2
-	`, payload["id"], payload["tenant_id"])
+		DELETE FROM workflows WHERE id = $1
+	`, payload["id"])
 	return err
 }
 
@@ -1011,7 +1009,7 @@ func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event
 	}
 
 	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO everstack.agent_definitions (
+		INSERT INTO agent_definitions (
 			id, tenant_id, name, description, model, system_prompt, tools, config,
 			max_turns, max_tool_calls_per_turn, mode, max_steps, task_permission_mode,
 			hidden, color, working_directory, mention_alias, enabled, created_at, updated_at
@@ -1108,9 +1106,8 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE everstack.agent_definitions SET %s WHERE id = $1 AND tenant_id = $%d",
-		joinStrings(setClauses, ", "), argIndex)
-	args = append(args, payload["tenant_id"])
+	query := fmt.Sprintf("UPDATE agent_definitions SET %s WHERE id = $1",
+		joinStrings(setClauses, ", "))
 
 	result, err := pm.db.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -1141,10 +1138,10 @@ func (pm *ProjectionManager) handleAgentDeleted(ctx context.Context, event Event
 	}
 
 	_, err := pm.db.ExecContext(ctx, `
-		UPDATE everstack.agent_definitions
-		SET deleted_at = $3::timestamptz, enabled = FALSE, updated_at = $3::timestamptz
-		WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
-	`, payload["id"], payload["tenant_id"], payload["deleted_at"])
+		UPDATE agent_definitions
+		SET deleted_at = $2::timestamptz, enabled = FALSE, updated_at = $2::timestamptz
+		WHERE id = $1 AND deleted_at IS NULL
+	`, payload["id"], payload["deleted_at"])
 	return err
 }
 
@@ -1166,7 +1163,7 @@ func (pm *ProjectionManager) handleAgentSessionCreated(ctx context.Context, even
 	}
 
 	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO everstack.agent_sessions (
+		INSERT INTO agent_sessions (
 			id, tenant_id, agent_id, status, turn_count, total_tokens, metadata, created_at, updated_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz)
 		ON CONFLICT (id) DO UPDATE SET
@@ -1190,7 +1187,7 @@ func (pm *ProjectionManager) handleAgentSessionCompleted(ctx context.Context, ev
 	}
 
 	_, err := pm.db.ExecContext(ctx, `
-		UPDATE everstack.agent_sessions
+		UPDATE agent_sessions
 		SET status = $2, updated_at = $3::timestamptz, completed_at = $4::timestamptz
 		WHERE id = $1
 	`, payload["session_id"], payload["status"], payload["updated_at"], payload["completed_at"])
@@ -1208,7 +1205,7 @@ func (pm *ProjectionManager) handleAgentSessionCancelled(ctx context.Context, ev
 	}
 
 	_, err := pm.db.ExecContext(ctx, `
-		UPDATE everstack.agent_sessions
+		UPDATE agent_sessions
 		SET status = $2, updated_at = $3::timestamptz, completed_at = $4::timestamptz
 		WHERE id = $1
 	`, payload["session_id"], payload["status"], payload["updated_at"], payload["completed_at"])
@@ -1238,7 +1235,7 @@ func (pm *ProjectionManager) handleAgentApprovalRequested(ctx context.Context, e
 	}
 
 	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO everstack.agent_approval_reviews (
+		INSERT INTO agent_approval_reviews (
 			id, session_id, tenant_id, agent_id, turn_number, iteration,
 			status, tool_calls, default_action, requested_at, expires_at, created_at
 		) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9::timestamptz, $10::timestamptz, NOW())
@@ -1271,7 +1268,7 @@ func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event
 
 	// Insert turn
 	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO everstack.agent_session_turns (
+		INSERT INTO agent_session_turns (
 			id, session_id, turn_number, status, user_input, assistant_output, tool_calls,
 			prompt_tokens, completion_tokens, total_tokens, latency_ms, error, created_at, completed_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz, $14::timestamptz)
@@ -1303,7 +1300,7 @@ func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event
 		expectedTurnCount = etc
 	}
 	result, err := pm.db.ExecContext(ctx, `
-		UPDATE everstack.agent_sessions
+		UPDATE agent_sessions
 		SET turn_count = turn_count + 1,
 		    total_tokens = total_tokens + $2,
 		    updated_at = NOW()

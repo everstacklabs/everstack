@@ -1,5 +1,5 @@
 -- Agent spawn tree tracking for sub-agent hierarchies
-CREATE TABLE IF NOT EXISTS everstack.agent_spawn_trees (
+CREATE TABLE IF NOT EXISTS agent_spawn_trees (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tree_id UUID NOT NULL,
     parent_node_id UUID,
@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS everstack.agent_spawn_trees (
     tenant_id UUID NOT NULL
 );
 
-CREATE INDEX idx_agent_spawn_trees_tree_id ON everstack.agent_spawn_trees (tree_id);
-CREATE INDEX idx_agent_spawn_trees_tenant_id ON everstack.agent_spawn_trees (tenant_id);
-CREATE INDEX idx_agent_spawn_trees_parent ON everstack.agent_spawn_trees (parent_node_id) WHERE parent_node_id IS NOT NULL;
-CREATE INDEX idx_agent_spawn_trees_status ON everstack.agent_spawn_trees (status) WHERE status = 'running';
+CREATE INDEX idx_agent_spawn_trees_tree_id ON agent_spawn_trees (tree_id);
+CREATE INDEX idx_agent_spawn_trees_tenant_id ON agent_spawn_trees (tenant_id);
+CREATE INDEX idx_agent_spawn_trees_parent ON agent_spawn_trees (parent_node_id) WHERE parent_node_id IS NOT NULL;
+CREATE INDEX idx_agent_spawn_trees_status ON agent_spawn_trees (status) WHERE status = 'running';

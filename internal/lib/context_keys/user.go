@@ -174,6 +174,17 @@ func WithRequestContext(ctx context.Context, userID, apiKeyHash, tenantID string
 	return ctx
 }
 
+// WithAPIKeyHashSecret stores a per-tenant HMAC secret in the context.
+func WithAPIKeyHashSecret(ctx context.Context, secret string) context.Context {
+	return context.WithValue(ctx, APIKeyHashSecretKey, secret)
+}
+
+// APIKeyHashSecretFromContext retrieves the per-tenant HMAC secret, or "".
+func APIKeyHashSecretFromContext(ctx context.Context) string {
+	s, _ := ctx.Value(APIKeyHashSecretKey).(string)
+	return s
+}
+
 // WithInternalCall marks a context as an internal call.
 // Internal calls (like embedding generation for semantic cache) should not be
 // tracked in health metrics or counted as user requests.

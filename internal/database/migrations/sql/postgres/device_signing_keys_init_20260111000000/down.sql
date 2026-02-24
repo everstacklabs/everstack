@@ -1,2 +1,2 @@
 -- Rollback: Remove device_signing_keys table
-DROP TABLE IF EXISTS everstack.device_signing_keys;
+DROP TABLE IF EXISTS device_signing_keys;

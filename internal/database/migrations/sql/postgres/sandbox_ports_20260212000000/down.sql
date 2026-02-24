@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.sandbox_ports;
+DROP TABLE IF EXISTS sandbox_ports;

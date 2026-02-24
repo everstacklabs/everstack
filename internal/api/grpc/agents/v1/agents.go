@@ -61,7 +61,7 @@ func (s *Server) resolveTenantID(ctx context.Context, requestTenantID string) (s
 	if tenantID == "" && s.db != nil {
 		var orgID string
 		if err := s.db.GetContext(ctx, &orgID,
-			`SELECT id::text FROM everstack.organizations ORDER BY created_at ASC LIMIT 1`); err == nil && orgID != "" {
+			`SELECT id::text FROM organizations ORDER BY created_at ASC LIMIT 1`); err == nil && orgID != "" {
 			tenantID = orgID
 		}
 	}
@@ -281,8 +281,8 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	if s.db != nil {
 		var exists bool
 		if checkErr := s.db.GetContext(ctx, &exists, `
-			SELECT EXISTS(SELECT 1 FROM everstack.agent_definitions WHERE tenant_id = $1 AND name = $2 AND deleted_at IS NULL)
-		`, tenantID, req.Msg.GetName()); checkErr == nil && exists {
+			SELECT EXISTS(SELECT 1 FROM agent_definitions WHERE name = $1 AND deleted_at IS NULL)
+		`, req.Msg.GetName()); checkErr == nil && exists {
 			err := connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("agent with name %q already exists", req.Msg.GetName()))
 			telemetry.RecordError(span, err)
 			return nil, err
@@ -1244,7 +1244,6 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		telemetry.RecordError(span, err)
 		return nil, err
 	}
-
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
 		telemetry.RecordError(span, err)
@@ -1678,7 +1677,6 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		telemetry.RecordError(span, err)
 		return err
 	}
-
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
 		telemetry.RecordError(span, err)
@@ -1740,7 +1738,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	if swt.Session.Status == "completed" || swt.Session.Status == "failed" || swt.Session.Status == "waiting_for_input" {
 		if s.db != nil {
 			if _, err := s.db.ExecContext(ctx,
-				`UPDATE everstack.agent_sessions SET status = 'running', updated_at = NOW() WHERE id = $1`,
+				`UPDATE agent_sessions SET status = 'running', updated_at = NOW() WHERE id = $1`,
 				swt.Session.ID); err != nil {
 				logger.WithFields("session_id", swt.Session.ID, "error", err.Error()).
 					Error("agents: failed to update session status to running")
@@ -2228,7 +2226,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	// Prepare session first (creates runner but does NOT start goroutine)
 	logger.WithFields("session_id", swt.Session.ID, "user_input", req.Msg.GetUserInput()).
 		Info("agents: preparing session for new turn")
-	emitter, err := s.sessionMgr.PrepareSession(swt.Session.ID, agent.ID, tenantID, loopInput, config)
+	emitter, err := s.sessionMgr.PrepareSession(ctx, swt.Session.ID, agent.ID, tenantID, loopInput, config)
 	if err != nil {
 		logger.WithFields("session_id", swt.Session.ID, "error", err.Error()).
 			Error("agents: PrepareSession failed")
@@ -3089,7 +3087,7 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 		if err := s.db.GetContext(ctx, &execStats, `
 			SELECT COALESCE(COUNT(*), 0) AS total,
 			       COALESCE(AVG(duration_ms), 0) AS avg_ms
-			FROM everstack.sandbox_executions
+			FROM sandbox_executions
 		`); err == nil {
 			overview.TotalExecutions = int32(execStats.Total)
 			overview.AvgExecutionDurationMs = execStats.AvgMs
@@ -3169,7 +3167,7 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 						rm.Status = "stopped"
 						if s.db != nil {
 							go func(sandboxID string) {
-								const uq = `UPDATE everstack.sandbox_instances SET status = 'stopped', destroyed_at = NOW() WHERE id = $1 AND status = 'running'`
+								const uq = `UPDATE sandbox_instances SET status = 'stopped', destroyed_at = NOW() WHERE id = $1 AND status = 'running'`
 								dbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 								defer cancel()
 								if _, err := s.db.ExecContext(dbCtx, uq, sandboxID); err != nil {
@@ -3521,7 +3519,7 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 	}
 
 	const q = `
-		INSERT INTO everstack.sandbox_crons
+		INSERT INTO sandbox_crons
 			(tenant_id, sandbox_id, session_id, name, schedule, command, work_dir, timeout_seconds, auto_recreate, sandbox_config)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		RETURNING id, created_at`
@@ -3593,8 +3591,7 @@ func (s *Server) UpdateCron(ctx context.Context, req *connect.Request[agentspb.U
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
-	if err != nil {
+	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
 		return nil, err
 	}
 
@@ -3605,8 +3602,8 @@ func (s *Server) UpdateCron(ctx context.Context, req *connect.Request[agentspb.U
 
 	// Build dynamic update
 	sets := []string{"updated_at = NOW()"}
-	args := []interface{}{tenantID, req.Msg.GetId()}
-	argIdx := 3
+	args := []interface{}{req.Msg.GetId()}
+	argIdx := 2
 
 	if req.Msg.Name != nil {
 		sets = append(sets, fmt.Sprintf("name = $%d", argIdx))
@@ -3634,14 +3631,14 @@ func (s *Server) UpdateCron(ctx context.Context, req *connect.Request[agentspb.U
 		argIdx++
 	}
 
-	queryStr := fmt.Sprintf("UPDATE everstack.sandbox_crons SET %s WHERE tenant_id = $1 AND id = $2", strings.Join(sets, ", "))
+	queryStr := fmt.Sprintf("UPDATE sandbox_crons SET %s WHERE id = $1", strings.Join(sets, ", "))
 	if _, err := db.ExecContext(ctx, queryStr, args...); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update cron: %w", err))
 	}
 
 	// Fetch updated row
 	var c agentsquery.SandboxCronReadModel
-	if err := db.GetContext(ctx, &c, `SELECT * FROM everstack.sandbox_crons WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID); err != nil {
+	if err := db.GetContext(ctx, &c, `SELECT * FROM sandbox_crons WHERE id = $1`, req.Msg.GetId()); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to fetch updated cron: %w", err))
 	}
 
@@ -3655,8 +3652,7 @@ func (s *Server) DeleteCron(ctx context.Context, req *connect.Request[agentspb.D
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
-	if err != nil {
+	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
 		return nil, err
 	}
 
@@ -3665,7 +3661,7 @@ func (s *Server) DeleteCron(ctx context.Context, req *connect.Request[agentspb.D
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	if _, err := db.ExecContext(ctx, `DELETE FROM everstack.sandbox_crons WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID); err != nil {
+	if _, err := db.ExecContext(ctx, `DELETE FROM sandbox_crons WHERE id = $1`, req.Msg.GetId()); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete cron: %w", err))
 	}
 
@@ -3677,8 +3673,7 @@ func (s *Server) ListCrons(ctx context.Context, req *connect.Request[agentspb.Li
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
-	if err != nil {
+	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
 		return nil, err
 	}
 
@@ -3687,9 +3682,9 @@ func (s *Server) ListCrons(ctx context.Context, req *connect.Request[agentspb.Li
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	whereClause := `WHERE tenant_id = $1`
-	countArgs := []interface{}{tenantID}
-	countArgIdx := 2
+	whereClause := `WHERE 1=1`
+	countArgs := []interface{}{}
+	countArgIdx := 1
 
 	if req.Msg.SandboxId != nil {
 		whereClause += fmt.Sprintf(" AND sandbox_id = $%d", countArgIdx)
@@ -3699,12 +3694,12 @@ func (s *Server) ListCrons(ctx context.Context, req *connect.Request[agentspb.Li
 
 	// Get total count
 	var total int32
-	countQ := `SELECT COUNT(*) FROM everstack.sandbox_crons ` + whereClause
+	countQ := `SELECT COUNT(*) FROM sandbox_crons ` + whereClause
 	if err := db.GetContext(ctx, &total, countQ, countArgs...); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to count crons: %w", err))
 	}
 
-	queryStr := `SELECT * FROM everstack.sandbox_crons ` + whereClause
+	queryStr := `SELECT * FROM sandbox_crons ` + whereClause
 	args := append([]interface{}{}, countArgs...)
 	argIdx := countArgIdx
 
@@ -3781,7 +3776,7 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 	}
 
 	const q = `
-		INSERT INTO everstack.sandbox_webhooks
+		INSERT INTO sandbox_webhooks
 			(tenant_id, sandbox_id, session_id, name, path, secret, command, work_dir, timeout_seconds, rate_limit_rpm, auto_recreate, sandbox_config)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		RETURNING id, created_at`
@@ -3823,8 +3818,7 @@ func (s *Server) DeleteWebhook(ctx context.Context, req *connect.Request[agentsp
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
-	if err != nil {
+	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
 		return nil, err
 	}
 
@@ -3833,7 +3827,7 @@ func (s *Server) DeleteWebhook(ctx context.Context, req *connect.Request[agentsp
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	if _, err := db.ExecContext(ctx, `DELETE FROM everstack.sandbox_webhooks WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID); err != nil {
+	if _, err := db.ExecContext(ctx, `DELETE FROM sandbox_webhooks WHERE id = $1`, req.Msg.GetId()); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete webhook: %w", err))
 	}
 
@@ -3845,8 +3839,7 @@ func (s *Server) ListWebhooks(ctx context.Context, req *connect.Request[agentspb
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
-	if err != nil {
+	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
 		return nil, err
 	}
 
@@ -3855,9 +3848,9 @@ func (s *Server) ListWebhooks(ctx context.Context, req *connect.Request[agentspb
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	whereClause := `WHERE tenant_id = $1`
-	countArgs := []interface{}{tenantID}
-	countArgIdx := 2
+	whereClause := `WHERE 1=1`
+	countArgs := []interface{}{}
+	countArgIdx := 1
 
 	if req.Msg.SandboxId != nil {
 		whereClause += fmt.Sprintf(" AND sandbox_id = $%d", countArgIdx)
@@ -3867,12 +3860,12 @@ func (s *Server) ListWebhooks(ctx context.Context, req *connect.Request[agentspb
 
 	// Get total count
 	var total int32
-	countQ := `SELECT COUNT(*) FROM everstack.sandbox_webhooks ` + whereClause
+	countQ := `SELECT COUNT(*) FROM sandbox_webhooks ` + whereClause
 	if err := db.GetContext(ctx, &total, countQ, countArgs...); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to count webhooks: %w", err))
 	}
 
-	queryStr := `SELECT * FROM everstack.sandbox_webhooks ` + whereClause
+	queryStr := `SELECT * FROM sandbox_webhooks ` + whereClause
 	args := append([]interface{}{}, countArgs...)
 	argIdx := countArgIdx
 
@@ -3925,8 +3918,7 @@ func (s *Server) ListTriggers(ctx context.Context, req *connect.Request[agentspb
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
-	if err != nil {
+	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
 		return nil, err
 	}
 
@@ -3935,11 +3927,10 @@ func (s *Server) ListTriggers(ctx context.Context, req *connect.Request[agentspb
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	joinClause := `FROM everstack.sandbox_triggers st
-		JOIN everstack.sandbox_instances si ON st.sandbox_id = si.id
-		WHERE si.tenant_id = $1`
-	countArgs := []interface{}{tenantID}
-	countArgIdx := 2
+	joinClause := `FROM sandbox_triggers st
+		WHERE 1=1`
+	countArgs := []interface{}{}
+	countArgIdx := 1
 
 	if req.Msg.SandboxId != nil {
 		joinClause += fmt.Sprintf(" AND st.sandbox_id = $%d", countArgIdx)

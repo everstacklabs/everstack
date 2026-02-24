@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -57,10 +58,18 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	to := logsQuery.To
 	hasTo := !to.IsZero()
 
+	// Resolve tenant ID for filtering. In shared mode this is the inst_{uuid}
+	// schema name; in self-hosted it is "" which matches all rows.
+	tenantID := database.TenantSchemaFromContext(ctx)
+
 	// Build WHERE clause based on whether 'to' is provided
 	whereClause := "WHERE Timestamp >= parseDateTimeBestEffort(?)"
 	if hasTo {
 		whereClause += " AND Timestamp <= parseDateTimeBestEffort(?)"
+	}
+	// Add tenant isolation filter when a tenant is in context
+	if tenantID != "" {
+		whereClause += " AND ResourceAttributes['tenant.id'] = ?"
 	}
 
 	// ClickHouse query: group by correlation_id to get one log entry per request
@@ -109,7 +118,7 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		maxIf(toInt64OrZero(LogAttributes['stream.max_chunk_latency_ms']), LogAttributes['stream'] = 'true') as stream_max_chunk_latency_ms,
 		maxIf(toFloat64OrZero(LogAttributes['stream.tokens_per_second']), LogAttributes['stream'] = 'true') as stream_tokens_per_second,
 		maxIf(toInt64OrZero(LogAttributes['stream.duration_ms']), LogAttributes['stream'] = 'true') as stream_duration_ms
-	FROM everstack.otel_logs
+	FROM otel_logs
 	` + whereClause + `
 	  AND LogAttributes['correlation_id'] != ''
 	  AND LogAttributes['log_category'] = 'operational'
@@ -150,21 +159,20 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		offset = 0
 	}
 
-	// Build query args based on whether 'to' is provided
+	// Build query args based on whether 'to' and tenant filtering is provided
+	var queryArgs []interface{}
+	queryArgs = append(queryArgs, from.UTC().Format("2006-01-02 15:04:05"))
+	if hasTo {
+		queryArgs = append(queryArgs, to.UTC().Format("2006-01-02 15:04:05"))
+	}
+	if tenantID != "" {
+		queryArgs = append(queryArgs, tenantID)
+	}
+	queryArgs = append(queryArgs, limit, offset)
+
 	var rows *sqlx.Rows
 	var err error
-	if hasTo {
-		rows, err = h.clickhouse.QueryxContext(ctx, querySQL,
-			from.UTC().Format("2006-01-02 15:04:05"),
-			to.UTC().Format("2006-01-02 15:04:05"),
-			limit,
-			offset)
-	} else {
-		rows, err = h.clickhouse.QueryxContext(ctx, querySQL,
-			from.UTC().Format("2006-01-02 15:04:05"),
-			limit,
-			offset)
-	}
+	rows, err = h.clickhouse.QueryxContext(ctx, querySQL, queryArgs...)
 	if err != nil {
 		// Context canceled is expected when client disconnects (e.g., historical mode or mode switch)
 		if ctx.Err() != nil {
@@ -724,6 +732,13 @@ func (h *LogsQueryHandler) fetchFunctionExecutions(ctx context.Context, correlat
 	// Note: The function payload has keys with dots like "function.id", so we
 	// fetch the raw payload and parse it in Go.
 	// We check both 'log_payload'/'log_event' (logrus format) and 'payload'/'event' (normalized OTEL)
+	// Resolve tenant for filtering
+	funcTenantID := database.TenantSchemaFromContext(ctx)
+	tenantFilter := ""
+	if funcTenantID != "" {
+		tenantFilter = "AND ResourceAttributes['tenant.id'] = ? "
+	}
+
 	querySQL := `
 	SELECT
 		LogAttributes['correlation_id'] as correlation_id,
@@ -732,9 +747,10 @@ func (h *LogsQueryHandler) fetchFunctionExecutions(ctx context.Context, correlat
 			nullIf(LogAttributes['payload'], ''),
 			''
 		) as payload
-	FROM everstack.otel_logs
+	FROM otel_logs
 	WHERE Timestamp >= parseDateTimeBestEffort(?)
 	  AND Timestamp <= parseDateTimeBestEffort(?)
+	  ` + tenantFilter + `
 	  AND LogAttributes['correlation_id'] IN (?)
 	  AND (
 	    LogAttributes['log_category'] = 'operational'
@@ -749,9 +765,12 @@ func (h *LogsQueryHandler) fetchFunctionExecutions(ctx context.Context, correlat
 
 	// Build the IN clause for correlation IDs
 	placeholders := make([]string, len(correlationIDs))
-	args := make([]interface{}, 0, len(correlationIDs)+2)
+	args := make([]interface{}, 0, len(correlationIDs)+3)
 	args = append(args, from.UTC().Format("2006-01-02 15:04:05"))
 	args = append(args, to.UTC().Format("2006-01-02 15:04:05"))
+	if funcTenantID != "" {
+		args = append(args, funcTenantID)
+	}
 
 	for i, id := range correlationIDs {
 		placeholders[i] = "?"

@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
 // NonceStore defines the interface for nonce storage and replay prevention
@@ -53,7 +53,7 @@ func (s *PostgresNonceStore) CheckAndStore(ctx context.Context, nonce, clientID 
 
 	// Use INSERT with conflict detection via unique constraint
 	query := `
-		INSERT INTO everstack.m2m_nonces (nonce, client_id, expires_at, created_at)
+		INSERT INTO m2m_nonces (nonce, client_id, expires_at, created_at)
 		VALUES ($1, $2, NOW() + $3::interval, NOW())
 	`
 	intervalStr := fmt.Sprintf("%d seconds", int(ttl.Seconds()))
@@ -75,7 +75,7 @@ func (s *PostgresNonceStore) Cleanup(ctx context.Context) error {
 		return errors.New("nonce store database not initialized")
 	}
 
-	query := `DELETE FROM everstack.m2m_nonces WHERE expires_at < NOW()`
+	query := `DELETE FROM m2m_nonces WHERE expires_at < NOW()`
 	result, err := s.db.ExecContext(ctx, query)
 	if err != nil {
 		return fmt.Errorf("failed to cleanup expired nonces: %w", err)
@@ -153,7 +153,20 @@ func (s *NoopNonceStore) Cleanup(ctx context.Context) error {
 // EnsureNonceTableExists creates the m2m_nonces table if it doesn't exist.
 // This is a fallback for when migrations haven't been run.
 func EnsureNonceTableExists(ctx context.Context, db *sql.DB) error {
+	query := `
+		CREATE TABLE IF NOT EXISTS m2m_nonces (
+			nonce TEXT PRIMARY KEY,
+			client_id TEXT NOT NULL,
+			expires_at TIMESTAMPTZ NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);
+
+		CREATE INDEX IF NOT EXISTS idx_m2m_nonces_expires_at ON m2m_nonces(expires_at);
+		CREATE INDEX IF NOT EXISTS idx_m2m_nonces_client_id ON m2m_nonces(client_id);
+	`
 
 	_, err := db.ExecContext(ctx, query)
 	return err
 }
+
+

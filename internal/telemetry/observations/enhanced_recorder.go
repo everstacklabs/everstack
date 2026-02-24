@@ -153,7 +153,7 @@ func (r *EnhancedRecorder) RecordObservation(ctx context.Context, obs *Observati
 
 func (r *EnhancedRecorder) recordPerformanceMetrics(ctx context.Context, tx *sql.Tx, observationID, traceID string, timestamp time.Time, metrics *PerformanceMetrics) error {
 	query := `
-		INSERT INTO everstack.otel_performance_metrics (
+		INSERT INTO otel_performance_metrics (
 			ObservationId, TraceId, Timestamp,
 			QueueTimeNs, ProcessingTimeNs, NetworkLatencyNs,
 			SerializationTimeNs, DbQueryTimeNs, CacheLookupTimeNs,
@@ -177,7 +177,7 @@ func (r *EnhancedRecorder) recordPerformanceMetrics(ctx context.Context, tx *sql
 
 func (r *EnhancedRecorder) recordResourceMetrics(ctx context.Context, tx *sql.Tx, observationID, traceID string, timestamp time.Time, metrics *ResourceMetrics) error {
 	query := `
-		INSERT INTO everstack.otel_resource_metrics (
+		INSERT INTO otel_resource_metrics (
 			ObservationId, TraceId, Timestamp,
 			MemoryUsedBytes, MemoryAllocatedBytes, CpuUsagePercent,
 			NetworkBytesSent, NetworkBytesReceived,
@@ -201,7 +201,7 @@ func (r *EnhancedRecorder) recordResourceMetrics(ctx context.Context, tx *sql.Tx
 
 func (r *EnhancedRecorder) recordObservationIO(ctx context.Context, tx *sql.Tx, observationID, traceID string, timestamp time.Time, io *ObservationIO) error {
 	query := `
-		INSERT INTO everstack.otel_observation_io (
+		INSERT INTO otel_observation_io (
 			ObservationId, TraceId, Timestamp,
 			InputData, OutputData,
 			InputTokens, OutputTokens, TotalTokens,
@@ -231,7 +231,7 @@ func (r *EnhancedRecorder) recordWorkflowMetadata(ctx context.Context, tx *sql.T
 	}
 
 	query := `
-		INSERT INTO everstack.otel_workflow_metadata (
+		INSERT INTO otel_workflow_metadata (
 			WorkflowId, TraceId, Timestamp,
 			WorkflowType, WorkflowName, WorkflowVersion,
 			ExecutionMode, TriggerSource, Context

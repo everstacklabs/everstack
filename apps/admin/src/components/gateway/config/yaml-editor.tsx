@@ -2,6 +2,12 @@ import { useRef, useEffect, useMemo } from 'react'
 import Editor, { type Monaco } from '@monaco-editor/react'
 import { type editor } from 'monaco-editor'
 import { configureMonacoYaml } from 'monaco-yaml'
+import YamlWorker from 'monaco-yaml/yaml.worker.js?worker'
+import JsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker'
+import CssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker'
+import HtmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker'
+import TsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker'
+import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
 import { cn } from '@everstack/utils/functions/cn'
 import { CONFIG_SCHEMAS } from './schemas'
 import type { ConfigSectionName } from '@/server/gateway-config'
@@ -65,40 +71,22 @@ if (typeof window !== 'undefined') {
         getWorker(_, label) {
             switch (label) {
                 case 'yaml':
-                    return new Worker(
-                        new URL('monaco-yaml/yaml.worker', import.meta.url),
-                        { type: 'module' }
-                    )
+                    return new YamlWorker()
                 case 'json':
-                    return new Worker(
-                        new URL('monaco-editor/esm/vs/language/json/json.worker', import.meta.url),
-                        { type: 'module' }
-                    )
+                    return new JsonWorker()
                 case 'css':
                 case 'scss':
                 case 'less':
-                    return new Worker(
-                        new URL('monaco-editor/esm/vs/language/css/css.worker', import.meta.url),
-                        { type: 'module' }
-                    )
+                    return new CssWorker()
                 case 'html':
                 case 'handlebars':
                 case 'razor':
-                    return new Worker(
-                        new URL('monaco-editor/esm/vs/language/html/html.worker', import.meta.url),
-                        { type: 'module' }
-                    )
+                    return new HtmlWorker()
                 case 'typescript':
                 case 'javascript':
-                    return new Worker(
-                        new URL('monaco-editor/esm/vs/language/typescript/ts.worker', import.meta.url),
-                        { type: 'module' }
-                    )
+                    return new TsWorker()
                 default:
-                    return new Worker(
-                        new URL('monaco-editor/esm/vs/editor/editor.worker', import.meta.url),
-                        { type: 'module' }
-                    )
+                    return new EditorWorker()
             }
         },
     }

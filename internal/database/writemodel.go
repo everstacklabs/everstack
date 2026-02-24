@@ -29,10 +29,14 @@ func (w *SQLWriter) Append(ctx context.Context, events ...Event) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	// Choose dialect-specific insert; migrations are handled at startup, not per write
-	insert := `INSERT INTO everstack.events(stream, id, type, payload, created_at) VALUES ($1,$2,$3,$4,$5)`
+	insert := `INSERT INTO events(stream, id, type, payload, created_at) VALUES ($1,$2,$3,$4,$5)`
 	if w.d != nil {
 		insert = w.d.InsertEventQuery()
 	}
+	// Extract tenant ID from context for ClickHouse multi-tenancy.
+	// Self-hosted: empty string (matches DEFAULT '').
+	tenantID := TenantSchemaFromContext(ctx)
+
 	for _, e := range events {
 		// Defaults
 		payloadSize := len(e.Payload)
@@ -50,15 +54,15 @@ func (w *SQLWriter) Append(ctx context.Context, events ...Event) error {
 				blobID = &id
 				// Best-effort insert blob; duplicates are acceptable
 				if _, err := tx.ExecContext(ctx,
-					"INSERT INTO everstack.event_blobs (blob_id, size_bytes, content) VALUES (?,?,?)",
-					id, payloadSize, string(e.Payload),
+					"INSERT INTO event_blobs (tenant_id, blob_id, size_bytes, content) VALUES (?,?,?,?)",
+					tenantID, id, payloadSize, string(e.Payload),
 				); err != nil {
 					logger.WithFields("error", err.Error()).Warn("failed to insert event blob; continuing")
 				}
 			}
 			// Pass string(e.Payload) so ClickHouse stores proper UTF-8 strings;
 		// []byte is stored as binary which breaks JSONExtractString queries.
-		if _, err := tx.ExecContext(ctx, insert, e.Stream, e.ID, e.Type, string(e.Payload), e.CreatedAt, payloadSize, payloadHash, blobID); err != nil {
+		if _, err := tx.ExecContext(ctx, insert, tenantID, e.Stream, e.ID, e.Type, string(e.Payload), e.CreatedAt, payloadSize, payloadHash, blobID); err != nil {
 				return err
 			}
 		default:

@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS everstack.sandbox_events;
+DROP TABLE IF EXISTS sandbox_events;

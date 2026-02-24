@@ -172,7 +172,7 @@ func (e *Executor) executeSingle(ctx context.Context, t *Trigger, input string, 
 	}
 
 	// Prepare and launch session
-	emitter, err := e.sessionMgr.PrepareSession(sessionID, t.AgentID, t.TenantID, loopInput, runnerConfig)
+	emitter, err := e.sessionMgr.PrepareSession(ctx, sessionID, t.AgentID, t.TenantID, loopInput, runnerConfig)
 	if err != nil {
 		e.completeExecution(ctx, exec.ID, StatusFailed, "", err.Error(), int(time.Since(start).Milliseconds()))
 		return fmt.Errorf("prepare session: %w", err)

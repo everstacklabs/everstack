@@ -44,9 +44,9 @@ func NewDBFunctionLookup(db *sqlx.DB) *DBFunctionLookup {
 func (l *DBFunctionLookup) GetFunctionByName(ctx context.Context, name, tenantID string) (*functionsquery.FunctionReadModel, error) {
 	var fn functionsquery.FunctionReadModel
 	err := l.db.GetContext(ctx, &fn, `
-		SELECT * FROM everstack.functions
-		WHERE name = $1 AND tenant_id = $2 AND enabled = true
-	`, name, tenantID)
+		SELECT * FROM functions
+		WHERE name = $1 AND enabled = true
+	`, name)
 	if err != nil {
 		return nil, err
 	}
@@ -57,10 +57,10 @@ func (l *DBFunctionLookup) GetFunctionByName(ctx context.Context, name, tenantID
 func (l *DBFunctionLookup) ListEnabledFunctionNames(ctx context.Context, tenantID string) ([]string, error) {
 	var names []string
 	err := l.db.SelectContext(ctx, &names, `
-		SELECT name FROM everstack.functions
-		WHERE tenant_id = $1 AND enabled = true
+		SELECT name FROM functions
+		WHERE enabled = true
 		ORDER BY name
-	`, tenantID)
+	`)
 	if err != nil {
 		return nil, err
 	}

@@ -29,7 +29,7 @@ type SandboxSessionContext struct {
 	PersistenceMode         string
 	AllowedWorkingDirectory string
 	Emitter                 *agentrt.Emitter
-	PortExposureBaseDomain  string // e.g., "sandbox.everstack.run"
+	PortExposureBaseDomain  string // e.g., "sandbox.run"
 	PortExposureTLSEnabled  bool
 	PortExposureListenPort  string // e.g., "8443"; empty = default 80/443
 
