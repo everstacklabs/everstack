@@ -8,6 +8,15 @@ import {
     useHasAnyChanges,
 } from '@/stores/gateway-config-store'
 import { CONFIG_SECTION_LABELS, type ConfigSectionName } from '@/server/gateway-config'
+
+// Maps UI section names to their backend API section names.
+const SECTION_API_MAP: Partial<Record<ConfigSectionName, ConfigSectionName>> = {
+    agents: 'features',
+    functions: 'features',
+    mcp_gateway: 'features',
+    sandbox: 'features',
+    fastpath: 'features',
+}
 import {
     useUpdateRuntimeConfigSection,
     useResetRuntimeConfigSection,
@@ -45,8 +54,9 @@ export function GatewayConfigSaveActions() {
                 if (!state.config) continue
 
                 try {
+                    const apiSection = SECTION_API_MAP[section] ?? section
                     await updateMutation.mutateAsync({
-                        section,
+                        section: apiSection,
                         config: state.config,
                     })
                     setSectionHasChanges(section, false)
@@ -79,7 +89,8 @@ export function GatewayConfigSaveActions() {
             // Reset all sections with changes
             for (const section of sectionsWithChanges) {
                 try {
-                    await resetMutation.mutateAsync(section)
+                    const apiSection = SECTION_API_MAP[section] ?? section
+                    await resetMutation.mutateAsync(apiSection)
                     setSectionHasChanges(section, false)
                     reset.push(CONFIG_SECTION_LABELS[section])
                 } catch (error) {

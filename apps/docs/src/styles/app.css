@@ -19,6 +19,11 @@
   --fd-sidebar-width: 420px;
 }
 
+html {
+  overscroll-behavior: none;
+  scroll-behavior: smooth;
+}
+
 /* ── Light mode defaults (overrides Fumadocs neutral light) ── */
 @theme {
   --color-fd-background: oklch(0.985 0 0);

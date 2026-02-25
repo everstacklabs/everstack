@@ -230,10 +230,6 @@ export const FEATURES_FIELD_METADATA: Record<string, FieldMetadata> = {
     label: 'Health Checks',
     description: 'Enable health check endpoints',
   },
-  enableAgents: {
-    label: 'Agents',
-    description: 'Enable AI agent capabilities',
-  },
 } as const
 
 // Telemetry trace options metadata
@@ -277,4 +273,12 @@ export const TELEMETRY_GRANULARITIES = [
   { value: 'minimal', label: 'Minimal' },
   { value: 'standard', label: 'Standard' },
   { value: 'detailed', label: 'Detailed' },
+] as const
+
+export const EMBEDDING_MODELS = [
+  { value: 'text-embedding-3-small', label: 'text-embedding-3-small (OpenAI)', dimension: 1536 },
+  { value: 'text-embedding-3-large', label: 'text-embedding-3-large (OpenAI)', dimension: 3072 },
+  { value: 'text-embedding-ada-002', label: 'text-embedding-ada-002 (OpenAI)', dimension: 1536 },
+  { value: 'embed-english-v3.0', label: 'embed-english-v3.0 (Cohere)', dimension: 1024 },
+  { value: 'nomic-embed-text', label: 'nomic-embed-text (Ollama)', dimension: 768 },
 ] as const

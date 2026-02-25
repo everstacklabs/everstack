@@ -24,6 +24,7 @@ type MicroVM struct {
 	VsockPath  string // Unix socket for vsock host-side
 	RootfsPath string // Copy-on-write overlay of base rootfs
 	Status     sandbox.Status
+	Config     sandbox.InstanceConfig
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	VCPUs      int
@@ -124,7 +125,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 
 	// Configure VM via Firecracker API
 	if err := apiClient.put(ctx, "/machine-config", map[string]interface{}{
-		"vcpu_count":  vcpus,
+		"vcpu_count":   vcpus,
 		"mem_size_mib": memoryMB,
 	}); err != nil {
 		_ = cmd.Process.Kill()
@@ -235,6 +236,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		VsockPath:  vsockPath,
 		RootfsPath: rootfsPath,
 		Status:     sandbox.StatusRunning,
+		Config:     instanceCfg,
 		CreatedAt:  time.Now(),
 		VCPUs:      vcpus,
 		MemoryMB:   memoryMB,

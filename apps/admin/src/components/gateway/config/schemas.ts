@@ -566,7 +566,12 @@ export const CONFIG_SCHEMAS: Record<string, JSONSchema7> = {
   rate_limit: rateLimitSchema,
   load_balancer: loadBalancerSchema,
   features: featuresSchema,
+  agents: featuresSchema,
+  functions: featuresSchema,
+  mcp_gateway: featuresSchema,
+  sandbox: featuresSchema,
   cache: cacheSchema,
+  fastpath: featuresSchema,
   telemetry: telemetrySchema,
   cors: corsSchema,
 }

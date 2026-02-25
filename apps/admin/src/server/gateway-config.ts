@@ -38,7 +38,12 @@ export type ConfigSectionName =
   | 'rate_limit'
   | 'load_balancer'
   | 'features'
+  | 'agents'
+  | 'functions'
+  | 'mcp_gateway'
+  | 'sandbox'
   | 'cache'
+  | 'fastpath'
   | 'telemetry'
   | 'cors'
 
@@ -46,7 +51,12 @@ export const CONFIG_SECTIONS: ConfigSectionName[] = [
   'rate_limit',
   'load_balancer',
   'features',
+  'agents',
+  'functions',
+  'mcp_gateway',
+  'sandbox',
   'cache',
+  'fastpath',
   'telemetry',
   'cors',
 ]
@@ -54,8 +64,13 @@ export const CONFIG_SECTIONS: ConfigSectionName[] = [
 export const CONFIG_SECTION_LABELS: Record<ConfigSectionName, string> = {
   rate_limit: 'Rate Limiting',
   load_balancer: 'Load Balancer',
-  features: 'Features & Sandbox',
+  features: 'Features',
+  agents: 'Agents',
+  functions: 'Functions',
+  mcp_gateway: 'MCP Gateway',
+  sandbox: 'Sandbox',
   cache: 'Cache',
+  fastpath: 'FastPath',
   telemetry: 'Telemetry',
   cors: 'CORS',
 }

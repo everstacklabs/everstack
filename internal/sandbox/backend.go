@@ -183,8 +183,7 @@ type PortDetector interface {
 }
 
 // PortExposer is an optional interface that backends can implement to support
-// exposing sandbox ports to external traffic. Backends that don't support port
-// exposure (e.g. Firecracker) simply don't implement this interface.
+// exposing sandbox ports to external traffic.
 type PortExposer interface {
 	// ExposePort makes a container/pod port reachable from the host.
 	// Returns the host port that was bound.

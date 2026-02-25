@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,11 +30,21 @@ type FirecrackerBackend struct {
 	logs    map[string]*logbuffer.Buffer // sandbox ID → log buffer
 	statsMu sync.Mutex
 	stats   map[string]cpuSample // sandbox ID → previous CPU sample
+
+	portMu       sync.Mutex
+	portMappings map[string]map[int]*firecrackerPortMapping // sandbox ID -> guest port -> mapping
 }
 
 type cpuSample struct {
 	Total uint64
 	Idle  uint64
+}
+
+type firecrackerPortMapping struct {
+	HostPort  int
+	GuestPort int
+	GuestIP   string
+	Protocol  string
 }
 
 type guestStats struct {
@@ -99,6 +112,8 @@ func New(cfg FirecrackerConfig) (*FirecrackerBackend, error) {
 		vms:    make(map[string]*MicroVM),
 		logs:   make(map[string]*logbuffer.Buffer),
 		stats:  make(map[string]cpuSample),
+
+		portMappings: make(map[string]map[int]*firecrackerPortMapping),
 	}
 
 	logger.WithFields(
@@ -145,6 +160,8 @@ func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandb
 	b.vms[id] = vm
 
 	expiresAt := time.Now().Add(time.Duration(config.TimeoutSeconds) * time.Second)
+	vm.ExpiresAt = expiresAt
+	vm.Config = config
 
 	logger.WithFields("sandbox_id", id, "vcpus", vm.VCPUs, "memory_mb", vm.MemoryMB).
 		Info("firecracker_sandbox: VM created")
@@ -319,6 +336,8 @@ func (b *FirecrackerBackend) Destroy(ctx context.Context, id string) error {
 		Stream:    "system",
 		Line:      "sandbox destroy requested",
 	})
+
+	b.unexposeAllPorts(id)
 
 	if err := vm.Destroy(ctx); err != nil {
 		return fmt.Errorf("failed to destroy VM: %w", err)
@@ -510,9 +529,116 @@ func (b *FirecrackerBackend) Shell(ctx context.Context, id string, cmd []string)
 	}, nil
 }
 
-// List returns an empty slice — Firecracker VMs don't survive process restart.
+// List returns running Firecracker VMs known to this process.
 func (b *FirecrackerBackend) List(_ context.Context) ([]*sandbox.Instance, error) {
-	return nil, nil
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	if len(b.vms) == 0 {
+		return []*sandbox.Instance{}, nil
+	}
+
+	instances := make([]*sandbox.Instance, 0, len(b.vms))
+	for id, vm := range b.vms {
+		instances = append(instances, &sandbox.Instance{
+			ID:          id,
+			ContainerID: fmt.Sprintf("fc-%s", vm.ID),
+			Status:      vm.Status,
+			Config:      vm.Config,
+			CreatedAt:   vm.CreatedAt,
+			ExpiresAt:   vm.ExpiresAt,
+			Backend:     "firecracker",
+		})
+	}
+	sort.Slice(instances, func(i, j int) bool {
+		return instances[i].ID < instances[j].ID
+	})
+	return instances, nil
+}
+
+// ExposePort configures host-level DNAT rules to forward host traffic to the VM.
+func (b *FirecrackerBackend) ExposePort(ctx context.Context, id string, port int, protocol string) (int, error) {
+	b.mu.RLock()
+	vm, ok := b.vms[id]
+	b.mu.RUnlock()
+	if !ok {
+		return 0, fmt.Errorf("VM not found for sandbox %s", id)
+	}
+	if vm.Network == nil {
+		return 0, fmt.Errorf("sandbox %s has no network; enable network_mode allow/whitelist", id)
+	}
+	if port <= 0 || port > 65535 {
+		return 0, fmt.Errorf("invalid guest port %d", port)
+	}
+
+	proto := strings.ToLower(strings.TrimSpace(protocol))
+	if proto == "" {
+		proto = "tcp"
+	}
+	if proto != "tcp" {
+		return 0, fmt.Errorf("firecracker backend only supports tcp port exposure, got %q", proto)
+	}
+
+	b.portMu.Lock()
+	if existing, ok := b.portMappings[id][port]; ok {
+		hostPort := existing.HostPort
+		b.portMu.Unlock()
+		return hostPort, nil
+	}
+	b.portMu.Unlock()
+
+	hostPort, err := allocateHostPort()
+	if err != nil {
+		return 0, fmt.Errorf("failed to allocate host port: %w", err)
+	}
+
+	mapping := &firecrackerPortMapping{
+		HostPort:  hostPort,
+		GuestPort: port,
+		GuestIP:   vm.Network.GuestIP,
+		Protocol:  proto,
+	}
+	if err := applyPortMapping(mapping); err != nil {
+		return 0, err
+	}
+
+	b.portMu.Lock()
+	if b.portMappings[id] == nil {
+		b.portMappings[id] = make(map[int]*firecrackerPortMapping)
+	}
+	b.portMappings[id][port] = mapping
+	b.portMu.Unlock()
+
+	logger.WithFields("sandbox_id", id, "guest_port", port, "host_port", hostPort).
+		Info("firecracker_sandbox: port exposed")
+	return hostPort, nil
+}
+
+// UnexposePort removes host-level DNAT rules for a previously exposed VM port.
+func (b *FirecrackerBackend) UnexposePort(_ context.Context, id string, port int) error {
+	b.portMu.Lock()
+	mappings := b.portMappings[id]
+	if mappings == nil {
+		b.portMu.Unlock()
+		return nil
+	}
+	mapping, ok := mappings[port]
+	if !ok {
+		b.portMu.Unlock()
+		return nil
+	}
+	delete(mappings, port)
+	if len(mappings) == 0 {
+		delete(b.portMappings, id)
+	}
+	b.portMu.Unlock()
+
+	if err := removePortMapping(mapping); err != nil {
+		return err
+	}
+	logger.WithFields("sandbox_id", id, "guest_port", port, "host_port", mapping.HostPort).
+		Debug("firecracker_sandbox: port unexposed")
+	return nil
 }
 
 func truncateOutput(s string) string {
@@ -536,3 +662,80 @@ blk_read=$(awk '$3 ~ /^(vd|sd|xvd|nvme)/ {r+=$6} END{print (r+0)*512}' /proc/dis
 blk_write=$(awk '$3 ~ /^(vd|sd|xvd|nvme)/ {w+=$10} END{print (w+0)*512}' /proc/diskstats 2>/dev/null || echo 0);
 printf '{"cpu_total":%s,"cpu_idle":%s,"mem_total_kb":%s,"mem_available_kb":%s,"pids":%s,"net_rx":%s,"net_tx":%s,"blk_read":%s,"blk_write":%s}' \
   "$cpu_total" "$cpu_idle" "$mem_total_kb" "$mem_available_kb" "$pids" "$net_rx" "$net_tx" "$blk_read" "$blk_write"`
+
+func allocateHostPort() (int, error) {
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok || addr.Port <= 0 {
+		return 0, fmt.Errorf("failed to allocate TCP port")
+	}
+	return addr.Port, nil
+}
+
+func applyPortMapping(pm *firecrackerPortMapping) error {
+	hostPort := strconv.Itoa(pm.HostPort)
+	guest := net.JoinHostPort(pm.GuestIP, strconv.Itoa(pm.GuestPort))
+	guestPort := strconv.Itoa(pm.GuestPort)
+
+	if err := runCmd("iptables", "-t", "nat", "-A", "PREROUTING", "-p", pm.Protocol, "--dport", hostPort, "-j", "DNAT", "--to-destination", guest); err != nil {
+		return fmt.Errorf("failed to add PREROUTING rule: %w", err)
+	}
+	if err := runCmd("iptables", "-t", "nat", "-A", "OUTPUT", "-p", pm.Protocol, "-d", "127.0.0.1", "--dport", hostPort, "-j", "DNAT", "--to-destination", guest); err != nil {
+		_ = runCmd("iptables", "-t", "nat", "-D", "PREROUTING", "-p", pm.Protocol, "--dport", hostPort, "-j", "DNAT", "--to-destination", guest)
+		return fmt.Errorf("failed to add OUTPUT rule: %w", err)
+	}
+	if err := runCmd("iptables", "-A", "FORWARD", "-p", pm.Protocol, "-d", pm.GuestIP, "--dport", guestPort, "-j", "ACCEPT"); err != nil {
+		_ = runCmd("iptables", "-t", "nat", "-D", "OUTPUT", "-p", pm.Protocol, "-d", "127.0.0.1", "--dport", hostPort, "-j", "DNAT", "--to-destination", guest)
+		_ = runCmd("iptables", "-t", "nat", "-D", "PREROUTING", "-p", pm.Protocol, "--dport", hostPort, "-j", "DNAT", "--to-destination", guest)
+		return fmt.Errorf("failed to add FORWARD rule: %w", err)
+	}
+	return nil
+}
+
+func removePortMapping(pm *firecrackerPortMapping) error {
+	hostPort := strconv.Itoa(pm.HostPort)
+	guest := net.JoinHostPort(pm.GuestIP, strconv.Itoa(pm.GuestPort))
+	guestPort := strconv.Itoa(pm.GuestPort)
+
+	var firstErr error
+	tryDelete := func(args ...string) {
+		if err := runCmd("iptables", args...); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+
+	tryDelete("-D", "FORWARD", "-p", pm.Protocol, "-d", pm.GuestIP, "--dport", guestPort, "-j", "ACCEPT")
+	tryDelete("-t", "nat", "-D", "OUTPUT", "-p", pm.Protocol, "-d", "127.0.0.1", "--dport", hostPort, "-j", "DNAT", "--to-destination", guest)
+	tryDelete("-t", "nat", "-D", "PREROUTING", "-p", pm.Protocol, "--dport", hostPort, "-j", "DNAT", "--to-destination", guest)
+
+	if firstErr != nil {
+		return fmt.Errorf("failed to remove firecracker port mapping host=%d guest=%s:%d: %w", pm.HostPort, pm.GuestIP, pm.GuestPort, firstErr)
+	}
+	return nil
+}
+
+func (b *FirecrackerBackend) unexposeAllPorts(id string) {
+	b.portMu.Lock()
+	mappings := b.portMappings[id]
+	delete(b.portMappings, id)
+	b.portMu.Unlock()
+
+	for _, pm := range mappings {
+		if err := removePortMapping(pm); err != nil {
+			logger.WithFields(
+				"sandbox_id", id,
+				"guest_port", pm.GuestPort,
+				"host_port", pm.HostPort,
+				"error", err.Error(),
+			).Warn("firecracker_sandbox: failed to cleanup port mapping")
+		}
+	}
+}
+
+// Ensure FirecrackerBackend implements optional sandbox backend interfaces.
+var _ sandbox.PortExposer = (*FirecrackerBackend)(nil)

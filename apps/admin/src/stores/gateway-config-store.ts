@@ -37,7 +37,12 @@ const defaultSectionStates: Record<ConfigSectionName, SectionState> = {
     rate_limit: { ...defaultSectionState },
     load_balancer: { ...defaultSectionState },
     features: { ...defaultSectionState },
+    agents: { ...defaultSectionState },
+    functions: { ...defaultSectionState },
+    mcp_gateway: { ...defaultSectionState },
+    sandbox: { ...defaultSectionState },
     cache: { ...defaultSectionState },
+    fastpath: { ...defaultSectionState },
     telemetry: { ...defaultSectionState },
     cors: { ...defaultSectionState },
 }

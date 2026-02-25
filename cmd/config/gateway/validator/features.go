@@ -46,6 +46,10 @@ type EdgeFeaturesConfig struct {
 
 // IsolatedFunctionsFeaturesConfig configures isolated function execution.
 type IsolatedFunctionsFeaturesConfig struct {
+	// Backend selects the isolated-function execution backend.
+	// Options: "docker" (default), "none". "firecracker" is reserved but not implemented yet.
+	Backend string `mapstructure:"backend"`
+
 	// DockerHost is the Docker daemon socket (default: auto-detect)
 	// Can also be set via DOCKER_HOST environment variable.
 	// Examples: "unix:///var/run/docker.sock", "tcp://localhost:2375"

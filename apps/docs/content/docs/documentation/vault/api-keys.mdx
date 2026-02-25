@@ -29,12 +29,12 @@ API keys authenticate programmatic and external access to the Everstack API. The
 
 ## Using API Keys
 
-Include the API key in the `x-everstack-api-key` header:
+Include the API key in the `x-mf-api-key` header:
 
 ```bash
 curl -X POST https://your-instance.example.com/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -H "x-everstack-api-key: evs_your_api_key_here" \
+  -H "x-mf-api-key: evs_your_api_key_here" \
   -d '{
     "model": "gpt-4",
     "messages": [{"role": "user", "content": "Hello"}]
@@ -50,7 +50,7 @@ response = requests.post(
     "https://your-instance.example.com/v1/chat/completions",
     headers={
         "Content-Type": "application/json",
-        "x-everstack-api-key": "evs_your_api_key_here",
+        "x-mf-api-key": "evs_your_api_key_here",
     },
     json={
         "model": "gpt-4",
@@ -68,13 +68,13 @@ from openai import OpenAI
 
 client = OpenAI(
     base_url="https://your-instance.example.com/v1",
-    api_key="evs_your_api_key_here",  # passed via x-everstack-api-key internally
+    api_key="evs_your_api_key_here",  # passed via x-mf-api-key internally
 )
 ```
 
 ## Production: Reverse Proxy Configuration
 
-When running behind a reverse proxy, ensure the proxy forwards the `x-everstack-api-key` header and session cookies to Everstack.
+When running behind a reverse proxy, ensure the proxy forwards the `x-mf-api-key` header and session cookies to Everstack.
 
 ### Nginx
 
@@ -87,20 +87,20 @@ location / {
     proxy_set_header X-Forwarded-Proto $scheme;
 
     # Forward API key header and session cookies
-    proxy_pass_header x-everstack-api-key;
+    proxy_pass_header x-mf-api-key;
     proxy_pass_header Cookie;
 }
 ```
 
 ### Caddy
 
-```caddy
+```txt
 your-instance.example.com {
     reverse_proxy localhost:8080
 }
 ```
 
-Caddy forwards all headers (including `x-everstack-api-key` and cookies) by default.
+Caddy forwards all headers (including `x-mf-api-key` and cookies) by default.
 
 ## Security Best Practices
 

@@ -1,6 +1,7 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useCallback } from 'react'
 import yaml from 'js-yaml'
+import { z } from 'zod'
 import {
   Tabs,
   TabsContent,
@@ -12,7 +13,9 @@ import {
 } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
+import { useAuthMode } from '@/hooks/auth/use-auth'
 import {
+  CONFIG_SECTIONS,
   CONFIG_SECTION_LABELS,
   type ConfigSectionName,
 } from '@/server/gateway-config'
@@ -21,7 +24,12 @@ import {
   RateLimitForm,
   LoadBalancerForm,
   FeaturesForm,
+  AgentsForm,
+  FunctionsForm,
+  McpGatewayForm,
+  SandboxForm,
   CacheForm,
+  FastpathForm,
   TelemetryForm,
   CORSForm,
   type RateLimitConfig,
@@ -34,7 +42,6 @@ import {
 import {
   useGatewayConfigActions,
   useSectionStates,
-  useActiveSection,
 } from '@/stores/gateway-config-store'
 
 // Key transformation utilities for YAML (snake_case) <-> Config (camelCase)
@@ -72,24 +79,49 @@ function configToYaml<T>(config: T): T {
   return transformKeys<T>(config, camelToSnake)
 }
 
+const configSearchSchema = z.object({
+  tab: z.enum(CONFIG_SECTIONS as [ConfigSectionName, ...ConfigSectionName[]]).catch('rate_limit'),
+})
+
 export const Route = createFileRoute('/gateway/config')({
   component: GatewayConfigPage,
+  validateSearch: configSearchSchema,
 })
 
 const SECTION_ICONS: Record<ConfigSectionName, string> = {
   rate_limit: 'mdi:speedometer',
   load_balancer: 'mdi:scale-balance',
   features: 'mdi:toggle-switch',
+  agents: 'mdi:robot-outline',
+  functions: 'mdi:function-variant',
+  mcp_gateway: 'mdi:transit-connection-variant',
+  sandbox: 'mdi:cube-outline',
   cache: 'mdi:database',
+  fastpath: 'mdi:lightning-bolt',
   telemetry: 'mdi:chart-timeline',
   cors: 'mdi:web',
+}
+
+// Maps UI section names to their backend API section names.
+// These tabs are UI-only splits that read/write the same `features` backend section.
+const SECTION_API_MAP: Partial<Record<ConfigSectionName, ConfigSectionName>> = {
+  agents: 'features',
+  functions: 'features',
+  mcp_gateway: 'features',
+  sandbox: 'features',
+  fastpath: 'features',
 }
 
 type SectionConfig = {
   rate_limit: RateLimitConfig
   load_balancer: LoadBalancerConfig
   features: FeaturesConfig
+  agents: FeaturesConfig
+  functions: FeaturesConfig
+  mcp_gateway: FeaturesConfig
+  sandbox: FeaturesConfig
   cache: CacheConfig
+  fastpath: FeaturesConfig
   telemetry: TelemetryConfig
   cors: CORSConfig
 }
@@ -99,7 +131,8 @@ function ConfigSection<T extends ConfigSectionName>({
 }: {
   section: T
 }) {
-  const { data, isLoading, error } = useRuntimeConfigSection(section)
+  const apiSection = SECTION_API_MAP[section] ?? section
+  const { data, isLoading, error } = useRuntimeConfigSection(apiSection)
   const sectionStates = useSectionStates()
   const {
     setSectionConfig,
@@ -231,10 +264,55 @@ function ConfigSection<T extends ConfigSectionName>({
             }
           />
         )
+      case 'agents':
+        return (
+          <AgentsForm
+            config={localConfig as FeaturesConfig}
+            onChange={(config) =>
+              handleConfigChange(config as SectionConfig[T])
+            }
+          />
+        )
+      case 'functions':
+        return (
+          <FunctionsForm
+            config={localConfig as FeaturesConfig}
+            onChange={(config) =>
+              handleConfigChange(config as SectionConfig[T])
+            }
+          />
+        )
+      case 'mcp_gateway':
+        return (
+          <McpGatewayForm
+            config={localConfig as FeaturesConfig}
+            onChange={(config) =>
+              handleConfigChange(config as SectionConfig[T])
+            }
+          />
+        )
+      case 'sandbox':
+        return (
+          <SandboxForm
+            config={localConfig as FeaturesConfig}
+            onChange={(config) =>
+              handleConfigChange(config as SectionConfig[T])
+            }
+          />
+        )
       case 'cache':
         return (
           <CacheForm
             config={localConfig as CacheConfig}
+            onChange={(config) =>
+              handleConfigChange(config as SectionConfig[T])
+            }
+          />
+        )
+      case 'fastpath':
+        return (
+          <FastpathForm
+            config={localConfig as FeaturesConfig}
             onChange={(config) =>
               handleConfigChange(config as SectionConfig[T])
             }
@@ -283,9 +361,19 @@ function getSectionDescription(section: ConfigSectionName): string {
     case 'load_balancer':
       return 'Configure how requests are distributed across providers'
     case 'features':
-      return 'Configure gateway features, memory, fastpath, isolated functions, and sandbox backends'
+      return 'Configure gateway runtime toggles, server flags, edge distribution, and fastpath'
+    case 'agents':
+      return 'Configure agent capabilities and memory backend'
+    case 'functions':
+      return 'Configure container-based isolated function execution and warm pooling'
+    case 'mcp_gateway':
+      return 'Configure Model Context Protocol gateway support'
+    case 'sandbox':
+      return 'Configure agent sandbox backends, resource limits, and port exposure'
     case 'cache':
       return 'Configure response caching to reduce API costs'
+    case 'fastpath':
+      return 'Configure low-latency request path with auth caching, exact/semantic response caching, and connection pooling'
     case 'telemetry':
       return 'Configure OpenTelemetry tracing and metrics'
     case 'cors':
@@ -296,8 +384,10 @@ function getSectionDescription(section: ConfigSectionName): string {
 }
 
 function GatewayConfigPage() {
-  const activeSection = useActiveSection()
+  const { tab } = Route.useSearch()
+  const navigate = useNavigate()
   const sectionStates = useSectionStates()
-  const { setActiveSection } = useGatewayConfigActions()
+  const { data: authMode } = useAuthMode()
+  const isSelfHosted = authMode?.mode === 'self_hosted'
 
 }

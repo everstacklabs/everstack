@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"hash/fnv"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/docker"
+	firecrackeriso "github.com/everstacklabs/everstack/internal/functions/isolation/firecracker"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
@@ -129,60 +131,134 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 				}
 			}
 
-			// Initialize isolation backend for isolated functions
-			// Docker is optional - if not available, isolated functions won't work but webhook/proxy still will
 			var isolationBackend isolation.Backend
-			dockerCfg := docker.DefaultConfig()
-
-			// Apply config from features if available
-			if features != nil {
-				if features.IsolatedFunctions.DockerHost != "" {
-					dockerCfg.Host = features.IsolatedFunctions.DockerHost
-				}
-				dockerCfg.AutoDetect = features.IsolatedFunctions.IsDockerAutoDetectEnabled()
-				if len(features.IsolatedFunctions.DockerFallbackHosts) > 0 {
-					dockerCfg.FallbackHosts = features.IsolatedFunctions.DockerFallbackHosts
-				}
-				if features.IsolatedFunctions.ImagePrefix != "" {
-					dockerCfg.ImagePrefix = features.IsolatedFunctions.ImagePrefix
-				}
-				if features.IsolatedFunctions.DefaultTimeoutMs > 0 {
-					dockerCfg.DefaultTimeoutMS = features.IsolatedFunctions.DefaultTimeoutMs
-				}
-				if features.IsolatedFunctions.DefaultMemoryMb > 0 {
-					dockerCfg.DefaultMemoryMB = features.IsolatedFunctions.DefaultMemoryMb
-				}
-
-				// Apply container pool configuration
-				poolCfg := features.IsolatedFunctions.Pool
-				dockerCfg.Pool.Enabled = poolCfg.Enabled
-				if poolCfg.MinContainersPerRuntime > 0 {
-					dockerCfg.Pool.MinContainersPerRuntime = poolCfg.MinContainersPerRuntime
-				}
-				if poolCfg.MaxContainersPerRuntime > 0 {
-					dockerCfg.Pool.MaxContainersPerRuntime = poolCfg.MaxContainersPerRuntime
-				}
-				if poolCfg.IdleTimeoutSeconds > 0 {
-					dockerCfg.Pool.IdleTimeout = time.Duration(poolCfg.IdleTimeoutSeconds) * time.Second
-				}
-				if poolCfg.MaxUses > 0 {
-					dockerCfg.Pool.MaxUses = poolCfg.MaxUses
-				}
-				dockerCfg.Pool.WarmupOnStart = poolCfg.IsWarmupOnStartEnabled()
-			}
-
-			dockerBackend, err := docker.New(dockerCfg)
-			if err != nil {
-				logger.WithFields("error", err.Error()).Warn("gateway: docker not available - isolated functions will be disabled")
-			} else {
-				isolationBackend = dockerBackend
-				logger.Info("gateway: docker isolation backend initialized for isolated functions")
-			}
-
-			// Create backend manager for per-function Docker host targeting
 			var backendMgr *docker.BackendManager
-			if dockerBackend != nil {
-				backendMgr = docker.NewBackendManager(dockerBackend)
+
+			isolationBackendType := "docker"
+			if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_BACKEND")); v != "" {
+				isolationBackendType = strings.ToLower(v)
+			}
+			if features != nil && strings.TrimSpace(features.IsolatedFunctions.Backend) != "" {
+				isolationBackendType = strings.ToLower(strings.TrimSpace(features.IsolatedFunctions.Backend))
+			}
+
+			switch isolationBackendType {
+			case "", "docker":
+				dockerCfg := docker.DefaultConfig()
+				if features != nil {
+					if features.IsolatedFunctions.DockerHost != "" {
+						dockerCfg.Host = features.IsolatedFunctions.DockerHost
+					}
+					dockerCfg.AutoDetect = features.IsolatedFunctions.IsDockerAutoDetectEnabled()
+					if len(features.IsolatedFunctions.DockerFallbackHosts) > 0 {
+						dockerCfg.FallbackHosts = features.IsolatedFunctions.DockerFallbackHosts
+					}
+					if features.IsolatedFunctions.ImagePrefix != "" {
+						dockerCfg.ImagePrefix = features.IsolatedFunctions.ImagePrefix
+					}
+					if features.IsolatedFunctions.DefaultTimeoutMs > 0 {
+						dockerCfg.DefaultTimeoutMS = features.IsolatedFunctions.DefaultTimeoutMs
+					}
+					if features.IsolatedFunctions.DefaultMemoryMb > 0 {
+						dockerCfg.DefaultMemoryMB = features.IsolatedFunctions.DefaultMemoryMb
+					}
+
+					// Apply container pool configuration
+					poolCfg := features.IsolatedFunctions.Pool
+					dockerCfg.Pool.Enabled = poolCfg.Enabled
+					if poolCfg.MinContainersPerRuntime > 0 {
+						dockerCfg.Pool.MinContainersPerRuntime = poolCfg.MinContainersPerRuntime
+					}
+					if poolCfg.MaxContainersPerRuntime > 0 {
+						dockerCfg.Pool.MaxContainersPerRuntime = poolCfg.MaxContainersPerRuntime
+					}
+					if poolCfg.IdleTimeoutSeconds > 0 {
+						dockerCfg.Pool.IdleTimeout = time.Duration(poolCfg.IdleTimeoutSeconds) * time.Second
+					}
+					if poolCfg.MaxUses > 0 {
+						dockerCfg.Pool.MaxUses = poolCfg.MaxUses
+					}
+					dockerCfg.Pool.WarmupOnStart = poolCfg.IsWarmupOnStartEnabled()
+				}
+
+				dockerBackend, err := docker.New(dockerCfg)
+				if err != nil {
+					logger.WithFields("error", err.Error()).Warn("gateway: docker not available - isolated functions will be disabled")
+				} else {
+					isolationBackend = dockerBackend
+					backendMgr = docker.NewBackendManager(dockerBackend)
+					logger.Info("gateway: docker isolation backend initialized for isolated functions")
+				}
+			case "none", "disabled", "off":
+				logger.Info("gateway: isolated functions backend disabled by config")
+			case "firecracker":
+				fcCfg := firecrackeriso.DefaultConfig()
+
+				// Apply generic isolated defaults
+				if features != nil {
+					if features.IsolatedFunctions.DefaultTimeoutMs > 0 {
+						fcCfg.DefaultTimeoutMS = features.IsolatedFunctions.DefaultTimeoutMs
+					}
+					if features.IsolatedFunctions.DefaultMemoryMb > 0 {
+						fcCfg.DefaultMemoryMB = features.IsolatedFunctions.DefaultMemoryMb
+					}
+
+					// Reuse Firecracker host-level settings from sandbox feature config.
+					if features.Sandbox.Firecracker.BinaryPath != "" {
+						fcCfg.Firecracker.BinaryPath = features.Sandbox.Firecracker.BinaryPath
+					}
+					if features.Sandbox.Firecracker.KernelPath != "" {
+						fcCfg.Firecracker.KernelPath = features.Sandbox.Firecracker.KernelPath
+					}
+					if features.Sandbox.Firecracker.RootfsDir != "" {
+						fcCfg.Firecracker.RootfsDir = features.Sandbox.Firecracker.RootfsDir
+					}
+					if features.Sandbox.Firecracker.WorkDir != "" {
+						fcCfg.Firecracker.WorkDir = features.Sandbox.Firecracker.WorkDir
+					}
+					if len(features.Sandbox.DNSServers) > 0 {
+						fcCfg.DNSServers = features.Sandbox.DNSServers
+					}
+				}
+
+				// Env overrides mirror sandbox Firecracker config.
+				if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_BINARY")); v != "" {
+					fcCfg.Firecracker.BinaryPath = v
+				}
+				if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_KERNEL")); v != "" {
+					fcCfg.Firecracker.KernelPath = v
+				}
+				if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_ROOTFS_DIR")); v != "" {
+					fcCfg.Firecracker.RootfsDir = v
+				}
+				if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_WORK_DIR")); v != "" {
+					fcCfg.Firecracker.WorkDir = v
+				}
+				if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_FIRECRACKER_GUEST_WORKDIR")); v != "" {
+					fcCfg.GuestWorkDir = v
+				}
+
+				// Per-runtime rootfs overrides. Values are image names without ".ext4".
+				if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_FIRECRACKER_ROOTFS_NODEJS20")); v != "" {
+					fcCfg.RuntimeRootfs[isolation.RuntimeNodeJS20] = v
+				}
+				if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_FIRECRACKER_ROOTFS_DENO")); v != "" {
+					fcCfg.RuntimeRootfs[isolation.RuntimeDeno] = v
+				}
+				if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_FIRECRACKER_ROOTFS_PYTHON3")); v != "" {
+					fcCfg.RuntimeRootfs[isolation.RuntimePython3] = v
+				}
+
+				firecrackerBackend, err := firecrackeriso.New(fcCfg)
+				if err != nil {
+					logger.WithFields("error", err.Error()).Warn("gateway: firecracker not available - isolated functions will be disabled")
+				} else {
+					isolationBackend = firecrackerBackend
+					logger.Info("gateway: firecracker isolation backend initialized for isolated functions")
+				}
+			default:
+				logger.WithFields("backend", isolationBackendType).
+					Warn("gateway: unknown isolated functions backend; isolated functions are disabled")
 			}
 
 			toolLoopMgr = toolloop.NewLoopManagerWithBackend(db, toolLoopEnabled, isolationBackend)
