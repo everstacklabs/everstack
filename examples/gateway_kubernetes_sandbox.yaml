@@ -70,21 +70,21 @@ features:
   # configured at the agent definition level via the Admin UI or API.
   sandbox:
     enabled: true
-    backend: "kubernetes"        # "docker" (default), "kubernetes", or "firecracker" (Linux + /dev/kvm required)
+    backend: "kubernetes" # "kubernetes" (cloud/default), "docker", or "firecracker" (Linux + /dev/kvm required)
 
     # Docker backend settings (used when backend: "docker")
     docker:
-      host: ""                   # Docker socket (empty = auto-detect)
-      auto_pull: true            # Pull images if not present
-      auto_build: true           # Build from embedded Dockerfile if pull fails
+      host: "" # Docker socket (empty = auto-detect)
+      auto_pull: true # Pull images if not present
+      auto_build: true # Build from embedded Dockerfile if pull fails
 
     # Kubernetes backend settings (used when backend: "kubernetes")
     kubernetes:
-      kubeconfig: ""             # Path to kubeconfig (empty = in-cluster)
+      kubeconfig: "" # Path to kubeconfig (empty = in-cluster)
       namespace: "everstack-sandboxes"
       image_pull_policy: "IfNotPresent"
       service_account: "default"
-      node_selector: {}          # Optional node targeting
+      node_selector: {} # Optional node targeting
 
     # Firecracker backend settings (used when backend: "firecracker")
     firecracker:
@@ -121,7 +121,6 @@ gateway:
       provider: anthropic
       model: claude-sonnet-4-20250514
       enabled: true
-
 # =============================================================================
 # Kubernetes Sandbox Notes
 # =============================================================================

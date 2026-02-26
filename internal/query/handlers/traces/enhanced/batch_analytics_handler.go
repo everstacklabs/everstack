@@ -123,7 +123,7 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 	}
 
 	if analyticsQuery.TenantID != "" {
-		whereConditions = append(whereConditions, "ResourceAttributes['tenant.id'] = ?")
+		whereConditions = append(whereConditions, "SpanAttributes['tenant.id'] = ?")
 		args = append(args, analyticsQuery.TenantID)
 	}
 

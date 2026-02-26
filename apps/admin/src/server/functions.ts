@@ -32,7 +32,8 @@ import {
     ProxyConfigSchema,
     IsolatedConfigSchema,
 } from '@everstack/proto/everstack/functions/v1/functions_pb'
-import type { JsonObject } from '@bufbuild/protobuf'
+type JsonObject = { [k: string]: JsonValue }
+type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
 
 const env = (
     (typeof import.meta !== 'undefined'

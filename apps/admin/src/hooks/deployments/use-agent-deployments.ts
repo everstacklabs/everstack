@@ -11,7 +11,6 @@ import {
     type DeployAgentParams,
     type UpdateDeploymentParams,
     type CreateDeploymentKeyParams,
-    type ListDeploymentInvocationsParams,
     type AgentDeployment,
     type DeploymentKey,
     type DeploymentInvocation,
@@ -21,7 +20,6 @@ import type {
     UpdateDeploymentResponse,
     CreateDeploymentKeyResponse,
     RevokeDeploymentKeyResponse,
-    GetDeploymentResponse,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { useSession } from '@/hooks/auth/use-auth'
 

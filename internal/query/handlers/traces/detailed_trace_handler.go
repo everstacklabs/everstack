@@ -131,7 +131,7 @@ func (h *DetailedTraceHandler) Handle(ctx context.Context, q query.Query) (inter
 
 	tenantFilter := ""
 	if tenantID != "" {
-		tenantFilter = "AND ResourceAttributes['tenant.id'] = ?"
+		tenantFilter = "AND SpanAttributes['tenant.id'] = ?"
 	}
 
 	// Query all spans for the trace

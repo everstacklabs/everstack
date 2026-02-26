@@ -1251,6 +1251,15 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	}
 	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 
+	// Refresh provider registry for the current tenant schema in shared mode.
+	if s.providerRefresher != nil {
+		if err := s.providerRefresher.EnsureProvidersForRequest(ctx); err != nil {
+			logger.WithFields("error", err.Error()).Error("agents: failed to refresh providers for tenant")
+			telemetry.RecordError(span, err)
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("provider refresh failed: %w", err))
+		}
+	}
+
 	// Look up session (retry briefly for CQRS eventual consistency)
 	sessionQ := agentsquery.NewGetSessionByIDQuery(req.Msg.GetSessionId(), tenantID)
 	var sessionData interface{}
@@ -1683,6 +1692,18 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		return err
 	}
 	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
+
+	// Refresh provider registry for the current tenant schema in shared mode.
+	// Without this, agent sessions use whatever providers were loaded at startup
+	// instead of the tenant's DB-configured providers.
+	if s.providerRefresher != nil {
+		if err := s.providerRefresher.EnsureProvidersForRequest(ctx); err != nil {
+			logger.WithFields("session_id", req.Msg.GetSessionId(), "error", err.Error()).
+				Error("agents: failed to refresh providers for tenant")
+			telemetry.RecordError(span, err)
+			return connect.NewError(connect.CodeInternal, fmt.Errorf("provider refresh failed: %w", err))
+		}
+	}
 
 	// Look up session (retry briefly for CQRS eventual consistency)
 	sessionQ := agentsquery.NewGetSessionByIDQuery(req.Msg.GetSessionId(), tenantID)

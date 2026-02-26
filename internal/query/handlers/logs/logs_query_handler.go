@@ -69,7 +69,7 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	}
 	// Add tenant isolation filter when a tenant is in context
 	if tenantID != "" {
-		whereClause += " AND ResourceAttributes['tenant.id'] = ?"
+		whereClause += " AND LogAttributes['tenant_id'] = ?"
 	}
 
 	// ClickHouse query: group by correlation_id to get one log entry per request
@@ -98,8 +98,8 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		any(TraceId) as trace_id,
 		any(SpanId) as span_id,
 		argMax(SeverityText, Timestamp) as severity,
-		any(ResourceAttributes['tenant.id']) as tenant_id,
-		any(ResourceAttributes['tenant.type']) as tenant_type,
+		any(LogAttributes['tenant_id']) as tenant_id,
+		any(LogAttributes['tenant_type']) as tenant_type,
 		-- Multi-model fallback tracking
 		-- Requested model: first model from provider.request.issued event
 		argMinIf(LogAttributes['model'], Timestamp, LogAttributes['model'] != '' AND LogAttributes['event'] = 'provider.request.issued') as requested_model,
@@ -736,7 +736,7 @@ func (h *LogsQueryHandler) fetchFunctionExecutions(ctx context.Context, correlat
 	funcTenantID := database.TenantSchemaFromContext(ctx)
 	tenantFilter := ""
 	if funcTenantID != "" {
-		tenantFilter = "AND ResourceAttributes['tenant.id'] = ? "
+		tenantFilter = "AND LogAttributes['tenant_id'] = ? "
 	}
 
 	querySQL := `

@@ -84,7 +84,7 @@ func (h *WorkflowMetricsHandler) Handle(ctx context.Context, q query.Query) (int
 	args := []interface{}{}
 
 	if tenantID != "" {
-		whereConditions = append(whereConditions, "t.ResourceAttributes['tenant.id'] = ?")
+		whereConditions = append(whereConditions, "t.SpanAttributes['tenant.id'] = ?")
 		args = append(args, tenantID)
 	}
 
@@ -203,7 +203,7 @@ func (h *WorkflowMetricsHandler) queryStepMetrics(ctx context.Context, workflowI
 
 	tenantFilter := ""
 	if tenantID != "" {
-		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
 	}
 
 	sqlQuery := fmt.Sprintf(`

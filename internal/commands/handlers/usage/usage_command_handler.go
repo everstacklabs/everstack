@@ -13,22 +13,21 @@ import (
 	"github.com/google/uuid"
 )
 
-// UsageCommandHandler processes usage metering commands and produces events
+const billingUsageStream = "billing-usage"
+
+// UsageCommandHandler converts usage commands into domain events.
 type UsageCommandHandler struct{}
 
-// NewUsageCommandHandler creates a new usage command handler
-func NewUsageCommandHandler() *UsageCommandHandler {
-	return &UsageCommandHandler{}
+func NewUsageCommandHandler() *UsageCommandHandler { return &UsageCommandHandler{} }
+
+func (h *UsageCommandHandler) CommandType() string {
+	return "RecordBillingUsage|usage.metering|usage.limit.warning|usage.limit.exceeded"
 }
 
-// CommandTypes returns the command types this handler can process
-func (h *UsageCommandHandler) CommandTypes() []string {
-	return []string{"usage.metering", "usage.limit.warning", "usage.limit.exceeded"}
-}
-
-// Handle processes a usage command and produces events
 func (h *UsageCommandHandler) Handle(ctx context.Context, cmd commands.Command) ([]database.Event, error) {
 	switch c := cmd.(type) {
+	case *RecordBillingUsageCommand:
+		return h.handleRecordBillingUsage(c)
 	case *UsageMeteringCommand:
 		return h.handleUsageMetering(ctx, c)
 	case *UsageLimitWarningCommand:
@@ -36,11 +35,51 @@ func (h *UsageCommandHandler) Handle(ctx context.Context, cmd commands.Command) 
 	case *UsageLimitExceededCommand:
 		return h.handleLimitExceeded(ctx, c)
 	default:
-		return nil, fmt.Errorf("unknown command type: %T", cmd)
+		return nil, fmt.Errorf("unsupported command type %T", cmd)
 	}
 }
 
-// handleUsageMetering creates events for usage metering
+func (h *UsageCommandHandler) handleRecordBillingUsage(c *RecordBillingUsageCommand) ([]database.Event, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+
+	payload := map[string]interface{}{
+		"idempotency_key": c.IdempotencyKey,
+		"tenant_id":       c.TenantID,
+		"resource_type":   c.ResourceType,
+		"resource_id":     c.ResourceID,
+		"source_type":     c.SourceType,
+		"source_ref":      c.SourceRef,
+		"metric_type":     c.MetricType,
+		"quantity":        c.Quantity,
+		"unit":            c.Unit,
+		"cost_usd":        c.CostUSD,
+		"currency":        c.Currency,
+		"status":          c.Status,
+		"metadata":        c.Metadata,
+	}
+	if c.PeriodStart != nil && !c.PeriodStart.IsZero() {
+		payload["period_start"] = c.PeriodStart.UTC().Format(time.RFC3339)
+	}
+	if c.PeriodEnd != nil && !c.PeriodEnd.IsZero() {
+		payload["period_end"] = c.PeriodEnd.UTC().Format(time.RFC3339)
+	}
+
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal billing usage payload: %w", err)
+	}
+
+	return []database.Event{{
+		ID:        uuid.NewString(),
+		Type:      "billing.usage_recorded",
+		Stream:    billingUsageStream,
+		Payload:   data,
+		CreatedAt: time.Now().UTC().Unix(),
+	}}, nil
+}
+
 func (h *UsageCommandHandler) handleUsageMetering(ctx context.Context, cmd *UsageMeteringCommand) ([]database.Event, error) {
 	correlationID := correlation.GetCorrelationID(ctx)
 	if correlationID == "" {
@@ -48,9 +87,6 @@ func (h *UsageCommandHandler) handleUsageMetering(ctx context.Context, cmd *Usag
 	}
 	now := time.Now()
 
-	events := []database.Event{}
-
-	// Create the main usage request completed event
 	payload := map[string]interface{}{
 		"request_id":         cmd.RequestID,
 		"correlation_id":     correlationID,
@@ -70,15 +106,7 @@ func (h *UsageCommandHandler) handleUsageMetering(ctx context.Context, cmd *Usag
 		"error_code":         cmd.ErrorCode,
 		"timestamp":          now.Format(time.RFC3339),
 	}
-
 	data, _ := json.Marshal(payload)
-	events = append(events, database.NewEvent(
-		uuid.New().String(),
-		"usage.request.completed",
-		"usage-metering",
-		data,
-		now.Unix(),
-	))
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -89,10 +117,15 @@ func (h *UsageCommandHandler) handleUsageMetering(ctx context.Context, cmd *Usag
 		"cache_hit", cmd.CacheHit,
 	).Debug("usage metering event generated")
 
-	return events, nil
+	return []database.Event{{
+		ID:        uuid.NewString(),
+		Type:      "usage.request.completed",
+		Stream:    "usage-metering",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
 }
 
-// handleLimitWarning creates events for limit warning
 func (h *UsageCommandHandler) handleLimitWarning(ctx context.Context, cmd *UsageLimitWarningCommand) ([]database.Event, error) {
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
@@ -107,26 +140,17 @@ func (h *UsageCommandHandler) handleLimitWarning(ctx context.Context, cmd *Usage
 		"correlation_id": correlationID,
 		"timestamp":      now.Format(time.RFC3339),
 	}
-
 	data, _ := json.Marshal(payload)
-	event := database.NewEvent(
-		uuid.New().String(),
-		"usage.limit.warning",
-		"usage-alerts",
-		data,
-		now.Unix(),
-	)
 
-	logger.WithFields(
-		"instance_id", cmd.InstanceID,
-		"limit_type", cmd.LimitType,
-		"percentage", cmd.Percentage,
-	).Warn("usage limit warning event generated")
-
-	return []database.Event{event}, nil
+	return []database.Event{{
+		ID:        uuid.NewString(),
+		Type:      "usage.limit.warning",
+		Stream:    "usage-alerts",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
 }
 
-// handleLimitExceeded creates events for limit exceeded
 func (h *UsageCommandHandler) handleLimitExceeded(ctx context.Context, cmd *UsageLimitExceededCommand) ([]database.Event, error) {
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
@@ -140,22 +164,13 @@ func (h *UsageCommandHandler) handleLimitExceeded(ctx context.Context, cmd *Usag
 		"correlation_id": correlationID,
 		"timestamp":      now.Format(time.RFC3339),
 	}
-
 	data, _ := json.Marshal(payload)
-	event := database.NewEvent(
-		uuid.New().String(),
-		"usage.limit.exceeded",
-		"usage-alerts",
-		data,
-		now.Unix(),
-	)
 
-	logger.WithFields(
-		"instance_id", cmd.InstanceID,
-		"limit_type", cmd.LimitType,
-		"current_usage", cmd.CurrentUsage,
-		"limit", cmd.Limit,
-	).Error("usage limit exceeded event generated")
-
-	return []database.Event{event}, nil
+	return []database.Event{{
+		ID:        uuid.NewString(),
+		Type:      "usage.limit.exceeded",
+		Stream:    "usage-alerts",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
 }

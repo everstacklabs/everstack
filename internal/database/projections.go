@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
+	"github.com/everstacklabs/everstack/internal/usage"
+	"github.com/jmoiron/sqlx"
 )
 
 // ProjectionManager manages read model projections from events.
@@ -221,6 +224,16 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 
+	// Billing usage projection (normalized usage records for pricing/billing).
+	if err := pm.bus.Subscribe(
+		"billing-usage-recorded-projection",
+		"billing.usage_recorded",
+		"billing-usage",
+		pm.handleBillingUsageRecorded,
+	); err != nil {
+		return err
+	}
+
 	// Agent approval review projection
 	if err := pm.bus.Subscribe(
 		"agent-approval-requested-projection",
@@ -265,6 +278,80 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		"fallback-routing",
 		pm.handleFallbackFailedEvent,
 	); err != nil {
+		return err
+	}
+
+	// Dataset projections
+	if err := pm.bus.Subscribe("dataset-created-projection", "dataset.created", "datasets", pm.handleDatasetCreated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("dataset-updated-projection", "dataset.updated", "datasets", pm.handleDatasetUpdated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("dataset-deleted-projection", "dataset.deleted", "datasets", pm.handleDatasetDeleted); err != nil {
+		return err
+	}
+
+	// Dataset item projections
+	if err := pm.bus.Subscribe("dataset-item-created-projection", "dataset_item.created", "datasets", pm.handleDatasetItemCreated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("dataset-item-updated-projection", "dataset_item.updated", "datasets", pm.handleDatasetItemUpdated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("dataset-item-deleted-projection", "dataset_item.deleted", "datasets", pm.handleDatasetItemDeleted); err != nil {
+		return err
+	}
+
+	// Score config projections
+	if err := pm.bus.Subscribe("score-config-created-projection", "score_config.created", "datasets", pm.handleScoreConfigCreated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("score-config-updated-projection", "score_config.updated", "datasets", pm.handleScoreConfigUpdated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("score-config-deleted-projection", "score_config.deleted", "datasets", pm.handleScoreConfigDeleted); err != nil {
+		return err
+	}
+
+	// Eval run projections
+	if err := pm.bus.Subscribe("eval-run-created-projection", "eval_run.created", "eval_runs", pm.handleEvalRunCreated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("eval-run-cancelled-projection", "eval_run.cancelled", "eval_runs", pm.handleEvalRunCancelled); err != nil {
+		return err
+	}
+
+	// Annotation queue projections
+	if err := pm.bus.Subscribe("annotation-queue-created-projection", "annotation_queue.created", "annotation_queues", pm.handleAnnotationQueueCreated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("annotation-queue-updated-projection", "annotation_queue.updated", "annotation_queues", pm.handleAnnotationQueueUpdated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("annotation-queue-deleted-projection", "annotation_queue.deleted", "annotation_queues", pm.handleAnnotationQueueDeleted); err != nil {
+		return err
+	}
+
+	// Annotation queue item projections
+	if err := pm.bus.Subscribe("annotation-item-added-projection", "annotation_queue_item.added", "annotation_queue_items", pm.handleAnnotationItemAdded); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("annotation-item-completed-projection", "annotation_queue_item.completed", "annotation_queue_items", pm.handleAnnotationItemCompleted); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("annotation-item-skipped-projection", "annotation_queue_item.skipped", "annotation_queue_items", pm.handleAnnotationItemSkipped); err != nil {
+		return err
+	}
+
+	// Storage config projections
+	if err := pm.bus.Subscribe("storage-config-created-projection", "storage_config.created", "storage_configs", pm.handleStorageConfigCreated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("storage-config-updated-projection", "storage_config.updated", "storage_configs", pm.handleStorageConfigUpdated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("storage-config-deleted-projection", "storage_config.deleted", "storage_configs", pm.handleStorageConfigDeleted); err != nil {
 		return err
 	}
 
@@ -1316,5 +1403,738 @@ func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event
 			"expected_turn_count", int32(expectedTurnCount),
 		).Warn("agent turn completed: session metric update skipped (concurrent turn or replay)")
 	}
+
+	tenantID, model := pm.lookupSessionTenantAndModel(ctx, payload["session_id"])
+	promptTokens := payloadInt(payload["prompt_tokens"])
+	completionTokens := payloadInt(payload["completion_tokens"])
+	totalTokensInt := payloadInt(payload["total_tokens"])
+	cost := metrics.CalculateCost("", model, promptTokens, completionTokens, 0)
+	createdAt := payloadTime(payload["created_at"])
+	completedAt := payloadTime(payload["completed_at"])
+
+	turnRef := fmt.Sprintf("%v:%v", payload["session_id"], payload["turn_number"])
+
 	return nil
+}
+
+func (pm *ProjectionManager) lookupSessionTenantAndModel(ctx context.Context, sessionID interface{}) (string, string) {
+	if pm.db == nil || sessionID == nil {
+		return "", ""
+	}
+
+	var row struct {
+		TenantID string `db:"tenant_id"`
+		Model    string `db:"model"`
+	}
+	if err := pm.db.GetContext(ctx, &row, `
+		SELECT s.tenant_id::text AS tenant_id, COALESCE(a.model, '') AS model
+		FROM agent_sessions s
+		LEFT JOIN agent_definitions a ON a.id = s.agent_id
+		WHERE s.id = $1
+		LIMIT 1
+	`, sessionID); err != nil {
+		return "", ""
+	}
+	return row.TenantID, row.Model
+}
+
+func (pm *ProjectionManager) handleBillingUsageRecorded(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal billing.usage_recorded: %w", err)
+	}
+
+	metadata := map[string]interface{}{}
+	if raw := payload["metadata"]; raw != nil {
+		if m, ok := raw.(map[string]interface{}); ok {
+			metadata = m
+		}
+	}
+
+	rec := usage.BillingUsageRecord{
+		IdempotencyKey: fmt.Sprintf("%v", payload["idempotency_key"]),
+		TenantID:       fmt.Sprintf("%v", payload["tenant_id"]),
+		ResourceType:   fmt.Sprintf("%v", payload["resource_type"]),
+		ResourceID:     fmt.Sprintf("%v", payload["resource_id"]),
+		SourceType:     fmt.Sprintf("%v", payload["source_type"]),
+		SourceRef:      fmt.Sprintf("%v", payload["source_ref"]),
+		MetricType:     fmt.Sprintf("%v", payload["metric_type"]),
+		Quantity:       payloadFloat(payload["quantity"]),
+		Unit:           fmt.Sprintf("%v", payload["unit"]),
+		CostUSD:        payloadFloat(payload["cost_usd"]),
+		Currency:       fmt.Sprintf("%v", payload["currency"]),
+		Status:         fmt.Sprintf("%v", payload["status"]),
+		Metadata:       metadata,
+		PeriodStart:    payloadTime(payload["period_start"]),
+		PeriodEnd:      payloadTime(payload["period_end"]),
+	}
+
+	if rec.ResourceID == "<nil>" {
+		rec.ResourceID = ""
+	}
+	if rec.Currency == "<nil>" {
+		rec.Currency = ""
+	}
+	if rec.Status == "<nil>" {
+		rec.Status = ""
+	}
+
+	return usage.InsertBillingUsageRecord(ctx, pm.db, rec)
+}
+
+func payloadInt(v interface{}) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case int32:
+		return int(n)
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	case float32:
+		return int(n)
+	default:
+		return 0
+	}
+}
+
+func payloadFloat(v interface{}) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case float32:
+		return float64(n)
+	case int:
+		return float64(n)
+	case int32:
+		return float64(n)
+	case int64:
+		return float64(n)
+	default:
+		return 0
+	}
+}
+
+func payloadTime(v interface{}) *time.Time {
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return nil
+	}
+	return &t
+}
+
+func payloadString(v interface{}) string {
+	if v == nil {
+		return ""
+	}
+	s, ok := v.(string)
+	if !ok {
+		return fmt.Sprintf("%v", v)
+	}
+	return s
+}
+
+func payloadBool(v interface{}) bool {
+	if v == nil {
+		return false
+	}
+	b, ok := v.(bool)
+	if ok {
+		return b
+	}
+	return false
+}
+
+func payloadJSON(v interface{}) []byte {
+	if v == nil {
+		return []byte("{}")
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return []byte("{}")
+	}
+	return data
+}
+
+func payloadStringSlice(v interface{}) []string {
+	if v == nil {
+		return nil
+	}
+	raw, ok := v.([]interface{})
+	if !ok {
+		return nil
+	}
+	result := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if s, ok := item.(string); ok {
+			result = append(result, s)
+		}
+	}
+	return result
+}
+
+func joinSetClauses(clauses []string) string {
+	result := ""
+	for i, c := range clauses {
+		if i > 0 {
+			result += ", "
+		}
+		result += c
+	}
+	return result
+}
+
+// ============================================================================
+// Dataset Projections
+// ============================================================================
+
+func (pm *ProjectionManager) handleDatasetCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal dataset.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO datasets (id, tenant_id, name, description, metadata, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz)
+		ON CONFLICT (id) DO UPDATE SET
+			name=EXCLUDED.name, description=EXCLUDED.description,
+			metadata=EXCLUDED.metadata, updated_at=EXCLUDED.updated_at
+	`,
+		payload["id"], payload["tenant_id"], payload["name"], payloadString(payload["description"]),
+		payloadJSON(payload["metadata"]),
+		payload["created_at"], payload["updated_at"],
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleDatasetUpdated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal dataset.updated: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	setClauses := []string{"updated_at = $2::timestamptz"}
+	args := []interface{}{payload["id"], payload["updated_at"]}
+	argIndex := 3
+
+	if name, ok := payload["name"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("name = $%d", argIndex))
+		args = append(args, name)
+		argIndex++
+	}
+	if desc, ok := payload["description"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("description = $%d", argIndex))
+		args = append(args, desc)
+		argIndex++
+	}
+	if meta, ok := payload["metadata"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("metadata = $%d", argIndex))
+		args = append(args, payloadJSON(meta))
+		argIndex++
+	}
+
+	query := fmt.Sprintf("UPDATE datasets SET %s WHERE id = $1", joinSetClauses(setClauses))
+	_, err := pm.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+func (pm *ProjectionManager) handleDatasetDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal dataset.deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx,
+		"UPDATE datasets SET archived_at = $2::timestamptz WHERE id = $1",
+		payload["id"], payload["deleted_at"],
+	)
+	return err
+}
+
+// ============================================================================
+// Dataset Item Projections
+// ============================================================================
+
+func (pm *ProjectionManager) handleDatasetItemCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal dataset_item.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO dataset_items (
+			id, dataset_id, tenant_id, input, expected_output, metadata,
+			source_trace_id, source_observation_id, status, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz)
+		ON CONFLICT (id) DO NOTHING
+	`,
+		payload["id"], payload["dataset_id"], payload["tenant_id"],
+		payloadJSON(payload["input"]), payloadJSON(payload["expected_output"]),
+		payloadJSON(payload["metadata"]),
+		payloadString(payload["source_trace_id"]),
+		payloadString(payload["source_observation_id"]),
+		payloadString(payload["status"]),
+		payload["created_at"], payload["updated_at"],
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleDatasetItemUpdated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal dataset_item.updated: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	setClauses := []string{"updated_at = $2::timestamptz"}
+	args := []interface{}{payload["id"], payload["updated_at"]}
+	argIndex := 3
+
+	if input, ok := payload["input"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("input = $%d", argIndex))
+		args = append(args, payloadJSON(input))
+		argIndex++
+	}
+	if eo, ok := payload["expected_output"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("expected_output = $%d", argIndex))
+		args = append(args, payloadJSON(eo))
+		argIndex++
+	}
+	if meta, ok := payload["metadata"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("metadata = $%d", argIndex))
+		args = append(args, payloadJSON(meta))
+		argIndex++
+	}
+	if status, ok := payload["status"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("status = $%d", argIndex))
+		args = append(args, status)
+		argIndex++
+	}
+
+	query := fmt.Sprintf("UPDATE dataset_items SET %s WHERE id = $1", joinSetClauses(setClauses))
+	_, err := pm.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+func (pm *ProjectionManager) handleDatasetItemDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal dataset_item.deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, "DELETE FROM dataset_items WHERE id = $1", payload["id"])
+	return err
+}
+
+// ============================================================================
+// Score Config Projections
+// ============================================================================
+
+func (pm *ProjectionManager) handleScoreConfigCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal score_config.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO score_configs (
+			id, tenant_id, name, data_type, description, min_value, max_value,
+			categories, eval_prompt, eval_model, is_archived, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, $13::timestamptz)
+		ON CONFLICT (id) DO UPDATE SET
+			name=EXCLUDED.name, data_type=EXCLUDED.data_type, description=EXCLUDED.description,
+			min_value=EXCLUDED.min_value, max_value=EXCLUDED.max_value,
+			categories=EXCLUDED.categories, eval_prompt=EXCLUDED.eval_prompt,
+			eval_model=EXCLUDED.eval_model, updated_at=EXCLUDED.updated_at
+	`,
+		payload["id"], payload["tenant_id"], payload["name"], payload["data_type"],
+		payloadString(payload["description"]),
+		payload["min_value"], payload["max_value"],
+		payloadJSON(payload["categories"]),
+		payloadString(payload["eval_prompt"]),
+		payloadString(payload["eval_model"]),
+		payloadBool(payload["is_archived"]),
+		payload["created_at"], payload["updated_at"],
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleScoreConfigUpdated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal score_config.updated: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	setClauses := []string{"updated_at = $2::timestamptz"}
+	args := []interface{}{payload["id"], payload["updated_at"]}
+	argIndex := 3
+
+	for _, field := range []string{"name", "description", "eval_prompt", "eval_model"} {
+		if v, ok := payload[field]; ok {
+			setClauses = append(setClauses, fmt.Sprintf("%s = $%d", field, argIndex))
+			args = append(args, v)
+			argIndex++
+		}
+	}
+	if minV, ok := payload["min_value"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("min_value = $%d", argIndex))
+		args = append(args, minV)
+		argIndex++
+	}
+	if maxV, ok := payload["max_value"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("max_value = $%d", argIndex))
+		args = append(args, maxV)
+		argIndex++
+	}
+	if cats, ok := payload["categories"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("categories = $%d", argIndex))
+		args = append(args, payloadJSON(cats))
+		argIndex++
+	}
+	if ia, ok := payload["is_archived"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("is_archived = $%d", argIndex))
+		args = append(args, ia)
+		argIndex++
+	}
+
+	query := fmt.Sprintf("UPDATE score_configs SET %s WHERE id = $1", joinSetClauses(setClauses))
+	_, err := pm.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+func (pm *ProjectionManager) handleScoreConfigDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal score_config.deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, "DELETE FROM score_configs WHERE id = $1", payload["id"])
+	return err
+}
+
+// ============================================================================
+// Eval Run Projections
+// ============================================================================
+
+func (pm *ProjectionManager) handleEvalRunCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal eval_run.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO eval_runs (
+			id, tenant_id, dataset_id, name, description, status,
+			eval_target_type, eval_target_id, eval_config, scorer_config_ids,
+			total_items, completed_items, failed_items, score_summary,
+			created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16::timestamptz)
+		ON CONFLICT (id) DO NOTHING
+	`,
+		payload["id"], payload["tenant_id"], payload["dataset_id"],
+		payload["name"], payloadString(payload["description"]), payload["status"],
+		payload["eval_target_type"], payloadString(payload["eval_target_id"]),
+		payloadJSON(payload["eval_config"]),
+		payloadStringSlice(payload["scorer_config_ids"]),
+		payloadInt(payload["total_items"]),
+		payloadInt(payload["completed_items"]),
+		payloadInt(payload["failed_items"]),
+		payloadJSON(payload["score_summary"]),
+		payload["created_at"], payload["updated_at"],
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleEvalRunCancelled(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal eval_run.cancelled: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx,
+		"UPDATE eval_runs SET status = $2, updated_at = $3::timestamptz WHERE id = $1",
+		payload["id"], payload["status"], payload["updated_at"],
+	)
+	return err
+}
+
+// ============================================================================
+// Annotation Queue Projections
+// ============================================================================
+
+func (pm *ProjectionManager) handleAnnotationQueueCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal annotation_queue.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO annotation_queues (
+			id, tenant_id, name, description, status,
+			score_config_ids, assignment_mode, annotators, auto_populate_config,
+			items_pending, items_completed, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, $13::timestamptz)
+		ON CONFLICT (id) DO UPDATE SET
+			name=EXCLUDED.name, description=EXCLUDED.description, status=EXCLUDED.status,
+			updated_at=EXCLUDED.updated_at
+	`,
+		payload["id"], payload["tenant_id"], payload["name"],
+		payloadString(payload["description"]),
+		payloadString(payload["status"]),
+		payloadStringSlice(payload["score_config_ids"]),
+		payloadString(payload["assignment_mode"]),
+		payloadStringSlice(payload["annotators"]),
+		payloadJSON(payload["auto_populate_config"]),
+		payloadInt(payload["items_pending"]),
+		payloadInt(payload["items_completed"]),
+		payload["created_at"], payload["updated_at"],
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleAnnotationQueueUpdated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal annotation_queue.updated: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	setClauses := []string{"updated_at = $2::timestamptz"}
+	args := []interface{}{payload["id"], payload["updated_at"]}
+	argIndex := 3
+
+	for _, field := range []string{"name", "description", "status", "assignment_mode"} {
+		if v, ok := payload[field]; ok {
+			setClauses = append(setClauses, fmt.Sprintf("%s = $%d", field, argIndex))
+			args = append(args, v)
+			argIndex++
+		}
+	}
+	if scIDs, ok := payload["score_config_ids"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("score_config_ids = $%d", argIndex))
+		args = append(args, payloadStringSlice(scIDs))
+		argIndex++
+	}
+	if ann, ok := payload["annotators"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("annotators = $%d", argIndex))
+		args = append(args, payloadStringSlice(ann))
+		argIndex++
+	}
+
+	query := fmt.Sprintf("UPDATE annotation_queues SET %s WHERE id = $1", joinSetClauses(setClauses))
+	_, err := pm.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+func (pm *ProjectionManager) handleAnnotationQueueDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal annotation_queue.deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, "DELETE FROM annotation_queues WHERE id = $1", payload["id"])
+	return err
+}
+
+func (pm *ProjectionManager) handleAnnotationItemAdded(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal annotation_queue_item.added: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO annotation_queue_items (
+			id, queue_id, tenant_id, trace_id, observation_id,
+			status, priority, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz)
+		ON CONFLICT (id) DO NOTHING
+	`,
+		payload["id"], payload["queue_id"], payload["tenant_id"],
+		payloadString(payload["trace_id"]),
+		payloadString(payload["observation_id"]),
+		payloadString(payload["status"]),
+		payloadInt(payload["priority"]),
+		payload["created_at"], payload["updated_at"],
+	)
+	if err != nil {
+		return err
+	}
+
+	// Increment pending count on the queue
+	_, err = pm.db.ExecContext(ctx,
+		"UPDATE annotation_queues SET items_pending = items_pending + 1 WHERE id = $1",
+		payload["queue_id"],
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleAnnotationItemCompleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal annotation_queue_item.completed: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		UPDATE annotation_queue_items
+		SET status = 'completed', completed_by = $2, completed_at = $3::timestamptz, updated_at = $4::timestamptz
+		WHERE id = $1
+	`,
+		payload["item_id"], payloadString(payload["completed_by"]),
+		payload["completed_at"], payload["updated_at"],
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleAnnotationItemSkipped(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal annotation_queue_item.skipped: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		UPDATE annotation_queue_items
+		SET status = 'skipped', completed_at = $2::timestamptz, updated_at = $3::timestamptz
+		WHERE id = $1
+	`,
+		payload["item_id"], payload["completed_at"], payload["updated_at"],
+	)
+	return err
+}
+
+// ============================================================================
+// Storage Config Projections
+// ============================================================================
+
+func (pm *ProjectionManager) handleStorageConfigCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal storage_config.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO object_storage_configs (
+			id, tenant_id, provider, endpoint, region, bucket,
+			access_key_id, secret_access_key, path_prefix,
+			is_default, enabled, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, $13::timestamptz)
+		ON CONFLICT (id) DO UPDATE SET
+			provider=EXCLUDED.provider, endpoint=EXCLUDED.endpoint, region=EXCLUDED.region,
+			bucket=EXCLUDED.bucket, access_key_id=EXCLUDED.access_key_id,
+			secret_access_key=EXCLUDED.secret_access_key, path_prefix=EXCLUDED.path_prefix,
+			is_default=EXCLUDED.is_default, enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at
+	`,
+		payload["id"], payload["tenant_id"], payload["provider"],
+		payloadString(payload["endpoint"]),
+		payloadString(payload["region"]),
+		payloadString(payload["bucket"]),
+		payloadString(payload["access_key_id"]),
+		payloadString(payload["secret_access_key"]),
+		payloadString(payload["path_prefix"]),
+		payloadBool(payload["is_default"]),
+		payloadBool(payload["enabled"]),
+		payload["created_at"], payload["updated_at"],
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleStorageConfigUpdated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal storage_config.updated: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	setClauses := []string{"updated_at = $2::timestamptz"}
+	args := []interface{}{payload["id"], payload["updated_at"]}
+	argIndex := 3
+
+	for _, field := range []string{"endpoint", "region", "bucket", "access_key_id", "secret_access_key", "path_prefix"} {
+		if v, ok := payload[field]; ok {
+			setClauses = append(setClauses, fmt.Sprintf("%s = $%d", field, argIndex))
+			args = append(args, v)
+			argIndex++
+		}
+	}
+	if v, ok := payload["enabled"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("enabled = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+
+	query := fmt.Sprintf("UPDATE object_storage_configs SET %s WHERE id = $1", joinSetClauses(setClauses))
+	_, err := pm.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+func (pm *ProjectionManager) handleStorageConfigDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal storage_config.deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, "DELETE FROM object_storage_configs WHERE id = $1", payload["id"])
+	return err
 }

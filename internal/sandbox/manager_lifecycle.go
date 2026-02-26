@@ -60,6 +60,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
 		return fmt.Errorf("sandbox %s not found in memory", sandboxID)
 	}
+	wasRunning := inst.Status == StatusRunning
 
 	sessionID := inst.Config.SessionID
 	tenantID := inst.Config.TenantID
@@ -138,6 +139,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 
 	// Phase 3: Finalize (stopping → stopped)
 	revivableUntil := m.resolveRevivableUntil(tenantID)
+	stoppedAt := time.Now()
 	res, err := m.db.ExecContext(ctx, `
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'stopped', stopped_at = NOW(),
@@ -158,10 +160,14 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		inst.LifecycleState = LifecycleStopped
 		inst.WorkspaceSnapshotRef = snapshotPath
 		inst.RevivableUntil = revivableUntil
-		inst.StoppedAt = time.Now()
+		inst.StoppedAt = stoppedAt
 		m.instancesBySandbox[inst.ID] = inst
 	}
 	m.mu.Unlock()
+
+	if wasRunning {
+		m.recordUsageForInstance(ctx, inst, EventSandboxStopped, "stopped", stoppedAt)
+	}
 
 	// Close port mappings
 	m.closeAllPortMappings(sandboxID)
@@ -316,7 +322,14 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	}
 
 	// Phase 1: Claim (running/stopped/failed → terminating)
-	var prevState string
+	var (
+		prevState string
+		sessionID string
+		tenantID  string
+		backend   string
+		createdAt time.Time
+		configRaw []byte
+	)
 	tx, err := m.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("failed to begin terminate transaction: %w", err)
@@ -324,10 +337,10 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	defer func() { _ = tx.Rollback() }()
 
 	err = tx.QueryRowxContext(ctx, `
-		SELECT lifecycle_state
+		SELECT lifecycle_state, session_id, tenant_id, backend, created_at, config
 		FROM sandbox_instances
 		WHERE id = $1
-		FOR UPDATE`, sandboxID).Scan(&prevState)
+		FOR UPDATE`, sandboxID).Scan(&prevState, &sessionID, &tenantID, &backend, &createdAt, &configRaw)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// DB row can be missing when instance persistence failed or schema is stale.
@@ -382,6 +395,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	}
 
 	// Phase 2: If was running, destroy container (best-effort — container may already be gone)
+	terminatedAt := time.Now()
 	if prevState == LifecycleRunning {
 		if destroyErr := m.backend.Destroy(ctx, sandboxID); destroyErr != nil {
 			logger.WithFields("sandbox_id", sandboxID, "error", destroyErr.Error()).
@@ -408,6 +422,27 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		return fmt.Errorf("%w: terminate finalize rejected", ErrLifecycleTransitionRejected)
 	}
 
+	if prevState == LifecycleRunning {
+		cfg, parseErr := parseInstanceConfig(configRaw)
+		if parseErr != nil {
+			logger.WithFields("sandbox_id", sandboxID, "error", parseErr.Error()).
+				Warn("sandbox_manager: failed to parse sandbox config for usage metering on terminate")
+		} else {
+			m.recordUsageSnapshot(
+				ctx,
+				sandboxID,
+				sessionID,
+				tenantID,
+				backend,
+				cfg,
+				createdAt,
+				terminatedAt,
+				EventSandboxTerminated,
+				"terminated",
+			)
+		}
+	}
+
 	// Clean up in-memory
 	m.mu.Lock()
 	for sid, inst := range m.instances {
@@ -421,7 +456,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 
 	m.closeAllPortMappings(sandboxID)
 
-	m.recordEvent(sandboxID, "", "", EventSandboxTerminated, "Sandbox terminated", nil, nil, "")
+	m.recordEvent(sandboxID, sessionID, tenantID, EventSandboxTerminated, "Sandbox terminated", nil, nil, "")
 
 	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: sandbox terminated")
 	return nil

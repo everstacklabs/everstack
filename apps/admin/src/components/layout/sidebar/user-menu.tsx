@@ -1,7 +1,7 @@
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { useSession, useSignOut } from '@/hooks/auth'
-import { Link, useLocation } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { cn } from '@everstack/utils/functions/cn'
 
 const {

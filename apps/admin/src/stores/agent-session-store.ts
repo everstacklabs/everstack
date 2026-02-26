@@ -20,6 +20,8 @@ export interface ToolResultCacheEntry {
 
 interface SessionEntry {
   events: AgentStreamEvent[]
+  /** Set of dedup keys for events already in the events array. Prevents replay duplication. */
+  seenEvents: Set<string>
   toolResultsCache: Record<string, ToolResultCacheEntry>
   exposedURLs: Record<number, string>
   isStreaming: boolean
@@ -28,6 +30,22 @@ interface SessionEntry {
   turnAbort: AbortController | null
   stoppedByUser: boolean
   lastActiveAt: number
+}
+
+/** Build a deduplication key for an event. High-frequency chunk events use a
+ *  sequence-based key (type + toolCallId + truncated delta) since they lack
+ *  unique identifiers. All other events key on their distinguishing fields. */
+function eventDedupeKey(e: AgentStreamEvent): string {
+  if (e.type === 'llm.chunk') {
+    // Chunks are high-frequency; use turn + position hint to dedup replays.
+    // Two identical chunks in the same turn are extremely unlikely.
+    return `${e.type}:${e.turnNumber}:${e.toolCallId}:${e.textDelta?.slice(0, 32)}`
+  }
+  if (e.type === 'tool_call.start' || e.type === 'tool_call.end') {
+    return `${e.type}:${e.turnNumber}:${e.toolCallId}:${e.toolName}`
+  }
+  // Generic: combine type + turn + toolCallId + toolName + key data fields
+  return `${e.type}:${e.turnNumber}:${e.toolCallId}:${e.toolName}:${e.finishReason}:${e.reviewId}:${e.userInputId}`
 }
 
 interface AgentSessionState {
@@ -62,6 +80,7 @@ interface AgentSessionState {
 function createDefaultEntry(): SessionEntry {
   return {
     events: [],
+    seenEvents: new Set(),
     toolResultsCache: {},
     exposedURLs: {},
     isStreaming: false,
@@ -79,6 +98,18 @@ function ensureEntry(
 ): Record<string, SessionEntry> {
   if (sessions[id]) return sessions
   return { ...sessions, [id]: createDefaultEntry() }
+}
+
+/** Append an event to the entry, skipping duplicates and pruning if needed. Returns a new entry (immutable). */
+function appendEvent(entry: SessionEntry, event: AgentStreamEvent): SessionEntry {
+  const key = eventDedupeKey(event)
+  if (entry.seenEvents.has(key)) {
+    return entry // duplicate — skip
+  }
+  const newSeen = new Set(entry.seenEvents)
+  newSeen.add(key)
+  const newEvents = pruneEvents([...entry.events, event])
+  return { ...entry, seenEvents: newSeen, events: newEvents }
 }
 
 /** Prune events to MAX_EVENTS_PER_SESSION, dropping older llm.chunk events first. */
@@ -279,8 +310,9 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                 if (current?.subscribeAbort !== controller) return
                 set((s) => {
                   const entry = s.sessions[sessionId] ?? createDefaultEntry()
-                  const newEvents = pruneEvents([...entry.events, event])
-                  let exposedURLs = entry.exposedURLs
+                  const updated = appendEvent(entry, event)
+                  if (updated === entry) return s // duplicate, no state change
+                  let exposedURLs = updated.exposedURLs
                   if (
                     event.type === 'sandbox.port.expose' &&
                     event.data?.url &&
@@ -295,8 +327,7 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                     sessions: {
                       ...s.sessions,
                       [sessionId]: {
-                        ...entry,
-                        events: newEvents,
+                        ...updated,
                         exposedURLs,
                         lastActiveAt: Date.now(),
                       },
@@ -376,6 +407,7 @@ export const useAgentSessionStore = create<AgentSessionState>()(
               [sessionId]: {
                 ...sessions[sessionId],
                 events: [],
+                seenEvents: new Set(),
                 isStreaming: true,
                 subscribeAbort: null,
                 turnAbort: turnController,
@@ -427,8 +459,9 @@ export const useAgentSessionStore = create<AgentSessionState>()(
               if (current?.turnAbort !== turnController) return
               set((s) => {
                 const entry = s.sessions[sessionId] ?? createDefaultEntry()
-                const newEvents = pruneEvents([...entry.events, event])
-                let exposedURLs = entry.exposedURLs
+                const updated = appendEvent(entry, event)
+                if (updated === entry) return s // duplicate, no state change
+                let exposedURLs = updated.exposedURLs
                 if (
                   event.type === 'sandbox.port.expose' &&
                   event.data?.url &&
@@ -443,8 +476,7 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                   sessions: {
                     ...s.sessions,
                     [sessionId]: {
-                      ...entry,
-                      events: newEvents,
+                      ...updated,
                       exposedURLs,
                       lastActiveAt: Date.now(),
                     },
@@ -537,7 +569,7 @@ export const useAgentSessionStore = create<AgentSessionState>()(
           return {
             sessions: {
               ...s.sessions,
-              [sessionId]: { ...entry, events: [] },
+              [sessionId]: { ...entry, events: [], seenEvents: new Set() },
             },
           }
         })

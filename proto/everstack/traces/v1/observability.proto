@@ -1,0 +1,162 @@
+syntax = "proto3";
+
+package everstack.traces.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1;traces";
+
+// ============================================================================
+// Metrics Dashboard
+// ============================================================================
+
+// MetricsDashboard contains top-level KPIs for the observability dashboard
+message MetricsDashboard {
+  int64 total_requests = 1;
+  double avg_latency_ms = 2;
+  double total_cost = 3;
+  double error_rate = 4; // 0.0-1.0
+  int64 total_tokens = 5;
+  int64 total_input_tokens = 6;
+  int64 total_output_tokens = 7;
+  int32 unique_models = 8;
+  int32 unique_providers = 9;
+}
+
+// MetricsFilter defines time range and dimension filters for metrics queries
+message MetricsFilter {
+  google.protobuf.Timestamp start_time = 1;
+  google.protobuf.Timestamp end_time = 2;
+  repeated string models = 3;
+  repeated string providers = 4;
+  repeated string environments = 5;
+}
+
+// ============================================================================
+// Time Series
+// ============================================================================
+
+// TimeSeriesBucket represents a single data point in a time series
+message TimeSeriesBucket {
+  google.protobuf.Timestamp timestamp = 1;
+  double value = 2;
+  string label = 3; // Optional label for multi-series (e.g., model name)
+}
+
+// MetricsTimeSeries contains time-bucketed metric data
+message MetricsTimeSeries {
+  repeated TimeSeriesBucket buckets = 1;
+  string metric_name = 2; // e.g., "request_count", "avg_latency_ms", "total_cost"
+}
+
+// ============================================================================
+// Sessions
+// ============================================================================
+
+// TraceSession represents an aggregated user session
+message TraceSession {
+  string session_id = 1;
+  string user_id = 2;
+  google.protobuf.Timestamp first_trace_at = 3;
+  google.protobuf.Timestamp last_trace_at = 4;
+  int32 trace_count = 5;
+  int64 total_duration_ns = 6;
+  int64 total_input_tokens = 7;
+  int64 total_output_tokens = 8;
+  double total_cost = 9;
+  int32 error_count = 10;
+  repeated string models = 11;
+  repeated string tags = 12;
+  string environment = 13;
+}
+
+// ============================================================================
+// Users
+// ============================================================================
+
+// TraceUser represents aggregated per-user metrics
+message TraceUser {
+  string user_id = 1;
+  google.protobuf.Timestamp first_seen = 2;
+  google.protobuf.Timestamp last_seen = 3;
+  int32 session_count = 4;
+  int32 trace_count = 5;
+  int64 total_tokens = 6;
+  double total_cost = 7;
+  double error_rate = 8; // 0.0-1.0
+  int64 avg_latency_ns = 9;
+}
+
+// ============================================================================
+// Request / Response Messages
+// ============================================================================
+
+// --- Metrics Dashboard ---
+
+message GetMetricsDashboardRequest {
+  MetricsFilter filter = 1;
+}
+
+message GetMetricsDashboardResponse {
+  MetricsDashboard dashboard = 1;
+}
+
+// --- Metrics Time Series ---
+
+message GetMetricsTimeSeriesRequest {
+  MetricsFilter filter = 1;
+  string metric = 2; // "request_count", "avg_latency_ms", "total_cost", "error_rate", "tokens"
+  string group_by = 3; // "model", "provider", "" (no grouping)
+  string granularity = 4; // "hour", "day", "minute"
+}
+
+message GetMetricsTimeSeriesResponse {
+  repeated MetricsTimeSeries series = 1;
+}
+
+// --- Sessions ---
+
+message ListTraceSessionsRequest {
+  MetricsFilter filter = 1;
+  optional string user_id = 2;
+  optional string search = 3; // Search session_id
+  int32 limit = 4;
+  int32 offset = 5;
+  string order_by = 6; // "last_trace_at", "trace_count", "total_cost"
+}
+
+message ListTraceSessionsResponse {
+  repeated TraceSession sessions = 1;
+  int32 total_count = 2;
+}
+
+message GetTraceSessionRequest {
+  string session_id = 1;
+}
+
+message GetTraceSessionResponse {
+  TraceSession session = 1;
+}
+
+// --- Users ---
+
+message ListTraceUsersRequest {
+  MetricsFilter filter = 1;
+  optional string search = 2; // Search user_id
+  int32 limit = 3;
+  int32 offset = 4;
+  string order_by = 5; // "last_seen", "trace_count", "total_cost"
+}
+
+message ListTraceUsersResponse {
+  repeated TraceUser users = 1;
+  int32 total_count = 2;
+}
+
+message GetTraceUserRequest {
+  string user_id = 1;
+}
+
+message GetTraceUserResponse {
+  TraceUser user = 1;
+}

@@ -1,0 +1,159 @@
+// Package aggregator provides background jobs that pre-aggregate trace data
+// from otel_traces into materialized summary tables (trace_sessions, trace_users).
+package aggregator
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+)
+
+// Aggregator runs periodic aggregation jobs against ClickHouse
+type Aggregator struct {
+	conn     clickhouse.Conn
+	interval time.Duration
+	stopCh   chan struct{}
+}
+
+// New creates an Aggregator with the given ClickHouse native connection
+func New(conn clickhouse.Conn) *Aggregator {
+	return &Aggregator{
+		conn:     conn,
+		interval: 5 * time.Minute,
+		stopCh:   make(chan struct{}),
+	}
+}
+
+// NewWithInterval creates an Aggregator with a custom interval (useful for testing)
+func NewWithInterval(conn clickhouse.Conn, interval time.Duration) *Aggregator {
+	return &Aggregator{
+		conn:     conn,
+		interval: interval,
+		stopCh:   make(chan struct{}),
+	}
+}
+
+// Start launches the aggregation loop in a background goroutine.
+// It runs immediately on startup, then at the configured interval.
+func (a *Aggregator) Start(ctx context.Context) {
+	go a.run(ctx)
+	logger.WithFields("interval", a.interval.String()).Info("observability aggregator started")
+}
+
+// Stop signals the aggregation loop to exit
+func (a *Aggregator) Stop() {
+	close(a.stopCh)
+	logger.Info("observability aggregator stopped")
+}
+
+func (a *Aggregator) run(ctx context.Context) {
+	// Run immediately on startup
+	a.runAll(ctx)
+
+	ticker := time.NewTicker(a.interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.stopCh:
+			return
+		case <-ticker.C:
+			a.runAll(ctx)
+		}
+	}
+}
+
+func (a *Aggregator) runAll(ctx context.Context) {
+	start := time.Now()
+
+	if err := a.RunSessionAggregation(ctx); err != nil {
+		logger.WithFields("error", err.Error()).Error("session aggregation failed")
+	}
+
+	if err := a.RunUserAggregation(ctx); err != nil {
+		logger.WithFields("error", err.Error()).Error("user aggregation failed")
+	}
+
+	logger.WithFields("elapsed_ms", time.Since(start).Milliseconds()).Debug("aggregation cycle completed")
+}
+
+// RunSessionAggregation queries otel_traces grouped by session ID and upserts into trace_sessions.
+// It looks at traces from the last 24 hours to capture recent session activity.
+func (a *Aggregator) RunSessionAggregation(ctx context.Context) error {
+	// We aggregate traces from the last 24 hours to keep sessions fresh.
+	// ReplacingMergeTree with updated_at handles deduplication.
+	lookback := time.Now().Add(-24 * time.Hour)
+
+	sqlQuery := `
+		INSERT INTO trace_sessions
+		SELECT
+			anyIf(SpanAttributes['tenant.id'], SpanAttributes['tenant.id'] != '') as tenant_id,
+			session_id,
+			anyIf(SpanAttributes['trace.user_id'], SpanAttributes['trace.user_id'] != '') as user_id,
+			min(Timestamp) as first_trace_at,
+			max(Timestamp) as last_trace_at,
+			toUInt32(count(DISTINCT TraceId)) as trace_count,
+			toUInt64(sum(toInt64(Duration))) as total_duration_ns,
+			toUInt64(sum(toInt64OrZero(SpanAttributes['llm.tokens.input']))) as total_input_tokens,
+			toUInt64(sum(toInt64OrZero(SpanAttributes['llm.tokens.output']))) as total_output_tokens,
+			sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd'])) as total_cost,
+			toUInt32(countIf(lower(StatusCode) = 'error')) as error_count,
+			groupUniqArray(SpanAttributes['model.requested']) as models,
+			[] as tags,
+			anyIf(ResourceAttributes['deployment.environment'], ResourceAttributes['deployment.environment'] != '') as environment,
+			now64(3) as updated_at
+		FROM otel_traces
+		WHERE
+			ParentSpanId = ''
+			AND SpanAttributes['trace.session_id'] != ''
+			AND Timestamp >= ?
+		GROUP BY SpanAttributes['trace.session_id'] as session_id
+		HAVING session_id != ''
+	`
+
+	if err := a.conn.Exec(ctx, sqlQuery, lookback); err != nil {
+		return fmt.Errorf("session aggregation INSERT failed: %w", err)
+	}
+
+	return nil
+}
+
+// RunUserAggregation queries otel_traces grouped by user ID and upserts into trace_users.
+// It looks at traces from the last 24 hours to capture recent user activity.
+func (a *Aggregator) RunUserAggregation(ctx context.Context) error {
+	lookback := time.Now().Add(-24 * time.Hour)
+
+	sqlQuery := `
+		INSERT INTO trace_users
+		SELECT
+			anyIf(SpanAttributes['tenant.id'], SpanAttributes['tenant.id'] != '') as tenant_id,
+			user_id,
+			min(Timestamp) as first_seen,
+			max(Timestamp) as last_seen,
+			toUInt32(uniq(SpanAttributes['trace.session_id'])) as session_count,
+			toUInt32(count(DISTINCT TraceId)) as trace_count,
+			toUInt64(sum(toInt64OrZero(SpanAttributes['llm.tokens.total']))) as total_tokens,
+			sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd'])) as total_cost,
+			countIf(lower(StatusCode) = 'error') / greatest(count(), 1) as error_rate,
+			toUInt64(avg(toInt64(Duration))) as avg_latency_ns,
+			now64(3) as updated_at
+		FROM otel_traces
+		WHERE
+			ParentSpanId = ''
+			AND SpanAttributes['trace.user_id'] != ''
+			AND Timestamp >= ?
+		GROUP BY SpanAttributes['trace.user_id'] as user_id
+		HAVING user_id != ''
+	`
+
+	if err := a.conn.Exec(ctx, sqlQuery, lookback); err != nil {
+		return fmt.Errorf("user aggregation INSERT failed: %w", err)
+	}
+
+	return nil
+}

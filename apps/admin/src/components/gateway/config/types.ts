@@ -276,9 +276,29 @@ export const TELEMETRY_GRANULARITIES = [
 ] as const
 
 export const EMBEDDING_MODELS = [
-  { value: 'text-embedding-3-small', label: 'text-embedding-3-small (OpenAI)', dimension: 1536 },
-  { value: 'text-embedding-3-large', label: 'text-embedding-3-large (OpenAI)', dimension: 3072 },
-  { value: 'text-embedding-ada-002', label: 'text-embedding-ada-002 (OpenAI)', dimension: 1536 },
-  { value: 'embed-english-v3.0', label: 'embed-english-v3.0 (Cohere)', dimension: 1024 },
-  { value: 'nomic-embed-text', label: 'nomic-embed-text (Ollama)', dimension: 768 },
+  {
+    value: 'text-embedding-3-small',
+    label: 'text-embedding-3-small (OpenAI)',
+    dimension: 1536,
+  },
+  {
+    value: 'text-embedding-3-large',
+    label: 'text-embedding-3-large (OpenAI)',
+    dimension: 3072,
+  },
+  {
+    value: 'text-embedding-ada-002',
+    label: 'text-embedding-ada-002 (OpenAI)',
+    dimension: 1536,
+  },
+  {
+    value: 'embed-english-v3.0',
+    label: 'embed-english-v3.0 (Cohere)',
+    dimension: 1024,
+  },
+  {
+    value: 'nomic-embed-text',
+    label: 'nomic-embed-text (Ollama)',
+    dimension: 768,
+  },
 ] as const

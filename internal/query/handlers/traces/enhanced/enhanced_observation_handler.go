@@ -129,7 +129,7 @@ func (h *EnhancedObservationHandler) Handle(ctx context.Context, q query.Query) 
 	args := []interface{}{enhancedQuery.TraceID}
 
 	if tenantID != "" {
-		whereConditions = append(whereConditions, "t.ResourceAttributes['tenant.id'] = ?")
+		whereConditions = append(whereConditions, "t.SpanAttributes['tenant.id'] = ?")
 		args = append(args, tenantID)
 	}
 

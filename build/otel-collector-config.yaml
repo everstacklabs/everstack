@@ -1,5 +1,6 @@
-# OpenTelemetry Collector Configuration for Cloud Deployments
-# Receives telemetry via OTLP and exports to ClickHouse with tenant-aware routing
+# OpenTelemetry Collector Configuration
+# Receives telemetry via OTLP and exports to ClickHouse
+# All ClickHouse connection details are injected via environment variables
 
 receivers:
   otlp:
@@ -10,80 +11,54 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 processors:
-  # Tenant-aware attribute processor
-  attributes:
-    actions:
-      - key: tenant.id
-        action: upsert
-        from_attribute: resource.tenant.id
-      - key: deployment.mode
-        action: upsert
-        from_attribute: resource.deployment.mode
-      - key: tenant.type
-        action: upsert
-        from_attribute: resource.tenant.type
-
-  # Resource processor - adds deployment environment
-  resource:
-    attributes:
-      - key: deployment.environment
-        action: upsert
-        value: ${env:DEPLOYMENT_ENV}
-      - key: service.name
-        action: upsert
-        value: ${env:SERVICE_NAME}
-
   # Memory limiter - prevents OOM
   memory_limiter:
     check_interval: 1s
     limit_mib: 512
     spike_limit_mib: 128
 
-  # Batch processor for traces and metrics
+  # Batch processor for efficient export
   batch:
     timeout: 1s
     send_batch_size: 512
     send_batch_max_size: 1024
 
 exporters:
-  # ClickHouse exporter using native protocol (TCP port 9000)
   clickhouse:
-    endpoint: tcp://clickhouse:9000?dial_timeout=10s&compress=lz4
-    database: everstack
-    username: clickhouse
-    password: "YOUR_VALUE"
+    endpoint: tcp://${env:CLICKHOUSE_HOST}:${env:CLICKHOUSE_PORT}?dial_timeout=10s&compress=lz4
+    database: ${env:CLICKHOUSE_DATABASE}
+    username: ${env:CLICKHOUSE_USERNAME}
+    password: ${env:CLICKHOUSE_PASSWORD}
     logs_table_name: otel_logs
     traces_table_name: otel_traces
     timeout: 10s
-    ttl: 72h # Data retention period
-    sending_queue: # Queue configuration for batching
+    ttl: 72h
+    sending_queue:
       queue_size: 10000
     retry_on_failure:
       enabled: true
       initial_interval: 5s
       max_interval: 30s
-      max_elapsed_time: 300s # Maximum time to retry
+      max_elapsed_time: 300s
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
 
 service:
+  extensions: [health_check]
+
   pipelines:
-    # Logs pipeline - real-time (no batching)
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, attributes, resource]
+      processors: [memory_limiter, batch]
       exporters: [clickhouse]
 
-    # Traces pipeline - batched for efficiency
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, attributes, resource, batch]
+      processors: [memory_limiter, batch]
       exporters: [clickhouse]
-
-    # Metrics pipeline (future)
-    # metrics:
-    #   receivers: [otlp]
-    #   processors: [memory_limiter, attributes, resource, batch]
-    #   exporters: [clickhouse]
 
   telemetry:
     logs:
-      level: debug
+      level: warn

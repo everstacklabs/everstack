@@ -31,7 +31,7 @@ func (h *RichTraceQueryHandler) GetTraceByID(ctx context.Context, traceID string
 
 	tenantFilter := ""
 	if tenantID != "" {
-		tenantFilter = "AND ResourceAttributes['tenant.id'] = ?"
+		tenantFilter = "AND SpanAttributes['tenant.id'] = ?"
 	}
 
 	// Query all spans for this trace
@@ -117,7 +117,7 @@ func (h *RichTraceQueryHandler) ListTraces(ctx context.Context, filter TraceFilt
 	args := make([]interface{}, 0)
 
 	if tenantID != "" {
-		queryBuilder.WriteString(" AND ResourceAttributes['tenant.id'] = ?")
+		queryBuilder.WriteString(" AND SpanAttributes['tenant.id'] = ?")
 		args = append(args, tenantID)
 	}
 

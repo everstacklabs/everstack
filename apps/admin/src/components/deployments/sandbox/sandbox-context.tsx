@@ -38,7 +38,7 @@ interface SandboxProviderProps {
 export function SandboxProvider({ children, initialSessionId, initialSandboxId }: SandboxProviderProps) {
     const { data, isLoading } = useSandboxInstances()
     const instances = data?.instances ?? []
-    const navigate = useNavigate()
+    const navigate = useNavigate({ from: '/deployments/sandboxes/' })
 
     const selectedSessionId = initialSessionId ?? ''
     const selectedSandboxId = initialSandboxId ?? ''
@@ -46,7 +46,7 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId }
     const setSelectedSessionId = (id: string) => {
         const inst = instances.find((i) => i.sessionId === id)
         navigate({
-            search: (prev: Record<string, unknown>) => ({
+            search: (prev) => ({
                 ...prev,
                 sessionId: id || undefined,
                 sandboxId: inst?.id || undefined,
@@ -57,7 +57,7 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId }
     const setSelectedSandboxId = (id: string) => {
         const inst = instances.find((i) => i.id === id)
         navigate({
-            search: (prev: Record<string, unknown>) => ({
+            search: (prev) => ({
                 ...prev,
                 sandboxId: id || undefined,
                 sessionId: inst?.sessionId || undefined,

@@ -5,13 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
+	"time"
 
-	"github.com/google/uuid"
-	"github.com/jmoiron/sqlx"
+	usagecmd "github.com/everstacklabs/everstack/internal/commands/handlers/usage"
+	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/functions/executor"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
+	"github.com/everstacklabs/everstack/internal/usage"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 )
 
 // MaxToolIterations is the maximum number of tool call iterations allowed.
@@ -23,6 +28,7 @@ type Handler struct {
 	functionLookup  FunctionLookup
 	maxIterations   int
 	parallelExecute bool
+	db              *sqlx.DB
 }
 
 // FunctionLookup provides function configuration lookup.
@@ -72,6 +78,7 @@ type Config struct {
 	MaxIterations    int
 	ParallelExecute  bool
 	IsolatedExecutor *executor.IsolatedExecutor // Optional: pre-configured isolated executor
+	DB               *sqlx.DB
 }
 
 // DefaultConfig returns the default handler configuration.
@@ -104,14 +111,15 @@ func NewHandler(lookup FunctionLookup, cfg Config) *Handler {
 		functionLookup:  lookup,
 		maxIterations:   maxIter,
 		parallelExecute: cfg.ParallelExecute,
+		db:              cfg.DB,
 	}
 }
 
 // ToolCallMessage represents a tool call from an LLM response.
 type ToolCallMessage struct {
-	ID        string `json:"id"`
-	Type      string `json:"type"` // "function"
-	Function  ToolCallFunction `json:"function"`
+	ID       string           `json:"id"`
+	Type     string           `json:"type"` // "function"
+	Function ToolCallFunction `json:"function"`
 }
 
 // ToolCallFunction contains the function name and arguments.
@@ -200,6 +208,8 @@ func (h *Handler) ExecuteToolCalls(ctx context.Context, execCtx *ExecutionContex
 
 // executeToolCall executes a single tool call.
 func (h *Handler) executeToolCall(ctx context.Context, execCtx *ExecutionContext, toolCall ToolCallMessage) (ToolResultMessage, error) {
+	startedAt := time.Now().UTC()
+
 	// Default error result
 	errorResult := func(err string) ToolResultMessage {
 		return ToolResultMessage{
@@ -230,6 +240,17 @@ func (h *Handler) executeToolCall(ctx context.Context, execCtx *ExecutionContext
 			"error", err.Error(),
 			"correlation_id", execCtx.CorrelationID,
 		).Warn("failed to parse tool call arguments")
+		h.recordFunctionExecutionAndUsage(
+			ctx,
+			execCtx,
+			fn,
+			toolCall,
+			args,
+			nil,
+			"validation_error",
+			err.Error(),
+			startedAt,
+		)
 		return errorResult(fmt.Sprintf("invalid arguments: %v", err)), err
 	}
 
@@ -259,11 +280,38 @@ func (h *Handler) executeToolCall(ctx context.Context, execCtx *ExecutionContext
 		} else if err != nil {
 			errMsg = err.Error()
 		}
+		errorType := "execution_error"
+		if err != nil {
+			errorType = "executor_error"
+		}
+		h.recordFunctionExecutionAndUsage(
+			ctx,
+			execCtx,
+			fn,
+			toolCall,
+			args,
+			result,
+			errorType,
+			errMsg,
+			startedAt,
+		)
 		return errorResult(errMsg), err
 	}
 
 	// Format result content
 	content := executor.FormatToolResult(result)
+	result.Content = content
+	h.recordFunctionExecutionAndUsage(
+		ctx,
+		execCtx,
+		fn,
+		toolCall,
+		args,
+		result,
+		"",
+		"",
+		startedAt,
+	)
 
 	return ToolResultMessage{
 		Role:       "tool",
@@ -272,14 +320,140 @@ func (h *Handler) executeToolCall(ctx context.Context, execCtx *ExecutionContext
 	}, nil
 }
 
+func (h *Handler) recordFunctionExecutionAndUsage(
+	ctx context.Context,
+	execCtx *ExecutionContext,
+	fn *functionsquery.FunctionReadModel,
+	toolCall ToolCallMessage,
+	args map[string]interface{},
+	result *executor.ToolResult,
+	errorType, errorMessage string,
+	startedAt time.Time,
+) {
+	if h.db == nil || fn == nil {
+		return
+	}
+
+	completedAt := time.Now().UTC()
+	durationMs := completedAt.Sub(startedAt).Milliseconds()
+	success := errorMessage == ""
+
+	outputPreview := ""
+	if result != nil {
+		if result.DurationMs > 0 {
+			durationMs = result.DurationMs
+		}
+		success = success && result.Success
+		if !success && errorMessage == "" {
+			errorMessage = result.Error
+		}
+		if !success && errorType == "" {
+			errorType = "execution_error"
+		}
+		outputPreview = truncatePreview(executor.FormatToolResult(result), 4000)
+	}
+
+	inputPreview := truncateJSONPreview(args, 2000)
+	requestID := strings.TrimSpace(execCtx.RequestID)
+	if requestID == "" {
+		requestID = uuid.New().String()
+	}
+
+	const execInsert = `
+		INSERT INTO function_executions (
+			function_id, request_id, tenant_id, mode, tool_call_id,
+			started_at, completed_at, duration_ms, success,
+			error_type, error_message, input_preview, output_preview
+		) VALUES (
+			$1, $2, $3, $4, $5,
+			$6, $7, $8, $9,
+			$10, $11, $12, $13
+			)
+	`
+	if execTenantID, ok := chooseTenantUUID(execCtx.TenantID, fn.TenantID); ok {
+		if _, err := h.db.ExecContext(ctx, execInsert,
+			fn.ID, requestID, execTenantID, fn.Mode, toolCall.ID,
+			startedAt, completedAt, durationMs, success,
+			nullableString(errorType), nullableString(errorMessage), inputPreview, outputPreview,
+		); err != nil {
+			logger.WithFields(
+				"function_id", fn.ID,
+				"tool_call_id", toolCall.ID,
+				"error", err.Error(),
+			).Warn("toolloop: failed to persist function execution record")
+		}
+	} else {
+		logger.WithFields(
+			"function_id", fn.ID,
+			"tool_call_id", toolCall.ID,
+			"tenant_id_ctx", execCtx.TenantID,
+			"tenant_id_fn", fn.TenantID,
+		).Warn("toolloop: skipped function execution record due to missing UUID tenant")
+	}
+
+	tenantID := fallbackString(execCtx.TenantID, fn.TenantID)
+	sourceRef := requestID + ":" + toolCall.ID
+	periodStart := startedAt
+	periodEnd := completedAt
+	metadata := map[string]interface{}{
+		"request_id":     requestID,
+		"tool_call_id":   toolCall.ID,
+		"function_name":  fn.Name,
+		"mode":           fn.Mode,
+		"success":        success,
+		"duration_ms":    durationMs,
+		"error_type":     errorType,
+		"error_message":  errorMessage,
+		"correlation_id": execCtx.CorrelationID,
+	}
+
+}
+
+func truncateJSONPreview(v interface{}, max int) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return truncatePreview(string(b), max)
+}
+
+func truncatePreview(s string, max int) string {
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	return s[:max]
+}
+
+func fallbackString(primary, secondary string) string {
+	if strings.TrimSpace(primary) != "" {
+		return primary
+	}
+	if strings.TrimSpace(secondary) != "" {
+		return secondary
+	}
+	return "default"
+}
+
+func chooseTenantUUID(primary, secondary string) (string, bool) {
+	p := strings.TrimSpace(primary)
+	if _, err := uuid.Parse(p); err == nil {
+		return p, true
+	}
+	s := strings.TrimSpace(secondary)
+	if _, err := uuid.Parse(s); err == nil {
+		return s, true
+	}
+	return "", false
+}
+
 // buildFunctionConfig converts a FunctionReadModel to an executor.FunctionConfig.
 func (h *Handler) buildFunctionConfig(fn *functionsquery.FunctionReadModel) *executor.FunctionConfig {
 	config := &executor.FunctionConfig{
-		ID:        fn.ID,
-		TenantID:  fn.TenantID,
-		Name:      fn.Name,
-		Mode:      executor.ExecutionMode(fn.Mode),
-		TimeoutMs: fn.TimeoutMs,
+		ID:         fn.ID,
+		TenantID:   fn.TenantID,
+		Name:       fn.Name,
+		Mode:       executor.ExecutionMode(fn.Mode),
+		TimeoutMs:  fn.TimeoutMs,
 		MaxRetries: fn.MaxRetries,
 	}
 

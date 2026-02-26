@@ -1,0 +1,338 @@
+package v1
+
+import (
+	"context"
+	"net/http"
+
+	"connectrpc.com/connect"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+)
+
+var _ datasetspb.DatasetServiceServer = (*DatasetGrpcServer)(nil)
+var _ datasetspb.EvalServiceServer = (*EvalGrpcServer)(nil)
+
+// Ensure Server implements ConnectServer contract from internal/api/grpc/server
+var _ interface {
+	RegisterConnectServer(...connect.Interceptor) (string, http.Handler)
+	FileDescriptor() protoreflect.FileDescriptor
+} = (*DatasetServer)(nil)
+
+var _ interface {
+	RegisterConnectServer(...connect.Interceptor) (string, http.Handler)
+	FileDescriptor() protoreflect.FileDescriptor
+} = (*EvalServer)(nil)
+
+// DatasetServer handles Dataset + DatasetItem + ScoreConfig RPCs (Connect)
+type DatasetServer struct {
+	ctx context.Context
+}
+
+// EvalServer handles EvalRun RPCs (Connect)
+type EvalServer struct {
+	ctx context.Context
+}
+
+// DatasetGrpcServer wraps DatasetServer for classic gRPC
+type DatasetGrpcServer struct {
+	datasetspb.UnimplementedDatasetServiceServer
+	base *DatasetServer
+}
+
+// EvalGrpcServer wraps EvalServer for classic gRPC
+type EvalGrpcServer struct {
+	datasetspb.UnimplementedEvalServiceServer
+	base *EvalServer
+}
+
+// --- Constructors ---
+
+func CreateDatasetServer() *DatasetServer {
+	return &DatasetServer{}
+}
+
+func CreateDatasetServerWithContext(ctx context.Context) *DatasetServer {
+	return &DatasetServer{ctx: ctx}
+}
+
+func CreateEvalServer() *EvalServer {
+	return &EvalServer{}
+}
+
+func CreateEvalServerWithContext(ctx context.Context) *EvalServer {
+	return &EvalServer{ctx: ctx}
+}
+
+func CreateClassicDatasetServer() datasetspb.DatasetServiceServer {
+	return &DatasetGrpcServer{base: CreateDatasetServer()}
+}
+
+func CreateClassicDatasetServerWithContext(ctx context.Context) datasetspb.DatasetServiceServer {
+	return &DatasetGrpcServer{base: CreateDatasetServerWithContext(ctx)}
+}
+
+func CreateClassicEvalServer() datasetspb.EvalServiceServer {
+	return &EvalGrpcServer{base: CreateEvalServer()}
+}
+
+func CreateClassicEvalServerWithContext(ctx context.Context) datasetspb.EvalServiceServer {
+	return &EvalGrpcServer{base: CreateEvalServerWithContext(ctx)}
+}
+
+// --- DatasetServer Connect plumbing ---
+
+func (s *DatasetServer) RegisterConnectServer(interceptors ...connect.Interceptor) (string, http.Handler) {
+	return datasetsconnect.NewDatasetServiceHandler(s, connect.WithInterceptors(interceptors...))
+}
+
+func (s *DatasetServer) FileDescriptor() protoreflect.FileDescriptor {
+	return datasetspb.File_everstack_datasets_v1_datasets_service_proto
+}
+
+func (s *DatasetServer) AppName() string {
+	return datasetsconnect.DatasetServiceName
+}
+
+func (s *DatasetServer) MethodPrefix() string {
+	return datasetsconnect.DatasetServiceName
+}
+
+func (s *DatasetServer) RegisterGateway(ctx context.Context, mux *runtime.ServeMux, endpoint string, opts []grpc.DialOption) error {
+	return datasetspb.RegisterDatasetServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
+}
+
+// --- EvalServer Connect plumbing ---
+
+func (s *EvalServer) RegisterConnectServer(interceptors ...connect.Interceptor) (string, http.Handler) {
+	return datasetsconnect.NewEvalServiceHandler(s, connect.WithInterceptors(interceptors...))
+}
+
+func (s *EvalServer) FileDescriptor() protoreflect.FileDescriptor {
+	return datasetspb.File_everstack_datasets_v1_datasets_service_proto
+}
+
+func (s *EvalServer) AppName() string {
+	return datasetsconnect.EvalServiceName
+}
+
+func (s *EvalServer) MethodPrefix() string {
+	return datasetsconnect.EvalServiceName
+}
+
+func (s *EvalServer) RegisterGateway(ctx context.Context, mux *runtime.ServeMux, endpoint string, opts []grpc.DialOption) error {
+	return datasetspb.RegisterEvalServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
+}
+
+// --- DatasetGrpcServer wrapper methods ---
+
+func (g *DatasetGrpcServer) CreateDataset(ctx context.Context, req *datasetspb.CreateDatasetRequest) (*datasetspb.CreateDatasetResponse, error) {
+	cReq := &connect.Request[datasetspb.CreateDatasetRequest]{Msg: req}
+	resp, err := g.base.CreateDataset(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) GetDataset(ctx context.Context, req *datasetspb.GetDatasetRequest) (*datasetspb.GetDatasetResponse, error) {
+	cReq := &connect.Request[datasetspb.GetDatasetRequest]{Msg: req}
+	resp, err := g.base.GetDataset(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) ListDatasets(ctx context.Context, req *datasetspb.ListDatasetsRequest) (*datasetspb.ListDatasetsResponse, error) {
+	cReq := &connect.Request[datasetspb.ListDatasetsRequest]{Msg: req}
+	resp, err := g.base.ListDatasets(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) UpdateDataset(ctx context.Context, req *datasetspb.UpdateDatasetRequest) (*datasetspb.UpdateDatasetResponse, error) {
+	cReq := &connect.Request[datasetspb.UpdateDatasetRequest]{Msg: req}
+	resp, err := g.base.UpdateDataset(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) DeleteDataset(ctx context.Context, req *datasetspb.DeleteDatasetRequest) (*datasetspb.DeleteDatasetResponse, error) {
+	cReq := &connect.Request[datasetspb.DeleteDatasetRequest]{Msg: req}
+	resp, err := g.base.DeleteDataset(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) CreateDatasetItem(ctx context.Context, req *datasetspb.CreateDatasetItemRequest) (*datasetspb.CreateDatasetItemResponse, error) {
+	cReq := &connect.Request[datasetspb.CreateDatasetItemRequest]{Msg: req}
+	resp, err := g.base.CreateDatasetItem(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) CreateDatasetItemBatch(ctx context.Context, req *datasetspb.CreateDatasetItemBatchRequest) (*datasetspb.CreateDatasetItemBatchResponse, error) {
+	cReq := &connect.Request[datasetspb.CreateDatasetItemBatchRequest]{Msg: req}
+	resp, err := g.base.CreateDatasetItemBatch(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) GetDatasetItem(ctx context.Context, req *datasetspb.GetDatasetItemRequest) (*datasetspb.GetDatasetItemResponse, error) {
+	cReq := &connect.Request[datasetspb.GetDatasetItemRequest]{Msg: req}
+	resp, err := g.base.GetDatasetItem(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) ListDatasetItems(ctx context.Context, req *datasetspb.ListDatasetItemsRequest) (*datasetspb.ListDatasetItemsResponse, error) {
+	cReq := &connect.Request[datasetspb.ListDatasetItemsRequest]{Msg: req}
+	resp, err := g.base.ListDatasetItems(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) UpdateDatasetItem(ctx context.Context, req *datasetspb.UpdateDatasetItemRequest) (*datasetspb.UpdateDatasetItemResponse, error) {
+	cReq := &connect.Request[datasetspb.UpdateDatasetItemRequest]{Msg: req}
+	resp, err := g.base.UpdateDatasetItem(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) DeleteDatasetItem(ctx context.Context, req *datasetspb.DeleteDatasetItemRequest) (*datasetspb.DeleteDatasetItemResponse, error) {
+	cReq := &connect.Request[datasetspb.DeleteDatasetItemRequest]{Msg: req}
+	resp, err := g.base.DeleteDatasetItem(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) CreateScoreConfig(ctx context.Context, req *datasetspb.CreateScoreConfigRequest) (*datasetspb.CreateScoreConfigResponse, error) {
+	cReq := &connect.Request[datasetspb.CreateScoreConfigRequest]{Msg: req}
+	resp, err := g.base.CreateScoreConfig(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) GetScoreConfig(ctx context.Context, req *datasetspb.GetScoreConfigRequest) (*datasetspb.GetScoreConfigResponse, error) {
+	cReq := &connect.Request[datasetspb.GetScoreConfigRequest]{Msg: req}
+	resp, err := g.base.GetScoreConfig(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) ListScoreConfigs(ctx context.Context, req *datasetspb.ListScoreConfigsRequest) (*datasetspb.ListScoreConfigsResponse, error) {
+	cReq := &connect.Request[datasetspb.ListScoreConfigsRequest]{Msg: req}
+	resp, err := g.base.ListScoreConfigs(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) UpdateScoreConfig(ctx context.Context, req *datasetspb.UpdateScoreConfigRequest) (*datasetspb.UpdateScoreConfigResponse, error) {
+	cReq := &connect.Request[datasetspb.UpdateScoreConfigRequest]{Msg: req}
+	resp, err := g.base.UpdateScoreConfig(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) DeleteScoreConfig(ctx context.Context, req *datasetspb.DeleteScoreConfigRequest) (*datasetspb.DeleteScoreConfigResponse, error) {
+	cReq := &connect.Request[datasetspb.DeleteScoreConfigRequest]{Msg: req}
+	resp, err := g.base.DeleteScoreConfig(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// --- EvalGrpcServer wrapper methods ---
+
+func (g *EvalGrpcServer) CreateEvalRun(ctx context.Context, req *datasetspb.CreateEvalRunRequest) (*datasetspb.CreateEvalRunResponse, error) {
+	cReq := &connect.Request[datasetspb.CreateEvalRunRequest]{Msg: req}
+	resp, err := g.base.CreateEvalRun(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) GetEvalRun(ctx context.Context, req *datasetspb.GetEvalRunRequest) (*datasetspb.GetEvalRunResponse, error) {
+	cReq := &connect.Request[datasetspb.GetEvalRunRequest]{Msg: req}
+	resp, err := g.base.GetEvalRun(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) ListEvalRuns(ctx context.Context, req *datasetspb.ListEvalRunsRequest) (*datasetspb.ListEvalRunsResponse, error) {
+	cReq := &connect.Request[datasetspb.ListEvalRunsRequest]{Msg: req}
+	resp, err := g.base.ListEvalRuns(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) CancelEvalRun(ctx context.Context, req *datasetspb.CancelEvalRunRequest) (*datasetspb.CancelEvalRunResponse, error) {
+	cReq := &connect.Request[datasetspb.CancelEvalRunRequest]{Msg: req}
+	resp, err := g.base.CancelEvalRun(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) GetEvalRunItems(ctx context.Context, req *datasetspb.GetEvalRunItemsRequest) (*datasetspb.GetEvalRunItemsResponse, error) {
+	cReq := &connect.Request[datasetspb.GetEvalRunItemsRequest]{Msg: req}
+	resp, err := g.base.GetEvalRunItems(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) GetEvalRunSummary(ctx context.Context, req *datasetspb.GetEvalRunSummaryRequest) (*datasetspb.GetEvalRunSummaryResponse, error) {
+	cReq := &connect.Request[datasetspb.GetEvalRunSummaryRequest]{Msg: req}
+	resp, err := g.base.GetEvalRunSummary(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) CompareEvalRuns(ctx context.Context, req *datasetspb.CompareEvalRunsRequest) (*datasetspb.CompareEvalRunsResponse, error) {
+	cReq := &connect.Request[datasetspb.CompareEvalRunsRequest]{Msg: req}
+	resp, err := g.base.CompareEvalRuns(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}

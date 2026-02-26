@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
+	"github.com/everstacklabs/everstack/internal/database"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
@@ -79,6 +80,11 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		telemetry.WithRequestID(correlationID),
 	)
 	defer span.End()
+
+	// Tag trace span with tenant_id for cloud instance isolation
+	if tid := database.TenantSchemaFromContext(ctx); tid != "" {
+		span.SetAttributes(attribute.String(attrs.TenantID, tid))
+	}
 
 	// Enrich trace context with metadata
 	traceCtx := telemetry.GetTraceContext(ctx)

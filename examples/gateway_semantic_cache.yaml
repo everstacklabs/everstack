@@ -218,7 +218,7 @@ features:
   # Sandbox backend configuration
   sandbox:
     enabled: true
-    backend: "docker" # "docker" (default), "kubernetes", or "firecracker" (Linux + /dev/kvm required)
+    backend: "kubernetes" # "kubernetes" (cloud/default), "docker", or "firecracker" (Linux + /dev/kvm required)
     docker:
       host: "" # Docker socket (empty = auto-detect)
       auto_pull: true

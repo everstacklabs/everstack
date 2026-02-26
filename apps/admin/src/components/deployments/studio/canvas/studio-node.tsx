@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef } from 'react'
+import { memo, useCallback, useMemo, useRef, type ComponentProps } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { Icon } from '@iconify/react'
 import type { StudioNode, StudioNodeData } from '../types'
@@ -7,10 +7,12 @@ import { useStudioStore } from '@/stores/studio-store'
 import { useExecutionStore } from '@/stores/execution-store'
 import { useVersionDiffContext } from './version-diff-context'
 
+type HandleStyle = ComponentProps<typeof Handle>['style']
+
 function ClickableHandle({ nodeId, handleDef, style, children }: {
     nodeId: string
     handleDef: { id: string; label?: string }
-    style?: React.CSSProperties
+    style?: HandleStyle
     children?: React.ReactNode
 }) {
     const openHandlePicker = useStudioStore((s) => s.openHandlePicker)

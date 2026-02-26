@@ -8,7 +8,6 @@ const { Collapsible, CollapsibleContent, CollapsibleTrigger } = ui
 
 interface SpawnCardProps {
     task: string
-    depth: number
     agentId?: string
     events: AgentStreamEvent[]
     status: 'running' | 'done' | 'failed'
@@ -18,7 +17,6 @@ interface SpawnCardProps {
 
 export function SpawnCard({
     task,
-    depth,
     agentId,
     events,
     status,

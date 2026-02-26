@@ -8,19 +8,25 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/commands"
 	agentsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
+	annotationsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/annotations"
 	apiKeyHandler "github.com/everstacklabs/everstack/internal/commands/handlers/api_key"
+	datasetsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/datasets"
 	functionsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/functions"
 	chatHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	embeddingHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/embedding"
 	lbHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/load_balancer"
 	modelsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/models"
+	storageHandler "github.com/everstacklabs/everstack/internal/commands/handlers/storage"
+	usageHandler "github.com/everstacklabs/everstack/internal/commands/handlers/usage"
 	workflowsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/workflows"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/database/dialect"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	queryPkg "github.com/everstacklabs/everstack/internal/query"
 	agentsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/agents"
+	annotationsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/annotations"
 	apiKeyQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
+	datasetsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/datasets"
 	functionsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	lbStatsHandler "github.com/everstacklabs/everstack/internal/query/handlers/gateway/load_balancer"
 	modelConfigHandler "github.com/everstacklabs/everstack/internal/query/handlers/gateway/models"
@@ -28,6 +34,7 @@ import (
 	analyticsHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/analytics"
 	errorRatesHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/error_rates"
 	realTimeHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/real_time"
+	storageQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/storage"
 	tracesQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	enhancedHandler "github.com/everstacklabs/everstack/internal/query/handlers/traces/enhanced"
 	workflowsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/workflows"
@@ -174,6 +181,11 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 		s.CommandBus.RegisterHandler(functionsHandler.NewFunctionsCommandHandler())
 		s.CommandBus.RegisterHandler(workflowsHandler.NewWorkflowsCommandHandler())
 		s.CommandBus.RegisterHandler(agentsHandler.NewAgentsCommandHandler())
+		s.CommandBus.RegisterHandler(usageHandler.NewUsageCommandHandler())
+		s.CommandBus.RegisterHandler(storageHandler.NewStorageCommandHandler())
+		s.CommandBus.RegisterHandler(annotationsHandler.NewAnnotationsCommandHandler())
+		s.CommandBus.RegisterHandler(datasetsHandler.NewDatasetsCommandHandler())
+		s.CommandBus.RegisterHandler(datasetsHandler.NewEvalCommandHandler())
 	}
 
 	// Register query handlers (only if we have a database connection)
@@ -238,6 +250,26 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSpawnNodesQueryHandler(db))
 			// Version history reads from the events table which lives in the writer's DB
 			// (ClickHouse in hybrid mode, Postgres otherwise)
+			// Storage query handlers
+			s.QueryBus.RegisterHandler(storageQueryHandler.NewGetStorageConfigHandler(db))
+			s.QueryBus.RegisterHandler(storageQueryHandler.NewListStorageConfigsHandler(db))
+			s.QueryBus.RegisterHandler(storageQueryHandler.NewListStorageObjectsHandler(db))
+			s.QueryBus.RegisterHandler(storageQueryHandler.NewGetStorageUsageHandler(db))
+			// Annotation queue query handlers
+			s.QueryBus.RegisterHandler(annotationsQueryHandler.NewGetQueueByIDHandler(db))
+			s.QueryBus.RegisterHandler(annotationsQueryHandler.NewListQueuesHandler(db))
+			s.QueryBus.RegisterHandler(annotationsQueryHandler.NewListQueueItemsHandler(db))
+			s.QueryBus.RegisterHandler(annotationsQueryHandler.NewGetNextItemHandler(db))
+			s.QueryBus.RegisterHandler(annotationsQueryHandler.NewGetQueueStatsHandler(db))
+			// Datasets & Evaluations query handlers
+			s.QueryBus.RegisterHandler(datasetsQueryHandler.NewGetDatasetByIDQueryHandler(db))
+			s.QueryBus.RegisterHandler(datasetsQueryHandler.NewListDatasetsQueryHandler(db))
+			s.QueryBus.RegisterHandler(datasetsQueryHandler.NewListDatasetItemsQueryHandler(db))
+			s.QueryBus.RegisterHandler(datasetsQueryHandler.NewGetScoreConfigQueryHandler(db))
+			s.QueryBus.RegisterHandler(datasetsQueryHandler.NewListScoreConfigsQueryHandler(db))
+			s.QueryBus.RegisterHandler(datasetsQueryHandler.NewGetEvalRunQueryHandler(db))
+			s.QueryBus.RegisterHandler(datasetsQueryHandler.NewListEvalRunsQueryHandler(db))
+			s.QueryBus.RegisterHandler(datasetsQueryHandler.NewListEvalRunItemsQueryHandler(db))
 			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewWorkflowVersionHistoryQueryHandler(analyticsDB, analyticsDialect))
 			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewWorkflowAtVersionQueryHandler(analyticsDB, analyticsDialect))
 		}
@@ -293,6 +325,14 @@ func (s *System) RegisterTraceHandlers(conn clickhouse.Conn) error {
 
 	// Register enhanced observability handlers
 	s.QueryBus.RegisterHandler(enhancedHandler.NewEnhancedObservationHandler(conn))
+
+	// Register observability metrics/sessions/users handlers (Phase 3)
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewMetricsDashboardHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewMetricsTimeSeriesHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewListSessionsHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewGetSessionHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewListUsersHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewGetUserHandler(conn))
 
 	logger.Debug("Trace query handlers registered with native ClickHouse connection")
 	return nil

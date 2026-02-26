@@ -1,0 +1,246 @@
+package traces
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/everstacklabs/everstack/internal/query"
+)
+
+// ============================================================================
+// Metrics Dashboard Query
+// ============================================================================
+
+// MetricsDashboardQuery requests aggregated dashboard KPIs
+type MetricsDashboardQuery struct {
+	query.BaseQuery
+	StartTime    time.Time `json:"start_time"`
+	EndTime      time.Time `json:"end_time"`
+	Models       []string  `json:"models,omitempty"`
+	Providers    []string  `json:"providers,omitempty"`
+	Environments []string  `json:"environments,omitempty"`
+}
+
+func NewMetricsDashboardQuery(startTime, endTime time.Time, models, providers, environments []string) *MetricsDashboardQuery {
+	return &MetricsDashboardQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+		},
+		StartTime:    startTime,
+		EndTime:      endTime,
+		Models:       models,
+		Providers:    providers,
+		Environments: environments,
+	}
+}
+
+func (q MetricsDashboardQuery) QueryType() string { return "GetMetricsDashboard" }
+
+func (q MetricsDashboardQuery) Validate() error {
+	if q.StartTime.IsZero() || q.EndTime.IsZero() {
+		return fmt.Errorf("start_time and end_time are required")
+	}
+	if q.StartTime.After(q.EndTime) {
+		return fmt.Errorf("start_time cannot be after end_time")
+	}
+	return nil
+}
+
+// ============================================================================
+// Metrics Time Series Query
+// ============================================================================
+
+// MetricsTimeSeriesQuery requests time-bucketed metric data
+type MetricsTimeSeriesQuery struct {
+	query.BaseQuery
+	StartTime    time.Time `json:"start_time"`
+	EndTime      time.Time `json:"end_time"`
+	Metric       string    `json:"metric"`       // "request_count", "avg_latency_ms", "total_cost", "error_rate", "tokens"
+	GroupBy      string    `json:"group_by"`      // "model", "provider", ""
+	Granularity  string    `json:"granularity"`   // "minute", "hour", "day"
+	Models       []string  `json:"models,omitempty"`
+	Providers    []string  `json:"providers,omitempty"`
+	Environments []string  `json:"environments,omitempty"`
+}
+
+func NewMetricsTimeSeriesQuery(startTime, endTime time.Time, metric, groupBy, granularity string, models, providers, environments []string) *MetricsTimeSeriesQuery {
+	return &MetricsTimeSeriesQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+		},
+		StartTime:    startTime,
+		EndTime:      endTime,
+		Metric:       metric,
+		GroupBy:      groupBy,
+		Granularity:  granularity,
+		Models:       models,
+		Providers:    providers,
+		Environments: environments,
+	}
+}
+
+func (q MetricsTimeSeriesQuery) QueryType() string { return "GetMetricsTimeSeries" }
+
+func (q MetricsTimeSeriesQuery) Validate() error {
+	if q.StartTime.IsZero() || q.EndTime.IsZero() {
+		return fmt.Errorf("start_time and end_time are required")
+	}
+	if q.StartTime.After(q.EndTime) {
+		return fmt.Errorf("start_time cannot be after end_time")
+	}
+	validMetrics := map[string]bool{
+		"request_count":  true,
+		"avg_latency_ms": true,
+		"total_cost":     true,
+		"error_rate":     true,
+		"tokens":         true,
+	}
+	if !validMetrics[q.Metric] {
+		return fmt.Errorf("invalid metric: %s", q.Metric)
+	}
+	validGranularities := map[string]bool{
+		"":       true,
+		"minute": true,
+		"hour":   true,
+		"day":    true,
+	}
+	if !validGranularities[q.Granularity] {
+		return fmt.Errorf("invalid granularity: %s", q.Granularity)
+	}
+	return nil
+}
+
+// ============================================================================
+// Session Queries
+// ============================================================================
+
+// ListSessionsQuery requests paginated session aggregations
+type ListSessionsQuery struct {
+	query.BaseQuery
+	StartTime time.Time `json:"start_time,omitempty"`
+	EndTime   time.Time `json:"end_time,omitempty"`
+	UserID    string    `json:"user_id,omitempty"`
+	Search    string    `json:"search,omitempty"`
+	OrderBy   string    `json:"order_by,omitempty"` // "last_trace_at", "trace_count", "total_cost"
+}
+
+func NewListSessionsQuery(startTime, endTime time.Time, userID, search, orderBy string, limit, offset int) *ListSessionsQuery {
+	if limit <= 0 {
+		limit = 50
+	}
+	return &ListSessionsQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			Limit:     limit,
+			Offset:    offset,
+		},
+		StartTime: startTime,
+		EndTime:   endTime,
+		UserID:    userID,
+		Search:    search,
+		OrderBy:   orderBy,
+	}
+}
+
+func (q ListSessionsQuery) QueryType() string { return "ListTraceSessions" }
+
+func (q ListSessionsQuery) Validate() error {
+	if !q.StartTime.IsZero() && !q.EndTime.IsZero() && q.StartTime.After(q.EndTime) {
+		return fmt.Errorf("start_time cannot be after end_time")
+	}
+	return nil
+}
+
+// GetSessionQuery requests a single session by ID
+type GetSessionQuery struct {
+	query.BaseQuery
+	SessionID string `json:"session_id"`
+}
+
+func NewGetSessionQuery(sessionID string) *GetSessionQuery {
+	return &GetSessionQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+		},
+		SessionID: sessionID,
+	}
+}
+
+func (q GetSessionQuery) QueryType() string { return "GetTraceSession" }
+
+func (q GetSessionQuery) Validate() error {
+	if q.SessionID == "" {
+		return fmt.Errorf("session_id cannot be empty")
+	}
+	return nil
+}
+
+// ============================================================================
+// User Queries
+// ============================================================================
+
+// ListUsersQuery requests paginated user aggregations
+type ListUsersQuery struct {
+	query.BaseQuery
+	StartTime time.Time `json:"start_time,omitempty"`
+	EndTime   time.Time `json:"end_time,omitempty"`
+	Search    string    `json:"search,omitempty"`
+	OrderBy   string    `json:"order_by,omitempty"` // "last_seen", "trace_count", "total_cost"
+}
+
+func NewListUsersQuery(startTime, endTime time.Time, search, orderBy string, limit, offset int) *ListUsersQuery {
+	if limit <= 0 {
+		limit = 50
+	}
+	return &ListUsersQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			Limit:     limit,
+			Offset:    offset,
+		},
+		StartTime: startTime,
+		EndTime:   endTime,
+		Search:    search,
+		OrderBy:   orderBy,
+	}
+}
+
+func (q ListUsersQuery) QueryType() string { return "ListTraceUsers" }
+
+func (q ListUsersQuery) Validate() error {
+	if !q.StartTime.IsZero() && !q.EndTime.IsZero() && q.StartTime.After(q.EndTime) {
+		return fmt.Errorf("start_time cannot be after end_time")
+	}
+	return nil
+}
+
+// GetUserQuery requests a single user by ID
+type GetUserQuery struct {
+	query.BaseQuery
+	TargetUserID string `json:"target_user_id"`
+}
+
+func NewGetUserQuery(userID string) *GetUserQuery {
+	return &GetUserQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+		},
+		TargetUserID: userID,
+	}
+}
+
+func (q GetUserQuery) QueryType() string { return "GetTraceUser" }
+
+func (q GetUserQuery) Validate() error {
+	if q.TargetUserID == "" {
+		return fmt.Errorf("user_id cannot be empty")
+	}
+	return nil
+}

@@ -90,7 +90,6 @@ export function AgentMemoryTab({ agentId, memoryEnabled }: AgentMemoryTabProps) 
     const documents = memories.filter((m) => m.memoryType === 'document')
 
     // Stats
-    const activeCount = memories.filter((m) => m.isActive).length
     const statParts: string[] = []
     if (facts.length > 0) statParts.push(`${facts.length} fact${facts.length !== 1 ? 's' : ''}`)
     if (instructions.length > 0) statParts.push(`${instructions.length} instruction${instructions.length !== 1 ? 's' : ''}`)

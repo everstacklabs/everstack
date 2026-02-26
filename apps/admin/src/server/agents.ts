@@ -76,7 +76,8 @@ import {
     AgentMode,
     TaskPermissionMode,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
-import type { JsonObject } from '@bufbuild/protobuf'
+type JsonObject = { [k: string]: JsonValue }
+type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
 
 const env = (
     (typeof import.meta !== 'undefined'

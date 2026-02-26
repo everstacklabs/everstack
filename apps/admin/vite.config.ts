@@ -44,5 +44,19 @@ export default defineConfig(({ mode }) => {
         allow: [resolve(__dirname, '../../')],
       },
     },
+    build: {
+      chunkSizeWarningLimit: 1500,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules')) {
+              if (id.includes('monaco-editor')) return 'vendor-monaco'
+              if (id.includes('@xyflow')) return 'vendor-reactflow'
+              if (id.includes('@bufbuild') || id.includes('@connectrpc')) return 'vendor-proto'
+            }
+          },
+        },
+      },
+    },
   }
 })

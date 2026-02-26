@@ -3,10 +3,9 @@ import { useAgentTriggers, useDeleteTrigger, useUpdateTrigger, useTestTrigger } 
 import { CreateTriggerDialog } from './create-trigger-dialog'
 import { TriggerDetailSheet } from './trigger-detail-sheet'
 import { ui } from '@everstack/ui'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 import type { AgentTrigger } from '@/server/agent-triggers'
 
-const { Button, Badge } = ui
+const { Button } = ui
 
 const TRIGGER_TYPE_ICONS: Record<string, string> = {
     cron: '\u23F0',

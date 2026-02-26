@@ -1,0 +1,435 @@
+package v1
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/query"
+	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
+	tracespb "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// ============================================================================
+// GetMetricsDashboard
+// ============================================================================
+
+func (s *Server) GetMetricsDashboard(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetMetricsDashboardRequest],
+) (*connect.Response[tracespb.GetMetricsDashboardResponse], error) {
+	sys, err := s.getSystem(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	filter := req.Msg.GetFilter()
+	startTime, endTime := parseFilterTimes(filter)
+
+	var models, providers, environments []string
+	if filter != nil {
+		models = filter.GetModels()
+		providers = filter.GetProviders()
+		environments = filter.GetEnvironments()
+	}
+
+	dashQuery := traceshandler.NewMetricsDashboardQuery(startTime, endTime, models, providers, environments)
+
+	result, err := sys.QueryBus.Execute(ctx, dashQuery)
+	if err != nil {
+		logger.WithError(err).Error("failed to get metrics dashboard")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+
+	dashboard, ok := response.Data.(traceshandler.MetricsDashboardResult)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	return connect.NewResponse(&tracespb.GetMetricsDashboardResponse{
+		Dashboard: &tracespb.MetricsDashboard{
+			TotalRequests:     int64(dashboard.TotalRequests),
+			AvgLatencyMs:      dashboard.AvgLatencyMs,
+			TotalCost:         dashboard.TotalCost,
+			ErrorRate:         dashboard.ErrorRate,
+			TotalTokens:       int64(dashboard.TotalTokens),
+			TotalInputTokens:  int64(dashboard.TotalInputTokens),
+			TotalOutputTokens: int64(dashboard.TotalOutputTokens),
+			UniqueModels:      int32(dashboard.UniqueModels),
+			UniqueProviders:   int32(dashboard.UniqueProviders),
+		},
+	}), nil
+}
+
+// ============================================================================
+// GetMetricsTimeSeries
+// ============================================================================
+
+func (s *Server) GetMetricsTimeSeries(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetMetricsTimeSeriesRequest],
+) (*connect.Response[tracespb.GetMetricsTimeSeriesResponse], error) {
+	sys, err := s.getSystem(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	filter := req.Msg.GetFilter()
+	startTime, endTime := parseFilterTimes(filter)
+
+	var models, providers, environments []string
+	if filter != nil {
+		models = filter.GetModels()
+		providers = filter.GetProviders()
+		environments = filter.GetEnvironments()
+	}
+
+	metric := req.Msg.GetMetric()
+	if metric == "" {
+		metric = "request_count"
+	}
+
+	granularity := normalizeGranularity(req.Msg.GetGranularity())
+
+	tsQuery := traceshandler.NewMetricsTimeSeriesQuery(
+		startTime, endTime,
+		metric,
+		req.Msg.GetGroupBy(),
+		granularity,
+		models, providers, environments,
+	)
+
+	result, err := sys.QueryBus.Execute(ctx, tsQuery)
+	if err != nil {
+		logger.WithError(err).Error("failed to get metrics time series")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+
+	seriesData, ok := response.Data.([]traceshandler.MetricsTimeSeriesResult)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	pbSeries := make([]*tracespb.MetricsTimeSeries, 0, len(seriesData))
+	for _, s := range seriesData {
+		pbBuckets := make([]*tracespb.TimeSeriesBucket, 0, len(s.Buckets))
+		for _, b := range s.Buckets {
+			pbBuckets = append(pbBuckets, &tracespb.TimeSeriesBucket{
+				Timestamp: timestamppb.New(b.Timestamp),
+				Value:     b.Value,
+				Label:     b.Label,
+			})
+		}
+		pbSeries = append(pbSeries, &tracespb.MetricsTimeSeries{
+			Buckets:    pbBuckets,
+			MetricName: s.MetricName,
+		})
+	}
+
+	return connect.NewResponse(&tracespb.GetMetricsTimeSeriesResponse{
+		Series: pbSeries,
+	}), nil
+}
+
+// ============================================================================
+// ListTraceSessions
+// ============================================================================
+
+func (s *Server) ListTraceSessions(
+	ctx context.Context,
+	req *connect.Request[tracespb.ListTraceSessionsRequest],
+) (*connect.Response[tracespb.ListTraceSessionsResponse], error) {
+	sys, err := s.getSystem(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	filter := req.Msg.GetFilter()
+	startTime, endTime := parseFilterTimes(filter)
+
+	userID := ""
+	if req.Msg.UserId != nil {
+		userID = *req.Msg.UserId
+	}
+	search := ""
+	if req.Msg.Search != nil {
+		search = *req.Msg.Search
+	}
+
+	limit := int(req.Msg.GetLimit())
+	if limit <= 0 {
+		limit = 50
+	}
+	offset := int(req.Msg.GetOffset())
+
+	listQuery := traceshandler.NewListSessionsQuery(
+		startTime, endTime,
+		userID, search,
+		req.Msg.GetOrderBy(),
+		limit, offset,
+	)
+
+	result, err := sys.QueryBus.Execute(ctx, listQuery)
+	if err != nil {
+		logger.WithError(err).Error("failed to list trace sessions")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+
+	listResult, ok := response.Data.(traceshandler.SessionListResult)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	pbSessions := make([]*tracespb.TraceSession, 0, len(listResult.Sessions))
+	for _, sess := range listResult.Sessions {
+		pbSessions = append(pbSessions, sessionToProto(&sess))
+	}
+
+	return connect.NewResponse(&tracespb.ListTraceSessionsResponse{
+		Sessions:   pbSessions,
+		TotalCount: int32(listResult.TotalCount),
+	}), nil
+}
+
+// ============================================================================
+// GetTraceSession
+// ============================================================================
+
+func (s *Server) GetTraceSession(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetTraceSessionRequest],
+) (*connect.Response[tracespb.GetTraceSessionResponse], error) {
+	sys, err := s.getSystem(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	sessionID := req.Msg.GetSessionId()
+	if sessionID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("session_id is required"))
+	}
+
+	getQuery := traceshandler.NewGetSessionQuery(sessionID)
+
+	result, err := sys.QueryBus.Execute(ctx, getQuery)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("session not found: %s", sessionID))
+		}
+		logger.WithError(err).Error("failed to get trace session")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+
+	sess, ok := response.Data.(traceshandler.SessionReadModel)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	return connect.NewResponse(&tracespb.GetTraceSessionResponse{
+		Session: sessionToProto(&sess),
+	}), nil
+}
+
+// ============================================================================
+// ListTraceUsers
+// ============================================================================
+
+func (s *Server) ListTraceUsers(
+	ctx context.Context,
+	req *connect.Request[tracespb.ListTraceUsersRequest],
+) (*connect.Response[tracespb.ListTraceUsersResponse], error) {
+	sys, err := s.getSystem(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	filter := req.Msg.GetFilter()
+	startTime, endTime := parseFilterTimes(filter)
+
+	search := ""
+	if req.Msg.Search != nil {
+		search = *req.Msg.Search
+	}
+
+	limit := int(req.Msg.GetLimit())
+	if limit <= 0 {
+		limit = 50
+	}
+	offset := int(req.Msg.GetOffset())
+
+	listQuery := traceshandler.NewListUsersQuery(
+		startTime, endTime,
+		search,
+		req.Msg.GetOrderBy(),
+		limit, offset,
+	)
+
+	result, err := sys.QueryBus.Execute(ctx, listQuery)
+	if err != nil {
+		logger.WithError(err).Error("failed to list trace users")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+
+	listResult, ok := response.Data.(traceshandler.UserListResult)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	pbUsers := make([]*tracespb.TraceUser, 0, len(listResult.Users))
+	for _, u := range listResult.Users {
+		pbUsers = append(pbUsers, userToProto(&u))
+	}
+
+	return connect.NewResponse(&tracespb.ListTraceUsersResponse{
+		Users:      pbUsers,
+		TotalCount: int32(listResult.TotalCount),
+	}), nil
+}
+
+// ============================================================================
+// GetTraceUser
+// ============================================================================
+
+func (s *Server) GetTraceUser(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetTraceUserRequest],
+) (*connect.Response[tracespb.GetTraceUserResponse], error) {
+	sys, err := s.getSystem(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	userID := req.Msg.GetUserId()
+	if userID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("user_id is required"))
+	}
+
+	getQuery := traceshandler.NewGetUserQuery(userID)
+
+	result, err := sys.QueryBus.Execute(ctx, getQuery)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("user not found: %s", userID))
+		}
+		logger.WithError(err).Error("failed to get trace user")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+
+	u, ok := response.Data.(traceshandler.UserReadModel)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	return connect.NewResponse(&tracespb.GetTraceUserResponse{
+		User: userToProto(&u),
+	}), nil
+}
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+func (s *Server) getSystem(ctx context.Context) (*cqrs.System, error) {
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	return sys, err
+}
+
+func normalizeGranularity(g string) string {
+	switch g {
+	case "1m", "5m", "10m", "15m", "30m", "minute":
+		return "minute"
+	case "1d", "7d", "30d", "day":
+		return "day"
+	case "1h", "6h", "12h", "hour", "":
+		return "hour"
+	default:
+		return "hour"
+	}
+}
+
+func parseFilterTimes(filter *tracespb.MetricsFilter) (time.Time, time.Time) {
+	startTime := time.Now().Add(-24 * time.Hour)
+	endTime := time.Now()
+
+	if filter != nil {
+		if filter.GetStartTime() != nil {
+			startTime = filter.GetStartTime().AsTime()
+		}
+		if filter.GetEndTime() != nil {
+			endTime = filter.GetEndTime().AsTime()
+		}
+	}
+
+	return startTime, endTime
+}
+
+func sessionToProto(s *traceshandler.SessionReadModel) *tracespb.TraceSession {
+	return &tracespb.TraceSession{
+		SessionId:         s.SessionID,
+		UserId:            s.UserID,
+		FirstTraceAt:      timestamppb.New(s.FirstTraceAt),
+		LastTraceAt:       timestamppb.New(s.LastTraceAt),
+		TraceCount:        int32(s.TraceCount),
+		TotalDurationNs:   int64(s.TotalDurationNs),
+		TotalInputTokens:  int64(s.TotalInputTokens),
+		TotalOutputTokens: int64(s.TotalOutputTokens),
+		TotalCost:         s.TotalCost,
+		ErrorCount:        int32(s.ErrorCount),
+		Models:            s.Models,
+		Tags:              s.Tags,
+		Environment:       s.Environment,
+	}
+}
+
+func userToProto(u *traceshandler.UserReadModel) *tracespb.TraceUser {
+	return &tracespb.TraceUser{
+		UserId:       u.UserID,
+		FirstSeen:    timestamppb.New(u.FirstSeen),
+		LastSeen:     timestamppb.New(u.LastSeen),
+		SessionCount: int32(u.SessionCount),
+		TraceCount:   int32(u.TraceCount),
+		TotalTokens:  int64(u.TotalTokens),
+		TotalCost:    u.TotalCost,
+		ErrorRate:    u.ErrorRate,
+		AvgLatencyNs: int64(u.AvgLatencyNs),
+	}
+}

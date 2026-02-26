@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/jmoiron/sqlx"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -857,7 +857,14 @@ func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
 	logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID).
 		Info("sandbox_manager: destroying sandbox")
 
+	meteredAt := time.Now()
+	shouldMeter := inst.Status == StatusRunning
+
 	err := m.backend.Destroy(ctx, inst.ID)
+
+	if shouldMeter {
+		m.recordUsageForInstance(ctx, inst, EventDestroyed, "manual", meteredAt)
+	}
 
 	m.markDestroyed(inst.ID, err)
 	m.closeAllPortMappings(inst.ID)
@@ -1263,7 +1270,14 @@ func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reaso
 	logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID, "reason", reason).
 		Info("sandbox_manager: destroying sandbox")
 
+	meteredAt := time.Now()
+	shouldMeter := inst.Status == StatusRunning
+
 	err := m.backend.Destroy(ctx, inst.ID)
+
+	if shouldMeter {
+		m.recordUsageForInstance(ctx, inst, EventDestroyed, reason, meteredAt)
+	}
 
 	m.markDestroyedWithReason(inst.ID, err, reason)
 	m.closeAllPortMappings(inst.ID)

@@ -42,7 +42,6 @@ export function useChannels(params: { platform?: number; agentId?: string; enabl
 }
 
 export function useChannel(id: string) {
-    const orgId = useOrganizationId()
     const { data: channels } = useChannels()
     return channels?.find((c) => c.id === id) ?? null
 }

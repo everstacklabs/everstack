@@ -1,0 +1,279 @@
+syntax = "proto3";
+
+package everstack.datasets.v1;
+
+import "google/api/annotations.proto";
+import "everstack/datasets/v1/datasets.proto";
+import "protoc-gen-openapiv2/options/annotations.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1;datasets";
+
+service DatasetService {
+  // --- Datasets ---
+
+  rpc CreateDataset(CreateDatasetRequest) returns (CreateDatasetResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a new dataset"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/datasets"
+      body: "*"
+    };
+  }
+
+  rpc GetDataset(GetDatasetRequest) returns (GetDatasetResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get dataset by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/datasets/{id}"};
+  }
+
+  rpc ListDatasets(ListDatasetsRequest) returns (ListDatasetsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List all datasets for tenant"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/datasets"};
+  }
+
+  rpc UpdateDataset(UpdateDatasetRequest) returns (UpdateDatasetResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Update dataset"}
+      }
+    };
+    option (google.api.http) = {
+      patch: "/v1/datasets/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteDataset(DeleteDatasetRequest) returns (DeleteDatasetResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete dataset"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/datasets/{id}"};
+  }
+
+  // --- Dataset Items ---
+
+  rpc CreateDatasetItem(CreateDatasetItemRequest) returns (CreateDatasetItemResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a new dataset item"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/datasets/{dataset_id}/items"
+      body: "*"
+    };
+  }
+
+  rpc CreateDatasetItemBatch(CreateDatasetItemBatchRequest) returns (CreateDatasetItemBatchResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create dataset items in batch"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/datasets/{dataset_id}/items/batch"
+      body: "*"
+    };
+  }
+
+  rpc GetDatasetItem(GetDatasetItemRequest) returns (GetDatasetItemResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get dataset item by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/datasets/items/{id}"};
+  }
+
+  rpc ListDatasetItems(ListDatasetItemsRequest) returns (ListDatasetItemsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List items in a dataset"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/datasets/{dataset_id}/items"};
+  }
+
+  rpc UpdateDatasetItem(UpdateDatasetItemRequest) returns (UpdateDatasetItemResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Update dataset item"}
+      }
+    };
+    option (google.api.http) = {
+      patch: "/v1/datasets/items/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteDatasetItem(DeleteDatasetItemRequest) returns (DeleteDatasetItemResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete dataset item"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/datasets/items/{id}"};
+  }
+
+  // --- Score Configs ---
+
+  rpc CreateScoreConfig(CreateScoreConfigRequest) returns (CreateScoreConfigResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a new score config"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/score-configs"
+      body: "*"
+    };
+  }
+
+  rpc GetScoreConfig(GetScoreConfigRequest) returns (GetScoreConfigResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get score config by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/score-configs/{id}"};
+  }
+
+  rpc ListScoreConfigs(ListScoreConfigsRequest) returns (ListScoreConfigsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List all score configs for tenant"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/score-configs"};
+  }
+
+  rpc UpdateScoreConfig(UpdateScoreConfigRequest) returns (UpdateScoreConfigResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Update score config"}
+      }
+    };
+    option (google.api.http) = {
+      patch: "/v1/score-configs/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteScoreConfig(DeleteScoreConfigRequest) returns (DeleteScoreConfigResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete score config"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/score-configs/{id}"};
+  }
+}
+
+service EvalService {
+  rpc CreateEvalRun(CreateEvalRunRequest) returns (CreateEvalRunResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a new evaluation run"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/eval-runs"
+      body: "*"
+    };
+  }
+
+  rpc GetEvalRun(GetEvalRunRequest) returns (GetEvalRunResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get eval run by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/eval-runs/{id}"};
+  }
+
+  rpc ListEvalRuns(ListEvalRunsRequest) returns (ListEvalRunsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List eval runs"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/eval-runs"};
+  }
+
+  rpc CancelEvalRun(CancelEvalRunRequest) returns (CancelEvalRunResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Cancel a running eval run"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/eval-runs/{id}/cancel"
+      body: "*"
+    };
+  }
+
+  rpc GetEvalRunItems(GetEvalRunItemsRequest) returns (GetEvalRunItemsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get items for an eval run"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/eval-runs/{eval_run_id}/items"};
+  }
+
+  rpc GetEvalRunSummary(GetEvalRunSummaryRequest) returns (GetEvalRunSummaryResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get eval run summary with score breakdown"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/eval-runs/{id}/summary"};
+  }
+
+  rpc CompareEvalRuns(CompareEvalRunsRequest) returns (CompareEvalRunsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Compare multiple eval runs"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/eval-runs/compare"
+      body: "*"
+    };
+  }
+}

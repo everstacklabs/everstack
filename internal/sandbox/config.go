@@ -3,27 +3,27 @@ package sandbox
 // SandboxConfig is parsed from an agent definition's config JSONB.
 // Mirrors the pattern from tools.ParseSpawnConfig.
 type SandboxConfig struct {
-	Enabled              bool              `json:"enabled"`
-	Image                string            `json:"image"`
-	CPULimit             float64           `json:"cpu_limit"`
-	MemoryMB             int64             `json:"memory_mb"`
-	DiskMB               int64             `json:"disk_mb"`
-	TimeoutSeconds       int               `json:"timeout_seconds"`
-	NetworkMode          string            `json:"network_mode"`
-	AllowedHosts         []string          `json:"allowed_hosts"`
-	EnvVars              map[string]string `json:"env_vars"`
-	Tools                []string          `json:"tools"`
+	Enabled        bool              `json:"enabled"`
+	Image          string            `json:"image"`
+	CPULimit       float64           `json:"cpu_limit"`
+	MemoryMB       int64             `json:"memory_mb"`
+	DiskMB         int64             `json:"disk_mb"`
+	TimeoutSeconds int               `json:"timeout_seconds"`
+	NetworkMode    string            `json:"network_mode"`
+	AllowedHosts   []string          `json:"allowed_hosts"`
+	EnvVars        map[string]string `json:"env_vars"`
+	Tools          []string          `json:"tools"`
 	// IdleRetentionSeconds overrides the plan-tier retention when > 0.
 	// A value of -1 means no expiration (sandbox lives until manually destroyed).
 	// When 0 (default), the manager resolves retention from the tenant's plan tier.
-	IdleRetentionSeconds int               `json:"idle_retention_seconds"`
+	IdleRetentionSeconds int `json:"idle_retention_seconds"`
 	// Name is an optional friendly name for the sandbox instance.
-	Name                 string            `json:"name"`
+	Name string `json:"name"`
 
 	// Git import fields
-	GitRepoURL         string `json:"git_repo_url"`
-	GitBranch          string `json:"git_branch"`
-	GitInstallationID  int64  `json:"git_installation_id"`
+	GitRepoURL        string `json:"git_repo_url"`
+	GitBranch         string `json:"git_branch"`
+	GitInstallationID int64  `json:"git_installation_id"`
 
 	// SSH toggle
 	SSHEnabled bool `json:"ssh_enabled"`
@@ -172,15 +172,15 @@ func ParseSandboxConfig(config map[string]interface{}) SandboxConfig {
 
 // GlobalSandboxConfig is set at gateway startup level.
 type GlobalSandboxConfig struct {
-	Enabled                bool     `json:"enabled"`
-	Backend                string   `json:"backend"`
-	MaxSandboxes           int      `json:"max_sandboxes"`
-	AllowedImages          []string `json:"allowed_images"`
-	DefaultImage           string   `json:"default_image"`
-	MaxCPU                 float64  `json:"max_cpu"`
-	MaxMemoryMB            int64    `json:"max_memory_mb"`
-	MaxDiskMB              int64    `json:"max_disk_mb"`
-	MaxTimeoutSecs         int      `json:"max_timeout_seconds"`
+	Enabled                  bool     `json:"enabled"`
+	Backend                  string   `json:"backend"`
+	MaxSandboxes             int      `json:"max_sandboxes"`
+	AllowedImages            []string `json:"allowed_images"`
+	DefaultImage             string   `json:"default_image"`
+	MaxCPU                   float64  `json:"max_cpu"`
+	MaxMemoryMB              int64    `json:"max_memory_mb"`
+	MaxDiskMB                int64    `json:"max_disk_mb"`
+	MaxTimeoutSecs           int      `json:"max_timeout_seconds"`
 	DefaultIdleRetentionSecs int      `json:"default_idle_retention_seconds"`
 	MaxIdleRetentionSecs     int      `json:"max_idle_retention_seconds"`
 	DNSServers               []string `json:"dns_servers"`
@@ -198,6 +198,21 @@ type GlobalSandboxConfig struct {
 	// (those with active webhook/cron triggers). After this period of inactivity,
 	// the sandbox is eligible for reaping even if triggers exist. Default: 300 (5 min).
 	DefaultKeepWarmIdleSecs int `json:"default_keep_warm_idle_seconds"`
+
+	// Pricing config controls compute cost estimation/metering.
+	Pricing SandboxPricingConfig `json:"pricing"`
+}
+
+// SandboxPricingConfig defines sandbox compute pricing rates.
+type SandboxPricingConfig struct {
+	Enabled  bool   `json:"enabled"`
+	Currency string `json:"currency"`
+
+	CPUPerHourUSD         float64            `json:"cpu_per_hour_usd"`
+	MemoryGBPerHourUSD    float64            `json:"memory_gb_per_hour_usd"`
+	DiskGBPerHourUSD      float64            `json:"disk_gb_per_hour_usd"`
+	PlatformFeePerHourUSD float64            `json:"platform_fee_per_hour_usd"`
+	TierMultipliers       map[string]float64 `json:"tier_multipliers"`
 }
 
 // DefaultGlobalSandboxConfig returns global config with safe defaults.
@@ -212,9 +227,26 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 		MaxDiskMB:                4096,
 		MaxTimeoutSecs:           3600,
 		DefaultIdleRetentionSecs: 1 * 24 * 60 * 60,   // 1 day
-		MaxIdleRetentionSecs:     365 * 24 * 60 * 60,  // 1 year
+		MaxIdleRetentionSecs:     365 * 24 * 60 * 60, // 1 year
 		DNSServers:               []string{"8.8.8.8", "1.1.1.1"},
 		MaxConcurrentCreates:     5,
-		DefaultKeepWarmIdleSecs: 300,
+		DefaultKeepWarmIdleSecs:  300,
+		Pricing: SandboxPricingConfig{
+			Enabled:  true,
+			Currency: "USD",
+			// Blaxel-aligned baseline:
+			// sandbox runtime: $0.0000115 / GB-second => $0.0414 / GB-hour
+			// volume runtime:  $0.00000004629 / GB-second => $0.000166644 / GB-hour
+			CPUPerHourUSD:         0.0,
+			MemoryGBPerHourUSD:    0.0414,
+			DiskGBPerHourUSD:      0.000166644,
+			PlatformFeePerHourUSD: 0.0,
+			TierMultipliers: map[string]float64{
+				"free":       1.0,
+				"basic":      1.0,
+				"pro":        0.93,
+				"enterprise": 0.88,
+			},
+		},
 	}
 }

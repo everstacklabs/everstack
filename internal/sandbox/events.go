@@ -29,6 +29,7 @@ const (
 	EventIdleWarning    EventType = "idle.warning"
 	EventDestroyStart   EventType = "destroy.start"
 	EventDestroyed      EventType = "destroyed"
+	EventUsageMetered   EventType = "usage.metered"
 	EventError          EventType = "error"
 
 	// Git clone events

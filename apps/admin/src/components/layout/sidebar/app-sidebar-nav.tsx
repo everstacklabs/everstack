@@ -135,15 +135,20 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         icon: 'lucide:database',
                     },
                     {
+                        name: 'Runs',
+                        href: '/evaluations/runs',
+                        icon: 'lucide:play-circle',
+                    },
+                    {
                         name: 'Annotation Queues',
                         href: '/evaluations/annotation-queues',
                         icon: 'hugeicons:queue-02',
                     },
                     {
-                        name: 'Feedback',
-                        href: '/evaluations/feedback',
-                        icon: 'hugeicons:message-02',
-                    }
+                        name: 'Score Configs',
+                        href: '/evaluations/score-configs',
+                        icon: 'lucide:sliders-horizontal',
+                    },
                 ]
             },
             {
@@ -351,6 +356,11 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         name: 'Integrations',
                         href: '/settings/integrations',
                         icon: 'ri:apps-line',
+                    },
+                    {
+                        name: 'Storage',
+                        href: '/settings/storage',
+                        icon: 'lucide:hard-drive',
                     }
                 ],
             },

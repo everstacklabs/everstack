@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useCallback } from 'react'
 import yaml from 'js-yaml'
 import { z } from 'zod'
@@ -128,8 +128,10 @@ type SectionConfig = {
 
 function ConfigSection<T extends ConfigSectionName>({
   section,
+  isSelfHosted,
 }: {
   section: T
+  isSelfHosted: boolean
 }) {
   const apiSection = SECTION_API_MAP[section] ?? section
   const { data, isLoading, error } = useRuntimeConfigSection(apiSection)
@@ -295,6 +297,7 @@ function ConfigSection<T extends ConfigSectionName>({
         return (
           <SandboxForm
             config={localConfig as FeaturesConfig}
+            isSelfHosted={isSelfHosted}
             onChange={(config) =>
               handleConfigChange(config as SectionConfig[T])
             }
@@ -385,7 +388,7 @@ function getSectionDescription(section: ConfigSectionName): string {
 
 function GatewayConfigPage() {
   const { tab } = Route.useSearch()
-  const navigate = useNavigate()
+  const navigate = Route.useNavigate()
   const sectionStates = useSectionStates()
   const { data: authMode } = useAuthMode()
   const isSelfHosted = authMode?.mode === 'self_hosted'

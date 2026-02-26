@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -69,7 +70,7 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 
 	reqPayload := payload.Build()
 
-	logger.WithCategory(logger.CategoryOperational).
+	gwLogEntry := logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventGatewayRequestReceived).
 		WithPayload(reqPayload).
 		SetFields(
@@ -77,7 +78,11 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 			"command_type", "ChatCompletion",
 			"procedure", "ChatCompletion",
 			"has_correlation_id", correlationID != "",
-		).Info("ChatCompletion correlation ID check")
+		)
+	if tid := database.TenantSchemaFromContext(ctx); tid != "" {
+		gwLogEntry = gwLogEntry.SetFields("tenant_id", tid)
+	}
+	gwLogEntry.Info("ChatCompletion correlation ID check")
 
 	if correlationID != "" {
 		stream.ResponseHeader().Set(correlation.CorrelationIDHeader, correlationID)

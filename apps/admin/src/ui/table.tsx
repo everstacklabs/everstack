@@ -1,5 +1,5 @@
 import { cn } from '@/lib/utils';
-import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, GripVertical, ui } from '@everstack/ui';
+import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, ui } from '@everstack/ui';
 import type { ReactNode } from 'react';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -50,7 +50,6 @@ interface ResponsiveTableProps<T = any> {
     rowActions?: RowAction<T>[];
     loadingState?: ReactNode;
     enableResizing?: boolean;
-    emptyMessageClassName?: string;
     enableVirtualization?: boolean;
     estimatedRowHeight?: number;
     onScrollNearEnd?: () => void;
@@ -58,11 +57,6 @@ interface ResponsiveTableProps<T = any> {
 }
 
 
-
-// Helper: Get minimum width for column
-function getMinWidth(col: any): string {
-    return col.minWidth ? `${col.minWidth}px` : '80px';
-}
 
 export function ResponsiveTable<T = any>({
     columns,
@@ -83,7 +77,6 @@ export function ResponsiveTable<T = any>({
     onSortChange,
     rowActions,
     enableResizing = true,
-    emptyMessageClassName,
     enableVirtualization = false,
     estimatedRowHeight = 40,
     onScrollNearEnd,

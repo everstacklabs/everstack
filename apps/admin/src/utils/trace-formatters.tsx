@@ -4,8 +4,7 @@
  */
 
 import type { ReactNode } from 'react';
-import { Iconify, icons } from '@everstack/ui/icons'
-import type { IconifyIcon } from '@iconify/react';
+import { Iconify } from '@everstack/ui/icons';
 
 /**
  * Safely convert BigInt to Number, clamping to safe integer range

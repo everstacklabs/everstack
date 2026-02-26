@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useSandboxInstances, useDestroySandbox, useRecreateSandbox, useStopSandbox, useReviveSandbox, useTerminateSandbox } from '@/hooks/deployments/use-sandbox'
+import { useSandboxInstances, useRecreateSandbox, useStopSandbox, useReviveSandbox, useTerminateSandbox } from '@/hooks/deployments/use-sandbox'
 import { useSandboxSSHInfo } from '@/hooks/deployments/use-sandbox-ssh'
 import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
@@ -69,7 +69,6 @@ function formatTimeUntil(dateStr: string): string {
 
 export function InstancesTab() {
     const { data, isLoading, error } = useSandboxInstances()
-    const destroyMutation = useDestroySandbox()
     const recreateMutation = useRecreateSandbox()
     const stopMutation = useStopSandbox()
     const reviveMutation = useReviveSandbox()

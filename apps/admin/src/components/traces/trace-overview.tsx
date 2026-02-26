@@ -19,7 +19,6 @@ import {
     ExternalLink,
     Info, Layers,
     MessageSquare,
-    Network,
     Server,
     Shield,
     Sparkles,
@@ -37,7 +36,6 @@ import {
     Gauge,
     Tag,
     Hash,
-    Timer,
     Radio
 } from 'lucide-react'
 import { useState } from 'react'
@@ -917,6 +915,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
     const summary = extractTraceSummary(spans)
     const [ioViewMode, setIoViewMode] = useState<'formatted' | 'json'>('formatted')
     const navigate = Route.useNavigate()
+    const traceId = spans[0]?.traceId ?? ''
 
     if (!summary) {
         return (
@@ -1232,7 +1231,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                                 {(() => {
                                     const root = spans[0]
                                     const metadataRaw = getAttr(root, 'trace.metadata')
-                                    const metadata = safeJsonParse<Record<string, any>>(metadataRaw, null)
+                                    const metadata = safeJsonParse<Record<string, any>>(metadataRaw, {})
 
                                     if (!metadata || Object.keys(metadata).length === 0) return null
 
@@ -1259,7 +1258,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                                 {(() => {
                                     const root = spans[0]
                                     const paramsRaw = getAttr(root, 'llm.request.model_parameters') || getAttr(root, 'modelParameters')
-                                    const params = safeJsonParse<Record<string, any>>(paramsRaw, null)
+                                    const params = safeJsonParse<Record<string, any>>(paramsRaw, {})
 
                                     if (!params || Object.keys(params).length === 0) return null
 
@@ -1311,7 +1310,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
 
                         <TabsContent value="scores" className="m-0 h-full overflow-auto">
                             <div className="p-4">
-                                <ScoresPanel traceId={summary.traceId} />
+                                <ScoresPanel traceId={traceId} />
                             </div>
                         </TabsContent>
                     </div>
@@ -1352,23 +1351,6 @@ function groupSpanAttributes(attributes: Record<string, any>) {
     return groups
 }
 
-const groupIcons: Record<string, any> = {
-    cache: Database,
-    model: Layers,
-    request: Code,
-    response: Server,
-    llm: Activity,
-    cost: DollarSign,
-    performance: Zap,
-    normalization: Target,
-    resolution: Network,
-    business: Activity,
-    http: Network,
-    ratelimit: Shield,
-    validation: CheckCircle2,
-    other: Code,
-}
-
 function AttributeRow({ label, value, onClick, children }: { label: string; value: string, onClick?: () => void, children?: React.ReactNode }) {
     const isJson = value.startsWith("{") || value.startsWith("[");
     const parsedValue = isJson ? safeJsonParse<any>(value, value) : value
@@ -1384,121 +1366,6 @@ function AttributeRow({ label, value, onClick, children }: { label: string; valu
                 <span className="text-xs font-mono whitespace-pre-wrap text-zinc-200 break-all text-right flex-1 min-w-0">{value}</span>
             )}
             {children}
-        </div>
-    )
-}
-
-// Event card component with expand/collapse
-function EventCard({
-    event,
-    index,
-    previousEvent,
-    traceStartTime
-}: {
-    event: { name: string; timestamp: any; attributes?: Record<string, any> }
-    index: number
-    previousEvent?: { name: string; timestamp: any; attributes?: Record<string, any> }
-    traceStartTime: any
-}) {
-    const [isExpanded, setIsExpanded] = useState(false)
-
-    // Get event icon and color based on name
-    const getEventIcon = (name: string) => {
-        if (name.includes('error') || name.includes('exception')) {
-            return { Icon: AlertCircle, color: 'text-rose-400', bg: 'bg-rose-500/20', border: 'border-rose-500' }
-        }
-        if (name.includes('warning') || name.includes('warn')) {
-            return { Icon: AlertTriangle, color: 'text-amber-400', bg: 'bg-amber-500/20', border: 'border-amber-500' }
-        }
-        if (name.includes('start') || name.includes('begin')) {
-            return { Icon: Play, color: 'text-sky-400', bg: 'bg-sky-500/20', border: 'border-sky-500' }
-        }
-        if (name.includes('end') || name.includes('complete')) {
-            return { Icon: Square, color: 'text-emerald-400', bg: 'bg-emerald-500/20', border: 'border-emerald-500' }
-        }
-        return { Icon: Activity, color: 'text-violet-400', bg: 'bg-violet-500/20', border: 'border-violet-500' }
-    }
-
-    const { Icon, color, bg, border } = getEventIcon(event.name)
-
-    // Calculate relative time from trace start
-    let relativeTime = ''
-    if (event.timestamp && traceStartTime) {
-        try {
-            const eventTime = timestampToMs(event.timestamp)
-            const startTime = timestampToMs(traceStartTime)
-            const timeDiff = eventTime - startTime
-
-            if (timeDiff < 1000) {
-                relativeTime = `+${timeDiff.toFixed(0)}ms`
-            } else {
-                relativeTime = `+${(timeDiff / 1000).toFixed(2)}s`
-            }
-        } catch (e) {
-            relativeTime = 'N/A'
-        }
-    }
-
-    // Calculate duration from previous event
-    let durationFromPrev = ''
-    if (previousEvent && previousEvent.timestamp && event.timestamp) {
-        try {
-            const prevEventTime = timestampToMs(previousEvent.timestamp)
-            const currEventTime = timestampToMs(event.timestamp)
-            const diff = currEventTime - prevEventTime
-
-            if (diff < 1000) {
-                durationFromPrev = `${diff.toFixed(0)}ms`
-            } else {
-                durationFromPrev = `${(diff / 1000).toFixed(2)}s`
-            }
-        } catch (e) {
-            durationFromPrev = ''
-        }
-    }
-
-    return (
-        <div className="relative pl-6 pb-4 border-l-2 border-brand-main-500 last:border-0">
-            <div className={cn("absolute left-[-5px] top-0 w-2.5 h-2.5 rounded-full", border, bg)} />
-
-            {/* Duration indicator between events */}
-            {durationFromPrev && (
-                <div className="absolute left-[-2px] top-6 text-[10px] text-white/30 font-mono">
-                    ↓ {durationFromPrev}
-                </div>
-            )}
-
-            <div className={cn("rounded-lg p-4 border cursor-pointer transition-colors", bg, border, "hover:bg-opacity-30")}>
-                <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                        <Icon className={cn("w-4 h-4", color)} />
-                        <span className={cn("font-medium text-sm", color)}>{event.name}</span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        <span className="text-xs font-mono text-white/50">{relativeTime}</span>
-                        <span className="text-[10px] font-mono text-white/30">
-                            {formatTimestamp(event.timestamp).split(" ")[1]}
-                        </span>
-                        {event.attributes && Object.keys(event.attributes).length > 0 && (
-                            <button
-                                onClick={() => setIsExpanded(!isExpanded)}
-                                className="text-white/40 hover:text-white/70"
-                            >
-                                {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-                            </button>
-                        )}
-                    </div>
-                </div>
-
-                {isExpanded && event.attributes && Object.keys(event.attributes).length > 0 && (
-                    <div className="mt-3 pt-3 border-t border-white/10">
-                        <div className="text-xs text-white/50 mb-2">Event Attributes:</div>
-                        <div className="bg-brand-main-700/30 rounded p-2">
-                            <JsonViewer data={event.attributes} />
-                        </div>
-                    </div>
-                )}
-            </div>
         </div>
     )
 }

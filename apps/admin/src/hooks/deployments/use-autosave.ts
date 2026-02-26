@@ -21,7 +21,7 @@ function buildWorkflowNodes(nodes: ReturnType<typeof useStudioStore.getState>['n
             type: data.nodeType,
             label: data.label,
             position: n.position,
-            config: data.config as unknown as Record<string, unknown>,
+            config: data.config as Record<string, any>,
         }
     })
 }
@@ -125,7 +125,6 @@ export function useAutosave(): AutosaveResult {
                     nodes: workflowNodes,
                     edges: workflowEdges,
                     viewport: state.viewport,
-                    variables: state.variables,
                 })
                 if (res.workflow?.id) {
                     const current = useStudioStore.getState()

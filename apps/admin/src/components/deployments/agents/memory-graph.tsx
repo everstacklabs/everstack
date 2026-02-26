@@ -66,7 +66,7 @@ function MemoryEdgeComponent({
     data,
     markerEnd,
     style,
-}: EdgeProps<MemoryGraphEdge['data']>) {
+}: EdgeProps<MemoryGraphEdge>) {
     const kind = data?.edgeKind ?? 'same_session'
     const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition })
 
@@ -74,7 +74,7 @@ function MemoryEdgeComponent({
         <BaseEdge
             path={path}
             markerEnd={kind === 'superseded' ? markerEnd : undefined}
-            style={{ ...style, ...EDGE_STYLES[kind] }}
+            style={{ ...(style ?? {}), ...EDGE_STYLES[kind] } as any}
         />
     )
 }

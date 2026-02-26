@@ -5,12 +5,11 @@ interface UsageMeterProps {
     label: string
     value: number
     max: number
-    unit?: string
     description?: string
     showThresholds?: boolean
 }
 
-export function UsageMeter({ label, value, max, unit = '', description, showThresholds = true }: UsageMeterProps) {
+export function UsageMeter({ label, value, max, description, showThresholds = true }: UsageMeterProps) {
     const isUnlimited = max === -1
     const percentage = isUnlimited ? 0 : Math.min((value / max) * 100, 100)
 

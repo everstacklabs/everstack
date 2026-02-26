@@ -1,7 +1,7 @@
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { Iconify, Loader2, ui } from '@everstack/ui'
-import { Loader, toast } from '@everstack/ui/components'
+import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { useState, useRef, useEffect } from 'react'
@@ -565,4 +565,3 @@ export const TracesTable = ({
         </div>
     )
 }
-

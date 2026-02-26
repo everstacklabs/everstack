@@ -38,7 +38,7 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 	tenantFilter := ""
 	queryArgs := []interface{}{traceQuery.TraceID}
 	if tenantID != "" {
-		tenantFilter = "AND ResourceAttributes['tenant.id'] = ?"
+		tenantFilter = "AND SpanAttributes['tenant.id'] = ?"
 		queryArgs = append(queryArgs, tenantID)
 	}
 
@@ -135,7 +135,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		tenantID = database.TenantSchemaFromContext(ctx)
 	}
 	if tenantID != "" {
-		whereConditions = append(whereConditions, "ResourceAttributes['tenant.id'] = ?")
+		whereConditions = append(whereConditions, "SpanAttributes['tenant.id'] = ?")
 		args = append(args, tenantID)
 	}
 
@@ -235,7 +235,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
 			anyIf(SpanAttributes['llm.request.model'], SpanAttributes['llm.request.model'] != '') as llm_model,
 			anyIf(SpanAttributes['provider'], SpanAttributes['provider'] != '') as provider,
-			any(ResourceAttributes['tenant.id']) as tenant_id,
+			any(SpanAttributes['tenant.id']) as tenant_id,
 			count(*) as span_count,
 			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') as trace_input,
 			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') as trace_output,
@@ -378,7 +378,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
 			anyIf(SpanAttributes['llm.request.model'], SpanAttributes['llm.request.model'] != '') as llm_model,
 			anyIf(SpanAttributes['provider'], SpanAttributes['provider'] != '') as provider,
-			any(ResourceAttributes['tenant.id']) as tenant_id,
+			any(SpanAttributes['tenant.id']) as tenant_id,
 			count(*) as span_count,
 			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') as trace_input,
 			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') as trace_output,
@@ -467,7 +467,7 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 	treeTenantFilter := ""
 	treeArgs := []interface{}{treeQuery.TraceID}
 	if treeTenantID != "" {
-		treeTenantFilter = "AND ResourceAttributes['tenant.id'] = ?"
+		treeTenantFilter = "AND SpanAttributes['tenant.id'] = ?"
 		treeArgs = append(treeArgs, treeTenantID)
 	}
 

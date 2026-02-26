@@ -1302,7 +1302,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                         {(pendingMessage || externalUserInput) && (
                             <div className="flex justify-end">
                                 <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                    <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{pendingMessage ?? externalUserInput}</MentionText>
+                                    <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{pendingMessage ?? externalUserInput ?? ''}</MentionText>
                                 </div>
                             </div>
                         )}
@@ -1403,7 +1403,6 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                     <SpawnCard
                                         key={spawn.key}
                                         task={spawn.task}
-                                        depth={spawn.depth}
                                         agentId={spawn.agentId}
                                         events={spawn.events}
                                         status={spawn.status}

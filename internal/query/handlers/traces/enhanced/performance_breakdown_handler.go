@@ -134,7 +134,7 @@ func (h *PerformanceBreakdownHandler) Handle(ctx context.Context, q query.Query)
 func (h *PerformanceBreakdownHandler) queryTotalMetrics(ctx context.Context, traceID, tenantID string) (*PerformanceMetricsData, error) {
 	tenantFilter := ""
 	if tenantID != "" {
-		tenantFilter = "AND ResourceAttributes['tenant.id'] = ?"
+		tenantFilter = "AND SpanAttributes['tenant.id'] = ?"
 	}
 
 	sqlQuery := fmt.Sprintf(`
@@ -180,7 +180,7 @@ func (h *PerformanceBreakdownHandler) queryTotalMetrics(ctx context.Context, tra
 func (h *PerformanceBreakdownHandler) queryObservationMetrics(ctx context.Context, traceID, observationID, tenantID string) (*PerformanceEntry, error) {
 	tenantFilter := ""
 	if tenantID != "" {
-		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
 	}
 
 	sqlQuery := fmt.Sprintf(`
@@ -234,7 +234,7 @@ func (h *PerformanceBreakdownHandler) queryObservationMetrics(ctx context.Contex
 func (h *PerformanceBreakdownHandler) queryGroupedByNode(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
 	tenantFilter := ""
 	if tenantID != "" {
-		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
 	}
 
 	sqlQuery := fmt.Sprintf(`
@@ -267,7 +267,7 @@ func (h *PerformanceBreakdownHandler) queryGroupedByNode(ctx context.Context, tr
 func (h *PerformanceBreakdownHandler) queryGroupedByType(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
 	tenantFilter := ""
 	if tenantID != "" {
-		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
 	}
 
 	sqlQuery := fmt.Sprintf(`
@@ -300,7 +300,7 @@ func (h *PerformanceBreakdownHandler) queryGroupedByType(ctx context.Context, tr
 func (h *PerformanceBreakdownHandler) queryGroupedByNodeAndType(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
 	tenantFilter := ""
 	if tenantID != "" {
-		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
 	}
 
 	sqlQuery := fmt.Sprintf(`
@@ -376,7 +376,7 @@ func (h *PerformanceBreakdownHandler) queryGroupedMetrics(ctx context.Context, s
 func (h *PerformanceBreakdownHandler) queryAllObservations(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
 	tenantFilter := ""
 	if tenantID != "" {
-		tenantFilter = "AND t.ResourceAttributes['tenant.id'] = ?"
+		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
 	}
 
 	sqlQuery := fmt.Sprintf(`

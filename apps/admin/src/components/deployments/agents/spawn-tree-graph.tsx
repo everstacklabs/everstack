@@ -53,12 +53,10 @@ function TreeNodeComponent({
     node,
     onNodeClick,
     selectedNodeId,
-    isLast,
 }: {
     node: TreeNode
     onNodeClick?: (id: string) => void
     selectedNodeId?: string
-    isLast: boolean
 }) {
     const styles = STATUS_STYLES[node.status] ?? STATUS_STYLES.running
     const isSelected = node.id === selectedNodeId
@@ -103,13 +101,12 @@ function TreeNodeComponent({
             {/* Children */}
             {node.children.length > 0 && (
                 <div className="ml-8 mt-2 space-y-2 border-l-2 border-neutral-200 pl-4">
-                    {node.children.map((child, i) => (
+                    {node.children.map((child) => (
                         <TreeNodeComponent
                             key={child.id}
                             node={child}
                             onNodeClick={onNodeClick}
                             selectedNodeId={selectedNodeId}
-                            isLast={i === node.children.length - 1}
                         />
                     ))}
                 </div>
@@ -132,13 +129,12 @@ export function SpawnTreeGraph({ nodes, onNodeClick, selectedNodeId }: SpawnTree
 
     return (
         <div className="space-y-3 p-4">
-            {tree.map((root, i) => (
+            {tree.map((root) => (
                 <TreeNodeComponent
                     key={root.id}
                     node={root}
                     onNodeClick={onNodeClick}
                     selectedNodeId={selectedNodeId}
-                    isLast={i === tree.length - 1}
                 />
             ))}
         </div>

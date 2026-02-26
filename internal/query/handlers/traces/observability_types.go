@@ -1,0 +1,73 @@
+package traces
+
+import "time"
+
+// MetricsDashboardResult represents the aggregated KPIs for the dashboard
+type MetricsDashboardResult struct {
+	TotalRequests    uint64  `json:"total_requests"`
+	AvgLatencyMs     float64 `json:"avg_latency_ms"`
+	TotalCost        float64 `json:"total_cost"`
+	ErrorRate        float64 `json:"error_rate"`
+	TotalTokens      int64   `json:"total_tokens"`
+	TotalInputTokens int64   `json:"total_input_tokens"`
+	TotalOutputTokens int64  `json:"total_output_tokens"`
+	UniqueModels     uint64  `json:"unique_models"`
+	UniqueProviders  uint64  `json:"unique_providers"`
+}
+
+// TimeSeriesBucketResult represents a single time-series data point
+type TimeSeriesBucketResult struct {
+	Timestamp time.Time `json:"timestamp"`
+	Value     float64   `json:"value"`
+	Label     string    `json:"label"`
+}
+
+// MetricsTimeSeriesResult represents a named time series
+type MetricsTimeSeriesResult struct {
+	MetricName string                   `json:"metric_name"`
+	Buckets    []TimeSeriesBucketResult `json:"buckets"`
+}
+
+// SessionReadModel represents a row from the trace_sessions table
+type SessionReadModel struct {
+	TenantID          string    `json:"tenant_id"`
+	SessionID         string    `json:"session_id"`
+	UserID            string    `json:"user_id"`
+	FirstTraceAt      time.Time `json:"first_trace_at"`
+	LastTraceAt       time.Time `json:"last_trace_at"`
+	TraceCount        uint32    `json:"trace_count"`
+	TotalDurationNs   uint64    `json:"total_duration_ns"`
+	TotalInputTokens  uint64    `json:"total_input_tokens"`
+	TotalOutputTokens uint64    `json:"total_output_tokens"`
+	TotalCost         float64   `json:"total_cost"`
+	ErrorCount        uint32    `json:"error_count"`
+	Models            []string  `json:"models"`
+	Tags              []string  `json:"tags"`
+	Environment       string    `json:"environment"`
+}
+
+// UserReadModel represents a row from the trace_users table
+type UserReadModel struct {
+	TenantID     string    `json:"tenant_id"`
+	UserID       string    `json:"user_id"`
+	FirstSeen    time.Time `json:"first_seen"`
+	LastSeen     time.Time `json:"last_seen"`
+	SessionCount uint32    `json:"session_count"`
+	TraceCount   uint32    `json:"trace_count"`
+	TotalTokens  uint64    `json:"total_tokens"`
+	TotalCost    float64   `json:"total_cost"`
+	ErrorRate    float64   `json:"error_rate"`
+	AvgLatencyNs uint64    `json:"avg_latency_ns"`
+}
+
+// SessionListResult wraps paginated session results
+type SessionListResult struct {
+	Sessions   []SessionReadModel `json:"sessions"`
+	TotalCount uint64             `json:"total_count"`
+}
+
+// UserListResult wraps paginated user results
+type UserListResult struct {
+	Users      []UserReadModel `json:"users"`
+	TotalCount uint64          `json:"total_count"`
+}

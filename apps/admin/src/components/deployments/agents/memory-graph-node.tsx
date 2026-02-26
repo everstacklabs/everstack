@@ -1,7 +1,7 @@
 import { memo, useContext } from 'react'
 import { Handle, Position } from '@xyflow/react'
 import type { NodeProps } from '@xyflow/react'
-import type { MemoryNodeData } from './memory-graph-layout'
+import type { MemoryGraphNode } from './memory-graph-layout'
 import { MemoryGraphContext } from './memory-graph'
 
 const MEMORY_TYPE_LABELS: Record<string, string> = {
@@ -11,7 +11,7 @@ const MEMORY_TYPE_LABELS: Record<string, string> = {
     document: 'Doc',
 }
 
-function MemoryGraphNodeComponent({ id, data }: NodeProps<MemoryNodeData>) {
+function MemoryGraphNodeComponent({ id, data }: NodeProps<MemoryGraphNode>) {
     const ctx = useContext(MemoryGraphContext)
     const { memory, nodeSize, typeColor, scopeColor } = data
 

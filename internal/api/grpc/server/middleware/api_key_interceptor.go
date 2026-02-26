@@ -19,6 +19,7 @@ import (
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -195,6 +196,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 
 // validateAPIKey performs the complete API key validation flow
 func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.Header, proc string, correlationID string) error {
+
 	// Check policy-based bypass (configured in services/config/config.yaml)
 	if i.policy != nil && i.policy.ShouldBypassProcedure(proc) {
 		logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation per policy")

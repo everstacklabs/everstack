@@ -389,10 +389,11 @@ type FastPathConnectionPoolConfig struct {
 // SandboxFeaturesConfig configures the sandbox backend for agent code execution.
 type SandboxFeaturesConfig struct {
 	Enabled bool   `mapstructure:"enabled"`
-	Backend string `mapstructure:"backend"` // "docker" (default), "kubernetes", or "firecracker"
+	Backend string `mapstructure:"backend"` // "docker", "kubernetes", or "firecracker" (runtime default varies by mode)
 
 	Docker     SandboxDockerFeaturesConfig     `mapstructure:"docker"`
 	Kubernetes SandboxKubernetesFeaturesConfig `mapstructure:"kubernetes"`
+	Pricing    SandboxPricingConfig            `mapstructure:"pricing"`
 
 	// Port exposure configuration
 	PortExposure SandboxPortExposureConfig `mapstructure:"port_exposure"`
@@ -413,6 +414,23 @@ type SandboxFeaturesConfig struct {
 	DNSServers              []string `mapstructure:"dns_servers"`
 	DefaultKeepWarmIdleSecs int      `mapstructure:"default_keep_warm_idle_seconds"`
 	MaxConcurrentCreates    int      `mapstructure:"max_concurrent_creates"`
+}
+
+// SandboxPricingConfig defines compute pricing rates used for sandbox cost estimates/metering.
+type SandboxPricingConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+
+	// Currency is the display currency code (currently informational; costs are computed in USD).
+	Currency string `mapstructure:"currency"`
+
+	// Resource rates (USD/hour)
+	CPUPerHourUSD         float64 `mapstructure:"cpu_per_hour_usd"`
+	MemoryGBPerHourUSD    float64 `mapstructure:"memory_gb_per_hour_usd"`
+	DiskGBPerHourUSD      float64 `mapstructure:"disk_gb_per_hour_usd"`
+	PlatformFeePerHourUSD float64 `mapstructure:"platform_fee_per_hour_usd"`
+
+	// Optional multipliers by tenant tier (free/basic/pro/enterprise).
+	TierMultipliers map[string]float64 `mapstructure:"tier_multipliers"`
 }
 
 // SandboxFirecrackerConfig configures Firecracker-specific pool tuning.

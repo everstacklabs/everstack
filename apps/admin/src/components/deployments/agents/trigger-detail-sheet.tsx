@@ -3,7 +3,7 @@ import { ui } from '@everstack/ui'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import type { AgentTrigger } from '@/server/agent-triggers'
 
-const { Sheet, SheetContent, SheetHeader, SheetTitle, Button, Badge } = ui
+const { Sheet, SheetContent, SheetHeader, SheetTitle, Button } = ui
 
 const STATUS_COLORS: Record<string, string> = {
     completed: 'bg-green-500/20 text-green-300',

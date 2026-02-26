@@ -1,0 +1,160 @@
+import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
+import { getApiBaseUrl } from '@/lib/api-url'
+import { ObservabilityService } from '@everstack/proto/everstack/traces/v1/observability_service_pb'
+import type {
+    GetMetricsDashboardRequest,
+    GetMetricsDashboardResponse,
+    GetMetricsTimeSeriesRequest,
+    GetMetricsTimeSeriesResponse,
+    ListTraceSessionsRequest,
+    ListTraceSessionsResponse,
+    GetTraceSessionRequest,
+    GetTraceSessionResponse,
+    ListTraceUsersRequest,
+    ListTraceUsersResponse,
+    GetTraceUserRequest,
+    GetTraceUserResponse,
+    MetricsDashboard,
+    MetricsTimeSeries,
+    TraceSession,
+    TraceUser,
+} from '@everstack/proto/everstack/traces/v1/observability_pb'
+import {
+    GetMetricsDashboardRequestSchema,
+    GetMetricsTimeSeriesRequestSchema,
+    ListTraceSessionsRequestSchema,
+    GetTraceSessionRequestSchema,
+    ListTraceUsersRequestSchema,
+    GetTraceUserRequestSchema,
+} from '@everstack/proto/everstack/traces/v1/observability_pb'
+function timestampFromDate(date: Date) {
+    const ms = date.getTime()
+}
+
+const env = (
+    (typeof import.meta !== 'undefined'
+        ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+        : undefined) ?? {}
+) as Record<string, string | undefined>
+
+const baseUrl = getApiBaseUrl()
+const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
+
+const transport = createServerTransport(undefined, {
+    baseUrl: `${baseUrl}${connectBase}`,
+    interceptors: [],
+})
+const observabilityClient = createClientFor(ObservabilityService)(transport)
+
+// ─── Metrics Dashboard ──────────────────────────────────────────────
+
+export type MetricsFilter = {
+    startTime?: Date
+    endTime?: Date
+    models?: string[]
+    providers?: string[]
+    environments?: string[]
+}
+
+export async function getMetricsDashboard(filter: MetricsFilter): Promise<GetMetricsDashboardResponse> {
+    const req: GetMetricsDashboardRequest = create(GetMetricsDashboardRequestSchema, {
+        filter: {
+            startTime: filter.startTime ? timestampFromDate(filter.startTime) : undefined,
+            endTime: filter.endTime ? timestampFromDate(filter.endTime) : undefined,
+            models: filter.models ?? [],
+            providers: filter.providers ?? [],
+            environments: filter.environments ?? [],
+        },
+    })
+    return observabilityClient.getMetricsDashboard(req)
+}
+
+// ─── Metrics Time Series ────────────────────────────────────────────
+
+export type TimeSeriesParams = {
+    filter: MetricsFilter
+    metric?: string
+    groupBy?: string
+    granularity?: string
+}
+
+export async function getMetricsTimeSeries(params: TimeSeriesParams): Promise<GetMetricsTimeSeriesResponse> {
+    const req: GetMetricsTimeSeriesRequest = create(GetMetricsTimeSeriesRequestSchema, {
+        filter: {
+            startTime: params.filter.startTime ? timestampFromDate(params.filter.startTime) : undefined,
+            endTime: params.filter.endTime ? timestampFromDate(params.filter.endTime) : undefined,
+            models: params.filter.models ?? [],
+            providers: params.filter.providers ?? [],
+            environments: params.filter.environments ?? [],
+        },
+        metric: params.metric ?? 'request_count',
+        groupBy: params.groupBy ?? '',
+        granularity: params.granularity ?? 'hour',
+    })
+    return observabilityClient.getMetricsTimeSeries(req)
+}
+
+// ─── Sessions ───────────────────────────────────────────────────────
+
+export type ListSessionsParams = {
+    userId?: string
+    search?: string
+    limit?: number
+    offset?: number
+    orderBy?: string
+    startTime?: Date
+    endTime?: Date
+}
+
+export async function listTraceSessions(params: ListSessionsParams = {}): Promise<ListTraceSessionsResponse> {
+    const req: ListTraceSessionsRequest = create(ListTraceSessionsRequestSchema, {
+        filter: {
+            startTime: params.startTime ? timestampFromDate(params.startTime) : undefined,
+            endTime: params.endTime ? timestampFromDate(params.endTime) : undefined,
+        },
+        userId: params.userId,
+        search: params.search,
+        limit: params.limit ?? 50,
+        offset: params.offset ?? 0,
+        orderBy: params.orderBy ?? '',
+    })
+    return observabilityClient.listTraceSessions(req)
+}
+
+export async function getTraceSession(sessionId: string): Promise<GetTraceSessionResponse> {
+    const req: GetTraceSessionRequest = create(GetTraceSessionRequestSchema, { sessionId })
+    return observabilityClient.getTraceSession(req)
+}
+
+// ─── Users ──────────────────────────────────────────────────────────
+
+export type ListUsersParams = {
+    search?: string
+    limit?: number
+    offset?: number
+    orderBy?: string
+    startTime?: Date
+    endTime?: Date
+}
+
+export async function listTraceUsers(params: ListUsersParams = {}): Promise<ListTraceUsersResponse> {
+    const req: ListTraceUsersRequest = create(ListTraceUsersRequestSchema, {
+        filter: {
+            startTime: params.startTime ? timestampFromDate(params.startTime) : undefined,
+            endTime: params.endTime ? timestampFromDate(params.endTime) : undefined,
+        },
+        search: params.search,
+        limit: params.limit ?? 50,
+        offset: params.offset ?? 0,
+        orderBy: params.orderBy ?? '',
+    })
+    return observabilityClient.listTraceUsers(req)
+}
+
+export async function getTraceUser(userId: string): Promise<GetTraceUserResponse> {
+    const req: GetTraceUserRequest = create(GetTraceUserRequestSchema, { userId })
+    return observabilityClient.getTraceUser(req)
+}
+
+export type { MetricsDashboard, MetricsTimeSeries, TraceSession, TraceUser }

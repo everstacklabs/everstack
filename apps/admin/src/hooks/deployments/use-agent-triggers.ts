@@ -9,7 +9,6 @@ import {
     listAgentTriggerExecutions,
     type CreateTriggerParams,
     type UpdateTriggerParams,
-    type ListTriggerExecutionsParams,
     type AgentTrigger,
     type AgentTriggerExecution,
 } from '@/server/agent-triggers'

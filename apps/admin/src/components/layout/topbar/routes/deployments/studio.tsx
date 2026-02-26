@@ -1,7 +1,6 @@
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { Button } from '@everstack/ui/components'
 import { useNavigate } from '@tanstack/react-router'
-import { Plus } from 'lucide-react'
 
 export const DeploymentsStudioActions: ActionGroup[] = [
     {

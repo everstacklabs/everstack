@@ -57,7 +57,7 @@ function NavigationMenuTrigger({
     <NavigationMenuPrimitive.Trigger
       data-slot="navigation-menu-trigger"
       className={cn(
-        "group inline-flex items-center justify-center gap-1 rounded-md px-3 pt-2 pb-1.5 text-[13px] font-medium transition-colors",
+        "group inline-flex items-center justify-center gap-1 rounded-sm px-3 py-1.5 text-[13px] font-medium transition-colors",
         "text-brand-main-300 border border-transparent",
         "hover:bg-brand-main-300/20 hover:text-brand-main-50 hover:border-brand-main-300/25",
         "data-[state=open]:bg-brand-main-300/20 data-[state=open]:text-brand-main-50 data-[state=open]:border-brand-main-300/25",

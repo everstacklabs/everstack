@@ -1,0 +1,365 @@
+syntax = "proto3";
+
+package everstack.datasets.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1;datasets";
+
+// Dataset represents a collection of test items for evaluation
+message Dataset {
+  string id = 1;
+  string tenant_id = 2;
+  string name = 3;
+  string description = 4;
+  google.protobuf.Struct metadata = 5;
+  int32 item_count = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  google.protobuf.Timestamp archived_at = 9;
+}
+
+// DatasetItem represents a single test case within a dataset
+message DatasetItem {
+  string id = 1;
+  string dataset_id = 2;
+  string tenant_id = 3;
+  google.protobuf.Struct input = 4;
+  google.protobuf.Struct expected_output = 5;
+  google.protobuf.Struct metadata = 6;
+  string source_trace_id = 7;
+  string source_observation_id = 8;
+  string status = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+// ScoreConfig defines how to score/grade evaluation outputs
+message ScoreConfig {
+  string id = 1;
+  string tenant_id = 2;
+  string name = 3;
+  string data_type = 4; // NUMERIC, CATEGORICAL, BOOLEAN
+  string description = 5;
+  optional double min_value = 6;
+  optional double max_value = 7;
+  google.protobuf.Struct categories = 8;
+  string eval_prompt = 9;
+  string eval_model = 10;
+  bool is_archived = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+}
+
+// EvalRun represents an evaluation run against a dataset
+message EvalRun {
+  string id = 1;
+  string tenant_id = 2;
+  string dataset_id = 3;
+  string name = 4;
+  string description = 5;
+  string status = 6; // pending, running, completed, failed, cancelled
+  string eval_target_type = 7;
+  string eval_target_id = 8;
+  google.protobuf.Struct eval_config = 9;
+  repeated string scorer_config_ids = 10;
+  int32 total_items = 11;
+  int32 completed_items = 12;
+  int32 failed_items = 13;
+  google.protobuf.Struct score_summary = 14;
+  google.protobuf.Timestamp started_at = 15;
+  google.protobuf.Timestamp completed_at = 16;
+  google.protobuf.Timestamp created_at = 17;
+  google.protobuf.Timestamp updated_at = 18;
+}
+
+// EvalRunItem represents a single item result within an eval run
+message EvalRunItem {
+  string id = 1;
+  string eval_run_id = 2;
+  string dataset_item_id = 3;
+  string tenant_id = 4;
+  string status = 5;
+  google.protobuf.Struct output = 6;
+  string trace_id = 7;
+  int64 latency_ms = 8;
+  double cost = 9;
+  google.protobuf.Struct token_usage = 10;
+  string error = 11;
+  google.protobuf.Struct scores = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp updated_at = 14;
+}
+
+// --- Dataset CRUD ---
+
+message CreateDatasetRequest {
+  string tenant_id = 1;
+  string name = 2;
+  optional string description = 3;
+  optional google.protobuf.Struct metadata = 4;
+}
+
+message CreateDatasetResponse {
+  Dataset dataset = 1;
+}
+
+message GetDatasetRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message GetDatasetResponse {
+  Dataset dataset = 1;
+}
+
+message ListDatasetsRequest {
+  string tenant_id = 1;
+  optional int32 limit = 2;
+  optional int32 offset = 3;
+}
+
+message ListDatasetsResponse {
+  repeated Dataset datasets = 1;
+  int32 total = 2;
+}
+
+message UpdateDatasetRequest {
+  string tenant_id = 1;
+  string id = 2;
+  optional string name = 3;
+  optional string description = 4;
+  optional google.protobuf.Struct metadata = 5;
+}
+
+message UpdateDatasetResponse {
+  Dataset dataset = 1;
+}
+
+message DeleteDatasetRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message DeleteDatasetResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// --- DatasetItem CRUD ---
+
+message CreateDatasetItemRequest {
+  string tenant_id = 1;
+  string dataset_id = 2;
+  google.protobuf.Struct input = 3;
+  optional google.protobuf.Struct expected_output = 4;
+  optional google.protobuf.Struct metadata = 5;
+  optional string source_trace_id = 6;
+  optional string source_observation_id = 7;
+}
+
+message CreateDatasetItemResponse {
+  DatasetItem item = 1;
+}
+
+message CreateDatasetItemBatchRequest {
+  string tenant_id = 1;
+  string dataset_id = 2;
+  repeated CreateDatasetItemRequest items = 3;
+}
+
+message CreateDatasetItemBatchResponse {
+  repeated DatasetItem items = 1;
+}
+
+message GetDatasetItemRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message GetDatasetItemResponse {
+  DatasetItem item = 1;
+}
+
+message ListDatasetItemsRequest {
+  string tenant_id = 1;
+  string dataset_id = 2;
+  optional string status = 3;
+  optional int32 limit = 4;
+  optional int32 offset = 5;
+}
+
+message ListDatasetItemsResponse {
+  repeated DatasetItem items = 1;
+  int32 total = 2;
+}
+
+message UpdateDatasetItemRequest {
+  string tenant_id = 1;
+  string id = 2;
+  optional google.protobuf.Struct input = 3;
+  optional google.protobuf.Struct expected_output = 4;
+  optional google.protobuf.Struct metadata = 5;
+  optional string status = 6;
+}
+
+message UpdateDatasetItemResponse {
+  DatasetItem item = 1;
+}
+
+message DeleteDatasetItemRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message DeleteDatasetItemResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// --- ScoreConfig CRUD ---
+
+message CreateScoreConfigRequest {
+  string tenant_id = 1;
+  string name = 2;
+  string data_type = 3;
+  optional string description = 4;
+  optional double min_value = 5;
+  optional double max_value = 6;
+  optional google.protobuf.Struct categories = 7;
+  optional string eval_prompt = 8;
+  optional string eval_model = 9;
+}
+
+message CreateScoreConfigResponse {
+  ScoreConfig score_config = 1;
+}
+
+message GetScoreConfigRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message GetScoreConfigResponse {
+  ScoreConfig score_config = 1;
+}
+
+message ListScoreConfigsRequest {
+  string tenant_id = 1;
+  optional int32 limit = 2;
+  optional int32 offset = 3;
+}
+
+message ListScoreConfigsResponse {
+  repeated ScoreConfig score_configs = 1;
+  int32 total = 2;
+}
+
+message UpdateScoreConfigRequest {
+  string tenant_id = 1;
+  string id = 2;
+  optional string name = 3;
+  optional string description = 4;
+  optional double min_value = 5;
+  optional double max_value = 6;
+  optional google.protobuf.Struct categories = 7;
+  optional string eval_prompt = 8;
+  optional string eval_model = 9;
+  optional bool is_archived = 10;
+}
+
+message UpdateScoreConfigResponse {
+  ScoreConfig score_config = 1;
+}
+
+message DeleteScoreConfigRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message DeleteScoreConfigResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// --- EvalRun operations ---
+
+message CreateEvalRunRequest {
+  string tenant_id = 1;
+  string dataset_id = 2;
+  string name = 3;
+  optional string description = 4;
+  string eval_target_type = 5;
+  optional string eval_target_id = 6;
+  optional google.protobuf.Struct eval_config = 7;
+  repeated string scorer_config_ids = 8;
+}
+
+message CreateEvalRunResponse {
+  EvalRun eval_run = 1;
+}
+
+message GetEvalRunRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message GetEvalRunResponse {
+  EvalRun eval_run = 1;
+}
+
+message ListEvalRunsRequest {
+  string tenant_id = 1;
+  optional string dataset_id = 2;
+  optional string status = 3;
+  optional int32 limit = 4;
+  optional int32 offset = 5;
+}
+
+message ListEvalRunsResponse {
+  repeated EvalRun eval_runs = 1;
+  int32 total = 2;
+}
+
+message CancelEvalRunRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message CancelEvalRunResponse {
+  EvalRun eval_run = 1;
+}
+
+message GetEvalRunItemsRequest {
+  string tenant_id = 1;
+  string eval_run_id = 2;
+  optional string status = 3;
+  optional int32 limit = 4;
+  optional int32 offset = 5;
+}
+
+message GetEvalRunItemsResponse {
+  repeated EvalRunItem items = 1;
+  int32 total = 2;
+}
+
+message GetEvalRunSummaryRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message GetEvalRunSummaryResponse {
+  EvalRun eval_run = 1;
+  google.protobuf.Struct score_breakdown = 2;
+}
+
+message CompareEvalRunsRequest {
+  string tenant_id = 1;
+  repeated string eval_run_ids = 2;
+}
+
+message CompareEvalRunsResponse {
+  repeated EvalRun eval_runs = 1;
+  google.protobuf.Struct comparison = 2;
+}

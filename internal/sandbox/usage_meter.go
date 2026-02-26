@@ -1,0 +1,215 @@
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"time"
+
+	usagecmd "github.com/everstacklabs/everstack/internal/commands/handlers/usage"
+	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/usage"
+)
+
+type sandboxUsageCostBreakdown struct {
+	CPUUSD      float64 `json:"cpu_usd"`
+	MemoryUSD   float64 `json:"memory_usd"`
+	DiskUSD     float64 `json:"disk_usd"`
+	PlatformUSD float64 `json:"platform_usd"`
+	TotalUSD    float64 `json:"total_usd"`
+}
+
+func (m *SandboxManager) recordUsageSnapshot(
+	ctx context.Context,
+	periodStart, periodEnd time.Time,
+	lifecycleEvent EventType,
+	reason string,
+) {
+	if m.db == nil {
+		return
+	}
+
+	if durationSeconds <= 0 {
+		return
+	}
+
+	cpuRate := pricing.CPUPerHourUSD
+	memRate := pricing.MemoryGBPerHourUSD
+	diskRate := pricing.DiskGBPerHourUSD
+	platformRate := pricing.PlatformFeePerHourUSD
+	if !pricing.Enabled {
+	}
+
+	pricingSnapshot := map[string]interface{}{
+		"enabled":                   pricing.Enabled,
+		"currency":                  pricing.Currency,
+		"cpu_per_hour_usd":          cpuRate,
+		"memory_gb_per_hour_usd":    memRate,
+		"disk_gb_per_hour_usd":      diskRate,
+		"platform_fee_per_hour_usd": platformRate,
+		"tier_multipliers":          pricing.TierMultipliers,
+		"cost_breakdown":            cost,
+	}
+	pricingJSON, err := json.Marshal(pricingSnapshot)
+	if err != nil {
+	}
+
+	usageMetadata := map[string]interface{}{
+		"session_id":      sessionID,
+		"backend":         backend,
+		"lifecycle_event": lifecycleEvent,
+		"reason":          reason,
+		"cpu_limit":       cfg.CPULimit,
+		"memory_mb":       cfg.MemoryMB,
+		"disk_mb":         cfg.DiskMB,
+		"pricing":         pricingSnapshot,
+	}
+	usageKey := fmt.Sprintf(
+		sandboxID,
+		lifecycleEvent,
+	)
+	usageRec := usage.BillingUsageRecord{
+		IdempotencyKey: usageKey,
+		TenantID:       tenantID,
+		ResourceType:   "sandbox",
+		ResourceID:     sandboxID,
+		SourceType:     "sandbox.usage",
+		SourceRef:      usageKey,
+		MetricType:     "sandbox.compute_seconds",
+		Quantity:       float64(durationSeconds),
+		Unit:           "seconds",
+		CostUSD:        cost.TotalUSD,
+		Currency:       pricing.Currency,
+		Metadata:       usageMetadata,
+		PeriodStart:    &periodStart,
+		PeriodEnd:      &periodEnd,
+	}
+
+	m.emitBillingUsageCommand(ctx, usageRec)
+
+	m.recordEvent(
+		sandboxID,
+		sessionID,
+		tenantID,
+		EventUsageMetered,
+		"Sandbox usage metered",
+		map[string]interface{}{
+			"lifecycle_event":  lifecycleEvent,
+			"reason":           reason,
+			"period_start":     periodStart.UTC().Format(time.RFC3339),
+			"period_end":       periodEnd.UTC().Format(time.RFC3339),
+			"duration_seconds": durationSeconds,
+			"cost_total_usd":   cost.TotalUSD,
+			"currency":         pricing.Currency,
+		},
+		nil,
+		"",
+	)
+}
+
+func (m *SandboxManager) emitBillingUsageCommand(ctx context.Context, rec usage.BillingUsageRecord) {
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil || sys == nil || sys.CommandBus == nil {
+		return
+	}
+
+	cmd := usagecmd.NewRecordBillingUsageCommand(rec, "", "")
+	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		logger.WithFields(
+			"idempotency_key", rec.IdempotencyKey,
+			"source_type", rec.SourceType,
+			"source_ref", rec.SourceRef,
+			"error", err.Error(),
+		).Warn("sandbox_manager: failed to dispatch billing usage command")
+	}
+}
+
+func parseInstanceConfig(raw []byte) (InstanceConfig, error) {
+	var cfg InstanceConfig
+	if len(raw) == 0 {
+		return cfg, fmt.Errorf("empty config")
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+func (m *SandboxManager) resolvePricingFromRuntimeConfig(ctx context.Context, fallback SandboxPricingConfig) SandboxPricingConfig {
+	if m.db == nil {
+		return fallback
+	}
+
+	var raw json.RawMessage
+
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return fallback
+	}
+
+	merged := fallback
+	if v, ok := pricingRaw["enabled"].(bool); ok {
+		merged.Enabled = v
+	}
+	if v, ok := pricingRaw["currency"].(string); ok && v != "" {
+		merged.Currency = v
+	}
+	if v, ok := toFloat(pricingRaw["cpu_per_hour_usd"], pricingRaw["cpuPerHourUsd"]); ok {
+		merged.CPUPerHourUSD = v
+	}
+	if v, ok := toFloat(pricingRaw["memory_gb_per_hour_usd"], pricingRaw["memoryGbPerHourUsd"]); ok {
+		merged.MemoryGBPerHourUSD = v
+	}
+	if v, ok := toFloat(pricingRaw["disk_gb_per_hour_usd"], pricingRaw["diskGbPerHourUsd"]); ok {
+		merged.DiskGBPerHourUSD = v
+	}
+	if v, ok := toFloat(pricingRaw["platform_fee_per_hour_usd"], pricingRaw["platformFeePerHourUsd"]); ok {
+		merged.PlatformFeePerHourUSD = v
+	}
+	if tierMap, ok := pricingRaw["tier_multipliers"].(map[string]interface{}); ok {
+		merged.TierMultipliers = mergeTierMultipliers(merged.TierMultipliers, tierMap)
+	} else if tierMap, ok := pricingRaw["tierMultipliers"].(map[string]interface{}); ok {
+		merged.TierMultipliers = mergeTierMultipliers(merged.TierMultipliers, tierMap)
+	}
+
+	return merged
+}
+
+func toFloat(values ...interface{}) (float64, bool) {
+	for _, value := range values {
+		switch v := value.(type) {
+		case float64:
+			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+				return v, true
+			}
+		case float32:
+			f := float64(v)
+			if !math.IsNaN(f) && !math.IsInf(f, 0) {
+				return f, true
+			}
+		case int:
+			return float64(v), true
+		case int64:
+			return float64(v), true
+		case json.Number:
+			if f, err := v.Float64(); err == nil {
+				return f, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func mergeTierMultipliers(base map[string]float64, updates map[string]interface{}) map[string]float64 {
+	merged := make(map[string]float64, len(base)+len(updates))
+	for k, v := range base {
+		merged[k] = v
+	}
+	for tier, raw := range updates {
+		if v, ok := toFloat(raw); ok {
+			merged[tier] = v
+		}
+	}
+	return merged
+}

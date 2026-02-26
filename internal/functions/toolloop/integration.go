@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/functions/executor"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/jmoiron/sqlx"
 )
 
 // LoopManager manages the tool execution loop for chat completions.
@@ -39,6 +39,7 @@ func NewLoopManagerWithBackend(db *sqlx.DB, enabled bool, backend isolation.Back
 
 	cfg := DefaultConfig()
 	cfg.IsolatedExecutor = isolatedExec
+	cfg.DB = db
 
 	handler := NewHandler(lookup, cfg)
 

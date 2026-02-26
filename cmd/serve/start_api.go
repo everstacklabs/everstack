@@ -26,10 +26,12 @@ import (
 	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
 	"github.com/everstacklabs/everstack/internal/api"
 	agents "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
+	annotations "github.com/everstacklabs/everstack/internal/api/grpc/annotations/v1"
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
 	catalog "github.com/everstacklabs/everstack/internal/api/grpc/catalog/v1"
 	channelssvc "github.com/everstacklabs/everstack/internal/api/grpc/channels/v1"
 	configsvc "github.com/everstacklabs/everstack/internal/api/grpc/config/v1"
+	datasets "github.com/everstacklabs/everstack/internal/api/grpc/datasets/v1"
 	events "github.com/everstacklabs/everstack/internal/api/grpc/events/v1"
 	everstackv1 "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
 	functions "github.com/everstacklabs/everstack/internal/api/grpc/functions/v1"
@@ -38,7 +40,9 @@ import (
 	mcpsvc "github.com/everstacklabs/everstack/internal/api/grpc/mcp/v1"
 	memorysvc "github.com/everstacklabs/everstack/internal/api/grpc/memory/v1"
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
+	observability "github.com/everstacklabs/everstack/internal/api/grpc/observability/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
+	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
 	traces "github.com/everstacklabs/everstack/internal/api/grpc/traces/v1"
 	workflows "github.com/everstacklabs/everstack/internal/api/grpc/workflows/v1"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
@@ -78,6 +82,7 @@ import (
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	"github.com/everstacklabs/everstack/internal/telemetry"
+	"github.com/everstacklabs/everstack/internal/telemetry/aggregator"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/everstacklabs/everstack/ui"
@@ -399,6 +404,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					} else {
 						logger.Info("Trace handlers registered successfully")
 					}
+
+					// Start background observability aggregator (sessions + users)
+					obsAggregator := aggregator.New(chConn)
+					obsAggregator.Start(ctx)
 				}
 			}
 		}
@@ -980,6 +989,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		agentsRedis = redisClient.Client()
 	}
 	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(), gwServer.GetRouter(), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
+	agentsServer.SetProviderRefresher(gwServer)
 
 	// Initialize persistent agent memory store
 	if agentsDB != nil {
@@ -1054,7 +1064,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if config.Features != nil {
 		sandboxCfg = &config.Features.Sandbox
 	}
-	sandboxMgr := initSandboxManager(sandboxCfg)
+	sandboxMgr := initSandboxManager(sandboxCfg, sharedMode)
 	if sandboxMgr != nil {
 		if agentsDB != nil {
 			sandboxMgr.SetDB(agentsDB)
@@ -1563,6 +1573,34 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
+	// Register Observability gRPC service (Connect) - metrics/sessions/users dashboards
+	observabilityServer := observability.CreateServerWithContext(ctx)
+	if err := apis.RegisterService(ctx, observabilityServer); err != nil {
+		return nil, err
+	}
+
+	// Register Storage gRPC service (Connect) - object storage management
+	storageServer := storagesvc.CreateServerWithDeps(ctx, nil, initRes.Primary.RW)
+	if err := apis.RegisterService(ctx, storageServer); err != nil {
+		return nil, err
+	}
+
+	// Register Datasets gRPC service (Connect) - datasets and evaluations
+	datasetServer := datasets.CreateDatasetServerWithContext(ctx)
+	if err := apis.RegisterService(ctx, datasetServer); err != nil {
+		return nil, err
+	}
+	evalServer := datasets.CreateEvalServerWithContext(ctx)
+	if err := apis.RegisterService(ctx, evalServer); err != nil {
+		return nil, err
+	}
+
+	// Register Annotations gRPC service (Connect) - annotation queues
+	annotationsServer := annotations.CreateServerWithContext(ctx)
+	if err := apis.RegisterService(ctx, annotationsServer); err != nil {
+		return nil, err
+	}
+
 	// Register Catalog gRPC service (Connect) - BEFORE providers so catalog sync is available
 	catalogServer, err := catalog.CreateServerWithContext(ctx)
 	if err != nil {
@@ -1972,18 +2010,43 @@ func resolveSandboxDataDir() (string, error) {
 	return fallback, nil
 }
 
+// resolveSandboxBackendType resolves sandbox backend in this order:
+//  1. Explicit features.sandbox.backend config
+//  2. EVS_SANDBOX_BACKEND environment variable
+//  3. Runtime default (shared/cloud -> kubernetes, self-hosted -> docker)
+func resolveSandboxBackendType(cfg *validator.SandboxFeaturesConfig, sharedMode bool) string {
+	if cfg != nil {
+		if backend := strings.TrimSpace(cfg.Backend); backend != "" {
+			return normalizeSandboxBackend(backend, sharedMode)
+		}
+	}
+	if backend := strings.TrimSpace(os.Getenv("EVS_SANDBOX_BACKEND")); backend != "" {
+		return normalizeSandboxBackend(backend, sharedMode)
+	}
+	if sharedMode {
+		return "kubernetes"
+	}
+	return "docker"
+}
+
+func normalizeSandboxBackend(backend string, sharedMode bool) string {
+	resolved := strings.ToLower(strings.TrimSpace(backend))
+	if sharedMode && resolved == "docker" {
+		logger.WithFields("backend", resolved).Warn(
+			"sandbox: docker backend is not supported in shared mode; using kubernetes",
+		)
+		return "kubernetes"
+	}
+	return resolved
+}
+
 // initSandboxManager creates a sandbox manager backed by Docker, Kubernetes, or Firecracker.
 // If cfg is non-nil and enabled, the YAML features.sandbox config is used.
 // Otherwise, falls back to env vars (EVS_SANDBOX_BACKEND, etc.) for backward compat.
+// In shared/cloud mode, default backend is Kubernetes. In self-hosted mode, default is Docker.
 // Returns nil if the selected backend is not available.
-func initSandboxManager(cfg *validator.SandboxFeaturesConfig) *sandbox.SandboxManager {
-	// Determine backend type: YAML config takes precedence, then env var, then default "docker".
-	backendType := "docker"
-	if cfg != nil && cfg.Backend != "" {
-		backendType = cfg.Backend
-	} else if v := os.Getenv("EVS_SANDBOX_BACKEND"); v != "" {
-		backendType = v
-	}
+func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *sandbox.SandboxManager {
+	backendType := resolveSandboxBackendType(cfg, sharedMode)
 
 	var backend sandbox.Backend
 	var err error

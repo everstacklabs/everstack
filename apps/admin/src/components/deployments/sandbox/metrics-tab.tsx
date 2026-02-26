@@ -3,7 +3,6 @@ import { recharts } from '@everstack/ui'
 import { useSandboxStatsStream, useSandboxExecutions } from '@/hooks/deployments/use-sandbox'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { Loader } from '@everstack/ui/components'
-import type { SandboxStats } from '@/server/sandbox'
 
 const { AreaChart, Area, XAxis, YAxis, CartesianGrid, ResponsiveContainer, Tooltip } = recharts
 

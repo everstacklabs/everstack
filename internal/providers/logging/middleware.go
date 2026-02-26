@@ -12,6 +12,7 @@ import (
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
+	"github.com/everstacklabs/everstack/internal/database"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
@@ -28,6 +29,23 @@ func NewMiddleware(provider gw.Provider, extractor MetadataExtractor) gw.Provide
 		provider:  provider,
 		extractor: extractor,
 	}
+}
+
+// tenantField returns a "tenant_id" logrus field pair from context for OTEL log isolation.
+// Returns nil if no tenant schema is set (self-hosted mode).
+func tenantField(ctx context.Context) []interface{} {
+	if tid := database.TenantSchemaFromContext(ctx); tid != "" {
+		return []interface{}{"tenant_id", tid}
+	}
+	return nil
+}
+
+// withTenant returns a logger entry with tenant_id field set from context.
+func withTenant(ctx context.Context, entry *logger.Entry) *logger.Entry {
+	if f := tenantField(ctx); f != nil {
+		return entry.SetFields(f...)
+	}
+	return entry
 }
 
 // Name returns the wrapped provider's name
@@ -55,7 +73,7 @@ func (m *LoggingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	// Log provider request issued with user input
 	requestPayload := m.buildRequestPayload(providerName, req.Model, endpoint, userInput, cid)
 
-	logger.WithCategory(logger.CategoryOperational).
+	withTenant(ctx, logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventProviderRequestIssued).
 		WithPayload(requestPayload).
 		SetFields(
@@ -65,7 +83,7 @@ func (m *LoggingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			"stream", false,
 			"command_type", "ChatCompletion",
 			"correlation_id", cid,
-		).Info("provider request issued")
+		)).Info("provider request issued")
 
 	// Call the actual provider
 	resp, err := m.provider.Chat(ctx, req)
@@ -75,7 +93,7 @@ func (m *LoggingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 		// Log provider error with full error details
 		errPayload := m.buildErrorPayload(providerName, req.Model, endpoint, userInput, err, cid, latencyMs)
 
-		logger.WithCategory(logger.CategoryOperational).
+		withTenant(ctx, logger.WithCategory(logger.CategoryOperational).
 			WithLogEvent(logger.EventProviderError).
 			WithPayload(errPayload).
 			SetFields(
@@ -83,7 +101,7 @@ func (m *LoggingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 				"error", err.Error(),
 				"correlation_id", cid,
 				"latency_ms", latencyMs,
-			).Error("provider request failed")
+			)).Error("provider request failed")
 
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -94,7 +112,7 @@ func (m *LoggingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	// Log provider response received
 	responsePayload := m.buildResponsePayload(providerName, metadata, cid, latencyMs)
 
-	logger.WithCategory(logger.CategoryOperational).
+	withTenant(ctx, logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventProviderResponseReceived).
 		WithPayload(responsePayload).
 		SetFields(
@@ -104,7 +122,7 @@ func (m *LoggingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			"latency_ms", latencyMs,
 			"prompt_tokens", metadata.PromptTokens,
 			"completion_tokens", metadata.CompletionTokens,
-		).Info("provider response received")
+		)).Info("provider response received")
 
 	return resp, nil
 }
@@ -158,7 +176,7 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	// Log provider request issued with user input
 	requestPayload := m.buildRequestPayload(providerName, req.Model, endpoint, userInput, cid)
 
-	logger.WithCategory(logger.CategoryOperational).
+	withTenant(ctx, logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventProviderRequestIssued).
 		WithPayload(requestPayload).
 		SetFields(
@@ -168,7 +186,7 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			"stream", true,
 			"command_type", "ChatCompletion",
 			"correlation_id", cid,
-		).Info("provider stream request issued")
+		)).Info("provider stream request issued")
 
 	// Track streaming metadata and accumulate text
 	var streamMeta StreamMetadata
@@ -277,7 +295,7 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 		// Log provider error with streaming metrics and partial response
 		errPayload := m.buildStreamErrorPayload(providerName, req.Model, endpoint, userInput, err, cid, latencyMs, streamMetrics)
 
-		logger.WithCategory(logger.CategoryOperational).
+		withTenant(ctx, logger.WithCategory(logger.CategoryOperational).
 			WithLogEvent(logger.EventProviderError).
 			WithPayload(errPayload).
 			SetFields(
@@ -289,7 +307,7 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 				"stream", true,
 				"stream.ttft_ms", streamMetrics.TtftMs,
 				"stream.chunk_count", streamMetrics.ChunkCount,
-			).Error("provider stream failed")
+			)).Error("provider stream failed")
 
 		return err
 	}
@@ -304,7 +322,7 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 		toolCallSummary = strings.Join(streamedToolCallNames, ",")
 	}
 
-	logger.WithCategory(logger.CategoryOperational).
+	withTenant(ctx, logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventProviderResponseReceived).
 		WithPayload(streamPayload).
 		SetFields(
@@ -324,7 +342,7 @@ func (m *LoggingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			"stream.max_chunk_latency_ms", streamMetrics.MaxChunkLatencyMs,
 			"stream.tokens_per_second", fmt.Sprintf("%.2f", streamMetrics.TokensPerSecond),
 			"stream.duration_ms", streamMetrics.StreamDurationMs,
-		).Info("provider stream completed")
+		)).Info("provider stream completed")
 
 	return nil
 }
@@ -394,7 +412,7 @@ func (m *LoggingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	requestPayload := m.buildEmbeddingRequestPayload(providerName, req.Model, inputPreview, cid)
 
 	// Log embedding request with clear input message
-	logger.WithCategory(logger.CategoryOperational).
+	withTenant(ctx, logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventProviderRequestIssued).
 		WithPayload(requestPayload).
 		SetFields(
@@ -404,14 +422,14 @@ func (m *LoggingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 			"command_type", "Embeddings",
 			"input", inputPreview,
 			"input_chars", len(req.Input),
-		).Info(fmt.Sprintf("[%s] Embedding request: \"%s\"", cid, truncateForLog(inputPreview, 100)))
+		)).Info(fmt.Sprintf("[%s] Embedding request: \"%s\"", cid, truncateForLog(inputPreview, 100)))
 
 	// Call the actual provider
 	resp, err := m.provider.Embed(ctx, req)
 	latencyMs := time.Since(start).Milliseconds()
 
 	if err != nil {
-		logger.WithCategory(logger.CategoryOperational).
+		withTenant(ctx, logger.WithCategory(logger.CategoryOperational).
 			WithLogEvent(logger.EventProviderError).
 			SetFields(
 				"correlation_id", cid,
@@ -420,7 +438,7 @@ func (m *LoggingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 				"input", inputPreview,
 				"error", err.Error(),
 				"latency_ms", latencyMs,
-			).Error(fmt.Sprintf("[%s] Embedding failed: %s", cid, err.Error()))
+			)).Error(fmt.Sprintf("[%s] Embedding failed: %s", cid, err.Error()))
 
 		return gw.EmbeddingsResponse{}, err
 	}
@@ -441,7 +459,7 @@ func (m *LoggingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	responsePayload := m.buildEmbeddingResponsePayload(providerName, resp.Model, embSummary, promptTokens, cid, latencyMs)
 
 	// Log embedding response with meaningful output description
-	logger.WithCategory(logger.CategoryOperational).
+	withTenant(ctx, logger.WithCategory(logger.CategoryOperational).
 		WithLogEvent(logger.EventProviderResponseReceived).
 		WithPayload(responsePayload).
 		SetFields(
@@ -457,7 +475,7 @@ func (m *LoggingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 			"normalized", embSummary.IsNormalized,
 			"embedding_hash", embSummary.Hash,
 			"prompt_tokens", promptTokens,
-		).Info(fmt.Sprintf("[%s] Embedding complete: %s → %s (%dms)", cid, truncateForLog(inputPreview, 50), outputDescription, latencyMs))
+		)).Info(fmt.Sprintf("[%s] Embedding complete: %s → %s (%dms)", cid, truncateForLog(inputPreview, 50), outputDescription, latencyMs))
 
 	return resp, nil
 }

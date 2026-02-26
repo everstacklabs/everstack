@@ -4,17 +4,30 @@ import { useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { useCreateSandbox, useSandboxTemplates } from '@/hooks/deployments/use-sandbox'
+import {
+  useCreateSandbox,
+  useSandboxTemplates,
+} from '@/hooks/deployments/use-sandbox'
+import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import type { CreateSandboxParams, SandboxTemplate } from '@/server/sandbox'
 import { EnvironmentCard } from './environment-card'
 
-const { Button, Input, Label, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } = ui
+const {
+  Button,
+  Input,
+  Label,
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} = ui
 
 /** TTL option: value is seconds sent to the API. -1 = no expiration. */
 interface TtlOption {
-    value: string // string for Select component
-    label: string
-    seconds: number // actual value: -1 = no expiration, >0 = seconds
+  value: string // string for Select component
+  label: string
+  seconds: number // actual value: -1 = no expiration, >0 = seconds
 }
 
 /** Returns available TTL options based on the user's plan tier. */
@@ -24,102 +37,248 @@ function getTtlOptionsForTier(tier: string): TtlOption[] {
 // Fallback templates used when the API is unavailable (e.g. backend not yet rebuilt).
 // Mirrors the server-side TemplateCatalog in internal/sandbox/templates.go.
 const FALLBACK_TEMPLATES: SandboxTemplate[] = [
-    { id: 'tpl_node', name: 'Node.js', slug: 'node', description: 'JavaScript/TypeScript runtime', icon: 'simple-icons:nodedotjs', iconColor: '#5FA04E', image: 'node:24-slim', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/workspace' },
-    { id: 'tpl_deno', name: 'Deno', slug: 'deno', description: 'Secure TypeScript runtime', icon: 'simple-icons:deno', iconColor: '#70FFAF', image: 'denoland/deno:latest', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/workspace' },
-    { id: 'tpl_python', name: 'Python', slug: 'python', description: 'Python 3 with pip', icon: 'simple-icons:python', iconColor: '#3776AB', image: 'python:3.12-slim', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/workspace' },
-    { id: 'tpl_rust', name: 'Rust', slug: 'rust', description: 'Rust with cargo', icon: 'simple-icons:rust', iconColor: '#DEA584', image: 'rust:1-slim', cpuLimit: 2, memoryMb: 1024, diskMb: 2048, timeoutSeconds: 600, networkMode: 'whitelist', workDir: '/workspace' },
-    { id: 'tpl_go', name: 'Go', slug: 'go', description: 'Go with modules', icon: 'simple-icons:go', iconColor: '#00ADD8', image: 'golang:1.23-bookworm', cpuLimit: 2, memoryMb: 1024, diskMb: 2048, timeoutSeconds: 600, networkMode: 'whitelist', workDir: '/workspace' },
-    { id: 'tpl_ubuntu', name: 'Ubuntu', slug: 'ubuntu', description: 'General-purpose Linux', icon: 'simple-icons:ubuntu', iconColor: '#E95420', image: 'ubuntu:24.04', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/workspace' },
+  {
+    id: 'tpl_node',
+    name: 'Node.js',
+    slug: 'node',
+    description: 'JavaScript/TypeScript runtime',
+    icon: 'simple-icons:nodedotjs',
+    iconColor: '#5FA04E',
+    image: 'node:24-slim',
+    cpuLimit: 1,
+    memoryMb: 512,
+    diskMb: 1024,
+    timeoutSeconds: 300,
+    networkMode: 'whitelist',
+    workDir: '/workspace',
+  },
+  {
+    id: 'tpl_deno',
+    name: 'Deno',
+    slug: 'deno',
+    description: 'Secure TypeScript runtime',
+    icon: 'simple-icons:deno',
+    iconColor: '#70FFAF',
+    image: 'denoland/deno:latest',
+    cpuLimit: 1,
+    memoryMb: 512,
+    diskMb: 1024,
+    timeoutSeconds: 300,
+    networkMode: 'whitelist',
+    workDir: '/workspace',
+  },
+  {
+    id: 'tpl_python',
+    name: 'Python',
+    slug: 'python',
+    description: 'Python 3 with pip',
+    icon: 'simple-icons:python',
+    iconColor: '#3776AB',
+    image: 'python:3.12-slim',
+    cpuLimit: 1,
+    memoryMb: 512,
+    diskMb: 1024,
+    timeoutSeconds: 300,
+    networkMode: 'whitelist',
+    workDir: '/workspace',
+  },
+  {
+    id: 'tpl_rust',
+    name: 'Rust',
+    slug: 'rust',
+    description: 'Rust with cargo',
+    icon: 'simple-icons:rust',
+    iconColor: '#DEA584',
+    image: 'rust:1-slim',
+    cpuLimit: 2,
+    memoryMb: 1024,
+    diskMb: 2048,
+    timeoutSeconds: 600,
+    networkMode: 'whitelist',
+    workDir: '/workspace',
+  },
+  {
+    id: 'tpl_go',
+    name: 'Go',
+    slug: 'go',
+    description: 'Go with modules',
+    icon: 'simple-icons:go',
+    iconColor: '#00ADD8',
+    image: 'golang:1.23-bookworm',
+    cpuLimit: 2,
+    memoryMb: 1024,
+    diskMb: 2048,
+    timeoutSeconds: 600,
+    networkMode: 'whitelist',
+    workDir: '/workspace',
+  },
+  {
+    id: 'tpl_ubuntu',
+    name: 'Ubuntu',
+    slug: 'ubuntu',
+    description: 'General-purpose Linux',
+    icon: 'simple-icons:ubuntu',
+    iconColor: '#E95420',
+    image: 'ubuntu:24.04',
+    cpuLimit: 1,
+    memoryMb: 512,
+    diskMb: 1024,
+    timeoutSeconds: 300,
+    networkMode: 'whitelist',
+    workDir: '/workspace',
+  },
 ]
 
 // Custom option appended to API templates
 const CUSTOM_OPTION = {
-    id: 'custom',
-    name: 'Custom',
-    slug: 'custom',
-    description: 'Use any Docker image',
-    icon: 'heroicons:cube-transparent',
-    iconColor: '#a78bfa',
-    image: '',
+  id: 'custom',
+  name: 'Custom',
+  slug: 'custom',
+  description: 'Use any Docker image',
+  icon: 'heroicons:cube-transparent',
+  iconColor: '#a78bfa',
+  image: '',
 } as const
 
+interface MachineProfile {
+  id: string
+  label: string
+  cpu: number
+  memoryMb: number
+  diskMb: number
+}
+
+
+function formatCurrency(amount: number, currency: string): string {
+  const decimals = Math.abs(amount) >= 1 ? 2 : 4
+  if (currency === 'USD') {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    }).format(amount)
+  }
+  return `${currency} ${new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(amount)}`
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min
+  return Math.max(min, Math.min(max, value))
+}
+
 export function CreateSandboxPage() {
-    const navigate = useNavigate()
-    const createMutation = useCreateSandbox()
-    const { data: apiTemplates, isLoading: templatesLoading } = useSandboxTemplates()
+  const navigate = useNavigate()
+  const createMutation = useCreateSandbox()
+  const { data: apiTemplates } = useSandboxTemplates()
+  const { data: featuresSection } = useRuntimeConfigSection('features')
 
-    // Use API templates when available, fall back to hardcoded list
-    const templates = apiTemplates && apiTemplates.length > 0 ? apiTemplates : FALLBACK_TEMPLATES
+  // Use API templates when available, fall back to hardcoded list
+  const templates =
+    apiTemplates && apiTemplates.length > 0 ? apiTemplates : FALLBACK_TEMPLATES
 
-    const [step, setStep] = useState<1 | 2>(1)
-    const [selectedId, setSelectedId] = useState<string | null>(null)
-    const [customImage, setCustomImage] = useState('')
+  const [step, setStep] = useState<1 | 2>(1)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [customImage, setCustomImage] = useState('')
 
-    const [sandboxName, setSandboxName] = useState('')
-    const [cpuLimit, setCpuLimit] = useState(1)
-    const [memoryMb, setMemoryMb] = useState(512)
-    const [timeoutSeconds, setTimeoutSeconds] = useState(300)
-    const [networkMode, setNetworkMode] = useState('whitelist')
-    const [allowedHosts, setAllowedHosts] = useState<string[]>([])
-    const [hostInput, setHostInput] = useState('')
-    const [sshEnabled, setSshEnabled] = useState(false)
+  const [sandboxName, setSandboxName] = useState('')
+  const [cpuLimit, setCpuLimit] = useState(1)
+  const [memoryMb, setMemoryMb] = useState(512)
+  const [diskMb, setDiskMb] = useState(1024)
+  const [timeoutSeconds, setTimeoutSeconds] = useState(300)
+  const [networkMode, setNetworkMode] = useState('whitelist')
+  const [allowedHosts, setAllowedHosts] = useState<string[]>([])
+  const [hostInput, setHostInput] = useState('')
+  const [sshEnabled, setSshEnabled] = useState(false)
 
-    const ttlOptions = useMemo(() => getTtlOptionsForTier(tier), [tier])
-    const [selectedTtl, setSelectedTtl] = useState<string>(ttlOptions[0]?.value ?? '1d')
+  const ttlOptions = useMemo(() => getTtlOptionsForTier(tier), [tier])
+  const [selectedTtl, setSelectedTtl] = useState<string>(
+    ttlOptions[0]?.value ?? '1d',
+  )
 
-    useEffect(() => {
-        setSelectedTtl(ttlOptions[0]?.value ?? '1d')
-    }, [ttlOptions])
+  useEffect(() => {
+    setSelectedTtl(ttlOptions[0]?.value ?? '1d')
+  }, [ttlOptions])
 
-    const isCustom = selectedId === 'custom'
-    const selectedTemplate = templates.find((t) => t.id === selectedId || t.slug === selectedId)
+  const isCustom = selectedId === 'custom'
+  const selectedTemplate = templates.find(
+    (t) => t.id === selectedId || t.slug === selectedId,
+  )
 
-    // Pre-fill resource fields when a template is selected
-    useEffect(() => {
-        if (selectedTemplate) {
-            setCpuLimit(selectedTemplate.cpuLimit || 1)
-            setMemoryMb(selectedTemplate.memoryMb || 512)
-            setTimeoutSeconds(selectedTemplate.timeoutSeconds || 300)
-            setNetworkMode(selectedTemplate.networkMode || 'deny')
-        }
-    }, [selectedTemplate])
-
-    const resolvedImage = isCustom
-        ? customImage
-        : selectedTemplate?.image ?? ''
-
-    const canContinue = selectedId !== null && (!isCustom || customImage.trim().length > 0)
-
-    // Resolve icon/name for header display
-    const selectedIcon = isCustom ? CUSTOM_OPTION.icon : selectedTemplate?.icon
-    const selectedIconColor = isCustom ? CUSTOM_OPTION.iconColor : selectedTemplate?.iconColor
-    const selectedName = isCustom ? 'Custom' : selectedTemplate?.name
-
-    const handleCreate = () => {
-        const ttlOption = ttlOptions.find((o) => o.value === selectedTtl)
-        // When API templates are available, send templateId so the server resolves config.
-        // When using fallback templates, send the image directly.
-        const useTemplateId = !isCustom && apiTemplates && apiTemplates.length > 0
-        const params: CreateSandboxParams = {
-            templateId: useTemplateId ? (selectedId ?? undefined) : undefined,
-            image: isCustom ? customImage : selectedTemplate?.image,
-            cpuLimit: cpuLimit,
-            memoryMb: memoryMb,
-            timeoutSeconds: timeoutSeconds,
-            networkMode: networkMode,
-            allowedHosts: networkMode === 'whitelist' && allowedHosts.length > 0 ? allowedHosts : undefined,
-            idleRetentionSeconds: ttlOption?.seconds,
-            name: sandboxName.trim() || undefined,
-            sshEnabled: sshEnabled || undefined,
-        }
-        toast.info(`Creating sandbox with ${resolvedImage}...`)
-        createMutation.mutate(params, {
-            onSuccess: () => {
-                toast.success('Sandbox created successfully')
-                navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
-            },
-            onError: () => toast.error('Failed to create sandbox'),
-        })
+  // Pre-fill resource fields when a template is selected
+  useEffect(() => {
+    if (selectedTemplate) {
+      setCpuLimit(selectedTemplate.cpuLimit || 1)
+      setMemoryMb(selectedTemplate.memoryMb || 512)
+      setDiskMb(selectedTemplate.diskMb || 1024)
+      setTimeoutSeconds(selectedTemplate.timeoutSeconds || 300)
+      setNetworkMode(selectedTemplate.networkMode || 'deny')
     }
+  }, [selectedTemplate])
+
+  const selectedMachineProfile = useMemo(() => {
+    const found = MACHINE_PROFILES.find(
+      (profile) =>
+        profile.cpu === cpuLimit &&
+        profile.memoryMb === memoryMb &&
+        profile.diskMb === diskMb,
+    )
+    return found?.id ?? 'custom'
+  }, [cpuLimit, memoryMb, diskMb])
+
+  const hoursPerDay = useMemo(() => {
+    const ttlOption = ttlOptions.find((o) => o.value === selectedTtl)
+    if (!ttlOption) return 8
+    if (ttlOption.seconds === -1) return 24
+    return Math.min(24, Math.max(1, Math.ceil(ttlOption.seconds / 3600)))
+  }, [selectedTtl, ttlOptions])
+
+
+
+  const resolvedImage = isCustom ? customImage : (selectedTemplate?.image ?? '')
+
+  const canContinue =
+    selectedId !== null && (!isCustom || customImage.trim().length > 0)
+
+  // Resolve icon/name for header display
+  const selectedIcon = isCustom ? CUSTOM_OPTION.icon : selectedTemplate?.icon
+  const selectedIconColor = isCustom
+    ? CUSTOM_OPTION.iconColor
+    : selectedTemplate?.iconColor
+  const selectedName = isCustom ? 'Custom' : selectedTemplate?.name
+
+  const handleCreate = () => {
+    const ttlOption = ttlOptions.find((o) => o.value === selectedTtl)
+    // When API templates are available, send templateId so the server resolves config.
+    // When using fallback templates, send the image directly.
+    const useTemplateId = !isCustom && apiTemplates && apiTemplates.length > 0
+    const params: CreateSandboxParams = {
+      templateId: useTemplateId ? (selectedId ?? undefined) : undefined,
+      image: isCustom ? customImage : selectedTemplate?.image,
+      cpuLimit: cpuLimit,
+      memoryMb: memoryMb,
+      diskMb: diskMb,
+      timeoutSeconds: timeoutSeconds,
+      networkMode: networkMode,
+      allowedHosts:
+        networkMode === 'whitelist' && allowedHosts.length > 0
+          ? allowedHosts
+          : undefined,
+      idleRetentionSeconds: ttlOption?.seconds,
+      name: sandboxName.trim() || undefined,
+      sshEnabled: sshEnabled || undefined,
+    }
+    toast.info(`Creating sandbox with ${resolvedImage}...`)
+    createMutation.mutate(params, {
+      onSuccess: () => {
+        toast.success('Sandbox created successfully')
+        navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
+      },
+      onError: () => toast.error('Failed to create sandbox'),
+    })
+  }
 
 }

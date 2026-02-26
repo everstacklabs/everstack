@@ -1,6 +1,5 @@
 import { useSession, useSignOut } from '@/hooks/auth'
 import { ui } from '@everstack/ui'
-import { Avatar, AvatarImage, } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 
 
