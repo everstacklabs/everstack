@@ -7,14 +7,18 @@ import {
     listQueueItems,
     getQueueStats,
     addItemToQueue,
+    addItemsToQueueBatch,
     submitAnnotation,
+    populateFromTraces,
     type CreateQueueParams,
     type AddItemToQueueParams,
     type SubmitAnnotationParams,
+    type PopulateFromTracesParams,
     type AnnotationQueue,
     type AnnotationQueueItem,
     type QueueStats,
 } from '@/server/annotations'
+import { listDatasetItems } from '@/server/datasets'
 import { useSession } from '@/hooks/auth'
 
 const QUEUES_KEY = ['annotation-queues']
@@ -117,6 +121,56 @@ export function useSubmitAnnotation(): UseMutationResult<unknown, Error, Omit<Su
     const orgId = useOrganizationId()
     return useMutation({
         mutationFn: (params) => submitAnnotation({ ...params, tenantId: orgId }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: QUEUE_ITEMS_KEY })
+            queryClient.invalidateQueries({ queryKey: QUEUE_STATS_KEY })
+        },
+    })
+}
+
+export function usePopulateFromTraces(): UseMutationResult<unknown, Error, Omit<PopulateFromTracesParams, 'tenantId'>> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: (params) => populateFromTraces({ ...params, tenantId: orgId }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: QUEUE_ITEMS_KEY })
+            queryClient.invalidateQueries({ queryKey: QUEUE_STATS_KEY })
+        },
+    })
+}
+
+export type PopulateFromDatasetParams = {
+    queueId: string
+    datasetId: string
+    maxItems?: number
+}
+
+export function usePopulateFromDataset(): UseMutationResult<{ addedCount: number }, Error, PopulateFromDatasetParams> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: async (params) => {
+            const limit = params.maxItems ?? 1000
+            const response = await listDatasetItems({ tenantId: orgId, datasetId: params.datasetId, limit })
+            const items = (response.items ?? [])
+                .filter((item: any) => item.sourceTraceId)
+                .map((item: any) => ({
+                    traceId: item.sourceTraceId as string,
+                    observationId: item.sourceObservationId || undefined,
+                }))
+
+            if (items.length === 0) {
+                return { addedCount: 0 }
+            }
+
+            const result = await addItemsToQueueBatch({
+                tenantId: orgId,
+                queueId: params.queueId,
+                items,
+            })
+            return { addedCount: (result as any).addedCount ?? items.length }
+        },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: QUEUE_ITEMS_KEY })
             queryClient.invalidateQueries({ queryKey: QUEUE_STATS_KEY })

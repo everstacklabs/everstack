@@ -31,6 +31,8 @@ import type {
     UpdateScoreConfigResponse,
     DeleteScoreConfigRequest,
     DeleteScoreConfigResponse,
+    ListBuiltinMetricsResponse,
+    BuiltinMetric,
     Dataset,
     DatasetItem,
     ScoreConfig,
@@ -50,6 +52,7 @@ import {
     ListScoreConfigsRequestSchema,
     UpdateScoreConfigRequestSchema,
     DeleteScoreConfigRequestSchema,
+    ListBuiltinMetricsRequestSchema,
 } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
 
 type JsonObject = { [k: string]: JsonValue }
@@ -231,6 +234,10 @@ export type CreateScoreConfigParams = {
     maxValue?: number
     categories?: string[]
     evalPrompt?: string
+    evalModel?: string
+    scorerCode?: string
+    scorerLanguage?: string
+    useSandbox?: boolean
 }
 
 export async function createScoreConfig(params: CreateScoreConfigParams): Promise<CreateScoreConfigResponse> {
@@ -247,6 +254,10 @@ export async function createScoreConfig(params: CreateScoreConfigParams): Promis
         maxValue: params.maxValue,
         categories: categoriesObj,
         evalPrompt: params.evalPrompt,
+        evalModel: params.evalModel,
+        scorerCode: params.scorerCode,
+        scorerLanguage: params.scorerLanguage,
+        useSandbox: params.useSandbox,
     })
     return datasetClient.createScoreConfig(req)
 }
@@ -275,6 +286,9 @@ export type UpdateScoreConfigParams = {
     maxValue?: number
     categories?: string[]
     evalPrompt?: string
+    scorerCode?: string
+    scorerLanguage?: string
+    useSandbox?: boolean
 }
 
 export async function updateScoreConfig(params: UpdateScoreConfigParams): Promise<UpdateScoreConfigResponse> {
@@ -290,6 +304,9 @@ export async function updateScoreConfig(params: UpdateScoreConfigParams): Promis
         maxValue: params.maxValue,
         categories: categoriesObj,
         evalPrompt: params.evalPrompt,
+        scorerCode: params.scorerCode,
+        scorerLanguage: params.scorerLanguage,
+        useSandbox: params.useSandbox,
     })
     return datasetClient.updateScoreConfig(req)
 }
@@ -299,4 +316,11 @@ export async function deleteScoreConfig(id: string, tenantId: string): Promise<D
     return datasetClient.deleteScoreConfig(req)
 }
 
-export type { Dataset, DatasetItem, ScoreConfig }
+// ─── Built-in Metrics ────────────────────────────────────────────────
+
+export async function listBuiltinMetrics(): Promise<ListBuiltinMetricsResponse> {
+    const req = create(ListBuiltinMetricsRequestSchema, {})
+    return datasetClient.listBuiltinMetrics(req)
+}
+
+export type { Dataset, DatasetItem, ScoreConfig, BuiltinMetric }

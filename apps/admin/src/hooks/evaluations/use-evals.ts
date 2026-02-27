@@ -4,6 +4,8 @@ import {
     getEvalRun,
     createEvalRun,
     cancelEvalRun,
+    deleteEvalRun,
+    retryEvalRun,
     getEvalRunItems,
     getEvalRunSummary,
     type CreateEvalRunParams,
@@ -39,7 +41,7 @@ export function useEvalRuns(datasetId?: string): UseQueryResult<EvalRun[], Error
 
 export function useEvalRun(runId: string): UseQueryResult<EvalRun | undefined, Error> {
     const orgId = useOrganizationId()
-    return useQuery({
+    const query = useQuery({
         queryKey: [...EVAL_RUNS_KEY, 'detail', orgId, runId],
         queryFn: async () => {
             const response = await getEvalRun(runId, orgId)
@@ -47,12 +49,17 @@ export function useEvalRun(runId: string): UseQueryResult<EvalRun | undefined, E
         },
         enabled: !!runId && !!orgId,
         refetchOnWindowFocus: false,
-        staleTime: 10_000,
-        refetchInterval: 15_000,
+        staleTime: 2_000,
+        refetchInterval: (query) => {
+            const status = (query.state.data as any)?.status?.toLowerCase()
+            if (status === 'pending' || status === 'running') return 3_000
+            return false
+        },
     })
+    return query
 }
 
-export function useEvalRunItems(runId: string, limit = 100): UseQueryResult<EvalRunItem[], Error> {
+export function useEvalRunItems(runId: string, isActive = false, limit = 100): UseQueryResult<EvalRunItem[], Error> {
     const orgId = useOrganizationId()
     return useQuery({
         queryKey: [...EVAL_RUN_ITEMS_KEY, orgId, runId, limit],
@@ -62,12 +69,12 @@ export function useEvalRunItems(runId: string, limit = 100): UseQueryResult<Eval
         },
         enabled: !!runId && !!orgId,
         refetchOnWindowFocus: false,
-        staleTime: 10_000,
-        refetchInterval: 15_000,
+        staleTime: 2_000,
+        refetchInterval: isActive ? 3_000 : false,
     })
 }
 
-export function useEvalRunSummary(runId: string): UseQueryResult<GetEvalRunSummaryResponse | undefined, Error> {
+export function useEvalRunSummary(runId: string, isActive = false): UseQueryResult<GetEvalRunSummaryResponse | undefined, Error> {
     const orgId = useOrganizationId()
     return useQuery({
         queryKey: [...EVAL_RUN_SUMMARY_KEY, orgId, runId],
@@ -76,7 +83,8 @@ export function useEvalRunSummary(runId: string): UseQueryResult<GetEvalRunSumma
         },
         enabled: !!runId && !!orgId,
         refetchOnWindowFocus: false,
-        staleTime: 10_000,
+        staleTime: 2_000,
+        refetchInterval: isActive ? 5_000 : false,
     })
 }
 
@@ -85,7 +93,36 @@ export function useCreateEvalRun(): UseMutationResult<unknown, Error, Omit<Creat
     const orgId = useOrganizationId()
     return useMutation({
         mutationFn: (params) => createEvalRun({ ...params, tenantId: orgId }),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: EVAL_RUNS_KEY }),
+        onSuccess: async (data, variables) => {
+            const created = (data as any)?.evalRun
+            if (created && orgId) {
+                const baseRun = {
+                    ...created,
+                    datasetId: created.datasetId || variables.datasetId,
+                    name: created.name || variables.name,
+                    status: created.status || 'pending',
+                    createdAt: created.createdAt || new Date().toISOString(),
+                }
+
+                const updateList = (key: unknown[]) => {
+                    queryClient.setQueryData(key, (existing: any[] | undefined) => {
+                        const list = existing ? [...existing] : []
+                        if (!list.some((r) => r.id === baseRun.id)) {
+                            list.unshift(baseRun)
+                        }
+                        return list
+                    })
+                }
+
+                updateList([...EVAL_RUNS_KEY, orgId, undefined])
+                updateList([...EVAL_RUNS_KEY, orgId, variables.datasetId])
+            }
+
+            await queryClient.invalidateQueries({ queryKey: EVAL_RUNS_KEY })
+            setTimeout(() => {
+                queryClient.refetchQueries({ queryKey: EVAL_RUNS_KEY })
+            }, 750)
+        },
     })
 }
 
@@ -94,6 +131,36 @@ export function useCancelEvalRun(): UseMutationResult<unknown, Error, string> {
     const orgId = useOrganizationId()
     return useMutation({
         mutationFn: (id: string) => cancelEvalRun(id, orgId),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: EVAL_RUNS_KEY }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: EVAL_RUNS_KEY })
+        },
+    })
+}
+
+export function useDeleteEvalRun(): UseMutationResult<unknown, Error, string> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: (id: string) => deleteEvalRun(id, orgId),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: EVAL_RUNS_KEY })
+        },
+    })
+}
+
+export function useRetryEvalRun(): UseMutationResult<
+    unknown,
+    Error,
+    { id: string; retryAll: boolean }
+> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: ({ id, retryAll }) => retryEvalRun(id, orgId, retryAll),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: EVAL_RUNS_KEY })
+            await queryClient.invalidateQueries({ queryKey: EVAL_RUN_ITEMS_KEY })
+            await queryClient.invalidateQueries({ queryKey: EVAL_RUN_SUMMARY_KEY })
+        },
     })
 }

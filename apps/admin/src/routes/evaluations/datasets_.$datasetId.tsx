@@ -1,65 +1,193 @@
-import { useState } from 'react'
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useDataset, useDatasetItems, useCreateDatasetItem, useDeleteDatasetItem } from '@/hooks/evaluations/use-datasets'
+import { useMemo } from 'react'
+import { createFileRoute } from '@tanstack/react-router'
+import { useDataset, useDatasetItems, useDeleteDatasetItem } from '@/hooks/evaluations/use-datasets'
 import { ui } from '@everstack/ui'
+import { Loader } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
+import { Database, FileText, GitBranch, CheckCircle } from 'lucide-react'
+import { ResponsiveTable, type ColumnConfig, type RowAction } from '@/ui/table'
 
+const {
+    Card,
+    CardContent,
+} = ui
 
 export const Route = createFileRoute('/evaluations/datasets_/$datasetId')({
     component: DatasetDetailPage,
 })
 
+function MetricCard({
+    icon,
+    label,
+    value,
+}: {
+    icon: React.ReactNode
+    label: string
+    value: string | number
+}) {
+    return (
+        <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
+            <CardContent>
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
+                            <div className="text-brand-secondary-300">{icon}</div>
+                        </div>
+                        <div className="min-w-0">
+                            <div className="text-xs text-white uppercase tracking-wide truncate">
+                                {label}
+                            </div>
+                        </div>
+                    </div>
+                    <div className="text-sm font-semibold text-white">
+                        {value}
+                    </div>
+                </div>
+            </CardContent>
+        </Card>
+    )
+}
+
 function DatasetDetailPage() {
     const { datasetId } = Route.useParams()
-    const navigate = useNavigate()
     const { data: dataset, isLoading: datasetLoading } = useDataset(datasetId)
     const { data: items, isLoading: itemsLoading } = useDatasetItems(datasetId)
-    const createItemMutation = useCreateDatasetItem()
     const deleteItemMutation = useDeleteDatasetItem()
 
-    const [addDialogOpen, setAddDialogOpen] = useState(false)
-    const [inputJson, setInputJson] = useState('{}')
-    const [expectedOutputJson, setExpectedOutputJson] = useState('{}')
+    const columns: ColumnConfig<any>[] = useMemo(() => [
+        {
+            id: 'input',
+            header: 'Input',
+            width: 350,
+            minWidth: 200,
+            render: (item: any) => (
+                <span className="truncate font-mono text-xs text-white">
+                    {JSON.stringify(item.input)}
+                </span>
+            ),
+        },
+        {
+            id: 'expectedOutput',
+            header: 'Expected Output',
+            width: 300,
+            minWidth: 150,
+            render: (item: any) => (
+                <span className="truncate font-mono text-xs text-white/60">
+                    {item.expectedOutput ? JSON.stringify(item.expectedOutput) : '-'}
+                </span>
+            ),
+        },
+        {
+            id: 'source',
+            header: 'Source',
+            width: 100,
+            minWidth: 80,
+            render: (item: any) => (
+                item.sourceTraceId ? (
+                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/15 text-blue-400">
+                        trace
+                    </span>
+                ) : (
+                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-white/10 text-white/45">
+                        manual
+                    </span>
+                )
+            ),
+        },
+    ], [])
 
-    const handleAddItem = async (e: React.FormEvent) => {
-        e.preventDefault()
-        try {
-            const input = JSON.parse(inputJson)
-            const expectedOutput = expectedOutputJson.trim() ? JSON.parse(expectedOutputJson) : undefined
-            await createItemMutation.mutateAsync({
-                datasetId,
-                input,
-                expectedOutput,
-            })
-            setAddDialogOpen(false)
-            setInputJson('{}')
-            setExpectedOutputJson('{}')
-        } catch (err) {
-            if (err instanceof SyntaxError) {
-                alert('Invalid JSON in input or expected output')
-            }
-        }
-    }
-
-    const handleDeleteItem = async (e: React.MouseEvent, itemId: string) => {
-        e.stopPropagation()
-        if (!confirm('Delete this dataset item?')) return
-        await deleteItemMutation.mutateAsync({ id: itemId, datasetId })
-    }
+    const rowActions: RowAction<any>[] = useMemo(() => [
+        {
+            label: 'Delete',
+            variant: 'destructive' as const,
+            onClick: (item: any) => {
+                if (!confirm('Delete this dataset item?')) return
+                deleteItemMutation.mutate(item.id)
+            },
+        },
+    ], [deleteItemMutation])
 
     if (datasetLoading) {
         return (
-            <div className="p-6">
-                <div className="text-zinc-400">Loading dataset...</div>
+            <div className="flex-1 flex items-center justify-center">
+                <Loader loaderText="Loading dataset..." />
             </div>
         )
     }
 
     if (!dataset) {
         return (
-            <div className="p-6">
-                <div className="text-zinc-400">Dataset not found.</div>
+            <div className="flex flex-col flex-1 items-center justify-center text-white/70 gap-4">
+                <div className="text-center flex flex-col justify-center items-center space-y-2">
+                    <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
+                        <Iconify.Icon icon="heroicons:circle-stack" className="size-10 text-brand-secondary-700" />
+                    </span>
+                    <h3 className="text-lg font-medium text-white">Dataset not found</h3>
+                    <p className="text-sm w-2/3 mb-4 text-center text-white/60">
+                        The dataset you're looking for doesn't exist or has been deleted.
+                    </p>
+                </div>
             </div>
         )
     }
 
+    const itemCount = items?.length ?? 0
+    const manualCount = items?.filter((i: any) => !i.sourceTraceId).length ?? 0
+    const traceCount = items?.filter((i: any) => i.sourceTraceId).length ?? 0
+    const withExpectedOutput = items?.filter((i: any) => i.expectedOutput).length ?? 0
+
+    return (
+        <div className="flex flex-col h-full w-full overflow-hidden">
+            {/* Compact stat cards */}
+            <div className="flex-shrink-0 p-3 space-y-3">
+                {/* Metric cards */}
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+                    <MetricCard
+                        icon={<Database className="h-4 w-4" />}
+                        label="Total Items"
+                        value={itemCount}
+                    />
+                    <MetricCard
+                        icon={<FileText className="h-4 w-4" />}
+                        label="Manual"
+                        value={manualCount}
+                    />
+                    <MetricCard
+                        icon={<GitBranch className="h-4 w-4" />}
+                        label="From Traces"
+                        value={traceCount}
+                    />
+                    <MetricCard
+                        icon={<CheckCircle className="h-4 w-4" />}
+                        label="With Expected"
+                        value={withExpectedOutput}
+                    />
+                </div>
+            </div>
+
+            {/* Table */}
+            {itemsLoading ? (
+                <div className="flex-1 flex items-center justify-center">
+                    <Loader loaderText="Loading items..." />
+                </div>
+            ) : (
+                <ResponsiveTable
+                    columns={columns}
+                    data={items ?? []}
+                    enableResizing={true}
+                    minTableWidth="100%"
+                    rowKey={(item: any) => item.id}
+                    rowActions={rowActions}
+                    emptyMessage={
+                        <div className="flex flex-col items-center justify-center gap-3">
+                            <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
+                                <Iconify.Icon icon="heroicons:inbox" className="size-8 text-brand-secondary-700" />
+                            </span>
+                            <p className="text-sm text-white/40">No items yet. Add items manually or import from traces.</p>
+                        </div>
+                    }
+                />
+            )}
+        </div>
+    )
 }

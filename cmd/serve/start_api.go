@@ -80,6 +80,7 @@ import (
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
+	evalrunner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	"github.com/everstacklabs/everstack/internal/telemetry/aggregator"
@@ -269,6 +270,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Using hybrid CQRS in shared mode would read events from ClickHouse (which is
 	// empty for existing tenants) and show the activation screen.
 	var initRes *database.InitResult
+	var evalClickHouseConn clickhouse.Conn
 	if sharedMode {
 		initRes = &database.InitResult{
 			Mode:    "single",
@@ -397,6 +399,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				if err != nil {
 					logger.WithError(err).Warn("Failed to create native ClickHouse connection for traces")
 				} else {
+					evalClickHouseConn = chConn
 					// ClickHouse: shared single-database with tenant_id column filtering.
 					// No per-tenant USE {database} wrapping needed.
 					if err := sys.RegisterTraceHandlers(chConn); err != nil {
@@ -411,6 +414,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 			}
 		}
+
+		// Eval runner is started later, after memory and sandbox initialization.
 
 		ctx = cqrs.WithSystem(ctx, sys)
 		if initRes.Primary.RW != nil {
@@ -1400,6 +1405,25 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	if err := apis.RegisterService(ctx, agentsServer); err != nil {
 		return nil, err
+	}
+
+	// ─── Eval Runner (started after memory + sandbox init) ──────────
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		evalOpts := evalrunner.RunnerOpts{
+			DB:     initRes.Primary.RW,
+			CHConn: evalClickHouseConn,
+		}
+		if memStore != nil {
+			evalOpts.VectorStore = memStore
+		}
+		if memEmbedder != nil {
+			evalOpts.Embedder = memEmbedder
+		}
+		if sandboxMgr != nil {
+			evalOpts.SandboxMgr = sandboxMgr
+		}
+		evalrunner.Start(ctx, evalOpts)
+		logger.Info("Eval runner started")
 	}
 
 	// ─── Channel Connectors (Discord, Slack, Telegram) ──────────────

@@ -1,21 +1,26 @@
 import { useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useDatasets, useCreateDataset, useDeleteDataset } from '@/hooks/evaluations/use-datasets'
+import {
+    useDatasets,
+    useCreateDataset,
+    useDeleteDataset,
+} from '@/hooks/evaluations/use-datasets'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader, toast } from '@everstack/ui/components'
 import { Trash2 } from 'lucide-react'
+import { formatTimestamp } from '@everstack/utils/functions/index'
 import { ui } from '@everstack/ui'
 
 const {
     Input,
     Label,
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetHeader,
+    SheetTitle,
+    SheetBody,
     Textarea,
 } = ui
 
@@ -92,7 +97,7 @@ function DatasetsPage() {
             width: 80,
             minWidth: 60,
             render: (dataset: any) => (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/20 text-purple-300">
+                <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-purple-500/20 text-purple-300">
                     {dataset.itemCount ?? 0}
                 </span>
             ),
@@ -104,7 +109,7 @@ function DatasetsPage() {
             minWidth: 140,
             render: (dataset: any) => (
                 <span className="truncate text-xs text-brand-main-100">
-                    {dataset.createdAt ? new Date(dataset.createdAt).toLocaleDateString() : '-'}
+                    {dataset.createdAt ? formatTimestamp(dataset.createdAt) : '-'}
                 </span>
             ),
         },

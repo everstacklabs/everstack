@@ -195,6 +195,18 @@ service DatasetService {
     };
     option (google.api.http) = {delete: "/v1/score-configs/{id}"};
   }
+
+  // --- Built-in Metrics ---
+
+  rpc ListBuiltinMetrics(ListBuiltinMetricsRequest) returns (ListBuiltinMetricsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List available built-in evaluation metrics"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/builtin-metrics"};
+  }
 }
 
 service EvalService {
@@ -240,6 +252,31 @@ service EvalService {
     };
     option (google.api.http) = {
       post: "/v1/eval-runs/{id}/cancel"
+      body: "*"
+    };
+  }
+
+  rpc DeleteEvalRun(DeleteEvalRunRequest) returns (DeleteEvalRunResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete an eval run"}
+      }
+    };
+    option (google.api.http) = {
+      delete: "/v1/eval-runs/{id}"
+    };
+  }
+
+  rpc RetryEvalRun(RetryEvalRunRequest) returns (RetryEvalRunResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Retry an eval run"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/eval-runs/{id}/retry"
       body: "*"
     };
   }

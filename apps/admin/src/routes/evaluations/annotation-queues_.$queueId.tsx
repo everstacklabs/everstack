@@ -1,155 +1,219 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { useMemo } from 'react'
+import { createFileRoute } from '@tanstack/react-router'
 import { useAnnotationQueue, useQueueItems, useQueueStats } from '@/hooks/evaluations/use-annotations'
 import { ui } from '@everstack/ui'
+import { Loader } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
+import { ClipboardList, Clock, CheckCircle, SkipForward } from 'lucide-react'
+import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 
+const {
+    Card,
+    CardContent,
+} = ui
 
 export const Route = createFileRoute('/evaluations/annotation-queues_/$queueId')({
     component: AnnotationQueueDetailPage,
 })
 
+function MetricCard({
+    icon,
+    label,
+    value,
+}: {
+    icon: React.ReactNode
+    label: string
+    value: string | number
+}) {
+    return (
+        <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
+            <CardContent>
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
+                            <div className="text-brand-secondary-300">{icon}</div>
+                        </div>
+                        <div className="min-w-0">
+                            <div className="text-xs text-white uppercase tracking-wide truncate">
+                                {label}
+                            </div>
+                        </div>
+                    </div>
+                    <div className="text-sm font-semibold text-white">
+                        {value}
+                    </div>
+                </div>
+            </CardContent>
+        </Card>
+    )
+}
+
+const ITEM_STATUS_ENUM_TO_KEY: Record<number, string> = {
+    0: 'pending',    // UNSPECIFIED
+    1: 'pending',    // PENDING
+    2: 'in_progress', // IN_PROGRESS
+    3: 'completed',  // COMPLETED
+    4: 'skipped',    // SKIPPED
+}
+
+function itemStatusBadge(status: string | number) {
+    const map: Record<string, { className: string; label: string }> = {
+        pending: { className: 'bg-amber-500/15 text-amber-300', label: 'Pending' },
+        in_progress: { className: 'bg-blue-500/15 text-blue-300', label: 'In Progress' },
+        completed: { className: 'bg-emerald-500/15 text-emerald-300', label: 'Completed' },
+        skipped: { className: 'bg-white/10 text-white/45', label: 'Skipped' },
+    }
+    const key = typeof status === 'number' ? ITEM_STATUS_ENUM_TO_KEY[status] ?? 'pending' : status?.toLowerCase()
+    const s = map[key] ?? map.pending
+    return (
+        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${s.className}`}>
+            {s.label}
+        </span>
+    )
+}
+
 function AnnotationQueueDetailPage() {
     const { queueId } = Route.useParams()
-    const navigate = useNavigate()
     const { data: queue, isLoading: queueLoading } = useAnnotationQueue(queueId)
-    const { data: items } = useQueueItems(queueId)
+    const { data: items, isLoading: itemsLoading } = useQueueItems(queueId)
     const { data: stats } = useQueueStats(queueId)
+
+    const columns: ColumnConfig<any>[] = useMemo(() => [
+        {
+            id: 'traceId',
+            header: 'Trace ID',
+            width: 180,
+            minWidth: 120,
+            render: (item: any) => (
+                <span className="truncate font-mono text-xs text-white">
+                    {item.traceId?.substring(0, 12) ?? '-'}...
+                </span>
+            ),
+        },
+        {
+            id: 'status',
+            header: 'Status',
+            width: 110,
+            minWidth: 90,
+            render: (item: any) => itemStatusBadge(item.status),
+        },
+        {
+            id: 'annotator',
+            header: 'Annotator',
+            width: 150,
+            minWidth: 100,
+            render: (item: any) => (
+                <span className="truncate text-xs text-brand-main-100">
+                    {item.annotatorId || '-'}
+                </span>
+            ),
+        },
+        {
+            id: 'scores',
+            header: 'Scores',
+            width: 220,
+            minWidth: 120,
+            render: (item: any) => (
+                <span className="text-xs text-white/60">
+                    {item.scores && Object.keys(item.scores).length > 0
+                        ? Object.entries(item.scores).map(([k, v]) => `${k}: ${v}`).join(', ')
+                        : '-'}
+                </span>
+            ),
+        },
+        {
+            id: 'annotatedAt',
+            header: 'Annotated At',
+            width: 160,
+            minWidth: 140,
+            render: (item: any) => (
+                <span className="truncate text-xs text-brand-main-100">
+                    {item.annotatedAt ? new Date(item.annotatedAt).toLocaleString() : '-'}
+                </span>
+            ),
+        },
+    ], [])
 
     if (queueLoading) {
         return (
-            <div className="p-6">
-                <div className="text-zinc-400">Loading annotation queue...</div>
+            <div className="flex-1 flex items-center justify-center">
+                <Loader loaderText="Loading annotation queue..." />
             </div>
         )
     }
 
     if (!queue) {
         return (
-            <div className="p-6">
-                <div className="text-zinc-400">Queue not found.</div>
+            <div className="flex flex-col flex-1 items-center justify-center text-white/70 gap-4">
+                <div className="text-center flex flex-col justify-center items-center space-y-2">
+                    <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
+                        <Iconify.Icon icon="heroicons:clipboard-document-check" className="size-10 text-brand-secondary-700" />
+                    </span>
+                    <h3 className="text-lg font-medium text-white">Queue not found</h3>
+                    <p className="text-sm w-2/3 mb-4 text-center text-white/60">
+                        The annotation queue you're looking for doesn't exist or has been deleted.
+                    </p>
+                </div>
             </div>
         )
     }
 
-    const itemStatusBadge = (status: string) => {
-        const map: Record<string, { className: string; label: string }> = {
-            pending: { className: 'bg-yellow-500/20 text-yellow-400', label: 'Pending' },
-            in_progress: { className: 'bg-blue-500/20 text-blue-400', label: 'In Progress' },
-            completed: { className: 'bg-emerald-500/20 text-emerald-400', label: 'Completed' },
-            skipped: { className: 'bg-zinc-500/20 text-zinc-400', label: 'Skipped' },
-        }
-        const s = map[status?.toLowerCase()] ?? map.pending
-        return <Badge variant="secondary" className={s.className}>{s.label}</Badge>
-    }
+    const totalItems = (stats as any)?.totalItems ?? 0
+    const pendingItems = (stats as any)?.pendingItems ?? 0
+    const completedItems = (stats as any)?.completedItems ?? 0
+    const skippedItems = (stats as any)?.skippedItems ?? 0
 
     return (
-        <div className="p-6 space-y-6">
-            <div className="flex items-center gap-3">
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => navigate({ to: '/evaluations/annotation-queues' })}
-                    className="text-zinc-400 hover:text-white"
-                >
-                    <Icon icon="lucide:arrow-left" className="h-4 w-4 mr-1" />
-                    Back
-                </Button>
+        <div className="flex flex-col h-full w-full overflow-hidden">
+            {/* Metric cards */}
+            <div className="flex-shrink-0 p-3 space-y-3">
+                {/* Metric cards */}
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+                    <MetricCard
+                        icon={<ClipboardList className="h-4 w-4" />}
+                        label="Total Items"
+                        value={totalItems}
+                    />
+                    <MetricCard
+                        icon={<Clock className="h-4 w-4" />}
+                        label="Pending"
+                        value={pendingItems}
+                    />
+                    <MetricCard
+                        icon={<CheckCircle className="h-4 w-4" />}
+                        label="Completed"
+                        value={completedItems}
+                    />
+                    <MetricCard
+                        icon={<SkipForward className="h-4 w-4" />}
+                        label="Skipped"
+                        value={skippedItems}
+                    />
+                </div>
             </div>
 
-            <div className="flex items-center justify-between">
-                <div>
-                    <h1 className="text-2xl font-bold text-white">{(queue as any).name ?? 'Annotation Queue'}</h1>
-                    {(queue as any).description && (
-                        <p className="text-zinc-400 mt-1">{(queue as any).description}</p>
-                    )}
+            {/* Table */}
+            {itemsLoading ? (
+                <div className="flex-1 flex items-center justify-center">
+                    <Loader loaderText="Loading items..." />
                 </div>
-                <Button
-                    className="bg-emerald-600 hover:bg-emerald-500"
-                    onClick={() => navigate({ to: '/evaluations/annotation-queues/$queueId/annotate', params: { queueId } })}
-                >
-                    <Icon icon="lucide:pen-tool" className="mr-2 h-4 w-4" />
-                    Start Annotating
-                </Button>
-            </div>
-
-            {/* Stats */}
-            {stats && (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    <Card className="border-zinc-800 bg-zinc-950">
-                        <CardContent className="pt-6">
-                            <div className="text-zinc-400 text-sm">Total Items</div>
-                            <div className="text-2xl font-bold text-white mt-1">{(stats as any).totalItems ?? 0}</div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-zinc-800 bg-zinc-950">
-                        <CardContent className="pt-6">
-                            <div className="text-zinc-400 text-sm">Pending</div>
-                            <div className="text-2xl font-bold text-yellow-400 mt-1">{(stats as any).pendingItems ?? 0}</div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-zinc-800 bg-zinc-950">
-                        <CardContent className="pt-6">
-                            <div className="text-zinc-400 text-sm">Completed</div>
-                            <div className="text-2xl font-bold text-emerald-400 mt-1">{(stats as any).completedItems ?? 0}</div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-zinc-800 bg-zinc-950">
-                        <CardContent className="pt-6">
-                            <div className="text-zinc-400 text-sm">Skipped</div>
-                            <div className="text-2xl font-bold text-zinc-400 mt-1">{(stats as any).skippedItems ?? 0}</div>
-                        </CardContent>
-                    </Card>
-                </div>
-            )}
-
-            {/* Items Table */}
-            <Card className="border-zinc-800 bg-zinc-950">
-                <CardHeader>
-                    <CardTitle className="text-white text-lg">Queue Items</CardTitle>
-                    <CardDescription className="text-zinc-400">
-                        {items?.length ?? 0} items in this queue
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    {!items || items.length === 0 ? (
-                        <div className="text-center py-8 text-zinc-500">
-                            No items in this queue. Add items from traces to get started.
+            ) : (
+                <ResponsiveTable
+                    columns={columns}
+                    data={items ?? []}
+                    enableResizing={true}
+                    minTableWidth="100%"
+                    rowKey={(item: any) => item.id}
+                    emptyMessage={
+                        <div className="flex flex-col items-center justify-center gap-3">
+                            <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
+                                <Iconify.Icon icon="heroicons:inbox" className="size-8 text-brand-secondary-700" />
+                            </span>
+                            <p className="text-sm text-white/40">No items in this queue. Add items from traces to get started.</p>
                         </div>
-                    ) : (
-                        <Table>
-                            <TableHeader>
-                                <TableRow className="border-zinc-800">
-                                    <TableHead className="text-zinc-400 w-[50px]">#</TableHead>
-                                    <TableHead className="text-zinc-400">Trace ID</TableHead>
-                                    <TableHead className="text-zinc-400">Status</TableHead>
-                                    <TableHead className="text-zinc-400">Annotator</TableHead>
-                                    <TableHead className="text-zinc-400">Scores</TableHead>
-                                    <TableHead className="text-zinc-400">Annotated At</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {items.map((item: any, idx: number) => (
-                                    <TableRow key={item.id ?? idx} className="border-zinc-800">
-                                        <TableCell className="text-zinc-500">{idx + 1}</TableCell>
-                                        <TableCell className="text-white font-mono text-sm">
-                                            {item.traceId?.substring(0, 12) ?? '-'}...
-                                        </TableCell>
-                                        <TableCell>{itemStatusBadge(item.status)}</TableCell>
-                                        <TableCell className="text-zinc-400">{item.annotatorId || '-'}</TableCell>
-                                        <TableCell className="text-zinc-400 text-sm">
-                                            {item.scores
-                                                ? Object.entries(item.scores).map(([k, v]) => `${k}: ${v}`).join(', ')
-                                                : '-'}
-                                        </TableCell>
-                                        <TableCell className="text-zinc-400">
-                                            {item.annotatedAt ? new Date(item.annotatedAt).toLocaleString() : '-'}
-                                        </TableCell>
-                                    </TableRow>
-                                ))}
-                            </TableBody>
-                        </Table>
-                    )}
-                </CardContent>
-            </Card>
+                    }
+                />
+            )}
         </div>
     )
 }

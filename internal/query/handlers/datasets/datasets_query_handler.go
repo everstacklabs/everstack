@@ -51,11 +51,14 @@ type ScoreConfigReadModel struct {
 	MinValue    sql.NullFloat64 `db:"min_value" json:"min_value"`
 	MaxValue    sql.NullFloat64 `db:"max_value" json:"max_value"`
 	Categories  []byte          `db:"categories" json:"categories"`
-	EvalPrompt  string          `db:"eval_prompt" json:"eval_prompt"`
-	EvalModel   string          `db:"eval_model" json:"eval_model"`
-	IsArchived  bool            `db:"is_archived" json:"is_archived"`
-	CreatedAt   string          `db:"created_at" json:"created_at"`
-	UpdatedAt   string          `db:"updated_at" json:"updated_at"`
+	EvalPrompt     string          `db:"eval_prompt" json:"eval_prompt"`
+	EvalModel      string          `db:"eval_model" json:"eval_model"`
+	IsArchived     bool            `db:"is_archived" json:"is_archived"`
+	ScorerCode     string          `db:"scorer_code" json:"scorer_code"`
+	ScorerLanguage string          `db:"scorer_language" json:"scorer_language"`
+	UseSandbox     bool            `db:"use_sandbox" json:"use_sandbox"`
+	CreatedAt      string          `db:"created_at" json:"created_at"`
+	UpdatedAt      string          `db:"updated_at" json:"updated_at"`
 }
 
 // EvalRunReadModel maps to eval_runs table.
@@ -80,22 +83,24 @@ type EvalRunReadModel struct {
 	UpdatedAt      string         `db:"updated_at" json:"updated_at"`
 }
 
-// EvalRunItemReadModel maps to eval_run_items table.
+// EvalRunItemReadModel maps to eval_run_items table joined with dataset_items.
 type EvalRunItemReadModel struct {
-	ID            string  `db:"id" json:"id"`
-	EvalRunID     string  `db:"eval_run_id" json:"eval_run_id"`
-	DatasetItemID string  `db:"dataset_item_id" json:"dataset_item_id"`
-	TenantID      string  `db:"tenant_id" json:"tenant_id"`
-	Status        string  `db:"status" json:"status"`
-	Output        []byte  `db:"output" json:"output"`
-	TraceID       string  `db:"trace_id" json:"trace_id"`
-	LatencyMs     int64   `db:"latency_ms" json:"latency_ms"`
-	Cost          float64 `db:"cost" json:"cost"`
-	TokenUsage    []byte  `db:"token_usage" json:"token_usage"`
-	Error         string  `db:"error" json:"error"`
-	Scores        []byte  `db:"scores" json:"scores"`
-	CreatedAt     string  `db:"created_at" json:"created_at"`
-	UpdatedAt     string  `db:"updated_at" json:"updated_at"`
+	ID             string  `db:"id" json:"id"`
+	EvalRunID      string  `db:"eval_run_id" json:"eval_run_id"`
+	DatasetItemID  string  `db:"dataset_item_id" json:"dataset_item_id"`
+	TenantID       string  `db:"tenant_id" json:"tenant_id"`
+	Status         string  `db:"status" json:"status"`
+	Output         []byte  `db:"output" json:"output"`
+	TraceID        string  `db:"trace_id" json:"trace_id"`
+	LatencyMs      int64   `db:"latency_ms" json:"latency_ms"`
+	Cost           float64 `db:"cost" json:"cost"`
+	TokenUsage     []byte  `db:"token_usage" json:"token_usage"`
+	Error          string  `db:"error" json:"error"`
+	Scores         []byte  `db:"scores" json:"scores"`
+	CreatedAt      string  `db:"created_at" json:"created_at"`
+	UpdatedAt      string  `db:"updated_at" json:"updated_at"`
+	Input          []byte  `db:"input" json:"input"`
+	ExpectedOutput []byte  `db:"expected_output" json:"expected_output"`
 }
 
 // --- Queries ---
@@ -696,17 +701,20 @@ func (h *ListEvalRunItemsQueryHandler) Handle(ctx context.Context, q query.Query
 		"correlation_id", correlationID,
 	).Debug("executing list eval run items query")
 
-	queryStr := `SELECT * FROM eval_run_items WHERE eval_run_id = $1`
+	queryStr := `SELECT eri.*, di.input, di.expected_output
+		FROM eval_run_items eri
+		JOIN dataset_items di ON di.id = eri.dataset_item_id
+		WHERE eri.eval_run_id = $1`
 	args := []interface{}{qry.EvalRunID}
 	argIndex := 2
 
 	if qry.Status != nil {
-		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
+		queryStr += fmt.Sprintf(" AND eri.status = $%d", argIndex)
 		args = append(args, *qry.Status)
 		argIndex++
 	}
 
-	queryStr += " ORDER BY created_at ASC"
+	queryStr += " ORDER BY eri.created_at ASC"
 
 	if qry.Limit > 0 {
 		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)

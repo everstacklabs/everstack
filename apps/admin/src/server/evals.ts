@@ -11,6 +11,10 @@ import type {
     ListEvalRunsResponse,
     CancelEvalRunRequest,
     CancelEvalRunResponse,
+    DeleteEvalRunRequest,
+    DeleteEvalRunResponse,
+    RetryEvalRunRequest,
+    RetryEvalRunResponse,
     GetEvalRunItemsRequest,
     GetEvalRunItemsResponse,
     GetEvalRunSummaryRequest,
@@ -25,6 +29,8 @@ import {
     GetEvalRunRequestSchema,
     ListEvalRunsRequestSchema,
     CancelEvalRunRequestSchema,
+    DeleteEvalRunRequestSchema,
+    RetryEvalRunRequestSchema,
     GetEvalRunItemsRequestSchema,
     GetEvalRunSummaryRequestSchema,
     CompareEvalRunsRequestSchema,
@@ -102,6 +108,16 @@ export async function listEvalRuns(params: ListEvalRunsParams = {}): Promise<Lis
 export async function cancelEvalRun(id: string, tenantId: string): Promise<CancelEvalRunResponse> {
     const req: CancelEvalRunRequest = create(CancelEvalRunRequestSchema, { tenantId, id })
     return evalClient.cancelEvalRun(req)
+}
+
+export async function deleteEvalRun(id: string, tenantId: string): Promise<DeleteEvalRunResponse> {
+    const req: DeleteEvalRunRequest = create(DeleteEvalRunRequestSchema, { tenantId, id })
+    return evalClient.deleteEvalRun(req)
+}
+
+export async function retryEvalRun(id: string, tenantId: string, retryAll: boolean): Promise<RetryEvalRunResponse> {
+    const req: RetryEvalRunRequest = create(RetryEvalRunRequestSchema, { tenantId, id, retryAll })
+    return evalClient.retryEvalRun(req)
 }
 
 // ─── Eval Run Items & Summary ────────────────────────────────────────

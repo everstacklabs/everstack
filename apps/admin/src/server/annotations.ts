@@ -28,6 +28,10 @@ import type {
     AnnotationQueue,
     AnnotationQueueItem,
     QueueStats,
+    PopulateFromTracesRequest,
+    PopulateFromTracesResponse,
+    AddItemsToQueueBatchRequest,
+    AddItemsToQueueBatchResponse,
 } from '@everstack/proto/everstack/annotations/v1/annotations_pb'
 import {
     CreateQueueRequestSchema,
@@ -41,6 +45,8 @@ import {
     SkipItemRequestSchema,
     ListQueueItemsRequestSchema,
     GetQueueStatsRequestSchema,
+    PopulateFromTracesRequestSchema,
+    AddItemsToQueueBatchRequestSchema,
 } from '@everstack/proto/everstack/annotations/v1/annotations_pb'
 
 type JsonObject = { [k: string]: JsonValue }
@@ -224,6 +230,42 @@ export async function listQueueItems(params: ListQueueItemsParams): Promise<List
 export async function getQueueStats(queueId: string, tenantId: string): Promise<GetQueueStatsResponse> {
     const req: GetQueueStatsRequest = create(GetQueueStatsRequestSchema, { tenantId, queueId })
     return annotationClient.getQueueStats(req)
+}
+
+// ─── Batch Items ─────────────────────────────────────────────────────
+
+export type AddItemsToQueueBatchParams = {
+    tenantId: string
+    queueId: string
+    items: Array<{ traceId: string; observationId?: string; priority?: number }>
+}
+
+export async function addItemsToQueueBatch(params: AddItemsToQueueBatchParams): Promise<AddItemsToQueueBatchResponse> {
+    const req: AddItemsToQueueBatchRequest = create(AddItemsToQueueBatchRequestSchema, {
+        tenantId: params.tenantId,
+        queueId: params.queueId,
+        items: params.items,
+    })
+    return annotationClient.addItemsToQueueBatch(req)
+}
+
+// ─── Populate from Traces ────────────────────────────────────────────
+
+export type PopulateFromTracesParams = {
+    tenantId: string
+    queueId: string
+    traceFilter?: string
+    maxItems?: number
+}
+
+export async function populateFromTraces(params: PopulateFromTracesParams): Promise<PopulateFromTracesResponse> {
+    const req: PopulateFromTracesRequest = create(PopulateFromTracesRequestSchema, {
+        tenantId: params.tenantId,
+        queueId: params.queueId,
+        traceFilter: params.traceFilter,
+        maxItems: params.maxItems,
+    })
+    return annotationClient.populateFromTraces(req)
 }
 
 export type { AnnotationQueue, AnnotationQueueItem, QueueStats }

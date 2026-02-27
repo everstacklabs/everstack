@@ -4,15 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"connectrpc.com/connect"
 	datasetscmd "github.com/everstacklabs/everstack/internal/commands/handlers/datasets"
+	eval_runner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
 	"github.com/everstacklabs/everstack/internal/query"
 	datasetsquery "github.com/everstacklabs/everstack/internal/query/handlers/datasets"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -37,6 +42,16 @@ func getTenantID(ctx context.Context, reqTenantID string) string {
 	return tenantID
 }
 
+func ensureTenantSchema(ctx context.Context, tenantID string) context.Context {
+	if tenantID == "" {
+		return ctx
+	}
+	if database.TenantSchemaFromContext(ctx) == "" {
+		return database.WithTenantSchema(ctx, tenantID)
+	}
+	return ctx
+}
+
 // ===== Dataset RPCs =====
 
 func (s *DatasetServer) CreateDataset(ctx context.Context, req *connect.Request[datasetspb.CreateDatasetRequest]) (*connect.Response[datasetspb.CreateDatasetResponse], error) {
@@ -46,6 +61,9 @@ func (s *DatasetServer) CreateDataset(ctx context.Context, req *connect.Request[
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	if database.TenantSchemaFromContext(ctx) == "" && tenantID != "" {
+		ctx = database.WithTenantSchema(ctx, tenantID)
+	}
 	userID := contextkeys.GetUserID(ctx)
 
 	var metadata map[string]interface{}
@@ -141,6 +159,7 @@ func (s *DatasetServer) UpdateDataset(ctx context.Context, req *connect.Request[
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	ctx = ensureTenantSchema(ctx, tenantID)
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := datasetscmd.NewUpdateDatasetCommand(req.Msg.GetId(), tenantID, userID, "")
@@ -173,6 +192,7 @@ func (s *DatasetServer) DeleteDataset(ctx context.Context, req *connect.Request[
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	ctx = ensureTenantSchema(ctx, tenantID)
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := datasetscmd.NewDeleteDatasetCommand(req.Msg.GetId(), tenantID, userID, "")
@@ -302,6 +322,7 @@ func (s *DatasetServer) ListDatasetItems(ctx context.Context, req *connect.Reque
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	ctx = ensureTenantSchema(ctx, tenantID)
 
 	var status *string
 	if req.Msg.Status != nil {
@@ -423,6 +444,9 @@ func (s *DatasetServer) CreateScoreConfig(ctx context.Context, req *connect.Requ
 		categories,
 		req.Msg.GetEvalPrompt(),
 		req.Msg.GetEvalModel(),
+		req.Msg.GetScorerCode(),
+		req.Msg.GetScorerLanguage(),
+		req.Msg.GetUseSandbox(),
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
@@ -533,6 +557,15 @@ func (s *DatasetServer) UpdateScoreConfig(ctx context.Context, req *connect.Requ
 	if req.Msg.IsArchived != nil {
 		cmd.IsArchived = req.Msg.IsArchived
 	}
+	if req.Msg.ScorerCode != nil {
+		cmd.ScorerCode = req.Msg.ScorerCode
+	}
+	if req.Msg.ScorerLanguage != nil {
+		cmd.ScorerLanguage = req.Msg.ScorerLanguage
+	}
+	if req.Msg.UseSandbox != nil {
+		cmd.UseSandbox = req.Msg.UseSandbox
+	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -564,6 +597,26 @@ func (s *DatasetServer) DeleteScoreConfig(ctx context.Context, req *connect.Requ
 		Success: true,
 		Message: "score config deletion dispatched",
 	}), nil
+}
+
+// ===== Built-in Metrics =====
+
+func (s *DatasetServer) ListBuiltinMetrics(ctx context.Context, req *connect.Request[datasetspb.ListBuiltinMetricsRequest]) (*connect.Response[datasetspb.ListBuiltinMetricsResponse], error) {
+	templates := eval_runner.GetBuiltinMetrics()
+	metrics := make([]*datasetspb.BuiltinMetric, len(templates))
+	for i, t := range templates {
+		metrics[i] = &datasetspb.BuiltinMetric{
+			Key:         t.Key,
+			Name:        t.Name,
+			Description: t.Description,
+			DataType:    t.DataType,
+			EvalPrompt:  t.EvalPrompt,
+			MinValue:    t.MinValue,
+			MaxValue:    t.MaxValue,
+			Category:    t.Category,
+		}
+	}
+	return connect.NewResponse(&datasetspb.ListBuiltinMetricsResponse{Metrics: metrics}), nil
 }
 
 // ===== EvalRun RPCs (on EvalServer) =====
@@ -628,6 +681,7 @@ func (s *EvalServer) GetEvalRun(ctx context.Context, req *connect.Request[datase
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	ctx = ensureTenantSchema(ctx, tenantID)
 	q := datasetsquery.NewGetEvalRunQuery(req.Msg.GetId(), tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
@@ -657,6 +711,7 @@ func (s *EvalServer) ListEvalRuns(ctx context.Context, req *connect.Request[data
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	ctx = ensureTenantSchema(ctx, tenantID)
 
 	var datasetID, status *string
 	if req.Msg.DatasetId != nil {
@@ -711,6 +766,218 @@ func (s *EvalServer) CancelEvalRun(ctx context.Context, req *connect.Request[dat
 	}), nil
 }
 
+func (s *EvalServer) RetryEvalRun(ctx context.Context, req *connect.Request[datasetspb.RetryEvalRunRequest]) (*connect.Response[datasetspb.RetryEvalRunResponse], error) {
+	sys, err := s.getSys(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if req.Msg.GetId() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("eval run id is required"))
+	}
+
+	db, ok := ctx.Value(contextkeys.PrimaryDB).(*sqlx.DB)
+	if (!ok || db == nil) && sys.ProjectionManager != nil {
+		db = sys.ProjectionManager.DB()
+	}
+	if db == nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("primary db not available"))
+	}
+
+	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	ctx = ensureTenantSchema(ctx, tenantID)
+	retryAll := req.Msg.GetRetryAll()
+
+	tx, err := db.Beginx()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	schema := database.TenantSchemaFromContext(ctx)
+	if schema == "" && tenantID != "" {
+		schema = tenantID
+	}
+	if schema == "" {
+		schema = "everstack"
+	}
+	fallbackAllowed := true
+	if !isSafeSchema(schema) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid schema: %s", schema))
+	}
+	resolvedSchema, err := resolveEvalSchema(ctx, tx, schema, fallbackAllowed)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	searchPath := pq.QuoteIdentifier(resolvedSchema)
+	if resolvedSchema != "public" {
+		searchPath = fmt.Sprintf("%s, public", searchPath)
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("SET search_path TO %s", searchPath)); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	var updated int64
+	if retryAll {
+		res, err := tx.Exec(`
+			UPDATE eval_run_items
+			SET status = 'pending',
+				output = NULL,
+				trace_id = '',
+				latency_ms = 0,
+				cost = 0,
+				token_usage = '{}',
+				error = '',
+				scores = '{}',
+				updated_at = NOW()
+			WHERE eval_run_id = $1
+		`, req.Msg.GetId())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		updated, _ = res.RowsAffected()
+	} else {
+		res, err := tx.Exec(`
+			UPDATE eval_run_items
+			SET status = 'pending',
+				output = NULL,
+				trace_id = '',
+				latency_ms = 0,
+				cost = 0,
+				token_usage = '{}',
+				error = '',
+				scores = '{}',
+				updated_at = NOW()
+			WHERE eval_run_id = $1 AND status = 'failed'
+		`, req.Msg.GetId())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		updated, _ = res.RowsAffected()
+	}
+
+	var total, completed, failed int
+	if err := tx.QueryRow(`
+		SELECT
+			COUNT(*) as total,
+			COUNT(*) FILTER (WHERE status = 'completed') as completed,
+			COUNT(*) FILTER (WHERE status = 'failed') as failed
+		FROM eval_run_items
+		WHERE eval_run_id = $1
+	`, req.Msg.GetId()).Scan(&total, &completed, &failed); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	if _, err := tx.Exec(`
+		UPDATE eval_runs
+		SET status = 'pending',
+			total_items = $2,
+			completed_items = $3,
+			failed_items = $4,
+			started_at = NULL,
+			completed_at = NULL,
+			updated_at = NOW()
+		WHERE id = $1
+	`, req.Msg.GetId(), total, completed, failed); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	if updated == 0 && !retryAll {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("no failed items to retry"))
+	}
+
+	q := datasetsquery.NewGetEvalRunQuery(req.Msg.GetId(), tenantID)
+	res, err := sys.QueryBus.Execute(ctx, q)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if res == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("eval run not found"))
+	}
+
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	rm, ok := data.(*datasetsquery.EvalRunReadModel)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("unexpected data type"))
+	}
+
+	return connect.NewResponse(&datasetspb.RetryEvalRunResponse{
+		EvalRun: evalRunToProto(rm),
+	}), nil
+}
+
+func isSafeSchema(schema string) bool {
+	if schema == "" {
+		return false
+	}
+	for _, r := range schema {
+		if r == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveEvalSchema(ctx context.Context, tx *sqlx.Tx, preferred string, fallbackAllowed bool) (string, error) {
+	candidates := []string{preferred}
+	if fallbackAllowed {
+		candidates = append(candidates, "everstack", "public")
+	}
+	seen := map[string]struct{}{}
+	for _, s := range candidates {
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		var exists bool
+		err := tx.GetContext(ctx, &exists, `
+			SELECT EXISTS (
+				SELECT 1
+				FROM pg_catalog.pg_class c
+				JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+				WHERE c.relname = 'eval_run_items' AND n.nspname = $1
+			)
+		`, s)
+		if err != nil {
+			return "", err
+		}
+		if exists {
+			return s, nil
+		}
+	}
+	return "", fmt.Errorf("eval_run_items table not found in candidate schemas")
+}
+
+func (s *EvalServer) DeleteEvalRun(ctx context.Context, req *connect.Request[datasetspb.DeleteEvalRunRequest]) (*connect.Response[datasetspb.DeleteEvalRunResponse], error) {
+	sys, err := s.getSys(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	userID := contextkeys.GetUserID(ctx)
+
+	cmd := datasetscmd.NewDeleteEvalRunCommand(req.Msg.GetId(), tenantID, userID, "")
+	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	return connect.NewResponse(&datasetspb.DeleteEvalRunResponse{
+		Success: true,
+		Message: "Eval run deleted",
+	}), nil
+}
+
 func (s *EvalServer) GetEvalRunItems(ctx context.Context, req *connect.Request[datasetspb.GetEvalRunItemsRequest]) (*connect.Response[datasetspb.GetEvalRunItemsResponse], error) {
 	sys, err := s.getSys(ctx)
 	if err != nil {
@@ -753,6 +1020,7 @@ func (s *EvalServer) GetEvalRunSummary(ctx context.Context, req *connect.Request
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	ctx = ensureTenantSchema(ctx, tenantID)
 	q := datasetsquery.NewGetEvalRunQuery(req.Msg.GetId(), tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
@@ -796,6 +1064,7 @@ func (s *EvalServer) CompareEvalRuns(ctx context.Context, req *connect.Request[d
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	ctx = ensureTenantSchema(ctx, tenantID)
 
 	var runs []*datasetspb.EvalRun
 	for _, runID := range req.Msg.GetEvalRunIds() {
@@ -904,16 +1173,19 @@ func datasetItemToProto(rm *datasetsquery.DatasetItemReadModel) *datasetspb.Data
 
 func scoreConfigToProto(rm *datasetsquery.ScoreConfigReadModel) *datasetspb.ScoreConfig {
 	sc := &datasetspb.ScoreConfig{
-		Id:          rm.ID,
-		TenantId:    rm.TenantID,
-		Name:        rm.Name,
-		DataType:    rm.DataType,
-		Description: rm.Description,
-		EvalPrompt:  rm.EvalPrompt,
-		EvalModel:   rm.EvalModel,
-		IsArchived:  rm.IsArchived,
-		CreatedAt:   utils.ParseTimestamp(rm.CreatedAt),
-		UpdatedAt:   utils.ParseTimestamp(rm.UpdatedAt),
+		Id:             rm.ID,
+		TenantId:       rm.TenantID,
+		Name:           rm.Name,
+		DataType:       rm.DataType,
+		Description:    rm.Description,
+		EvalPrompt:     rm.EvalPrompt,
+		EvalModel:      rm.EvalModel,
+		IsArchived:     rm.IsArchived,
+		ScorerCode:     rm.ScorerCode,
+		ScorerLanguage: rm.ScorerLanguage,
+		UseSandbox:     rm.UseSandbox,
+		CreatedAt:      utils.ParseTimestamp(rm.CreatedAt),
+		UpdatedAt:      utils.ParseTimestamp(rm.UpdatedAt),
 	}
 
 	if rm.MinValue.Valid {
@@ -1021,6 +1293,24 @@ func evalRunItemToProto(rm *datasetsquery.EvalRunItemReadModel) *datasetspb.Eval
 		if err := json.Unmarshal(rm.Scores, &m); err == nil {
 			if s, err := structpb.NewStruct(m); err == nil {
 				item.Scores = s
+			}
+		}
+	}
+
+	if len(rm.Input) > 0 {
+		var m map[string]interface{}
+		if err := json.Unmarshal(rm.Input, &m); err == nil {
+			if s, err := structpb.NewStruct(m); err == nil {
+				item.Input = s
+			}
+		}
+	}
+
+	if len(rm.ExpectedOutput) > 0 {
+		var m map[string]interface{}
+		if err := json.Unmarshal(rm.ExpectedOutput, &m); err == nil {
+			if s, err := structpb.NewStruct(m); err == nil {
+				item.ExpectedOutput = s
 			}
 		}
 	}

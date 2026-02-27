@@ -109,7 +109,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                     {
                         name: 'MCP Gateway',
                         href: '/gateway/mcp',
-                        icon: 'solar:code-outline',
+                        icon: 'octicon:mcp-16',
                     },
                     {
                         name: 'Guardrails',
@@ -147,7 +147,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                     {
                         name: 'Score Configs',
                         href: '/evaluations/score-configs',
-                        icon: 'lucide:sliders-horizontal',
+                        icon: 'mynaui:hash-hexagon',
                     },
                 ]
             },

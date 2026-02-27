@@ -120,7 +120,7 @@ function DialogDescription({
   return (
     <DialogPrimitive.Description
       data-slot="dialog-description"
-      className={cn("text-muted-foreground -mt-2 text-sm", className)}
+      className={cn("text-muted-foreground -mt-1 text-xs", className)}
       {...props}
     />
   )

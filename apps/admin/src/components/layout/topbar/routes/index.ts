@@ -1,6 +1,7 @@
 import { type RouteActions } from '../types'
 import { VaultApiKeysActions, VaultLlmProvidersActions } from './vault'
 import { ObservabilityLogsActions, ObservabilityTracesActions, ObservabilityMetricsActions, ObservabilityReportsActions, ObservabilitySessionsActions, ObservabilityUsersActions, ObservabilityAlertsActions } from './observability'
+import { EvaluationsDatasetsActions, EvaluationsDatasetsDetailActions, EvaluationsRunsActions, EvaluationsRunsDetailActions, EvaluationsScoreConfigsActions, EvaluationsAnnotationQueuesActions, EvaluationsAnnotationQueuesDetailActions } from './evaluations'
 import { LicenseStatusAndUsageActions } from './license'
 import { AccountProfileActions } from './account'
 import { GatewayConfigActions, GatewayMcpGatewayActions } from './gateway'
@@ -32,6 +33,15 @@ export const routeActions: RouteActions = {
     '/gateway': {
         "/config": GatewayConfigActions,
         "/mcp": GatewayMcpGatewayActions,
+    },
+    '/evaluations': {
+        "/datasets": EvaluationsDatasetsActions,
+        "/datasets/*": EvaluationsDatasetsDetailActions,
+        "/runs": EvaluationsRunsActions,
+        "/runs/*": EvaluationsRunsDetailActions,
+        "/score-configs": EvaluationsScoreConfigsActions,
+        "/annotation-queues": EvaluationsAnnotationQueuesActions,
+        "/annotation-queues/*": EvaluationsAnnotationQueuesDetailActions,
     },
     '/deployments': {
         "/functions": DeploymentsFunctionsActions,

@@ -5,9 +5,9 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
-	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -272,6 +272,15 @@ func (g *DatasetGrpcServer) DeleteScoreConfig(ctx context.Context, req *datasets
 	return resp.Msg, nil
 }
 
+func (g *DatasetGrpcServer) ListBuiltinMetrics(ctx context.Context, req *datasetspb.ListBuiltinMetricsRequest) (*datasetspb.ListBuiltinMetricsResponse, error) {
+	cReq := &connect.Request[datasetspb.ListBuiltinMetricsRequest]{Msg: req}
+	resp, err := g.base.ListBuiltinMetrics(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
 // --- EvalGrpcServer wrapper methods ---
 
 func (g *EvalGrpcServer) CreateEvalRun(ctx context.Context, req *datasetspb.CreateEvalRunRequest) (*datasetspb.CreateEvalRunResponse, error) {
@@ -304,6 +313,24 @@ func (g *EvalGrpcServer) ListEvalRuns(ctx context.Context, req *datasetspb.ListE
 func (g *EvalGrpcServer) CancelEvalRun(ctx context.Context, req *datasetspb.CancelEvalRunRequest) (*datasetspb.CancelEvalRunResponse, error) {
 	cReq := &connect.Request[datasetspb.CancelEvalRunRequest]{Msg: req}
 	resp, err := g.base.CancelEvalRun(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) DeleteEvalRun(ctx context.Context, req *datasetspb.DeleteEvalRunRequest) (*datasetspb.DeleteEvalRunResponse, error) {
+	cReq := &connect.Request[datasetspb.DeleteEvalRunRequest]{Msg: req}
+	resp, err := g.base.DeleteEvalRun(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) RetryEvalRun(ctx context.Context, req *datasetspb.RetryEvalRunRequest) (*datasetspb.RetryEvalRunResponse, error) {
+	cReq := &connect.Request[datasetspb.RetryEvalRunRequest]{Msg: req}
+	resp, err := g.base.RetryEvalRun(ctx, cReq)
 	if err != nil {
 		return nil, err
 	}

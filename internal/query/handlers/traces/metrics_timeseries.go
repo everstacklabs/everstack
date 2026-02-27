@@ -68,7 +68,7 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 	var hasLabel bool
 	switch tsQuery.GroupBy {
 	case "model":
-		labelExpr = "SpanAttributes['model.requested']"
+		labelExpr = "coalesce(nullIf(SpanAttributes['llm.model'], ''), nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.requested'], ''))"
 		hasLabel = true
 	case "provider":
 		labelExpr = "SpanAttributes['provider']"
@@ -89,7 +89,10 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 
 	if len(tsQuery.Models) > 0 {
 		placeholders := buildPlaceholders(len(tsQuery.Models))
-		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['model.requested'] IN (%s) OR SpanAttributes['llm.model'] IN (%s))", placeholders, placeholders))
+		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['llm.model'] IN (%s) OR SpanAttributes['model.served'] IN (%s) OR SpanAttributes['model.requested'] IN (%s))", placeholders, placeholders, placeholders))
+		for _, m := range tsQuery.Models {
+			args = append(args, m)
+		}
 		for _, m := range tsQuery.Models {
 			args = append(args, m)
 		}

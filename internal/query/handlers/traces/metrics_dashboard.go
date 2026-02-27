@@ -44,11 +44,13 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 
 	if len(dashQuery.Models) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Models))
-		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['model.requested'] IN (%s) OR SpanAttributes['llm.model'] IN (%s))", placeholders, placeholders))
+		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['llm.model'] IN (%s) OR SpanAttributes['model.served'] IN (%s) OR SpanAttributes['model.requested'] IN (%s))", placeholders, placeholders, placeholders))
 		for _, m := range dashQuery.Models {
 			args = append(args, m)
 		}
-		// duplicate for second IN clause
+		for _, m := range dashQuery.Models {
+			args = append(args, m)
+		}
 		for _, m := range dashQuery.Models {
 			args = append(args, m)
 		}
@@ -79,7 +81,7 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 			sum(toInt64OrZero(SpanAttributes['llm.tokens.total'])) as total_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.tokens.input'])) as total_input_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.tokens.output'])) as total_output_tokens,
-			uniq(SpanAttributes['model.requested']) as unique_models,
+			uniq(coalesce(nullIf(SpanAttributes['llm.model'], ''), nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.requested'], ''))) as unique_models,
 			uniq(SpanAttributes['provider']) as unique_providers
 		FROM otel_traces
 		WHERE %s

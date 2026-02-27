@@ -19,6 +19,8 @@ type SQLWriter struct {
 
 func NewSQLWriter(conn *Conn, d dialect.Dialect) *SQLWriter { return &SQLWriter{conn: conn, d: d} }
 
+func (w *SQLWriter) Conn() *Conn { return w.conn }
+
 func (w *SQLWriter) Append(ctx context.Context, events ...Event) error {
 	if w.conn == nil || w.conn.RW == nil {
 		return fmt.Errorf("sql writer: missing connection")
@@ -61,8 +63,8 @@ func (w *SQLWriter) Append(ctx context.Context, events ...Event) error {
 				}
 			}
 			// Pass string(e.Payload) so ClickHouse stores proper UTF-8 strings;
-		// []byte is stored as binary which breaks JSONExtractString queries.
-		if _, err := tx.ExecContext(ctx, insert, tenantID, e.Stream, e.ID, e.Type, string(e.Payload), e.CreatedAt, payloadSize, payloadHash, blobID); err != nil {
+			// []byte is stored as binary which breaks JSONExtractString queries.
+			if _, err := tx.ExecContext(ctx, insert, tenantID, e.Stream, e.ID, e.Type, string(e.Payload), e.CreatedAt, payloadSize, payloadHash, blobID); err != nil {
 				return err
 			}
 		default:

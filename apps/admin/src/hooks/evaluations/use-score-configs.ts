@@ -4,9 +4,11 @@ import {
     createScoreConfig,
     updateScoreConfig,
     deleteScoreConfig,
+    listBuiltinMetrics,
     type CreateScoreConfigParams,
     type UpdateScoreConfigParams,
     type ScoreConfig,
+    type BuiltinMetric,
 } from '@/server/datasets'
 import { useSession } from '@/hooks/auth'
 
@@ -27,7 +29,6 @@ export function useScoreConfigs(): UseQueryResult<ScoreConfig[], Error> {
         },
         enabled: !!orgId,
         refetchOnWindowFocus: false,
-        staleTime: 30_000,
     })
 }
 
@@ -36,7 +37,9 @@ export function useCreateScoreConfig(): UseMutationResult<unknown, Error, Omit<C
     const orgId = useOrganizationId()
     return useMutation({
         mutationFn: (params) => createScoreConfig({ ...params, tenantId: orgId }),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: SCORE_CONFIGS_KEY }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SCORE_CONFIGS_KEY, refetchType: 'all' })
+        },
     })
 }
 
@@ -45,7 +48,22 @@ export function useUpdateScoreConfig(): UseMutationResult<unknown, Error, Omit<U
     const orgId = useOrganizationId()
     return useMutation({
         mutationFn: (params) => updateScoreConfig({ ...params, tenantId: orgId }),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: SCORE_CONFIGS_KEY }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SCORE_CONFIGS_KEY, refetchType: 'all' })
+        },
+    })
+}
+
+const EMPTY_METRICS: BuiltinMetric[] = []
+
+export function useBuiltinMetrics(): UseQueryResult<BuiltinMetric[], Error> {
+    return useQuery({
+        queryKey: ['builtin-metrics'],
+        queryFn: async () => {
+            const response = await listBuiltinMetrics()
+            return response.metrics ?? EMPTY_METRICS
+        },
+        staleTime: Infinity,
     })
 }
 
@@ -54,6 +72,8 @@ export function useDeleteScoreConfig(): UseMutationResult<unknown, Error, string
     const orgId = useOrganizationId()
     return useMutation({
         mutationFn: (id: string) => deleteScoreConfig(id, orgId),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: SCORE_CONFIGS_KEY }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: SCORE_CONFIGS_KEY, refetchType: 'all' })
+        },
     })
 }

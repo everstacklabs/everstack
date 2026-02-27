@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
 )
 
 const defaultTenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
@@ -188,17 +188,17 @@ func (h *DatasetsCommandHandler) handleCreateDatasetItem(ctx context.Context, cm
 
 	payload := map[string]interface{}{
 		"id":                    uuid.New().String(),
-		"dataset_id":           cmd.DatasetID,
-		"tenant_id":            tenantID,
-		"input":                cmd.Input,
-		"expected_output":      cmd.ExpectedOutput,
-		"metadata":             cmd.Metadata,
-		"source_trace_id":      cmd.SourceTraceID,
+		"dataset_id":            cmd.DatasetID,
+		"tenant_id":             tenantID,
+		"input":                 cmd.Input,
+		"expected_output":       cmd.ExpectedOutput,
+		"metadata":              cmd.Metadata,
+		"source_trace_id":       cmd.SourceTraceID,
 		"source_observation_id": cmd.SourceObservationID,
-		"status":               "active",
-		"created_at":           now.Format(time.RFC3339),
-		"updated_at":           now.Format(time.RFC3339),
-		"correlation_id":       correlationID,
+		"status":                "active",
+		"created_at":            now.Format(time.RFC3339),
+		"updated_at":            now.Format(time.RFC3339),
+		"correlation_id":        correlationID,
 	}
 
 	data, _ := json.Marshal(payload)
@@ -231,17 +231,17 @@ func (h *DatasetsCommandHandler) handleCreateDatasetItemBatch(ctx context.Contex
 	for _, item := range cmd.Items {
 		payload := map[string]interface{}{
 			"id":                    uuid.New().String(),
-			"dataset_id":           cmd.DatasetID,
-			"tenant_id":            tenantID,
-			"input":                item.Input,
-			"expected_output":      item.ExpectedOutput,
-			"metadata":             item.Metadata,
-			"source_trace_id":      item.SourceTraceID,
+			"dataset_id":            cmd.DatasetID,
+			"tenant_id":             tenantID,
+			"input":                 item.Input,
+			"expected_output":       item.ExpectedOutput,
+			"metadata":              item.Metadata,
+			"source_trace_id":       item.SourceTraceID,
 			"source_observation_id": item.SourceObservationID,
-			"status":               "active",
-			"created_at":           now.Format(time.RFC3339),
-			"updated_at":           now.Format(time.RFC3339),
-			"correlation_id":       correlationID,
+			"status":                "active",
+			"created_at":            now.Format(time.RFC3339),
+			"updated_at":            now.Format(time.RFC3339),
+			"correlation_id":        correlationID,
 		}
 
 		data, _ := json.Marshal(payload)
@@ -350,17 +350,20 @@ func (h *DatasetsCommandHandler) handleCreateScoreConfig(ctx context.Context, cm
 	).Debug("processing score config create command")
 
 	payload := map[string]interface{}{
-		"id":             uuid.New().String(),
-		"tenant_id":      tenantID,
-		"name":           cmd.Name,
-		"data_type":      strings.ToUpper(cmd.DataType),
-		"description":    cmd.Description,
-		"eval_prompt":    cmd.EvalPrompt,
-		"eval_model":     cmd.EvalModel,
-		"is_archived":    false,
-		"created_at":     now.Format(time.RFC3339),
-		"updated_at":     now.Format(time.RFC3339),
-		"correlation_id": correlationID,
+		"id":              uuid.New().String(),
+		"tenant_id":       tenantID,
+		"name":            cmd.Name,
+		"data_type":       strings.ToUpper(cmd.DataType),
+		"description":     cmd.Description,
+		"eval_prompt":     cmd.EvalPrompt,
+		"eval_model":      cmd.EvalModel,
+		"scorer_code":     cmd.ScorerCode,
+		"scorer_language": cmd.ScorerLanguage,
+		"use_sandbox":     cmd.UseSandbox,
+		"is_archived":     false,
+		"created_at":      now.Format(time.RFC3339),
+		"updated_at":      now.Format(time.RFC3339),
+		"correlation_id":  correlationID,
 	}
 	if cmd.MinValue != nil {
 		payload["min_value"] = *cmd.MinValue
@@ -427,6 +430,15 @@ func (h *DatasetsCommandHandler) handleUpdateScoreConfig(ctx context.Context, cm
 	if cmd.IsArchived != nil {
 		payload["is_archived"] = *cmd.IsArchived
 	}
+	if cmd.ScorerCode != nil {
+		payload["scorer_code"] = *cmd.ScorerCode
+	}
+	if cmd.ScorerLanguage != nil {
+		payload["scorer_language"] = *cmd.ScorerLanguage
+	}
+	if cmd.UseSandbox != nil {
+		payload["use_sandbox"] = *cmd.UseSandbox
+	}
 
 	data, _ := json.Marshal(payload)
 	return []database.Event{{
@@ -476,7 +488,7 @@ type EvalCommandHandler struct{}
 func NewEvalCommandHandler() *EvalCommandHandler { return &EvalCommandHandler{} }
 
 func (h *EvalCommandHandler) CommandType() string {
-	return "CreateEvalRun|CancelEvalRun"
+	return "CreateEvalRun|CancelEvalRun|DeleteEvalRun"
 }
 
 func (h *EvalCommandHandler) Handle(ctx context.Context, cmd commands.Command) ([]database.Event, error) {
@@ -485,6 +497,8 @@ func (h *EvalCommandHandler) Handle(ctx context.Context, cmd commands.Command) (
 		return h.handleCreateEvalRun(ctx, c)
 	case *CancelEvalRunCommand:
 		return h.handleCancelEvalRun(ctx, c)
+	case *DeleteEvalRunCommand:
+		return h.handleDeleteEvalRun(ctx, c)
 	default:
 		return nil, fmt.Errorf("unsupported command type")
 	}
@@ -507,23 +521,23 @@ func (h *EvalCommandHandler) handleCreateEvalRun(ctx context.Context, cmd *Creat
 	).Debug("processing eval run create command")
 
 	payload := map[string]interface{}{
-		"id":               uuid.New().String(),
-		"tenant_id":        tenantID,
-		"dataset_id":       cmd.DatasetID,
-		"name":             cmd.Name,
-		"description":      cmd.Description,
-		"status":           "pending",
-		"eval_target_type": cmd.EvalTargetType,
-		"eval_target_id":   cmd.EvalTargetID,
-		"eval_config":      cmd.EvalConfig,
+		"id":                cmd.ID,
+		"tenant_id":         tenantID,
+		"dataset_id":        cmd.DatasetID,
+		"name":              cmd.Name,
+		"description":       cmd.Description,
+		"status":            "pending",
+		"eval_target_type":  cmd.EvalTargetType,
+		"eval_target_id":    cmd.EvalTargetID,
+		"eval_config":       cmd.EvalConfig,
 		"scorer_config_ids": cmd.ScorerConfigIDs,
-		"total_items":      0,
-		"completed_items":  0,
-		"failed_items":     0,
-		"score_summary":    map[string]interface{}{},
-		"created_at":       now.Format(time.RFC3339),
-		"updated_at":       now.Format(time.RFC3339),
-		"correlation_id":   correlationID,
+		"total_items":       0,
+		"completed_items":   0,
+		"failed_items":      0,
+		"score_summary":     map[string]interface{}{},
+		"created_at":        now.Format(time.RFC3339),
+		"updated_at":        now.Format(time.RFC3339),
+		"correlation_id":    correlationID,
 	}
 
 	data, _ := json.Marshal(payload)
@@ -563,6 +577,38 @@ func (h *EvalCommandHandler) handleCancelEvalRun(ctx context.Context, cmd *Cance
 	return []database.Event{{
 		ID:        uuid.New().String(),
 		Type:      "eval_run.cancelled",
+		Stream:    "eval_runs",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
+}
+
+func (h *EvalCommandHandler) handleDeleteEvalRun(ctx context.Context, cmd *DeleteEvalRunCommand) ([]database.Event, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, err
+	}
+	correlationID := correlation.GetCorrelationID(ctx)
+	now := time.Now()
+	tenantID := resolveTenantID(cmd.TenantID)
+
+	logger.WithFields(
+		"command_id", cmd.ID,
+		"eval_run_id", cmd.EvalRunID,
+		"tenant_id", tenantID,
+		"correlation_id", correlationID,
+	).Debug("processing eval run delete command")
+
+	payload := map[string]interface{}{
+		"id":             cmd.EvalRunID,
+		"tenant_id":      tenantID,
+		"deleted_at":     now.Format(time.RFC3339),
+		"correlation_id": correlationID,
+	}
+
+	data, _ := json.Marshal(payload)
+	return []database.Event{{
+		ID:        uuid.New().String(),
+		Type:      "eval_run.deleted",
 		Stream:    "eval_runs",
 		Payload:   data,
 		CreatedAt: now.Unix(),

@@ -19,7 +19,7 @@ import { HandleNodePicker } from './handle-node-picker'
 
 // Context to share ReactFlow instance with palette
 import { createContext, useContext } from 'react'
-export const ReactFlowInstanceContext = createContext<React.MutableRefObject<ReactFlowInstance<StudioNode, StudioEdge> | null> | null>(null)
+export const ReactFlowInstanceContext = createContext<React.RefObject<ReactFlowInstance<StudioNode, StudioEdge> | null> | null>(null)
 
 export function StudioCanvas() {
     const reactFlowWrapper = useRef<HTMLDivElement>(null)

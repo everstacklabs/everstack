@@ -6,23 +6,53 @@ import { getNextItem, skipItem } from '@/server/annotations'
 import { useSession } from '@/hooks/auth'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
-import { Icon } from '@iconify/react'
+import { Loader, Button } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
+import { Clock, CheckCircle, SkipForward, ClipboardList } from 'lucide-react'
 
 const {
-    Button,
     Card,
-    CardHeader,
-    CardTitle,
     CardContent,
     Input,
     Label,
-    Badge,
     Textarea,
 } = ui
 
 export const Route = createFileRoute('/evaluations/annotation-queues_/$queueId_/annotate')({
     component: AnnotateWorkspacePage,
 })
+
+function MetricCard({
+    icon,
+    label,
+    value,
+}: {
+    icon: React.ReactNode
+    label: string
+    value: React.ReactNode
+}) {
+    return (
+        <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
+            <CardContent>
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
+                            <div className="text-brand-secondary-300">{icon}</div>
+                        </div>
+                        <div className="min-w-0">
+                            <div className="text-xs text-white uppercase tracking-wide truncate">
+                                {label}
+                            </div>
+                        </div>
+                    </div>
+                    <div className="text-sm font-semibold text-white">
+                        {value}
+                    </div>
+                </div>
+            </CardContent>
+        </Card>
+    )
+}
 
 function AnnotateWorkspacePage() {
     const { queueId } = Route.useParams()
@@ -93,79 +123,88 @@ function AnnotateWorkspacePage() {
     const queueScoreConfigIds = (queue as any)?.scoreConfigIds ?? []
     const relevantConfigs = scoreConfigs?.filter((sc: any) => queueScoreConfigIds.includes(sc.id)) ?? []
 
+    const totalItems = (stats as any)?.totalItems ?? 0
+    const pendingItems = (stats as any)?.pendingItems ?? 0
+    const completedItems = (stats as any)?.completedItems ?? 0
+    const skippedItems = (stats as any)?.skippedItems ?? 0
+
     return (
-        <div className="flex flex-col h-full">
-            {/* Top bar */}
-            <div className="border-b border-zinc-800 px-4 py-3 flex items-center justify-between bg-zinc-950">
-                <div className="flex items-center gap-3">
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => navigate({ to: '/evaluations/annotation-queues/$queueId', params: { queueId } })}
-                        className="text-zinc-400 hover:text-white"
-                    >
-                        <Icon icon="lucide:arrow-left" className="h-4 w-4 mr-1" />
-                        Back to Queue
-                    </Button>
-                    <span className="text-white font-semibold">{(queue as any)?.name ?? 'Annotate'}</span>
+        <div className="flex flex-col h-full w-full overflow-hidden">
+            {/* Stats bar */}
+            <div className="flex-shrink-0 p-3 pb-0">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                    <MetricCard
+                        icon={<ClipboardList className="h-4 w-4" />}
+                        label="Total"
+                        value={totalItems}
+                    />
+                    <MetricCard
+                        icon={<Clock className="h-4 w-4" />}
+                        label="Remaining"
+                        value={pendingItems}
+                    />
+                    <MetricCard
+                        icon={<CheckCircle className="h-4 w-4" />}
+                        label="Completed"
+                        value={completedItems}
+                    />
+                    <MetricCard
+                        icon={<SkipForward className="h-4 w-4" />}
+                        label="Skipped"
+                        value={skippedItems}
+                    />
                 </div>
-                {stats && (
-                    <div className="flex items-center gap-3">
-                        <Badge variant="secondary" className="bg-yellow-500/20 text-yellow-400">
-                            {(stats as any).pendingItems ?? 0} remaining
-                        </Badge>
-                        <Badge variant="secondary" className="bg-emerald-500/20 text-emerald-400">
-                            {(stats as any).completedItems ?? 0} completed
-                        </Badge>
-                    </div>
-                )}
             </div>
 
             {/* Main workspace */}
-            <div className="flex-1 flex overflow-hidden">
+            <div className="flex-1 flex min-h-0 overflow-hidden">
                 {/* Left panel: Trace viewer */}
-                <div className="flex-1 border-r border-zinc-800 overflow-auto p-6">
+                <div className="flex-1 border-r border-brand-main-600 overflow-auto p-4">
                     {loadingNext ? (
-                        <div className="flex items-center justify-center h-full text-zinc-400">
-                            Loading next item...
+                        <div className="flex items-center justify-center h-full">
+                            <Loader loaderText="Loading next item..." />
                         </div>
                     ) : !currentItem ? (
-                        <div className="flex flex-col items-center justify-center h-full text-zinc-500 gap-4">
-                            <Icon icon="lucide:check-circle" className="h-12 w-12 text-emerald-500" />
-                            <p className="text-lg">All items have been annotated!</p>
+                        <div className="flex flex-col items-center justify-center h-full gap-4">
+                            <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-2">
+                                <Iconify.Icon icon="heroicons:check-circle" className="size-10 text-brand-secondary-700" />
+                            </span>
+                            <h3 className="text-lg font-medium text-white">All items annotated!</h3>
+                            <p className="text-sm text-white/60 text-center">
+                                There are no more pending items in this queue.
+                            </p>
                             <Button
                                 variant="outline"
-                                className="border-zinc-700 text-zinc-300"
+                                className="border-brand-main-600 text-brand-main-100 hover:text-white"
                                 onClick={() => navigate({ to: '/evaluations/annotation-queues/$queueId', params: { queueId } })}
                             >
                                 Back to Queue
                             </Button>
                         </div>
                     ) : (
-                        <div className="space-y-4">
-                            <div className="flex items-center gap-2 text-sm text-zinc-500">
-                                <span>Trace ID:</span>
-                                <span className="font-mono text-zinc-300">{currentItem.traceId}</span>
-                            </div>
-                            {currentItem.observationId && (
-                                <div className="flex items-center gap-2 text-sm text-zinc-500">
-                                    <span>Observation ID:</span>
-                                    <span className="font-mono text-zinc-300">{currentItem.observationId}</span>
+                        <div className="space-y-3">
+                            <div className="flex items-center gap-4 text-xs">
+                                <div className="flex items-center gap-1.5">
+                                    <span className="text-white/40">Trace ID</span>
+                                    <span className="font-mono text-white">{currentItem.traceId}</span>
                                 </div>
-                            )}
+                                {currentItem.observationId && (
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="text-white/40">Observation</span>
+                                        <span className="font-mono text-white">{currentItem.observationId}</span>
+                                    </div>
+                                )}
+                            </div>
 
-                            <Card className="border-zinc-800 bg-zinc-900">
-                                <CardHeader>
-                                    <CardTitle className="text-white text-sm">Trace Content</CardTitle>
-                                </CardHeader>
+                            <Card className="border-brand-main-600 bg-brand-main-900/50">
                                 <CardContent>
-                                    <div className="bg-zinc-950 rounded p-4 border border-zinc-800 min-h-[300px]">
-                                        <p className="text-zinc-500 text-sm italic">
+                                    <div className="bg-brand-main-950 rounded p-4 border border-brand-main-600 min-h-[300px]">
+                                        <p className="text-white/40 text-sm italic">
                                             Trace viewer will be integrated here. The trace data for {currentItem.traceId} would be displayed,
                                             showing the full request/response, model used, and any observations.
                                         </p>
                                         {currentItem.metadata && (
-                                            <pre className="mt-4 text-xs text-zinc-400 font-mono overflow-auto">
+                                            <pre className="mt-4 text-xs text-white/60 font-mono overflow-auto">
                                                 {JSON.stringify(currentItem.metadata, null, 2)}
                                             </pre>
                                         )}
@@ -177,19 +216,19 @@ function AnnotateWorkspacePage() {
                 </div>
 
                 {/* Right panel: Score form */}
-                <div className="w-[400px] overflow-auto p-6 bg-zinc-950/50">
+                <div className="w-[380px] overflow-auto p-4 bg-brand-main-950/50">
                     {currentItem && (
-                        <div className="space-y-6">
-                            <h3 className="text-white font-semibold">Scores</h3>
+                        <div className="space-y-5">
+                            <h3 className="text-white text-sm font-medium uppercase tracking-wide">Scores</h3>
 
                             {relevantConfigs.length === 0 ? (
-                                <p className="text-zinc-500 text-sm">No score configs assigned to this queue.</p>
+                                <p className="text-white/40 text-sm">No score configs assigned to this queue.</p>
                             ) : (
                                 relevantConfigs.map((config: any) => (
                                     <div key={config.id} className="space-y-2">
-                                        <Label className="text-zinc-200">{config.name}</Label>
+                                        <Label className="text-brand-main-100">{config.name}</Label>
                                         {config.description && (
-                                            <p className="text-zinc-500 text-xs">{config.description}</p>
+                                            <p className="text-white/40 text-xs">{config.description}</p>
                                         )}
 
                                         {config.dataType === 'boolean' ? (
@@ -198,7 +237,9 @@ function AnnotateWorkspacePage() {
                                                     type="button"
                                                     size="sm"
                                                     variant={scores[config.id] === 1 ? 'default' : 'outline'}
-                                                    className={scores[config.id] === 1 ? 'bg-emerald-600' : 'border-zinc-700 text-zinc-300'}
+                                                    className={scores[config.id] === 1
+                                                        ? 'bg-emerald-600 hover:bg-emerald-500'
+                                                        : 'border-brand-main-600 text-brand-main-100 hover:text-white'}
                                                     onClick={() => handleScoreChange(config.id, 1)}
                                                 >
                                                     Yes
@@ -207,7 +248,9 @@ function AnnotateWorkspacePage() {
                                                     type="button"
                                                     size="sm"
                                                     variant={scores[config.id] === 0 ? 'default' : 'outline'}
-                                                    className={scores[config.id] === 0 ? 'bg-red-600' : 'border-zinc-700 text-zinc-300'}
+                                                    className={scores[config.id] === 0
+                                                        ? 'bg-red-600 hover:bg-red-500'
+                                                        : 'border-brand-main-600 text-brand-main-100 hover:text-white'}
                                                     onClick={() => handleScoreChange(config.id, 0)}
                                                 >
                                                     No
@@ -222,7 +265,7 @@ function AnnotateWorkspacePage() {
                                                 value={scores[config.id] ?? ''}
                                                 onChange={(e) => handleScoreChange(config.id, Number(e.target.value))}
                                                 placeholder={`${config.minValue ?? 0} - ${config.maxValue ?? 1}`}
-                                                className="border-zinc-700 bg-zinc-900 text-white w-full"
+                                                className="border-brand-main-700 bg-brand-main-900/60 text-white w-full"
                                             />
                                         )}
                                     </div>
@@ -230,27 +273,27 @@ function AnnotateWorkspacePage() {
                             )}
 
                             <div className="space-y-2">
-                                <Label className="text-zinc-200">Comment (optional)</Label>
+                                <Label className="text-brand-main-100">Comment (optional)</Label>
                                 <Textarea
                                     value={comment}
                                     onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setComment(e.target.value)}
                                     rows={3}
                                     placeholder="Any additional notes..."
-                                    className="border-zinc-700 bg-zinc-900 text-white"
+                                    className="border-brand-main-700 bg-brand-main-900/60 text-white"
                                 />
                             </div>
 
-                            <div className="flex gap-2 pt-4">
+                            <div className="flex gap-2 pt-2">
                                 <Button
                                     variant="outline"
-                                    className="flex-1 border-zinc-700 text-zinc-300"
+                                    className="flex-1 border-brand-main-600 text-brand-main-100 hover:text-white"
                                     onClick={handleSkip}
                                     disabled={isSkipping}
                                 >
                                     {isSkipping ? 'Skipping...' : 'Skip'}
                                 </Button>
                                 <Button
-                                    className="flex-1 bg-emerald-600 hover:bg-emerald-500"
+                                    className="flex-1"
                                     onClick={handleSubmit}
                                     disabled={submitMutation.isPending}
                                 >

@@ -2,7 +2,9 @@ package v1
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"time"
 
 	"connectrpc.com/connect"
 	annotationscmd "github.com/everstacklabs/everstack/internal/commands/handlers/annotations"
@@ -11,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/utils"
 	"github.com/everstacklabs/everstack/internal/query"
 	annotationsquery "github.com/everstacklabs/everstack/internal/query/handlers/annotations"
+	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	annotationspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/annotations/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -454,9 +457,115 @@ func (s *Server) GetQueueStats(ctx context.Context, req *connect.Request[annotat
 }
 
 func (s *Server) PopulateFromTraces(ctx context.Context, req *connect.Request[annotationspb.PopulateFromTracesRequest]) (*connect.Response[annotationspb.PopulateFromTracesResponse], error) {
-	// PopulateFromTraces is a convenience RPC that would query traces and bulk-add items.
-	// For now, return an unimplemented error so callers know it exists but isn't wired yet.
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("PopulateFromTraces not yet implemented"))
+	sys, err := s.getSys(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	userID := contextkeys.GetUserID(ctx)
+
+	// Parse optional trace filter JSON
+	var filter traceFilterCriteria
+	if req.Msg.TraceFilter != nil && *req.Msg.TraceFilter != "" {
+		if err := json.Unmarshal([]byte(*req.Msg.TraceFilter), &filter); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid trace_filter JSON"))
+		}
+	}
+
+	// Determine max items (default 100, cap at 1000)
+	maxItems := int32(100)
+	if req.Msg.MaxItems != nil && *req.Msg.MaxItems > 0 {
+		maxItems = *req.Msg.MaxItems
+		if maxItems > 1000 {
+			maxItems = 1000
+		}
+	}
+
+	// Parse time filters
+	var startTime, endTime time.Time
+	if filter.StartTime != "" {
+		if t, err := time.Parse(time.RFC3339, filter.StartTime); err == nil {
+			startTime = t
+		}
+	}
+	if filter.EndTime != "" {
+		if t, err := time.Parse(time.RFC3339, filter.EndTime); err == nil {
+			endTime = t
+		}
+	}
+
+	// Build ListTracesQuery
+	listQuery := traceshandler.NewListTracesQuery(
+		tenantID,
+		startTime,
+		endTime,
+		filter.Model,
+		filter.Provider,
+		filter.StatusCode,
+		"",  // correlationID
+		"",  // userID (query user, not filter)
+		"",  // traceID
+	)
+	listQuery.Limit = int(maxItems)
+	listQuery.FilterUserID = filter.UserID
+	listQuery.FilterSessionID = filter.SessionID
+	listQuery.Environment = filter.Environment
+	listQuery.Tags = filter.Tags
+
+	// Execute trace query
+	res, err := sys.QueryBus.Execute(ctx, listQuery)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	// Unwrap result
+	var traces []query.TraceReadModel
+	if res != nil {
+		var data interface{} = res
+		if resp, ok := res.(*query.Response); ok {
+			data = resp.Data
+		}
+		if list, ok := data.([]query.TraceReadModel); ok {
+			traces = list
+		}
+	}
+
+	if len(traces) == 0 {
+		return connect.NewResponse(&annotationspb.PopulateFromTracesResponse{
+			AddedCount: 0,
+		}), nil
+	}
+
+	// Build batch items from traces
+	items := make([]annotationscmd.BatchItem, 0, len(traces))
+	for _, t := range traces {
+		items = append(items, annotationscmd.BatchItem{
+			TraceID: t.TraceID,
+		})
+	}
+
+	// Dispatch batch add command
+	cmd := annotationscmd.NewAddItemsToQueueBatchCommand(tenantID, req.Msg.GetQueueId(), items, userID, "")
+	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	return connect.NewResponse(&annotationspb.PopulateFromTracesResponse{
+		AddedCount: int32(len(items)),
+	}), nil
+}
+
+type traceFilterCriteria struct {
+	Model      string   `json:"model,omitempty"`
+	Provider   string   `json:"provider,omitempty"`
+	StatusCode string   `json:"status_code,omitempty"`
+	Environment string  `json:"environment,omitempty"`
+	UserID     string   `json:"user_id,omitempty"`
+	SessionID  string   `json:"session_id,omitempty"`
+	Tags       []string `json:"tags,omitempty"`
+	StartTime  string   `json:"start_time,omitempty"`
+	EndTime    string   `json:"end_time,omitempty"`
 }
 
 // ---------------------------------------------------------------------------

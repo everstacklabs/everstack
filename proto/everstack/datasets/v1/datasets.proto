@@ -50,6 +50,9 @@ message ScoreConfig {
   bool is_archived = 11;
   google.protobuf.Timestamp created_at = 12;
   google.protobuf.Timestamp updated_at = 13;
+  string scorer_code = 14;
+  string scorer_language = 15;  // "python", "javascript", "typescript"
+  bool use_sandbox = 16;
 }
 
 // EvalRun represents an evaluation run against a dataset
@@ -74,6 +77,17 @@ message EvalRun {
   google.protobuf.Timestamp updated_at = 18;
 }
 
+// RetryEvalRunRequest restarts an eval run, optionally retrying all items.
+message RetryEvalRunRequest {
+  string tenant_id = 1;
+  string id = 2;
+  bool retry_all = 3; // true = reset all items, false = reset only failed
+}
+
+message RetryEvalRunResponse {
+  EvalRun eval_run = 1;
+}
+
 // EvalRunItem represents a single item result within an eval run
 message EvalRunItem {
   string id = 1;
@@ -90,6 +104,8 @@ message EvalRunItem {
   google.protobuf.Struct scores = 12;
   google.protobuf.Timestamp created_at = 13;
   google.protobuf.Timestamp updated_at = 14;
+  google.protobuf.Struct input = 15;
+  google.protobuf.Struct expected_output = 16;
 }
 
 // --- Dataset CRUD ---
@@ -230,6 +246,9 @@ message CreateScoreConfigRequest {
   optional google.protobuf.Struct categories = 7;
   optional string eval_prompt = 8;
   optional string eval_model = 9;
+  optional string scorer_code = 10;
+  optional string scorer_language = 11;
+  optional bool use_sandbox = 12;
 }
 
 message CreateScoreConfigResponse {
@@ -267,6 +286,9 @@ message UpdateScoreConfigRequest {
   optional string eval_prompt = 8;
   optional string eval_model = 9;
   optional bool is_archived = 10;
+  optional string scorer_code = 11;
+  optional string scorer_language = 12;
+  optional bool use_sandbox = 13;
 }
 
 message UpdateScoreConfigResponse {
@@ -281,6 +303,24 @@ message DeleteScoreConfigRequest {
 message DeleteScoreConfigResponse {
   bool success = 1;
   string message = 2;
+}
+
+// --- Built-in Metrics ---
+
+message BuiltinMetric {
+  string key = 1;
+  string name = 2;
+  string description = 3;
+  string data_type = 4;
+  string eval_prompt = 5;
+  double min_value = 6;
+  double max_value = 7;
+  string category = 8;
+}
+
+message ListBuiltinMetricsRequest {}
+message ListBuiltinMetricsResponse {
+  repeated BuiltinMetric metrics = 1;
 }
 
 // --- EvalRun operations ---
@@ -329,6 +369,16 @@ message CancelEvalRunRequest {
 
 message CancelEvalRunResponse {
   EvalRun eval_run = 1;
+}
+
+message DeleteEvalRunRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message DeleteEvalRunResponse {
+  bool success = 1;
+  string message = 2;
 }
 
 message GetEvalRunItemsRequest {

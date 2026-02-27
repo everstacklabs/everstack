@@ -18,6 +18,8 @@ type ProjectionManager struct {
 	bus *InMemoryEventBus
 }
 
+func (pm *ProjectionManager) DB() *sqlx.DB { return pm.db }
+
 // NewProjectionManager creates a new projection manager.
 func NewProjectionManager(db *sqlx.DB, bus *InMemoryEventBus) *ProjectionManager {
 	return &ProjectionManager{
@@ -319,6 +321,9 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 	if err := pm.bus.Subscribe("eval-run-cancelled-projection", "eval_run.cancelled", "eval_runs", pm.handleEvalRunCancelled); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("eval-run-deleted-projection", "eval_run.deleted", "eval_runs", pm.handleEvalRunDeleted); err != nil {
 		return err
 	}
 
@@ -1765,13 +1770,18 @@ func (pm *ProjectionManager) handleScoreConfigCreated(ctx context.Context, event
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO score_configs (
 			id, tenant_id, name, data_type, description, min_value, max_value,
-			categories, eval_prompt, eval_model, is_archived, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, $13::timestamptz)
+			categories, eval_prompt, eval_model, is_archived,
+			scorer_code, scorer_language, use_sandbox,
+			created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16::timestamptz)
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, data_type=EXCLUDED.data_type, description=EXCLUDED.description,
 			min_value=EXCLUDED.min_value, max_value=EXCLUDED.max_value,
 			categories=EXCLUDED.categories, eval_prompt=EXCLUDED.eval_prompt,
-			eval_model=EXCLUDED.eval_model, updated_at=EXCLUDED.updated_at
+			eval_model=EXCLUDED.eval_model,
+			scorer_code=EXCLUDED.scorer_code, scorer_language=EXCLUDED.scorer_language,
+			use_sandbox=EXCLUDED.use_sandbox,
+			updated_at=EXCLUDED.updated_at
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payload["data_type"],
 		payloadString(payload["description"]),
@@ -1780,6 +1790,9 @@ func (pm *ProjectionManager) handleScoreConfigCreated(ctx context.Context, event
 		payloadString(payload["eval_prompt"]),
 		payloadString(payload["eval_model"]),
 		payloadBool(payload["is_archived"]),
+		payloadString(payload["scorer_code"]),
+		payloadString(payload["scorer_language"]),
+		payloadBool(payload["use_sandbox"]),
 		payload["created_at"], payload["updated_at"],
 	)
 	return err
@@ -1798,7 +1811,7 @@ func (pm *ProjectionManager) handleScoreConfigUpdated(ctx context.Context, event
 	args := []interface{}{payload["id"], payload["updated_at"]}
 	argIndex := 3
 
-	for _, field := range []string{"name", "description", "eval_prompt", "eval_model"} {
+	for _, field := range []string{"name", "description", "eval_prompt", "eval_model", "scorer_code", "scorer_language"} {
 		if v, ok := payload[field]; ok {
 			setClauses = append(setClauses, fmt.Sprintf("%s = $%d", field, argIndex))
 			args = append(args, v)
@@ -1823,6 +1836,11 @@ func (pm *ProjectionManager) handleScoreConfigUpdated(ctx context.Context, event
 	if ia, ok := payload["is_archived"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("is_archived = $%d", argIndex))
 		args = append(args, ia)
+		argIndex++
+	}
+	if us, ok := payload["use_sandbox"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("use_sandbox = $%d", argIndex))
+		args = append(args, us)
 		argIndex++
 	}
 
@@ -1893,6 +1911,21 @@ func (pm *ProjectionManager) handleEvalRunCancelled(ctx context.Context, event E
 		"UPDATE eval_runs SET status = $2, updated_at = $3::timestamptz WHERE id = $1",
 		payload["id"], payload["status"], payload["updated_at"],
 	)
+	return err
+}
+
+func (pm *ProjectionManager) handleEvalRunDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal eval_run.deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	// Delete eval run items first, then the run itself
+	_, _ = pm.db.ExecContext(ctx, "DELETE FROM eval_run_items WHERE eval_run_id = $1", payload["id"])
+	_, err := pm.db.ExecContext(ctx, "DELETE FROM eval_runs WHERE id = $1", payload["id"])
 	return err
 }
 

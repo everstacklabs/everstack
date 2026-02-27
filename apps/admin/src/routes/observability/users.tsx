@@ -1,17 +1,11 @@
+import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceUsers } from '@/hooks/observability/use-users'
-import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
-type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
+import { Loader } from '@everstack/ui/components'
+import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 
-const {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} = ui
+type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
 
 export const Route = createFileRoute('/observability/users')({
     component: UsersPage,
@@ -30,9 +24,87 @@ function UsersPage() {
 
     const users = data?.users ?? []
 
+    const columns: ColumnConfig<any>[] = useMemo(() => [
+        {
+            id: 'userId',
+            header: 'User ID',
+            width: 220,
+            minWidth: 140,
+            render: (u: any) => (
+                <span className="truncate font-mono font-medium text-brand-secondary-100 text-xs">
+                    {u.userId?.length > 24 ? `${u.userId.substring(0, 24)}...` : u.userId}
+                </span>
+            ),
+        },
+        {
+            id: 'sessions',
+            header: 'Sessions',
+            width: 90,
+            minWidth: 60,
+            render: (u: any) => (
+                <span className="text-xs text-brand-main-100">{u.sessionCount}</span>
+            ),
+        },
+        {
+            id: 'traces',
+            header: 'Traces',
+            width: 80,
+            minWidth: 60,
+            render: (u: any) => (
+                <span className="text-xs text-brand-main-100">{u.traceCount}</span>
+            ),
+        },
+        {
+            id: 'tokens',
+            header: 'Total Tokens',
+            width: 120,
+            minWidth: 80,
+            render: (u: any) => (
+                <span className="text-xs text-brand-main-100">
+                    {Number(u.totalTokens).toLocaleString()}
+                </span>
+            ),
+        },
+        {
+            id: 'cost',
+            header: 'Cost',
+            width: 90,
+            minWidth: 70,
+            render: (u: any) => (
+                <span className="text-xs text-brand-main-100">${u.totalCost?.toFixed(4) ?? '0.0000'}</span>
+            ),
+        },
+        {
+            id: 'errorRate',
+            header: 'Error Rate',
+            width: 100,
+            minWidth: 80,
+            render: (u: any) => (
+                <span className={`text-xs ${u.errorRate > 0.05 ? 'text-red-400' : 'text-brand-main-100'}`}>
+                    {(u.errorRate * 100).toFixed(1)}%
+                </span>
+            ),
+        },
+        {
+            id: 'lastSeen',
+            header: 'Last Seen',
+            width: 160,
+            minWidth: 140,
+            render: (u: any) => (
+                <span className="truncate text-xs text-brand-main-100">
+                    {tsToDate(u.lastSeen)?.toLocaleString() ?? '-'}
+                </span>
+            ),
+        },
+    ], [])
+
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
-            {users.length === 0 && !isLoading ? (
+            {isLoading ? (
+                <div className="flex-1 flex items-center justify-center text-white/70">
+                    <Loader loaderText="Loading users..." />
+                </div>
+            ) : users.length === 0 ? (
                 <div className="flex flex-col flex-1 items-center justify-center text-white/70 gap-4">
                     <div className="text-center flex flex-col justify-center items-center space-y-2">
                         <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
@@ -45,56 +117,15 @@ function UsersPage() {
                     </div>
                 </div>
             ) : (
-                <div className="flex-1 min-h-0 overflow-y-auto">
-                    <Table>
-                        <TableHeader>
-                            <TableRow className="border-brand-main-800/40">
-                                <TableHead className="text-white/60">User ID</TableHead>
-                                <TableHead className="text-white/60">Sessions</TableHead>
-                                <TableHead className="text-white/60">Traces</TableHead>
-                                <TableHead className="text-white/60">Total Tokens</TableHead>
-                                <TableHead className="text-white/60">Cost</TableHead>
-                                <TableHead className="text-white/60">Error Rate</TableHead>
-                                <TableHead className="text-white/60">Last Seen</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {isLoading ? (
-                                Array.from({ length: 5 }).map((_, i) => (
-                                    <TableRow key={i} className="border-brand-main-800/40">
-                                        {Array.from({ length: 7 }).map((_, j) => (
-                                            <TableCell key={j}>
-                                                <div className="h-4 w-20 bg-brand-main-900/60 rounded animate-pulse" />
-                                            </TableCell>
-                                        ))}
-                                    </TableRow>
-                                ))
-                            ) : (
-                                users.map((user) => (
-                                    <TableRow
-                                        key={user.userId}
-                                        className="border-brand-main-800/40 cursor-pointer hover:bg-brand-main-900/20"
-                                        onClick={() => navigate({ to: '/observability/users/$userId', params: { userId: user.userId } })}
-                                    >
-                                        <TableCell className="text-white font-medium">
-                                            {user.userId.length > 24 ? `${user.userId.substring(0, 24)}...` : user.userId}
-                                        </TableCell>
-                                        <TableCell className="text-white/60">{user.sessionCount}</TableCell>
-                                        <TableCell className="text-white/60">{user.traceCount}</TableCell>
-                                        <TableCell className="text-white/60">{Number(user.totalTokens).toLocaleString()}</TableCell>
-                                        <TableCell className="text-white/60">${user.totalCost?.toFixed(4)}</TableCell>
-                                        <TableCell className={user.errorRate > 0.05 ? 'text-red-400' : 'text-white/60'}>
-                                            {(user.errorRate * 100).toFixed(1)}%
-                                        </TableCell>
-                                        <TableCell className="text-white/60">
-                                            {tsToDate(user.lastSeen)?.toLocaleString() ?? '-'}
-                                        </TableCell>
-                                    </TableRow>
-                                ))
-                            )}
-                        </TableBody>
-                    </Table>
-                </div>
+                <ResponsiveTable
+                    columns={columns}
+                    data={users}
+                    enableResizing={true}
+                    minTableWidth="100%"
+                    emptyMessage="No users found."
+                    onRowClick={(u: any) => navigate({ to: '/observability/users/$userId', params: { userId: u.userId } })}
+                    rowKey={(u: any) => u.userId}
+                />
             )}
         </div>
     )

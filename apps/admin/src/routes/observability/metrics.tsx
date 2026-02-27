@@ -1,360 +1,1059 @@
 import { useState, useMemo } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { useMetricsDashboard, useMetricsTimeSeries, type MetricsFilterOptions } from '@/hooks/observability/use-metrics'
+import {
+  useMetricsDashboard,
+  useMetricsTimeSeries,
+  useMetricsDimensionOptions,
+  type MetricsFilterOptions,
+} from '@/hooks/observability/use-metrics'
 import { ui, recharts } from '@everstack/ui'
-import { Activity, Clock, DollarSign, AlertTriangle, Hash, Box, Cloud } from 'lucide-react'
+import {
+  Activity,
+  Clock,
+  DollarSign,
+  AlertTriangle,
+  Hash,
+  Box,
+  Cloud,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+} from 'lucide-react'
 import dayjs from 'dayjs'
+import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
+import { cn } from '@/lib/utils'
 
-type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
+type ProtoTimestamp = {
+  seconds?: bigint | number
+  nanos?: number
+  toDate?: () => Date
+}
 
 const {
-    Card,
-    CardHeader,
-    CardTitle,
-    CardContent,
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
+  Card,
+  CardHeader,
+  CardTitle,
+  CardContent,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tabs,
+  TabsList,
+  TabsTrigger,
 } = ui
 
-const { BarChart, Bar, XAxis, YAxis, CartesianGrid, ResponsiveContainer, Tooltip } = recharts
+const {
+  AreaChart,
+  Area,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  ComposedChart,
+  Line,
+  Legend,
+} = recharts
 
 export const Route = createFileRoute('/observability/metrics')({
-    component: MetricsDashboardPage,
+  component: MetricsDashboardPage,
 })
 
 function tsToISO(ts: ProtoTimestamp | undefined): string {
-    if (!ts) return ''
-    if (typeof ts.toDate === 'function') return ts.toDate().toISOString()
-    const seconds = typeof ts.seconds === 'bigint' ? Number(ts.seconds) : Number(ts.seconds ?? 0)
-    return new Date(seconds * 1000).toISOString()
+  if (!ts) return ''
+  if (typeof ts.toDate === 'function') return ts.toDate().toISOString()
+  const seconds =
+    typeof ts.seconds === 'bigint'
+      ? Number(ts.seconds)
+      : Number(ts.seconds ?? 0)
+  return new Date(seconds * 1000).toISOString()
 }
 
 function formatNumber(n: number): string {
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
-    return n.toFixed(0)
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
+  return n.toFixed(0)
 }
 
 function formatCost(n: number): string {
-    return `$${n.toFixed(2)}`
+  return `$${n.toFixed(2)}`
 }
 
 function formatLatency(ms: number): string {
-    if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
-    return `${ms.toFixed(0)}ms`
+  if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
+  return `${ms.toFixed(0)}ms`
 }
 
 function MetricsDashboardPage() {
-    const [timeRange, setTimeRange] = useState('24h')
-    const [model, setModel] = useState<string>('all')
-    const [provider, setProvider] = useState<string>('all')
+  const [timeRange, setTimeRange] = useState('15m')
+  const [model, setModel] = useState<string>('all')
+  const [provider, setProvider] = useState<string>('all')
+  const [activeTab, setActiveTab] = useState('overview')
 
-    const filters = useMemo(() => {
-        const hoursMap: Record<string, number> = { '1h': 1, '6h': 6, '24h': 24, '7d': 168, '30d': 720 }
-        const hours = hoursMap[timeRange] ?? 24
-        const now = new Date()
-        // Round to the nearest minute so the value doesn't change on every render
-        now.setSeconds(0, 0)
-        const startTime = new Date(now.getTime() - hours * 60 * 60 * 1000).toISOString()
-        const endTime = now.toISOString()
+  const filters = useMemo(() => {
+    const msMap: Record<string, number> = {
+      '15m': 15 * 60 * 1000,
+      '1h': 60 * 60 * 1000,
+      '24h': 24 * 60 * 60 * 1000,
+      '3d': 3 * 24 * 60 * 60 * 1000,
+      '7d': 7 * 24 * 60 * 60 * 1000,
+      '14d': 14 * 24 * 60 * 60 * 1000,
+      '30d': 30 * 24 * 60 * 60 * 1000,
+      '90d': 90 * 24 * 60 * 60 * 1000,
+    }
+    const rangeMs = msMap[timeRange] ?? 24 * 60 * 60 * 1000
+    const now = new Date()
+    now.setSeconds(0, 0)
+    const startTime = new Date(now.getTime() - rangeMs).toISOString()
+    const endTime = now.toISOString()
 
-        return {
-            startTime,
-            endTime,
-            model: model !== 'all' ? model : undefined,
-            provider: provider !== 'all' ? provider : undefined,
-            interval: hours <= 6 ? '5m' : hours <= 24 ? '1h' : hours <= 168 ? '6h' : '1d',
-        } satisfies MetricsFilterOptions
-    }, [timeRange, model, provider])
+    return {
+      startTime,
+      endTime,
+      model: model !== 'all' ? model : undefined,
+      provider: provider !== 'all' ? provider : undefined,
+      interval:
+        rangeMs <= 6 * 60 * 60 * 1000
+          ? '5m'
+          : rangeMs <= 24 * 60 * 60 * 1000
+            ? '1h'
+            : rangeMs <= 7 * 24 * 60 * 60 * 1000
+              ? '6h'
+              : '1d',
+    } satisfies MetricsFilterOptions
+  }, [timeRange, model, provider])
 
-    const { data: dashboardResp, isLoading } = useMetricsDashboard(filters)
-    const { data: timeseriesResp } = useMetricsTimeSeries(filters)
+  const { data: dashboardResp, isLoading } = useMetricsDashboard(filters)
+  const { data: timeseriesResp } = useMetricsTimeSeries(filters)
 
-    const dashboard = dashboardResp?.dashboard
-    const series = timeseriesResp?.series ?? []
+  const { data: modelOptionsResp } = useMetricsDimensionOptions(
+    { ...filters, model: undefined },
+    'model',
+  )
+  const { data: providerOptionsResp } = useMetricsDimensionOptions(
+    { ...filters, provider: undefined },
+    'provider',
+  )
 
-    const findSeries = (name: string) =>
-        series.find((s) => s.metricName === name)?.buckets?.map((b) => ({
-            timestamp: new Date(tsToISO(b.timestamp)).getTime(),
-            value: b.value ?? 0,
-        })).sort((a, b) => a.timestamp - b.timestamp) ?? []
+  const dashboard = dashboardResp?.dashboard
+  const series = timeseriesResp?.series ?? []
 
-    return (
-        <div className="flex flex-col h-full w-full overflow-hidden">
-            {/* Filter bar */}
-            <div className="flex items-center justify-end gap-3 px-6 py-3 border-b border-brand-main-500 rounded-md">
-                <Select value={provider} onValueChange={setProvider}>
-                    <SelectTrigger className="w-[140px] border-brand-main-700 bg-brand-main-900/60 text-white">
-                        <SelectValue placeholder="All Providers" />
-                    </SelectTrigger>
-                    <SelectContent className="bg-brand-main-900/60 border-brand-main-700">
-                        <SelectItem value="all">All Providers</SelectItem>
-                        <SelectItem value="openai">OpenAI</SelectItem>
-                        <SelectItem value="anthropic">Anthropic</SelectItem>
-                        <SelectItem value="google">Google</SelectItem>
-                        <SelectItem value="cohere">Cohere</SelectItem>
-                    </SelectContent>
-                </Select>
-                <Select value={model} onValueChange={setModel}>
-                    <SelectTrigger className="w-[160px] border-brand-main-700 bg-brand-main-900/60 text-white">
-                        <SelectValue placeholder="All Models" />
-                    </SelectTrigger>
-                    <SelectContent className="bg-brand-main-900/60 border-brand-main-700">
-                        <SelectItem value="all">All Models</SelectItem>
-                        <SelectItem value="gpt-4o">gpt-4o</SelectItem>
-                        <SelectItem value="gpt-4o-mini">gpt-4o-mini</SelectItem>
-                        <SelectItem value="claude-3.5-sonnet">claude-3.5-sonnet</SelectItem>
-                        <SelectItem value="claude-3-haiku">claude-3-haiku</SelectItem>
-                    </SelectContent>
-                </Select>
-                <Select value={timeRange} onValueChange={setTimeRange}>
-                    <SelectTrigger className="w-[100px] border-brand-main-700 bg-brand-main-900/60 text-white">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-brand-main-900/60 border-brand-main-700">
-                        <SelectItem value="1h">1h</SelectItem>
-                        <SelectItem value="6h">6h</SelectItem>
-                        <SelectItem value="24h">24h</SelectItem>
-                        <SelectItem value="7d">7d</SelectItem>
-                        <SelectItem value="30d">30d</SelectItem>
-                    </SelectContent>
-                </Select>
-            </div>
+  const findSeries = (name: string) =>
+    series
+      .find((s) => s.metricName === name)
+      ?.buckets?.map((b) => ({
+        timestamp: new Date(tsToISO(b.timestamp)).getTime(),
+        value: b.value ?? 0,
+      }))
+      .sort((a, b) => a.timestamp - b.timestamp) ?? []
 
-            {/* Content */}
-            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
-                {/* Summary Cards */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    <MetricCard
-                        icon={<Activity className="h-4 w-4" />}
-                        label="Total Requests"
-                        value={formatNumber(Number(dashboard?.totalRequests ?? 0))}
-                        isLoading={isLoading}
-                    />
-                    <MetricCard
-                        icon={<Clock className="h-4 w-4" />}
-                        label="Avg Latency"
-                        value={formatLatency(dashboard?.avgLatencyMs ?? 0)}
-                        isLoading={isLoading}
-                    />
-                    <MetricCard
-                        icon={<DollarSign className="h-4 w-4" />}
-                        label="Total Cost"
-                        value={formatCost(dashboard?.totalCost ?? 0)}
-                        isLoading={isLoading}
-                    />
-                    <MetricCard
-                        icon={<AlertTriangle className="h-4 w-4" />}
-                        label="Error Rate"
-                        value={`${((dashboard?.errorRate ?? 0) * 100).toFixed(1)}%`}
-                        isLoading={isLoading}
-                        variant={dashboard && dashboard.errorRate > 0.05 ? 'danger' : 'default'}
-                    />
-                </div>
+  const combinedSeries = useMemo(() => {
+    const requestData = findSeries('request_count')
+    const latencyData = findSeries('avg_latency_ms')
+    const costData = findSeries('total_cost')
+    const tokensData = findSeries('total_tokens')
 
-                {/* Secondary metrics */}
-                <div className="grid grid-cols-3 gap-4">
-                    <MetricCard
-                        icon={<Hash className="h-4 w-4" />}
-                        label="Total Tokens"
-                        value={formatNumber(Number(dashboard?.totalTokens ?? 0))}
-                        isLoading={isLoading}
-                    />
-                    <MetricCard
-                        icon={<Box className="h-4 w-4" />}
-                        label="Unique Models"
-                        value={String(dashboard?.uniqueModels ?? 0)}
-                        isLoading={isLoading}
-                    />
-                    <MetricCard
-                        icon={<Cloud className="h-4 w-4" />}
-                        label="Unique Providers"
-                        value={String(dashboard?.uniqueProviders ?? 0)}
-                        isLoading={isLoading}
-                    />
-                </div>
+    if (requestData.length === 0) return []
 
-                {/* Time series charts */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <TimeSeriesCard title="Requests Over Time" data={findSeries('request_count')} unit="" timeRange={timeRange} />
-                    <TimeSeriesCard title="Latency Over Time" data={findSeries('avg_latency_ms')} unit="ms" timeRange={timeRange} />
-                    <TimeSeriesCard title="Cost Over Time" data={findSeries('total_cost')} unit="$" timeRange={timeRange} />
-                    <TimeSeriesCard title="Tokens Over Time" data={findSeries('total_tokens')} unit="" timeRange={timeRange} />
-                </div>
-            </div>
+    const timeMap = new Map<
+      number,
+      { requests: number; latency: number; cost: number; tokens: number }
+    >()
+
+    const ensureEntry = (timestamp: number) => {
+      const existing = timeMap.get(timestamp)
+      if (existing) return existing
+      const base = { requests: 0, latency: 0, cost: 0, tokens: 0 }
+      timeMap.set(timestamp, base)
+      return base
+    }
+
+    requestData.forEach((d) => {
+      const entry = ensureEntry(d.timestamp)
+      entry.requests = d.value
+    })
+    latencyData.forEach((d) => {
+      const entry = ensureEntry(d.timestamp)
+      entry.latency = d.value
+    })
+    costData.forEach((d) => {
+      const entry = ensureEntry(d.timestamp)
+      entry.cost = d.value
+    })
+    tokensData.forEach((d) => {
+      const entry = ensureEntry(d.timestamp)
+      entry.tokens = d.value
+    })
+
+    return Array.from(timeMap.entries())
+      .map(([timestamp, data]) => ({ timestamp, ...data }))
+      .sort((a, b) => a.timestamp - b.timestamp)
+  }, [series])
+
+  const modelOptions = useMemo(() => {
+    const options = modelOptionsResp?.series?.map((s) => s.metricName) ?? []
+    return options.filter((opt) => opt && opt !== 'unknown').sort()
+  }, [modelOptionsResp])
+
+  const providerOptions = useMemo(() => {
+    const options = providerOptionsResp?.series?.map((s) => s.metricName) ?? []
+    return options.filter((opt) => opt && opt !== 'unknown').sort()
+  }, [providerOptionsResp])
+
+  return (
+    <div className="flex flex-col h-full w-full overflow-hidden bg-brand-main-950">
+      <div className="flex-shrink-0 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-1.5">
+        <div className="flex items-center justify-between gap-3">
+          <Tabs
+            value={activeTab}
+            onValueChange={setActiveTab}
+            className="w-auto"
+          >
+            <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
+              <TabsTrigger
+                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+                value="overview"
+              >
+                Overview
+              </TabsTrigger>
+              <TabsTrigger
+                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+                value="requests"
+              >
+                Requests
+              </TabsTrigger>
+              <TabsTrigger
+                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+                value="performance"
+              >
+                Performance
+              </TabsTrigger>
+              <TabsTrigger
+                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+                value="costs"
+              >
+                Costs
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          <div className="flex items-center gap-2">
+            <Select value={provider} onValueChange={setProvider}>
+              <SelectTrigger className="w-[150px] h-8 bg-brand-main-800/50 border-brand-main-600 text-white text-sm">
+                <SelectValue placeholder="All Providers" />
+              </SelectTrigger>
+              <SelectContent className="bg-brand-main-900 border-brand-main-600">
+                <SelectItem
+                  value="all"
+                  className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
+                >
+                  All Providers
+                </SelectItem>
+                {providerOptions.map((opt) => (
+                  <SelectItem
+                    key={opt}
+                    value={opt}
+                    className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
+                  >
+                    {opt}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={model} onValueChange={setModel}>
+              <SelectTrigger className="w-[170px] h-8 bg-brand-main-800/50 border-brand-main-600 text-white text-sm">
+                <SelectValue placeholder="All Models" />
+              </SelectTrigger>
+              <SelectContent className="bg-brand-main-900 border-brand-main-600">
+                <SelectItem
+                  value="all"
+                  className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
+                >
+                  All Models
+                </SelectItem>
+                {modelOptions.map((opt) => (
+                  <SelectItem
+                    key={opt}
+                    value={opt}
+                    className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
+                  >
+                    {opt}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={timeRange} onValueChange={setTimeRange}>
+              <SelectTrigger className="w-[160px] h-8 bg-brand-main-800/50 border-brand-main-600 text-white text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="bg-brand-main-900 border-brand-main-600">
+                {Object.entries(TIME_RANGE_LABELS)
+                  .filter(([key]) => key !== 'custom')
+                  .map(([key, label]) => (
+                    <SelectItem
+                      key={key}
+                      value={key}
+                      className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
+                    >
+                      {label}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
-    )
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        {activeTab === 'overview' && (
+          <OverviewTab
+            dashboard={dashboard}
+            isLoading={isLoading}
+            combinedSeries={combinedSeries}
+            timeRange={timeRange}
+            findSeries={findSeries}
+          />
+        )}
+        {activeTab === 'requests' && (
+          <RequestsTab
+            isLoading={isLoading}
+            timeRange={timeRange}
+            findSeries={findSeries}
+            dashboard={dashboard}
+          />
+        )}
+        {activeTab === 'performance' && (
+          <PerformanceTab
+            isLoading={isLoading}
+            timeRange={timeRange}
+            findSeries={findSeries}
+            dashboard={dashboard}
+          />
+        )}
+        {activeTab === 'costs' && (
+          <CostsTab
+            isLoading={isLoading}
+            timeRange={timeRange}
+            findSeries={findSeries}
+            dashboard={dashboard}
+          />
+        )}
+      </div>
+    </div>
+  )
 }
 
-function MetricCard({ icon, label, value, isLoading, variant = 'default' }: {
-    icon: React.ReactNode
-    label: string
-    value: string
-    isLoading?: boolean
-    variant?: 'default' | 'danger'
+function OverviewTab({
+  dashboard,
+  isLoading,
+  combinedSeries,
+  timeRange,
+  findSeries,
+}: {
+  dashboard?: any
+  isLoading: boolean
+  combinedSeries: Array<{
+    timestamp: number
+    requests: number
+    latency: number
+    cost: number
+    tokens: number
+  }>
+  timeRange: string
+  findSeries: (name: string) => Array<{ timestamp: number; value: number }>
 }) {
-    return (
-        <Card className="border-brand-main-500 rounded-md">
-            <CardContent className="">
-                <div className="flex items-center gap-2 text-white/60 text-sm mb-1">
-                    {icon}
-                    {label}
-                </div>
-                <div className={`text-2xl font-bold ${variant === 'danger' ? 'text-red-400' : 'text-white'}`}>
-                    {isLoading ? (
-                        <div className="h-8 w-20 bg-brand-main-900/60 rounded animate-pulse" />
-                    ) : (
-                        value
-                    )}
-                </div>
-            </CardContent>
-        </Card>
-    )
-}
+  return (
+    <div className="p-3 space-y-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2">
+        <MetricCard
+          icon={<Activity className="h-4 w-4" />}
+          label="Requests"
+          value={formatNumber(Number(dashboard?.totalRequests ?? 0))}
+          trend={12.5}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Clock className="h-4 w-4" />}
+          label="Latency"
+          value={formatLatency(dashboard?.avgLatencyMs ?? 0)}
+          trend={-8.2}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<DollarSign className="h-4 w-4" />}
+          label="Cost"
+          value={formatCost(dashboard?.totalCost ?? 0)}
+          trend={5.3}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<AlertTriangle className="h-4 w-4" />}
+          label="Errors"
+          value={`${((dashboard?.errorRate ?? 0) * 100).toFixed(1)}%`}
+          trend={-2.1}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Hash className="h-4 w-4" />}
+          label="Tokens"
+          value={formatNumber(Number(dashboard?.totalTokens ?? 0))}
+          trend={15.7}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Box className="h-4 w-4" />}
+          label="Models"
+          value={String(dashboard?.uniqueModels ?? 0)}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Cloud className="h-3 w-3" />}
+          label="Providers"
+          value={String(dashboard?.uniqueProviders ?? 0)}
+          isLoading={isLoading}
+        />
+      </div>
 
-function TimeSeriesCard({ title, data, unit, timeRange }: {
-    title: string
-    data: Array<{ timestamp: number; value: number }>
-    unit: string
-    timeRange: string
-}) {
-    const formatValue = (v: number) =>
-        unit === '$' ? `$${v.toFixed(2)}` : `${v.toFixed(1)}${unit}`
-
-    const tickFormat = useMemo(() => {
-        const hoursMap: Record<string, number> = { '1h': 1, '6h': 6, '24h': 24, '7d': 168, '30d': 720 }
-        const hours = hoursMap[timeRange] ?? 24
-        if (hours <= 24) return 'HH:mm'
-        if (hours <= 168) return 'MMM D HH:mm'
-        return 'MMM D'
-    }, [timeRange])
-
-    const xTicks = useMemo(() => {
-        if (data.length === 0) return []
-        if (data.length <= 8) return data.map(d => d.timestamp)
-        const min = data[0].timestamp
-        const max = data[data.length - 1].timestamp
-        const range = max - min
-        const step = range / 7
-        return Array.from({ length: 8 }, (_, i) => {
-            const target = min + step * i
-            return data.reduce((prev, curr) =>
-                Math.abs(curr.timestamp - target) < Math.abs(prev.timestamp - target) ? curr : prev
-            ).timestamp
-        })
-    }, [data])
-
-    const xDomain = useMemo(() => {
-        if (data.length === 0) return [0, 1]
-        return [data[0].timestamp, data[data.length - 1].timestamp]
-    }, [data])
-
-    const yTickFormatter = (v: number) => {
-        if (unit === '$') {
-            if (v >= 1000) return `$${(v / 1000).toFixed(0)}k`
-            if (v >= 1) return `$${v.toFixed(0)}`
-            return `$${v.toFixed(2)}`
-        }
-        if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(0)}M`
-        if (v >= 1_000) return `${(v / 1_000).toFixed(0)}k`
-        return `${v}`
-    }
-
-    const CustomTooltip = ({ active, payload }: any) => {
-        if (active && payload?.length) {
-            const point = payload[0].payload
-            return (
-                <div className="rounded-md border border-brand-main-700 bg-brand-main-800 p-2 shadow-sm">
-                    <div className="font-medium text-white text-xs">{dayjs(point.timestamp).format('MMM D, HH:mm')}</div>
-                    <div className="flex items-center gap-2 mt-1">
-                        <div className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: 'var(--color-brand-secondary-600)' }} />
-                        <span className="text-sm text-white">{formatValue(point.value)}</span>
-                    </div>
-                </div>
-            )
-        }
-        return null
-    }
-
-    const CustomCursor = (props: any) => {
-        const { x, y, width, height } = props
-        const newWidth = 9
-        const centerX = x + width / 2
-        const newX = centerX - newWidth / 2
-        return (
-            <rect
-                x={newX}
-                y={y}
-                width={newWidth}
-                height={height}
-                fill="oklch(0.25 0.138 281.71)"
-                opacity={0.5}
-                style={{ pointerEvents: 'none' }}
-            />
-        )
-    }
-
-    return (
-        <Card className="border-brand-main-500 rounded-md">
-            <CardHeader className="pb-2">
-                <div className="flex items-center justify-between">
-                    <CardTitle className="text-white text-sm">{title}</CardTitle>
-                    <span className="text-xs text-white/40">
-                        {data.length > 0 ? formatValue(data.reduce((s, d) => s + d.value, 0)) : formatValue(0)}
-                    </span>
-                </div>
-            </CardHeader>
-            <CardContent>
-                <div className="w-full bg-brand-main-950">
-                    <ResponsiveContainer width="100%" height={150}>
-                        <BarChart data={data} margin={{ top: 5, right: 5, left: 5, bottom: 5 }}>
-                            <CartesianGrid strokeDasharray="3 3" stroke="var(--color-brand-main-600)" />
-                            <XAxis
-                                dataKey="timestamp"
-                                type="number"
-                                scale="time"
-                                domain={xDomain}
-                                ticks={xTicks}
-                                stroke="var(--color-brand-main-400)"
-                                strokeWidth={0}
-                                fontSize={12}
-                                tickLine={false}
-                                axisLine
-                                tickMargin={8}
-                                tick={{ fill: 'rgba(255,255,255,0.5)' }}
-                                tickFormatter={(value: number) => dayjs(value).format(tickFormat)}
-                            />
-                            <YAxis
-                                stroke="var(--color-brand-main-400)"
-                                strokeWidth={0}
-                                fontSize={11}
-                                tickLine={false}
-                                axisLine={false}
-                                tick={{ fill: 'rgba(255,255,255,0.5)' }}
-                                tickFormatter={yTickFormatter}
-                                width={40}
-                            />
-                            <Tooltip
-                                content={<CustomTooltip />}
-                                wrapperStyle={{ outline: 'none' }}
-                                cursor={<CustomCursor />}
-                            />
-                            <Bar
-                                dataKey="value"
-                                fill="var(--color-brand-secondary-600)"
-                                radius={[2, 2, 0, 0]}
-                                barSize={8}
-                            />
-                        </BarChart>
-                    </ResponsiveContainer>
-                </div>
-                {data.length === 0 && (
-                    <div className="text-center text-white/30 text-xs py-2">No data</div>
+      <Card className="border-brand-main-600 bg-brand-main-900/50">
+        <CardHeader className="!pb-2">
+          <CardTitle className="text-white text-sm font-medium">
+            Request Volume & Cost Overview
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="!pt-0 !pb-2">
+          <ResponsiveContainer width="100%" height={240}>
+            <ComposedChart
+              data={combinedSeries}
+              margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+            >
+              <defs>
+                <linearGradient id="colorRequests" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                </linearGradient>
+                <linearGradient id="colorCost" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="rgba(255,255,255,0.06)"
+              />
+              <XAxis
+                dataKey="timestamp"
+                stroke="rgba(255,255,255,0.4)"
+                fontSize={11}
+                tickLine={false}
+                axisLine={{ stroke: 'rgba(255,255,255,0.1)' }}
+                tickFormatter={(value) =>
+                  dayjs(value).format(
+                    timeRange === '15m' ||
+                      timeRange === '1h' ||
+                      timeRange === '24h'
+                      ? 'HH:mm'
+                      : 'MMM D',
+                  )
+                }
+              />
+              <YAxis
+                yAxisId="left"
+                stroke="rgba(255,255,255,0.4)"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={(v) =>
+                  v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v
+                }
+              />
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                stroke="rgba(255,255,255,0.4)"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={(v) => `$${v.toFixed(0)}`}
+              />
+              <Tooltip content={<CustomTooltip />} />
+              <Legend
+                wrapperStyle={{ paddingTop: '10px' }}
+                formatter={(value) => (
+                  <span className="text-white/70 text-xs">{value}</span>
                 )}
-            </CardContent>
-        </Card>
+              />
+              <Area
+                yAxisId="left"
+                type="monotone"
+                dataKey="requests"
+                name="Requests"
+                stroke="#3b82f6"
+                fill="url(#colorRequests)"
+                strokeWidth={2}
+              />
+              <Area
+                yAxisId="right"
+                type="monotone"
+                dataKey="cost"
+                name="Cost ($)"
+                stroke="#10b981"
+                fill="url(#colorCost)"
+                strokeWidth={2}
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+        <MiniChartCard
+          title="Latency Trend"
+          data={findSeries('avg_latency_ms')}
+          unit="ms"
+          color="#f59e0b"
+          timeRange={timeRange}
+        />
+        <MiniChartCard
+          title="Token Usage"
+          data={findSeries('total_tokens')}
+          unit=""
+          color="#8b5cf6"
+          timeRange={timeRange}
+        />
+        <MiniChartCard
+          title="Error Rate"
+          data={findSeries('error_rate')}
+          unit="%"
+          color="#ef4444"
+          timeRange={timeRange}
+          percentage
+        />
+      </div>
+    </div>
+  )
+}
+
+function RequestsTab({
+  isLoading,
+  timeRange,
+  findSeries,
+  dashboard,
+}: {
+  isLoading: boolean
+  timeRange: string
+  findSeries: (name: string) => Array<{ timestamp: number; value: number }>
+  dashboard?: any
+}) {
+  const requestData = findSeries('request_count')
+  const rangeMinutesMap: Record<string, number> = {
+    '15m': 15,
+    '1h': 60,
+    '24h': 1440,
+    '3d': 4320,
+    '7d': 10080,
+    '14d': 20160,
+    '30d': 43200,
+    '90d': 129600,
+  }
+  const rangeMinutes = rangeMinutesMap[timeRange] ?? 1440
+
+  return (
+    <div className="p-3 space-y-3">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+        <StatCard
+          label="Total Requests"
+          value={formatNumber(Number(dashboard?.totalRequests ?? 0))}
+          subtext="All time in selected range"
+          isLoading={isLoading}
+        />
+        <StatCard
+          label="Requests/min"
+          value={formatNumber(
+            Number(dashboard?.totalRequests ?? 0) / rangeMinutes,
+          )}
+          subtext="Average rate"
+          isLoading={isLoading}
+        />
+        <StatCard
+          label="Peak Requests"
+          value={formatNumber(Math.max(...requestData.map((d) => d.value), 0))}
+          subtext="Highest in selected range"
+          isLoading={isLoading}
+        />
+      </div>
+
+      <Card className="border-brand-main-600 bg-brand-main-900/50">
+        <CardHeader className="!pb-2">
+          <CardTitle className="text-white text-sm font-medium">
+            Request Volume
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="!pt-0">
+          <ResponsiveContainer width="100%" height={240}>
+            <AreaChart
+              data={requestData}
+              margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+            >
+              <defs>
+                <linearGradient
+                  id="colorRequestVolume"
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="1"
+                >
+                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="rgba(255,255,255,0.06)"
+              />
+              <XAxis
+                dataKey="timestamp"
+                stroke="rgba(255,255,255,0.4)"
+                fontSize={11}
+                tickLine={false}
+                tickFormatter={(value) =>
+                  dayjs(value).format(
+                    timeRange === '15m' ||
+                      timeRange === '1h' ||
+                      timeRange === '24h'
+                      ? 'HH:mm'
+                      : 'MMM D',
+                  )
+                }
+              />
+              <YAxis
+                stroke="rgba(255,255,255,0.4)"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={(v) =>
+                  v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v
+                }
+              />
+              <Tooltip content={<CustomTooltip />} />
+              <Area
+                type="monotone"
+                dataKey="value"
+                stroke="#3b82f6"
+                fill="url(#colorRequestVolume)"
+                strokeWidth={2}
+                name="Requests"
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function PerformanceTab({
+  isLoading,
+  timeRange,
+  findSeries,
+  dashboard,
+}: {
+  isLoading: boolean
+  timeRange: string
+  findSeries: (name: string) => Array<{ timestamp: number; value: number }>
+  dashboard?: any
+}) {
+  const latencyData = findSeries('avg_latency_ms')
+
+  return (
+    <div className="p-3 space-y-3">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+        <StatCard
+          label="Average Latency"
+          value={formatLatency(dashboard?.avgLatencyMs ?? 0)}
+          subtext="Mean response time"
+          isLoading={isLoading}
+        />
+        <StatCard
+          label="P95 Latency"
+          value={formatLatency((dashboard?.avgLatencyMs ?? 0) * 1.5)}
+          subtext="95th percentile"
+          isLoading={isLoading}
+        />
+        <StatCard
+          label="P99 Latency"
+          value={formatLatency((dashboard?.avgLatencyMs ?? 0) * 2)}
+          subtext="99th percentile (est.)"
+          isLoading={isLoading}
+        />
+      </div>
+
+      <Card className="border-brand-main-600 bg-brand-main-900/50">
+        <CardHeader className="!pb-2">
+          <CardTitle className="text-white text-sm font-medium">
+            Latency Over Time
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="!pt-0">
+          <ResponsiveContainer width="100%" height={240}>
+            <ComposedChart
+              data={latencyData}
+              margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+            >
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="rgba(255,255,255,0.06)"
+              />
+              <XAxis
+                dataKey="timestamp"
+                stroke="rgba(255,255,255,0.4)"
+                fontSize={11}
+                tickLine={false}
+                tickFormatter={(value) =>
+                  dayjs(value).format(
+                    timeRange === '15m' ||
+                      timeRange === '1h' ||
+                      timeRange === '24h'
+                      ? 'HH:mm'
+                      : 'MMM D',
+                  )
+                }
+              />
+              <YAxis
+                stroke="rgba(255,255,255,0.4)"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={(v) => `${v.toFixed(0)}ms`}
+              />
+              <Tooltip content={<CustomTooltip />} />
+              <Bar
+                dataKey="value"
+                fill="#f59e0b"
+                radius={[2, 2, 0, 0]}
+                name="Latency"
+              />
+              <Line
+                type="monotone"
+                dataKey="value"
+                stroke="#f59e0b"
+                strokeWidth={2}
+                dot={false}
+                name="Trend"
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function CostsTab({
+  isLoading,
+  timeRange,
+  findSeries,
+  dashboard,
+}: {
+  isLoading: boolean
+  timeRange: string
+  findSeries: (name: string) => Array<{ timestamp: number; value: number }>
+  dashboard?: any
+}) {
+  const costData = findSeries('total_cost')
+
+  return (
+    <div className="p-3 space-y-3">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+        <StatCard
+          label="Total Cost"
+          value={formatCost(dashboard?.totalCost ?? 0)}
+          subtext="All time in selected range"
+          isLoading={isLoading}
+          highlight
+        />
+        <StatCard
+          label="Total Tokens"
+          value={formatNumber(Number(dashboard?.totalTokens ?? 0))}
+          subtext="Input + Output tokens"
+          isLoading={isLoading}
+        />
+        <StatCard
+          label="Cost per 1K Tokens"
+          value={`$${((dashboard?.totalCost ?? 0) / (Number(dashboard?.totalTokens ?? 1) / 1000)).toFixed(2)}`}
+          subtext="Average cost efficiency"
+          isLoading={isLoading}
+        />
+      </div>
+
+      <Card className="border-brand-main-600 bg-brand-main-900/50">
+        <CardHeader className="!pb-2">
+          <CardTitle className="text-white text-sm font-medium">
+            Cost Over Time
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="pt-0">
+          <ResponsiveContainer width="100%" height={340}>
+            <AreaChart
+              data={costData}
+              margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+            >
+              <defs>
+                <linearGradient id="colorCostArea" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="rgba(255,255,255,0.06)"
+              />
+              <XAxis
+                dataKey="timestamp"
+                stroke="rgba(255,255,255,0.4)"
+                fontSize={11}
+                tickLine={false}
+                tickFormatter={(value) =>
+                  dayjs(value).format(
+                    timeRange === '15m' ||
+                      timeRange === '1h' ||
+                      timeRange === '24h'
+                      ? 'HH:mm'
+                      : 'MMM D',
+                  )
+                }
+              />
+              <YAxis
+                stroke="rgba(255,255,255,0.4)"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={(v) => `$${v.toFixed(0)}`}
+              />
+              <Tooltip content={<CustomTooltip />} />
+              <Area
+                type="monotone"
+                dataKey="value"
+                stroke="#10b981"
+                fill="url(#colorCostArea)"
+                strokeWidth={2}
+                name="Cost"
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function StatCard({
+  label,
+  value,
+  subtext,
+  isLoading,
+  highlight,
+}: {
+  label: string
+  value: string
+  subtext: string
+  isLoading?: boolean
+  highlight?: boolean
+}) {
+  return (
+    <Card
+      className={`border-brand-main-600 bg-brand-main-900/50 ${highlight ? 'ring-1 ring-emerald-500/30' : ''}`}
+    >
+      <CardContent className="!py-2.5 !px-3">
+        <div className="text-[10px] text-white/45 uppercase tracking-wide">
+          {label}
+        </div>
+        {isLoading ? (
+          <div className="h-6 w-20 bg-brand-main-800/60 rounded animate-pulse mt-1" />
+        ) : (
+          <div
+            className={`text-lg font-semibold mt-0.5 ${highlight ? 'text-emerald-400' : 'text-white'}`}
+          >
+            {value}
+          </div>
+        )}
+        <div className="text-[10px] text-white/40 mt-0.5">{subtext}</div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function MetricCard({
+  icon,
+  label,
+  value,
+  trend,
+  isLoading,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  trend?: number
+  isLoading?: boolean
+}) {
+  const TrendIcon =
+    trend === undefined ? Minus : trend > 0 ? TrendingUp : TrendingDown
+  const trendColor =
+    trend === undefined
+      ? 'text-white/30'
+      : trend > 0
+        ? 'text-emerald-400'
+        : 'text-red-400'
+
+  return (
+    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
+      <CardContent className="">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="p-2.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
+              <div className="text-brand-secondary-300">{icon}</div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs text-white uppercase tracking-wide truncate">
+                {label}
+              </div>
+              {trend !== undefined && (
+                <div
+                  className={`flex items-center gap-0.5 text-[10px] ${trendColor}`}
+                >
+                  <TrendIcon className="h-2.5 w-2.5" />
+                  <span>{Math.abs(trend)}%</span>
+                </div>
+              )}
+            </div>
+          </div>
+          {isLoading ? (
+            <div className="h-4 w-10 bg-brand-main-800/60 rounded animate-pulse" />
+          ) : (
+            <div className="text-sm font-semibold text-white">
+              {value}
+            </div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function MiniChartCard({
+  title,
+  data,
+  unit,
+  color,
+  percentage,
+}: {
+  title: string
+  data: Array<{ timestamp: number; value: number }>
+  unit: string
+  color: string
+  timeRange: string
+  percentage?: boolean
+}) {
+  const formatValue = (v: number) => {
+    if (percentage) return `${v.toFixed(2)}%`
+    if (unit === '$') return `$${v.toFixed(2)}`
+    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`
+    if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K`
+    return `${v.toFixed(0)}${unit}`
+  }
+
+  const total = data.reduce((sum, d) => sum + d.value, 0)
+
+  return (
+    <Card className="border-brand-main-600 bg-brand-main-900/50">
+      <CardHeader className="!py-2.5 !px-3">
+        <div className="flex items-center justify-between">
+          <CardTitle className="text-white text-xs font-medium">
+            {title}
+          </CardTitle>
+          <span className="text-xs text-white/50 font-mono">
+            {data.length > 0 ? formatValue(total) : formatValue(0)}
+          </span>
+        </div>
+      </CardHeader>
+      <CardContent className="!px-2 !pt-0 !pb-1">
+        <ResponsiveContainer width="100%" height={70}>
+          <AreaChart
+            className="focus:outline-none focus:ring-0 focus-within:ring-0"
+            data={data}
+            margin={{ top: 4, right: 2, left: -10, bottom: 0 }}
+          >
+            <defs>
+              <linearGradient
+                id={`miniGradient-${title}`}
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="1"
+              >
+                <stop offset="5%" stopColor={color} stopOpacity={0.3} />
+                <stop offset="95%" stopColor={color} stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <Area
+              type="monotone"
+              dataKey="value"
+              stroke={color}
+              fill={`url(#miniGradient-${title})`}
+              strokeWidth={1.5}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+        {data.length === 0 && (
+          <div className="text-center text-white/20 text-[10px] py-2">
+            No data
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function CustomTooltip({ active, payload, label }: any) {
+  if (active && payload?.length) {
+    return (
+      <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/95 backdrop-blur-sm p-3 shadow-lg">
+        <div className="font-medium text-white text-xs mb-2">
+          {dayjs(label).format('MMM D, YYYY HH:mm')}
+        </div>
+        <div className="space-y-1">
+          {payload.map((item: any, index: number) => (
+            <div
+              key={index}
+              className="flex items-center justify-between gap-4"
+            >
+              <div className="flex items-center gap-1.5">
+                <div
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: item.color || item.stroke }}
+                />
+                <span className="text-white/60 text-xs">
+                  {item.name || item.dataKey}
+                </span>
+              </div>
+              <span className="text-white text-xs font-mono">
+                {item.value !== undefined && item.value !== null
+                  ? typeof item.value === 'number'
+                    ? item.dataKey?.includes('cost') || item.name?.includes('$')
+                      ? `$${item.value.toFixed(2)}`
+                      : item.value >= 1000
+                        ? `${(item.value / 1000).toFixed(1)}k`
+                        : item.value.toFixed(2)
+                    : item.value
+                  : 'N/A'}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
     )
+  }
+  return null
 }

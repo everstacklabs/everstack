@@ -1,194 +1,330 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useEvalRun, useEvalRunItems, useEvalRunSummary, useCancelEvalRun } from '@/hooks/evaluations/use-evals'
+import { useCallback, useMemo, useState } from 'react'
+import { createFileRoute } from '@tanstack/react-router'
+import { useEvalRun, useEvalRunItems, useEvalRunSummary } from '@/hooks/evaluations/use-evals'
 import { ui } from '@everstack/ui'
+import { Loader } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
+import { Activity, CheckCircle, XCircle, Clock, BarChart3, Target, Check, X } from 'lucide-react'
+import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import { EvalItemSheet } from '@/components/evaluations/eval-item-sheet'
 
+const {
+    Card,
+    CardHeader,
+    CardTitle,
+    CardContent,
+    Progress,
+} = ui
 
 export const Route = createFileRoute('/evaluations/runs_/$runId')({
     component: EvalRunDetailPage,
 })
 
-function statusBadge(status: string) {
-    const statusMap: Record<string, { className: string; label: string }> = {
-        pending: { className: 'bg-yellow-500/20 text-yellow-400', label: 'Pending' },
-        running: { className: 'bg-blue-500/20 text-blue-400', label: 'Running' },
-        completed: { className: 'bg-emerald-500/20 text-emerald-400', label: 'Completed' },
-        failed: { className: 'bg-red-500/20 text-red-400', label: 'Failed' },
-        cancelled: { className: 'bg-zinc-500/20 text-zinc-400', label: 'Cancelled' },
-    }
-    const s = statusMap[status?.toLowerCase()] ?? statusMap.pending
-    return <Badge variant="secondary" className={s.className}>{s.label}</Badge>
+function StatusIcon({ status }: { status?: string }) {
+    const s = status?.toLowerCase()
+    if (s === 'completed') return <Check className="h-4 w-4 text-emerald-400" />
+    if (s === 'running') return <Activity className="h-4 w-4 text-blue-400 animate-pulse" />
+    if (s === 'failed') return <X className="h-4 w-4 text-red-400" />
+    if (s === 'cancelled') return <X className="h-4 w-4 text-white/40" />
+    return <Clock className="h-4 w-4 text-yellow-400" />
+}
+
+function MetricCard({
+    icon,
+    label,
+    value,
+}: {
+    icon: React.ReactNode
+    label: string
+    value: React.ReactNode
+}) {
+    return (
+        <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
+            <CardContent>
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
+                            <div className="text-brand-secondary-300">{icon}</div>
+                        </div>
+                        <div className="min-w-0">
+                            <div className="text-xs text-white uppercase tracking-wide truncate">
+                                {label}
+                            </div>
+                        </div>
+                    </div>
+                    <div className="text-sm font-semibold text-white">
+                        {value}
+                    </div>
+                </div>
+            </CardContent>
+        </Card>
+    )
 }
 
 function EvalRunDetailPage() {
     const { runId } = Route.useParams()
-    const navigate = useNavigate()
     const { data: run, isLoading: runLoading } = useEvalRun(runId)
-    const { data: items } = useEvalRunItems(runId)
-    const { data: summary } = useEvalRunSummary(runId)
-    const cancelMutation = useCancelEvalRun()
+    const runStatus = (run as any)?.status?.toLowerCase()
+    const isActive = runStatus === 'pending' || runStatus === 'running'
+    const { data: items } = useEvalRunItems(runId, isActive)
+    const { data: summary } = useEvalRunSummary(runId, isActive)
 
-    const handleCancel = async () => {
-        if (!confirm('Are you sure you want to cancel this evaluation run?')) return
-        await cancelMutation.mutateAsync(runId)
-    }
+    const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
+    const itemsList = items ?? []
+    const selectedItem = useMemo(() => itemsList.find((i: any) => (i.id ?? i.datasetItemId) === selectedItemId) ?? null, [itemsList, selectedItemId])
+    const selectedIndex = useMemo(() => itemsList.findIndex((i: any) => (i.id ?? i.datasetItemId) === selectedItemId), [itemsList, selectedItemId])
+
+    const handleRowClick = useCallback((item: any) => {
+        setSelectedItemId(item.id ?? item.datasetItemId)
+    }, [])
+
+    const handlePrevious = useCallback(() => {
+        if (selectedIndex > 0) {
+            const prev = itemsList[selectedIndex - 1]
+            setSelectedItemId(prev.id ?? prev.datasetItemId)
+        }
+    }, [itemsList, selectedIndex])
+
+    const handleNext = useCallback(() => {
+        if (selectedIndex < itemsList.length - 1) {
+            const next = itemsList[selectedIndex + 1]
+            setSelectedItemId(next.id ?? next.datasetItemId)
+        }
+    }, [itemsList, selectedIndex])
+
+    const columns: ColumnConfig<any>[] = useMemo(() => [
+        {
+            id: 'input',
+            header: 'Input',
+            width: 280,
+            minWidth: 150,
+            render: (item: any) => {
+                const val = item.input && Object.keys(item.input).length > 0
+                    ? JSON.stringify(item.input)
+                    : null
+                return (
+                    <span className="truncate font-mono text-xs text-white">
+                        {val ?? '-'}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'output',
+            header: 'Output',
+            width: 280,
+            minWidth: 150,
+            render: (item: any) => {
+                const val = item.output && Object.keys(item.output).length > 0
+                    ? JSON.stringify(item.output)
+                    : null
+                return (
+                    <span className="truncate font-mono text-xs text-white/60">
+                        {val ?? '-'}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'status',
+            header: 'Status',
+            width: 60,
+            minWidth: 50,
+            render: (item: any) => <StatusIcon status={item.status} />,
+        },
+        {
+            id: 'error',
+            header: 'Error',
+            width: 200,
+            minWidth: 120,
+            render: (item: any) => (
+                <span className="truncate text-xs text-red-400">
+                    {item.error || '-'}
+                </span>
+            ),
+        },
+        {
+            id: 'scores',
+            header: 'Scores',
+            width: 240,
+            minWidth: 140,
+            render: (item: any) => {
+                if (!item.scores || Object.keys(item.scores).length === 0) {
+                    return <span className="text-xs text-white/60">-</span>
+                }
+                const entries = Object.entries(item.scores).filter(
+                    ([k]) => !k.endsWith('_reason') && !k.endsWith('_error')
+                )
+                if (entries.length === 0) {
+                    return <span className="text-xs text-white/60">-</span>
+                }
+                return (
+                    <span className="text-xs text-white/60">
+                        {entries.map(([k, v]) => {
+                            const display = v === true ? 'Pass' : v === false ? 'Fail' : typeof v === 'number' ? (v as number).toFixed(2) : String(v)
+                            return `${k}: ${display}`
+                        }).join(', ')}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'latency',
+            header: 'Latency',
+            width: 100,
+            minWidth: 80,
+            render: (item: any) => (
+                <span className="p-0.5 text-xs text-white/60">
+                    {item.latencyMs ? `${item.latencyMs}ms` : '-'}
+                </span>
+            ),
+        },
+    ], [])
 
     if (runLoading) {
         return (
-            <div className="p-6">
-                <div className="text-zinc-400">Loading eval run...</div>
+            <div className="flex-1 flex items-center justify-center">
+                <Loader loaderText="Loading eval run..." />
             </div>
         )
     }
 
     if (!run) {
         return (
-            <div className="p-6">
-                <div className="text-zinc-400">Eval run not found.</div>
+            <div className="flex flex-col flex-1 items-center justify-center text-white/70 gap-4">
+                <div className="text-center flex flex-col justify-center items-center space-y-2">
+                    <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
+                        <Iconify.Icon icon="heroicons:beaker" className="size-10 text-brand-secondary-700" />
+                    </span>
+                    <h3 className="text-lg font-medium text-white">Eval run not found</h3>
+                    <p className="text-sm w-2/3 mb-4 text-center text-white/60">
+                        The evaluation run you're looking for doesn't exist or has been deleted.
+                    </p>
+                </div>
             </div>
         )
     }
 
     const totalItems = (run as any).totalItems ?? 0
     const completedItems = (run as any).completedItems ?? 0
-    const progressPercent = totalItems > 0 ? (completedItems / totalItems) * 100 : 0
+    const failedItems = (run as any).failedItems ?? 0
+    const processedItems = completedItems + failedItems
+    const progressPercent = totalItems > 0 ? (processedItems / totalItems) * 100 : 0
     const isRunning = (run as any).status?.toLowerCase() === 'running'
     const isPending = (run as any).status?.toLowerCase() === 'pending'
 
     return (
-        <div className="p-6 space-y-6">
-            <div className="flex items-center gap-3">
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => navigate({ to: '/evaluations/runs' })}
-                    className="text-zinc-400 hover:text-white"
-                >
-                    <Icon icon="lucide:arrow-left" className="h-4 w-4 mr-1" />
-                    Back
-                </Button>
-            </div>
-
-            <div className="flex items-center justify-between">
-                <div>
-                    <div className="flex items-center gap-3">
-                        <h1 className="text-2xl font-bold text-white">{(run as any).name ?? 'Eval Run'}</h1>
-                        {statusBadge((run as any).status)}
-                    </div>
-                    {(run as any).description && (
-                        <p className="text-zinc-400 mt-1">{(run as any).description}</p>
-                    )}
+        <div className="flex flex-col h-full w-full overflow-hidden">
+            {/* Fixed header section */}
+            <div className="flex-shrink-0 p-3 space-y-3">
+                {/* Metric cards */}
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
+                    <MetricCard
+                        icon={<Activity className="h-4 w-4" />}
+                        label="Status"
+                        value={<StatusIcon status={(run as any).status} />}
+                    />
+                    <MetricCard
+                        icon={<Target className="h-4 w-4" />}
+                        label="Total Items"
+                        value={totalItems}
+                    />
+                    <MetricCard
+                        icon={<CheckCircle className="h-4 w-4" />}
+                        label="Completed"
+                        value={completedItems}
+                    />
+                    <MetricCard
+                        icon={<XCircle className="h-4 w-4" />}
+                        label="Failed"
+                        value={failedItems}
+                    />
+                    <MetricCard
+                        icon={<Clock className="h-4 w-4" />}
+                        label="Progress"
+                        value={`${Math.round(progressPercent)}%`}
+                    />
+                    <MetricCard
+                        icon={<BarChart3 className="h-4 w-4" />}
+                        label="Evaluated"
+                        value={items?.length ?? 0}
+                    />
                 </div>
+
+                {/* Progress bar */}
                 {(isRunning || isPending) && (
-                    <Button
-                        variant="outline"
-                        className="border-red-500/50 text-red-400 hover:bg-red-500/10"
-                        onClick={handleCancel}
-                        disabled={cancelMutation.isPending}
-                    >
-                        <Icon icon="lucide:x" className="mr-2 h-4 w-4" />
-                        {cancelMutation.isPending ? 'Cancelling...' : 'Cancel Run'}
-                    </Button>
+                    <Card className="border-brand-main-600 bg-brand-main-900/50">
+                        <CardContent className="!py-3">
+                            <div className="space-y-2">
+                                <div className="flex justify-between text-xs">
+                                    <span className="text-white/40">{processedItems} of {totalItems} items processed ({completedItems} passed, {failedItems} failed)</span>
+                                    <span className="text-white/40">{Math.round(progressPercent)}%</span>
+                                </div>
+                                <Progress value={progressPercent} className="h-1.5" />
+                            </div>
+                        </CardContent>
+                    </Card>
+                )}
+
+                {/* Score Summary */}
+                {summary && (summary as any).scores?.length > 0 && (
+                    <Card className="border-brand-main-600 bg-brand-main-900/50">
+                        <CardHeader className="!pb-2">
+                            <CardTitle className="text-white text-sm font-medium">Score Summary</CardTitle>
+                        </CardHeader>
+                        <CardContent className="!pt-0">
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                                {(summary as any).scores.map((score: any) => (
+                                    <div key={score.name} className="bg-brand-main-800/50 rounded-md p-3 border border-brand-main-600">
+                                        <div className="text-white/40 text-xs uppercase tracking-wide">{score.name}</div>
+                                        <div className="text-xl font-bold text-white mt-1">
+                                            {typeof score.avgScore === 'number' ? score.avgScore.toFixed(2) : score.avgScore ?? '-'}
+                                        </div>
+                                        {score.minScore !== undefined && (
+                                            <div className="text-[10px] text-white/30 mt-1">
+                                                min: {score.minScore?.toFixed?.(2) ?? score.minScore} / max: {score.maxScore?.toFixed?.(2) ?? score.maxScore}
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </CardContent>
+                    </Card>
                 )}
             </div>
 
-            {/* Progress */}
-            <Card className="border-zinc-800 bg-zinc-950">
-                <CardHeader>
-                    <CardTitle className="text-white text-lg">Progress</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <div className="space-y-2">
-                        <div className="flex justify-between text-sm">
-                            <span className="text-zinc-400">{completedItems} of {totalItems} items completed</span>
-                            <span className="text-zinc-400">{Math.round(progressPercent)}%</span>
-                        </div>
-                        <Progress value={progressPercent} className="h-2" />
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Score Summary */}
-            {summary && (
-                <Card className="border-zinc-800 bg-zinc-950">
-                    <CardHeader>
-                        <CardTitle className="text-white text-lg">Score Summary</CardTitle>
-                        <CardDescription className="text-zinc-400">
-                            Aggregate scores across all evaluated items
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                            {(summary as any).scores?.map?.((score: any) => (
-                                <div key={score.name} className="bg-zinc-900 rounded-lg p-4 border border-zinc-800">
-                                    <div className="text-zinc-400 text-sm">{score.name}</div>
-                                    <div className="text-2xl font-bold text-white mt-1">
-                                        {typeof score.avgScore === 'number' ? score.avgScore.toFixed(2) : score.avgScore ?? '-'}
-                                    </div>
-                                    {score.minScore !== undefined && (
-                                        <div className="text-xs text-zinc-500 mt-1">
-                                            min: {score.minScore?.toFixed?.(2) ?? score.minScore} / max: {score.maxScore?.toFixed?.(2) ?? score.maxScore}
-                                        </div>
-                                    )}
-                                </div>
-                            )) ?? (
-                                <div className="text-zinc-500 col-span-4">No scores available yet.</div>
-                            )}
-                        </div>
-                    </CardContent>
-                </Card>
-            )}
-
-            {/* Items Table */}
-            <Card className="border-zinc-800 bg-zinc-950">
-                <CardHeader>
-                    <CardTitle className="text-white text-lg">Per-Item Results</CardTitle>
-                    <CardDescription className="text-zinc-400">
-                        {items?.length ?? 0} items evaluated
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    {!items || items.length === 0 ? (
-                        <div className="text-center py-8 text-zinc-500">
+            {/* Table */}
+            <ResponsiveTable
+                columns={columns}
+                data={itemsList}
+                enableResizing={true}
+                minTableWidth="100%"
+                rowKey={(item: any) => item.id ?? item.datasetItemId}
+                onRowClick={handleRowClick}
+                rowClassName={(item: any) =>
+                    (item.id ?? item.datasetItemId) === selectedItemId ? 'bg-brand-secondary-500/20' : ''
+                }
+                emptyMessage={
+                    <div className="flex flex-col items-center justify-center gap-3">
+                        <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
+                            <Iconify.Icon icon="heroicons:beaker" className="size-8 text-brand-secondary-700" />
+                        </span>
+                        <p className="text-sm text-white/40">
                             {isRunning || isPending ? 'Evaluation in progress...' : 'No items evaluated.'}
-                        </div>
-                    ) : (
-                        <Table>
-                            <TableHeader>
-                                <TableRow className="border-zinc-800">
-                                    <TableHead className="text-zinc-400 w-[50px]">#</TableHead>
-                                    <TableHead className="text-zinc-400">Input</TableHead>
-                                    <TableHead className="text-zinc-400">Output</TableHead>
-                                    <TableHead className="text-zinc-400">Status</TableHead>
-                                    <TableHead className="text-zinc-400">Scores</TableHead>
-                                    <TableHead className="text-zinc-400">Latency</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {items.map((item: any, idx: number) => (
-                                    <TableRow key={item.id ?? idx} className="border-zinc-800">
-                                        <TableCell className="text-zinc-500">{idx + 1}</TableCell>
-                                        <TableCell className="text-white font-mono text-xs max-w-[200px] truncate">
-                                            {JSON.stringify(item.input)}
-                                        </TableCell>
-                                        <TableCell className="text-zinc-400 font-mono text-xs max-w-[200px] truncate">
-                                            {item.output ? JSON.stringify(item.output) : '-'}
-                                        </TableCell>
-                                        <TableCell>{statusBadge(item.status)}</TableCell>
-                                        <TableCell className="text-zinc-400 text-sm">
-                                            {item.scores
-                                                ? Object.entries(item.scores).map(([k, v]) => `${k}: ${v}`).join(', ')
-                                                : '-'}
-                                        </TableCell>
-                                        <TableCell className="text-zinc-400 text-sm">
-                                            {item.latencyMs ? `${item.latencyMs}ms` : '-'}
-                                        </TableCell>
-                                    </TableRow>
-                                ))}
-                            </TableBody>
-                        </Table>
-                    )}
-                </CardContent>
-            </Card>
+                        </p>
+                    </div>
+                }
+            />
+
+            <EvalItemSheet
+                item={selectedItem}
+                open={!!selectedItem}
+                onClose={() => setSelectedItemId(null)}
+                onPrevious={handlePrevious}
+                onNext={handleNext}
+                canGoPrevious={selectedIndex > 0}
+                canGoNext={selectedIndex < itemsList.length - 1}
+            />
         </div>
     )
 }

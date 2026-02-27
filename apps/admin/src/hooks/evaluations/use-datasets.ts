@@ -7,10 +7,12 @@ import {
     deleteDataset,
     listDatasetItems,
     createDatasetItem,
+    createDatasetItemBatch,
     deleteDatasetItem,
     type CreateDatasetParams,
     type UpdateDatasetParams,
     type CreateDatasetItemParams,
+    type CreateDatasetItemBatchParams,
     type Dataset,
     type DatasetItem,
 } from '@/server/datasets'
@@ -71,7 +73,9 @@ export function useCreateDataset(): UseMutationResult<unknown, Error, Omit<Creat
     const orgId = useOrganizationId()
     return useMutation({
         mutationFn: (params) => createDataset({ ...params, tenantId: orgId }),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: DATASETS_KEY }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: DATASETS_KEY })
+        },
     })
 }
 
@@ -80,7 +84,9 @@ export function useUpdateDataset(): UseMutationResult<unknown, Error, Omit<Updat
     const orgId = useOrganizationId()
     return useMutation({
         mutationFn: (params) => updateDataset({ ...params, tenantId: orgId }),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: DATASETS_KEY }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: DATASETS_KEY })
+        },
     })
 }
 
@@ -89,7 +95,9 @@ export function useDeleteDataset(): UseMutationResult<unknown, Error, string> {
     const orgId = useOrganizationId()
     return useMutation({
         mutationFn: (id: string) => deleteDataset(id, orgId),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: DATASETS_KEY }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: DATASETS_KEY })
+        },
     })
 }
 
@@ -98,7 +106,22 @@ export function useCreateDatasetItem(): UseMutationResult<unknown, Error, Omit<C
     const orgId = useOrganizationId()
     return useMutation({
         mutationFn: (params) => createDatasetItem({ ...params, tenantId: orgId }),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: DATASET_ITEMS_KEY }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: DATASET_ITEMS_KEY })
+            await queryClient.invalidateQueries({ queryKey: DATASETS_KEY })
+        },
+    })
+}
+
+export function useCreateDatasetItemBatch(): UseMutationResult<unknown, Error, Omit<CreateDatasetItemBatchParams, 'tenantId'>> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: (params) => createDatasetItemBatch({ ...params, tenantId: orgId }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: DATASET_ITEMS_KEY })
+            await queryClient.invalidateQueries({ queryKey: DATASETS_KEY })
+        },
     })
 }
 
@@ -107,6 +130,8 @@ export function useDeleteDatasetItem(): UseMutationResult<unknown, Error, string
     const orgId = useOrganizationId()
     return useMutation({
         mutationFn: (id: string) => deleteDatasetItem(id, orgId),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: DATASET_ITEMS_KEY }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: DATASET_ITEMS_KEY })
+        },
     })
 }
