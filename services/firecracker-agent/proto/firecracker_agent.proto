@@ -1,0 +1,178 @@
+// Firecracker Agent gRPC Service Definition
+//
+// This proto defines the gRPC API for the standalone Firecracker agent service.
+// The gateway calls this service to manage Firecracker VMs on remote hosts,
+// decoupling gateway scaling from Firecracker capacity.
+//
+// Compile with:
+//   buf generate proto/
+//
+// Or manually:
+//   protoc --go_out=. --go-grpc_out=. proto/firecracker_agent.proto
+
+syntax = "proto3";
+
+package everstack.firecracker.v1;
+
+option go_package = "github.com/everstacklabs/everstack/services/firecracker-agent/proto";
+
+// FirecrackerAgent manages Firecracker microVMs on a single host.
+// One agent runs per KVM-enabled worker node.
+service FirecrackerAgent {
+  // CreateSandbox provisions a new Firecracker microVM.
+  rpc CreateSandbox(CreateSandboxRequest) returns (SandboxInstance);
+
+  // Exec runs a command inside a running microVM.
+  rpc Exec(ExecRequest) returns (ExecResult);
+
+  // WriteFile writes content to a file inside the microVM.
+  rpc WriteFile(WriteFileRequest) returns (Empty);
+
+  // ReadFile reads content from a file inside the microVM.
+  rpc ReadFile(ReadFileRequest) returns (ReadFileResponse);
+
+  // ListFiles lists directory contents inside the microVM.
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
+
+  // DestroySandbox tears down a microVM and cleans up all resources.
+  rpc DestroySandbox(DestroySandboxRequest) returns (Empty);
+
+  // Status returns the current state of a microVM.
+  rpc Status(StatusRequest) returns (SandboxInstance);
+
+  // Stats returns resource usage for a running microVM.
+  rpc Stats(StatsRequest) returns (SandboxStats);
+
+  // ListSandboxes returns all VMs managed by this agent.
+  rpc ListSandboxes(Empty) returns (ListSandboxesResponse);
+
+  // NodeInfo returns metadata about this agent's host node.
+  rpc NodeInfo(Empty) returns (NodeInfoResponse);
+}
+
+message Empty {}
+
+// --- Sandbox Lifecycle ---
+
+message CreateSandboxRequest {
+  string id = 1;
+  SandboxConfig config = 2;
+}
+
+message SandboxConfig {
+  string image = 1;
+  double cpu_limit = 2;
+  int64 memory_mb = 3;
+  int64 disk_mb = 4;
+  int32 timeout_seconds = 5;
+  string network_mode = 6;       // "deny", "whitelist", "allow"
+  repeated string allowed_hosts = 7;
+  map<string, string> env_vars = 8;
+  string work_dir = 9;
+  string tenant_id = 10;
+  string session_id = 11;
+  repeated string dns_servers = 12;
+}
+
+message SandboxInstance {
+  string id = 1;
+  string container_id = 2;
+  string status = 3;             // "pending", "running", "stopped", "failed"
+  string backend = 4;
+  int64 created_at_unix = 5;
+  int64 expires_at_unix = 6;
+  string node_name = 7;
+}
+
+message DestroySandboxRequest {
+  string id = 1;
+}
+
+message StatusRequest {
+  string id = 1;
+}
+
+message ListSandboxesResponse {
+  repeated SandboxInstance instances = 1;
+}
+
+// --- Exec ---
+
+message ExecRequest {
+  string sandbox_id = 1;
+  repeated string command = 2;
+  string work_dir = 3;
+  map<string, string> env = 4;
+  int32 timeout_ms = 5;
+}
+
+message ExecResult {
+  int32 exit_code = 1;
+  string stdout = 2;
+  string stderr = 3;
+  int64 duration_ms = 4;
+  bool timed_out = 5;
+}
+
+// --- File Operations ---
+
+message WriteFileRequest {
+  string sandbox_id = 1;
+  string path = 2;
+  bytes content = 3;
+}
+
+message ReadFileRequest {
+  string sandbox_id = 1;
+  string path = 2;
+}
+
+message ReadFileResponse {
+  bytes content = 1;
+  int64 size = 2;
+}
+
+message ListFilesRequest {
+  string sandbox_id = 1;
+  string path = 2;
+}
+
+message ListFilesResponse {
+  repeated FileInfo files = 1;
+}
+
+message FileInfo {
+  string name = 1;
+  string path = 2;
+  int64 size = 3;
+  bool is_dir = 4;
+}
+
+// --- Stats ---
+
+message StatsRequest {
+  string sandbox_id = 1;
+}
+
+message SandboxStats {
+  double cpu_percent = 1;
+  int64 memory_usage = 2;
+  int64 memory_limit = 3;
+  double memory_percent = 4;
+  int64 network_rx_bytes = 5;
+  int64 network_tx_bytes = 6;
+  int64 block_read = 7;
+  int64 block_write = 8;
+  int32 pids = 9;
+}
+
+// --- Node Info ---
+
+message NodeInfoResponse {
+  string node_name = 1;
+  string backend = 2;
+  int32 warm_vms = 3;
+  int32 active_vms = 4;
+  int32 max_total = 5;
+  int64 timestamp_unix = 6;
+}
