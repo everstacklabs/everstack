@@ -1608,6 +1608,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if err := apis.RegisterService(ctx, storageServer); err != nil {
 		return nil, err
 	}
+	// HTTP upload proxy — bypasses presigned URLs to avoid browser CORS issues with R2/S3
+	apis.HandleFunc("/api/v1/storage/upload", storageServer.UploadProxyHandler())
 
 	// Register Datasets gRPC service (Connect) - datasets and evaluations
 	datasetServer := datasets.CreateDatasetServerWithContext(ctx)

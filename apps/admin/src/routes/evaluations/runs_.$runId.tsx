@@ -2,11 +2,13 @@ import { useCallback, useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEvalRun, useEvalRunItems, useEvalRunSummary } from '@/hooks/evaluations/use-evals'
 import { ui } from '@everstack/ui'
-import { Loader } from '@everstack/ui/components'
+import { Button, Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { Activity, CheckCircle, XCircle, Clock, BarChart3, Target, Check, X } from 'lucide-react'
+import { Activity, CheckCircle, XCircle, Clock, BarChart3, Target, Check, X, Download } from 'lucide-react'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { EvalItemSheet } from '@/components/evaluations/eval-item-sheet'
+import { useFileUpload } from '@/hooks/storage/use-file-upload'
+import { ObjectPurpose } from '@/server/storage'
 
 const {
     Card,
@@ -14,6 +16,10 @@ const {
     CardTitle,
     CardContent,
     Progress,
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
 } = ui
 
 export const Route = createFileRoute('/evaluations/runs_/$runId')({
@@ -68,6 +74,65 @@ function EvalRunDetailPage() {
     const isActive = runStatus === 'pending' || runStatus === 'running'
     const { data: items } = useEvalRunItems(runId, isActive)
     const { data: summary } = useEvalRunSummary(runId, isActive)
+
+    const { upload: uploadToStorage, isUploading: isExportingToStorage } = useFileUpload()
+
+    const exportResults = useCallback(
+        (mode: 'csv' | 'json' | 'storage') => {
+            if (!items || items.length === 0) return
+
+            const rows = items.map((item: any) => ({
+                input: item.input,
+                output: item.output,
+                status: item.status,
+                error: item.error,
+                scores: item.scores,
+                latencyMs: item.latencyMs,
+            }))
+
+            if (mode === 'storage') {
+                const content = JSON.stringify(rows, null, 2)
+                const blob = new Blob([content], { type: 'application/json' })
+                const file = new File([blob], `eval-run-${runId}.json`, {
+                    type: 'application/json',
+                })
+                uploadToStorage(file, ObjectPurpose.EVAL_RESULT, 'eval_run', runId)
+                    .then(() => toast.success('Results exported to storage'))
+                    .catch(() => toast.error('Failed to export to storage'))
+                return
+            }
+
+            let content: string
+            let mime: string
+            let ext: string
+
+            if (mode === 'json') {
+                content = JSON.stringify(rows, null, 2)
+                mime = 'application/json'
+                ext = 'json'
+            } else {
+                const header = 'input,output,status,error,scores,latencyMs'
+                const csvRows = rows.map(
+                    (r: any) =>
+                        `${JSON.stringify(JSON.stringify(r.input))},${JSON.stringify(JSON.stringify(r.output))},${r.status ?? ''},${r.error ?? ''},${JSON.stringify(JSON.stringify(r.scores ?? {}))},${r.latencyMs ?? ''}`,
+                )
+                content = `${header}\n${csvRows.join('\n')}`
+                mime = 'text/csv'
+                ext = 'csv'
+            }
+
+            const blob = new Blob([content], { type: mime })
+            const url = URL.createObjectURL(blob)
+            const a = document.createElement('a')
+            a.href = url
+            a.download = `eval-run-${runId}.${ext}`
+            document.body.appendChild(a)
+            a.click()
+            document.body.removeChild(a)
+            URL.revokeObjectURL(url)
+        },
+        [items, runId, uploadToStorage],
+    )
 
     const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
     const itemsList = items ?? []
@@ -217,6 +282,29 @@ function EvalRunDetailPage() {
         <div className="flex flex-col h-full w-full overflow-hidden">
             {/* Fixed header section */}
             <div className="flex-shrink-0 p-3 space-y-3">
+                {/* Actions */}
+                <div className="flex items-center justify-end">
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button variant="outline" size="sm" disabled={!items?.length || isExportingToStorage}>
+                                <Download className="w-3.5 h-3.5 mr-1.5" />
+                                {isExportingToStorage ? 'Exporting...' : 'Export Results'}
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent>
+                            <DropdownMenuItem onClick={() => exportResults('csv')}>
+                                Download as CSV
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => exportResults('json')}>
+                                Download as JSON
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => exportResults('storage')}>
+                                Export to Storage
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                </div>
+
                 {/* Metric cards */}
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
                     <MetricCard

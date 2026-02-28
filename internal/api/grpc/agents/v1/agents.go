@@ -2094,6 +2094,13 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			})
 		}
 
+		// Register storage artifact tools (available when tenant has storage configured)
+		if storageCtx := s.resolveStorageContext(ctx, tenantID, swt.Session.ID); storageCtx != nil {
+			for _, h := range agenttools.NewStorageHandlers(storageCtx) {
+				interceptor.RegisterHandler(h)
+			}
+		}
+
 		loopInput.Interceptor = interceptor
 	}
 

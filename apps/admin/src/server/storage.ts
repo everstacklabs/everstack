@@ -2,31 +2,33 @@ import { createServerTransport } from '@/server'
 import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { ObjectStorageService } from '@everstack/proto/everstack/storage/v1/storage_service_pb'
-import type {
-    ConfigureStorageRequest,
-    ConfigureStorageResponse,
-    GetStorageConfigRequest,
-    GetStorageConfigResponse,
-    ListStorageConfigsRequest,
-    ListStorageConfigsResponse,
-    UpdateStorageConfigRequest,
-    UpdateStorageConfigResponse,
-    DeleteStorageConfigRequest,
-    DeleteStorageConfigResponse,
-    GetPresignedUploadURLRequest,
-    GetPresignedUploadURLResponse,
-    CompleteUploadRequest,
-    CompleteUploadResponse,
-    GetPresignedDownloadURLRequest,
-    GetPresignedDownloadURLResponse,
-    DeleteObjectRequest,
-    DeleteObjectResponse,
-    ListObjectsRequest,
-    ListObjectsResponse,
-    GetStorageUsageRequest,
-    GetStorageUsageResponse,
-    StorageConfig,
-    StorageObject,
+import {
+    StorageProvider,
+    ObjectPurpose,
+    type ConfigureStorageRequest,
+    type ConfigureStorageResponse,
+    type GetStorageConfigRequest,
+    type GetStorageConfigResponse,
+    type ListStorageConfigsRequest,
+    type ListStorageConfigsResponse,
+    type UpdateStorageConfigRequest,
+    type UpdateStorageConfigResponse,
+    type DeleteStorageConfigRequest,
+    type DeleteStorageConfigResponse,
+    type GetPresignedUploadURLRequest,
+    type GetPresignedUploadURLResponse,
+    type CompleteUploadRequest,
+    type CompleteUploadResponse,
+    type GetPresignedDownloadURLRequest,
+    type GetPresignedDownloadURLResponse,
+    type DeleteObjectRequest,
+    type DeleteObjectResponse,
+    type ListObjectsRequest,
+    type ListObjectsResponse,
+    type GetStorageUsageRequest,
+    type GetStorageUsageResponse,
+    type StorageConfig,
+    type StorageObject,
 } from '@everstack/proto/everstack/storage/v1/storage_pb'
 import {
     ConfigureStorageRequestSchema,
@@ -61,13 +63,13 @@ const storageClient = createClientFor(ObjectStorageService)(transport)
 
 export type ConfigureStorageParams = {
     tenantId: string
-    provider: string
+    provider: StorageProvider
     bucket: string
     region?: string
     endpoint?: string
     accessKeyId?: string
     secretAccessKey?: string
-    prefix?: string
+    pathPrefix?: string
 }
 
 export async function configureStorage(params: ConfigureStorageParams): Promise<ConfigureStorageResponse> {
@@ -79,13 +81,13 @@ export async function configureStorage(params: ConfigureStorageParams): Promise<
         endpoint: params.endpoint,
         accessKeyId: params.accessKeyId,
         secretAccessKey: params.secretAccessKey,
-        prefix: params.prefix,
+        pathPrefix: params.pathPrefix,
     })
     return storageClient.configureStorage(req)
 }
 
 export async function getStorageConfig(id: string, tenantId: string): Promise<GetStorageConfigResponse> {
-    const req: GetStorageConfigRequest = create(GetStorageConfigRequestSchema, { tenantId, id })
+    const req: GetStorageConfigRequest = create(GetStorageConfigRequestSchema, { tenantId, configId: id })
     return storageClient.getStorageConfig(req)
 }
 
@@ -112,27 +114,27 @@ export type UpdateStorageConfigParams = {
     endpoint?: string
     accessKeyId?: string
     secretAccessKey?: string
-    prefix?: string
+    pathPrefix?: string
     enabled?: boolean
 }
 
 export async function updateStorageConfig(params: UpdateStorageConfigParams): Promise<UpdateStorageConfigResponse> {
     const req: UpdateStorageConfigRequest = create(UpdateStorageConfigRequestSchema, {
         tenantId: params.tenantId,
-        id: params.id,
+        configId: params.id,
         bucket: params.bucket,
         region: params.region,
         endpoint: params.endpoint,
         accessKeyId: params.accessKeyId,
         secretAccessKey: params.secretAccessKey,
-        prefix: params.prefix,
+        pathPrefix: params.pathPrefix,
         enabled: params.enabled,
     })
     return storageClient.updateStorageConfig(req)
 }
 
 export async function deleteStorageConfig(id: string, tenantId: string): Promise<DeleteStorageConfigResponse> {
-    const req: DeleteStorageConfigRequest = create(DeleteStorageConfigRequestSchema, { tenantId, id })
+    const req: DeleteStorageConfigRequest = create(DeleteStorageConfigRequestSchema, { tenantId, configId: id })
     return storageClient.deleteStorageConfig(req)
 }
 
@@ -140,8 +142,8 @@ export async function deleteStorageConfig(id: string, tenantId: string): Promise
 
 export type GetPresignedUploadURLParams = {
     tenantId: string
-    purpose: string
-    fileName: string
+    purpose: ObjectPurpose
+    filename: string
     contentType: string
     referenceId?: string
     referenceType?: string
@@ -151,7 +153,7 @@ export async function getPresignedUploadURL(params: GetPresignedUploadURLParams)
     const req: GetPresignedUploadURLRequest = create(GetPresignedUploadURLRequestSchema, {
         tenantId: params.tenantId,
         purpose: params.purpose,
-        fileName: params.fileName,
+        filename: params.filename,
         contentType: params.contentType,
         referenceId: params.referenceId,
         referenceType: params.referenceType,
@@ -196,11 +198,11 @@ export async function deleteObject(objectId: string, tenantId: string): Promise<
 
 export type ListObjectsParams = {
     tenantId?: string
-    purpose?: string
+    purpose?: ObjectPurpose
     referenceId?: string
     referenceType?: string
-    limit?: number
-    offset?: number
+    pageSize?: number
+    pageToken?: string
 }
 
 export async function listObjects(params: ListObjectsParams = {}): Promise<ListObjectsResponse> {
@@ -209,8 +211,8 @@ export async function listObjects(params: ListObjectsParams = {}): Promise<ListO
         purpose: params.purpose,
         referenceId: params.referenceId,
         referenceType: params.referenceType,
-        limit: params.limit,
-        offset: params.offset,
+        pageSize: params.pageSize,
+        pageToken: params.pageToken,
     })
     return storageClient.listObjects(req)
 }
@@ -220,4 +222,5 @@ export async function getStorageUsage(tenantId: string): Promise<GetStorageUsage
     return storageClient.getStorageUsage(req)
 }
 
+export { StorageProvider, ObjectPurpose }
 export type { StorageConfig, StorageObject }
