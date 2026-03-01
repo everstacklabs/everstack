@@ -50,7 +50,7 @@ export interface ActionGroup {
 
 // Route configuration with grouped actions
 export interface RouteActions {
-    [route: string]: Record<string, ActionGroup[]>
+    [route: string]: Record<string, ActionGroup | ActionGroup[]>
 }
 
 // Legacy interface for backward compatibility

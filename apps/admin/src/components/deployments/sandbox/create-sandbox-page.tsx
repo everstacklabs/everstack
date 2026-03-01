@@ -1,5 +1,5 @@
-import { useState, useMemo, useEffect } from 'react'
-import { X } from 'lucide-react'
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
+import { X, Upload, Loader2, Paperclip } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
@@ -10,7 +10,9 @@ import {
 } from '@/hooks/deployments/use-sandbox'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import type { CreateSandboxParams, SandboxTemplate } from '@/server/sandbox'
+import { ObjectPurpose } from '@/server/storage'
 import { EnvironmentCard } from './environment-card'
+import { useFileUpload } from '@/hooks/storage/use-file-upload'
 
 const {
   Button,
@@ -193,6 +195,41 @@ export function CreateSandboxPage() {
   const [allowedHosts, setAllowedHosts] = useState<string[]>([])
   const [hostInput, setHostInput] = useState('')
   const [sshEnabled, setSshEnabled] = useState(false)
+
+  // File upload for sandbox
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const { upload: uploadFile } = useFileUpload()
+  const [uploadedFiles, setUploadedFiles] = useState<
+    Array<{ name: string; objectId?: string; uploading?: boolean }>
+  >([])
+
+  const handleFilesSelected = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files
+      if (!files?.length) return
+      for (const file of Array.from(files)) {
+        const entry = { name: file.name, uploading: true }
+        setUploadedFiles((prev) => [...prev, entry])
+        try {
+          const result = await uploadFile(file, ObjectPurpose.UPLOAD, 'sandbox')
+          setUploadedFiles((prev) =>
+            prev.map((f) =>
+              f === entry
+                ? { ...f, objectId: result.objectId, uploading: false }
+                : f,
+            ),
+          )
+        } catch (err) {
+          setUploadedFiles((prev) => prev.filter((f) => f !== entry))
+          const msg = err instanceof Error ? err.message : String(err)
+          toast.error(`Failed to upload ${file.name}: ${msg}`)
+          console.error('Sandbox file upload error:', err)
+        }
+      }
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    },
+    [uploadFile],
+  )
 
   const ttlOptions = useMemo(() => getTtlOptionsForTier(tier), [tier])
   const [selectedTtl, setSelectedTtl] = useState<string>(

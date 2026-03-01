@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Copy, RotateCcw, Share2, ThumbsDown, ThumbsUp, Link as LinkIcon } from 'lucide-react'
+import { Copy, RotateCcw, Share2, ThumbsDown, ThumbsUp, Link as LinkIcon, Paperclip, Download } from 'lucide-react'
 import type { AgentSessionTurn } from '@/server/agents'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 import { ToolCallCard, SANDBOX_TOOLS } from './tool-call-card'
@@ -7,6 +7,8 @@ import { AgentMarkdown } from './agent-markdown'
 import { MentionText } from './mention-text'
 import type { ToolResultCacheEntry } from './session-timeline'
 import { ui } from '@everstack/ui'
+
+const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|svg|bmp|ico)(\?|$)/i
 
 interface ToolCall {
     id: string
@@ -58,6 +60,80 @@ function formatToolBreakdown(toolNames: string[]): string {
 }
 
 const { Tooltip } = ui
+
+interface ParsedAttachment {
+    name: string
+    url: string
+    isImage: boolean
+}
+
+function parseAttachedFiles(userInput: string): { message: string; attachments: ParsedAttachment[] } {
+    const marker = 'Attached files:\n'
+    const idx = userInput.indexOf(marker)
+    if (idx === -1) return { message: userInput, attachments: [] }
+
+    const message = userInput.slice(0, idx).trimEnd()
+    const block = userInput.slice(idx + marker.length)
+    const attachments: ParsedAttachment[] = []
+    const re = /\[([^\]]+)\]\(([^)]+)\)/g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(block)) !== null) {
+        const name = m[1]
+        const url = m[2]
+        attachments.push({ name, url, isImage: IMAGE_EXTENSIONS.test(url) || IMAGE_EXTENSIONS.test(name) })
+    }
+    return { message, attachments }
+}
+
+function AttachedFilesPreview({ attachments }: { attachments: ParsedAttachment[] }) {
+    if (attachments.length === 0) return null
+    const images = attachments.filter((a) => a.isImage)
+    const files = attachments.filter((a) => !a.isImage)
+    return (
+        <div className="mt-2 space-y-2">
+            {images.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                    {images.map((att) => (
+                        <a
+                            key={att.url}
+                            href={att.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block group relative rounded-lg overflow-hidden border border-brand-secondary-500/20 hover:border-brand-secondary-400/40 transition-colors"
+                        >
+                            <img
+                                src={att.url}
+                                alt={att.name}
+                                className="max-w-[240px] max-h-[180px] object-contain rounded-lg"
+                                loading="lazy"
+                            />
+                            <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/60 to-transparent px-2 py-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <span className="text-[10px] text-white/80 truncate block">{att.name}</span>
+                            </div>
+                        </a>
+                    ))}
+                </div>
+            )}
+            {files.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                    {files.map((att) => (
+                        <a
+                            key={att.url}
+                            href={att.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-md bg-brand-secondary-600/10 border border-brand-secondary-500/20 px-2.5 py-1 text-xs text-brand-secondary-300 hover:bg-brand-secondary-600/20 hover:border-brand-secondary-400/30 transition-colors"
+                        >
+                            <Paperclip className="w-3 h-3 text-brand-secondary-400/60" />
+                            <span className="truncate max-w-[160px]">{att.name}</span>
+                            <Download className="w-3 h-3 text-brand-secondary-400/40" />
+                        </a>
+                    ))}
+                </div>
+            )}
+        </div>
+    )
+}
 
 function parseSearchSources(text: string): Array<{ title: string; url: string; description: string }> {
     const sources: Array<{ title: string; url: string; description: string }> = []
@@ -172,20 +248,28 @@ export function TurnCard({
 
     const latencyMs = typeof turn.latencyMs === 'bigint' ? safeBigIntToNumber(turn.latencyMs) : Number(turn.latencyMs)
 
+    const { message: userMessage, attachments: userAttachments } = useMemo(
+        () => (turn.userInput ? parseAttachedFiles(turn.userInput) : { message: '', attachments: [] }),
+        [turn.userInput],
+    )
+
     return (
         <div className="space-y-4">
             {/* User message */}
             {turn.userInput && (
                 <div className="flex justify-end">
-                    <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                        <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{turn.userInput}</MentionText>
+                    <div className="max-w-[80%] rounded-lg text-brand-secondary-500 bg-brand-secondary-600/20 px-4 pt-1.5 pb-2">
+                        {userMessage && (
+                            <MentionText className="text-sm text-brand-secondary-200 whitespace-pre-wrap">{userMessage}</MentionText>
+                        )}
+                        <AttachedFilesPreview attachments={userAttachments} />
                     </div>
                 </div>
             )}
 
             {/* Tool calls */}
             {visibleToolCalls.length > 0 && (
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 pl-4">
                     {useSummaryView && (
                         <div className="flex items-center gap-2 rounded-lg px-3 py-2 border border-brand-main-700/40 bg-brand-main-900/40">
                             <span className="text-xs text-white/70">
@@ -237,10 +321,10 @@ export function TurnCard({
             {/* Assistant message */}
             {turn.assistantOutput && (
                 <div className="min-w-0">
-                    <div className="w-full rounded-2xl border border-brand-main-700/40 px-4 py-3 text-sm text-white/90">
+                    <div className="w-full py-3 text-sm px-4 text-white/90">
                         <AgentMarkdown variant="chat">{turn.assistantOutput}</AgentMarkdown>
                         {(onCopy || onRetry || onShare || onFeedback) && (
-                            <div className="mt-2 flex items-center justify-end gap-1.5">
+                            <div className="mt-2 flex items-center justify-start gap-1.5">
                                 {onCopy && (
                                     <Tooltip content="Copy response" side="top">
                                         <button
@@ -284,11 +368,10 @@ export function TurnCard({
                                                 type="button"
                                                 onClick={() => onFeedback(turn.id, 'up')}
                                                 disabled={disableActions}
-                                                className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
-                                                    feedbackValue === 'up'
-                                                        ? 'text-green-300 bg-green-500/10'
-                                                        : 'text-white/40 hover:text-white/70 hover:bg-brand-main-800/50'
-                                                }`}
+                                                className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${feedbackValue === 'up'
+                                                    ? 'text-green-300 bg-green-500/10'
+                                                    : 'text-white/40 hover:text-white/70 hover:bg-brand-main-800/50'
+                                                    }`}
                                             >
                                                 <ThumbsUp className="w-3.5 h-3.5" />
                                             </button>
@@ -298,11 +381,10 @@ export function TurnCard({
                                                 type="button"
                                                 onClick={() => onFeedback(turn.id, 'down')}
                                                 disabled={disableActions}
-                                                className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
-                                                    feedbackValue === 'down'
-                                                        ? 'text-red-300 bg-red-500/10'
-                                                        : 'text-white/40 hover:text-white/70 hover:bg-brand-main-800/50'
-                                                }`}
+                                                className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${feedbackValue === 'down'
+                                                    ? 'text-red-300 bg-red-500/10'
+                                                    : 'text-white/40 hover:text-white/70 hover:bg-brand-main-800/50'
+                                                    }`}
                                             >
                                                 <ThumbsDown className="w-3.5 h-3.5" />
                                             </button>
@@ -381,7 +463,7 @@ export function TurnCard({
             )}
 
             {/* Subtle turn metadata */}
-            <div className="flex items-center gap-2 text-[10px] text-white/15 select-none">
+            <div className="flex items-center gap-2 pl-4 text-[10px] text-white/15 select-none">
                 <span>Turn {turn.turnNumber}</span>
                 {turn.totalTokens > 0 && (
                     <>

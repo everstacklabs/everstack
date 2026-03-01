@@ -77,40 +77,40 @@ function useShikiHighlight(code: string, language: string, enabled: boolean) {
 
         let cancelled = false
 
-        ;(async () => {
-            try {
-                const highlighter = await getHighlighter()
+            ; (async () => {
+                try {
+                    const highlighter = await getHighlighter()
 
-                // Load the language grammar on demand
-                const lang = language.toLowerCase() as BundledLanguage
-                if (!loadedLangs.has(lang)) {
-                    try {
-                        await highlighter.loadLanguage(lang)
-                        loadedLangs.add(lang)
-                    } catch {
-                        // Unknown language — fall back to plaintext
-                        if (!loadedLangs.has('plaintext')) {
-                            try {
-                                await highlighter.loadLanguage('plaintext' as BundledLanguage)
-                            } catch {
-                                // plaintext might not need explicit loading
+                    // Load the language grammar on demand
+                    const lang = language.toLowerCase() as BundledLanguage
+                    if (!loadedLangs.has(lang)) {
+                        try {
+                            await highlighter.loadLanguage(lang)
+                            loadedLangs.add(lang)
+                        } catch {
+                            // Unknown language — fall back to plaintext
+                            if (!loadedLangs.has('plaintext')) {
+                                try {
+                                    await highlighter.loadLanguage('plaintext' as BundledLanguage)
+                                } catch {
+                                    // plaintext might not need explicit loading
+                                }
+                                loadedLangs.add('plaintext')
                             }
-                            loadedLangs.add('plaintext')
                         }
                     }
+
+                    if (cancelled) return
+
+                    const result = highlighter.codeToHtml(code, {
+                        lang: loadedLangs.has(lang) ? lang : 'plaintext',
+                        theme: 'catppuccin-mocha',
+                    })
+                    if (!cancelled) setHtml(result)
+                } catch {
+                    // Highlighting failed — keep null to show fallback
                 }
-
-                if (cancelled) return
-
-                const result = highlighter.codeToHtml(code, {
-                    lang: loadedLangs.has(lang) ? lang : 'plaintext',
-                    theme: 'catppuccin-mocha',
-                })
-                if (!cancelled) setHtml(result)
-            } catch {
-                // Highlighting failed — keep null to show fallback
-            }
-        })()
+            })()
 
         return () => {
             cancelled = true
@@ -505,9 +505,24 @@ export function AgentMarkdown({
                     p: (props) => <PRenderer {...props} variant={variant} />,
                     pre: (props) => <PreRenderer {...props} isStreaming={isStreaming} />,
                     code: CodeRenderer,
-                    a: ({ node: _, ...props }) => (
-                        <a {...props} target="_blank" rel="noopener noreferrer" />
-                    ),
+                    a: ({ node: _, children, href, ...props }) => {
+                        // Render image links as inline images with a click-to-open link
+                        if (href && /\.(png|jpe?g|gif|webp|svg|bmp|ico)(\?|$)/i.test(href)) {
+                            return (
+                                <a href={href} target="_blank" rel="noopener noreferrer" className="block my-1.5 no-underline" {...props}>
+                                    <img
+                                        src={href}
+                                        alt={typeof children === 'string' ? children : ''}
+                                        className="max-w-[320px] max-h-[240px] rounded-lg border border-brand-main-700 object-contain"
+                                        loading="lazy"
+                                    />
+                                </a>
+                            )
+                        }
+                        return (
+                            <a href={href} target="_blank" rel="noopener noreferrer" {...props}>{children}</a>
+                        )
+                    },
                     // Tables
                     table: (props) => <TableRenderer {...props} variant={variant} />,
                     thead: TheadRenderer,

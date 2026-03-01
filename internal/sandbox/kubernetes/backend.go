@@ -66,8 +66,9 @@ func (b *KubernetesBackend) Create(ctx context.Context, id string, config sandbo
 		return nil, fmt.Errorf("failed to create pod: %w", err)
 	}
 
-	// Wait for the pod to reach Running phase (30s timeout)
-	if err := b.waitForPodRunning(ctx, pod.Name, 30*time.Second); err != nil {
+	// Wait for the pod to reach Running phase.
+	// 120s allows time for image pulls on first use.
+	if err := b.waitForPodRunning(ctx, pod.Name, 120*time.Second); err != nil {
 		// Clean up the pending pod
 		_ = b.clientset.CoreV1().Pods(b.config.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{})
 		return nil, fmt.Errorf("pod did not reach Running phase: %w", err)
@@ -315,11 +316,19 @@ func mapPodPhase(phase corev1.PodPhase) sandbox.Status {
 	}
 }
 
-// Ensure KubernetesBackend implements PortExposer at compile time.
+// Ensure KubernetesBackend implements PortExposer and BackendTargeter at compile time.
 var _ sandbox.PortExposer = (*KubernetesBackend)(nil)
+var _ sandbox.BackendTargeter = (*KubernetesBackend)(nil)
 
-// ExposePort creates a ClusterIP Service targeting the sandbox pod on the given port.
-// Returns the service port (same as the container port for ClusterIP).
+// isOutOfCluster returns true when the backend was configured with an external
+// kubeconfig (i.e. the gateway is not running inside the K8s cluster).
+func (b *KubernetesBackend) isOutOfCluster() bool {
+	return b.config.Kubeconfig != ""
+}
+
+// ExposePort creates a Service targeting the sandbox pod on the given port.
+// When running out-of-cluster it creates a NodePort service so the proxy can
+// reach the pod via the node IP. In-cluster it uses ClusterIP.
 func (b *KubernetesBackend) ExposePort(ctx context.Context, id string, port int, protocol string) (int, error) {
 	name := podName(id)
 	svcName := fmt.Sprintf("%s-%d", name, port)
@@ -328,6 +337,11 @@ func (b *KubernetesBackend) ExposePort(ctx context.Context, id string, port int,
 	svcProtocol := corev1.ProtocolTCP
 	if strings.EqualFold(protocol, "udp") {
 		svcProtocol = corev1.ProtocolUDP
+	}
+
+	svcType := corev1.ServiceTypeClusterIP
+	if b.isOutOfCluster() {
+		svcType = corev1.ServiceTypeNodePort
 	}
 
 	svc := &corev1.Service{
@@ -341,7 +355,7 @@ func (b *KubernetesBackend) ExposePort(ctx context.Context, id string, port int,
 			},
 		},
 		Spec: corev1.ServiceSpec{
-			Type: corev1.ServiceTypeClusterIP,
+			Type: svcType,
 			Selector: map[string]string{
 				prefix + "/id": id,
 			},
@@ -354,15 +368,73 @@ func (b *KubernetesBackend) ExposePort(ctx context.Context, id string, port int,
 		},
 	}
 
-	_, err := b.clientset.CoreV1().Services(b.config.Namespace).Create(ctx, svc, metav1.CreateOptions{})
+	created, err := b.clientset.CoreV1().Services(b.config.Namespace).Create(ctx, svc, metav1.CreateOptions{})
 	if err != nil {
 		return 0, fmt.Errorf("failed to create service: %w", err)
 	}
 
-	logger.WithFields("sandbox_id", id, "port", port, "service", svcName).
-		Info("k8s_sandbox: ClusterIP service created for port exposure")
+	// For NodePort services, return the allocated node port
+	hostPort := port
+	if svcType == corev1.ServiceTypeNodePort && len(created.Spec.Ports) > 0 {
+		hostPort = int(created.Spec.Ports[0].NodePort)
+	}
 
-	return port, nil
+	logger.WithFields("sandbox_id", id, "port", port, "host_port", hostPort, "type", string(svcType), "service", svcName).
+		Info("k8s_sandbox: service created for port exposure")
+
+	return hostPort, nil
+}
+
+// BackendTarget returns the address the proxy should dial to reach the sandbox port.
+// Out-of-cluster: uses the first node's InternalIP with the NodePort.
+// In-cluster: uses the service FQDN.
+func (b *KubernetesBackend) BackendTarget(ctx context.Context, id string, port int) (string, error) {
+	if !b.isOutOfCluster() {
+		// In-cluster: use the service DNS name
+		name := podName(id)
+		svcName := fmt.Sprintf("%s-%d", name, port)
+		return fmt.Sprintf("%s.%s.svc.cluster.local:%d", svcName, b.config.Namespace, port), nil
+	}
+
+	// Out-of-cluster: resolve the NodePort and a routable node IP
+	name := podName(id)
+	svcName := fmt.Sprintf("%s-%d", name, port)
+
+	svc, err := b.clientset.CoreV1().Services(b.config.Namespace).Get(ctx, svcName, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("failed to get service %s: %w", svcName, err)
+	}
+
+	if len(svc.Spec.Ports) == 0 {
+		return "", fmt.Errorf("service %s has no ports", svcName)
+	}
+	nodePort := svc.Spec.Ports[0].NodePort
+
+	// Get a routable node IP
+	nodeIP, err := b.getNodeIP(ctx)
+	if err != nil {
+		return "", fmt.Errorf("failed to get node IP: %w", err)
+	}
+
+	return fmt.Sprintf("%s:%d", nodeIP, nodePort), nil
+}
+
+// getNodeIP returns the InternalIP of the first Ready node in the cluster.
+func (b *KubernetesBackend) getNodeIP(ctx context.Context) (string, error) {
+	nodes, err := b.clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return "", fmt.Errorf("failed to list nodes: %w", err)
+	}
+
+	for _, node := range nodes.Items {
+		for _, addr := range node.Status.Addresses {
+			if addr.Type == corev1.NodeInternalIP {
+				return addr.Address, nil
+			}
+		}
+	}
+
+	return "", fmt.Errorf("no node with InternalIP found")
 }
 
 // UnexposePort deletes the ClusterIP Service for the given port.

@@ -1,11 +1,13 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useDataset, useDatasetItems, useDeleteDatasetItem } from '@/hooks/evaluations/use-datasets'
 import { ui } from '@everstack/ui'
-import { Loader } from '@everstack/ui/components'
+import { Button, Loader } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { Database, FileText, GitBranch, CheckCircle } from 'lucide-react'
+import { Database, FileText, GitBranch, CheckCircle, Upload } from 'lucide-react'
 import { ResponsiveTable, type ColumnConfig, type RowAction } from '@/ui/table'
+import { DatasetFileImport } from '@/components/evaluations/dataset-file-import'
+import { DatasetFileExport } from '@/components/evaluations/dataset-file-export'
 
 const {
     Card,
@@ -53,6 +55,7 @@ function DatasetDetailPage() {
     const { data: dataset, isLoading: datasetLoading } = useDataset(datasetId)
     const { data: items, isLoading: itemsLoading } = useDatasetItems(datasetId)
     const deleteItemMutation = useDeleteDatasetItem()
+    const [importOpen, setImportOpen] = useState(false)
 
     const columns: ColumnConfig<any>[] = useMemo(() => [
         {
@@ -140,6 +143,15 @@ function DatasetDetailPage() {
         <div className="flex flex-col h-full w-full overflow-hidden">
             {/* Compact stat cards */}
             <div className="flex-shrink-0 p-3 space-y-3">
+                {/* Actions */}
+                <div className="flex items-center justify-end gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+                        <Upload className="w-3.5 h-3.5 mr-1.5" />
+                        Import
+                    </Button>
+                    <DatasetFileExport items={items ?? []} datasetName={dataset?.name} />
+                </div>
+
                 {/* Metric cards */}
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
                     <MetricCard
@@ -188,6 +200,12 @@ function DatasetDetailPage() {
                     }
                 />
             )}
+
+            <DatasetFileImport
+                datasetId={datasetId}
+                open={importOpen}
+                onOpenChange={setImportOpen}
+            />
         </div>
     )
 }

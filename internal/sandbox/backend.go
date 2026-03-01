@@ -192,6 +192,15 @@ type PortExposer interface {
 	UnexposePort(ctx context.Context, id string, port int) error
 }
 
+// BackendTargeter is an optional interface that backends can implement to
+// provide custom backend target addresses for the reverse proxy. When not
+// implemented, the manager falls back to "localhost:{hostPort}".
+type BackendTargeter interface {
+	// BackendTarget returns the host:port address the proxy should dial to
+	// reach the given sandbox port.
+	BackendTarget(ctx context.Context, id string, port int) (string, error)
+}
+
 // PortMapping represents an active port exposure for a sandbox.
 type PortMapping struct {
 	ID            int64      `json:"id" db:"id"`

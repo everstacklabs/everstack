@@ -19,8 +19,10 @@ import { MentionText } from './mention-text'
 import { MentionComposerInput, type MentionComposerInputHandle } from './mention-composer-input'
 import { useGitHubInstallations, useGitHubRepositories, useGitHubBranches, useGitHubRepoTree } from '@/hooks/integrations/use-github'
 import { useNavigate } from '@tanstack/react-router'
+import { useFileUpload } from '@/hooks/storage/use-file-upload'
+import { ObjectPurpose } from '@/server/storage'
 
-const { Sheet, SheetContent, SheetHeader, SheetBody, SheetTitle, Select, SelectTrigger, SelectValue, SelectContent, SelectItem, Tooltip } = ui
+const { Sheet, SheetContent, SheetHeader, SheetBody, SheetTitle, Select, SelectTrigger, SelectValue, SelectContent, SelectItem, Tooltip, Popover, PopoverTrigger, PopoverContent } = ui
 
 const SESSION_STATUS_STYLES: Record<number, { label: string; className: string }> = {
     [SessionStatus.CREATED]: { label: 'Created', className: 'bg-brand-main-700/40 text-brand-main-200' },
@@ -331,9 +333,12 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     const steerSessionMutation = useSteerSession()
 
     const composerRef = useRef<MentionComposerInputHandle>(null)
+    const fileInputRef = useRef<HTMLInputElement>(null)
     const scrollRef = useRef<HTMLDivElement>(null)
     const [autoScroll, setAutoScroll] = useState(true)
     const prevTurnsLenRef = useRef(session.turns?.length ?? 0)
+    const [attachedFiles, setAttachedFiles] = useState<Array<{ file: File; objectId?: string; url?: string; uploading?: boolean }>>([])
+    const { upload: uploadFile } = useFileUpload()
 
     const [sandboxSheetOpen, setSandboxSheetOpen] = useState(false)
     const [urlDropdownOpen, setUrlDropdownOpen] = useState(false)
@@ -619,21 +624,54 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         }
     }, [])
 
+    const handleFileAttach = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const files = e.target.files
+        if (!files?.length) return
+        for (const file of Array.from(files)) {
+            const entry = { file, uploading: true } as { file: File; objectId?: string; url?: string; uploading?: boolean }
+            setAttachedFiles((prev) => [...prev, entry])
+            try {
+                const result = await uploadFile(file, ObjectPurpose.ARTIFACT, 'agent_session', session.id)
+                setAttachedFiles((prev) =>
+                    prev.map((f) =>
+                        f.file === file ? { ...f, objectId: result.objectId, url: result.url, uploading: false } : f,
+                    ),
+                )
+            } catch {
+                setAttachedFiles((prev) => prev.filter((f) => f.file !== file))
+                toast.error(`Failed to upload ${file.name}`)
+            }
+        }
+        if (fileInputRef.current) fileInputRef.current.value = ''
+    }, [uploadFile, session.id])
+
+    const removeAttachedFile = useCallback((file: File) => {
+        setAttachedFiles((prev) => prev.filter((f) => f.file !== file))
+    }, [])
+
     const handleSend = async () => {
         const input = userInput.trim()
-        if (!input) return
+        if (!input && attachedFiles.length === 0) return
+
+        let message = input
+        const uploadedFiles = attachedFiles.filter((f) => f.url && !f.uploading)
+        if (uploadedFiles.length > 0) {
+            const fileRefs = uploadedFiles.map((f) => `[${f.file.name}](${f.url})`).join('\n')
+            message = message ? `${message}\n\nAttached files:\n${fileRefs}` : `Attached files:\n${fileRefs}`
+        }
+
         setUserInput('')
+        setAttachedFiles([])
         setMentionOpen(false)
         setAutoScroll(true)
 
         if (isStreaming) {
-            // Queue message to be sent after current turn completes
-            setQueuedMessage(input)
+            setQueuedMessage(message)
             return
         }
 
-        setPendingMessage(input)
-        await startTurnWithMentionRouting(input)
+        setPendingMessage(message)
+        await startTurnWithMentionRouting(message)
     }
 
     const handleInputChange = useCallback((val: string, cursor: number) => {
@@ -1270,10 +1308,10 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                     onScroll={handleScroll}
                     className="flex-1 overflow-y-auto min-h-0"
                 >
-                    <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+                    <div className="max-w-3xl mx-auto pl-6 pr-3 py-6 space-y-6">
                         {/* Empty state */}
                         {session.turns.length === 0 && !pendingMessage && events.length === 0 && (
-                            <div className="flex flex-col items-center justify-center py-24 text-white/20">
+                            <div className="flex flex-col items-center justify-center pt-44 text-brand-main-300">
                                 <Sparkles className="w-8 h-8 mb-3 text-brand-secondary-500/30" />
                                 <p className="text-sm">Start a conversation with the agent</p>
                             </div>
@@ -1693,23 +1731,94 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                     onKeyDown={handleKeyDown}
                                     placeholder={isStreaming ? 'Type a message to queue for after this turn...' : sessionDormant ? 'Send a message to resume this session...' : 'Message agent... (type @ for files or subagents)'}
                                 />
+                                {/* Attached files preview */}
+                                {attachedFiles.length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5 px-3 py-1.5 border-t border-brand-main-700/40">
+                                        {attachedFiles.map((af, idx) => {
+                                            const isImage = af.file.type.startsWith('image/')
+                                            return (
+                                                <Popover key={idx}>
+                                                    <PopoverTrigger asChild>
+                                                        <span
+                                                            className="inline-flex items-center gap-1 rounded bg-brand-main-800 px-2 py-0.5 text-xs text-white/70 cursor-pointer hover:bg-brand-main-700 transition-colors"
+                                                        >
+                                                            {af.uploading ? (
+                                                                <Loader2 className="w-3 h-3 animate-spin" />
+                                                            ) : isImage ? (
+                                                                <ImageIcon className="w-3 h-3 text-white/40" />
+                                                            ) : (
+                                                                <Paperclip className="w-3 h-3 text-white/40" />
+                                                            )}
+                                                            <span className="truncate max-w-[120px]">{af.file.name}</span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => { e.stopPropagation(); removeAttachedFile(af.file) }}
+                                                                className="text-white/30 hover:text-red-400"
+                                                            >
+                                                                <X className="w-3 h-3" />
+                                                            </button>
+                                                        </span>
+                                                    </PopoverTrigger>
+                                                    <PopoverContent
+                                                        side="top"
+                                                        align="start"
+                                                        className="w-auto max-w-xs p-2 bg-brand-main-900 border border-brand-main-700 rounded-lg"
+                                                    >
+                                                        {isImage ? (
+                                                            <img
+                                                                src={URL.createObjectURL(af.file)}
+                                                                alt={af.file.name}
+                                                                className="max-w-[300px] max-h-[300px] rounded object-contain"
+                                                                onLoad={(e) => URL.revokeObjectURL((e.target as HTMLImageElement).src)}
+                                                            />
+                                                        ) : (
+                                                            <div className="space-y-1">
+                                                                <div className="flex items-center gap-2 text-xs text-white/70">
+                                                                    <Paperclip className="w-3.5 h-3.5 text-white/40" />
+                                                                    <span className="font-medium truncate">{af.file.name}</span>
+                                                                </div>
+                                                                <div className="text-[10px] text-white/40">
+                                                                    {af.file.type || 'Unknown type'} &middot; {(af.file.size / 1024).toFixed(1)} KB
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </PopoverContent>
+                                                </Popover>
+                                            )
+                                        })}
+                                    </div>
+                                )}
                                 <div className="flex items-center justify-between px-2 pb-2">
                                     <div className="flex items-center gap-0.5">
+                                        <input
+                                            ref={fileInputRef}
+                                            type="file"
+                                            multiple
+                                            className="hidden"
+                                            onChange={handleFileAttach}
+                                        />
                                         <Button
                                             size="xs"
                                             variant="transparent"
-                                            title="Attach files (coming soon)"
-                                            disabled
-                                            className="rounded-sm text-white/25 hover:text-white/50 hover:bg-brand-main-800/50 transition-colors disabled:hover:bg-transparent disabled:hover:text-white/25 disabled:cursor-not-allowed"
+                                            title="Attach files"
+                                            onClick={() => fileInputRef.current?.click()}
+                                            className="rounded-sm text-white/35 hover:text-white/60 hover:bg-brand-main-800/50 transition-colors"
                                         >
                                             <Paperclip className="w-4 h-4" />
                                         </Button>
                                         <Button size="xs"
                                             variant="transparent"
                                             type="button"
-                                            title="Attach images (coming soon)"
-                                            disabled
-                                            className="rounded-sm text-white/25 hover:text-white/50 hover:bg-brand-main-800/50 transition-colors disabled:hover:bg-transparent disabled:hover:text-white/25 disabled:cursor-not-allowed"
+                                            title="Attach images"
+                                            onClick={() => {
+                                                const input = document.createElement('input')
+                                                input.type = 'file'
+                                                input.accept = 'image/*'
+                                                input.multiple = true
+                                                input.onchange = (e) => handleFileAttach(e as any)
+                                                input.click()
+                                            }}
+                                            className="rounded-sm text-white/35 hover:text-white/60 hover:bg-brand-main-800/50 transition-colors"
                                         >
                                             <ImageIcon className="w-4 h-4" />
                                         </Button>

@@ -1,13 +1,21 @@
 import { useState, useCallback, useRef } from 'react'
-import { getPresignedUploadURL, completeUpload, type GetPresignedUploadURLParams } from '@/server/storage'
+import { ObjectPurpose } from '@/server/storage'
 import { useSession } from '@/hooks/auth'
+import { getApiBaseUrl } from '@/lib/api-url'
 import { ui } from '@everstack/ui'
 import { Icon } from '@iconify/react'
 
 const { Button, Progress } = ui
 
+const PURPOSE_MAP: Record<number, string> = {
+    [ObjectPurpose.DATASET]: 'dataset',
+    [ObjectPurpose.ARTIFACT]: 'artifact',
+    [ObjectPurpose.UPLOAD]: 'upload',
+    [ObjectPurpose.EVAL_RESULT]: 'eval_result',
+}
+
 export interface FileUploadProps {
-    purpose: string
+    purpose: ObjectPurpose
     referenceId?: string
     referenceType?: string
     onComplete?: (objectId: string, fileName: string) => void
@@ -54,59 +62,45 @@ export function FileUpload({
         setUploadedFile(null)
 
         try {
-            // Step 1: Get presigned upload URL
-            const params: GetPresignedUploadURLParams = {
-                tenantId: orgId,
-                purpose,
-                fileName: file.name,
-                contentType: file.type || 'application/octet-stream',
-                referenceId,
-                referenceType,
-            }
-            const presigned = await getPresignedUploadURL(params)
-            const uploadUrl = (presigned as any).url
-            const objectId = (presigned as any).objectId
+            const form = new FormData()
+            form.append('file', file)
+            form.append('tenant_id', orgId)
+            form.append('purpose', PURPOSE_MAP[purpose] ?? 'upload')
+            if (referenceType) form.append('reference_type', referenceType)
+            if (referenceId) form.append('reference_id', referenceId)
 
-            if (!uploadUrl || !objectId) {
-                throw new Error('Failed to get upload URL')
-            }
+            const baseUrl = getApiBaseUrl()
 
-            setProgress(20)
-
-            // Step 2: Upload file to presigned URL with progress tracking
-            await new Promise<void>((resolve, reject) => {
+            const data = await new Promise<{ objectId: string }>((resolve, reject) => {
                 const xhr = new XMLHttpRequest()
-                xhr.open('PUT', uploadUrl, true)
-                xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+                xhr.open('POST', `${baseUrl}/api/v1/storage/upload`, true)
 
                 xhr.upload.onprogress = (event) => {
                     if (event.lengthComputable) {
-                        const percent = 20 + Math.round((event.loaded / event.total) * 60)
+                        const percent = Math.round((event.loaded / event.total) * 90)
                         setProgress(percent)
                     }
                 }
 
                 xhr.onload = () => {
                     if (xhr.status >= 200 && xhr.status < 300) {
-                        resolve()
+                        try {
+                            resolve(JSON.parse(xhr.responseText))
+                        } catch {
+                            reject(new Error('Invalid response from server'))
+                        }
                     } else {
-                        reject(new Error(`Upload failed with status ${xhr.status}`))
+                        reject(new Error(`Upload failed: ${xhr.responseText || xhr.statusText}`))
                     }
                 }
 
                 xhr.onerror = () => reject(new Error('Upload failed'))
-                xhr.send(file)
+                xhr.send(form)
             })
-
-            setProgress(85)
-
-            // Step 3: Complete upload
-            const etag = '' // Server can determine from storage
-            await completeUpload({ tenantId: orgId, objectId, etag })
 
             setProgress(100)
             setUploadedFile(file.name)
-            onComplete?.(objectId, file.name)
+            onComplete?.(data.objectId, file.name)
         } catch (err) {
             const error = err instanceof Error ? err : new Error('Upload failed')
             setError(error.message)

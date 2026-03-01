@@ -1486,9 +1486,13 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 	subdomain := fmt.Sprintf("sbx-%s-%d", strings.ReplaceAll(sessionID, "_", "-"), port)
 
 	backendTarget := fmt.Sprintf("localhost:%d", hostPort)
-	if m.backend.Name() == "kubernetes" {
-		podName := strings.ToLower(strings.ReplaceAll(inst.ID, "_", "-"))
-		backendTarget = fmt.Sprintf("%s-%d.%s.svc.cluster.local:%d", podName, port, "everstack-sandboxes", port)
+	if targeter, ok := m.backend.(BackendTargeter); ok {
+		if target, err := targeter.BackendTarget(ctx, inst.ID, port); err == nil {
+			backendTarget = target
+		} else {
+			logger.WithFields("sandbox_id", inst.ID, "port", port, "error", err.Error()).
+				Warn("sandbox_manager: BackendTargeter failed, falling back to localhost")
+		}
 	}
 
 	mapping := &PortMapping{

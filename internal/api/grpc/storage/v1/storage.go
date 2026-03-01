@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/google/uuid"
 	storagecmd "github.com/everstacklabs/everstack/internal/commands/handlers/storage"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -16,6 +17,7 @@ import (
 	storagepkg "github.com/everstacklabs/everstack/internal/storage"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
 	storagepb "github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -110,19 +112,43 @@ func (s *Server) getStoreForConfig(ctx context.Context, configID, tenantID strin
 	}
 
 	store, err := s3store.New(ctx, s3store.Config{
-		Endpoint:       cfg.Endpoint,
-		Region:         cfg.Region,
-		Bucket:         cfg.Bucket,
-		AccessKeyID:    accessKeyID,
+		Endpoint:        cfg.Endpoint,
+		Region:          storageRegionForProvider(cfg.Provider, cfg.Region),
+		Bucket:          cfg.Bucket,
+		AccessKeyID:     accessKeyID,
 		SecretAccessKey: secretAccessKey,
-		PathPrefix:     cfg.PathPrefix,
-		ForcePathStyle: cfg.Provider == "minio",
+		PathPrefix:      cfg.PathPrefix,
+		ForcePathStyle:  shouldUsePathStyle(cfg.Provider),
 	})
 	if err != nil {
 		return nil, nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create storage client: %w", err))
 	}
 
 	return store, cfg, nil
+}
+
+func shouldUsePathStyle(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "minio", "r2":
+		return true
+	default:
+		return false
+	}
+}
+
+func storageRegionForProvider(provider, region string) string {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	r := strings.TrimSpace(region)
+
+	// Cloudflare R2 expects "auto" signing region for S3-compatible APIs.
+	if p == "r2" {
+		if r != "" && !strings.EqualFold(r, "auto") {
+			slog.Warn("storage: overriding non-auto region for R2 provider", "configuredRegion", r)
+		}
+		return "auto"
+	}
+
+	return r
 }
 
 func (s *Server) ConfigureStorage(ctx context.Context, req *connect.Request[storagepb.ConfigureStorageRequest]) (*connect.Response[storagepb.ConfigureStorageResponse], error) {

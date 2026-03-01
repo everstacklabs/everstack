@@ -72,6 +72,14 @@ const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
         href: '/vault/api-keys',
         active: pathname.startsWith('/vault'),
     },
+    {
+        name: 'Storage',
+        icon: 'lucide:hard-drive',
+        description: 'Storage',
+        learnMoreHref: 'https://everstack.ai/docs/storage',
+        href: '/storage/overview',
+        active: pathname.startsWith('/storage'),
+    },
 ]
 
 const NAV_GROUPS_BOTTOM: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
@@ -322,6 +330,24 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         ],
     }),
 
+    storage: ({ showNews }) => ({
+        title: 'Storage',
+        showNews,
+        direction: 'left',
+        content: [
+            {
+                name: 'Storage',
+                items: [
+                    {
+                        name: 'Overview',
+                        href: '/storage/overview',
+                        icon: 'lucide:hard-drive',
+                    },
+                ],
+            },
+        ],
+    }),
+
     settings: ({ showNews }) => ({
         title: 'Settings',
         showNews,
@@ -356,11 +382,6 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         name: 'Integrations',
                         href: '/settings/integrations',
                         icon: 'ri:apps-line',
-                    },
-                    {
-                        name: 'Storage',
-                        href: '/settings/storage',
-                        icon: 'lucide:hard-drive',
                     }
                 ],
             },
@@ -412,6 +433,16 @@ export const AppSidebarNav = ({
     }
 
     const currentArea = useMemo(() => {
+        if (pathname === '/') return null
+        if (pathname.startsWith('/gateway')) return 'gateway'
+        if (pathname.startsWith('/vault')) return 'vault'
+        if (pathname.startsWith('/observability')) return 'observability'
+        if (pathname.startsWith('/evaluations')) return 'evaluations'
+        if (pathname.startsWith('/deployments')) return 'deployments'
+        if (pathname.startsWith('/storage')) return 'storage'
+        if (pathname.startsWith('/account')) return 'account'
+        if (pathname.startsWith('/settings')) return 'settings'
+        return 'observability'
     }, [pathname])
 
 

@@ -104,7 +104,7 @@ func (h *uploadArtifactHandler) Execute(ctx context.Context, args map[string]int
 	objectID := uuid.New().String()
 	key := fmt.Sprintf("tenants/%s/%s/%s/%s", h.ctx.TenantID, purpose, objectID, filename)
 
-	err = h.ctx.Store.Put(ctx, h.ctx.Bucket, key, contentType, bytes.NewReader(body))
+	_, err = h.ctx.Store.Put(ctx, h.ctx.Bucket, key, contentType, bytes.NewReader(body))
 	if err != nil {
 		return "", fmt.Errorf("failed to upload artifact: %w", err)
 	}
