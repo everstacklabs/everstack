@@ -3,6 +3,7 @@ package s3
 import (
 	"context"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -81,6 +82,24 @@ func (s *Store) fullKey(key string) string {
 		return s.pathPrefix + "/" + key
 	}
 	return key
+}
+
+func (s *Store) Put(ctx context.Context, bucket, key, contentType string, body io.Reader) error {
+	b := bucket
+	if b == "" {
+		b = s.bucket
+	}
+
+	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(b),
+		Key:         aws.String(s.fullKey(key)),
+		ContentType: aws.String(contentType),
+		Body:        body,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to upload object: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) PutPresignedURL(ctx context.Context, bucket, key, contentType string, sizeBytes int64, expiry time.Duration) (string, map[string]string, error) {

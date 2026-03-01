@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect"
 	agentdeploy "github.com/everstacklabs/everstack/internal/agents/deployment"
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
 	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	"github.com/everstacklabs/everstack/internal/cqrs"
@@ -22,6 +24,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
+	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	gwruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -1114,4 +1117,106 @@ func (g *GrpcServer) ListAgentTriggerExecutions(ctx context.Context, req *agents
 		return nil, err
 	}
 	return resp.Msg, nil
+}
+
+// resolveStorageContext attempts to build a StorageToolContext for the given
+// tenant. Returns nil if the tenant has no storage configuration or if the
+// database is unavailable.
+func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID string) *agenttools.StorageToolContext {
+	if s.db == nil {
+		return nil
+	}
+
+	var cfg struct {
+		ID              string `db:"id"`
+		Bucket          string `db:"bucket"`
+		Endpoint        string `db:"endpoint"`
+		Region          string `db:"region"`
+		Provider        string `db:"provider"`
+		PathPrefix      string `db:"path_prefix"`
+		AccessKeyID     string `db:"access_key_id"`
+		SecretAccessKey string `db:"secret_access_key"`
+	}
+	err := s.db.GetContext(ctx, &cfg,
+		`SELECT id, bucket, endpoint, region, provider, path_prefix, access_key_id, secret_access_key
+		 FROM object_storage_configs
+		 WHERE tenant_id = $1 AND enabled = true
+		 ORDER BY is_default DESC
+		 LIMIT 1`, tenantID)
+	if err != nil {
+		return nil
+	}
+
+	region := cfg.Region
+	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
+	if provider == "r2" {
+		region = "auto"
+	}
+	forcePathStyle := provider == "minio" || provider == "r2"
+
+	store, err := s3store.New(ctx, s3store.Config{
+		Endpoint:        cfg.Endpoint,
+		Region:          region,
+		Bucket:          cfg.Bucket,
+		AccessKeyID:     cfg.AccessKeyID,
+		SecretAccessKey: cfg.SecretAccessKey,
+		PathPrefix:      cfg.PathPrefix,
+		ForcePathStyle:  forcePathStyle,
+	})
+	if err != nil {
+		logger.WithFields("error", err.Error(), "tenant_id", tenantID).Warn("agents: failed to create storage client for artifacts")
+		return nil
+	}
+
+	return &agenttools.StorageToolContext{
+		Store:     store,
+		DB:        s.db,
+		TenantID:  tenantID,
+		SessionID: sessionID,
+		Bucket:    cfg.Bucket,
+		ConfigID:  cfg.ID,
+	}
+}
+
+// resolveRepoContext builds a RepoToolContext from the agent's sandbox git config.
+// Returns nil if no GitHub repo is configured or if the GitHub App is unavailable.
+func (s *Server) resolveRepoContext(sandboxConfig sandbox.SandboxConfig) *agenttools.RepoToolContext {
+	if s.githubApp == nil {
+		return nil
+	}
+
+	repoURL := strings.TrimSpace(sandboxConfig.GitRepoURL)
+	if repoURL == "" || sandboxConfig.GitInstallationID <= 0 {
+		return nil
+	}
+
+	owner, repo := parseOwnerRepo(repoURL)
+	if owner == "" || repo == "" {
+		return nil
+	}
+
+	return &agenttools.RepoToolContext{
+		App:            s.githubApp,
+		InstallationID: sandboxConfig.GitInstallationID,
+		Owner:          owner,
+		Repo:           repo,
+		Branch:         strings.TrimSpace(sandboxConfig.GitBranch),
+	}
+}
+
+// parseOwnerRepo extracts owner and repo from various GitHub URL formats.
+func parseOwnerRepo(repoURL string) (string, string) {
+	s := strings.TrimSpace(repoURL)
+	s = strings.TrimPrefix(s, "https://github.com/")
+	s = strings.TrimPrefix(s, "http://github.com/")
+	s = strings.TrimPrefix(s, "git@github.com:")
+	s = strings.TrimPrefix(s, "github.com/")
+	s = strings.TrimSuffix(s, ".git")
+	s = strings.Trim(s, "/")
+
+	parts := strings.SplitN(s, "/", 3)
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return "", ""
+	}
+	return parts[0], parts[1]
 }

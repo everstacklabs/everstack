@@ -405,6 +405,51 @@ func (a *App) ListTree(ctx context.Context, installationID int64, owner, repo, r
 	return result.Tree, nil
 }
 
+// GetFileContent fetches the raw content of a file from a GitHub repository.
+// The ref parameter can be a branch name, tag, or commit SHA.
+func (a *App) GetFileContent(ctx context.Context, installationID int64, owner, repo, ref, path string) (string, error) {
+	token, err := a.GetInstallationToken(ctx, installationID)
+	if err != nil {
+		return "", err
+	}
+
+	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/%s?ref=%s", owner, repo, path, ref)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", fmt.Errorf("github: failed to create file content request: %w", err)
+	}
+	req.Header.Set("Authorization", "token "+token)
+	req.Header.Set("Accept", "application/vnd.github.raw+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("github: failed to fetch file content: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return "", fmt.Errorf("file not found: %s", path)
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("github: fetch file failed (status %d): %s", resp.StatusCode, string(body))
+	}
+
+	// Limit to 1MB to avoid loading huge files into agent context
+	const maxFileSize = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFileSize+1))
+	if err != nil {
+		return "", fmt.Errorf("github: failed to read file content: %w", err)
+	}
+	if len(body) > maxFileSize {
+		return "", fmt.Errorf("file too large (>1MB): %s — use sandbox_read_file with a sandbox instead", path)
+	}
+
+	return string(body), nil
+}
+
 // containsInsensitive checks if s contains substr (case-insensitive).
 func containsInsensitive(s, substr string) bool {
 	if substr == "" {

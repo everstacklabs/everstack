@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
@@ -12,6 +13,9 @@ type ObjectStore interface {
 
 	// GetPresignedURL generates a presigned URL for downloading an object.
 	GetPresignedURL(ctx context.Context, bucket, key string, expiry time.Duration) (url string, err error)
+
+	// Put uploads an object directly (server-side, no presigned URL).
+	Put(ctx context.Context, bucket, key, contentType string, body io.Reader) error
 
 	// Delete removes an object from storage.
 	Delete(ctx context.Context, bucket, key string) error
