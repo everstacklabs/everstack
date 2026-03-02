@@ -95,7 +95,7 @@ const NAV_GROUPS_BOTTOM: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
 ]
 
 const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
-    gateway: ({ showNews }) => ({
+    gateway: ({ showNews, featureSet }) => ({
         title: 'Gateway',
         showNews,
         direction: 'left',
@@ -119,17 +119,17 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         href: '/gateway/mcp',
                         icon: 'octicon:mcp-16',
                     },
-                    {
+                    ...(featureSet?.has(FeatureKey.GUARDRAILS) ? [{
                         name: 'Guardrails',
-                        href: '/gateway/guardrails',
+                        href: '/gateway/guardrails' as const,
                         icon: 'hugeicons:shield-02',
-                    }
+                    }] : []),
                 ],
             }
         ],
     }),
 
-    evaluations: ({ showNews }) => ({
+    evaluations: ({ showNews, featureSet }) => ({
         title: 'Evaluations',
         showNews,
         direction: 'left',
@@ -159,26 +159,26 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                     },
                 ]
             },
-            {
+            ...(featureSet?.has(FeatureKey.PROMPT_PLAYGROUND) ? [{
                 name: 'Prompts Manager',
                 items: [
                     {
                         name: 'Prompts Library',
-                        href: '/evaluations/prompts-library',
+                        href: '/evaluations/prompts-library' as const,
                         icon: 'solar:library-line-duotone',
                     },
                     {
                         name: 'Playground',
-                        href: '/evaluations/playground',
+                        href: '/evaluations/playground' as const,
                         icon: 'fluent:play-28-regular',
                     },
                     {
                         name: 'Prompt Partials',
-                        href: '/evaluations/prompt-partials',
+                        href: '/evaluations/prompt-partials' as const,
                         icon: 'material-symbols:radio-button-partial',
-                    }
-                ]
-            },
+                    },
+                ],
+            }] : []),
         ],
     }),
 
@@ -348,70 +348,76 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         ],
     }),
 
-    settings: ({ showNews }) => ({
-        title: 'Settings',
-        showNews,
-        direction: 'left',
-        content: [
+    settings: ({ showNews, featureSet }) => {
+        const workspaceItems = [
             {
-                name: 'Workspace',
-                items: [
-                    {
-                        name: 'General',
-                        href: '/settings/general',
-                        icon: 'hugeicons:settings-03',
-                    },
-                    {
-                        name: 'SSH Keys',
-                        href: '/settings/ssh-keys',
-                        icon: 'heroicons:key',
-                    },
-                    {
-                    },
-                    {
-                        name: 'Domain',
-                        href: '/settings/domain',
-                        icon: 'ph:globe',
-                    },
-                    {
-                        name: 'Members',
-                        href: '/settings/members',
-                        icon: 'ph:users-bold'
-                    },
-                    {
-                        name: 'Integrations',
-                        href: '/settings/integrations',
-                        icon: 'ri:apps-line',
-                    }
-                ],
+                name: 'General',
+                href: '/settings/general' as const,
+                icon: 'hugeicons:settings-03',
             },
             {
+                name: 'SSH Keys',
+                href: '/settings/ssh-keys' as const,
+                icon: 'heroicons:key',
+            },
+            {
+            },
+            ...(featureSet?.has(FeatureKey.CUSTOM_DOMAIN) ? [{
+                name: 'Domain',
+                href: '/settings/domain' as const,
+                icon: 'ph:globe',
+            }] : []),
+            {
+                name: 'Members',
+                href: '/settings/members' as const,
+                icon: 'ph:users-bold',
+            },
+            {
+                name: 'Integrations',
+                href: '/settings/integrations' as const,
+                icon: 'ri:apps-line',
+            },
+        ]
+
+        const sections = [
+            {
+                name: 'Workspace',
+                items: workspaceItems,
+            },
+            ...(featureSet?.has(FeatureKey.AI_GATEWAY_SETTINGS) ? [{
                 name: 'AI Gateway',
                 items: [
                     {
                         name: 'General',
-                        href: '/settings/gateway',
+                        href: '/settings/gateway' as const,
                         icon: 'carbon:gateway-security',
                     },
                     {
                         name: 'Catalog',
-                        href: '/settings/catalog',
+                        href: '/settings/catalog' as const,
                         icon: 'hugeicons:catalogue',
                     },
                 ],
-            },
+            }] : []),
             {
-                name: "System Events",
+                name: 'System Events',
                 items: [
                     {
                         name: 'Events',
-                        href: '/settings/events',
+                        href: '/settings/events' as const,
                         icon: 'solar:list-outline',
                     },
                 ],
-            }
-        ],
-    })
+            },
+        ]
+
+        return {
+            title: 'Settings',
+            showNews,
+            direction: 'left' as const,
+            content: sections,
+        }
+    }
 }
 
 export const AppSidebarNav = ({

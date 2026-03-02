@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { GitHubIntegration } from '@/components/settings/integrations/github-integration'
 import { integrationsCatalog, type IntegrationCatalogItem } from '@/components/settings/integrations/integrations-catalog'
 import { z } from 'zod'
+import { Icon } from '@iconify/react'
 
 export const Route = createFileRoute('/settings/integrations')({
     component: IntegrationsPage,
@@ -49,15 +50,15 @@ const STATUS_META: Record<
 > = {
     live: {
         label: 'Enabled',
-        className: 'border-zinc-500/40 bg-zinc-800/30 text-zinc-300',
+        className: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
     },
     beta: {
         label: 'Beta',
-        className: 'border-zinc-500/40 bg-zinc-800/30 text-zinc-300',
+        className: 'border-blue-500/30 bg-blue-500/10 text-blue-300',
     },
     coming_soon: {
         label: 'Planned',
-        className: 'border-zinc-600/40 bg-zinc-800/20 text-zinc-400',
+        className: 'border-brand-main-500/40 bg-brand-main-700/20 text-white/40',
     },
 }
 
@@ -213,56 +214,89 @@ function IntegrationsPage() {
     }
 
     return (
-        <div className="mx-auto max-w-7xl space-y-4 p-6 pb-8">
-            <Card className="border-brand-main-600 bg-brand-main-950/55 py-4 gap-4">
-                <CardContent className="space-y-3">
-                    <div>
-                        <h2 className="text-xl font-semibold text-white">Integrations</h2>
-                        <p className="mt-1 text-sm text-zinc-400">
-                            Connect external services for repository import, workflow triggers, and team operations.
-                        </p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                        <Badge variant="outline" className="border-brand-main-500 text-zinc-200">
-                            {summary.available} available
-                        </Badge>
-                        <Badge variant="outline" className="border-brand-main-500 text-zinc-200">
-                            {summary.comingSoon} planned
-                        </Badge>
-                        <Badge variant="outline" className="border-brand-main-500 text-zinc-200">
-                            {summary.categories} categories
-                        </Badge>
-                        <Badge variant="outline" className="border-brand-main-500 text-zinc-200">
-                            {summary.total} total
-                        </Badge>
-                    </div>
-                </CardContent>
-            </Card>
+        <div className="flex h-full w-full flex-col">
+            <div className="flex-1 space-y-4 overflow-y-auto p-8 px-60 mx-auto w-full">
 
-            <Card className="border-brand-main-600 bg-brand-main-950/55 py-4 gap-4">
-                <CardContent className="space-y-4">
+                {/* ── Metric cards ── */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
+                        <CardContent>
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
+                                        <Icon icon="lucide:plug-zap" className="size-4 text-brand-secondary-300" />
+                                    </div>
+                                    <div className="text-xs text-white uppercase tracking-wide">Available</div>
+                                </div>
+                                <div className="text-sm font-semibold text-white">{summary.available}</div>
+                            </div>
+                        </CardContent>
+                    </Card>
+                    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
+                        <CardContent>
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
+                                        <Icon icon="lucide:clock-3" className="size-4 text-brand-secondary-300" />
+                                    </div>
+                                    <div className="text-xs text-white uppercase tracking-wide">Planned</div>
+                                </div>
+                                <div className="text-sm font-semibold text-white">{summary.comingSoon}</div>
+                            </div>
+                        </CardContent>
+                    </Card>
+                    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
+                        <CardContent>
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
+                                        <Icon icon="lucide:folder" className="size-4 text-brand-secondary-300" />
+                                    </div>
+                                    <div className="text-xs text-white uppercase tracking-wide">Categories</div>
+                                </div>
+                                <div className="text-sm font-semibold text-white">{summary.categories}</div>
+                            </div>
+                        </CardContent>
+                    </Card>
+                    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
+                        <CardContent>
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
+                                        <Icon icon="lucide:blocks" className="size-4 text-brand-secondary-300" />
+                                    </div>
+                                    <div className="text-xs text-white uppercase tracking-wide">Total</div>
+                                </div>
+                                <div className="text-sm font-semibold text-white">{summary.total}</div>
+                            </div>
+                        </CardContent>
+                    </Card>
+                </div>
+
+                {/* ── Filters ── */}
+                <div className="space-y-3">
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                         <div className="relative w-full lg:max-w-xl">
-                            <Iconify.Icon icon="lucide:search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                            <Iconify.Icon icon="lucide:search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/30" />
                             <Input
                                 value={query}
                                 onChange={(event) => setQuery(event.target.value)}
                                 placeholder="Search integrations, capabilities, or providers..."
-                                className="h-9 bg-brand-main-900/60 pl-9 pr-9 text-sm text-white placeholder:text-zinc-500"
+                                className="h-9 border-brand-main-600 bg-brand-main-800 pl-9 pr-9 text-sm text-white placeholder:text-white/25"
                             />
                             {activeQuery ? (
                                 <button
                                     type="button"
                                     aria-label="Clear search"
                                     onClick={() => setQuery('')}
-                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 transition-colors hover:text-zinc-300"
+                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30 transition-colors hover:text-white/60"
                                 >
                                     <Iconify.Icon icon="lucide:x" className="h-4 w-4" />
                                 </button>
                             ) : null}
                         </div>
                         <div className="flex items-center gap-2">
-                            <Badge variant="outline" className="border-brand-main-500/80 bg-brand-main-900/80 text-zinc-200">
+                            <Badge variant="outline" className="border-brand-main-600 bg-brand-main-800/50 text-white/60">
                                 {filteredIntegrations.length} result{filteredIntegrations.length === 1 ? '' : 's'}
                             </Badge>
                             {hasActiveFilters ? (
@@ -274,79 +308,76 @@ function IntegrationsPage() {
                         </div>
                     </div>
 
-                    <div className="space-y-3">
-                        <div className="flex flex-wrap gap-2">
-                            {FILTER_OPTIONS.map((option) => (
-                                <button
-                                    type="button"
-                                    key={option.value}
-                                    onClick={() => setFilter(option.value)}
-                                    className={cn(
-                                        'inline-flex items-center gap-2 rounded border px-2.5 py-1 text-xs font-medium transition-colors',
-                                        filter === option.value
-                                            ? 'border-zinc-500 bg-zinc-800/40 text-white'
-                                            : 'border-brand-main-600 bg-brand-main-900/40 text-zinc-400 hover:border-brand-main-500 hover:text-zinc-300'
-                                    )}
-                                >
-                                    <Iconify.Icon icon={option.icon} className="h-3.5 w-3.5" />
-                                    {option.label}
-                                    <span className="rounded-sm bg-black/25 px-1.5 py-0.5 text-[10px]">
-                                        {getFilterCount(option.value)}
-                                    </span>
-                                </button>
-                            ))}
-                        </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        {FILTER_OPTIONS.map((option) => (
+                            <button
+                                type="button"
+                                key={option.value}
+                                onClick={() => setFilter(option.value)}
+                                className={cn(
+                                    'inline-flex items-center gap-2 rounded border px-2.5 py-1 text-xs font-medium transition-colors',
+                                    filter === option.value
+                                        ? 'border-brand-main-400 bg-brand-main-800/60 text-white'
+                                        : 'border-brand-main-600 bg-brand-main-800/30 text-white/45 hover:border-brand-main-500 hover:text-white/60'
+                                )}
+                            >
+                                <Iconify.Icon icon={option.icon} className="h-3.5 w-3.5" />
+                                {option.label}
+                                <span className="rounded-sm bg-black/25 px-1.5 py-0.5 text-[10px]">
+                                    {getFilterCount(option.value)}
+                                </span>
+                            </button>
+                        ))}
 
-                        <div className="flex flex-wrap gap-2">
-                            {categoryOptions.map((option) => (
-                                <button
-                                    type="button"
-                                    key={option}
-                                    onClick={() => setCategory(option)}
-                                    className={cn(
-                                        'inline-flex items-center rounded border px-2.5 py-1 text-xs transition-colors',
-                                        category === option
-                                            ? 'border-zinc-500 bg-zinc-800/40 text-white'
-                                            : 'border-brand-main-700 bg-brand-main-900/30 text-zinc-400 hover:border-brand-main-500 hover:text-zinc-300'
-                                    )}
-                                >
-                                    {option === 'all' ? 'All categories' : option}
-                                </button>
-                            ))}
-                        </div>
+                        <span className="mx-1 h-4 w-px bg-brand-main-600" />
 
-                        {hasActiveFilters ? (
-                            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-brand-main-700 bg-brand-main-900/35 px-3 py-2">
-                                <span className="text-[11px] uppercase tracking-wide text-zinc-500">Active Filters</span>
-                                {activeQuery ? (
-                                    <Badge variant="outline" className="border-brand-main-500 text-zinc-200">
-                                        Search: {activeQuery}
-                                    </Badge>
-                                ) : null}
-                                {filter !== 'all' ? (
-                                    <Badge variant="outline" className="border-brand-main-500 text-zinc-200">
-                                        Status: {FILTER_OPTIONS.find((option) => option.value === filter)?.label}
-                                    </Badge>
-                                ) : null}
-                                {category !== 'all' ? (
-                                    <Badge variant="outline" className="border-brand-main-500 text-zinc-200">
-                                        Category: {category}
-                                    </Badge>
-                                ) : null}
-                            </div>
-                        ) : null}
+                        {categoryOptions.map((option) => (
+                            <button
+                                type="button"
+                                key={option}
+                                onClick={() => setCategory(option)}
+                                className={cn(
+                                    'inline-flex items-center rounded border px-2.5 py-1 text-xs transition-colors',
+                                    category === option
+                                        ? 'border-brand-main-400 bg-brand-main-800/60 text-white'
+                                        : 'border-brand-main-600 bg-brand-main-800/30 text-white/45 hover:border-brand-main-500 hover:text-white/60'
+                                )}
+                            >
+                                {option === 'all' ? 'All categories' : option}
+                            </button>
+                        ))}
                     </div>
-                </CardContent>
-            </Card>
 
-            {filteredIntegrations.length === 0 ? (
-                <Card className="border-dashed border-brand-main-600 bg-brand-main-950/40">
-                    <CardContent className="py-10 text-center">
-                        <div className="mx-auto mb-4 flex h-10 w-10 items-center justify-center rounded-full border border-brand-main-600 bg-brand-main-900/60">
-                            <Iconify.Icon icon="lucide:search-x" className="h-5 w-5 text-zinc-400" />
+                    {hasActiveFilters ? (
+                        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-brand-main-600 bg-brand-main-800/30 px-3 py-2">
+                            <span className="text-[11px] uppercase tracking-wide text-white/30">Active Filters</span>
+                            {activeQuery ? (
+                                <Badge variant="outline" className="border-brand-main-600 bg-brand-main-800/40 text-white/60">
+                                    Search: {activeQuery}
+                                </Badge>
+                            ) : null}
+                            {filter !== 'all' ? (
+                                <Badge variant="outline" className="border-brand-main-600 bg-brand-main-800/40 text-white/60">
+                                    Status: {FILTER_OPTIONS.find((option) => option.value === filter)?.label}
+                                </Badge>
+                            ) : null}
+                            {category !== 'all' ? (
+                                <Badge variant="outline" className="border-brand-main-600 bg-brand-main-800/40 text-white/60">
+                                    Category: {category}
+                                </Badge>
+                            ) : null}
                         </div>
-                        <p className="text-sm font-medium text-zinc-200">No integrations match your filters</p>
-                        <p className="mt-1 text-sm text-zinc-400">
+                    ) : null}
+                </div>
+
+                {/* ── Integration grid ── */}
+                {filteredIntegrations.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-brand-main-600 bg-brand-main-900/40 py-12 text-center">
+                        <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full border border-brand-main-600 bg-brand-main-800/60">
+                            <Iconify.Icon icon="lucide:search-x" className="h-5 w-5 text-white/45" />
+                        </div>
+                        <p className="text-sm font-medium text-white/80">No integrations match your filters</p>
+                        <p className="mt-1 text-sm text-white/45">
                             Try broadening the search, or clear filters to view the full catalog.
                         </p>
                         {hasActiveFilters ? (
@@ -354,65 +385,65 @@ function IntegrationsPage() {
                                 Clear all filters
                             </Button>
                         ) : null}
-                    </CardContent>
-                </Card>
-            ) : (
-                <div className="space-y-4">
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                        {visibleIntegrations.map((integration) => (
-                            <button
-                                key={integration.id}
-                                type="button"
-                                onClick={() => openDetail(integration.id)}
-                                className={cn(
-                                    'group rounded-lg border bg-brand-main-900/50 p-3 text-left transition-colors',
-                                    selectedIntegration?.id === integration.id
-                                        ? 'border-zinc-500 bg-brand-main-800/60'
-                                        : 'border-brand-main-500/50 hover:border-zinc-500/60 hover:bg-brand-main-800/40'
-                                )}
-                            >
-                                <div className="flex min-w-0 items-center justify-between gap-2">
-                                    <div className="flex min-w-0 items-center gap-2.5">
-                                        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-brand-main-600 bg-brand-main-900/60">
-                                            <Iconify.Icon icon={integration.icon} className="h-4 w-4 text-zinc-100" />
-                                        </div>
-                                        <p className="truncate text-sm font-medium text-white">{integration.name}</p>
-                                    </div>
-                                    <Badge className={cn('shrink-0', STATUS_META[integration.status].className)}>
-                                        {STATUS_META[integration.status].label}
-                                    </Badge>
-                                </div>
-                                <p className="mt-2 h-8 overflow-hidden text-[11px] leading-4 text-zinc-400">
-                                    {integration.description}
-                                </p>
-                                <div className="mt-2 flex items-center justify-between gap-2">
-                                    <span className="truncate rounded border border-brand-main-700 bg-brand-main-900/35 px-1.5 py-0.5 text-[10px] text-zinc-300">
-                                        {integration.category}
-                                    </span>
-                                    <span className="inline-flex items-center gap-1 text-[10px] text-zinc-500 group-hover:text-zinc-300">
-                                        {integration.capabilities.length} capabilities
-                                        <Iconify.Icon icon="lucide:chevron-right" className="h-3 w-3" />
-                                    </span>
-                                </div>
-                            </button>
-                        ))}
                     </div>
-
-                    {filteredIntegrations.length > PAGE_SIZE ? (
-                        <div className="flex justify-center gap-2">
-                            {hasMore ? (
-                                <Button variant="outline" size="sm" onClick={showMore}>
-                                    Show more
-                                </Button>
-                            ) : (
-                                <Button variant="outline" size="sm" onClick={showLess}>
-                                    Show less
-                                </Button>
-                            )}
+                ) : (
+                    <div className="space-y-4">
+                        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                            {visibleIntegrations.map((integration) => (
+                                <button
+                                    key={integration.id}
+                                    type="button"
+                                    onClick={() => openDetail(integration.id)}
+                                    className={cn(
+                                        'group rounded-lg border border-brand-main-600 bg-brand-main-800/50 p-3 text-left transition-colors hover:bg-brand-main-800/70',
+                                        selectedIntegration?.id === integration.id
+                                            ? 'border-brand-main-400 bg-brand-main-800/70'
+                                            : ''
+                                    )}
+                                >
+                                    <div className="flex min-w-0 items-center justify-between gap-2">
+                                        <div className="flex min-w-0 items-center gap-2.5">
+                                            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/60">
+                                                <Iconify.Icon icon={integration.icon} className="h-4 w-4 text-white" />
+                                            </div>
+                                            <p className="truncate text-sm font-medium text-white">{integration.name}</p>
+                                        </div>
+                                        <Badge className={cn('shrink-0', STATUS_META[integration.status].className)}>
+                                            {STATUS_META[integration.status].label}
+                                        </Badge>
+                                    </div>
+                                    <p className="mt-2 h-8 overflow-hidden text-[11px] leading-4 text-white/45">
+                                        {integration.description}
+                                    </p>
+                                    <div className="mt-2 flex items-center justify-between gap-2">
+                                        <span className="truncate rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] text-white/60">
+                                            {integration.category}
+                                        </span>
+                                        <span className="inline-flex items-center gap-1 text-[10px] text-white/30 group-hover:text-white/60">
+                                            {integration.capabilities.length} capabilities
+                                            <Iconify.Icon icon="lucide:chevron-right" className="h-3 w-3" />
+                                        </span>
+                                    </div>
+                                </button>
+                            ))}
                         </div>
-                    ) : null}
-                </div>
-            )}
+
+                        {filteredIntegrations.length > PAGE_SIZE ? (
+                            <div className="flex justify-center gap-2">
+                                {hasMore ? (
+                                    <Button variant="outline" size="sm" onClick={showMore}>
+                                        Show more
+                                    </Button>
+                                ) : (
+                                    <Button variant="outline" size="sm" onClick={showLess}>
+                                        Show less
+                                    </Button>
+                                )}
+                            </div>
+                        ) : null}
+                    </div>
+                )}
+            </div>
 
             <Sheet open={!!selectedIntegration} onOpenChange={closeDetail}>
                 <SheetContent side="right" className="w-full sm:max-w-4xl max-h-[100vh] overflow-y-auto scrollbar-macos">
@@ -444,11 +475,11 @@ function IntegrationsPage() {
 function PlaceholderIntegrationDetail({ integration }: { integration: IntegrationCatalogItem }) {
     return (
         <div className="space-y-3">
-            <Card className="border-brand-main-600 bg-brand-main-950/45 py-4 gap-3">
+            <Card className="border-brand-main-600 bg-brand-main-900/50 py-4 gap-3">
                 <CardContent className="space-y-3">
                     <div className="flex items-start gap-3">
-                        <div className="flex h-10 w-10 items-center justify-center rounded border border-brand-main-600 bg-brand-main-900/60">
-                            <Iconify.Icon icon={integration.icon} className="h-5 w-5 text-zinc-100" />
+                        <div className="flex h-10 w-10 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/60">
+                            <Iconify.Icon icon={integration.icon} className="h-5 w-5 text-white" />
                         </div>
                         <div className="space-y-1">
                             <div className="flex items-center gap-2">
@@ -457,27 +488,27 @@ function PlaceholderIntegrationDetail({ integration }: { integration: Integratio
                                     {STATUS_META[integration.status].label}
                                 </Badge>
                             </div>
-                            <p className="text-sm text-zinc-400">{integration.description}</p>
+                            <p className="text-sm text-white/45">{integration.description}</p>
                         </div>
                     </div>
                 </CardContent>
             </Card>
 
-            <Card className="border-brand-main-600 bg-brand-main-950/45 py-4 gap-3">
+            <Card className="border-brand-main-600 bg-brand-main-900/50 py-4 gap-3">
                 <CardContent className="space-y-3">
-                    <div className="rounded border border-brand-main-600 bg-brand-main-900/35 p-3">
-                        <p className="text-sm text-zinc-200">This integration is currently on the roadmap.</p>
-                        <p className="mt-1 text-xs text-zinc-400">
+                    <div className="rounded border border-brand-main-600 bg-brand-main-800/40 p-3">
+                        <p className="text-sm text-white/80">This integration is currently on the roadmap.</p>
+                        <p className="mt-1 text-xs text-white/45">
                             We will activate this panel as soon as backend APIs and auth flows are ready.
                         </p>
                     </div>
                     <div className="space-y-2">
-                        <p className="text-xs uppercase tracking-wide text-zinc-500">Planned Capabilities</p>
+                        <p className="text-xs uppercase tracking-wide text-white/30">Planned Capabilities</p>
                         <div className="space-y-1.5">
                             {integration.capabilities.map((capability) => (
                                 <div
                                     key={capability}
-                                    className="rounded border border-brand-main-700 bg-brand-main-900/25 px-3 py-1.5 text-xs text-zinc-300"
+                                    className="rounded border border-brand-main-700 bg-brand-main-800/30 px-3 py-1.5 text-xs text-white/60"
                                 >
                                     {capability}
                                 </div>

@@ -2,3 +2,8 @@ export * from './events';
 export * from './billing';
 export * from './integrations';
 export * from './ssh-keys';
+export * from './general';
+export * from './domain';
+export * from './members';
+export * from './gateway';
+export * from './catalog';

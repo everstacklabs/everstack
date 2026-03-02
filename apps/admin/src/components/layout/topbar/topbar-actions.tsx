@@ -5,6 +5,7 @@ import { CreateFunctionDialog } from '@/components/deployments/functions/create-
 import { AgentFormDialog } from '@/components/deployments/agents'
 import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
 import { RegisterMcpServerDialog } from '@/components/gateway/mcp/register-mcp-server-dialog'
+import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
 import { type TopbarAction } from './types'
 import { SearchAction, FilterAction, ButtonAction, CustomAction } from './action-components'
 import { routeActions } from './routes'
@@ -142,6 +143,13 @@ export function TopbarActions() {
 
             {pathname === '/gateway/mcp' && (
                 <RegisterMcpServerDialog
+                    open={isCreateDialogOpen}
+                    onOpenChange={setIsCreateDialogOpen}
+                />
+            )}
+
+            {(pathname === '/settings/team' || pathname === '/settings/members') && (
+                <InviteMemberDialog
                     open={isCreateDialogOpen}
                     onOpenChange={setIsCreateDialogOpen}
                 />

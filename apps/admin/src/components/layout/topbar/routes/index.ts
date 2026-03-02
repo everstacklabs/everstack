@@ -22,9 +22,12 @@ export const routeActions: RouteActions = {
         "/users": ObservabilityUsersActions,
     },
     '/settings': {
+        "/general": SettingsGeneralActions,
         "/events": SettingsEventsActions,
         "/integrations": IntegrationsActions,
         "/ssh-keys": SettingsSSHKeysActions,
+        "/team": SettingsMembersActions,
+        "/members": SettingsMembersActions,
     },
     '/license': {
     },
@@ -61,4 +64,3 @@ export const routeActions: RouteActions = {
         "/channels": DeploymentsChannelsActions,
     }
 }
-
