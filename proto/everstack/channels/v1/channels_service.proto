@@ -97,4 +97,14 @@ service ChannelsService {
     };
     option (google.api.http) = { get: "/v1/channels/{channel_id}/sessions" };
   }
+
+  rpc ListPlatformChannels(ListPlatformChannelsRequest) returns (ListPlatformChannelsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: { description: "List available channels from the connected platform" }
+      }
+    };
+    option (google.api.http) = { get: "/v1/channels/{channel_config_id}/platform-channels" };
+  }
 }

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useCreateDataset } from '@/hooks/evaluations/use-datasets'
 import { Button, toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 
@@ -10,7 +9,6 @@ const {
     Label,
     Sheet,
     SheetContent,
-    SheetDescription,
     SheetHeader,
     SheetTitle,
     Textarea,

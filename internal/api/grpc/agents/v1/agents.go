@@ -2130,7 +2130,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	}
 
 	// Augment system prompt with autonomous capability guidance
-	loopInput.SystemPrompt = augmentCapabilitiesSystemPrompt(loopInput.SystemPrompt, spawnConfig, forkConfig, monitorConfig)
+	var spawnable []SpawnableAgent
+	if spawnConfig.Enabled {
+		spawnable = listSpawnableAgents(ctx, tenantID)
+	}
+	loopInput.SystemPrompt = augmentCapabilitiesSystemPrompt(loopInput.SystemPrompt, spawnConfig, forkConfig, monitorConfig, spawnable...)
 
 	// Wire persistent agent memory provider if configured
 	memoryConfig := agentmem.ParseMemoryConfig(agentConfig)
@@ -2774,15 +2778,45 @@ func strPtr(s string) *string {
 	return &s
 }
 
-func augmentCapabilitiesSystemPrompt(base string, spawnConfig agenttools.SpawnConfig, forkConfig agentrt.ForkConfig, monitorConfig agentrt.MonitorConfig) string {
+// SpawnableAgent is a minimal summary for system prompt injection.
+type SpawnableAgent struct {
+	ID          string
+	Name        string
+	Description string
+}
+
+func augmentCapabilitiesSystemPrompt(base string, spawnConfig agenttools.SpawnConfig, forkConfig agentrt.ForkConfig, monitorConfig agentrt.MonitorConfig, availableAgents ...SpawnableAgent) string {
 	var parts []string
 
-	if spawnConfig.Enabled && spawnConfig.Async {
-		parts = append(parts, `## Async Sub-Agent Spawning
+	if spawnConfig.Enabled {
+		var spawnGuidance strings.Builder
+		if spawnConfig.Async {
+			spawnGuidance.WriteString(`## Async Sub-Agent Spawning
 You can delegate tasks to sub-agents using the spawn_agent tool. In async mode, spawns return immediately and run in the background. Use check_task to poll their status. Use this when:
 - A task is independent and can run concurrently with the current conversation
 - You need to parallelize work across multiple sub-agents
 - A task may take long and you don't want to block the conversation`)
+		} else {
+			spawnGuidance.WriteString(`## Sub-Agent Spawning
+You can delegate tasks to sub-agents using the spawn_agent tool. The sub-agent runs synchronously and returns its result. Use this when:
+- A subtask benefits from focused, independent attention
+- You want to delegate a well-scoped piece of work`)
+		}
+
+		if len(availableAgents) > 0 {
+			spawnGuidance.WriteString("\n\nAvailable agents for spawning (use exact name or ID in the agent_id parameter):")
+			for _, a := range availableAgents {
+				if a.Description != "" {
+					spawnGuidance.WriteString(fmt.Sprintf("\n- **%s** (id: %s) — %s", a.Name, a.ID, a.Description))
+				} else {
+					spawnGuidance.WriteString(fmt.Sprintf("\n- **%s** (id: %s)", a.Name, a.ID))
+				}
+			}
+		} else {
+			spawnGuidance.WriteString("\n\nIf you omit agent_id, the sub-agent will use the same configuration as yours.")
+		}
+
+		parts = append(parts, spawnGuidance.String())
 	}
 
 	if forkConfig.Enabled {
@@ -2845,6 +2879,38 @@ func augmentSandboxSystemPrompt(base string, sandboxConfig sandbox.SandboxConfig
 		return strings.Join(guidanceParts, "\n\n")
 	}
 	return base + "\n\n" + strings.Join(guidanceParts, "\n\n")
+}
+
+// listSpawnableAgents queries enabled sub-agents for system prompt injection.
+func listSpawnableAgents(ctx context.Context, tenantID string) []SpawnableAgent {
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil {
+		return nil
+	}
+	enabled := true
+	subagentMode := "subagent"
+	q := agentsquery.NewListAgentsQuery(tenantID, &enabled, false, &subagentMode, 20, 0)
+	res, err := sys.QueryBus.Execute(ctx, q)
+	if err != nil {
+		return nil
+	}
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	agents, ok := data.([]agentsquery.AgentDefinitionReadModel)
+	if !ok || len(agents) == 0 {
+		return nil
+	}
+	out := make([]SpawnableAgent, 0, len(agents))
+	for _, a := range agents {
+		desc := ""
+		if a.Description.Valid {
+			desc = a.Description.String
+		}
+		out = append(out, SpawnableAgent{ID: a.ID, Name: a.Name, Description: desc})
+	}
+	return out
 }
 
 // ============================================================================

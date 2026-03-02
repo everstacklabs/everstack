@@ -317,8 +317,11 @@ func (c *Connector) handleCallbackEvent(ctx context.Context, innerEvent slackeve
 	switch ev := innerEvent.Data.(type) {
 	case *slackevents.MessageEvent:
 		c.handleMessage(ctx, ev)
-	case *slackevents.AppMentionEvent:
-		c.handleAppMention(ctx, ev)
+	// app_mention events are intentionally not handled here.
+	// When a user @mentions the bot, Slack fires both a message event and an
+	// app_mention event for the same message. handleMessage already processes
+	// mentions (and strips the <@BOT> prefix), so handling app_mention too
+	// would cause the agent to process the same message twice.
 	}
 }
 
@@ -379,46 +382,61 @@ func (c *Connector) handleMessage(ctx context.Context, ev *slackevents.MessageEv
 	}
 }
 
-func (c *Connector) handleAppMention(ctx context.Context, ev *slackevents.AppMentionEvent) {
-	if ev.User == c.botUserID || ev.User == "" {
-		return
+// ListPlatformChannels implements channels.ChannelLister.
+// Uses conversations.list API (channels:read scope) to list workspace channels.
+func (c *Connector) ListPlatformChannels(ctx context.Context) ([]channels.PlatformChannel, error) {
+	if c.Status() != channels.StatusConnected {
+		return nil, fmt.Errorf("slack: connector not connected")
 	}
 
-	text := strings.ReplaceAll(ev.Text, "<@"+c.botUserID+">", "")
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return
-	}
+	var result []channels.PlatformChannel
+	cursor := ""
 
-	threadRef := ev.ThreadTimeStamp
-	if threadRef == "" {
-		threadRef = ev.TimeStamp
-	}
+	// Try public + private first; fall back to public-only if groups:read scope is missing
+	types := []string{"public_channel", "private_channel"}
+	for attempt := 0; attempt < 2; attempt++ {
+		cursor = ""
+		result = nil
 
-	msg := channels.InboundMessage{
-		Platform:           channels.PlatformSlack,
-		ChannelConfigID:    c.config.ID,
-		AgentID:            c.config.AgentID,
-		TenantID:           c.config.TenantID,
-		PlatformChannelRef: ev.Channel,
-		PlatformUserID:     ev.User,
-		PlatformUserName:   ev.User,
-		PlatformThreadRef:  threadRef,
-		Text:               text,
-		SessionMode:        c.config.SessionMode,
-	}
+		for {
+			params := &slack.GetConversationsParameters{
+				Types:           types,
+				Limit:           200,
+				ExcludeArchived: true,
+				Cursor:          cursor,
+			}
+			convs, nextCursor, err := c.client.GetConversationsContext(ctx, params)
+			if err != nil {
+				// If missing_scope and we included private channels, retry with public only
+				if attempt == 0 && strings.Contains(err.Error(), "missing_scope") {
+					logger.WithFields("channel", c.config.Name).
+						Debug("slack: groups:read scope not available, falling back to public channels only")
+					types = []string{"public_channel"}
+					break
+				}
+				return nil, fmt.Errorf("slack: list conversations: %w", err)
+			}
 
-	if userInfo, err := c.client.GetUserInfo(ev.User); err == nil {
-		msg.PlatformUserName = userInfo.Profile.DisplayName
-		if msg.PlatformUserName == "" {
-			msg.PlatformUserName = userInfo.RealName
+			for _, ch := range convs {
+				chType := "public"
+				if ch.IsPrivate {
+					chType = "private"
+				}
+				result = append(result, channels.PlatformChannel{
+					ID:   ch.ID,
+					Name: "#" + ch.Name,
+					Type: chType,
+				})
+			}
+
+			if nextCursor == "" {
+				return result, nil
+			}
+			cursor = nextCursor
 		}
 	}
 
-	if err := c.handler(ctx, msg); err != nil {
-		logger.WithFields("channel", c.config.Name, "user", ev.User).WithError(err).
-			Error("slack: failed to handle app mention")
-	}
+	return result, nil
 }
 
 // FetchHistory implements channels.HistoryFetcher. It fetches recent messages

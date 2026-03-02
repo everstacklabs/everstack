@@ -147,6 +147,19 @@ type HistoryFetcher interface {
 	FetchHistory(channelRef, threadRef string, limit int) ([]ContextMessage, error)
 }
 
+// PlatformChannel represents a channel/room from the connected platform.
+type PlatformChannel struct {
+	ID   string
+	Name string
+	Type string // "text", "public", "private"
+}
+
+// ChannelLister is an optional interface that connectors can implement to
+// list available channels/rooms from the connected platform.
+type ChannelLister interface {
+	ListPlatformChannels(ctx context.Context) ([]PlatformChannel, error)
+}
+
 // MessageHandler is called by connectors when they receive a message.
 type MessageHandler func(ctx context.Context, msg InboundMessage) error
 

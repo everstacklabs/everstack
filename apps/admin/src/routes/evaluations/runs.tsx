@@ -8,7 +8,7 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader, toast } from '@everstack/ui/components'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { Activity, CheckCircle, XCircle, Clock, Check, X, Trash2 } from 'lucide-react'
+import { Activity, Clock, Check, X, Trash2 } from 'lucide-react'
 import { ui } from '@everstack/ui'
 
 const {

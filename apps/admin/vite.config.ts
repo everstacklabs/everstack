@@ -52,6 +52,7 @@ export default defineConfig(({ mode }) => {
             if (id.includes('node_modules')) {
               if (id.includes('monaco-editor')) return 'vendor-monaco'
               if (id.includes('@xyflow')) return 'vendor-reactflow'
+              if (id.includes('react-dom') || id.includes('/react/') || id.includes('@radix-ui')) return 'vendor-react'
               if (id.includes('@bufbuild') || id.includes('@connectrpc')) return 'vendor-proto'
             }
           },

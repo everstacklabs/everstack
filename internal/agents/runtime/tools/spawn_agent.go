@@ -373,45 +373,78 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		logger.WithFields("role", ephemeralAgent.Role, "task", truncateStr(task, 100)).
 			Info("spawn: using ephemeral agent from plan")
 	} else if agentID != "" {
-		// Load specific agent definition
+		// Load specific agent definition; fall back to parent config if not found.
 		agent, err := h.loadAgent(ctx, agentID)
-		if err != nil {
+		if err != nil && !strings.Contains(err.Error(), "not found") {
 			return fmt.Sprintf("Failed to load agent %s: %s", agentID, err.Error()), nil
 		}
-		if strings.ToLower(strings.TrimSpace(agent.Mode)) != "subagent" {
+		if agent != nil && strings.ToLower(strings.TrimSpace(agent.Mode)) != "subagent" {
 			return fmt.Sprintf("Agent %s is mode=%q and cannot be delegated to. Set mode=subagent to allow delegation.", agentID, agent.Mode), nil
 		}
-		childModel = agent.Model
-		if m := strings.ToLower(strings.TrimSpace(agent.Mode)); m != "" {
-			childMode = m
-		}
-		if tm := strings.ToLower(strings.TrimSpace(agent.TaskPermissionMode)); tm != "" {
-			childTaskPermissionMode = tm
-		}
-		if agent.SystemPrompt.Valid {
-			childSystemPrompt = agent.SystemPrompt.String
-		}
-		if agent.WorkingDirectory.Valid {
-			childWorkingDirectory = strings.TrimSpace(agent.WorkingDirectory.String)
-		}
-		if agent.MaxSteps.Valid && agent.MaxSteps.Int32 > 0 {
-			childMaxSteps = agent.MaxSteps.Int32
-		}
-		childTools = agent.Tools
-		// Parse config for sampling params
-		if len(agent.Config) > 0 {
-			var cfg map[string]interface{}
-			if json.Unmarshal(agent.Config, &cfg) == nil {
-				if temp, ok := cfg["temperature"].(float64); ok {
-					childSampling.Temperature = temp
-				}
-				if maxTok, ok := cfg["max_tokens"].(float64); ok {
-					childSampling.MaxTokens = int(maxTok)
+
+		if agent != nil {
+			// Use the resolved agent definition.
+			childModel = agent.Model
+			if m := strings.ToLower(strings.TrimSpace(agent.Mode)); m != "" {
+				childMode = m
+			}
+			if tm := strings.ToLower(strings.TrimSpace(agent.TaskPermissionMode)); tm != "" {
+				childTaskPermissionMode = tm
+			}
+			if agent.SystemPrompt.Valid {
+				childSystemPrompt = agent.SystemPrompt.String
+			}
+			if agent.WorkingDirectory.Valid {
+				childWorkingDirectory = strings.TrimSpace(agent.WorkingDirectory.String)
+			}
+			if agent.MaxSteps.Valid && agent.MaxSteps.Int32 > 0 {
+				childMaxSteps = agent.MaxSteps.Int32
+			}
+			childTools = agent.Tools
+			// Parse config for sampling params
+			if len(agent.Config) > 0 {
+				var cfg map[string]interface{}
+				if json.Unmarshal(agent.Config, &cfg) == nil {
+					if temp, ok := cfg["temperature"].(float64); ok {
+						childSampling.Temperature = temp
+					}
+					if maxTok, ok := cfg["max_tokens"].(float64); ok {
+						childSampling.MaxTokens = int(maxTok)
+					}
 				}
 			}
+		} else {
+			// Agent not found — fall back to parent config so the spawn
+			// proceeds rather than failing. The LLM often invents agent
+			// names; this keeps the task moving.
+			logger.WithFields("requested_agent", agentID).
+				Warn("spawn: agent not found, falling back to parent config")
+			childModel = parentInput.Model
+			childSampling = parentInput.Sampling
+			if m := strings.ToLower(strings.TrimSpace(parentInput.AgentMode)); m != "" {
+				childMode = m
+			}
+			if tm := strings.ToLower(strings.TrimSpace(parentInput.TaskPermissionMode)); tm != "" {
+				childTaskPermissionMode = tm
+			}
+			if parentInput.MaxSteps > 0 {
+				childMaxSteps = parentInput.MaxSteps
+			}
+			childAgentID = strings.TrimSpace(parentInput.AgentID)
+
+			// Inherit parent tools but strip spawn_agent to prevent
+			// recursive delegation chains — the child should do the work.
+			for _, t := range parentInput.Tools {
+				if t != "spawn_agent" && t != "parallel_tasks" && t != "check_task" {
+					childTools = append(childTools, t)
+				}
+			}
+			// Strip spawn guidance from system prompt so the child
+			// focuses on executing rather than delegating.
+			childSystemPrompt = stripSpawnGuidance(parentInput.SystemPrompt)
 		}
 	} else {
-		// Use parent's config
+		// No agent_id provided — use parent's config.
 		childModel = parentInput.Model
 		childSystemPrompt = parentInput.SystemPrompt
 		childTools = parentInput.Tools
@@ -727,6 +760,8 @@ func (h *SpawnAgentHandler) executeAsync(
 }
 
 // loadAgent loads an agent definition via CQRS.
+// It first tries to parse agentID as a UUID and look up by ID.
+// If agentID is not a valid UUID, it falls back to a name-based lookup.
 func (h *SpawnAgentHandler) loadAgent(ctx context.Context, agentID string) (*agentsquery.AgentDefinitionReadModel, error) {
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && h.ServerCtx != nil {
@@ -737,25 +772,128 @@ func (h *SpawnAgentHandler) loadAgent(ctx context.Context, agentID string) (*age
 	}
 
 	tenantID := contextkeys.GetTenantID(ctx)
-	q := agentsquery.NewGetAgentByIDQuery(agentID, tenantID)
-	res, err := sys.QueryBus.Execute(ctx, q)
+
+	// Determine whether agentID is a UUID or a name.
+	var res interface{}
+	if _, parseErr := uuid.Parse(agentID); parseErr == nil {
+		// Valid UUID — look up by ID.
+		q := agentsquery.NewGetAgentByIDQuery(agentID, tenantID)
+		res, err = sys.QueryBus.Execute(ctx, q)
+	} else {
+		// Not a valid UUID — try name-based lookup.
+		q := agentsquery.NewGetAgentByNameQuery(agentID, tenantID)
+		res, err = sys.QueryBus.Execute(ctx, q)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if res == nil {
-		return nil, fmt.Errorf("agent not found")
+		return nil, fmt.Errorf("agent %q not found", agentID)
 	}
 
 	var data interface{} = res
 	if resp, ok := res.(*query.Response); ok {
 		data = resp.Data
 	}
+	if data == nil {
+		return nil, fmt.Errorf("agent %q not found", agentID)
+	}
 
 	agent, ok := data.(*agentsquery.AgentDefinitionReadModel)
 	if !ok {
-		return nil, fmt.Errorf("unexpected data type for agent")
+		return nil, fmt.Errorf("unexpected data type for agent: %T", data)
 	}
 	return agent, nil
+}
+
+// listAvailableAgents returns a formatted list of available sub-agents (mode=subagent).
+// Returns an empty string if listing fails or no agents exist.
+func (h *SpawnAgentHandler) listAvailableAgents(ctx context.Context) string {
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && h.ServerCtx != nil {
+		sys, err = cqrs.GetSystemFromContext(h.ServerCtx)
+	}
+	if err != nil {
+		return ""
+	}
+
+	tenantID := contextkeys.GetTenantID(ctx)
+	subagentMode := "subagent"
+	enabled := true
+	q := agentsquery.NewListAgentsQuery(tenantID, &enabled, false, &subagentMode, 20, 0)
+	res, err := sys.QueryBus.Execute(ctx, q)
+	if err != nil {
+		return ""
+	}
+
+	var data interface{} = res
+	if resp, ok := res.(*query.Response); ok {
+		data = resp.Data
+	}
+	agents, ok := data.([]agentsquery.AgentDefinitionReadModel)
+	if !ok || len(agents) == 0 {
+		return ""
+	}
+
+	var sb strings.Builder
+	for _, a := range agents {
+		desc := ""
+		if a.Description.Valid && a.Description.String != "" {
+			desc = " — " + truncateStr(a.Description.String, 80)
+		}
+		sb.WriteString(fmt.Sprintf("  • %s (id: %s)%s\n", a.Name, a.ID, desc))
+	}
+	return sb.String()
+}
+
+// stripSpawnGuidance removes the spawn/fork/delegation sections from a system
+// prompt so that a fallback child agent focuses on executing the task rather
+// than recursively delegating.
+func stripSpawnGuidance(prompt string) string {
+	// Remove known capability sections injected by augmentCapabilitiesSystemPrompt.
+	sections := []string{
+		"## Async Sub-Agent Spawning",
+		"## Sub-Agent Spawning",
+		"## Context Forking",
+		"Available agents for spawning",
+	}
+	lines := strings.Split(prompt, "\n")
+	var out []string
+	skip := false
+	for _, line := range lines {
+		// Start skipping when we hit a known section header.
+		for _, sec := range sections {
+			if strings.Contains(line, sec) {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			// Stop skipping at the next blank line or the start of a new ## section
+			// that isn't one of the spawn sections.
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				skip = false
+				continue
+			}
+			if strings.HasPrefix(trimmed, "## ") {
+				isSpawnSection := false
+				for _, sec := range sections {
+					if strings.Contains(line, sec) {
+						isSpawnSection = true
+						break
+					}
+				}
+				if !isSpawnSection {
+					skip = false
+					out = append(out, line)
+				}
+			}
+			continue
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }
 
 func ensureDataMap(m map[string]interface{}) map[string]interface{} {

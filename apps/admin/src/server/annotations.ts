@@ -49,9 +49,6 @@ import {
     AddItemsToQueueBatchRequestSchema,
 } from '@everstack/proto/everstack/annotations/v1/annotations_pb'
 
-type JsonObject = { [k: string]: JsonValue }
-type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
-
 const env = (
     (typeof import.meta !== 'undefined'
         ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -74,7 +71,6 @@ export type CreateQueueParams = {
     name: string
     description?: string
     scoreConfigIds: string[]
-    metadata?: JsonObject
 }
 
 export async function createQueue(params: CreateQueueParams): Promise<CreateQueueResponse> {
@@ -83,7 +79,6 @@ export async function createQueue(params: CreateQueueParams): Promise<CreateQueu
         name: params.name,
         description: params.description,
         scoreConfigIds: params.scoreConfigIds,
-        metadata: params.metadata,
     })
     return annotationClient.createQueue(req)
 }
@@ -139,7 +134,6 @@ export type AddItemToQueueParams = {
     queueId: string
     traceId: string
     observationId?: string
-    metadata?: JsonObject
 }
 
 export async function addItemToQueue(params: AddItemToQueueParams): Promise<AddItemToQueueResponse> {
@@ -148,7 +142,6 @@ export async function addItemToQueue(params: AddItemToQueueParams): Promise<AddI
         queueId: params.queueId,
         traceId: params.traceId,
         observationId: params.observationId,
-        metadata: params.metadata,
     })
     return annotationClient.addItemToQueue(req)
 }
@@ -170,40 +163,42 @@ export async function getNextItem(params: GetNextItemParams): Promise<GetNextIte
 
 export type SubmitAnnotationParams = {
     tenantId: string
-    queueId: string
     itemId: string
-    scores: Record<string, number>
+    completedBy?: string
+    scores: Record<string, number> | Array<{ scoreConfigId: string; scoreId: string }>
     comment?: string
-    annotatorId?: string
+    queueId?: string
 }
 
 export async function submitAnnotation(params: SubmitAnnotationParams): Promise<SubmitAnnotationResponse> {
+    // Map Record<configId, value> to proto AnnotationScoreEntry[] if needed
+    const scoreEntries = Array.isArray(params.scores)
+        ? params.scores
+        : Object.entries(params.scores).map(([scoreConfigId, val]) => ({
+              scoreConfigId,
+              scoreId: String(val),
+          }))
     const req: SubmitAnnotationRequest = create(SubmitAnnotationRequestSchema, {
         tenantId: params.tenantId,
-        queueId: params.queueId,
         itemId: params.itemId,
-        scores: params.scores,
-        comment: params.comment,
-        annotatorId: params.annotatorId,
-    })
+        completedBy: params.completedBy ?? '',
+        scores: scoreEntries,
+    } as any)
     return annotationClient.submitAnnotation(req)
 }
 
 export type SkipItemParams = {
     tenantId: string
-    queueId: string
     itemId: string
-    reason?: string
-    annotatorId?: string
+    skippedBy?: string
+    queueId?: string
 }
 
 export async function skipItem(params: SkipItemParams): Promise<SkipItemResponse> {
     const req: SkipItemRequest = create(SkipItemRequestSchema, {
         tenantId: params.tenantId,
-        queueId: params.queueId,
         itemId: params.itemId,
-        reason: params.reason,
-        annotatorId: params.annotatorId,
+        skippedBy: params.skippedBy,
     })
     return annotationClient.skipItem(req)
 }
@@ -211,7 +206,7 @@ export async function skipItem(params: SkipItemParams): Promise<SkipItemResponse
 export type ListQueueItemsParams = {
     tenantId?: string
     queueId: string
-    status?: string
+    status?: number
     limit?: number
     offset?: number
 }

@@ -252,7 +252,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         }
     },
 
-    observability: ({ showNews }) => ({
+    observability: ({ showNews, featureSet }) => ({
         title: 'Observability',
         showNews,
         direction: 'left',
@@ -281,11 +281,11 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         href: '/observability/metrics',
                         icon: 'solar:chart-square-broken',
                     },
-                    {
+                    ...(featureSet?.has(FeatureKey.ADVANCED_ANALYTICS) ? [{
                         name: 'Reports',
-                        href: '/observability/reports',
+                        href: '/observability/reports' as const,
                         icon: 'lucide:file-text',
-                    },
+                    }] : []),
                     {
                         name: 'Alerts',
                         href: '/observability/alerts',

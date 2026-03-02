@@ -273,17 +273,6 @@ function getInputPreview(traceInput: string): string {
     return truncateText(traceInput, 120)
 }
 
-function getOutputPreview(traceOutput: string): string {
-    if (!traceOutput) return ''
-    const parsed = safeJsonParse<any>(traceOutput, null)
-    if (parsed) {
-        if (typeof parsed === 'string') return truncateText(parsed, 80)
-        if (parsed.content) return truncateText(String(parsed.content), 80)
-        if (parsed.text) return truncateText(String(parsed.text), 80)
-    }
-    return truncateText(traceOutput, 80)
-}
-
 function ImportFromTracesButton() {
     const { pathname } = useLocation()
     const datasetId = pathname.split('/').filter(Boolean).pop() ?? ''

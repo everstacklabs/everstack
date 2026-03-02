@@ -7,7 +7,6 @@ import { safeBigIntToNumber } from '@/utils/trace-formatters'
 const {
   ComposedChart,
   Bar,
-  Line,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -202,7 +201,7 @@ export function TracesChart({
     error: { label: 'Errors', color: '#b91c1c' },
   }
 
-  const CustomTooltip = ({ active, payload, label }: any) => {
+  const CustomTooltip = ({ active, payload }: any) => {
     if (active && payload?.length) {
       const point = payload[0]?.payload
       if (!point) return null

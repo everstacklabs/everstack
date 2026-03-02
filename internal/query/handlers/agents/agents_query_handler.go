@@ -183,6 +183,25 @@ func NewListSessionsQuery(tenantID string, agentID, status *string, limit, offse
 func (q ListSessionsQuery) QueryType() string { return "ListAgentSessions" }
 func (q ListSessionsQuery) Validate() error   { return nil }
 
+// GetAgentByNameQuery retrieves an agent by name (case-insensitive).
+type GetAgentByNameQuery struct {
+	query.BaseQuery
+	Name     string `json:"name"`
+	TenantID string `json:"tenant_id"`
+}
+
+func NewGetAgentByNameQuery(name, tenantID string) *GetAgentByNameQuery {
+	return &GetAgentByNameQuery{Name: name, TenantID: tenantID}
+}
+
+func (q GetAgentByNameQuery) QueryType() string { return "GetAgentByName" }
+func (q GetAgentByNameQuery) Validate() error {
+	if q.Name == "" {
+		return fmt.Errorf("name cannot be empty")
+	}
+	return nil
+}
+
 // ============================================================================
 // Query Handlers
 // ============================================================================
@@ -222,6 +241,53 @@ func (h *AgentByIDQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 			return nil, nil
 		}
 		return nil, fmt.Errorf("failed to get agent: %w", err)
+	}
+	return &out, nil
+}
+
+// AgentByNameQueryHandler handles GetAgentByName queries.
+type AgentByNameQueryHandler struct{ db *sqlx.DB }
+
+func NewAgentByNameQueryHandler(db *sqlx.DB) *AgentByNameQueryHandler {
+	return &AgentByNameQueryHandler{db: db}
+}
+
+func (h *AgentByNameQueryHandler) QueryType() string { return "GetAgentByName" }
+
+func (h *AgentByNameQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*GetAgentByNameQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected GetAgentByNameQuery")
+	}
+
+	correlationID := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"query_type", qry.QueryType(),
+		"name", qry.Name,
+		"tenant_id", qry.TenantID,
+		"correlation_id", correlationID,
+	).Debug("executing get agent by name query")
+
+	var out AgentDefinitionReadModel
+	var err error
+	if qry.TenantID != "" {
+		err = h.db.GetContext(ctx, &out, `
+			SELECT * FROM agent_definitions
+			WHERE LOWER(name) = LOWER($1) AND tenant_id = $2 AND deleted_at IS NULL
+		`, qry.Name, qry.TenantID)
+	} else {
+		// When tenant ID is not available (e.g. sub-agent spawning from
+		// channel sessions), fall back to name-only lookup.
+		err = h.db.GetContext(ctx, &out, `
+			SELECT * FROM agent_definitions
+			WHERE LOWER(name) = LOWER($1) AND deleted_at IS NULL
+		`, qry.Name)
+	}
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get agent by name: %w", err)
 	}
 	return &out, nil
 }

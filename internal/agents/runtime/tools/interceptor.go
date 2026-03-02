@@ -84,11 +84,20 @@ func (ti *ToolInterceptor) ExecuteSyntheticTool(ctx context.Context, name string
 
 // BuildToolDefinitions returns tool definitions including synthetic tools.
 func (ti *ToolInterceptor) BuildToolDefinitions(ctx context.Context, tenantID string, functionNames []string) ([]gw.ToolDefinition, error) {
+	// Filter out synthetic tool names before passing to the inner manager
+	// so it doesn't try (and fail) to look them up in the DB.
+	var regularNames []string
+	for _, name := range functionNames {
+		if _, isSynthetic := ti.Handlers[name]; !isSynthetic {
+			regularNames = append(regularNames, name)
+		}
+	}
+
 	// Get regular tool definitions from the inner manager
 	var tools []gw.ToolDefinition
-	if ti.Inner != nil && ti.Inner.IsEnabled() {
+	if ti.Inner != nil && ti.Inner.IsEnabled() && len(regularNames) > 0 {
 		var err error
-		tools, err = ti.Inner.BuildToolDefinitions(ctx, tenantID, functionNames)
+		tools, err = ti.Inner.BuildToolDefinitions(ctx, tenantID, regularNames)
 		if err != nil {
 			logger.WithFields("error", err.Error()).Warn("interceptor: failed to build regular tool definitions")
 		}

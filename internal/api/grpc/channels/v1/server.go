@@ -257,6 +257,55 @@ func (s *Server) ListChannelSessions(ctx context.Context, req *connect.Request[c
 	return connect.NewResponse(&channelspb.ListChannelSessionsResponse{Sessions: sessions, Total: total}), nil
 }
 
+func (s *Server) ListPlatformChannels(ctx context.Context, req *connect.Request[channelspb.ListPlatformChannelsRequest]) (*connect.Response[channelspb.ListPlatformChannelsResponse], error) {
+	msg := req.Msg
+	if msg.ChannelConfigId == "" || msg.TenantId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("channel_config_id and tenant_id are required"))
+	}
+
+	// Verify ownership
+	record, err := s.store.GetChannelConfig(ctx, msg.ChannelConfigId, msg.TenantId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if record == nil {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("channel config not found"))
+	}
+
+	// Get the live connector
+	connector := s.manager.GetConnector(msg.ChannelConfigId)
+	if connector == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("connector is not running"))
+	}
+
+	// Type-assert for ChannelLister
+	lister, ok := connector.(channels.ChannelLister)
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("platform does not support listing channels"))
+	}
+
+	platformChannels, err := lister.ListPlatformChannels(ctx)
+	if err != nil {
+		logger.WithFields("channel_config_id", msg.ChannelConfigId, "platform", record.Platform).
+			WithError(err).Warn("channels: ListPlatformChannels failed")
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("list platform channels: %w", err))
+	}
+
+	logger.WithFields("channel_config_id", msg.ChannelConfigId, "platform", record.Platform, "count", len(platformChannels)).
+		Info("channels: ListPlatformChannels succeeded")
+
+	infos := make([]*channelspb.PlatformChannelInfo, 0, len(platformChannels))
+	for _, ch := range platformChannels {
+		infos = append(infos, &channelspb.PlatformChannelInfo{
+			Id:   ch.ID,
+			Name: ch.Name,
+			Type: ch.Type,
+		})
+	}
+
+	return connect.NewResponse(&channelspb.ListPlatformChannelsResponse{Channels: infos}), nil
+}
+
 // ─── Helpers ────────────────────────────────────────────────────────
 
 func defaultInt32(v, d int32) int32 {

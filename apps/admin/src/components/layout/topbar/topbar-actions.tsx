@@ -6,7 +6,7 @@ import { AgentFormDialog } from '@/components/deployments/agents'
 import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
 import { RegisterMcpServerDialog } from '@/components/gateway/mcp/register-mcp-server-dialog'
 import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
-import { type TopbarAction } from './types'
+import { type TopbarAction, type ActionGroup } from './types'
 import { SearchAction, FilterAction, ButtonAction, CustomAction } from './action-components'
 import { routeActions } from './routes'
 import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
@@ -17,7 +17,7 @@ export function TopbarActions() {
     const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
 
     // Get action groups for current route
-    const currentGroups = useMemo(() => {
+    const currentGroups: ActionGroup[] = useMemo(() => {
         // Split pathname into parts (e.g., '/vault/api-keys' => ['/vault', '/api-keys'])
         const pathParts = pathname.split('/')?.filter(Boolean)
 
@@ -31,8 +31,11 @@ export function TopbarActions() {
         const baseRouteConfig = routeActions[baseRoute]
         if (!baseRouteConfig || !subRoute) return []
 
+        const normalize = (v: ActionGroup | ActionGroup[] | undefined): ActionGroup[] =>
+            !v ? [] : Array.isArray(v) ? v : [v]
+
         // Exact match first
-        if (baseRouteConfig[subRoute]) return baseRouteConfig[subRoute]
+        if (baseRouteConfig[subRoute]) return normalize(baseRouteConfig[subRoute])
 
         // Fallback: for dynamic segments like /studio/$workflowId,
         // try matching the parent prefix (e.g., /studio/abc123 -> check /studio/* pattern)
@@ -41,7 +44,7 @@ export function TopbarActions() {
             const parentPrefix = `/${subParts.slice(0, -1).join('/')}`
             // If the last segment doesn't match a known static route, use a wildcard key
             const wildcardKey = `${parentPrefix}/*`
-            if (baseRouteConfig[wildcardKey]) return baseRouteConfig[wildcardKey]
+            if (baseRouteConfig[wildcardKey]) return normalize(baseRouteConfig[wildcardKey])
         }
 
         return []

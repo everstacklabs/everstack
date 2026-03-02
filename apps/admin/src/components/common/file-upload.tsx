@@ -5,7 +5,7 @@ import { getApiBaseUrl } from '@/lib/api-url'
 import { ui } from '@everstack/ui'
 import { Icon } from '@iconify/react'
 
-const { Button, Progress } = ui
+const { Progress } = ui
 
 const PURPOSE_MAP: Record<number, string> = {
     [ObjectPurpose.DATASET]: 'dataset',

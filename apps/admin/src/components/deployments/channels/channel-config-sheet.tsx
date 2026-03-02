@@ -3,7 +3,7 @@ import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { toast } from '@everstack/ui/components'
 import { useAgents } from '@/hooks/deployments/use-agents'
-import { useCreateChannel, useUpdateChannel, useChannel } from '@/hooks/deployments/use-channels'
+import { useCreateChannel, useUpdateChannel, useChannel, usePlatformChannels } from '@/hooks/deployments/use-channels'
 import { Platform, SessionMode } from '@/server/channels'
 import type { JsonObject } from '@everstack/client'
 
@@ -45,6 +45,10 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
     // General
     const [name, setName] = useState('')
     const [platform, setPlatform] = useState(String(Platform.DISCORD))
+
+    const isTelegram = Number(platform) === Platform.TELEGRAM
+    const canListChannels = mode === 'edit' && !!channelId && !isTelegram
+    const { data: platformChannels, isLoading: platformChannelsLoading } = usePlatformChannels(canListChannels ? channelId! : '')
     const [agentId, setAgentId] = useState<string | null>(null)
     const [sessionMode, setSessionMode] = useState(String(SessionMode.THREAD))
     const [enabled, setEnabled] = useState(true)
@@ -373,14 +377,51 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                 <div className="space-y-4">
                                     <div className="space-y-2">
                                         <Label className="text-white font-medium">Allowed Channels</Label>
-                                        <Input
-                                            placeholder="Channel IDs, comma-separated (empty = all)"
-                                            value={allowedChannels}
-                                            onChange={(e) => setAllowedChannels(e.target.value)}
-                                            className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
-                                        />
+                                        {canListChannels && platformChannels && platformChannels.length > 0 ? (
+                                            <div className="space-y-2 max-h-48 overflow-y-auto scrollbar-macos rounded-md border border-brand-main-600 bg-brand-main-800/30 p-2">
+                                                {platformChannels.map(ch => {
+                                                    const selected = allowedChannels.split(',').map(s => s.trim()).filter(Boolean)
+                                                    const isChecked = selected.includes(ch.id)
+                                                    return (
+                                                        <label
+                                                            key={ch.id}
+                                                            className="flex items-center gap-2.5 rounded px-2 py-1.5 cursor-pointer transition-colors hover:bg-brand-main-700/40"
+                                                        >
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={isChecked}
+                                                                onChange={e => {
+                                                                    const updated = e.target.checked
+                                                                        ? [...selected, ch.id]
+                                                                        : selected.filter(id => id !== ch.id)
+                                                                    setAllowedChannels(updated.join(', '))
+                                                                }}
+                                                                className="rounded border-brand-main-600 bg-brand-main-900"
+                                                            />
+                                                            <span className="text-sm text-white truncate">{ch.name}</span>
+                                                            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-brand-main-700/50 text-brand-main-200">
+                                                                {ch.type}
+                                                            </span>
+                                                        </label>
+                                                    )
+                                                })}
+                                            </div>
+                                        ) : canListChannels && platformChannelsLoading ? (
+                                            <p className="text-xs text-white/40">Loading channels...</p>
+                                        ) : (
+                                            <Input
+                                                placeholder="Channel IDs, comma-separated (empty = all)"
+                                                value={allowedChannels}
+                                                onChange={(e) => setAllowedChannels(e.target.value)}
+                                                className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                            />
+                                        )}
                                         <p className="text-xs text-white/40">
-                                            Leave empty to allow the bot to respond in all channels.
+                                            {canListChannels && platformChannels && platformChannels.length > 0
+                                                ? 'Select which channels the bot should respond in. Unchecked = all channels.'
+                                                : mode === 'create'
+                                                    ? 'Save first, then edit to select from available channels.'
+                                                    : 'Leave empty to allow the bot to respond in all channels.'}
                                         </p>
                                     </div>
 

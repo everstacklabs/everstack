@@ -236,6 +236,7 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewListWorkflowsQueryHandler(db))
 			// Agents query handlers for agent orchestration
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewAgentByIDQueryHandler(db))
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewAgentByNameQueryHandler(db))
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListAgentsQueryHandler(db))
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewSessionByIDQueryHandler(db))
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSessionsQueryHandler(db))

@@ -9,7 +9,6 @@ import {
 } from '@/hooks/auth'
 
 const {
-  Button,
   Badge,
   Card,
   CardContent,
@@ -60,9 +59,6 @@ export function TeamSettingsPage() {
   const seatLimit = team?.seatLimit ?? 0
   const seatsUsed = team?.seatsUsed ?? 0
   const seatPercentage = seatLimit > 0 ? Math.min((seatsUsed / seatLimit) * 100, 100) : 0
-  const remainingSeats = seatLimit > 0 ? Math.max(seatLimit - seatsUsed, 0) : 0
-  const canInvite = seatLimit === 0 || seatsUsed < seatLimit
-
   const adminCount = useMemo(
     () => members.filter((member) => ['owner', 'admin'].includes(getRoleName(member.role).toLowerCase())).length,
     [members],

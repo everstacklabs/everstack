@@ -93,15 +93,11 @@ export async function getStorageConfig(id: string, tenantId: string): Promise<Ge
 
 export type ListStorageConfigsParams = {
     tenantId?: string
-    limit?: number
-    offset?: number
 }
 
 export async function listStorageConfigs(params: ListStorageConfigsParams = {}): Promise<ListStorageConfigsResponse> {
     const req: ListStorageConfigsRequest = create(ListStorageConfigsRequestSchema, {
         tenantId: params.tenantId ?? '',
-        limit: params.limit,
-        offset: params.offset,
     })
     return storageClient.listStorageConfigs(req)
 }
@@ -164,14 +160,16 @@ export async function getPresignedUploadURL(params: GetPresignedUploadURLParams)
 export type CompleteUploadParams = {
     tenantId: string
     objectId: string
-    etag?: string
+    checksumSha256?: string
+    sizeBytes?: bigint
 }
 
 export async function completeUpload(params: CompleteUploadParams): Promise<CompleteUploadResponse> {
     const req: CompleteUploadRequest = create(CompleteUploadRequestSchema, {
         tenantId: params.tenantId,
         objectId: params.objectId,
-        etag: params.etag,
+        checksumSha256: params.checksumSha256,
+        sizeBytes: params.sizeBytes,
     })
     return storageClient.completeUpload(req)
 }
@@ -179,14 +177,12 @@ export async function completeUpload(params: CompleteUploadParams): Promise<Comp
 export type GetPresignedDownloadURLParams = {
     tenantId: string
     objectId: string
-    expiresInSeconds?: number
 }
 
 export async function getPresignedDownloadURL(params: GetPresignedDownloadURLParams): Promise<GetPresignedDownloadURLResponse> {
     const req: GetPresignedDownloadURLRequest = create(GetPresignedDownloadURLRequestSchema, {
         tenantId: params.tenantId,
         objectId: params.objectId,
-        expiresInSeconds: params.expiresInSeconds,
     })
     return storageClient.getPresignedDownloadURL(req)
 }

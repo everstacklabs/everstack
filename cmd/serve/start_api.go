@@ -24,8 +24,10 @@ import (
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
+	alertpkg "github.com/everstacklabs/everstack/internal/alerts"
 	"github.com/everstacklabs/everstack/internal/api"
 	agents "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
+	alertssvc "github.com/everstacklabs/everstack/internal/api/grpc/alerts/v1"
 	annotations "github.com/everstacklabs/everstack/internal/api/grpc/annotations/v1"
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
 	catalog "github.com/everstacklabs/everstack/internal/api/grpc/catalog/v1"
@@ -1458,6 +1460,23 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if sandboxCronScheduler != nil {
 			sandboxCronScheduler.SetNotifier(channelMgr)
 		}
+
+		// ─── Alerting System ─────────────────────────────────────────
+		alertStore := alertpkg.NewPostgresStore(agentsDB)
+		alertNotifier := alertpkg.NewNotificationRouter(alertStore, channelMgr)
+		alertEvaluator := alertpkg.NewEvaluator(alertStore, evalClickHouseConn, alertNotifier)
+
+		go func() {
+			if err := alertEvaluator.Start(ctx); err != nil {
+				logger.WithError(err).Error("alerts: failed to start evaluator")
+			}
+		}()
+
+		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
+		if err := apis.RegisterService(ctx, alertsServer); err != nil {
+			logger.WithError(err).Warn("alerts: failed to register alerts service")
+		}
+		logger.Info("alerts: alerting system initialized")
 	}
 
 	// Register graceful shutdown for agent sessions, sandboxes, channels, and cron scheduler

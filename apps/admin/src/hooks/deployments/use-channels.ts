@@ -7,6 +7,7 @@ import {
     testChannel,
     listChannelStatuses,
     listChannelSessions,
+    listPlatformChannels,
     type CreateChannelParams,
     type UpdateChannelParams,
     type ChannelConfig,
@@ -104,6 +105,25 @@ export function useChannelStatuses() {
             return response.statuses ?? []
         },
         refetchInterval: 10_000,
+        refetchOnWindowFocus: false,
+    })
+}
+
+export function usePlatformChannels(channelConfigId: string) {
+    const orgId = useOrganizationId()
+
+    return useQuery({
+        queryKey: ['platform-channels', channelConfigId, orgId],
+        queryFn: async () => {
+            const response = await listPlatformChannels({
+                channelConfigId,
+                tenantId: orgId,
+            })
+            return response.channels ?? []
+        },
+        enabled: !!channelConfigId && !!orgId,
+        staleTime: 60_000,
+        retry: false,
         refetchOnWindowFocus: false,
     })
 }

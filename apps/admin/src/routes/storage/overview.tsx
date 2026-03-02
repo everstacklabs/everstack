@@ -16,7 +16,7 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader, toast } from '@everstack/ui/components'
-import { Trash2, Download, Folder, File, ChevronRight, RefreshCw, Pencil } from 'lucide-react'
+import { Trash2, Download, Folder, File, ChevronRight, Pencil } from 'lucide-react'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 
 const {

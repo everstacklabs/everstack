@@ -279,6 +279,44 @@ func (c *Connector) onInteractionCreate(s *discordgo.Session, i *discordgo.Inter
 	})
 }
 
+// ListPlatformChannels implements channels.ChannelLister.
+// It lists all text channels from guilds the bot has access to.
+// Uses the gateway state cache (populated from READY/GUILD_CREATE events)
+// instead of the REST UserGuilds endpoint which requires OAuth2 scopes.
+func (c *Connector) ListPlatformChannels(_ context.Context) ([]channels.PlatformChannel, error) {
+	if c.Status() != channels.StatusConnected {
+		return nil, fmt.Errorf("discord: connector not connected")
+	}
+
+	// Read guilds from gateway state cache — avoids REST 403 issues
+	c.session.State.RLock()
+	guilds := make([]*discordgo.Guild, len(c.session.State.Guilds))
+	copy(guilds, c.session.State.Guilds)
+	c.session.State.RUnlock()
+
+	var result []channels.PlatformChannel
+	for _, g := range guilds {
+		guildChannels, err := c.session.GuildChannels(g.ID)
+		if err != nil {
+			logger.WithFields("guild", g.Name, "guild_id", g.ID).WithError(err).
+				Warn("discord: failed to list channels for guild")
+			continue
+		}
+		for _, ch := range guildChannels {
+			if ch.Type != discordgo.ChannelTypeGuildText && ch.Type != discordgo.ChannelTypeGuildNews {
+				continue
+			}
+			result = append(result, channels.PlatformChannel{
+				ID:   ch.ID,
+				Name: g.Name + " / #" + ch.Name,
+				Type: "text",
+			})
+		}
+	}
+
+	return result, nil
+}
+
 // onMessageCreate handles Discord MessageCreate events.
 func (c *Connector) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 	// Ignore bot's own messages
@@ -320,9 +358,10 @@ func (c *Connector) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCr
 		}
 	}
 
-	// In DMs, no mention needed
+	// In DMs, no mention needed. When a default agent is assigned, respond to all messages.
 	isDM := m.GuildID == ""
-	if !isMentioned && !isDM {
+	hasDefaultAgent := c.config.AgentID != ""
+	if !isMentioned && !isDM && !hasDefaultAgent {
 		return
 	}
 

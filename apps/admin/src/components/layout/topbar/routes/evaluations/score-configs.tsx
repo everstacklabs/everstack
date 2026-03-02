@@ -16,7 +16,6 @@ const {
     SelectValue,
     Sheet,
     SheetContent,
-    SheetDescription,
     SheetHeader,
     SheetTitle,
     SheetBody,

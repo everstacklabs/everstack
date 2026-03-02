@@ -187,3 +187,19 @@ message ListChannelSessionsResponse {
   repeated ChannelSessionMapping sessions = 1;
   int32 total = 2;
 }
+
+// PlatformChannelInfo represents a channel/room from the connected platform.
+message PlatformChannelInfo {
+  string id = 1;
+  string name = 2;
+  string type = 3;  // "text", "public", "private"
+}
+
+message ListPlatformChannelsRequest {
+  string channel_config_id = 1;
+  string tenant_id = 2;
+}
+
+message ListPlatformChannelsResponse {
+  repeated PlatformChannelInfo channels = 1;
+}

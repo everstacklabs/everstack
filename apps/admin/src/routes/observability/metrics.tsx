@@ -204,7 +204,7 @@ function MetricsDashboardPage() {
   }, [providerOptionsResp])
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden bg-brand-main-950">
+    <div className="flex flex-col h-full w-full overflow-hidden">
       <div className="flex-shrink-0 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-1.5">
         <div className="flex items-center justify-between gap-3">
           <Tabs

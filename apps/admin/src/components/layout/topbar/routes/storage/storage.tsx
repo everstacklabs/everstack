@@ -3,7 +3,6 @@ import { type ActionGroup } from '@/components/layout/topbar/types'
 import { useConfigureStorage } from '@/hooks/settings/use-storage'
 import { StorageProvider } from '@/server/storage'
 import { Button, toast } from '@everstack/ui/components'
-import { Plus } from 'lucide-react'
 import { ui } from '@everstack/ui'
 
 const {

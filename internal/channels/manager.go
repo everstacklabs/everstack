@@ -204,6 +204,16 @@ func (m *ChannelManager) GetStatus(channelConfigID string) ConnectorStatus {
 	return ac.connector.Status()
 }
 
+// GetConnector returns the live connector for a channel config, or nil if not running.
+func (m *ChannelManager) GetConnector(channelConfigID string) Connector {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if ac, ok := m.connectors[channelConfigID]; ok {
+		return ac.connector
+	}
+	return nil
+}
+
 // GetAllStatuses returns statuses for all active connectors.
 func (m *ChannelManager) GetAllStatuses() map[string]ConnectorStatus {
 	m.mu.RLock()
@@ -363,35 +373,38 @@ func (m *ChannelManager) handleMessage(ctx context.Context, msg InboundMessage) 
 		enableWebSearch = true
 	}
 
-	// ── Dispatcher: resolve agent when channel has no default ──
-	if msg.AgentID == "" && m.dispatcher != nil && m.agentLister != nil {
-		agents, err := m.agentLister.ListAgents(ctx, msg.TenantID)
-		if err != nil {
-			return fmt.Errorf("list agents for dispatch: %w", err)
-		}
-
-		sendFn := func(ctx context.Context, channelRef, threadRef string, outMsg OutboundMessage) (string, error) {
-			return ac.connector.Send(ctx, channelRef, threadRef, outMsg)
-		}
-
-		result, err := m.dispatcher.Dispatch(ctx, msg, agents, sendFn)
-		if err != nil {
-			return fmt.Errorf("dispatch: %w", err)
-		}
-		if result.Pending {
-			// HITL buttons sent, no session yet — wait for button click
-			return nil
-		}
-		msg.AgentID = result.AgentID
-	}
-
-	// Resolve to session
+	// Resolve to session — check for an existing session BEFORE running the
+	// dispatcher so that subsequent messages in an ongoing conversation skip
+	// the agent-selection flow entirely.
 	resolution, err := m.router.ResolveSession(ctx, msg)
 	if err != nil {
 		return fmt.Errorf("resolve session: %w", err)
 	}
 
 	if resolution.IsNew {
+		// ── Dispatcher: resolve agent when channel has no default ──
+		// Only runs for NEW sessions — existing sessions already have an agent.
+		if msg.AgentID == "" && m.dispatcher != nil && m.agentLister != nil {
+			agents, err := m.agentLister.ListAgents(ctx, msg.TenantID)
+			if err != nil {
+				return fmt.Errorf("list agents for dispatch: %w", err)
+			}
+
+			sendFn := func(ctx context.Context, channelRef, threadRef string, outMsg OutboundMessage) (string, error) {
+				return ac.connector.Send(ctx, channelRef, threadRef, outMsg)
+			}
+
+			result, err := m.dispatcher.Dispatch(ctx, msg, agents, sendFn)
+			if err != nil {
+				return fmt.Errorf("dispatch: %w", err)
+			}
+			if result.Pending {
+				// HITL buttons sent, no session yet — wait for button click
+				return nil
+			}
+			msg.AgentID = result.AgentID
+		}
+
 		// Create a new agent session
 		createParams := CreateChannelSessionParams{
 			AgentID:          msg.AgentID,

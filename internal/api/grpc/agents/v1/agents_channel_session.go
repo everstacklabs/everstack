@@ -350,7 +350,7 @@ func (s *Server) buildChannelSessionLoop(
 
 		if spawnConfig.Enabled {
 			spawnTracker := agenttools.NewSpawnTracker(sessionID, spawnConfig)
-			interceptor.RegisterHandler(&agenttools.SpawnAgentHandler{
+			spawnHandler := &agenttools.SpawnAgentHandler{
 				ServerCtx:          s.ctx,
 				Registry:           s.engine.GetRegistry(),
 				Router:             s.engine.GetRouter(),
@@ -360,7 +360,11 @@ func (s *Server) buildChannelSessionLoop(
 				DB:                 s.db,
 				TaskPermissionMode: taskPermissionMode,
 				ParentMode:         agentMode,
-			})
+			}
+			interceptor.RegisterHandler(spawnHandler)
+			// Ensure spawn_agent is in the tools allowlist so the interceptor's
+			// BuildToolDefinitions includes it for the LLM.
+			loopInput.Tools = appendUnique(loopInput.Tools, "spawn_agent")
 		}
 
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
@@ -412,6 +416,22 @@ func (s *Server) buildChannelSessionLoop(
 
 		loopInput.Interceptor = interceptor
 	}
+
+	// Augment system prompt with autonomous capability guidance (spawn, etc.)
+	var spawnable []SpawnableAgent
+	if spawnConfig.Enabled {
+		// buildChannelSessionLoop has no ctx — use the server's background context.
+		if s.ctx != nil {
+			spawnable = listSpawnableAgents(s.ctx, tenantID)
+		} else {
+			spawnable = listSpawnableAgents(context.Background(), tenantID)
+		}
+	}
+	loopInput.SystemPrompt = augmentCapabilitiesSystemPrompt(
+		loopInput.SystemPrompt, spawnConfig,
+		agentrt.ForkConfig{}, agentrt.MonitorConfig{},
+		spawnable...,
+	)
 
 	// Persistent agent memory
 	memoryConfig := agentmem.ParseMemoryConfig(agentConfig)

@@ -10,6 +10,8 @@ import type {
     ListChannelSessionsResponse,
     ListChannelStatusesResponse,
     ListChannelsResponse,
+    ListPlatformChannelsResponse,
+    PlatformChannelInfo,
     TestChannelResponse,
     UpdateChannelResponse
 } from '@everstack/proto/everstack/channels/v1/channels_pb'
@@ -21,6 +23,7 @@ import {
     ListChannelSessionsRequestSchema,
     ListChannelStatusesRequestSchema,
     ListChannelsRequestSchema,
+    ListPlatformChannelsRequestSchema,
     Platform,
     SessionMode,
     TestChannelRequestSchema,
@@ -145,6 +148,13 @@ export async function listChannelSessions(params: {
     return channelsClient.listChannelSessions(create(ListChannelSessionsRequestSchema, params))
 }
 
+export async function listPlatformChannels(params: {
+    channelConfigId: string
+    tenantId: string
+}): Promise<ListPlatformChannelsResponse> {
+    return channelsClient.listPlatformChannels(create(ListPlatformChannelsRequestSchema, params))
+}
+
 export { ChannelStatus, Platform, SessionMode }
-export type { ChannelConfig }
+export type { ChannelConfig, PlatformChannelInfo }
 

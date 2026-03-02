@@ -58,7 +58,7 @@ export function useAnnotationQueue(queueId: string): UseQueryResult<AnnotationQu
     })
 }
 
-export function useQueueItems(queueId: string, status?: string, limit = 100): UseQueryResult<AnnotationQueueItem[], Error> {
+export function useQueueItems(queueId: string, status?: number, limit = 100): UseQueryResult<AnnotationQueueItem[], Error> {
     const orgId = useOrganizationId()
     return useQuery({
         queryKey: [...QUEUE_ITEMS_KEY, orgId, queueId, status, limit],
