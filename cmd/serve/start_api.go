@@ -46,6 +46,7 @@ import (
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
 	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
 	traces "github.com/everstacklabs/everstack/internal/api/grpc/traces/v1"
+	voicesvc "github.com/everstacklabs/everstack/internal/api/grpc/voice/v1"
 	workflows "github.com/everstacklabs/everstack/internal/api/grpc/workflows/v1"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
@@ -61,6 +62,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
+	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
 	internalevents "github.com/everstacklabs/everstack/internal/events"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
@@ -1463,7 +1465,34 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 		// ─── Alerting System ─────────────────────────────────────────
 		alertStore := alertpkg.NewPostgresStore(agentsDB)
-		alertNotifier := alertpkg.NewNotificationRouter(alertStore, channelMgr)
+
+		// Build dashboard URL for deep-linking in alert notifications.
+		var alertDashboardURL string
+		if config != nil && config.Server != nil {
+			scheme := "http"
+			if config.Server.Config.ExternalSecure || config.Server.TLS.Enabled {
+				scheme = "https"
+			}
+			host := config.Server.Config.ExternalDomain
+			if host == "" {
+				host = "localhost"
+			}
+			ePort := config.Server.Config.ExternalPort
+			if ePort == 0 {
+				ePort = config.Server.Config.Port
+				if ePort == 0 {
+					ePort = 8089
+				}
+			}
+			// Omit port for standard scheme ports.
+			if (scheme == "https" && ePort == 443) || (scheme == "http" && ePort == 80) {
+				alertDashboardURL = fmt.Sprintf("%s://%s", scheme, host)
+			} else {
+				alertDashboardURL = fmt.Sprintf("%s://%s:%d", scheme, host, ePort)
+			}
+		}
+
+		alertNotifier := alertpkg.NewNotificationRouter(alertStore, channelMgr, alertDashboardURL)
 		alertEvaluator := alertpkg.NewEvaluator(alertStore, evalClickHouseConn, alertNotifier)
 
 		go func() {
@@ -1477,6 +1506,31 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithError(err).Warn("alerts: failed to register alerts service")
 		}
 		logger.Info("alerts: alerting system initialized")
+	}
+
+	// ─── Storage service (created early so voice + workflows can use it) ──
+	storageServer := storagesvc.CreateServerWithDeps(ctx, nil, initRes.Primary.RW)
+
+	// ─── Voice Clone Profiles ────────────────────────────────────────
+	if agentsDB != nil {
+		voiceRepo := voice_clone.NewPostgresRepository(agentsDB)
+		// Always inject repo so TTS/STT workflow executors can resolve profile IDs
+		gwServer.SetVoiceCloneRepo(voiceRepo)
+		workflowsServer.SetVoiceCloneRepo(voiceRepo)
+		workflowsServer.SetStorageServer(storageServer)
+
+		// Only expose the voice CRUD gRPC API when the feature is enabled
+		if config.Features != nil && config.Features.EnableVoice {
+			voiceServer := voicesvc.CreateServer(ctx, voiceRepo)
+			voiceServer.SetRegistry(gwServer.GetRegistry())
+			voiceServer.SetStorageServer(storageServer)
+			if err := apis.RegisterService(ctx, voiceServer); err != nil {
+				logger.WithError(err).Warn("voice: failed to register voice service")
+			}
+			logger.Info("voice: voice clone service initialized")
+		} else {
+			logger.Info("voice: repo injected (feature gated, CRUD API not registered)")
+		}
 	}
 
 	// Register graceful shutdown for agent sessions, sandboxes, channels, and cron scheduler
@@ -1623,7 +1677,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Register Storage gRPC service (Connect) - object storage management
-	storageServer := storagesvc.CreateServerWithDeps(ctx, nil, initRes.Primary.RW)
+	// (storageServer was created earlier for voice + workflows injection)
 	if err := apis.RegisterService(ctx, storageServer); err != nil {
 		return nil, err
 	}

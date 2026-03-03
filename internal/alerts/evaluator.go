@@ -85,6 +85,7 @@ func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) err
 	if breached {
 		if activeEvent == nil {
 			// New firing — create event and notify
+			delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
 			event := &AlertEventRecord{
 				ID:                uuid.New().String(),
 				TenantID:          rule.TenantID,
@@ -93,23 +94,24 @@ func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) err
 				MetricValue:       metricValue,
 				Threshold:         rule.Threshold,
 				FiredAt:           time.Now(),
-				LastNotifiedAt:    sql.NullTime{Time: time.Now(), Valid: true},
-				NotificationCount: 1,
+				LastNotifiedAt:    sql.NullTime{Time: time.Now(), Valid: delivered > 0},
+				NotificationCount: int32(delivered),
 			}
 			if err := e.store.CreateAlertEvent(ctx, event); err != nil {
 				return fmt.Errorf("create event: %w", err)
 			}
-			e.notifier.NotifyFiring(ctx, rule, metricValue)
 		} else if activeEvent.Status == "firing" {
 			// Already firing — re-notify if interval elapsed
-			if activeEvent.LastNotifiedAt.Valid && time.Since(activeEvent.LastNotifiedAt.Time) >= renotifyInterval {
-				activeEvent.LastNotifiedAt = sql.NullTime{Time: time.Now(), Valid: true}
-				activeEvent.NotificationCount++
+			if !activeEvent.LastNotifiedAt.Valid || time.Since(activeEvent.LastNotifiedAt.Time) >= renotifyInterval {
+				delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
 				activeEvent.MetricValue = metricValue
+				if delivered > 0 {
+					activeEvent.LastNotifiedAt = sql.NullTime{Time: time.Now(), Valid: true}
+					activeEvent.NotificationCount += int32(delivered)
+				}
 				if err := e.store.UpdateAlertEvent(ctx, activeEvent); err != nil {
 					return fmt.Errorf("update event: %w", err)
 				}
-				e.notifier.NotifyFiring(ctx, rule, metricValue)
 			}
 		}
 		// If acknowledged, don't re-notify

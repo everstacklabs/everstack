@@ -31,6 +31,11 @@ func NewMiddleware(provider gw.Provider, extractor MetadataExtractor) gw.Provide
 	}
 }
 
+// Unwrap returns the inner provider, allowing capability discovery through middleware layers.
+func (m *LoggingMiddleware) Unwrap() gw.Provider {
+	return m.provider
+}
+
 // tenantField returns a "tenant_id" logrus field pair from context for OTEL log isolation.
 // Returns nil if no tenant schema is set (self-hosted mode).
 func tenantField(ctx context.Context) []interface{} {

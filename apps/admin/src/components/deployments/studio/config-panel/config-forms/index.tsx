@@ -15,6 +15,9 @@ import { IfElseConfigForm } from './if-else-config'
 import { ResponseConfigForm } from './response-config'
 import { AgentConfigForm } from './agent-config-form'
 import { MemoryConfigForm } from './memory-config-form'
+import { TTSConfigForm } from './tts-config'
+import { STTConfigForm } from './stt-config'
+import { VoiceCloneConfigForm } from './voice-clone-config'
 
 interface ConfigFormProps {
     nodeType: StudioNodeType
@@ -56,6 +59,12 @@ export function ConfigFormForType({ nodeType, config, onChange }: ConfigFormProp
             return <MemoryConfigForm config={config as any} onChange={onChange as any} />
         case 'response':
             return <ResponseConfigForm config={config as any} onChange={onChange as any} />
+        case 'tts':
+            return <TTSConfigForm config={config as any} onChange={onChange as any} />
+        case 'stt':
+            return <STTConfigForm config={config as any} onChange={onChange as any} />
+        case 'voiceClone':
+            return <VoiceCloneConfigForm config={config as any} onChange={onChange as any} />
         default:
             return <div className="text-sm text-brand-main-400">No configuration available</div>
     }

@@ -36,6 +36,12 @@ type AudioProvider interface {
 	Translate(ctx context.Context, request TranslationRequest) (TranslationResponse, error)
 }
 
+// VoiceEnroller is an optional interface for providers that support voice cloning
+// enrollment. The returned string is the provider-specific voice ID.
+type VoiceEnroller interface {
+	EnrollVoice(ctx context.Context, referenceAudio []byte, referenceText string, targetModel string, preferredName string) (providerVoiceID string, err error)
+}
+
 // ImageProvider defines image generation and editing capabilities.
 type ImageProvider interface {
 	// GenerateImage generates images from text prompts.
@@ -162,8 +168,7 @@ func (r *Registry) GetAudioProvider(name string) (AudioProvider, bool) {
 	if !ok {
 		return nil, false
 	}
-	ap, ok := p.(AudioProvider)
-	return ap, ok
+	return UnwrapTo[AudioProvider](p)
 }
 
 // GetImageProvider returns an ImageProvider if the named provider supports images.
@@ -206,10 +211,54 @@ func (r *Registry) GetResponsesProvider(name string) (ResponsesProvider, bool) {
 	return rp, ok
 }
 
-// FindAudioProvider finds a provider that supports audio operations.
+// Unwrapper is implemented by middleware wrappers to expose the inner provider.
+type Unwrapper interface {
+	Unwrap() Provider
+}
+
+// UnwrapTo extracts a capability interface from a provider, unwrapping middleware layers.
+func UnwrapTo[T any](p Provider) (T, bool) {
+	current := p
+	for current != nil {
+		if t, ok := current.(T); ok {
+			return t, true
+		}
+		if u, ok := current.(Unwrapper); ok {
+			current = u.Unwrap()
+		} else {
+			break
+		}
+	}
+	var zero T
+	return zero, false
+}
+
+// UnwrapAudioProvider checks if a provider implements AudioProvider,
+// unwrapping middleware layers if necessary.
+func UnwrapAudioProvider(p Provider) (AudioProvider, bool) {
+	return UnwrapTo[AudioProvider](p)
+}
+
+// FindAudioProvider finds a provider that supports audio operations,
+// unwrapping middleware layers if necessary.
 func (r *Registry) FindAudioProvider() (AudioProvider, string, bool) {
 	for name, p := range r.byName {
-		if ap, ok := p.(AudioProvider); ok {
+		if ap, ok := UnwrapTo[AudioProvider](p); ok {
+			return ap, name, true
+		}
+	}
+	return nil, "", false
+}
+
+// FindAudioProviderForModel finds an audio-capable provider that supports the
+// given model. This is used for model-based routing of audio requests when the
+// model is not in the standard chat router (e.g. DashScope-native TTS models).
+func (r *Registry) FindAudioProviderForModel(model string) (AudioProvider, string, bool) {
+	for name, p := range r.byName {
+		if !p.SupportsModel(model) {
+			continue
+		}
+		if ap, ok := UnwrapTo[AudioProvider](p); ok {
 			return ap, name, true
 		}
 	}

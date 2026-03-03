@@ -18,6 +18,9 @@ export type StudioNodeType =
   | 'ifElse'
   | 'memory'
   | 'response'
+  | 'tts'
+  | 'stt'
+  | 'voiceClone'
 
 // Per-node-type config interfaces
 export interface StartConfig {
@@ -172,6 +175,50 @@ export interface MemoryConfig {
   outputVariable: string
 }
 
+export interface TTSConfig {
+  provider: string
+  model: string
+  voice: string
+  voiceCloneProfileId: string
+  language: string
+  speed: number
+  responseFormat: string
+  inputText: string // Static text or template like {{$prev.content}}, empty = use previous node output
+  instructions: string // Natural language style instructions (Qwen instruct models)
+  temperature: number
+  topP: number
+  stability: number  // Voice stability (0-1)
+  similarity: number // Voice similarity boost (0-1)
+  style: number      // Style exaggeration (0-1)
+  enhancement: boolean // Audio enhancement (normalize + noise gate)
+  speakerBoost: number // Speaker volume boost (0-1)
+}
+
+export interface STTConfig {
+  provider: string
+  model: string
+  language: string
+  responseFormat: string
+  timestampGranularities: string[]
+}
+
+export interface VoiceCloneConfig {
+  provider: string
+  model: string
+  voiceCloneProfileId: string
+  preferredName: string
+  inputText: string // Text to synthesize with the cloned voice, empty = use previous node output
+  speed: number
+  instructions: string
+  temperature: number
+  topP: number
+  stability: number
+  similarity: number
+  style: number
+  enhancement: boolean
+  speakerBoost: number
+}
+
 // Union of all config types
 export type NodeConfig =
   | StartConfig
@@ -190,6 +237,9 @@ export type NodeConfig =
   | WebhookConfig
   | IfElseConfig
   | MemoryConfig
+  | TTSConfig
+  | STTConfig
+  | VoiceCloneConfig
 
 // Node data that React Flow uses
 export interface StudioNodeData {

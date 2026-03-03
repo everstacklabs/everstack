@@ -709,3 +709,16 @@ func (m *ChannelManager) SendCronNotification(ctx context.Context, channelConfig
 	})
 	return err
 }
+
+// SendRichNotification sends a structured message with embeds to a channel.
+func (m *ChannelManager) SendRichNotification(ctx context.Context, channelConfigID, channelRef string, msg OutboundMessage) error {
+	m.mu.RLock()
+	ac, ok := m.connectors[channelConfigID]
+	m.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("no active connector for channel config %s", channelConfigID)
+	}
+
+	_, err := ac.connector.Send(ctx, channelRef, "", msg)
+	return err
+}

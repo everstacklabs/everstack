@@ -30,6 +30,10 @@ interface SessionEntry {
   turnAbort: AbortController | null
   stoppedByUser: boolean
   lastActiveAt: number
+  // Audio controls state
+  ttsEnabled: boolean
+  sttRecording: boolean
+  selectedVoiceProfileId: string | null
 }
 
 /** Build a deduplication key for an event. High-frequency chunk events use a
@@ -75,6 +79,8 @@ interface AgentSessionState {
   ) => void
   removeSession: (sessionId: string) => void
   getActiveSessionIds: () => string[]
+  toggleTTS: (sessionId: string) => void
+  setVoiceProfile: (sessionId: string, profileId: string | null) => void
 }
 
 function createDefaultEntry(): SessionEntry {
@@ -89,6 +95,9 @@ function createDefaultEntry(): SessionEntry {
     turnAbort: null,
     stoppedByUser: false,
     lastActiveAt: 0,
+    ttsEnabled: false,
+    sttRecording: false,
+    selectedVoiceProfileId: null,
   }
 }
 
@@ -606,6 +615,32 @@ export const useAgentSessionStore = create<AgentSessionState>()(
       getActiveSessionIds: () => {
         const sessions = get().sessions
         return Object.keys(sessions).filter((id) => sessions[id].isStreaming)
+      },
+
+      toggleTTS: (sessionId) => {
+        set((state) => {
+          const sessions = ensureEntry(state.sessions, sessionId)
+          const entry = sessions[sessionId]
+          return {
+            sessions: {
+              ...sessions,
+              [sessionId]: { ...entry, ttsEnabled: !entry.ttsEnabled },
+            },
+          }
+        })
+      },
+
+      setVoiceProfile: (sessionId, profileId) => {
+        set((state) => {
+          const sessions = ensureEntry(state.sessions, sessionId)
+          const entry = sessions[sessionId]
+          return {
+            sessions: {
+              ...sessions,
+              [sessionId]: { ...entry, selectedVoiceProfileId: profileId },
+            },
+          }
+        })
       },
     }),
     { name: 'agent-session-store' },

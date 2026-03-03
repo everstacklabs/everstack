@@ -31,6 +31,15 @@ message SpeechRequest {
 
   // Optional per-call metadata
   google.protobuf.Struct metadata = 6;
+
+  // Reference audio bytes for voice cloning
+  bytes reference_audio = 7;
+
+  // Transcript of the reference audio (improves clone quality)
+  string reference_text = 8;
+
+  // Reuse a previously created voice clone profile ID
+  string voice_clone_profile_id = 9;
 }
 
 message SpeechResponse {

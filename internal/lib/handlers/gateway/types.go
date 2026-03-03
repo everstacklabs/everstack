@@ -159,6 +159,20 @@ type SpeechRequest struct {
 	ResponseFormat string                 `json:"response_format,omitempty"` // mp3, opus, aac, flac, wav, pcm
 	Speed          float64                `json:"speed,omitempty"`           // 0.25 to 4.0
 	Metadata       map[string]interface{} `json:"metadata,omitempty"`
+	// Voice cloning fields
+	ReferenceAudio      []byte `json:"reference_audio,omitempty"`        // Raw audio bytes for voice cloning
+	ReferenceText       string `json:"reference_text,omitempty"`         // Transcript of reference audio
+	VoiceCloneProfileID string `json:"voice_clone_profile_id,omitempty"` // Reuse a previously cloned voice
+	// Audio generation parameters
+	Instructions string  `json:"instructions,omitempty"` // Natural language style instructions (Qwen instruct models)
+	Temperature  float64 `json:"temperature,omitempty"`  // Sampling temperature (provider-specific)
+	TopP         float64 `json:"top_p,omitempty"`        // Top-p sampling (provider-specific)
+	Stability    float64 `json:"stability,omitempty"`    // Voice stability (ElevenLabs-style, 0-1)
+	Similarity   float64 `json:"similarity,omitempty"`   // Voice similarity boost (ElevenLabs-style, 0-1)
+	Style        float64 `json:"style,omitempty"`        // Style exaggeration (ElevenLabs-style, 0-1)
+	// Audio post-processing
+	Enhancement  bool    `json:"enhancement,omitempty"`   // Enable audio enhancement (normalize + noise gate)
+	SpeakerBoost float64 `json:"speaker_boost,omitempty"` // Speaker volume boost (0-1, 0=off)
 }
 
 // SpeechResponse represents generated audio.

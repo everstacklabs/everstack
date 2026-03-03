@@ -2,12 +2,15 @@ package v1
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/storage"
 	storagepb "github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1/storageconnect"
+	"github.com/google/uuid"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/jmoiron/sqlx"
 	"google.golang.org/grpc"
@@ -166,4 +169,92 @@ func (g *GrpcServer) GetStorageUsage(ctx context.Context, req *storagepb.GetStor
 		return nil, err
 	}
 	return resp.Msg, nil
+}
+
+// ─── Public helpers for internal callers ──────────────────────────────
+
+// HasStorageConfig returns true if the tenant has at least one storage config.
+func (s *Server) HasStorageConfig(ctx context.Context, tenantID string) bool {
+	if s.store != nil {
+		return true // cloud mode — pre-configured store
+	}
+	_, _, err := s.getStoreForConfig(ctx, "", tenantID)
+	return err == nil
+}
+
+// UploadObject uploads data to object storage and registers the object in the DB.
+// It replicates the upload_proxy.go pattern for use by other internal services.
+func (s *Server) UploadObject(ctx context.Context, tenantID, purpose, filename, contentType string, data io.Reader, size int64, refType, refID string) (objectID string, err error) {
+	store, cfg, err := s.getStoreForConfig(ctx, "", tenantID)
+	if err != nil {
+		return "", fmt.Errorf("storage not configured: %w", err)
+	}
+
+	objectID = uuid.New().String()
+	key := fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, purpose, objectID, filename)
+
+	bucket := ""
+	if cfg != nil {
+		bucket = cfg.Bucket
+	}
+
+	_, err = store.Put(ctx, bucket, key, contentType, data)
+	if err != nil {
+		return "", fmt.Errorf("upload failed: %w", err)
+	}
+
+	// Register in DB
+	if s.db != nil {
+		configID := ""
+		if cfg != nil {
+			configID = cfg.ID
+		}
+		_, dbErr := s.db.ExecContext(ctx, `
+			INSERT INTO object_storage_objects (id, tenant_id, config_id, key, filename, content_type, size_bytes, purpose, reference_id, reference_type, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+		`, objectID, tenantID, configID, key, filename, contentType, size, purpose, refID, refType)
+		if dbErr != nil {
+			return "", fmt.Errorf("failed to register object: %w", dbErr)
+		}
+
+		quota := storage.NewQuotaEnforcer(s.db)
+		_ = quota.IncrementUsage(ctx, tenantID, size)
+	}
+
+	return objectID, nil
+}
+
+// GetPresignedDownloadURLForObject returns a presigned download URL for the given object ID.
+func (s *Server) GetPresignedDownloadURLForObject(ctx context.Context, tenantID, objectID string) (string, error) {
+	if s.db == nil {
+		return "", fmt.Errorf("database not available")
+	}
+
+	var obj struct {
+		Key      string `db:"key"`
+		ConfigID string `db:"config_id"`
+	}
+	err := s.db.GetContext(ctx, &obj,
+		`SELECT key, config_id FROM object_storage_objects WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
+		objectID, tenantID)
+	if err != nil {
+		return "", fmt.Errorf("object not found: %w", err)
+	}
+
+	store, cfg, err := s.getStoreForConfig(ctx, obj.ConfigID, tenantID)
+	if err != nil {
+		return "", err
+	}
+
+	bucket := ""
+	if cfg != nil {
+		bucket = cfg.Bucket
+	}
+
+	url, err := store.GetPresignedURL(ctx, bucket, obj.Key, presignExpiry)
+	if err != nil {
+		return "", fmt.Errorf("failed to generate download URL: %w", err)
+	}
+
+	return url, nil
 }

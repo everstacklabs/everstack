@@ -50,6 +50,11 @@ func (m *TracingMiddleware) Name() string {
 	return m.provider.Name()
 }
 
+// Unwrap returns the inner provider, allowing capability discovery through middleware layers.
+func (m *TracingMiddleware) Unwrap() gw.Provider {
+	return m.provider
+}
+
 // SupportsModel delegates to the wrapped provider
 func (m *TracingMiddleware) SupportsModel(model string) bool {
 	return m.provider.SupportsModel(model)

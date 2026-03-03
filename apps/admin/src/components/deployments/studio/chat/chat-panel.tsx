@@ -28,6 +28,107 @@ const TAB_LABELS: Record<StudioTab, string> = {
     runs: 'Runs',
 }
 
+function ChatAudioPlayer({ audio, contentType }: { audio: string; contentType?: string }) {
+    const [playing, setPlaying] = useState(false)
+    const [currentTime, setCurrentTime] = useState(0)
+    const [duration, setDuration] = useState(0)
+    const audioRef = useRef<HTMLAudioElement | null>(null)
+    const blobUrlRef = useRef<string | null>(null)
+
+    const ensureAudio = () => {
+        if (audioRef.current) return audioRef.current
+        const mime = contentType || 'audio/wav'
+        const blob = new Blob(
+            [Uint8Array.from(atob(audio), c => c.charCodeAt(0))],
+            { type: mime }
+        )
+        const url = URL.createObjectURL(blob)
+        blobUrlRef.current = url
+        const el = new Audio(url)
+        audioRef.current = el
+        el.onloadedmetadata = () => {
+            if (Number.isFinite(el.duration)) setDuration(el.duration)
+        }
+        el.ontimeupdate = () => setCurrentTime(el.currentTime)
+        el.onended = () => { setPlaying(false); setCurrentTime(0) }
+        return el
+    }
+
+    const toggle = () => {
+        const el = ensureAudio()
+        if (playing) {
+            el.pause()
+            setPlaying(false)
+        } else {
+            el.play().then(() => setPlaying(true))
+        }
+    }
+
+    const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const time = parseFloat(e.target.value)
+        setCurrentTime(time)
+        if (audioRef.current) audioRef.current.currentTime = time
+    }
+
+    const handleDownload = () => {
+        const mime = contentType || 'audio/wav'
+        const ext = mime.includes('wav') ? 'wav' : mime.includes('mpeg') ? 'mp3' : 'audio'
+        const blob = new Blob(
+            [Uint8Array.from(atob(audio), c => c.charCodeAt(0))],
+            { type: mime }
+        )
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `voice-output.${ext}`
+        a.click()
+        URL.revokeObjectURL(url)
+    }
+
+    const fmt = (s: number) => {
+        const m = Math.floor(s / 60)
+        const sec = Math.floor(s % 60)
+        return `${m}:${sec.toString().padStart(2, '0')}`
+    }
+
+    return (
+        <div className="flex items-center gap-2.5 py-1 min-w-[240px]">
+            <button
+                type="button"
+                onClick={toggle}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-main-700 hover:bg-brand-main-600 transition-colors"
+            >
+                <Icon icon={playing ? 'lucide:pause' : 'lucide:play'} className="h-3.5 w-3.5 text-white" />
+            </button>
+            <div className="flex-1 min-w-0 space-y-1">
+                <input
+                    type="range"
+                    min={0}
+                    max={duration || 1}
+                    step={0.1}
+                    value={currentTime}
+                    onChange={handleSeek}
+                    className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-brand-main-700 accent-emerald-500 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-emerald-500"
+                />
+                <div className="flex items-center justify-between">
+                    <span className="text-[10px] text-white/40">
+                        {fmt(currentTime)}{duration > 0 ? ` / ${fmt(duration)}` : ''}
+                    </span>
+                    <span className="text-[10px] text-white/40">{contentType || 'audio/wav'}</span>
+                </div>
+            </div>
+            <button
+                type="button"
+                onClick={handleDownload}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-brand-main-700 transition-colors"
+                title="Download audio"
+            >
+                <Icon icon="lucide:download" className="h-3.5 w-3.5 text-white/50 hover:text-white" />
+            </button>
+        </div>
+    )
+}
+
 export function ChatPanelContent({ layout }: ChatPanelContentProps) {
     const [input, setInput] = useState('')
     const [showHeaders, setShowHeaders] = useState(false)

@@ -23,6 +23,7 @@ enum ObjectPurpose {
   OBJECT_PURPOSE_ARTIFACT = 2;
   OBJECT_PURPOSE_UPLOAD = 3;
   OBJECT_PURPOSE_EVAL_RESULT = 4;
+  OBJECT_PURPOSE_VOICE_AUDIO = 5;
 }
 
 // StorageConfig represents a configured storage backend

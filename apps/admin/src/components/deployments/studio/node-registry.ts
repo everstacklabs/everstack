@@ -125,6 +125,50 @@ export const defaultMemoryConfig = () => ({
 })
 
 // Node type metadata registry - all 14 types
+export const defaultTTSConfig = () => ({
+  provider: 'qwen',
+  model: 'qwen3-tts-flash',
+  voice: 'Cherry',
+  voiceCloneProfileId: '',
+  language: 'en',
+  speed: 1.0,
+  responseFormat: 'mp3',
+  inputText: '',
+  instructions: '',
+  temperature: 0,
+  topP: 0,
+  stability: 0,
+  similarity: 0,
+  style: 0,
+  enhancement: false,
+  speakerBoost: 0,
+})
+
+export const defaultSTTConfig = () => ({
+  provider: 'openai',
+  model: 'whisper-1',
+  language: '',
+  responseFormat: 'json',
+  timestampGranularities: [] as string[],
+})
+
+export const defaultVoiceCloneConfig = () => ({
+  provider: 'qwen',
+  model: 'qwen3-tts-vc-2026-01-22',
+  voiceCloneProfileId: '',
+  preferredName: '',
+  inputText: '',
+  speed: 1.0,
+  instructions: '',
+  temperature: 0,
+  topP: 0,
+  stability: 0,
+  similarity: 0,
+  style: 0,
+  enhancement: false,
+  speakerBoost: 0,
+})
+
 export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
   start: {
     type: 'start',
@@ -322,6 +366,42 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     defaultConfig: defaultResponseConfig(),
     maxInstances: 1,
   },
+  tts: {
+    type: 'tts',
+    label: 'Text to Speech',
+    category: 'ai',
+    color: '#14b8a6', // teal-500
+    icon: 'lucide:volume-2',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultTTSConfig(),
+  },
+  stt: {
+    type: 'stt',
+    label: 'Speech to Text',
+    category: 'ai',
+    color: '#f97316', // orange-500
+    icon: 'lucide:mic',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultSTTConfig(),
+  },
+  voiceClone: {
+    type: 'voiceClone',
+    label: 'Voice Clone',
+    category: 'ai',
+    color: '#a855f7', // purple-500
+    icon: 'lucide:copy',
+    handles: [
+      { type: 'target', id: 'in', position: 'top' },
+      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
+    ],
+    defaultConfig: defaultVoiceCloneConfig(),
+  },
 }
 
 // Get registry entries grouped by category
@@ -383,6 +463,9 @@ export function getDefaultConfig(type: StudioNodeType) {
     ifElse: defaultIfElseConfig,
     memory: defaultMemoryConfig,
     response: defaultResponseConfig,
+    tts: defaultTTSConfig,
+    stt: defaultSTTConfig,
+    voiceClone: defaultVoiceCloneConfig,
   }
   return fns[type]()
 }

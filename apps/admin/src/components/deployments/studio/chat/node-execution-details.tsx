@@ -1,7 +1,11 @@
+import { useState, useRef, useCallback } from 'react'
 import { Icon } from '@iconify/react'
 import { useExecutionStore, type ExecutionEvent } from '@/stores/execution-store'
+import { useDownloadObject } from '@/hooks/settings/use-storage'
 import { NODE_REGISTRY } from '../node-registry'
 import type { StudioNodeType } from '../types'
+
+const AUDIO_NODE_TYPES = new Set(['tts', 'stt', 'voiceClone'])
 
 interface NodeExecutionDetailsProps {
     staticEvents?: ExecutionEvent[]
@@ -78,6 +82,132 @@ function formatFieldLabel(key: string): string {
         .replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
+function AudioPlayback({ base64Audio, contentType }: { base64Audio: string; contentType?: string }) {
+    const [playing, setPlaying] = useState(false)
+    const [currentTime, setCurrentTime] = useState(0)
+    const [duration, setDuration] = useState(0)
+    const audioRef = useRef<HTMLAudioElement | null>(null)
+
+    const ensureAudio = useCallback(() => {
+        if (audioRef.current) return audioRef.current
+        const mime = contentType || 'audio/wav'
+        const blob = new Blob(
+            [Uint8Array.from(atob(base64Audio), c => c.charCodeAt(0))],
+            { type: mime }
+        )
+        const url = URL.createObjectURL(blob)
+        const el = new Audio(url)
+        audioRef.current = el
+        el.onloadedmetadata = () => {
+            if (Number.isFinite(el.duration)) setDuration(el.duration)
+        }
+        el.ontimeupdate = () => setCurrentTime(el.currentTime)
+        el.onended = () => { setPlaying(false); setCurrentTime(0) }
+        return el
+    }, [base64Audio, contentType])
+
+    const toggle = useCallback(() => {
+        const el = ensureAudio()
+        if (playing) {
+            el.pause()
+            setPlaying(false)
+        } else {
+            el.play().then(() => setPlaying(true))
+        }
+    }, [ensureAudio, playing])
+
+    const handleSeek = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+        const time = parseFloat(e.target.value)
+        setCurrentTime(time)
+        if (audioRef.current) audioRef.current.currentTime = time
+    }, [])
+
+    const handleDownload = useCallback(() => {
+        const mime = contentType || 'audio/wav'
+        const ext = mime.includes('wav') ? 'wav' : mime.includes('mpeg') ? 'mp3' : 'audio'
+        const blob = new Blob(
+            [Uint8Array.from(atob(base64Audio), c => c.charCodeAt(0))],
+            { type: mime }
+        )
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `audio-output.${ext}`
+        a.click()
+        URL.revokeObjectURL(url)
+    }, [base64Audio, contentType])
+
+    const fmt = (s: number) => {
+        const m = Math.floor(s / 60)
+        const sec = Math.floor(s % 60)
+        return `${m}:${sec.toString().padStart(2, '0')}`
+    }
+
+    return (
+        <div className="flex items-center gap-2 w-full">
+            <button
+                type="button"
+                onClick={toggle}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-main-700 hover:bg-brand-main-600 transition-colors"
+            >
+                <Icon icon={playing ? 'lucide:pause' : 'lucide:play'} className="h-3 w-3 text-white" />
+            </button>
+            <div className="flex-1 min-w-0 space-y-0.5">
+                <input
+                    type="range"
+                    min={0}
+                    max={duration || 1}
+                    step={0.1}
+                    value={currentTime}
+                    onChange={handleSeek}
+                    className="w-full h-1 rounded-full appearance-none cursor-pointer bg-brand-main-700 accent-emerald-500 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-2.5 [&::-webkit-slider-thumb]:w-2.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-emerald-500"
+                />
+                <span className="text-[9px] text-white/40">
+                    {fmt(currentTime)}{duration > 0 ? ` / ${fmt(duration)}` : ''}
+                </span>
+            </div>
+            <button
+                type="button"
+                onClick={handleDownload}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-brand-main-700 transition-colors"
+                title="Download"
+            >
+                <Icon icon="lucide:download" className="h-3 w-3 text-white/50 hover:text-white" />
+            </button>
+        </div>
+    )
+}
+
+function AudioDownloadButton({ objectId }: { objectId: string }) {
+    const downloadObject = useDownloadObject()
+    const [downloading, setDownloading] = useState(false)
+
+    const handleDownload = useCallback(async () => {
+        setDownloading(true)
+        try {
+            await downloadObject(objectId)
+        } catch {
+            // ignore
+        }
+        setDownloading(false)
+    }, [objectId, downloadObject])
+
+    return (
+        <button
+            onClick={handleDownload}
+            disabled={downloading}
+            className="flex items-center gap-1.5 rounded-md bg-brand-main-700 px-2.5 py-1.5 text-[11px] text-brand-main-200 hover:bg-brand-main-600 transition-colors disabled:opacity-50"
+        >
+            {downloading ? (
+                <Icon icon="lucide:loader-2" className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+                <Icon icon="lucide:download" className="h-3.5 w-3.5" />
+            )}
+            Download
+        </button>
+    )
+}
+
 export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps) {
     const liveEvents = useExecutionStore((s) => s.events)
     const events = staticEvents ?? liveEvents
@@ -102,8 +232,12 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                 const meta = NODE_REGISTRY[event.nodeType as StudioNodeType]
                 const isError = event.type === 'node.error'
                 const data = event.data ?? {}
+                const isAudioNode = AUDIO_NODE_TYPES.has(event.nodeType ?? '')
+                const audioBase64 = data['audio'] ?? data['tts_audio'] ?? data['voice_clone_audio']
+                const audioContentType = data['content_type'] || 'audio/mpeg'
+                const audioObjectId = data['audio_object_id']
                 const dataEntries = Object.entries(data).filter(
-                    ([k]) => k !== 'execution_id' && k !== 'correlation_id'
+                    ([k]) => k !== 'execution_id' && k !== 'correlation_id' && k !== 'audio' && k !== 'audio_object_id'
                 )
 
                 return (
@@ -148,6 +282,18 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                         {isError && event.error && (
                             <div className="px-3 py-1.5 bg-red-500/10 border-b border-brand-main-700/50">
                                 <p className="text-[10px] text-red-400 break-all">{event.error}</p>
+                            </div>
+                        )}
+
+                        {/* Audio playback for TTS/VoiceClone nodes */}
+                        {!isError && (audioBase64 || audioObjectId) && (
+                            <div className="flex items-center gap-2 px-3 py-2 border-b border-brand-main-700/30">
+                                {audioBase64 && (
+                                    <AudioPlayback base64Audio={audioBase64} contentType={audioContentType} />
+                                )}
+                                {audioObjectId && (
+                                    <AudioDownloadButton objectId={audioObjectId} />
+                                )}
                             </div>
                         )}
 

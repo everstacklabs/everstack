@@ -1,0 +1,22 @@
+chat:
+  - qwen3-235b-a22b
+  - qwen3-32b
+  - qwen3-14b
+  - qwen3-8b
+  - qwen2.5-72b-instruct
+
+function_calling:
+  - qwen3-235b-a22b
+  - qwen3-32b
+  - qwen3-14b
+  - qwen3-8b
+  - qwen2.5-72b-instruct
+
+embeddings:
+  - text-embedding-v3
+
+audio:
+  - qwen3-tts-flash
+  - qwen3-tts-vc
+  - qwen3-tts-instruct-flash
+  - qwen3-tts-vd

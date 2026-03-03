@@ -595,6 +595,8 @@ func purposeToString(p storagepb.ObjectPurpose) string {
 		return "upload"
 	case storagepb.ObjectPurpose_OBJECT_PURPOSE_EVAL_RESULT:
 		return "eval_result"
+	case storagepb.ObjectPurpose_OBJECT_PURPOSE_VOICE_AUDIO:
+		return "voice_audio"
 	default:
 		return "upload"
 	}
@@ -610,6 +612,8 @@ func stringToPurpose(s string) storagepb.ObjectPurpose {
 		return storagepb.ObjectPurpose_OBJECT_PURPOSE_UPLOAD
 	case "eval_result":
 		return storagepb.ObjectPurpose_OBJECT_PURPOSE_EVAL_RESULT
+	case "voice_audio":
+		return storagepb.ObjectPurpose_OBJECT_PURPOSE_VOICE_AUDIO
 	default:
 		return storagepb.ObjectPurpose_OBJECT_PURPOSE_UNSPECIFIED
 	}

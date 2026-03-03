@@ -119,18 +119,20 @@ func (c *Connector) Stop(_ context.Context) error {
 }
 
 func (c *Connector) Send(_ context.Context, channelRef string, threadRef string, msg channels.OutboundMessage) (string, error) {
-	opts := []slack.MsgOption{
-		slack.MsgOptionText(msg.Text, false),
-	}
+	var opts []slack.MsgOption
 
 	if threadRef != "" {
 		opts = append(opts, slack.MsgOptionTS(threadRef))
 	}
 
-	// Build Block Kit blocks for rich formatting
+	// Build rich formatting using Slack attachments (supports color bar) with Block Kit blocks inside.
+	// When embeds are present, msg.Text is used only as the attachment Fallback (push notifications /
+	// accessibility) so Slack doesn't render duplicate content above the attachment.
 	if len(msg.Embeds) > 0 {
-		var blocks []slack.Block
+		var attachments []slack.Attachment
 		for _, e := range msg.Embeds {
+			var blocks []slack.Block
+
 			if e.Title != "" {
 				blocks = append(blocks, slack.NewHeaderBlock(
 					slack.NewTextBlockObject("plain_text", e.Title, false, false),
@@ -148,16 +150,39 @@ func (c *Connector) Send(_ context.Context, channelRef string, threadRef string,
 					nil, nil,
 				))
 			}
-			for _, f := range e.Fields {
-				blocks = append(blocks, slack.NewSectionBlock(
-					slack.NewTextBlockObject("mrkdwn", "*"+f.Name+"*\n"+f.Value, false, false),
-					nil, nil,
-				))
+
+			// Render fields — batch inline fields into section field groups (max 10 per section).
+			if len(e.Fields) > 0 {
+				var fieldTexts []*slack.TextBlockObject
+				for _, f := range e.Fields {
+					fieldTexts = append(fieldTexts, slack.NewTextBlockObject("mrkdwn", "*"+f.Name+"*\n"+f.Value, false, false))
+					if !f.Inline || len(fieldTexts) >= 10 {
+						blocks = append(blocks, slack.NewSectionBlock(nil, fieldTexts, nil))
+						fieldTexts = nil
+					}
+				}
+				if len(fieldTexts) > 0 {
+					blocks = append(blocks, slack.NewSectionBlock(nil, fieldTexts, nil))
+				}
+			}
+
+			if len(blocks) > 0 {
+				att := slack.Attachment{
+					Blocks:   slack.Blocks{BlockSet: blocks},
+					Fallback: msg.Text, // shown in push notifications and screen readers
+				}
+				if e.Color != 0 {
+					att.Color = fmt.Sprintf("#%06x", e.Color)
+				}
+				attachments = append(attachments, att)
 			}
 		}
-		if len(blocks) > 0 {
-			opts = append(opts, slack.MsgOptionBlocks(blocks...))
+		if len(attachments) > 0 {
+			opts = append(opts, slack.MsgOptionAttachments(attachments...))
 		}
+	} else {
+		// Plain text message — no embeds.
+		opts = append(opts, slack.MsgOptionText(msg.Text, false))
 	}
 
 	// Add action buttons (HITL approve/deny)

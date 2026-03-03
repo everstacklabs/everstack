@@ -6,15 +6,19 @@ import { AgentFormDialog } from '@/components/deployments/agents'
 import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
 import { RegisterMcpServerDialog } from '@/components/gateway/mcp/register-mcp-server-dialog'
 import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
+import { VoiceProfileSheet } from '@/components/deployments/voice/voice-profile-sheet'
 import { type TopbarAction, type ActionGroup } from './types'
 import { SearchAction, FilterAction, ButtonAction, CustomAction } from './action-components'
 import { routeActions } from './routes'
 import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
 import { cn } from '@everstack/utils/functions/cn'
+import { useFeatureSet } from '@/hooks/use-features'
+import { FeatureKey } from '@/config/features'
 
 export function TopbarActions() {
     const { pathname } = useLocation()
     const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
+    const featureSet = useFeatureSet()
 
     // Get action groups for current route
     const currentGroups: ActionGroup[] = useMemo(() => {
@@ -155,6 +159,14 @@ export function TopbarActions() {
                 <InviteMemberDialog
                     open={isCreateDialogOpen}
                     onOpenChange={setIsCreateDialogOpen}
+                />
+            )}
+
+            {pathname === '/deployments/voice' && featureSet?.has(FeatureKey.VOICE) && (
+                <VoiceProfileSheet
+                    open={isCreateDialogOpen}
+                    onOpenChange={setIsCreateDialogOpen}
+                    profile={null}
                 />
             )}
         </div>

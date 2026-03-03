@@ -20,6 +20,9 @@ export interface ExecutionEvent {
 export interface ChatMessage {
     role: 'user' | 'assistant'
     content: string
+    audio?: string        // base64 audio data
+    audioFormat?: string  // e.g. 'wav', 'mp3'
+    audioContentType?: string // e.g. 'audio/wav'
 }
 
 export type StudioTab = 'chat' | 'trace' | 'nodes' | 'runs'
@@ -235,9 +238,26 @@ export const useExecutionStore = create<ExecutionState>()(
                         if (ctrl2) ctrl2.abort()
                         set((state) => {
                             const assistantContent = state.streamingContent
-                            const newMessages = assistantContent
-                                ? [...state.messages, { role: 'assistant' as const, content: assistantContent }]
-                                : state.messages
+                            let newMessages = state.messages
+
+                            if (assistantContent) {
+                                newMessages = [...newMessages, { role: 'assistant' as const, content: assistantContent }]
+                            } else {
+                                // Check for audio response from response node
+                                const responseEvent = state.events.find(
+                                    (e) => e.type === 'node.completed' && e.data?.type === 'audio' && e.data?.audio
+                                )
+                                if (responseEvent?.data) {
+                                    newMessages = [...newMessages, {
+                                        role: 'assistant' as const,
+                                        content: '',
+                                        audio: responseEvent.data.audio,
+                                        audioFormat: responseEvent.data.format,
+                                        audioContentType: responseEvent.data.content_type,
+                                    }]
+                                }
+                            }
+
                             return {
                                 events: [...state.events, event],
                                 messages: newMessages,

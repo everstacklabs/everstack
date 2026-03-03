@@ -212,6 +212,23 @@ providers:
       - providers/openai/models/text-embedding-3-small.yaml
       - providers/openai/models/text-embedding-ada-002.yaml
 
+  - name: qwen
+    files:
+      - providers/qwen/provider.yaml
+      - providers/qwen/categories.yaml
+      - providers/qwen/templates.yaml
+    models:
+      - providers/qwen/models/qwen3-235b-a22b.yaml
+      - providers/qwen/models/qwen3-32b.yaml
+      - providers/qwen/models/qwen3-14b.yaml
+      - providers/qwen/models/qwen3-8b.yaml
+      - providers/qwen/models/qwen2.5-72b-instruct.yaml
+      - providers/qwen/models/text-embedding-v3.yaml
+      - providers/qwen/models/qwen3-tts-flash.yaml
+      - providers/qwen/models/qwen3-tts-vc.yaml
+      - providers/qwen/models/qwen3-tts-instruct-flash.yaml
+      - providers/qwen/models/qwen3-tts-vd.yaml
+
   - name: openrouter
     files:
       - providers/openrouter/provider.yaml
@@ -227,7 +244,7 @@ providers:
 
 # Statistics
 stats:
-  total_providers: 9
-  total_models: 154
-  static_providers: 6
+  total_providers: 10
+  total_models: 164
+  static_providers: 7
   meta_providers: 3

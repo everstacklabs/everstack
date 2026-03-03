@@ -20,6 +20,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
+	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/docker"
 	firecrackeriso "github.com/everstacklabs/everstack/internal/functions/isolation/firecracker"
@@ -37,6 +38,7 @@ import (
 	_ "github.com/everstacklabs/everstack/internal/providers/ollama"
 	_ "github.com/everstacklabs/everstack/internal/providers/openai"
 	_ "github.com/everstacklabs/everstack/internal/providers/openrouter"
+	_ "github.com/everstacklabs/everstack/internal/providers/qwen"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
@@ -79,6 +81,9 @@ type Server struct {
 
 	// Tool loop manager for serverless function execution
 	toolLoop *toolloop.LoopManager
+
+	// Voice clone profile repository for resolving profile IDs to provider voice IDs
+	voiceCloneRepo voice_clone.Repository
 
 	activeProviderSchema   string
 	activeProviderLoadedAt time.Time
@@ -1130,6 +1135,12 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 // GetToolLoopManager returns the tool loop manager for serverless function execution.
 func (s *Server) GetToolLoopManager() *toolloop.LoopManager {
 	return s.toolLoop
+}
+
+// SetVoiceCloneRepo sets the voice clone profile repository for resolving
+// voice clone profile IDs to provider voice IDs in audio requests.
+func (s *Server) SetVoiceCloneRepo(repo voice_clone.Repository) {
+	s.voiceCloneRepo = repo
 }
 
 // GetOrganizationID returns the organization ID from the license monitor.

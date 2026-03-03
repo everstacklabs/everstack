@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
+	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/memory"
@@ -36,6 +38,12 @@ type Server struct {
 	memoryEmbedder memory.EmbedderInterface
 	memoryModel    string
 	memoryDim      int
+
+	// Voice clone profile repository (optional, set via SetVoiceCloneRepo)
+	voiceCloneRepo voice_clone.Repository
+
+	// Storage server for audio persistence (optional, set via SetStorageServer)
+	storageServer *storagesvc.Server
 }
 
 type GrpcServer struct {
@@ -61,6 +69,16 @@ func (s *Server) SetMemoryBackend(store memory.VectorStore, embedder memory.Embe
 	s.memoryEmbedder = embedder
 	s.memoryModel = model
 	s.memoryDim = dim
+}
+
+// SetVoiceCloneRepo configures the voice clone profile repository for TTS/VoiceClone workflow nodes.
+func (s *Server) SetVoiceCloneRepo(repo voice_clone.Repository) {
+	s.voiceCloneRepo = repo
+}
+
+// SetStorageServer configures the storage server for audio persistence in TTS/VoiceClone workflow nodes.
+func (s *Server) SetStorageServer(ss *storagesvc.Server) {
+	s.storageServer = ss
 }
 
 func CreateClassicServer() workflowspb.WorkflowsServiceServer {

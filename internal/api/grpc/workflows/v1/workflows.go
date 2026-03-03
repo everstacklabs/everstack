@@ -700,6 +700,9 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 			DefaultDimension: s.memoryDim,
 		})
 	}
+	eng.RegisterExecutor(&executors.TTSExecutor{Registry: s.registry, VoiceCloneRepo: s.voiceCloneRepo, StorageServer: s.storageServer})
+	eng.RegisterExecutor(&executors.STTExecutor{Registry: s.registry})
+	eng.RegisterExecutor(&executors.VoiceCloneExecutor{Registry: s.registry, VoiceCloneRepo: s.voiceCloneRepo, StorageServer: s.storageServer})
 
 	// 6. Execute — ensure tenant ID is on the context for downstream executors
 	if tenantID != "" {

@@ -1,8 +1,9 @@
 import { useState, useMemo } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { ui, Trash2 } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader, toast } from '@everstack/ui/components'
-import { BellRing, CheckCircle, Eye, Pencil, Zap, Clock, ArrowRight } from 'lucide-react'
+import { BellRing, CheckCircle, Eye, Globe, Mail, Pencil, Zap, Clock, ArrowRight } from 'lucide-react'
 import { z } from 'zod'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { formatTimestamp } from '@everstack/utils/functions/index'
@@ -28,6 +29,13 @@ import {
 } from '@/server/alerts'
 import type { AlertRule, AlertEvent, NotificationTarget } from '@/server/alerts'
 import { AlertRuleSheet, NotificationTargetSheet } from '@/components/layout/topbar/routes/observability/alerts'
+import { useChannels } from '@/hooks/deployments/use-channels'
+
+const PLATFORM_ICONS: Record<number, { icon: string; label: string }> = {
+    1: { icon: 'simple-icons:discord', label: 'Discord' },
+    2: { icon: 'simple-icons:slack', label: 'Slack' },
+    3: { icon: 'simple-icons:telegram', label: 'Telegram' },
+}
 
 const {
     Tabs,
@@ -638,9 +646,17 @@ function TargetsTab() {
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
     const [deleteConfirmName, setDeleteConfirmName] = useState('')
     const { data: targets, isLoading, error, refetch } = useNotificationTargets()
+    const { data: channels } = useChannels()
     const updateTarget = useUpdateNotificationTarget()
     const deleteTargetMutation = useDeleteNotificationTarget()
     const testTarget = useTestNotificationTarget()
+
+    // Map channel config ID → platform number for icon lookup
+    const channelPlatformMap = useMemo(() => {
+        const map = new Map<string, number>()
+        channels?.forEach(ch => { if (ch.platform) map.set(ch.id, ch.platform) })
+        return map
+    }, [channels])
 
     if (isLoading) {
         return (
@@ -699,21 +715,41 @@ function TargetsTab() {
             header: 'Name',
             width: 220,
             minWidth: 140,
-            render: (target) => (
-                <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-medium text-brand-secondary-100 text-xs">
-                        {target.name}
-                    </span>
-                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${target.targetType === NotificationTargetType.CHANNEL
-                        ? 'bg-emerald-500/15 text-emerald-300'
-                        : target.targetType === NotificationTargetType.WEBHOOK
-                            ? 'bg-amber-500/15 text-amber-300'
-                            : 'bg-blue-500/15 text-blue-300'
-                        }`}>
-                        {targetTypeLabel(target.targetType)}
-                    </span>
-                </div>
-            ),
+            render: (target) => {
+                const platform = target.channelConfigId ? channelPlatformMap.get(target.channelConfigId) : undefined
+                const plat = platform ? PLATFORM_ICONS[platform] : undefined
+
+                return (
+                    <div className="flex min-w-0 items-center gap-2">
+                        {/* Platform / type icon */}
+                        {plat ? (
+                            <Iconify.Icon icon={plat.icon} className="h-4 w-4 shrink-0 text-white/60" />
+                        ) : target.targetType === NotificationTargetType.WEBHOOK ? (
+                            <Globe className="h-4 w-4 shrink-0 text-amber-400/70" />
+                        ) : target.targetType === NotificationTargetType.EMAIL ? (
+                            <Mail className="h-4 w-4 shrink-0 text-blue-400/70" />
+                        ) : null}
+                        <span className="truncate font-medium text-brand-secondary-100 text-xs">
+                            {target.name}
+                        </span>
+                        {plat && (
+                            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-300">
+                                {plat.label}
+                            </span>
+                        )}
+                        {!plat && (
+                            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${target.targetType === NotificationTargetType.CHANNEL
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : target.targetType === NotificationTargetType.WEBHOOK
+                                    ? 'bg-amber-500/15 text-amber-300'
+                                    : 'bg-blue-500/15 text-blue-300'
+                                }`}>
+                                {targetTypeLabel(target.targetType)}
+                            </span>
+                        )}
+                    </div>
+                )
+            },
         },
         {
             id: 'minSeverity',
@@ -731,13 +767,23 @@ function TargetsTab() {
             header: 'Details',
             width: 200,
             minWidth: 120,
-            render: (target) => (
-                <span className="truncate text-xs text-brand-main-100">
-                    {target.channelConfigId ? `Channel: ${target.channelConfigId.slice(0, 12)}...` : ''}
-                    {target.webhookUrl ? 'Webhook URL configured' : ''}
-                    {target.emailAddresses?.length ? `${target.emailAddresses.length} email(s)` : ''}
-                </span>
-            ),
+            render: (target) => {
+                if (target.channelConfigId) {
+                    const ch = channels?.find(c => c.id === target.channelConfigId)
+                    return (
+                        <span className="truncate text-xs text-brand-main-100">
+                            {ch ? ch.name : target.channelConfigId.slice(0, 12) + '...'}
+                        </span>
+                    )
+                }
+                if (target.webhookUrl) {
+                    return <span className="truncate text-xs text-brand-main-100">Webhook URL configured</span>
+                }
+                if (target.emailAddresses?.length) {
+                    return <span className="truncate text-xs text-brand-main-100">{target.emailAddresses.length} email(s)</span>
+                }
+                return <span className="text-xs text-white/30">—</span>
+            },
         },
         {
             id: 'enabled',

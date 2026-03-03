@@ -17,6 +17,9 @@ type FeaturesConfig struct {
 	EnableMemory bool                 `mapstructure:"enable_memory"`
 	Memory       MemoryFeaturesConfig `mapstructure:"memory"`
 
+	// Voice clone, TTS, STT feature flag
+	EnableVoice bool `mapstructure:"enable_voice"`
+
 	// Sandbox backend configuration
 	Sandbox SandboxFeaturesConfig `mapstructure:"sandbox"`
 
