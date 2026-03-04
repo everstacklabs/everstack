@@ -89,14 +89,21 @@ func TestMessagesToResponsesInput_EmptyAssistantContentNeverNull(t *testing.T) {
 	}
 
 	_, input := messagesToResponsesInput(messages)
-	if len(input) != 2 {
-		t.Fatalf("len(input) = %d, want 2", len(input))
+	// Expect 3 items: user message + assistant message (empty content) + function_call
+	if len(input) != 3 {
+		t.Fatalf("len(input) = %d, want 3", len(input))
 	}
+	// The assistant message item (index 1) must have non-nil content even when
+	// the original message had no text (only tool calls).
 	if input[1].Content == nil {
 		t.Fatalf("input[1].Content must not be nil")
 	}
 	if s, ok := input[1].Content.(string); !ok || s != "" {
 		t.Fatalf("input[1].Content = %#v, want empty string", input[1].Content)
+	}
+	// The function_call item (index 2) should have the tool call details
+	if input[2].Type != "function_call" || input[2].Name != "list_models" {
+		t.Fatalf("input[2] = %#v, want function_call for list_models", input[2])
 	}
 }
 
