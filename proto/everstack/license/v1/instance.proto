@@ -67,9 +67,12 @@ message ActivateInstanceResponse {
   string refresh_token = 2; // long-lived token for refresh calls
   LicenseState license_state = 3;
   string signing_key = 4; // HMAC key for M2M request signing (base64 encoded)
-  
+
   // Available feature releases for this instance (evaluated based on tier)
   map<string, FeatureRelease> available_features = 5;
+
+  string license_jwt = 6;         // Ed25519-signed JWT containing license state
+  string license_public_key = 7;  // Base64-encoded Ed25519 public key for JWT verification
 }
 
 // Refresh request to get updated license state
@@ -82,10 +85,12 @@ message RefreshInstanceRequest {
 // Refresh response with updated license state
 message RefreshInstanceResponse {
   LicenseState license_state = 1;
-  
+
   // Available feature releases for this instance (evaluated based on tier)
   // Key is feature key (e.g., "semantic_cache"), value is feature metadata
   map<string, FeatureRelease> available_features = 2;
+
+  string license_jwt = 3;  // Ed25519-signed JWT containing license state
 }
 
 // FeatureRelease represents a feature's release status and metadata

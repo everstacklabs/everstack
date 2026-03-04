@@ -54,8 +54,6 @@ func (r *Registry) SetDatabase(conn *database.Conn, writer database.Writer) {
 	r.Writer = writer
 }
 
-// BuildInterceptors returns the interceptor chain for a service based on policy.
-// It always includes base interceptors, and conditionally adds M2M/JWT.
 func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect.Interceptor {
 	// Use DB-backed session interceptor for self-hosted (validates session cookies
 	// directly against the sessions table), or standard policy-only interceptor
