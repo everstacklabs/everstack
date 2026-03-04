@@ -5,8 +5,6 @@ import { useDownloadObject } from '@/hooks/settings/use-storage'
 import { NODE_REGISTRY } from '../node-registry'
 import type { StudioNodeType } from '../types'
 
-const AUDIO_NODE_TYPES = new Set(['tts', 'stt', 'voiceClone'])
-
 interface NodeExecutionDetailsProps {
     staticEvents?: ExecutionEvent[]
 }
@@ -232,7 +230,6 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                 const meta = NODE_REGISTRY[event.nodeType as StudioNodeType]
                 const isError = event.type === 'node.error'
                 const data = event.data ?? {}
-                const isAudioNode = AUDIO_NODE_TYPES.has(event.nodeType ?? '')
                 const audioBase64 = data['audio'] ?? data['tts_audio'] ?? data['voice_clone_audio']
                 const audioContentType = data['content_type'] || 'audio/mpeg'
                 const audioObjectId = data['audio_object_id']

@@ -21,7 +21,6 @@ import {
 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
-import { cn } from '@/lib/utils'
 
 type ProtoTimestamp = {
   seconds?: bigint | number
