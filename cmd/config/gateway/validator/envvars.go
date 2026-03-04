@@ -305,6 +305,59 @@ var EnvVarRegistry = []EnvVar{
 	{},
 
 	// ==========================================================================
+	// Authentication Configuration
+	// ==========================================================================
+	{
+		ConfigKey:    "auth.mode",
+		EnvName:      "EVS_AUTH_MODE",
+		Description:  "Authentication mode: 'none', 'builtin', or 'oidc'",
+		DefaultValue: "none",
+	},
+	{
+		ConfigKey:   "auth.builtin.session_secret",
+		EnvName:     "EVS_AUTH_BUILTIN_SESSION_SECRET",
+		Description: "Secret for signing session cookies (auto-generated if empty, but won't persist across restarts)",
+	},
+	{
+		ConfigKey:    "auth.builtin.session_max_age",
+		EnvName:      "EVS_AUTH_BUILTIN_SESSION_MAX_AGE",
+		Description:  "Session duration in seconds",
+		DefaultValue: "604800",
+	},
+	{
+		ConfigKey:    "auth.builtin.session_secure",
+		EnvName:      "EVS_AUTH_BUILTIN_SESSION_SECURE",
+		Description:  "Whether session cookies require HTTPS",
+		DefaultValue: "true",
+	},
+	{
+		ConfigKey:    "auth.builtin.session_same_site",
+		EnvName:      "EVS_AUTH_BUILTIN_SESSION_SAME_SITE",
+		Description:  "Cookie SameSite attribute: 'lax', 'strict', or 'none'",
+		DefaultValue: "lax",
+	},
+	{
+		ConfigKey:   "auth.oidc.issuer_url",
+		EnvName:     "EVS_AUTH_OIDC_ISSUER_URL",
+		Description: "OIDC provider issuer URL (e.g., https://auth.example.com/realms/everstack)",
+	},
+	{
+		ConfigKey:   "auth.oidc.client_id",
+		EnvName:     "EVS_AUTH_OIDC_CLIENT_ID",
+		Description: "OIDC client ID",
+	},
+	{
+		ConfigKey:   "auth.oidc.client_secret",
+		EnvName:     "EVS_AUTH_OIDC_CLIENT_SECRET",
+		Description: "OIDC client secret",
+	},
+	{
+		ConfigKey:   "auth.oidc.redirect_uri",
+		EnvName:     "EVS_AUTH_OIDC_REDIRECT_URI",
+		Description: "OIDC redirect URI (e.g., http://localhost:8089/auth/callback)",
+	},
+
+	// ==========================================================================
 	// Environment
 	// ==========================================================================
 	{

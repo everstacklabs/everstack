@@ -800,19 +800,19 @@ function UsageTab() {
 
     return (
         <>
-            <div>
+            <div className="px-4">
                 <div className="text-[11px] text-white/45 uppercase tracking-wider">Current Usage</div>
                 <p className="text-sm text-brand-main-200 mt-1">Storage consumption and quota limits.</p>
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-3 px-4">
                 <MetricCard label="Bytes Used" value={formatBytes(bytesUsed)} subtext={bytesQuota > 0 ? `of ${formatBytes(bytesQuota)} quota` : 'no quota set'} />
                 <MetricCard label="Quota" value={bytesQuota > 0 ? formatBytes(bytesQuota) : 'Unlimited'} subtext={bytesQuota > 0 ? `${Math.round(usagePercent)}% used` : 'no limit configured'} />
                 <MetricCard label="Objects" value={String(usage?.objectCount ?? 0)} subtext="total stored objects" />
             </div>
 
             {bytesQuota > 0 && (
-                <Card className="rounded-md border-brand-main-600 bg-brand-main-800/50">
+                <Card className="rounded-md border-brand-main-600 bg-brand-main-800/50 mx-4">
                     <CardContent className="pt-4">
                         <div className="space-y-2">
                             <div className="flex justify-between text-sm">
@@ -828,7 +828,7 @@ function UsageTab() {
             )}
 
             {!usage && (
-                <div className="rounded-md border border-brand-main-600 bg-brand-main-800/50 py-8 text-center">
+                <div className="rounded-md border border-brand-main-600 bg-brand-main-800/50 py-8 text-center px-4">
                     <Iconify.Icon icon="lucide:hard-drive" className="h-10 w-10 mx-auto mb-3 text-white/20" />
                     <p className="text-sm text-brand-main-200">No usage data available. Configure a storage backend to get started.</p>
                 </div>

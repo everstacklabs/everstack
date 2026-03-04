@@ -1,3 +1,22 @@
+// Package features resolves runtime feature availability from three sources,
+// evaluated in decreasing precedence:
+//
+//  1. Edge manifests (Cloudflare KV, polled every 60s) — global kill-switches
+//     and per-tenant overrides pushed from the control plane. Highest precedence
+//     because they let us disable a feature instantly without a restart.
+//
+//  2. License entitlements — per-tier permissions baked into the signed license
+//     token. A feature can only be enabled if the license tier allows it.
+//
+//  3. YAML config (`features:` section) — infrastructure capability gates.
+//     Even if the manifest and license allow a feature, it can only run if the
+//     underlying infrastructure is configured (e.g. memory requires a vector
+//     store, sandbox requires a container backend).
+//
+// A feature is available only when ALL applicable sources allow it. Most
+// features have no YAML counterpart — they are available whenever the manifest
+// and license say so. Features that require local infrastructure are listed in
+// yamlOverlapMap below.
 package features
 
 import (
@@ -20,6 +39,21 @@ var yamlOverlapMap = map[string]YAMLOverlapChecker{
 	"rate_limiting": func(f *validator.FeaturesConfig) bool {
 		// Rate limiting is always infrastructure-available; license controls access
 		return true
+	},
+	"memory": func(f *validator.FeaturesConfig) bool {
+		return f.EnableMemory
+	},
+	"voice": func(f *validator.FeaturesConfig) bool {
+		return f.EnableVoice
+	},
+	"mcp_gateway": func(f *validator.FeaturesConfig) bool {
+		return f.McpGateway.Enabled
+	},
+	"sandbox": func(f *validator.FeaturesConfig) bool {
+		return f.Sandbox.Enabled
+	},
+	"streaming": func(f *validator.FeaturesConfig) bool {
+		return f.Gateway.EnableStreaming
 	},
 }
 
