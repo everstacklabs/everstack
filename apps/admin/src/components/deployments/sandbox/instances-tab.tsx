@@ -242,7 +242,7 @@ export function InstancesTab() {
                                 }
                                 disabled={stopMutation.isPending}
                                 className="p-1 rounded text-yellow-400 hover:text-yellow-300 hover:bg-yellow-500/10 transition-colors disabled:opacity-50"
-                                title="Stop (preserves workspace)"
+                                title="Stop (preserves trooper)"
                             >
                                 <Iconify.Icon icon="heroicons:pause" className="size-4" />
                             </button>

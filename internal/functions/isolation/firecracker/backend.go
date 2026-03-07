@@ -53,7 +53,7 @@ type Config struct {
 	// Optional DNS servers applied to guest networking.
 	DNSServers []string
 
-	// CleanupOnExit removes execution workspace after each run.
+	// CleanupOnExit removes execution trooper after each run.
 	CleanupOnExit bool
 }
 
@@ -141,7 +141,7 @@ func (b *Backend) Execute(ctx context.Context, req isolation.ExecutionRequest) (
 		NetworkMode:    toSandboxNetworkMode(req.NetworkMode),
 		AllowedHosts:   req.AllowedHosts,
 		DNSServers:     b.config.DNSServers,
-		WorkDir:        "/workspace",
+		WorkDir:        "/trooper",
 	}
 
 	vm, err := sandboxfirecracker.CreateVM(b.config.Firecracker, vmID, vmCfg)

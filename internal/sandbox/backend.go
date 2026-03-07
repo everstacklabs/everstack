@@ -83,6 +83,9 @@ type InstanceConfig struct {
 
 	// SSH toggle
 	SSHEnabled bool `json:"ssh_enabled,omitempty"`
+
+	// Persistent trooper fields
+	AgentID string `json:"agent_id,omitempty"`
 }
 
 // Instance represents a running sandbox environment.
@@ -100,7 +103,7 @@ type Instance struct {
 
 	// Lifecycle state (Phase 3)
 	LifecycleState       string    `json:"lifecycle_state"`
-	WorkspaceSnapshotRef string    `json:"workspace_snapshot_ref,omitempty"`
+	TrooperSnapshotRef string    `json:"trooper_snapshot_ref,omitempty"`
 	RevivableUntil       time.Time `json:"revivable_until,omitempty"`
 	StoppedAt            time.Time `json:"stopped_at,omitempty"`
 
@@ -112,6 +115,10 @@ type Instance struct {
 	// KeepWarm indicates this sandbox should use a longer idle timeout and
 	// survive between webhook/cron invocations.
 	KeepWarm bool `json:"keep_warm"`
+
+	// Persistent trooper fields
+	Persistent bool   `json:"persistent"`
+	AgentID    string `json:"agent_id,omitempty"`
 }
 
 // ExecRequest defines a command to run inside a sandbox.
@@ -167,6 +174,18 @@ type FileInfo struct {
 	IsDir bool   `json:"is_dir"`
 }
 
+// FileMetadata describes detailed file metadata inside a sandbox.
+type FileMetadata struct {
+	Path       string    `json:"path"`
+	Size       int64     `json:"size"`
+	IsDir      bool      `json:"is_dir"`
+	ModifiedAt time.Time `json:"modified_at"`
+	CreatedAt  time.Time `json:"created_at"`
+	Owner      string    `json:"owner"`
+	Group      string    `json:"group"`
+	Mode       uint32    `json:"mode"`
+}
+
 // ListeningPort describes a port detected as listening inside a sandbox.
 type ListeningPort struct {
 	Port     int    `json:"port"`
@@ -190,6 +209,17 @@ type PortExposer interface {
 	ExposePort(ctx context.Context, id string, port int, protocol string) (hostPort int, err error)
 	// UnexposePort closes an exposed port mapping.
 	UnexposePort(ctx context.Context, id string, port int) error
+}
+
+// Snapshotter is an optional interface that backends can implement to support
+// snapshotting a sandbox's working directory to a tar.gz file on the host.
+// Used by StopSandbox to persist /trooper before destroying the container.
+// When not implemented, the manager falls back to `docker cp`.
+type Snapshotter interface {
+	// Snapshot archives srcPath inside the sandbox to a local destPath (tar.gz).
+	Snapshot(ctx context.Context, id string, srcPath string, destPath string) error
+	// Restore extracts a tar.gz snapshot into destPath inside the sandbox.
+	Restore(ctx context.Context, id string, srcPath string, destPath string) error
 }
 
 // BackendTargeter is an optional interface that backends can implement to

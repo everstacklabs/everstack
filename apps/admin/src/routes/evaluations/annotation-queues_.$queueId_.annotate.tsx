@@ -19,7 +19,7 @@ const {
 } = ui
 
 export const Route = createFileRoute('/evaluations/annotation-queues_/$queueId_/annotate')({
-    component: AnnotateWorkspacePage,
+    component: AnnotateTrooperPage,
 })
 
 function MetricCard({
@@ -54,7 +54,7 @@ function MetricCard({
     )
 }
 
-function AnnotateWorkspacePage() {
+function AnnotateTrooperPage() {
     const { queueId } = Route.useParams()
     const navigate = useNavigate()
     const { data: session } = useSession()
@@ -156,7 +156,7 @@ function AnnotateWorkspacePage() {
                 </div>
             </div>
 
-            {/* Main workspace */}
+            {/* Main trooper */}
             <div className="flex-1 flex min-h-0 overflow-hidden">
                 {/* Left panel: Trace viewer */}
                 <div className="flex-1 border-r border-brand-main-600 overflow-auto p-4">

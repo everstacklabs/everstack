@@ -23,7 +23,7 @@ const brandSelectContentClass = 'bg-brand-main-900 border-brand-main-600 text-zi
 const brandInputClass = 'bg-brand-main-900 border-brand-main-600'
 const brandTextareaClass = 'bg-brand-main-900 border-brand-main-600 focus-visible:border-brand-secondary-500 focus-visible:ring-brand-secondary-500 focus-visible:ring-[1px]'
 const DEFAULT_MAX_STEPS = ''
-const DEFAULT_WORKING_DIRECTORY = '/workspace'
+const DEFAULT_WORKING_DIRECTORY = '/trooper'
 const DEFAULT_AGENT_COLOR = '#64748b'
 
 const AGENT_COLORS = [
@@ -202,6 +202,7 @@ function parseExistingSandboxConfig(agent?: AgentDefinition | null) {
                 gitRepoUrl: '',
                 gitBranch: '',
                 gitInstallationId: 0,
+                persistent: false,
             }
         }
 
@@ -235,6 +236,7 @@ function parseExistingSandboxConfig(agent?: AgentDefinition | null) {
             gitInstallationId: Number.isFinite(gitInstallationId) && gitInstallationId > 0
                 ? Math.trunc(gitInstallationId)
                 : 0,
+            persistent: sb.persistent === true,
         }
     } catch {
         return {
@@ -248,6 +250,7 @@ function parseExistingSandboxConfig(agent?: AgentDefinition | null) {
             gitRepoUrl: '',
             gitBranch: '',
             gitInstallationId: 0,
+            persistent: false,
         }
     }
 }
@@ -398,6 +401,7 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     const [sandboxGitInstallationId, setSandboxGitInstallationId] = useState(
         existingSandbox.gitInstallationId > 0 ? String(existingSandbox.gitInstallationId) : '',
     )
+    const [sandboxPersistent, setSandboxPersistent] = useState(existingSandbox.persistent ?? false)
 
     // Memory config state
     const existingMemory = parseExistingMemoryConfig(agent)
@@ -541,6 +545,7 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         setSandboxGitRepoUrl(sb.gitRepoUrl)
         setSandboxGitBranch(sb.gitBranch)
         setSandboxGitInstallationId(sb.gitInstallationId > 0 ? String(sb.gitInstallationId) : '')
+        setSandboxPersistent(sb.persistent ?? false)
 
         setFallbackEnabled(fallback.enabled)
         setFallbackModels(fallback.models)
@@ -694,6 +699,7 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
                 disk_mb: sandboxDiskMb,
                 timeout_seconds: sandboxTimeoutSeconds,
                 network_mode: sandboxNetworkMode,
+                persistent: sandboxPersistent,
                 ...(sandboxNetworkMode === 'whitelist' && sandboxAllowedHosts.length > 0
                     ? { allowed_hosts: sandboxAllowedHosts }
                     : {}),

@@ -49,12 +49,12 @@ func (pb *PayloadBuilder) WithDeployment(mode, owner string) *PayloadBuilder {
 	return pb
 }
 
-// WithTenant adds tenant context (id, type, workspace)
-func (pb *PayloadBuilder) WithTenant(tenantID, tenantType, workspaceID string) *PayloadBuilder {
+// WithTenant adds tenant context (id, type, trooper)
+func (pb *PayloadBuilder) WithTenant(tenantID, tenantType, trooperID string) *PayloadBuilder {
 	pb.payload.Tenant = map[string]interface{}{
 		"tenant.id":    tenantID,
 		"tenant.type":  tenantType,
-		"workspace.id": workspaceID,
+		"trooper.id": trooperID,
 	}
 	return pb
 }

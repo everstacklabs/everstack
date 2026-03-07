@@ -9,7 +9,7 @@ function SettingsGatewayPage() {
     return (
         <ComingSoonRoute
             title="Gateway Settings"
-            description="Configure gateway-level defaults and behavior for your workspace."
+            description="Configure gateway-level defaults and behavior for your trooper."
         />
     )
 }

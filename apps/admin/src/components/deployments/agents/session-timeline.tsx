@@ -359,7 +359,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     const mentionDropdownRef = useRef<FileMentionDropdownHandle>(null)
     const { data: agent } = useAgent(session.agentId)
     const { data: subagents = [] } = useAgents({ includeHidden: true, mode: AgentMode.SUBAGENT })
-    const [contextPath, setContextPath] = useState('/workspace')
+    const [contextPath, setContextPath] = useState('/trooper')
     const [permissionProfile, setPermissionProfile] = useState('default')
     const [repoInput, setRepoInput] = useState('')
     const [branchInput, setBranchInput] = useState('')
@@ -426,11 +426,11 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         return {
             repo: repo ? normalizeRepoReference(repo) : null,
             branch,
-            mountPath: repo ? '/repo' : (explicitWorkDir ?? '/workspace'),
+            mountPath: repo ? '/repo' : (explicitWorkDir ?? '/trooper'),
         }
     }, [session.metadata, agent?.config])
     const contextPathOptions = useMemo(
-        () => (sessionRepoContext.repo ? ['/repo', '/workspace'] : ['/workspace']),
+        () => (sessionRepoContext.repo ? ['/repo', '/trooper'] : ['/trooper']),
         [sessionRepoContext.repo],
     )
 
@@ -545,7 +545,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     useEffect(() => {
         if (!contextPathOptions.includes(contextPath)) {
             contextInitRef.current = true
-            setContextPath(contextPathOptions[0] ?? '/workspace')
+            setContextPath(contextPathOptions[0] ?? '/trooper')
             setContextSaveStatus('idle')
             const t = setTimeout(() => { contextInitRef.current = false }, 300)
             return () => clearTimeout(t)
@@ -609,7 +609,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         if (autoScroll && scrollRef.current) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight
         }
-    }, [events, autoScroll, session.turns])
+    }, [events.length, autoScroll, currentTurnsLen])
 
     const handleScroll = useCallback(() => {
         if (!scrollRef.current) return
@@ -766,7 +766,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         const timer = setTimeout(() => {
             const normalizedRepo = repoInput.trim()
             const normalizedBranch = branchInput.trim()
-            const selectedPath = contextPath.trim() || '/workspace'
+            const selectedPath = contextPath.trim() || '/trooper'
             const permissionLabel = permissionProfile === 'read_only'
                 ? 'read-only'
                 : permissionProfile === 'elevated'
@@ -779,7 +779,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                 `- Permission profile: ${permissionLabel}`,
                 normalizedRepo
                     ? `- Repository hint: ${normalizedRepo}`
-                    : '- Repository hint: none (use workspace context)',
+                    : '- Repository hint: none (use trooper context)',
                 normalizedBranch
                     ? `- Branch hint: ${normalizedBranch}`
                     : '- Branch hint: default',
@@ -823,12 +823,15 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     }, [contextSaveStatus])
 
     // Build live streaming display elements
-    const rawStreamingText = events
-        .filter((e) => e.type === 'llm.chunk' && !(e as any).spawnDepth && !(e as any).spawn_depth)
-        .map((e) => e.textDelta)
-        .join('')
-
-    const streamingText = rawStreamingText
+    const streamingText = useMemo(() => {
+        let text = ''
+        for (const e of events) {
+            if (e.type === 'llm.chunk' && !(e as any).spawnDepth && !(e as any).spawn_depth) {
+                text += e.textDelta
+            }
+        }
+        return text
+    }, [events])
 
     const toolCallStarts = useMemo(() => {
         const starts = events.filter(

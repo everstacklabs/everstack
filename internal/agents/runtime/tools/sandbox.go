@@ -33,6 +33,10 @@ type SandboxSessionContext struct {
 	PortExposureTLSEnabled  bool
 	PortExposureListenPort  string // e.g., "8443"; empty = default 80/443
 
+	// AgentID is set for persistent trooper routing — when Config.Persistent
+	// is true, the sandbox is keyed by agent ID instead of session ID.
+	AgentID string
+
 	// Channel context — set when the session originates from a messaging
 	// platform. Used by the cron handler to configure channel notifications.
 	ChannelConfigID string
@@ -145,8 +149,19 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 }
 
 // ensureSandbox lazily provisions the sandbox on first tool call.
+// For persistent troopers (Config.Persistent && AgentID != ""), routes to
+// GetOrCreateTrooper which shares a single sandbox across sessions.
 func ensureSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.Instance, error) {
-	inst, err := sctx.Manager.GetOrCreate(ctx, sctx.SessionID, sctx.TenantID, sctx.Config)
+	var inst *sandbox.Instance
+	var err error
+
+	if sctx.Config.Persistent && sctx.AgentID != "" {
+		if !sctx.Manager.IsTrooperFeatureEnabled(sctx.TenantID) {
+		}
+		inst, err = sctx.Manager.GetOrCreateTrooper(ctx, sctx.AgentID, sctx.SessionID, sctx.TenantID, sctx.Config)
+	} else {
+		inst, err = sctx.Manager.GetOrCreate(ctx, sctx.SessionID, sctx.TenantID, sctx.Config)
+	}
 	if err != nil {
 		if sctx.Emitter != nil {
 			sctx.Emitter.Emit(agentrt.Event{
@@ -333,7 +348,7 @@ func (h *sandboxExecuteHandler) Execute(ctx context.Context, args map[string]int
 		return fmt.Sprintf("Unsupported language: %s", language), nil
 	}
 
-	filePath := "/workspace/.sandbox_exec" + ext
+	filePath := "/trooper/.sandbox_exec" + ext
 	if err := h.ctx.Manager.WriteFile(ctx, h.ctx.SessionID, filePath, []byte(code)); err != nil {
 		return fmt.Sprintf("Failed to write code file: %s", err.Error()), nil
 	}
@@ -422,7 +437,7 @@ func (h *sandboxShellHandler) Definition() gw.ToolDefinition {
 					},
 					"working_directory": map[string]interface{}{
 						"type":        "string",
-						"description": "Working directory for the command (default: /workspace).",
+						"description": "Working directory for the command (default: /trooper).",
 					},
 					"timeout_seconds": map[string]interface{}{
 						"type":        "integer",
@@ -462,18 +477,22 @@ func (h *sandboxShellHandler) Execute(ctx context.Context, args map[string]inter
 		timeout = int(t)
 	}
 
-	// When the working directory is a subdirectory of /workspace, inline mkdir -p
+	// When the working directory is a subdirectory of /trooper, inline mkdir -p
 	// and cd into the shell command. Docker exec's WorkingDir requires the directory
-	// to already exist, but the workspace tmpfs starts empty so nested paths like
-	// /workspace/myapp/src won't exist yet.
-	if workDir != "/workspace" && strings.HasPrefix(workDir, "/workspace/") {
-		command = fmt.Sprintf("mkdir -p '%s' && cd '%s' && %s", workDir, workDir, command)
-		workDir = "/workspace"
-	}
-
+	// to already exist, but the trooper tmpfs starts empty so nested paths like
+	// /trooper/myapp/src won't exist yet.
+	// Check auto-detach on the original command BEFORE prepending mkdir/cd,
+	// otherwise directory names like "test-vite-app" trigger false positives.
 	autoDetached := false
 	logPath := ""
-	if shouldAutoDetachDevServer(command) {
+	shouldDetach := shouldAutoDetachDevServer(command)
+
+	if workDir != "/trooper" && strings.HasPrefix(workDir, "/trooper/") {
+		command = fmt.Sprintf("mkdir -p '%s' && cd '%s' && %s", workDir, workDir, command)
+		workDir = "/trooper"
+	}
+
+	if shouldDetach {
 		autoDetached = true
 		logPath = "/tmp/sandbox_dev_server.log"
 		command = fmt.Sprintf(
@@ -588,7 +607,7 @@ func (h *sandboxWriteFileHandler) Definition() gw.ToolDefinition {
 				"properties": map[string]interface{}{
 					"path": map[string]interface{}{
 						"type":        "string",
-						"description": "Absolute path to write to (e.g., /workspace/script.py).",
+						"description": "Absolute path to write to (e.g., /trooper/script.py).",
 					},
 					"content": map[string]interface{}{
 						"type":        "string",
@@ -665,7 +684,7 @@ func (h *sandboxReadFileHandler) Definition() gw.ToolDefinition {
 				"properties": map[string]interface{}{
 					"path": map[string]interface{}{
 						"type":        "string",
-						"description": "Absolute path to read from (e.g., /workspace/output.txt).",
+						"description": "Absolute path to read from (e.g., /trooper/output.txt).",
 					},
 					"encoding": map[string]interface{}{
 						"type":        "string",
@@ -734,7 +753,7 @@ func (h *sandboxListFilesHandler) Definition() gw.ToolDefinition {
 				"properties": map[string]interface{}{
 					"path": map[string]interface{}{
 						"type":        "string",
-						"description": "Directory path to list (default: /workspace).",
+						"description": "Directory path to list (default: /trooper).",
 					},
 					"recursive": map[string]interface{}{
 						"type":        "boolean",
@@ -785,8 +804,8 @@ func (h *sandboxListFilesHandler) Execute(ctx context.Context, args map[string]i
 		if f.IsDir {
 			typeStr = "dir"
 		}
-		// Strip /workspace prefix from displayed paths since it's the default sandbox directory.
-		displayPath := strings.TrimPrefix(f.Path, "/workspace")
+		// Strip /trooper prefix from displayed paths since it's the default sandbox directory.
+		displayPath := strings.TrimPrefix(f.Path, "/trooper")
 		if displayPath == "" {
 			displayPath = "/"
 		}
@@ -803,19 +822,19 @@ func (h *sandboxListFilesHandler) Execute(ctx context.Context, args map[string]i
 func languageCommand(language string) (string, []string) {
 	switch strings.ToLower(language) {
 	case "python":
-		return ".py", []string{"python3", "/workspace/.sandbox_exec.py"}
+		return ".py", []string{"python3", "/trooper/.sandbox_exec.py"}
 	case "javascript", "node":
-		return ".js", []string{"node", "/workspace/.sandbox_exec.js"}
+		return ".js", []string{"node", "/trooper/.sandbox_exec.js"}
 	case "typescript":
-		return ".ts", []string{"npx", "tsx", "/workspace/.sandbox_exec.ts"}
+		return ".ts", []string{"npx", "tsx", "/trooper/.sandbox_exec.ts"}
 	case "ruby":
-		return ".rb", []string{"ruby", "/workspace/.sandbox_exec.rb"}
+		return ".rb", []string{"ruby", "/trooper/.sandbox_exec.rb"}
 	case "go":
-		return ".go", []string{"go", "run", "/workspace/.sandbox_exec.go"}
+		return ".go", []string{"go", "run", "/trooper/.sandbox_exec.go"}
 	case "bash", "sh":
-		return ".sh", []string{"bash", "/workspace/.sandbox_exec.sh"}
+		return ".sh", []string{"bash", "/trooper/.sandbox_exec.sh"}
 	case "rust":
-		return ".rs", []string{"sh", "-c", "rustc /workspace/.sandbox_exec.rs -o /tmp/sandbox_exec && /tmp/sandbox_exec"}
+		return ".rs", []string{"sh", "-c", "rustc /trooper/.sandbox_exec.rs -o /tmp/sandbox_exec && /tmp/sandbox_exec"}
 	default:
 		return "", nil
 	}
@@ -894,7 +913,7 @@ func shellRemediationHints(command string, result *sandbox.ExecResult) []string 
 	if has("err_module_not_found") && has("cannot find package") {
 		re := regexp.MustCompile(`Cannot find package '([^']+)'`)
 		if m := re.FindStringSubmatch(result.Stderr); len(m) == 2 {
-			add(fmt.Sprintf("Missing dependency `%s`. Install it in the app directory (example: `cd /repo/<app> && npm i %s` or `cd /workspace/<app> && npm i %s`).", m[1], m[1], m[1]))
+			add(fmt.Sprintf("Missing dependency `%s`. Install it in the app directory (example: `cd /repo/<app> && npm i %s` or `cd /trooper/<app> && npm i %s`).", m[1], m[1], m[1]))
 		} else {
 			add("A dependency is missing. Install the missing package in the app directory with `npm i <package>`.")
 		}
@@ -1015,7 +1034,7 @@ func (h *sandboxShellHandler) tryAutoExposePort(ctx context.Context, inst *sandb
 		return fmt.Sprintf("Auto-expose failed for port %d: %v", candidate.Port, err)
 	}
 
-	url := buildPortURL(h.ctx.PortExposureBaseDomain, h.ctx.PortExposureTLSEnabled, h.ctx.PortExposureListenPort, mapping.Subdomain)
+	url := buildPortURL(h.ctx.PortExposureBaseDomain, h.ctx.PortExposureTLSEnabled, h.ctx.PortExposureListenPort, mapping.Subdomain, mapping.SandboxID, candidate.Port)
 	h.ctx.AddPortURL(url)
 	if h.ctx.Emitter != nil {
 		h.ctx.Emitter.Emit(agentrt.Event{
@@ -1197,8 +1216,8 @@ func isLongRunningServerCommand(command string) bool {
 		return true
 	}
 
-	// Scaffolding/build commands may include "vite" in package names but are
-	// one-shot commands and must not be treated as long-running servers.
+	// Scaffolding/build/install commands may include "vite" in package names
+	// but are one-shot commands and must not be treated as long-running servers.
 	if strings.Contains(c, "npm create vite") ||
 		strings.Contains(c, "create-vite") ||
 		strings.Contains(c, "vite@latest") ||
@@ -1208,7 +1227,14 @@ func isLongRunningServerCommand(command string) bool {
 		strings.Contains(c, "yarn build") ||
 		strings.Contains(c, "npm test") ||
 		strings.Contains(c, "pnpm test") ||
-		strings.Contains(c, "yarn test") {
+		strings.Contains(c, "yarn test") ||
+		strings.Contains(c, "npm install") ||
+		strings.Contains(c, "npm i ") ||
+		strings.Contains(c, "pnpm install") ||
+		strings.Contains(c, "pnpm i ") ||
+		strings.Contains(c, "pnpm add") ||
+		strings.Contains(c, "yarn install") ||
+		strings.Contains(c, "yarn add") {
 		return false
 	}
 

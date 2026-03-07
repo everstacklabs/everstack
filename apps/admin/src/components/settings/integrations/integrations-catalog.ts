@@ -47,7 +47,7 @@ export const integrationsCatalog: IntegrationCatalogItem[] = [
         category: 'Source Control',
         status: 'coming_soon',
         description: 'Atlassian Bitbucket integration for repository import.',
-        capabilities: ['Workspace-scoped installs', 'Repo import'],
+        capabilities: ['Trooper-scoped installs', 'Repo import'],
         keywords: ['atlassian', 'repo', 'source code'],
     },
     {

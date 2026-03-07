@@ -23,6 +23,9 @@ import {
     terminateSandbox,
     listSandboxFiles,
     searchSandboxFiles,
+    getGatewayStatus,
+    listEgressEvents,
+    getEgressPolicy,
     snakeToCamel,
     type SandboxOverview,
     type SandboxInstance,
@@ -34,6 +37,9 @@ import {
     type SandboxCron,
     type SandboxWebhookDef,
     type SandboxFileInfo,
+    type GatewayStatus,
+    type EgressEvent,
+    type EgressPolicy,
     type CreateSandboxParams,
     type CreateSandboxResponse,
     type RecreateSandboxParams,
@@ -343,6 +349,50 @@ export function useDeleteWebhook(): UseMutationResult<{ success: boolean }, Erro
     })
 }
 
+// ─── Gateway & Egress Hooks ─────────────────────────────────────────
+
+const GATEWAY_STATUS_KEY = ['gateway-status']
+const EGRESS_EVENTS_KEY = ['egress-events']
+const EGRESS_POLICY_KEY = ['egress-policy']
+
+export function useGatewayStatus(): UseQueryResult<GatewayStatus, Error> {
+    const orgId = useOrganizationId()
+
+    return useQuery({
+        queryKey: [...GATEWAY_STATUS_KEY, orgId],
+        queryFn: () => getGatewayStatus(orgId),
+        enabled: !!orgId,
+        refetchInterval: 5000,
+    })
+}
+
+export function useEgressEvents(
+    sandboxId: string | undefined,
+    opts?: { action?: string; limit?: number; offset?: number }
+): UseQueryResult<{ events: EgressEvent[]; totalCount: number }, Error> {
+    const orgId = useOrganizationId()
+
+    return useQuery({
+        queryKey: [...EGRESS_EVENTS_KEY, orgId, sandboxId, opts],
+        queryFn: () => listEgressEvents(orgId, sandboxId!, opts),
+        enabled: !!orgId && !!sandboxId,
+        refetchInterval: 10000,
+    })
+}
+
+export function useEgressPolicy(
+    sandboxId: string | undefined
+): UseQueryResult<EgressPolicy, Error> {
+    const orgId = useOrganizationId()
+
+    return useQuery({
+        queryKey: [...EGRESS_POLICY_KEY, orgId, sandboxId],
+        queryFn: () => getEgressPolicy(orgId, sandboxId!),
+        enabled: !!orgId && !!sandboxId,
+        refetchInterval: 30000,
+    })
+}
+
 // ─── Events SSE Hook ────────────────────────────────────────────────
 
 export function useSandboxEventsStream(sandboxId: string | undefined) {
@@ -447,7 +497,7 @@ export function useSandboxFiles(
 
 /**
  * Prefetch the sandbox root directory so file browsing is instant when the
- * user opens the @ mention dropdown. Tries /repo first, then /workspace.
+ * user opens the @ mention dropdown. Tries /repo first, then /trooper.
  */
 export function usePrefetchSandboxFiles(sessionId: string | undefined) {
     const queryClient = useQueryClient()
@@ -464,10 +514,10 @@ export function usePrefetchSandboxFiles(sessionId: string | undefined) {
                     staleTime: 30_000,
                 })
             } catch {
-                // /repo failed — prefetch /workspace as fallback
+                // /repo failed — prefetch /trooper as fallback
                 queryClient.prefetchQuery({
-                    queryKey: [...SANDBOX_FILES_KEY, sessionId, '/workspace'],
-                    queryFn: () => listSandboxFiles(sessionId, '/workspace'),
+                    queryKey: [...SANDBOX_FILES_KEY, sessionId, '/trooper'],
+                    queryFn: () => listSandboxFiles(sessionId, '/trooper'),
                     staleTime: 30_000,
                 })
             }

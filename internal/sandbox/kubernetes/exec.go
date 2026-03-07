@@ -43,7 +43,7 @@ func (b *KubernetesBackend) Exec(ctx context.Context, id string, req sandbox.Exe
 
 	// WorkDir handling: wrap in sh -c 'cd <dir> && ...' if non-default
 	workDir := req.WorkDir
-	if workDir != "" && workDir != "/workspace" {
+	if workDir != "" && workDir != "/trooper" {
 		shellCmd := fmt.Sprintf("cd '%s' && %s", workDir, strings.Join(cmd, " "))
 		cmd = []string{"sh", "-c", shellCmd}
 	}
@@ -90,8 +90,12 @@ func (b *KubernetesBackend) Exec(ctx context.Context, id string, req sandbox.Exe
 		if exitErr, ok := err.(interface{ ExitStatus() int }); ok {
 			exitCode = exitErr.ExitStatus()
 		} else {
-			// Non-zero exit without a code — return as error
+			// Infrastructure error (pod not found, container not running, etc.)
+			// — surface the error message in stderr so the caller sees it.
 			exitCode = 1
+			if stderr.Len() == 0 {
+				stderr.WriteString(err.Error())
+			}
 		}
 	}
 

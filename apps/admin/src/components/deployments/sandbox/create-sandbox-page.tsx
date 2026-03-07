@@ -52,7 +52,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 1024,
     timeoutSeconds: 300,
     networkMode: 'whitelist',
-    workDir: '/workspace',
+    workDir: '/trooper',
   },
   {
     id: 'tpl_deno',
@@ -67,7 +67,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 1024,
     timeoutSeconds: 300,
     networkMode: 'whitelist',
-    workDir: '/workspace',
+    workDir: '/trooper',
   },
   {
     id: 'tpl_python',
@@ -82,7 +82,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 1024,
     timeoutSeconds: 300,
     networkMode: 'whitelist',
-    workDir: '/workspace',
+    workDir: '/trooper',
   },
   {
     id: 'tpl_rust',
@@ -97,7 +97,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 2048,
     timeoutSeconds: 600,
     networkMode: 'whitelist',
-    workDir: '/workspace',
+    workDir: '/trooper',
   },
   {
     id: 'tpl_go',
@@ -112,7 +112,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 2048,
     timeoutSeconds: 600,
     networkMode: 'whitelist',
-    workDir: '/workspace',
+    workDir: '/trooper',
   },
   {
     id: 'tpl_ubuntu',
@@ -127,7 +127,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 1024,
     timeoutSeconds: 300,
     networkMode: 'whitelist',
-    workDir: '/workspace',
+    workDir: '/trooper',
   },
 ]
 

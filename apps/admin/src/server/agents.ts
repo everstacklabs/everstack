@@ -255,6 +255,7 @@ export async function getSession(id: string, tenantId: string): Promise<GetSessi
 export type ListSessionsParams = {
     tenantId?: string
     agentId?: string
+    trooperId?: string
     status?: SessionStatus
     limit?: number
     offset?: number
@@ -264,6 +265,7 @@ export async function listSessions(params: ListSessionsParams = {}): Promise<Lis
     const req: ListSessionsRequest = create(ListSessionsRequestSchema, {
         tenantId: params.tenantId ?? '',
         agentId: params.agentId,
+        trooperId: params.trooperId,
         status: params.status,
         limit: params.limit,
         offset: params.offset,

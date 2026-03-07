@@ -12,7 +12,7 @@ import (
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
 
-// StopSandbox stops a running sandbox, preserving its workspace snapshot for revival.
+// StopSandbox stops a running sandbox, preserving its trooper snapshot for revival.
 func (s *Server) StopSandbox(ctx context.Context, req *connect.Request[agentspb.StopSandboxRequest]) (*connect.Response[agentspb.StopSandboxResponse], error) {
 	if s.sandboxMgr == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
@@ -33,7 +33,7 @@ func (s *Server) StopSandbox(ctx context.Context, req *connect.Request[agentspb.
 	}), nil
 }
 
-// ReviveSandbox restores a stopped sandbox from its workspace snapshot.
+// ReviveSandbox restores a stopped sandbox from its trooper snapshot.
 func (s *Server) ReviveSandbox(ctx context.Context, req *connect.Request[agentspb.ReviveSandboxRequest]) (*connect.Response[agentspb.ReviveSandboxResponse], error) {
 	if s.sandboxMgr == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)

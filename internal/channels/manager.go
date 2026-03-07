@@ -18,6 +18,8 @@ import (
 // This is implemented by the agents gRPC server.
 type SessionCreator interface {
 	CreateChannelSession(ctx context.Context, params CreateChannelSessionParams) (sessionID string, emitter *agentrt.Emitter, err error)
+	// CreateTrooperChannelSession creates a trooper session from a channel message.
+	CreateTrooperChannelSession(ctx context.Context, params CreateTrooperChannelSessionParams) (sessionID string, emitter *agentrt.Emitter, err error)
 	// SteerChannelSession injects a user message into an existing session.
 	// If the session is idle (between turns), it re-launches the session loop
 	// and returns a non-nil emitter so the caller can attach sinks.
@@ -43,6 +45,17 @@ type CreateChannelSessionParams struct {
 	HistoryFetcher HistoryFetcher
 	ChannelRef     string // Platform channel ID for history fetching
 	ThreadRef      string // Platform thread ref for history fetching
+}
+
+// CreateTrooperChannelSessionParams holds parameters for creating a trooper session from a channel.
+type CreateTrooperChannelSessionParams struct {
+	TrooperID      string
+	TenantID         string
+	InitialMessage   string
+	Source           string // discord, slack, telegram
+	ChannelConfigID  string
+	PlatformUserID   string
+	PlatformUserName string
 }
 
 // SteerChannelSessionOptions configures channel turn behavior.
@@ -382,6 +395,51 @@ func (m *ChannelManager) handleMessage(ctx context.Context, msg InboundMessage) 
 	}
 
 	if resolution.IsNew {
+		// ── Trooper routing: check if channel is bound to a trooper ──
+		if msg.AgentID == "" && msg.TrooperID == "" && m.db != nil {
+			var wsID string
+			_ = m.db.GetContext(ctx, &wsID,
+				`SELECT trooper_id::text FROM trooper_channel_bindings
+				 WHERE channel_config_id = $1 AND enabled = true LIMIT 1`,
+				msg.ChannelConfigID)
+			if wsID != "" {
+				msg.TrooperID = wsID
+			}
+		}
+
+		// If routed to a trooper, create a trooper session
+		if msg.TrooperID != "" {
+			wsParams := CreateTrooperChannelSessionParams{
+				TrooperID:      msg.TrooperID,
+				TenantID:         msg.TenantID,
+				InitialMessage:   msg.Text,
+				Source:           string(msg.Platform),
+				ChannelConfigID:  msg.ChannelConfigID,
+				PlatformUserID:   msg.PlatformUserID,
+				PlatformUserName: msg.PlatformUserName,
+			}
+			sessionID, emitter, err := m.sessionCreator.CreateTrooperChannelSession(ctx, wsParams)
+			if err != nil {
+				return fmt.Errorf("create trooper session: %w", err)
+			}
+
+			sink := NewChannelSink(ac.connector, msg.PlatformChannelRef, msg.PlatformThreadRef, ac.config)
+			sink.SetPendingInputCallback(m.registerPendingInput)
+			emitter.AddSinkWithReplay(sink)
+
+			if err := m.router.RecordMapping(ctx, msg, sessionID); err != nil {
+				logger.WithError(err).Warn("channels: failed to record session mapping")
+			}
+
+			logger.WithFields(
+				"session_id", sessionID,
+				"trooper_id", msg.TrooperID,
+				"channel", ac.config.Name,
+				"platform", msg.Platform,
+			).Info("channels: new trooper session created from platform message")
+			return nil
+		}
+
 		// ── Dispatcher: resolve agent when channel has no default ──
 		// Only runs for NEW sessions — existing sessions already have an agent.
 		if msg.AgentID == "" && m.dispatcher != nil && m.agentLister != nil {

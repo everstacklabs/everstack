@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -357,6 +358,64 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 	if err := pm.bus.Subscribe("storage-config-deleted-projection", "storage_config.deleted", "storage_configs", pm.handleStorageConfigDeleted); err != nil {
+		return err
+	}
+
+	// Trooper projections
+	if err := pm.bus.Subscribe(
+		"trooper-created-projection",
+		"trooper.created",
+		"troopers",
+		pm.handleTrooperCreated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"trooper-updated-projection",
+		"trooper.updated",
+		"troopers",
+		pm.handleTrooperUpdated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"trooper-deleted-projection",
+		"trooper.deleted",
+		"troopers",
+		pm.handleTrooperDeleted,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"trooper-link-created-projection",
+		"trooper.link.created",
+		"troopers",
+		pm.handleTrooperLinkCreated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"trooper-link-deleted-projection",
+		"trooper.link.deleted",
+		"troopers",
+		pm.handleTrooperLinkDeleted,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"trooper-channel-bound-projection",
+		"trooper.channel.bound",
+		"troopers",
+		pm.handleTrooperChannelBound,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"trooper-channel-unbound-projection",
+		"trooper.channel.unbound",
+		"troopers",
+		pm.handleTrooperChannelUnbound,
+	); err != nil {
 		return err
 	}
 
@@ -1254,14 +1313,26 @@ func (pm *ProjectionManager) handleAgentSessionCreated(ctx context.Context, even
 		metadataJSON = []byte("{}")
 	}
 
+	// trooper_id is optional — only set for trooper sessions
+	var trooperID interface{}
+	if wid, ok := payload["trooper_id"].(string); ok && wid != "" {
+		trooperID = wid
+	}
+
+	// agent_id may be empty for trooper sessions
+	var agentID interface{}
+	if aid, ok := payload["agent_id"].(string); ok && aid != "" {
+		agentID = aid
+	}
+
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO agent_sessions (
-			id, tenant_id, agent_id, status, turn_count, total_tokens, metadata, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz)
+			id, tenant_id, agent_id, trooper_id, status, turn_count, total_tokens, metadata, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz, $10::timestamptz)
 		ON CONFLICT (id) DO UPDATE SET
 			status=EXCLUDED.status, updated_at=EXCLUDED.updated_at
 	`,
-		payload["id"], payload["tenant_id"], payload["agent_id"], payload["status"],
+		payload["id"], payload["tenant_id"], agentID, trooperID, payload["status"],
 		payload["turn_count"], payload["total_tokens"], metadataJSON,
 		payload["created_at"], payload["updated_at"],
 	)
@@ -1432,9 +1503,10 @@ func (pm *ProjectionManager) lookupSessionTenantAndModel(ctx context.Context, se
 		Model    string `db:"model"`
 	}
 	if err := pm.db.GetContext(ctx, &row, `
-		SELECT s.tenant_id::text AS tenant_id, COALESCE(a.model, '') AS model
+		SELECT s.tenant_id::text AS tenant_id, COALESCE(a.model, w.model, '') AS model
 		FROM agent_sessions s
 		LEFT JOIN agent_definitions a ON a.id = s.agent_id
+		LEFT JOIN troopers w ON w.id = s.trooper_id
 		WHERE s.id = $1
 		LIMIT 1
 	`, sessionID); err != nil {
@@ -2170,4 +2242,329 @@ func (pm *ProjectionManager) handleStorageConfigDeleted(ctx context.Context, eve
 
 	_, err := pm.db.ExecContext(ctx, "DELETE FROM object_storage_configs WHERE id = $1", payload["id"])
 	return err
+}
+
+// ─── Trooper Projections ─────────────────────────────────────────────────────
+
+func (pm *ProjectionManager) handleTrooperCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal trooper.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	var agentConfigJSON []byte
+	if cfg, ok := payload["agent_config"]; ok {
+		agentConfigJSON, _ = json.Marshal(cfg)
+	} else {
+		agentConfigJSON = []byte("{}")
+	}
+
+	var envVarsJSON []byte
+	if ev, ok := payload["sandbox_env_vars"]; ok {
+		envVarsJSON, _ = json.Marshal(ev)
+	} else {
+		envVarsJSON = []byte("{}")
+	}
+
+	var workerPoolJSON []byte
+	if wp, ok := payload["worker_pool_config"]; ok {
+		workerPoolJSON, _ = json.Marshal(wp)
+	} else {
+		workerPoolJSON = []byte("{}")
+	}
+
+	var tools []string
+	if toolsRaw, ok := payload["tools"].([]interface{}); ok {
+		for _, t := range toolsRaw {
+			if ts, ok := t.(string); ok {
+				tools = append(tools, ts)
+			}
+		}
+	}
+
+	var allowedHosts []string
+	if hostsRaw, ok := payload["sandbox_allowed_hosts"].([]interface{}); ok {
+		for _, h := range hostsRaw {
+			if hs, ok := h.(string); ok {
+				allowedHosts = append(allowedHosts, hs)
+			}
+		}
+	}
+
+	now := time.Now().Format(time.RFC3339)
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO troopers (
+			id, tenant_id, name, description, status,
+			model, system_prompt, tools, agent_config, max_turns, max_tool_calls_per_turn, max_steps,
+			soul_md, identity_md, user_md, role_md,
+			sandbox_image, sandbox_cpu_limit, sandbox_memory_mb, sandbox_disk_mb,
+			sandbox_timeout_seconds, sandbox_network_mode, sandbox_allowed_hosts, sandbox_env_vars,
+			sandbox_ssh_enabled, sandbox_git_repo_url, sandbox_git_branch,
+			db_sqlite_path, db_lancedb_path, db_redb_path,
+			max_concurrent_workers, worker_pool_config,
+			color, icon,
+			created_at, updated_at
+		) VALUES (
+			$1, $2, $3, $4, 'created',
+			$5, $6, $7, $8, $9, $10, $11,
+			$12, $13, $14, $15,
+			$16, $17, $18, $19,
+			$20, $21, $22, $23,
+			$24, $25, $26,
+			$27, $28, $29,
+			$30, $31,
+			$32, $33,
+			$34::timestamptz, $35::timestamptz
+		) ON CONFLICT (id) DO NOTHING`,
+		getString(payload, "id"),
+		getString(payload, "tenant_id"),
+		getString(payload, "name"),
+		getString(payload, "description"),
+		getString(payload, "model"),
+		getString(payload, "system_prompt"),
+		pqStringArray(tools),
+		agentConfigJSON,
+		getInt32(payload, "max_turns"),
+		getInt32(payload, "max_tool_calls_per_turn"),
+		getOptionalInt32(payload, "max_steps"),
+		getString(payload, "soul_md"),
+		getString(payload, "identity_md"),
+		getString(payload, "user_md"),
+		getString(payload, "role_md"),
+		getString(payload, "sandbox_image"),
+		getFloat64(payload, "sandbox_cpu_limit"),
+		getInt64(payload, "sandbox_memory_mb"),
+		getInt64(payload, "sandbox_disk_mb"),
+		getInt32(payload, "sandbox_timeout_seconds"),
+		getString(payload, "sandbox_network_mode"),
+		pqStringArray(allowedHosts),
+		envVarsJSON,
+		getBool(payload, "sandbox_ssh_enabled"),
+		getOptionalString(payload, "sandbox_git_repo_url"),
+		getOptionalString(payload, "sandbox_git_branch"),
+		getString(payload, "db_sqlite_path"),
+		getString(payload, "db_lancedb_path"),
+		getString(payload, "db_redb_path"),
+		getInt32(payload, "max_concurrent_workers"),
+		workerPoolJSON,
+		getOptionalString(payload, "color"),
+		getOptionalString(payload, "icon"),
+		now, now,
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleTrooperUpdated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal trooper.updated: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	id := getString(payload, "id")
+	now := time.Now().Format(time.RFC3339)
+
+	// Build dynamic UPDATE from non-nil fields
+	sets := []string{"updated_at = $1::timestamptz"}
+	args := []interface{}{now}
+	argIdx := 2
+
+	stringFields := map[string]string{
+		"name": "name", "description": "description", "model": "model",
+		"system_prompt": "system_prompt", "status": "status",
+		"soul_md": "soul_md", "identity_md": "identity_md", "user_md": "user_md", "role_md": "role_md",
+		"sandbox_image": "sandbox_image", "sandbox_network_mode": "sandbox_network_mode",
+		"sandbox_git_repo_url": "sandbox_git_repo_url", "sandbox_git_branch": "sandbox_git_branch",
+		"db_sqlite_path": "db_sqlite_path", "db_lancedb_path": "db_lancedb_path", "db_redb_path": "db_redb_path",
+		"color": "color", "icon": "icon", "sandbox_id": "sandbox_id",
+	}
+	for jsonKey, col := range stringFields {
+		if v, ok := payload[jsonKey]; ok && v != nil {
+			sets = append(sets, fmt.Sprintf("%s = $%d", col, argIdx))
+			args = append(args, v)
+			argIdx++
+		}
+	}
+
+	_, err := pm.db.ExecContext(ctx, fmt.Sprintf(
+		"UPDATE troopers SET %s WHERE id = $%d",
+		strings.Join(sets, ", "), argIdx,
+	), append(args, id)...)
+	return err
+}
+
+func (pm *ProjectionManager) handleTrooperDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal trooper.deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	now := time.Now().Format(time.RFC3339)
+	_, err := pm.db.ExecContext(ctx,
+		"UPDATE troopers SET deleted_at = $1::timestamptz, updated_at = $1::timestamptz WHERE id = $2",
+		now, getString(payload, "id"),
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleTrooperLinkCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal trooper.link.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	var configJSON []byte
+	if cfg, ok := payload["config"]; ok {
+		configJSON, _ = json.Marshal(cfg)
+	} else {
+		configJSON = []byte("{}")
+	}
+
+	now := time.Now().Format(time.RFC3339)
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO trooper_links (
+			id, tenant_id, source_trooper_id, target_type, target_id, target_name,
+			link_type, protocol, status, config, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10::timestamptz, $11::timestamptz)
+		ON CONFLICT (id) DO NOTHING`,
+		getString(payload, "id"),
+		getString(payload, "tenant_id"),
+		getString(payload, "source_trooper_id"),
+		getString(payload, "target_type"),
+		getString(payload, "target_id"),
+		getOptionalString(payload, "target_name"),
+		getString(payload, "link_type"),
+		getString(payload, "protocol"),
+		configJSON,
+		now, now,
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleTrooperLinkDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal trooper.link.deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx,
+		"DELETE FROM trooper_links WHERE id = $1",
+		getString(payload, "id"),
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleTrooperChannelBound(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal trooper.channel.bound: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	now := time.Now().Format(time.RFC3339)
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO trooper_channel_bindings (
+			id, tenant_id, trooper_id, channel_config_id, enabled, created_at
+		) VALUES ($1, $2, $3, $4, TRUE, $5::timestamptz)
+		ON CONFLICT (trooper_id, channel_config_id) DO NOTHING`,
+		getString(payload, "id"),
+		getString(payload, "tenant_id"),
+		getString(payload, "trooper_id"),
+		getString(payload, "channel_config_id"),
+		now,
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handleTrooperChannelUnbound(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal trooper.channel.unbound: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx,
+		"DELETE FROM trooper_channel_bindings WHERE trooper_id = $1 AND channel_config_id = $2",
+		getString(payload, "trooper_id"),
+		getString(payload, "channel_config_id"),
+	)
+	return err
+}
+
+// ─── Projection Helpers ────────────────────────────────────────────────────────
+
+func getString(m map[string]interface{}, key string) string {
+	if v, ok := m[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
+func getOptionalString(m map[string]interface{}, key string) *string {
+	if v, ok := m[key].(string); ok {
+		return &v
+	}
+	return nil
+}
+
+func getInt32(m map[string]interface{}, key string) int32 {
+	if v, ok := m[key].(float64); ok {
+		return int32(v)
+	}
+	return 0
+}
+
+func getOptionalInt32(m map[string]interface{}, key string) *int32 {
+	if v, ok := m[key].(float64); ok {
+		i := int32(v)
+		return &i
+	}
+	return nil
+}
+
+func getInt64(m map[string]interface{}, key string) int64 {
+	if v, ok := m[key].(float64); ok {
+		return int64(v)
+	}
+	return 0
+}
+
+func getFloat64(m map[string]interface{}, key string) float64 {
+	if v, ok := m[key].(float64); ok {
+		return v
+	}
+	return 0
+}
+
+func getBool(m map[string]interface{}, key string) bool {
+	if v, ok := m[key].(bool); ok {
+		return v
+	}
+	return false
+}
+
+func pqStringArray(arr []string) interface{} {
+	if arr == nil {
+		return "{}"
+	}
+	return "{" + strings.Join(arr, ",") + "}"
 }

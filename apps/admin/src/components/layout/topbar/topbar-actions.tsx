@@ -7,6 +7,7 @@ import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialo
 import { RegisterMcpServerDialog } from '@/components/gateway/mcp/register-mcp-server-dialog'
 import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
 import { VoiceProfileSheet } from '@/components/deployments/voice/voice-profile-sheet'
+import { TrooperFormSheet } from '@/components/deployments/troopers/trooper-form-sheet'
 import { type TopbarAction, type ActionGroup } from './types'
 import { SearchAction, FilterAction, ButtonAction, CustomAction } from './action-components'
 import { routeActions } from './routes'
@@ -167,6 +168,13 @@ export function TopbarActions() {
                     open={isCreateDialogOpen}
                     onOpenChange={setIsCreateDialogOpen}
                     profile={null}
+                />
+            )}
+
+            {pathname === '/deployments/troopers' && (
+                <TrooperFormSheet
+                    open={isCreateDialogOpen}
+                    onOpenChange={setIsCreateDialogOpen}
                 />
             )}
         </div>

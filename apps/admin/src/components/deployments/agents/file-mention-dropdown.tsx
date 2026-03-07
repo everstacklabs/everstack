@@ -35,7 +35,7 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
 
         // ── GitHub data sources (primary when repo is configured) ──
         const ghPath = useMemo(() => {
-            const dir = currentDir.replace(/^\/(repo|workspace)\/?/, '')
+            const dir = currentDir.replace(/^\/(repo|trooper)\/?/, '')
             return dir || undefined
         }, [currentDir])
 
@@ -62,8 +62,8 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
         )
 
         // ── Sandbox data sources (used when no repo is configured) ──
-        const [sandboxRoot, setSandboxRoot] = useState<'/repo' | '/workspace'>('/repo')
-        const [triedWorkspace, setTriedWorkspace] = useState(false)
+        const [sandboxRoot, setSandboxRoot] = useState<'/repo' | '/trooper'>('/repo')
+        const [triedTrooper, setTriedTrooper] = useState(false)
         const [sandboxAvailable, setSandboxAvailable] = useState<boolean | null>(null)
 
         const useSandbox = !hasRepo
@@ -84,26 +84,26 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
 
         useEffect(() => {
             if (!useSandbox) return
-            if (sbBrowseError && currentDir === '/repo' && !triedWorkspace) {
-                setTriedWorkspace(true)
-                setCurrentDir('/workspace')
-                setSandboxRoot('/workspace')
+            if (sbBrowseError && currentDir === '/repo' && !triedTrooper) {
+                setTriedTrooper(true)
+                setCurrentDir('/trooper')
+                setSandboxRoot('/trooper')
             }
-        }, [useSandbox, sbBrowseError, currentDir, triedWorkspace])
+        }, [useSandbox, sbBrowseError, currentDir, triedTrooper])
 
         useEffect(() => {
             if (!useSandbox) return
-            if (sbBrowseError && triedWorkspace && currentDir === '/workspace') {
+            if (sbBrowseError && triedTrooper && currentDir === '/trooper') {
                 setSandboxAvailable(false)
             }
-        }, [useSandbox, sbBrowseError, triedWorkspace, currentDir])
+        }, [useSandbox, sbBrowseError, triedTrooper, currentDir])
 
         useEffect(() => {
             if (!useSandbox) return
-            if (sbSearchError && sandboxRoot === '/repo' && triedWorkspace) {
-                setSandboxRoot('/workspace')
+            if (sbSearchError && sandboxRoot === '/repo' && triedTrooper) {
+                setSandboxRoot('/trooper')
             }
-        }, [useSandbox, sbSearchError, sandboxRoot, triedWorkspace])
+        }, [useSandbox, sbSearchError, sandboxRoot, triedTrooper])
 
         // ── Merge & sort results ──
         const browseFiles = useMemo(() => {
@@ -139,16 +139,16 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
         }, [selectedIndex])
 
         const navigateUp = useCallback(() => {
-            if (currentDir === '/repo' || currentDir === '/workspace') return
+            if (currentDir === '/repo' || currentDir === '/trooper') return
             const parent = currentDir.replace(/\/[^/]+$/, '') || '/'
-            if (parent.startsWith('/repo') || parent.startsWith('/workspace')) {
+            if (parent.startsWith('/repo') || parent.startsWith('/trooper')) {
                 setCurrentDir(parent)
             }
         }, [currentDir])
 
         const stripRoot = useCallback((p: string) => {
-            if (p.startsWith('/workspace/')) return p.slice('/workspace'.length)
-            if (p === '/workspace') return '/'
+            if (p.startsWith('/trooper/')) return p.slice('/trooper'.length)
+            if (p === '/trooper') return '/'
             if (p.startsWith('/repo/')) return p.slice('/repo'.length)
             if (p === '/repo') return '/'
             return p
@@ -256,15 +256,15 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
         }
 
         // ── File browser ──
-        const rootDir = hasRepo ? '/repo' : (triedWorkspace ? '/workspace' : '/repo')
+        const rootDir = hasRepo ? '/repo' : (triedTrooper ? '/trooper' : '/repo')
         const allSegments = currentDir.split('/').filter(Boolean)
-        const segments = allSegments[0] === 'workspace' || allSegments[0] === 'repo'
+        const segments = allSegments[0] === 'trooper' || allSegments[0] === 'repo'
             ? allSegments.slice(1)
             : allSegments
 
         const getRelativePath = (fullPath: string) => {
-            // Strip /repo/ or /workspace/ prefix, or just leading /
-            const stripped = fullPath.replace(/^\/(repo|workspace)\//, '/').replace(/^\//, '')
+            // Strip /repo/ or /trooper/ prefix, or just leading /
+            const stripped = fullPath.replace(/^\/(repo|trooper)\//, '/').replace(/^\//, '')
             const fileName = fullPath.split('/').pop() ?? ''
             return stripped.replace(new RegExp(`${fileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), '')
         }

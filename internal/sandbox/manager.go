@@ -44,6 +44,11 @@ type SandboxManager struct {
 
 	// createSem limits concurrent sandbox creations to prevent system overload.
 	createSem *semaphore.Weighted
+
+	// Persistent trooper tracking: agentID → Instance.
+	// Multiple sessions can share one trooper.
+	troopers             map[string]*Instance
+	trooperLimitResolver TrooperLimitResolver
 }
 
 // NewManager creates a new SandboxManager with the given backend and global config.
@@ -57,6 +62,7 @@ func NewManager(backend Backend, config GlobalSandboxConfig) *SandboxManager {
 		globalConfig:       config,
 		instances:          make(map[string]*Instance),
 		instancesBySandbox: make(map[string]*Instance),
+		troopers:           make(map[string]*Instance),
 		lazyGitClone:       envBool("EVS_SANDBOX_GIT_LAZY_CLONE", true),
 		lazyGitClonePct:    envPercent("EVS_SANDBOX_GIT_LAZY_CLONE_PERCENT", 100),
 		repoLocks:          make(map[string]*sync.Mutex),
@@ -199,10 +205,13 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		LastUsedAt       *time.Time `db:"last_used_at"`
 		IdleRetentionSec int        `db:"idle_retention_secs"`
 		KeepWarm         bool       `db:"keep_warm"`
+		AgentID          *string    `db:"agent_id"`
+		Persistent       bool       `db:"persistent"`
 	}
 
 	const q = `
-		SELECT COALESCE(name, '') AS name, last_used_at, COALESCE(idle_retention_secs, 0) AS idle_retention_secs, COALESCE(keep_warm, false) AS keep_warm
+		SELECT COALESCE(name, '') AS name, last_used_at, COALESCE(idle_retention_secs, 0) AS idle_retention_secs, COALESCE(keep_warm, false) AS keep_warm,
+		       agent_id, COALESCE(persistent, false) AS persistent
 		FROM sandbox_instances
 		WHERE id = $1`
 
@@ -240,6 +249,13 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		if r.KeepWarm {
 			inst.KeepWarm = true
 		}
+		if r.Persistent {
+			inst.Persistent = true
+			if r.AgentID != nil && *r.AgentID != "" {
+				inst.AgentID = *r.AgentID
+				m.troopers[*r.AgentID] = inst
+			}
+		}
 	}
 }
 
@@ -247,6 +263,224 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 // duration per tenant. When nil the global default is used.
 func (m *SandboxManager) SetRetentionResolver(r RetentionResolver) {
 	m.retentionResolver = r
+}
+
+// SetTrooperLimitResolver sets the resolver for trooper plan limits.
+func (m *SandboxManager) SetTrooperLimitResolver(r TrooperLimitResolver) {
+	m.trooperLimitResolver = r
+}
+
+// IsTrooperFeatureEnabled returns true if the tenant has the persistent_troopers
+// feature flag enabled in their license. When no resolver is wired (dev mode),
+// defaults to true so developers can use troopers without a license service.
+func (m *SandboxManager) IsTrooperFeatureEnabled(tenantID string) bool {
+	if m.trooperLimitResolver == nil {
+		return true // dev mode: everything on
+	}
+	return m.trooperLimitResolver.IsTrooperFeatureEnabled(tenantID)
+}
+
+// GetOrCreateTrooper returns the persistent trooper for an agent, creating
+// or reviving it as needed. Multiple sessions share the same trooper.
+func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessionID, tenantID string, config SandboxConfig) (*Instance, error) {
+	// Phase 1: Read-lock check for existing trooper
+	m.mu.RLock()
+	if inst, ok := m.troopers[agentID]; ok {
+		if inst.LifecycleState == LifecycleRunning || inst.Status == StatusRunning {
+			// Running — register this session and return
+			m.mu.RUnlock()
+			m.mu.Lock()
+			m.instances[sessionID] = inst
+			m.mu.Unlock()
+			m.touchLastUsed(sessionID)
+			return inst, nil
+		}
+		if inst.LifecycleState == LifecycleStopped {
+			// Stopped — revive
+			sandboxID := inst.ID
+			m.mu.RUnlock()
+			if _, err := m.ReviveSandbox(ctx, sandboxID); err != nil {
+				return nil, fmt.Errorf("failed to revive trooper %s: %w", sandboxID, err)
+			}
+			m.mu.Lock()
+			inst = m.troopers[agentID] // re-read after revive
+			if inst != nil {
+				m.instances[sessionID] = inst
+			}
+			m.mu.Unlock()
+			if inst == nil {
+				return nil, fmt.Errorf("trooper %s disappeared after revive", sandboxID)
+			}
+			return inst, nil
+		}
+	}
+	m.mu.RUnlock()
+
+	// Phase 2: Write-lock for creation (double-check)
+	m.mu.Lock()
+	if inst, ok := m.troopers[agentID]; ok && (inst.LifecycleState == LifecycleRunning || inst.Status == StatusRunning) {
+		m.instances[sessionID] = inst
+		m.mu.Unlock()
+		return inst, nil
+	}
+
+	// Check trooper limit for this tenant
+	if err := m.checkTrooperLimit(ctx, tenantID); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+
+	// Clamp config to trooper tier limits
+	config = m.ClampToTrooperLimits(config, tenantID)
+	config = m.clampToGlobalLimits(config)
+
+	sandboxID := fmt.Sprintf("wks_%s", agentID)
+	name := config.Name
+	if name == "" {
+		name = fmt.Sprintf("trooper-%s", agentID[:min(8, len(agentID))])
+	}
+
+	image := config.Image
+	if image == "" {
+		image = m.globalConfig.DefaultImage
+	}
+
+	instanceConfig := InstanceConfig{
+		Image:          image,
+		CPULimit:       config.CPULimit,
+		MemoryMB:       config.MemoryMB,
+		DiskMB:         config.DiskMB,
+		TimeoutSeconds: config.TimeoutSeconds,
+		NetworkMode:    NetworkMode(config.NetworkMode),
+		AllowedHosts:   config.AllowedHosts,
+		EnvVars:        config.EnvVars,
+		WorkDir:        "/trooper",
+		TenantID:       tenantID,
+		SessionID:      sessionID,
+		Name:           name,
+		DNSServers:     m.globalConfig.DNSServers,
+		SSHEnabled:     config.SSHEnabled,
+		AgentID:        agentID,
+	}
+
+	// Reserve slot
+	placeholder := &Instance{
+		ID:             sandboxID,
+		Status:         StatusPending,
+		Config:         instanceConfig,
+		CreatedAt:      time.Now(),
+		LastUsedAt:     time.Now(),
+		Backend:        m.backend.Name(),
+		Name:           name,
+		LifecycleState: LifecycleRunning,
+		Persistent:     true,
+		AgentID:        agentID,
+	}
+	m.instances[sessionID] = placeholder
+	m.instancesBySandbox[sandboxID] = placeholder
+	m.troopers[agentID] = placeholder
+	m.mu.Unlock()
+
+	// Acquire creation semaphore
+	if err := m.createSem.Acquire(ctx, 1); err != nil {
+		m.mu.Lock()
+		delete(m.instances, sessionID)
+		delete(m.instancesBySandbox, sandboxID)
+		delete(m.troopers, agentID)
+		m.mu.Unlock()
+		return nil, fmt.Errorf("trooper creation cancelled: %w", err)
+	}
+	defer m.createSem.Release(1)
+
+	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
+	if err != nil {
+		m.mu.Lock()
+		delete(m.instances, sessionID)
+		delete(m.instancesBySandbox, sandboxID)
+		delete(m.troopers, agentID)
+		m.mu.Unlock()
+		return nil, fmt.Errorf("failed to create trooper: %w", err)
+	}
+
+	// Finalize instance
+	inst.LastUsedAt = time.Now()
+	inst.LifecycleState = LifecycleRunning
+	inst.Persistent = true
+	inst.AgentID = agentID
+
+	retentionSecs := m.resolveRetention(tenantID, config.IdleRetentionSeconds)
+	inst.IdleRetentionSecs = retentionSecs
+
+	m.mu.Lock()
+	m.instances[sessionID] = inst
+	m.instancesBySandbox[sandboxID] = inst
+	m.troopers[agentID] = inst
+	m.mu.Unlock()
+
+	m.persistInstance(inst)
+
+	logger.WithFields(
+		"sandbox_id", sandboxID,
+		"session_id", sessionID,
+		"agent_id", agentID,
+		"tenant_id", tenantID,
+	).Info("sandbox_manager: persistent trooper created")
+
+	return inst, nil
+}
+
+// checkTrooperLimit verifies that the tenant hasn't exceeded their persistent
+// trooper limit. Must be called under m.mu.Lock.
+func (m *SandboxManager) checkTrooperLimit(ctx context.Context, tenantID string) error {
+	if m.trooperLimitResolver == nil {
+		return nil // dev mode: no limits
+	}
+
+	maxTroopers := m.trooperLimitResolver.ResolveMaxTroopers(tenantID)
+	if maxTroopers == -1 {
+		return nil // unlimited
+	}
+
+	// Count persistent troopers for this tenant from DB
+	if m.db != nil {
+		var count int
+		queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		const q = `SELECT COUNT(*) FROM sandbox_instances WHERE tenant_id = $1 AND persistent = true AND lifecycle_state NOT IN ('terminated')`
+		if err := m.db.GetContext(queryCtx, &count, q, tenantID); err != nil {
+			return fmt.Errorf("failed to check trooper limit: %w", err)
+		}
+		if count >= maxTroopers {
+			return fmt.Errorf("trooper limit reached: %d/%d persistent troopers (upgrade at https://everstack.dev/pricing)", count, maxTroopers)
+		}
+		return nil
+	}
+
+	// Fallback: count from in-memory map
+	count := 0
+	for _, inst := range m.troopers {
+		if inst.Config.TenantID == tenantID {
+			count++
+		}
+	}
+	if count >= maxTroopers {
+		return fmt.Errorf("trooper limit reached: %d/%d persistent troopers", count, maxTroopers)
+	}
+	return nil
+}
+
+func (m *SandboxManager) ClampToTrooperLimits(config SandboxConfig, tenantID string) SandboxConfig {
+	if m.trooperLimitResolver == nil {
+		config.CPULimit = cpu
+		config.MemoryMB = memMB
+		config.DiskMB = diskMB
+		return config
+	}
+	cpu, memMB, diskMB := ResolveTrooperResources(tier)
+	config.CPULimit = cpu
+	config.MemoryMB = memMB
+	config.DiskMB = diskMB
+	return config
 }
 
 // restoreInstances discovers existing sandbox instances from the backend
@@ -276,6 +510,9 @@ func (m *SandboxManager) restoreInstances() {
 		}
 		m.instances[sessionID] = inst
 		m.instancesBySandbox[inst.ID] = inst
+		if inst.Persistent && inst.AgentID != "" {
+			m.troopers[inst.AgentID] = inst
+		}
 	}
 
 	if len(instances) > 0 {
@@ -333,15 +570,20 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 
 	// Clean up any existing entry for this session (stale or being upgraded)
 	// so we don't leak map slots, and destroy the old container if it still exists.
+	// Destroy synchronously to avoid racing with the subsequent Create call —
+	// K8s will reject a pod create while the old pod with the same name is
+	// still terminating ("object is being deleted").
 	if old, ok := m.instances[sessionID]; ok {
 		delete(m.instances, sessionID)
 		delete(m.instancesBySandbox, old.ID)
-		go func() {
-			cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_ = m.backend.Destroy(cleanCtx, old.ID)
-			m.markDestroyed(old.ID, nil)
-		}()
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		destroyErr := m.backend.Destroy(cleanCtx, old.ID)
+		cancel()
+		m.markDestroyed(old.ID, destroyErr)
+		if destroyErr != nil {
+			logger.WithFields("session_id", sessionID, "sandbox_id", old.ID, "error", destroyErr.Error()).
+				Warn("sandbox_manager: failed to destroy old sandbox before recreate")
+		}
 	}
 
 	// Check global sandbox limit
@@ -396,7 +638,7 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 		NetworkMode:       NetworkMode(config.NetworkMode),
 		AllowedHosts:      config.AllowedHosts,
 		EnvVars:           config.EnvVars,
-		WorkDir:           "/workspace",
+		WorkDir:           "/trooper",
 		TenantID:          tenantID,
 		SessionID:         sessionID,
 		Name:              config.Name,
@@ -841,6 +1083,8 @@ func (m *SandboxManager) SearchFiles(ctx context.Context, sessionID, rootPath, q
 }
 
 // Destroy tears down the sandbox for the given session.
+// For persistent troopers, this stops (sleeps) the sandbox instead of destroying it.
+// Use TerminateSandbox to force-destroy a persistent trooper.
 func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
 	m.mu.Lock()
 	inst, ok := m.instances[sessionID]
@@ -848,6 +1092,15 @@ func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
 		m.mu.Unlock()
 		return nil // No sandbox to destroy
 	}
+
+	// For persistent troopers, stop (sleep) instead of destroying.
+	// The trooper stays in m.troopers for future sessions.
+	if inst.Persistent {
+		delete(m.instances, sessionID)
+		m.mu.Unlock()
+		return m.StopSandbox(ctx, inst.ID)
+	}
+
 	delete(m.instances, sessionID)
 	delete(m.instancesBySandbox, inst.ID)
 	m.mu.Unlock()
@@ -888,6 +1141,7 @@ func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 	}
 	m.instances = make(map[string]*Instance)
 	m.instancesBySandbox = make(map[string]*Instance)
+	m.troopers = make(map[string]*Instance)
 	m.mu.Unlock()
 	m.clearRepoLocks()
 
@@ -1162,9 +1416,11 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 	const q = `
 		INSERT INTO sandbox_instances
 			(id, session_id, tenant_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name,
-			 git_repo_url, git_branch, git_commit_sha, git_installation_id, keep_warm)
+			 git_repo_url, git_branch, git_commit_sha, git_installation_id, keep_warm,
+			 agent_id, persistent)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-		        $14, $15, $16, $17, $18)
+		        $14, $15, $16, $17, $18,
+		        $19, $20)
 		ON CONFLICT (id) DO UPDATE SET
 			status              = EXCLUDED.status,
 			container_id        = EXCLUDED.container_id,
@@ -1179,7 +1435,9 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 			git_branch          = EXCLUDED.git_branch,
 			git_commit_sha      = EXCLUDED.git_commit_sha,
 			git_installation_id = EXCLUDED.git_installation_id,
-			keep_warm           = EXCLUDED.keep_warm`
+			keep_warm           = EXCLUDED.keep_warm,
+			agent_id            = EXCLUDED.agent_id,
+			persistent          = EXCLUDED.persistent`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1203,6 +1461,8 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		nullableString(strings.TrimSpace(inst.Config.GitCommitSHA)),
 		nullableInt64(inst.Config.GitInstallationID),
 		inst.KeepWarm,
+		nullableString(strings.TrimSpace(inst.AgentID)),
+		inst.Persistent,
 	); err != nil {
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 			Warn("sandbox_manager: failed to persist instance to DB")
@@ -1254,6 +1514,7 @@ func (m *SandboxManager) markDestroyedWithReason(sandboxID string, destroyErr er
 }
 
 // DestroyWithReason tears down the sandbox and records the destroy reason.
+// For persistent troopers, this stops (sleeps) instead of destroying.
 func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reason string) error {
 	m.mu.Lock()
 	inst, ok := m.instances[sessionID]
@@ -1261,6 +1522,14 @@ func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reaso
 		m.mu.Unlock()
 		return nil
 	}
+
+	// For persistent troopers, stop (sleep) instead of destroying.
+	if inst.Persistent {
+		delete(m.instances, sessionID)
+		m.mu.Unlock()
+		return m.StopSandbox(ctx, inst.ID)
+	}
+
 	delete(m.instances, sessionID)
 	delete(m.instancesBySandbox, inst.ID)
 	m.mu.Unlock()
@@ -1379,6 +1648,25 @@ func (m *SandboxManager) GetExpiredInstances() []string {
 			continue
 		}
 
+		// Persistent troopers use their own idle-to-sleep timeout from the plan tier.
+		if inst.Persistent {
+			tier := "free" // dev mode default: 30s idle-to-sleep
+			if m.trooperLimitResolver != nil {
+				tier = m.trooperLimitResolver.ResolvePlanTier(inst.Config.TenantID)
+			}
+			idleTimeout := ResolveTrooperIdleTimeout(tier)
+			if idleTimeout == 0 {
+				continue // no auto-sleep for this tier
+			}
+			if !inst.LastUsedAt.IsZero() {
+				deadline := inst.LastUsedAt.Add(idleTimeout)
+				if now.After(deadline) {
+					expired = append(expired, sessionID)
+				}
+			}
+			continue
+		}
+
 		// Keep-warm sandboxes get a longer idle window and are skipped when
 		// active triggers still exist.
 		if inst.KeepWarm {
@@ -1415,6 +1703,27 @@ func (m *SandboxManager) GetExpiredInstances() []string {
 		}
 	}
 	return expired
+}
+
+// logReaperDebug logs the state of all instances for debugging idle detection.
+func (m *SandboxManager) logReaperDebug() {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	now := time.Now()
+	for sessionID, inst := range m.instances {
+		idleSecs := int(now.Sub(inst.LastUsedAt).Seconds())
+		logger.WithFields(
+			"session_id", sessionID,
+			"sandbox_id", inst.ID,
+			"status", string(inst.Status),
+			"lifecycle", inst.LifecycleState,
+			"persistent", inst.Persistent,
+			"idle_secs", idleSecs,
+			"idle_retention_secs", inst.IdleRetentionSecs,
+			"resolver_nil", m.trooperLimitResolver == nil,
+		).Debug("sandbox_reaper: instance state")
+	}
 }
 
 // hasActiveTriggers returns true when the sandbox has at least one enabled
@@ -1482,8 +1791,13 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 		return nil, fmt.Errorf("failed to expose port: %w", err)
 	}
 
-	// Generate DNS-safe subdomain: sbx-{sessionID}-{port}
-	subdomain := fmt.Sprintf("sbx-%s-%d", strings.ReplaceAll(sessionID, "_", "-"), port)
+	// Generate short DNS-safe subdomain: sbx-{last9 of sandboxID}-{port}
+	// e.g. "sbx-e7bb5488a-5173" — short, unique enough, within 63-char DNS label limit.
+	subID := strings.ReplaceAll(inst.ID, "-", "")
+	if len(subID) > 9 {
+		subID = subID[len(subID)-9:]
+	}
+	subdomain := fmt.Sprintf("sbx-%s-%d", subID, port)
 
 	backendTarget := fmt.Sprintf("localhost:%d", hostPort)
 	if targeter, ok := m.backend.(BackendTargeter); ok {
@@ -1732,6 +2046,21 @@ func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string
 	return &mapping, nil
 }
 
+// LookupPortMappingByPort resolves a sandbox ID + port number to an active port mapping.
+// Used by the gateway for header-based and path-based routing.
+func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID string, port int) (*PortMapping, error) {
+	if m.db == nil {
+		return nil, fmt.Errorf("database not available")
+	}
+
+	var mapping PortMapping
+	const q = `SELECT * FROM sandbox_ports WHERE sandbox_id = $1 AND port = $2 AND status = 'active'`
+	if err := m.db.GetContext(ctx, &mapping, q, sandboxID, port); err != nil {
+		return nil, fmt.Errorf("port mapping not found for sandbox %s port %d: %w", sandboxID, port, err)
+	}
+	return &mapping, nil
+}
+
 // ============================================================================
 // Auto-Recreate (for crons/webhooks)
 // ============================================================================
@@ -1805,4 +2134,212 @@ func nullableInt64(v int64) interface{} {
 		return nil
 	}
 	return v
+}
+
+// DeleteFile removes one or more files inside the session's sandbox.
+func (m *SandboxManager) DeleteFile(ctx context.Context, sessionID string, paths []string) error {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+	defer m.touchLastUsed(sessionID)
+
+	args := append([]string{"rm", "-f"}, paths...)
+	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
+		Command: args,
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("delete file failed: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("delete file failed: %s", result.Stderr)
+	}
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileDelete, "Files deleted", map[string]interface{}{"paths": paths}, nil, "")
+	return nil
+}
+
+// MoveFile moves or renames a file inside the session's sandbox.
+func (m *SandboxManager) MoveFile(ctx context.Context, sessionID, src, dest string) error {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+	defer m.touchLastUsed(sessionID)
+
+	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
+		Command: []string{"mv", src, dest},
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("move file failed: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("move file failed: %s", result.Stderr)
+	}
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileMove, "File moved", map[string]interface{}{"src": src, "dest": dest}, nil, "")
+	return nil
+}
+
+// GetFileInfo retrieves detailed metadata for one or more paths inside the session's sandbox.
+func (m *SandboxManager) GetFileInfo(ctx context.Context, sessionID string, paths []string) ([]FileMetadata, error) {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+	defer m.touchLastUsed(sessionID)
+
+	// stat --printf outputs: size\ntype\nmtime\nctime\nowner\ngroup\nmode\npath\n---\n
+	// We use --- as a record separator for multiple paths.
+	args := []string{"stat", "--printf", "%s\\n%F\\n%Y\\n%W\\n%U\\n%G\\n%a\\n%n\\n---\\n"}
+	args = append(args, paths...)
+	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
+		Command: args,
+		Timeout: 10 * time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("get file info failed: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return nil, fmt.Errorf("get file info failed: %s", result.Stderr)
+	}
+
+	var files []FileMetadata
+	records := strings.Split(strings.TrimSpace(result.Stdout), "---")
+	for _, rec := range records {
+		rec = strings.TrimSpace(rec)
+		if rec == "" {
+			continue
+		}
+		lines := strings.Split(rec, "\n")
+		if len(lines) < 8 {
+			continue
+		}
+		var size int64
+		fmt.Sscanf(lines[0], "%d", &size)
+		isDir := strings.Contains(lines[1], "directory")
+		var mtime, ctime int64
+		fmt.Sscanf(lines[2], "%d", &mtime)
+		fmt.Sscanf(lines[3], "%d", &ctime)
+		var mode uint32
+		fmt.Sscanf(lines[6], "%o", &mode)
+
+		files = append(files, FileMetadata{
+			Path:       lines[7],
+			Size:       size,
+			IsDir:      isDir,
+			ModifiedAt: time.Unix(mtime, 0),
+			CreatedAt:  time.Unix(ctime, 0),
+			Owner:      lines[4],
+			Group:      lines[5],
+			Mode:       mode,
+		})
+	}
+	return files, nil
+}
+
+// MkdirAll creates one or more directories (with parents) inside the session's sandbox.
+func (m *SandboxManager) MkdirAll(ctx context.Context, sessionID string, paths []string) error {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+	defer m.touchLastUsed(sessionID)
+
+	args := append([]string{"mkdir", "-p"}, paths...)
+	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
+		Command: args,
+		Timeout: 10 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("mkdir failed: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("mkdir failed: %s", result.Stderr)
+	}
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDirCreate, "Directories created", map[string]interface{}{"paths": paths}, nil, "")
+	return nil
+}
+
+// DeleteDirectories removes one or more directories inside the session's sandbox.
+func (m *SandboxManager) DeleteDirectories(ctx context.Context, sessionID string, paths []string) error {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+	defer m.touchLastUsed(sessionID)
+
+	args := append([]string{"rm", "-rf"}, paths...)
+	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
+		Command: args,
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("delete directories failed: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("delete directories failed: %s", result.Stderr)
+	}
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDirDelete, "Directories deleted", map[string]interface{}{"paths": paths}, nil, "")
+	return nil
+}
+
+// ChmodFile changes the file mode of a path inside the session's sandbox.
+func (m *SandboxManager) ChmodFile(ctx context.Context, sessionID, path, mode string) error {
+	m.mu.RLock()
+	inst, ok := m.instances[sessionID]
+	m.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+	defer m.touchLastUsed(sessionID)
+
+	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
+		Command: []string{"chmod", mode, path},
+		Timeout: 10 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("chmod failed: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("chmod failed: %s", result.Stderr)
+	}
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileChmod, "File permissions changed", map[string]interface{}{"path": path, "mode": mode}, nil, "")
+	return nil
+}
+
+// RenewExpiration extends the idle retention timeout for the session's sandbox.
+func (m *SandboxManager) RenewExpiration(sessionID string, extraSeconds int) error {
+	m.mu.Lock()
+	inst, ok := m.instances[sessionID]
+	if !ok {
+		m.mu.Unlock()
+		return fmt.Errorf("no sandbox for session %s", sessionID)
+	}
+	inst.IdleRetentionSecs += extraSeconds
+	inst.LastUsedAt = time.Now()
+	m.mu.Unlock()
+
+	m.persistInstance(inst)
+	return nil
+}
+
+// ReplaceInFile performs a string replacement in a file inside the session's sandbox.
+func (m *SandboxManager) ReplaceInFile(ctx context.Context, sessionID, path, oldStr, newStr string) error {
+	data, err := m.ReadFile(ctx, sessionID, path)
+	if err != nil {
+		return fmt.Errorf("read for replace failed: %w", err)
+	}
+	replaced := strings.Replace(string(data), oldStr, newStr, -1)
+	return m.WriteFile(ctx, sessionID, path, []byte(replaced))
 }

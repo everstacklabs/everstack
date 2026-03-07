@@ -83,12 +83,35 @@ html {
 /* ── Hide the root "Documentation" link (redundant with sidebar tabs) ── */
 #nd-sidebar a[href="/docs"],
 #nd-sidebar-mobile a[href="/docs"] {
-  display: none !important;
+  display: none;
 }
 
 /* ── Hide the tree-connector left border inside sidebar folders ── */
 #nd-sidebar [data-state]::before {
-  display: none !important;
+  display: none;
+}
+
+/* ── Sidebar section separators — tighten spacing ── */
+#nd-sidebar p.inline-flex {
+  margin-top: 0.625rem;
+  margin-bottom: 0.25rem;
+  padding-left: 0;
+  padding-right: 0;
+  padding-inline: 0;
+}
+
+/* Nested separators inside folders — subtler than top-level "Platform" etc. */
+#nd-sidebar [data-state] p.inline-flex {
+  font-size: 0.65rem;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.5;
+  color: var(--color-fd-muted-foreground);
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+  margin-left: -0.5rem;
+  padding-inline: 0;
 }
 
 /* ── API reference sidebar badges ── */

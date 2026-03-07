@@ -32,7 +32,7 @@ const (
 	LifecycleFailed           = "failed"
 )
 
-// StopSandbox stops a running sandbox: snapshots /workspace, destroys the container,
+// StopSandbox stops a running sandbox: snapshots /trooper, destroys the container,
 // but preserves the host-side data dir (repo clone + snapshot) for revival.
 func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) error {
 	if m.db == nil {
@@ -72,8 +72,8 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		return fmt.Errorf("failed to prepare sandbox data dir for snapshot: %w", err)
 	}
 
-	// Phase 2a: Snapshot /workspace → <data-dir>/<sandbox-id>/workspace.tar.gz
-	snapshotPath := filepath.Join(m.dataDir(), sandboxID, "workspace.tar.gz")
+	// Phase 2a: Snapshot /trooper → <data-dir>/<sandbox-id>/trooper.tar.gz
+	snapshotPath := filepath.Join(m.dataDir(), sandboxID, "trooper.tar.gz")
 	if err := os.MkdirAll(filepath.Dir(snapshotPath), 0755); err != nil {
 		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
 		return fmt.Errorf("failed to create snapshot dir: %w", err)
@@ -82,41 +82,29 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 	snapshotCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	// Use docker cp to extract /workspace, pipe to gzip
-	cpCmd := exec.CommandContext(snapshotCtx, "docker", "cp", inst.ContainerID+":/workspace", "-")
-	gzCmd := exec.CommandContext(snapshotCtx, "gzip")
-
-	outFile, err := os.Create(snapshotPath)
-	if err != nil {
-		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
-		return fmt.Errorf("failed to create snapshot file: %w", err)
-	}
-	defer outFile.Close()
-
-	pipe, err := cpCmd.StdoutPipe()
-	if err != nil {
-		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
-		return fmt.Errorf("failed to pipe docker cp: %w", err)
-	}
-	gzCmd.Stdin = pipe
-	gzCmd.Stdout = outFile
-
-	if err := cpCmd.Start(); err != nil {
-		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
-		return fmt.Errorf("failed to start docker cp: %w", err)
-	}
-	if err := gzCmd.Start(); err != nil {
-		_ = cpCmd.Process.Kill()
-		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
-		return fmt.Errorf("failed to start gzip: %w", err)
+	// Use backend Snapshotter if available (K8s), otherwise fall back to docker cp.
+	var snapshotErr error
+	if snapshotter, ok := m.backend.(Snapshotter); ok {
+		snapshotErr = snapshotter.Snapshot(snapshotCtx, sandboxID, "/trooper", snapshotPath)
+	} else {
+		snapshotErr = m.dockerSnapshot(snapshotCtx, inst.ContainerID, snapshotPath)
 	}
 
-	cpErr := cpCmd.Wait()
-	gzErr := gzCmd.Wait()
-	if cpErr != nil || gzErr != nil {
+	if snapshotErr != nil {
 		_ = os.Remove(snapshotPath)
+		snapshotPath = ""
+
+		// Check if the container is still alive. If it's gone, the snapshot
+		// failure is expected (container already dead) — proceed to finalize
+		// without a snapshot rather than reverting to "running" and looping forever.
+		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr != nil {
+			logger.WithFields("sandbox_id", sandboxID, "error", snapshotErr.Error()).
+				Warn("sandbox_manager: snapshot failed and container is gone; finalizing stop without snapshot")
+			goto finalize
+		}
+
 		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
-		return fmt.Errorf("snapshot failed: docker cp: %v, gzip: %v", cpErr, gzErr)
+		return fmt.Errorf("snapshot failed: %w", snapshotErr)
 	}
 
 	// Phase 2b: Destroy the Docker container
@@ -137,6 +125,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		}
 	}
 
+finalize:
 	// Phase 3: Finalize (stopping → stopped)
 	revivableUntil := m.resolveRevivableUntil(tenantID)
 	stoppedAt := time.Now()
@@ -158,10 +147,14 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 	if inst, ok := m.instances[sessionID]; ok {
 		inst.Status = StatusStopped
 		inst.LifecycleState = LifecycleStopped
-		inst.WorkspaceSnapshotRef = snapshotPath
+		inst.TrooperSnapshotRef = snapshotPath
 		inst.RevivableUntil = revivableUntil
 		inst.StoppedAt = stoppedAt
 		m.instancesBySandbox[inst.ID] = inst
+		// Persistent troopers: keep ref in troopers map (now stopped)
+		if inst.Persistent && inst.AgentID != "" {
+			m.troopers[inst.AgentID] = inst
+		}
 	}
 	m.mu.Unlock()
 
@@ -180,7 +173,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 	return nil
 }
 
-// ReviveSandbox restores a stopped sandbox from its workspace snapshot.
+// ReviveSandbox restores a stopped sandbox from its trooper snapshot.
 func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*Instance, error) {
 	if m.db == nil {
 		return nil, fmt.Errorf("lifecycle operations require a database connection")
@@ -215,49 +208,32 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		return nil, fmt.Errorf("failed to create container for revive: %w", err)
 	}
 
-	// Phase 2b: Restore /workspace from snapshot tarball
+	// Phase 2b: Restore /trooper from snapshot tarball
 	//
-	// The snapshot is a gzipped tar created by `docker cp container:/workspace -`
-	// which produces entries rooted at `workspace/`. The container's /workspace is
+	// The snapshot is a gzipped tar created by `docker cp container:/trooper -`
+	// which produces entries rooted at `trooper/`. The container's /trooper is
 	// a tmpfs mount, so `docker cp - container:/` can fail when it tries to
 	// overwrite the mount point directory entry. Instead, we decompress and pipe
 	// directly into `docker exec tar` which extracts inside the running container,
-	// using --strip-components=1 to drop the leading `workspace/` prefix and write
-	// files directly into /workspace.
+	// using --strip-components=1 to drop the leading `trooper/` prefix and write
+	// files directly into /trooper.
 	if snapshotRef != "" {
 		if _, statErr := os.Stat(snapshotRef); statErr != nil {
 			logger.WithFields("sandbox_id", sandboxID, "snapshot", snapshotRef).
-				Warn("sandbox_manager: snapshot file missing, reviving without workspace restore")
+				Warn("sandbox_manager: snapshot file missing, reviving without trooper restore")
 		} else {
 			restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
 
-			gunzipCmd := exec.CommandContext(restoreCtx, "gunzip", "-c", snapshotRef)
-			tarCmd := exec.CommandContext(restoreCtx, "docker", "exec", "-i", inst.ContainerID,
-				"tar", "xf", "-", "--strip-components=1", "-C", "/workspace")
-
-			pipe, pipeErr := gunzipCmd.StdoutPipe()
-			if pipeErr != nil {
-				m.compensateRevive(ctx, sandboxID, inst)
-				return nil, fmt.Errorf("failed to pipe gunzip: %w", pipeErr)
+			var restoreErr error
+			if snapshotter, ok := m.backend.(Snapshotter); ok {
+				restoreErr = snapshotter.Restore(restoreCtx, sandboxID, snapshotRef, "/trooper")
+			} else {
+				restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotRef)
 			}
-			tarCmd.Stdin = pipe
-
-			if startErr := gunzipCmd.Start(); startErr != nil {
+			if restoreErr != nil {
 				m.compensateRevive(ctx, sandboxID, inst)
-				return nil, fmt.Errorf("failed to start gunzip: %w", startErr)
-			}
-			if startErr := tarCmd.Start(); startErr != nil {
-				_ = gunzipCmd.Process.Kill()
-				m.compensateRevive(ctx, sandboxID, inst)
-				return nil, fmt.Errorf("failed to start docker exec tar: %w", startErr)
-			}
-
-			gzErr := gunzipCmd.Wait()
-			tarErr := tarCmd.Wait()
-			if gzErr != nil || tarErr != nil {
-				m.compensateRevive(ctx, sandboxID, inst)
-				return nil, fmt.Errorf("restore failed: gunzip: %v, tar: %v", gzErr, tarErr)
+				return nil, fmt.Errorf("restore failed: %w", restoreErr)
 			}
 		}
 	}
@@ -307,6 +283,10 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	m.mu.Lock()
 	m.instances[sessionID] = inst
 	m.instancesBySandbox[inst.ID] = inst
+	// Persistent troopers: update trooper ref to revived instance
+	if inst.Persistent && inst.AgentID != "" {
+		m.troopers[inst.AgentID] = inst
+	}
 	m.mu.Unlock()
 
 	m.recordEvent(sandboxID, sessionID, savedConfig.TenantID, EventSandboxRevived, "Sandbox revived", nil, nil, "")
@@ -449,6 +429,17 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		if inst.ID == sandboxID {
 			delete(m.instances, sid)
 			delete(m.instancesBySandbox, sandboxID)
+			// Remove from persistent troopers map
+			if inst.Persistent && inst.AgentID != "" {
+				delete(m.troopers, inst.AgentID)
+			}
+			break
+		}
+	}
+	// Also check troopers map directly (trooper may have been stopped with no session)
+	for agentID, inst := range m.troopers {
+		if inst.ID == sandboxID {
+			delete(m.troopers, agentID)
 			break
 		}
 	}
@@ -597,4 +588,67 @@ func (m *SandboxManager) resolveRevivableUntil(tenantID string) time.Time {
 	// Fallback to basic-tier default for self-hosted deployments without a
 	// stop-retention resolver.
 	return time.Now().Add(ResolveStopRetention("basic"))
+}
+
+// dockerSnapshot creates a tar.gz snapshot using `docker cp` piped to `gzip`.
+// This is the fallback when the backend doesn't implement Snapshotter.
+func (m *SandboxManager) dockerSnapshot(ctx context.Context, containerID string, destPath string) error {
+	cpCmd := exec.CommandContext(ctx, "docker", "cp", containerID+":/trooper", "-")
+	gzCmd := exec.CommandContext(ctx, "gzip")
+
+	outFile, err := os.Create(destPath)
+	if err != nil {
+		return fmt.Errorf("failed to create snapshot file: %w", err)
+	}
+	defer outFile.Close()
+
+	pipe, err := cpCmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("failed to pipe docker cp: %w", err)
+	}
+	gzCmd.Stdin = pipe
+	gzCmd.Stdout = outFile
+
+	if err := cpCmd.Start(); err != nil {
+		return fmt.Errorf("docker cp start failed: %w", err)
+	}
+	if err := gzCmd.Start(); err != nil {
+		_ = cpCmd.Process.Kill()
+		return fmt.Errorf("gzip start failed: %w", err)
+	}
+
+	cpErr := cpCmd.Wait()
+	gzErr := gzCmd.Wait()
+	if cpErr != nil || gzErr != nil {
+		return fmt.Errorf("docker cp: %v, gzip: %v", cpErr, gzErr)
+	}
+	return nil
+}
+
+// dockerRestore restores a tar.gz snapshot into a container using docker exec + tar.
+func (m *SandboxManager) dockerRestore(ctx context.Context, containerID string, snapshotFile string) error {
+	gunzipCmd := exec.CommandContext(ctx, "gunzip", "-c", snapshotFile)
+	tarCmd := exec.CommandContext(ctx, "docker", "exec", "-i", containerID,
+		"tar", "xf", "-", "--strip-components=1", "-C", "/trooper")
+
+	pipe, err := gunzipCmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("failed to pipe gunzip: %w", err)
+	}
+	tarCmd.Stdin = pipe
+
+	if err := gunzipCmd.Start(); err != nil {
+		return fmt.Errorf("gunzip start failed: %w", err)
+	}
+	if err := tarCmd.Start(); err != nil {
+		_ = gunzipCmd.Process.Kill()
+		return fmt.Errorf("docker exec tar start failed: %w", err)
+	}
+
+	gzErr := gunzipCmd.Wait()
+	tarErr := tarCmd.Wait()
+	if gzErr != nil || tarErr != nil {
+		return fmt.Errorf("gunzip: %v, tar: %v", gzErr, tarErr)
+	}
+	return nil
 }

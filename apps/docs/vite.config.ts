@@ -9,6 +9,9 @@ export default defineConfig({
   server: {
     port: 3000,
   },
+  optimizeDeps: {
+    include: ['use-sync-external-store/shim/with-selector'],
+  },
   plugins: [
     mdx(await import('./source.config')),
     tailwindcss(),

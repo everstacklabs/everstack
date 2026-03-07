@@ -25,6 +25,7 @@ import (
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
+	"github.com/everstacklabs/everstack/internal/trooper"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	gwruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -88,6 +89,13 @@ type Server struct {
 
 	// Branch store for persisting full conversation traces (may be nil)
 	branchStore *agentrt.BranchStore
+
+	// Sandbox execution support (may be nil if sandbox feature is disabled)
+	commandTracker *sandbox.CommandTracker
+	codeContextMgr *sandbox.CodeContextManager
+
+	// Trooper manager (may be nil if trooper feature is disabled)
+	trooperMgr *trooper.Manager
 }
 
 // GrpcServer wraps Server for classic gRPC compatibility.
@@ -129,6 +137,10 @@ func (s *Server) SetProviderRefresher(refresher tenantProviderRefresher) {
 // Called during startup if sandbox feature is enabled.
 func (s *Server) SetSandboxManager(mgr *sandbox.SandboxManager) {
 	s.sandboxMgr = mgr
+	if mgr != nil {
+		s.commandTracker = sandbox.NewCommandTracker()
+		s.codeContextMgr = sandbox.NewCodeContextManager(mgr)
+	}
 }
 
 // GetSandboxManager returns the sandbox manager (may be nil).
@@ -179,6 +191,12 @@ func (s *Server) SetBranchStore(store *agentrt.BranchStore) {
 	s.branchStore = store
 }
 
+// SetTrooperManager sets the trooper manager on the server.
+// Called during startup if trooper feature is enabled.
+func (s *Server) SetTrooperManager(mgr *trooper.Manager) {
+	s.trooperMgr = mgr
+}
+
 // SetPortExposureConfig sets the base domain, TLS flag, and listen port for constructing port URLs.
 func (s *Server) SetPortExposureConfig(baseDomain string, tlsEnabled bool, listenPort string) {
 	s.portExposureBaseDomain = baseDomain
@@ -206,10 +224,10 @@ func (s *Server) injectPortExposureDomain(cfg *sandbox.SandboxConfig) {
 	cfg.AllowedHosts = append(cfg.AllowedHosts, wildcard)
 }
 
-// buildPortURL constructs the subdomain URL for an exposed sandbox port.
-// All traffic is routed through the SandboxProxy. If no base domain is
-// configured, defaults to localhost.
-func (s *Server) buildPortURL(subdomain string) string {
+// buildPortURL constructs the URL for an exposed sandbox port.
+// For localhost/loopback, uses path-based routing (/_sandbox/{id}/port/{port}/)
+// since wildcard subdomains don't resolve locally. For real domains, uses subdomain routing.
+func (s *Server) buildPortURL(subdomain string, sandboxID string, port int) string {
 	baseDomain := s.portExposureBaseDomain
 	if baseDomain == "" {
 		baseDomain = "localhost"
@@ -219,6 +237,19 @@ func (s *Server) buildPortURL(subdomain string) string {
 	if s.portExposureTLSEnabled {
 		scheme = "https"
 	}
+
+	// For localhost/loopback, use path-based routing since subdomains don't resolve.
+	// Matches "localhost", "*.localhost", "127.0.0.1", "0.0.0.0".
+	isLocal := baseDomain == "localhost" || baseDomain == "127.0.0.1" || baseDomain == "0.0.0.0" ||
+		strings.HasSuffix(baseDomain, ".localhost")
+	if isLocal {
+		host := baseDomain
+		if s.portExposureListenPort != "" && s.portExposureListenPort != "80" && s.portExposureListenPort != "443" {
+			host = fmt.Sprintf("%s:%s", baseDomain, s.portExposureListenPort)
+		}
+		return fmt.Sprintf("%s://%s/_sandbox/%s/port/%d/", scheme, host, sandboxID, port)
+	}
+
 	defaultPort := "80"
 	if s.portExposureTLSEnabled {
 		defaultPort = "443"
@@ -321,6 +352,26 @@ func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ s
 	// SSE streams from the admin UI.
 	// NOTE: CreateSandbox is handled via ConnectRPC (see RegisterConnectServer wrapper),
 	// not via grpc-gateway, so it doesn't need API key headers.
+
+	// Trooper session endpoints
+	if err := mux.HandlePath("POST", "/v1/troopers/{trooper_id}/sessions/stream", s.handleCreateTrooperSessionStream); err != nil {
+		return err
+	}
+	if err := mux.HandlePath("POST", "/v1/troopers/sessions/{session_id}/turns/stream", s.handleSteerTrooperSessionStream); err != nil {
+		return err
+	}
+
+	// Gateway & Egress REST endpoints
+	if err := mux.HandlePath("GET", "/v1/gateway/status", s.handleGetGatewayStatus); err != nil {
+		return err
+	}
+	if err := mux.HandlePath("GET", "/v1/sandbox/egress/events", s.handleListEgressEvents); err != nil {
+		return err
+	}
+	if err := mux.HandlePath("GET", "/v1/sandbox/egress/policy", s.handleGetEgressPolicy); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -1113,6 +1164,120 @@ func (g *GrpcServer) TestAgentTrigger(ctx context.Context, req *agentspb.TestAge
 func (g *GrpcServer) ListAgentTriggerExecutions(ctx context.Context, req *agentspb.ListAgentTriggerExecutionsRequest) (*agentspb.ListAgentTriggerExecutionsResponse, error) {
 	cReq := &connect.Request[agentspb.ListAgentTriggerExecutionsRequest]{Msg: req}
 	resp, err := g.base.ListAgentTriggerExecutions(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// ─── Trooper GrpcServer wrappers ──────────────────────────────────────────
+
+func (g *GrpcServer) CreateTrooper(ctx context.Context, req *agentspb.CreateTrooperRequest) (*agentspb.CreateTrooperResponse, error) {
+	resp, err := g.base.CreateTrooper(ctx, &connect.Request[agentspb.CreateTrooperRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GetTrooper(ctx context.Context, req *agentspb.GetTrooperRequest) (*agentspb.GetTrooperResponse, error) {
+	resp, err := g.base.GetTrooper(ctx, &connect.Request[agentspb.GetTrooperRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListTroopers(ctx context.Context, req *agentspb.ListTroopersRequest) (*agentspb.ListTroopersResponse, error) {
+	resp, err := g.base.ListTroopers(ctx, &connect.Request[agentspb.ListTroopersRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) UpdateTrooper(ctx context.Context, req *agentspb.UpdateTrooperRequest) (*agentspb.UpdateTrooperResponse, error) {
+	resp, err := g.base.UpdateTrooper(ctx, &connect.Request[agentspb.UpdateTrooperRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DeleteTrooper(ctx context.Context, req *agentspb.DeleteTrooperRequest) (*agentspb.DeleteTrooperResponse, error) {
+	resp, err := g.base.DeleteTrooper(ctx, &connect.Request[agentspb.DeleteTrooperRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ProvisionTrooper(ctx context.Context, req *agentspb.ProvisionTrooperRequest) (*agentspb.ProvisionTrooperResponse, error) {
+	resp, err := g.base.ProvisionTrooper(ctx, &connect.Request[agentspb.ProvisionTrooperRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) SleepTrooper(ctx context.Context, req *agentspb.SleepTrooperRequest) (*agentspb.SleepTrooperResponse, error) {
+	resp, err := g.base.SleepTrooper(ctx, &connect.Request[agentspb.SleepTrooperRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) WakeTrooper(ctx context.Context, req *agentspb.WakeTrooperRequest) (*agentspb.WakeTrooperResponse, error) {
+	resp, err := g.base.WakeTrooper(ctx, &connect.Request[agentspb.WakeTrooperRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) CreateTrooperLink(ctx context.Context, req *agentspb.CreateTrooperLinkRequest) (*agentspb.CreateTrooperLinkResponse, error) {
+	resp, err := g.base.CreateTrooperLink(ctx, &connect.Request[agentspb.CreateTrooperLinkRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListTrooperLinks(ctx context.Context, req *agentspb.ListTrooperLinksRequest) (*agentspb.ListTrooperLinksResponse, error) {
+	resp, err := g.base.ListTrooperLinks(ctx, &connect.Request[agentspb.ListTrooperLinksRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DeleteTrooperLink(ctx context.Context, req *agentspb.DeleteTrooperLinkRequest) (*agentspb.DeleteTrooperLinkResponse, error) {
+	resp, err := g.base.DeleteTrooperLink(ctx, &connect.Request[agentspb.DeleteTrooperLinkRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) BindChannelToTrooper(ctx context.Context, req *agentspb.BindChannelToTrooperRequest) (*agentspb.BindChannelToTrooperResponse, error) {
+	resp, err := g.base.BindChannelToTrooper(ctx, &connect.Request[agentspb.BindChannelToTrooperRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) UnbindChannelFromTrooper(ctx context.Context, req *agentspb.UnbindChannelFromTrooperRequest) (*agentspb.UnbindChannelFromTrooperResponse, error) {
+	resp, err := g.base.UnbindChannelFromTrooper(ctx, &connect.Request[agentspb.UnbindChannelFromTrooperRequest]{Msg: req})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListTrooperChannelBindings(ctx context.Context, req *agentspb.ListTrooperChannelBindingsRequest) (*agentspb.ListTrooperChannelBindingsResponse, error) {
+	resp, err := g.base.ListTrooperChannelBindings(ctx, &connect.Request[agentspb.ListTrooperChannelBindingsRequest]{Msg: req})
 	if err != nil {
 		return nil, err
 	}

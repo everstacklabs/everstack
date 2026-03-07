@@ -58,6 +58,9 @@ export interface SandboxInstance {
     stoppedAt?: string
     // SSH info (Phase 4)
     sshEnabled?: boolean
+    // Persistent trooper fields
+    persistent?: boolean
+    agentId?: string
 }
 
 export interface SandboxTemplate {
@@ -606,6 +609,99 @@ export async function listTriggers(
     return {
         triggers: resp.triggers ?? [],
         totalCount: resp.totalCount ?? 0,
+    }
+}
+
+// ─── Gateway & Egress ───────────────────────────────────────────────
+
+export interface GatewayStatus {
+    listenerAddr: string
+    baseDomain: string
+    tlsEnabled: boolean
+    activeRoutes: number
+    sessionRoutingEnabled: boolean
+    healthy: boolean
+}
+
+export interface EgressEvent {
+    id: string
+    sandboxId: string
+    domain: string
+    action: 'allowed' | 'blocked'
+    queryType: string
+    createdAt: string
+}
+
+export interface EgressPolicy {
+    mode: 'allow' | 'whitelist' | 'deny'
+    allowedHosts: string[]
+}
+
+export async function getGatewayStatus(tenantId: string): Promise<GatewayStatus> {
+    const res = await fetch(`${baseUrl}/v1/gateway/status?tenant_id=${encodeURIComponent(tenantId)}`, {
+        credentials: 'include',
+    })
+    if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data?.error ?? `Failed to get gateway status: ${res.status}`)
+    }
+    const s = await res.json()
+    return {
+        listenerAddr: s.listenerAddr ?? s.listener_addr ?? '',
+        baseDomain: s.baseDomain ?? s.base_domain ?? '',
+        tlsEnabled: s.tlsEnabled ?? s.tls_enabled ?? false,
+        activeRoutes: s.activeRoutes ?? s.active_routes ?? 0,
+        sessionRoutingEnabled: s.sessionRoutingEnabled ?? s.session_routing_enabled ?? false,
+        healthy: s.healthy ?? false,
+    }
+}
+
+export async function listEgressEvents(
+    tenantId: string,
+    sandboxId: string,
+    opts?: { action?: string; limit?: number; offset?: number }
+): Promise<{ events: EgressEvent[]; totalCount: number }> {
+    const params = new URLSearchParams({ tenant_id: tenantId, sandbox_id: sandboxId })
+    if (opts?.action) params.set('action', opts.action)
+    if (opts?.limit) params.set('limit', String(opts.limit))
+    if (opts?.offset) params.set('offset', String(opts.offset))
+    const res = await fetch(`${baseUrl}/v1/sandbox/egress/events?${params}`, {
+        credentials: 'include',
+    })
+    if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data?.error ?? `Failed to list egress events: ${res.status}`)
+    }
+    const data = await res.json()
+    return {
+        events: (data.events ?? []).map((e: Record<string, unknown>) => ({
+            id: e.id ?? '',
+            sandboxId: e.sandboxId ?? e.sandbox_id ?? '',
+            domain: e.domain ?? '',
+            action: e.action ?? 'allowed',
+            queryType: e.queryType ?? e.query_type ?? 'A',
+            createdAt: e.createdAt ?? e.created_at ?? '',
+        })) as EgressEvent[],
+        totalCount: data.totalCount ?? data.total_count ?? 0,
+    }
+}
+
+export async function getEgressPolicy(
+    tenantId: string,
+    sandboxId: string
+): Promise<EgressPolicy> {
+    const params = new URLSearchParams({ tenant_id: tenantId, sandbox_id: sandboxId })
+    const res = await fetch(`${baseUrl}/v1/sandbox/egress/policy?${params}`, {
+        credentials: 'include',
+    })
+    if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data?.error ?? `Failed to get egress policy: ${res.status}`)
+    }
+    const data = await res.json()
+    return {
+        mode: data.mode ?? 'allow',
+        allowedHosts: data.allowedHosts ?? data.allowed_hosts ?? [],
     }
 }
 

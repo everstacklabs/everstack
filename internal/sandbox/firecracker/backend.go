@@ -451,7 +451,7 @@ func (b *FirecrackerBackend) Stats(ctx context.Context, id string) (*sandbox.Con
 	result, err := vm.Vsock.Exec(ctx, ExecCommand{
 		ID:      fmt.Sprintf("stats_%d", time.Now().UnixNano()),
 		Command: statsCmd,
-		WorkDir: "/workspace",
+		WorkDir: "/trooper",
 		Timeout: 5000,
 	})
 	if err != nil {

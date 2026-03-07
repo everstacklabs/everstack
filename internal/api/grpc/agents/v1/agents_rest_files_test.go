@@ -42,7 +42,7 @@ func TestHandleListSandboxFiles_SandboxNotEnabled(t *testing.T) {
 // Since we can't easily mock SandboxManager (it panics with nil backend), we test
 // the path validation rules directly.
 func TestPathValidationLogic(t *testing.T) {
-	allowedRoots := []string{"/repo", "/workspace"}
+	allowedRoots := []string{"/repo", "/trooper"}
 
 	isAllowed := func(path string) bool {
 		path = filepath.Clean(path)
@@ -64,16 +64,16 @@ func TestPathValidationLogic(t *testing.T) {
 	}{
 		{"repo root", "/repo", true},
 		{"repo subpath", "/repo/src/main.go", true},
-		{"workspace root", "/workspace", true},
-		{"workspace subpath", "/workspace/project/lib", true},
+		{"trooper root", "/trooper", true},
+		{"trooper subpath", "/trooper/project/lib", true},
 		{"etc", "/etc", false},
 		{"root", "/", false},
 		{"home", "/home/user", false},
 		{"path traversal from repo", "/repo/../../etc/passwd", false},
-		{"path traversal from workspace", "/workspace/../etc/passwd", false},
+		{"path traversal from trooper", "/trooper/../etc/passwd", false},
 		{"relative path", "repo/src", false},
 		{"repos with extra text", "/repository", false},
-		{"workspace with extra text", "/workspaces", false},
+		{"trooper with extra text", "/troopers", false},
 	}
 
 	for _, tt := range tests {

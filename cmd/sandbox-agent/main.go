@@ -276,7 +276,7 @@ func handleListFiles(params json.RawMessage) rpcResponse {
 
 	path := cmd.Path
 	if path == "" {
-		path = "/workspace"
+		path = "/trooper"
 	}
 
 	entries, err := os.ReadDir(path)

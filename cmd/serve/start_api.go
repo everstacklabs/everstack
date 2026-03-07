@@ -64,6 +64,7 @@ import (
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
 	internalevents "github.com/everstacklabs/everstack/internal/events"
+	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -90,6 +91,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/aggregator"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
+	"github.com/everstacklabs/everstack/internal/trooper"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
 
@@ -527,6 +529,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
+	var sandboxCommandHandler, sandboxExecuteCodeHandler, sandboxMetricsWatchHandler http.Handler
+	var sandboxPingHandler, sandboxCommandInterruptHandler, sandboxCommandStatusHandler, sandboxCommandLogsHandler http.Handler
+	var sandboxCreateCodeCtxHandler, sandboxListCodeCtxHandler, sandboxGetCodeCtxHandler, sandboxDeleteCodeCtxHandler, sandboxDeleteCodeCtxByLangHandler http.Handler
+	var sandboxInterruptCodeHandler http.Handler
+	var sandboxFileInfoHandler, sandboxDeleteFilesHandler, sandboxFilePermissionsHandler, sandboxMoveFilesHandler http.Handler
+	var sandboxSearchFilesExecdHandler, sandboxReplaceFileHandler, sandboxUploadFileHandler, sandboxDownloadFileHandler http.Handler
+	var sandboxCreateDirsHandler, sandboxDeleteDirsHandler http.Handler
+	var sandboxMetricsHandler, sandboxRenewExpirationHandler http.Handler
 	var userInputHandler, stopTurnHandler, agentCapabilitiesHandler http.Handler
 	var deployInvokeHandler, deployStreamHandler http.Handler
 	var triggerWebhookRouteHandler http.Handler
@@ -595,6 +605,185 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	})
+
+	// Sandbox Execution API — SSE streaming routes (pre-middleware, same pattern as stats/logs).
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/command", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxCommandHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/code", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxExecuteCodeHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/metrics/watch", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxMetricsWatchHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+
+	// Sandbox Execution API — JSON routes (pre-middleware for simplicity; they use sandbox-id-based auth).
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/ping", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxPingHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/command", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxCommandInterruptHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/command/status/{cmd_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxCommandStatusHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/command/{cmd_id}/logs", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxCommandLogsHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/context", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxCreateCodeCtxHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxListCodeCtxHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxGetCodeCtxHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxDeleteCodeCtxHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxDeleteCodeCtxByLangHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/code", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxInterruptCodeHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/info", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxFileInfoHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxDeleteFilesHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/permissions", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxFilePermissionsHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/mv", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxMoveFilesHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/search", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxSearchFilesExecdHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/replace", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxReplaceFileHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/upload", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxUploadFileHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/download", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxDownloadFileHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/directories", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxCreateDirsHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/directories", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxDeleteDirsHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/metrics", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxMetricsHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/renew-expiration", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxRenewExpirationHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
 
 	// User input (ask_user) endpoint — registered directly on the gorilla mux
 	// to bypass API key validation (admin UI doesn't send API key headers).
@@ -1079,6 +1268,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxMgr.SetDB(agentsDB)
 		}
 		agentsServer.SetSandboxManager(sandboxMgr)
+		// Wire trooper manager for trooper provisioning/lifecycle
+		agentsServer.SetTrooperManager(trooper.NewManager(sandboxMgr, agentsDB))
 		// Wire sandbox cleanup into session manager
 		if mgr := agentsServer.GetSessionManager(); mgr != nil {
 			mgr.SetSandboxCleanup(sandboxMgr.Destroy)
@@ -1093,72 +1284,108 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxFileSearchHandler = http.HandlerFunc(agentsServer.HandleSearchSandboxFilesHTTP)
 		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
 
+		// Wire sandbox execution API handlers
+		sandboxCommandHandler = http.HandlerFunc(agentsServer.HandleSandboxCommand)
+		sandboxExecuteCodeHandler = http.HandlerFunc(agentsServer.HandleExecuteCode)
+		sandboxMetricsWatchHandler = http.HandlerFunc(agentsServer.HandleSandboxMetricsStream)
+		sandboxPingHandler = http.HandlerFunc(agentsServer.HandleSandboxPing)
+		sandboxCommandInterruptHandler = http.HandlerFunc(agentsServer.HandleSandboxCommandInterrupt)
+		sandboxCommandStatusHandler = http.HandlerFunc(agentsServer.HandleSandboxCommandStatus)
+		sandboxCommandLogsHandler = http.HandlerFunc(agentsServer.HandleSandboxCommandLogs)
+		sandboxCreateCodeCtxHandler = http.HandlerFunc(agentsServer.HandleCreateCodeContext)
+		sandboxListCodeCtxHandler = http.HandlerFunc(agentsServer.HandleListCodeContexts)
+		sandboxGetCodeCtxHandler = http.HandlerFunc(agentsServer.HandleGetCodeContext)
+		sandboxDeleteCodeCtxHandler = http.HandlerFunc(agentsServer.HandleDeleteCodeContext)
+		sandboxDeleteCodeCtxByLangHandler = http.HandlerFunc(agentsServer.HandleDeleteCodeContextsByLang)
+		sandboxInterruptCodeHandler = http.HandlerFunc(agentsServer.HandleInterruptCode)
+		sandboxFileInfoHandler = http.HandlerFunc(agentsServer.HandleFileInfo)
+		sandboxDeleteFilesHandler = http.HandlerFunc(agentsServer.HandleDeleteFiles)
+		sandboxFilePermissionsHandler = http.HandlerFunc(agentsServer.HandleFilePermissions)
+		sandboxMoveFilesHandler = http.HandlerFunc(agentsServer.HandleMoveFiles)
+		sandboxSearchFilesExecdHandler = http.HandlerFunc(agentsServer.HandleSearchFilesExecd)
+		sandboxReplaceFileHandler = http.HandlerFunc(agentsServer.HandleReplaceFileContent)
+		sandboxUploadFileHandler = http.HandlerFunc(agentsServer.HandleUploadFile)
+		sandboxDownloadFileHandler = http.HandlerFunc(agentsServer.HandleDownloadFile)
+		sandboxCreateDirsHandler = http.HandlerFunc(agentsServer.HandleCreateDirectories)
+		sandboxDeleteDirsHandler = http.HandlerFunc(agentsServer.HandleDeleteDirectories)
+		sandboxMetricsHandler = http.HandlerFunc(agentsServer.HandleSandboxMetrics)
+		sandboxRenewExpirationHandler = http.HandlerFunc(agentsServer.HandleRenewExpiration)
+
 		// Configure max ports per sandbox
 		if sandboxCfg != nil && sandboxCfg.PortExposure.MaxPortsPerSandbox > 0 {
 			sandboxMgr.SetMaxPortsPerSandbox(sandboxCfg.PortExposure.MaxPortsPerSandbox)
 		}
 
-		// Start port exposure proxy
+		// Start unified ingress gateway (replaces SandboxProxy + WebhookRouter)
 		{
-			proxyCfg := sandbox.PortExposureConfig{
-				Enabled:    true,
+			gatewayCfg := ingressgw.Config{
 				BaseDomain: "sandbox.everstack.run",
 				ListenAddr: ":8443",
 			}
 			if sandboxCfg != nil && sandboxCfg.PortExposure.BaseDomain != "" {
-				proxyCfg.BaseDomain = sandboxCfg.PortExposure.BaseDomain
+				gatewayCfg.BaseDomain = sandboxCfg.PortExposure.BaseDomain
 			}
 			if sandboxCfg != nil && sandboxCfg.PortExposure.ListenAddr != "" {
-				proxyCfg.ListenAddr = sandboxCfg.PortExposure.ListenAddr
+				gatewayCfg.ListenAddr = sandboxCfg.PortExposure.ListenAddr
 			}
 			if sandboxCfg != nil && sandboxCfg.PortExposure.MaxPortsPerSandbox > 0 {
-				proxyCfg.MaxPortsPerSandbox = sandboxCfg.PortExposure.MaxPortsPerSandbox
+				gatewayCfg.MaxPortsPerSandbox = sandboxCfg.PortExposure.MaxPortsPerSandbox
 			}
 			if sandboxCfg != nil {
-				proxyCfg.TLS = sandbox.PortExposureTLSConfig{
+				gatewayCfg.TLS = ingressgw.TLSConfig{
 					Enabled:     sandboxCfg.PortExposure.TLS.Enabled,
 					CertPath:    sandboxCfg.PortExposure.TLS.CertPath,
 					KeyPath:     sandboxCfg.PortExposure.TLS.KeyPath,
 					Autocert:    sandboxCfg.PortExposure.TLS.Autocert,
 					AutocertDir: sandboxCfg.PortExposure.TLS.AutocertDir,
 				}
-				proxyCfg.CORS = sandbox.PortExposureCORSConfig{
+				gatewayCfg.CORS = ingressgw.CORSConfig{
 					Enabled:        sandboxCfg.PortExposure.CORS.Enabled,
 					AllowedOrigins: sandboxCfg.PortExposure.CORS.AllowedOrigins,
 					AllowedMethods: sandboxCfg.PortExposure.CORS.AllowedMethods,
 					AllowedHeaders: sandboxCfg.PortExposure.CORS.AllowedHeaders,
 					MaxAgeSecs:     sandboxCfg.PortExposure.CORS.MaxAgeSecs,
 				}
-				proxyCfg.RequestTimeoutSecs = sandboxCfg.PortExposure.RequestTimeoutSecs
-				proxyCfg.MaxRequestBodyMB = sandboxCfg.PortExposure.MaxRequestBodyMB
+				gatewayCfg.RequestTimeoutSecs = sandboxCfg.PortExposure.RequestTimeoutSecs
+				gatewayCfg.MaxRequestBodyMB = sandboxCfg.PortExposure.MaxRequestBodyMB
 			}
 
-			sandboxProxy := sandbox.NewSandboxProxy(sandboxMgr, proxyCfg)
-			globalSandboxProxyShutdown = sandboxProxy.Shutdown
+			// Build lookup adapter
+			lookup := ingressgw.NewSimpleLookup(
+				sandboxMgr.LookupPortMapping,
+				sandboxMgr.LookupPortMappingByPort,
+			)
 
-			// Extract port from listen address for URL construction
-			listenPort := ""
-			if _, p, err := net.SplitHostPort(proxyCfg.ListenAddr); err == nil {
-				listenPort = p
+			// Webhook handler (reuses existing WebhookRouter on the gateway)
+			var webhookHandler http.Handler
+			if agentsDB != nil {
+				webhookHandler = sandbox.NewWebhookRouter(sandboxMgr)
 			}
-			agentsServer.SetPortExposureConfig(proxyCfg.BaseDomain, proxyCfg.TLS.Enabled, listenPort)
 
-			go func() {
-				if err := sandboxProxy.Start(); err != nil && err != http.ErrServerClosed {
-					logger.WithError(err).Error("sandbox_proxy: server failed")
+			gw, err := ingressgw.New(gatewayCfg, lookup, webhookHandler, nil)
+			if err != nil {
+				logger.WithError(err).Error("gateway: failed to create")
+			} else {
+				globalSandboxProxyShutdown = gw.Shutdown
+
+				// Extract port from listen address for URL construction
+				listenPort := ""
+				if _, p, err := net.SplitHostPort(gatewayCfg.ListenAddr); err == nil {
+					listenPort = p
 				}
-			}()
+				agentsServer.SetPortExposureConfig(gatewayCfg.BaseDomain, gatewayCfg.TLS.Enabled, listenPort)
+
+				go func() {
+					if err := gw.Start(); err != nil && err != http.ErrServerClosed {
+						logger.WithError(err).Error("gateway: server failed")
+					}
+				}()
+			}
 		}
 
 		// Start cron scheduler if DB is available
 		if agentsDB != nil {
 			sandboxCronScheduler = sandbox.NewCronScheduler(sandboxMgr, 10*time.Second)
-		}
-
-		// Mount webhook router
-		if agentsDB != nil {
-			webhookRouter := sandbox.NewWebhookRouter(sandboxMgr)
-			router.PathPrefix("/wh/").Handler(webhookRouter)
 		}
 	}
 

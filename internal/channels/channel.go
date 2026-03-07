@@ -41,6 +41,7 @@ type InboundMessage struct {
 	Platform        Platform
 	ChannelConfigID string
 	AgentID         string
+	TrooperID     string // Set when routed to a trooper instead of an agent
 	TenantID        string
 
 	// Platform identifiers

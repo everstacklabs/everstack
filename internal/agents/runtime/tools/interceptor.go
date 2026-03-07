@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
@@ -69,8 +70,22 @@ func (ti *ToolInterceptor) ExecuteSyntheticTool(ctx context.Context, name string
 
 	var args map[string]interface{}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return "", fmt.Errorf("failed to parse tool arguments: %w", err)
+		// Attempt JSON repair for truncated output (e.g. LLM hit max_tokens mid-tool-call)
+		repaired := repairJSON(argsJSON)
+		if repaired != argsJSON {
+			if err2 := json.Unmarshal([]byte(repaired), &args); err2 == nil {
+				logger.WithFields("tool", name).Warn("interceptor: repaired truncated JSON tool arguments")
+				goto parsed
+			}
+		}
+		// Return an instructive error so the LLM can self-correct
+		truncated := argsJSON
+		if len(truncated) > 200 {
+			truncated = truncated[:200] + "..."
+		}
+		return "", fmt.Errorf("failed to parse tool arguments (malformed JSON — your output was likely truncated). Please retry the tool call with valid, complete JSON. Truncated input was: %s", truncated)
 	}
+parsed:
 
 	logger.WithFields("tool", name).Debug("executing synthetic tool")
 
@@ -80,6 +95,75 @@ func (ti *ToolInterceptor) ExecuteSyntheticTool(ctx context.Context, name string
 	}
 
 	return result, nil
+}
+
+// repairJSON attempts to fix common JSON truncation patterns caused by the LLM
+// hitting its output token limit mid-generation. It handles:
+// - Unclosed strings (missing closing quote)
+// - Unclosed objects/arrays (missing closing braces/brackets)
+// - Trailing commas before closing delimiters
+func repairJSON(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+
+	// If it already parses, no repair needed
+	if json.Valid([]byte(s)) {
+		return s
+	}
+
+	// Track open delimiters
+	inString := false
+	escaped := false
+	var stack []byte
+
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if c == '\\' && inString {
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			inString = !inString
+			continue
+		}
+		if inString {
+			continue
+		}
+		switch c {
+		case '{':
+			stack = append(stack, '}')
+		case '[':
+			stack = append(stack, ']')
+		case '}', ']':
+			if len(stack) > 0 && stack[len(stack)-1] == c {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+
+	// If we're inside a string, close it
+	if inString {
+		s += `"`
+	}
+
+	// Remove trailing comma before we close delimiters
+	trimmed := strings.TrimRight(s, " \t\n\r")
+	if len(trimmed) > 0 && trimmed[len(trimmed)-1] == ',' {
+		s = trimmed[:len(trimmed)-1]
+	}
+
+	// Close any unclosed delimiters in reverse order
+	for i := len(stack) - 1; i >= 0; i-- {
+		s += string(stack[i])
+	}
+
+	return s
 }
 
 // BuildToolDefinitions returns tool definitions including synthetic tools.

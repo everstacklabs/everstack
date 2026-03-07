@@ -283,7 +283,7 @@ func (h *ParallelTasksHandler) runChild(
 
 	childConfig := agentrt.LoopConfig{
 		MaxIterations:       25,
-		MaxToolCallsPerTurn: 50,
+		MaxToolCallsPerTurn: 0, // unlimited
 		MaxHistoryMessages:  100,
 		EnableStreaming:      false,
 		TurnTimeout:         h.Tracker.Config.ChildTimeout,

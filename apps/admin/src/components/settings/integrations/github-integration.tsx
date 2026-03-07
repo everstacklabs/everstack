@@ -91,7 +91,7 @@ export function GitHubIntegration({
     const autoLinkAttemptedRef = useRef<Set<number>>(new Set())
 
     const organizationId = session?.user?.organizations?.[0]?.id
-    const enabledBy = session?.user?.user?.name || session?.user?.user?.email || 'Workspace admin'
+    const enabledBy = session?.user?.user?.name || session?.user?.user?.email || 'Trooper admin'
     const connectedDate = formatDate(installations?.[0]?.createdAt)
     const effectiveStatus: IntegrationStatus = installations?.length ? 'live' : status
 

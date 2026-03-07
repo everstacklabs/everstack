@@ -1,12 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
-import { OverviewTab, InstancesTab, ShellTab, LogsTab, MetricsTab, EventsTab, PortsTab, CronsTab, WebhooksTab, SandboxProvider } from '@/components/deployments/sandbox'
+import { OverviewTab, InstancesTab, ShellTab, LogsTab, MetricsTab, EventsTab, PortsTab, CronsTab, WebhooksTab, NetworkTab, SandboxProvider } from '@/components/deployments/sandbox'
 
 const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
 
 const sandboxSearchSchema = z.object({
-    tab: z.enum(['overview', 'instances', 'shell', 'logs', 'metrics', 'events', 'ports', 'crons', 'webhooks']).optional().default('overview'),
+    tab: z.enum(['overview', 'instances', 'shell', 'logs', 'metrics', 'events', 'ports', 'crons', 'webhooks', 'network']).optional().default('overview'),
     sessionId: z.string().optional(),
     sandboxId: z.string().optional(),
 })
@@ -39,6 +39,7 @@ function SandboxPage() {
                             <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1" value="ports">Ports</TabsTrigger>
                             <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1" value="crons">Crons</TabsTrigger>
                             <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1" value="webhooks">Webhooks</TabsTrigger>
+                            <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1" value="network">Network</TabsTrigger>
                         </TabsList>
                     </div>
 
@@ -69,6 +70,9 @@ function SandboxPage() {
                         </TabsContent>
                         <TabsContent value="webhooks" className="h-full overflow-hidden flex flex-col">
                             <WebhooksTab />
+                        </TabsContent>
+                        <TabsContent value="network" className="h-full overflow-hidden flex flex-col">
+                            <NetworkTab />
                         </TabsContent>
                     </div>
                 </Tabs>

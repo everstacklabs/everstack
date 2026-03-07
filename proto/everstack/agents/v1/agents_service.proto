@@ -557,7 +557,7 @@ service AgentsService {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
-        value: {description: "Stop a running sandbox, preserving workspace snapshot"}
+        value: {description: "Stop a running sandbox, preserving trooper snapshot"}
       }
     };
     option (google.api.http) = {
@@ -570,7 +570,7 @@ service AgentsService {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
-        value: {description: "Revive a stopped sandbox from its workspace snapshot"}
+        value: {description: "Revive a stopped sandbox from its trooper snapshot"}
       }
     };
     option (google.api.http) = {
@@ -891,5 +891,168 @@ service AgentsService {
       }
     };
     option (google.api.http) = {get: "/v1/agent-triggers/{trigger_id}/executions"};
+  }
+
+  // ─── Troopers ─────────────────────────────────────────────────────
+
+  rpc CreateTrooper(CreateTrooperRequest) returns (CreateTrooperResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a new trooper"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/troopers"
+      body: "*"
+    };
+  }
+
+  rpc GetTrooper(GetTrooperRequest) returns (GetTrooperResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get trooper by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/troopers/{id}"};
+  }
+
+  rpc ListTroopers(ListTroopersRequest) returns (ListTroopersResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List all troopers for tenant"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/troopers"};
+  }
+
+  rpc UpdateTrooper(UpdateTrooperRequest) returns (UpdateTrooperResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Update trooper"}
+      }
+    };
+    option (google.api.http) = {
+      patch: "/v1/troopers/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteTrooper(DeleteTrooperRequest) returns (DeleteTrooperResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete trooper"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/troopers/{id}"};
+  }
+
+  rpc ProvisionTrooper(ProvisionTrooperRequest) returns (ProvisionTrooperResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Provision a trooper sandbox"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/troopers/{trooper_id}/provision"
+      body: "*"
+    };
+  }
+
+  rpc SleepTrooper(SleepTrooperRequest) returns (SleepTrooperResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Put trooper to sleep"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/troopers/{trooper_id}/sleep"
+      body: "*"
+    };
+  }
+
+  rpc WakeTrooper(WakeTrooperRequest) returns (WakeTrooperResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Wake a sleeping trooper"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/troopers/{trooper_id}/wake"
+      body: "*"
+    };
+  }
+
+  rpc CreateTrooperLink(CreateTrooperLinkRequest) returns (CreateTrooperLinkResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a link between trooper and another entity"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/troopers/{source_trooper_id}/links"
+      body: "*"
+    };
+  }
+
+  rpc ListTrooperLinks(ListTrooperLinksRequest) returns (ListTrooperLinksResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List links for a trooper"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/troopers/{trooper_id}/links"};
+  }
+
+  rpc DeleteTrooperLink(DeleteTrooperLinkRequest) returns (DeleteTrooperLinkResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete a trooper link"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/trooper-links/{link_id}"};
+  }
+
+  rpc BindChannelToTrooper(BindChannelToTrooperRequest) returns (BindChannelToTrooperResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Bind a channel to a trooper"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/troopers/{trooper_id}/channels"
+      body: "*"
+    };
+  }
+
+  rpc UnbindChannelFromTrooper(UnbindChannelFromTrooperRequest) returns (UnbindChannelFromTrooperResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Unbind a channel from a trooper"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/troopers/{trooper_id}/channels/{channel_config_id}"};
+  }
+
+  rpc ListTrooperChannelBindings(ListTrooperChannelBindingsRequest) returns (ListTrooperChannelBindingsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List channel bindings for a trooper"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/troopers/{trooper_id}/channels"};
   }
 }

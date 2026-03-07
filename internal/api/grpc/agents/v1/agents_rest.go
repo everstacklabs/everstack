@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/lib/pq"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -960,8 +962,8 @@ func (s *Server) handleListSandboxFiles(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// Enforce root allowlist: only /repo, /workspace, or subpaths thereof
-	allowedRoots := []string{"/repo", "/workspace"}
+	// Enforce root allowlist: only /repo, /trooper, or subpaths thereof
+	allowedRoots := []string{"/repo", "/trooper"}
 	allowed := false
 	for _, root := range allowedRoots {
 		if path == root || strings.HasPrefix(path, root+"/") {
@@ -973,7 +975,7 @@ func (s *Server) handleListSandboxFiles(w http.ResponseWriter, r *http.Request, 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": map[string]string{"code": "invalid_argument", "message": "path must be under /repo or /workspace"},
+			"error": map[string]string{"code": "invalid_argument", "message": "path must be under /repo or /trooper"},
 		})
 		return
 	}
@@ -1294,4 +1296,168 @@ func (s *Server) handleRegistrySearch(w http.ResponseWriter, r *http.Request, _ 
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
+}
+
+// ============================================================================
+// Gateway & Egress REST Handlers
+// ============================================================================
+
+func (s *Server) handleGetGatewayStatus(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	// Count active port mappings from DB
+	var activeRoutes int
+	if s.db != nil {
+		_ = s.db.GetContext(r.Context(), &activeRoutes,
+			`SELECT COUNT(*) FROM sandbox_port_mappings WHERE status = 'active'`)
+	}
+
+	resp := map[string]interface{}{
+		"listener_addr":           s.portExposureListenPort,
+		"base_domain":             s.portExposureBaseDomain,
+		"tls_enabled":             s.portExposureTLSEnabled,
+		"active_routes":           activeRoutes,
+		"session_routing_enabled": false,
+		"healthy":                 s.sandboxMgr != nil,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) handleListEgressEvents(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	tenantID, err := s.resolveTenantID(r.Context(), r.URL.Query().Get("tenant_id"))
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "invalid tenant"})
+		return
+	}
+
+	sandboxID := r.URL.Query().Get("sandbox_id")
+	action := r.URL.Query().Get("action")
+	limit := 100
+	if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 && l <= 500 {
+		limit = l
+	}
+	offset := 0
+	if o, err := strconv.Atoi(r.URL.Query().Get("offset")); err == nil && o >= 0 {
+		offset = o
+	}
+
+	if s.db == nil {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{"events": []interface{}{}, "total_count": 0})
+		return
+	}
+
+	// Build event type filter from action
+	var eventTypes []string
+	switch action {
+	case "allowed":
+		eventTypes = []string{"egress.allowed"}
+	case "blocked":
+		eventTypes = []string{"egress.blocked"}
+	default:
+		eventTypes = []string{"egress.allowed", "egress.blocked"}
+	}
+
+	q := `SELECT id, sandbox_id, session_id, tenant_id, event_type, message, metadata, created_at
+		FROM sandbox_events
+		WHERE tenant_id = $1 AND sandbox_id = $2 AND event_type = ANY($3)
+		ORDER BY created_at DESC
+		LIMIT $4 OFFSET $5`
+
+	type eventRow struct {
+		ID        string    `db:"id" json:"id"`
+		SandboxID string    `db:"sandbox_id" json:"sandbox_id"`
+		SessionID string    `db:"session_id" json:"session_id"`
+		TenantID  string    `db:"tenant_id" json:"tenant_id"`
+		EventType string    `db:"event_type" json:"event_type"`
+		Message   string    `db:"message" json:"message"`
+		Metadata  []byte    `db:"metadata" json:"-"`
+		CreatedAt time.Time `db:"created_at" json:"created_at"`
+	}
+
+	var rows []eventRow
+	if err := s.db.SelectContext(r.Context(), &rows, q, tenantID, sandboxID, pq.Array(eventTypes), limit, offset); err != nil {
+		logger.WithFields("error", err.Error()).Warn("handleListEgressEvents: query failed")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "query failed"})
+		return
+	}
+
+	// Count total
+	var total int
+	countQ := `SELECT COUNT(*) FROM sandbox_events WHERE tenant_id = $1 AND sandbox_id = $2 AND event_type = ANY($3)`
+	_ = s.db.GetContext(r.Context(), &total, countQ, tenantID, sandboxID, pq.Array(eventTypes))
+
+	type egressEvent struct {
+		ID        string `json:"id"`
+		SandboxID string `json:"sandbox_id"`
+		Domain    string `json:"domain"`
+		Action    string `json:"action"`
+		QueryType string `json:"query_type"`
+		CreatedAt string `json:"created_at"`
+	}
+
+	events := make([]egressEvent, 0, len(rows))
+	for _, row := range rows {
+		actionStr := "allowed"
+		if row.EventType == "egress.blocked" {
+			actionStr = "blocked"
+		}
+
+		domain := row.Message
+		queryType := "A"
+		if len(row.Metadata) > 0 {
+			var meta map[string]interface{}
+			if err := json.Unmarshal(row.Metadata, &meta); err == nil {
+				if d, ok := meta["domain"].(string); ok {
+					domain = d
+				}
+				if qt, ok := meta["query_type"].(string); ok {
+					queryType = qt
+				}
+			}
+		}
+
+		events = append(events, egressEvent{
+			ID:        fmt.Sprintf("%v", row.ID),
+			SandboxID: row.SandboxID,
+			Domain:    domain,
+			Action:    actionStr,
+			QueryType: queryType,
+			CreatedAt: row.CreatedAt.Format(time.RFC3339),
+		})
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"events":      events,
+		"total_count": total,
+	})
+}
+
+func (s *Server) handleGetEgressPolicy(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	sandboxID := r.URL.Query().Get("sandbox_id")
+
+	mode := "allow"
+	var allowedHosts []string
+
+	if s.sandboxMgr != nil && sandboxID != "" {
+		if inst, ok := s.sandboxMgr.GetInstance(sandboxID); ok && inst != nil {
+			mode = string(inst.Config.NetworkMode)
+			allowedHosts = inst.Config.AllowedHosts
+		}
+	}
+
+	if allowedHosts == nil {
+		allowedHosts = []string{}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"mode":          mode,
+		"allowed_hosts": allowedHosts,
+	})
 }

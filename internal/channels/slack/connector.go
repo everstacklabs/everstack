@@ -408,7 +408,7 @@ func (c *Connector) handleMessage(ctx context.Context, ev *slackevents.MessageEv
 }
 
 // ListPlatformChannels implements channels.ChannelLister.
-// Uses conversations.list API (channels:read scope) to list workspace channels.
+// Uses conversations.list API (channels:read scope) to list trooper channels.
 func (c *Connector) ListPlatformChannels(ctx context.Context) ([]channels.PlatformChannel, error) {
 	if c.Status() != channels.StatusConnected {
 		return nil, fmt.Errorf("slack: connector not connected")

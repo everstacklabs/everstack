@@ -20,8 +20,6 @@ export interface ToolResultCacheEntry {
 
 interface SessionEntry {
   events: AgentStreamEvent[]
-  /** Set of dedup keys for events already in the events array. Prevents replay duplication. */
-  seenEvents: Set<string>
   toolResultsCache: Record<string, ToolResultCacheEntry>
   exposedURLs: Record<number, string>
   isStreaming: boolean
@@ -35,6 +33,9 @@ interface SessionEntry {
   sttRecording: boolean
   selectedVoiceProfileId: string | null
 }
+
+/** Mutable dedup Sets stored outside Zustand to avoid O(N) cloning per event. */
+const seenEventsMap = new Map<string, Set<string>>()
 
 /** Build a deduplication key for an event. High-frequency chunk events use a
  *  sequence-based key (type + toolCallId + truncated delta) since they lack
@@ -81,12 +82,27 @@ interface AgentSessionState {
   getActiveSessionIds: () => string[]
   toggleTTS: (sessionId: string) => void
   setVoiceProfile: (sessionId: string, profileId: string | null) => void
+
+  /** Create a new trooper session and stream SSE events. Returns the new session ID. */
+  startTrooperSession: (
+    trooperId: string,
+    tenantId: string,
+    userInput: string,
+    queryClient: QueryClient,
+    onSessionResolved?: (sessionId: string) => void,
+  ) => Promise<string | null>
+  /** Send a follow-up message to an existing trooper session. */
+  runTrooperTurn: (
+    sessionId: string,
+    tenantId: string,
+    userInput: string,
+    queryClient: QueryClient,
+  ) => Promise<void>
 }
 
 function createDefaultEntry(): SessionEntry {
   return {
     events: [],
-    seenEvents: new Set(),
     toolResultsCache: {},
     exposedURLs: {},
     isStreaming: false,
@@ -109,16 +125,21 @@ function ensureEntry(
   return { ...sessions, [id]: createDefaultEntry() }
 }
 
-/** Append an event to the entry, skipping duplicates and pruning if needed. Returns a new entry (immutable). */
-function appendEvent(entry: SessionEntry, event: AgentStreamEvent): SessionEntry {
+/** Append an event to the entry, skipping duplicates and pruning if needed. Returns a new entry (immutable).
+ *  Dedup Set is stored in the module-level seenEventsMap to avoid cloning it into every Zustand snapshot. */
+function appendEvent(sessionId: string, entry: SessionEntry, event: AgentStreamEvent): SessionEntry {
   const key = eventDedupeKey(event)
-  if (entry.seenEvents.has(key)) {
+  let seen = seenEventsMap.get(sessionId)
+  if (!seen) {
+    seen = new Set()
+    seenEventsMap.set(sessionId, seen)
+  }
+  if (seen.has(key)) {
     return entry // duplicate — skip
   }
-  const newSeen = new Set(entry.seenEvents)
-  newSeen.add(key)
+  seen.add(key)
   const newEvents = pruneEvents([...entry.events, event])
-  return { ...entry, seenEvents: newSeen, events: newEvents }
+  return { ...entry, events: newEvents }
 }
 
 /** Prune events to MAX_EVENTS_PER_SESSION, dropping older llm.chunk events first. */
@@ -154,6 +175,64 @@ function pruneEvents(events: AgentStreamEvent[]): AgentStreamEvent[] {
     }
   }
   return result
+}
+
+/** Batches rapid SSE events into a single Zustand set() call per microtask.
+ *  Reduces store updates from N events/sec to ~1 batched update per frame. */
+function createEventBatcher(
+  sessionId: string,
+  set: (fn: (s: AgentSessionState) => Partial<AgentSessionState>) => void,
+) {
+  let pending: AgentStreamEvent[] = []
+  let scheduled = false
+
+  return (event: AgentStreamEvent) => {
+    pending.push(event)
+    if (scheduled) return
+    scheduled = true
+    queueMicrotask(() => {
+      const batch = pending
+      pending = []
+      scheduled = false
+
+      set((s) => {
+        let entry = s.sessions[sessionId] ?? createDefaultEntry()
+        let changed = false
+        let exposedURLs = entry.exposedURLs
+
+        for (const evt of batch) {
+          const updated = appendEvent(sessionId, entry, evt)
+          if (updated !== entry) {
+            entry = updated
+            changed = true
+            if (
+              evt.type === 'sandbox.port.expose' &&
+              evt.data?.url &&
+              evt.data?.port
+            ) {
+              exposedURLs = {
+                ...exposedURLs,
+                [evt.data.port as number]: evt.data.url as string,
+              }
+            }
+          }
+        }
+
+        if (!changed) return s
+
+        return {
+          sessions: {
+            ...s.sessions,
+            [sessionId]: {
+              ...entry,
+              exposedURLs,
+              lastActiveAt: Date.now(),
+            },
+          },
+        }
+      })
+    })
+  }
 }
 
 // SessionStatus.RUNNING from the proto enum
@@ -312,37 +391,13 @@ export const useAgentSessionStore = create<AgentSessionState>()(
               },
             }))
 
+            const batchEvent = createEventBatcher(sessionId, set)
             await consumeSSEStream(
               response,
               (event) => {
                 const current = get().sessions[sessionId]
                 if (current?.subscribeAbort !== controller) return
-                set((s) => {
-                  const entry = s.sessions[sessionId] ?? createDefaultEntry()
-                  const updated = appendEvent(entry, event)
-                  if (updated === entry) return s // duplicate, no state change
-                  let exposedURLs = updated.exposedURLs
-                  if (
-                    event.type === 'sandbox.port.expose' &&
-                    event.data?.url &&
-                    event.data?.port
-                  ) {
-                    exposedURLs = {
-                      ...exposedURLs,
-                      [event.data.port as number]: event.data.url as string,
-                    }
-                  }
-                  return {
-                    sessions: {
-                      ...s.sessions,
-                      [sessionId]: {
-                        ...updated,
-                        exposedURLs,
-                        lastActiveAt: Date.now(),
-                      },
-                    },
-                  }
-                })
+                batchEvent(event)
               },
               controller.signal,
               'subscribe',
@@ -407,7 +462,49 @@ export const useAgentSessionStore = create<AgentSessionState>()(
 
         const turnController = new AbortController()
 
-        // Clear events and start streaming
+        // Preserve existing events — never wipe history.
+        // Reset dedup set so new turn events are not filtered as duplicates.
+        seenEventsMap.delete(sessionId)
+
+        // Compute the next turn number from existing events
+        const existingEvents = existing?.events ?? []
+        let maxTurn = 0
+        for (const e of existingEvents) {
+          if (e.turnNumber > maxTurn) maxTurn = e.turnNumber
+        }
+        const nextTurn = maxTurn + 1
+
+        // Inject a synthetic turn.start event with the user's input immediately,
+        // so it's visible in the timeline even if the backend never responds.
+        const syntheticTurnStart: AgentStreamEvent = {
+          type: 'turn.start',
+          sessionId,
+          turnNumber: nextTurn,
+          textDelta: '',
+          toolCallId: '',
+          toolName: '',
+          toolArgs: '',
+          toolResult: '',
+          toolSuccess: false,
+          toolDurationMs: 0,
+          finishReason: '',
+          error: '',
+          promptTokens: 0,
+          completionTokens: 0,
+          totalTokens: 0,
+          reviewId: '',
+          approvalAction: '',
+          pendingToolCalls: [],
+          sandboxId: '',
+          sandboxExitCode: 0,
+          sandboxDurationMs: 0,
+          fallbackFromModel: '',
+          fallbackToModel: '',
+          fallbackAttempt: 0,
+          userInputId: '',
+          data: { user_input: userInput },
+        }
+
         set((s) => {
           const sessions = ensureEntry(s.sessions, sessionId)
           return {
@@ -415,8 +512,7 @@ export const useAgentSessionStore = create<AgentSessionState>()(
               ...sessions,
               [sessionId]: {
                 ...sessions[sessionId],
-                events: [],
-                seenEvents: new Set(),
+                events: [...existingEvents, syntheticTurnStart],
                 isStreaming: true,
                 subscribeAbort: null,
                 turnAbort: turnController,
@@ -444,15 +540,23 @@ export const useAgentSessionStore = create<AgentSessionState>()(
           })
 
           if (!response.ok || !response.body) {
+            const statusText = response.statusText || `HTTP ${response.status}`
             console.error(
               '[agent-session-store] Bad response:',
               response.status,
             )
+            // Inject error event so the user sees what went wrong
+            const errorEvent: AgentStreamEvent = {
+              ...syntheticTurnStart,
+              type: 'session.error',
+              error: `Request failed: ${statusText}`,
+            }
             set((s) => ({
               sessions: {
                 ...s.sessions,
                 [sessionId]: {
                   ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                  events: [...(s.sessions[sessionId]?.events ?? []), errorEvent],
                   isStreaming: false,
                   turnAbort: null,
                 },
@@ -461,37 +565,13 @@ export const useAgentSessionStore = create<AgentSessionState>()(
             return
           }
 
+          const batchEvent = createEventBatcher(sessionId, set)
           await consumeSSEStream(
             response,
             (event) => {
               const current = get().sessions[sessionId]
               if (current?.turnAbort !== turnController) return
-              set((s) => {
-                const entry = s.sessions[sessionId] ?? createDefaultEntry()
-                const updated = appendEvent(entry, event)
-                if (updated === entry) return s // duplicate, no state change
-                let exposedURLs = updated.exposedURLs
-                if (
-                  event.type === 'sandbox.port.expose' &&
-                  event.data?.url &&
-                  event.data?.port
-                ) {
-                  exposedURLs = {
-                    ...exposedURLs,
-                    [event.data.port as number]: event.data.url as string,
-                  }
-                }
-                return {
-                  sessions: {
-                    ...s.sessions,
-                    [sessionId]: {
-                      ...updated,
-                      exposedURLs,
-                      lastActiveAt: Date.now(),
-                    },
-                  },
-                }
-              })
+              batchEvent(event)
             },
             turnController.signal,
             'startTurn',
@@ -499,6 +579,23 @@ export const useAgentSessionStore = create<AgentSessionState>()(
         } catch (err) {
           if ((err as Error).name !== 'AbortError') {
             console.error('[agent-session-store] startTurn error:', err)
+            // Inject error event for network failures
+            const errorEvent: AgentStreamEvent = {
+              ...syntheticTurnStart,
+              type: 'session.error',
+              error: `Connection error: ${(err as Error).message}`,
+            }
+            set((s) => ({
+              sessions: {
+                ...s.sessions,
+                [sessionId]: {
+                  ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                  events: [...(s.sessions[sessionId]?.events ?? []), errorEvent],
+                  isStreaming: false,
+                  turnAbort: null,
+                },
+              },
+            }))
           }
         } finally {
           const entry = get().sessions[sessionId]
@@ -572,13 +669,14 @@ export const useAgentSessionStore = create<AgentSessionState>()(
       },
 
       clearEvents: (sessionId) => {
+        seenEventsMap.delete(sessionId)
         set((s) => {
           const entry = s.sessions[sessionId]
           if (!entry) return s
           return {
             sessions: {
               ...s.sessions,
-              [sessionId]: { ...entry, events: [], seenEvents: new Set() },
+              [sessionId]: { ...entry, events: [] },
             },
           }
         })
@@ -601,6 +699,7 @@ export const useAgentSessionStore = create<AgentSessionState>()(
       },
 
       removeSession: (sessionId) => {
+        seenEventsMap.delete(sessionId)
         set((s) => {
           const entry = s.sessions[sessionId]
           if (entry) {
@@ -641,6 +740,232 @@ export const useAgentSessionStore = create<AgentSessionState>()(
             },
           }
         })
+      },
+
+      startTrooperSession: async (trooperId, tenantId, userInput, queryClient, onSessionResolved) => {
+        const { createTrooperSessionStream } = await import('@/server/troopers')
+        const turnController = new AbortController()
+
+        // We'll use a temp session ID until we parse it from SSE
+        const tempId = `ws-pending-${trooperId}`
+        seenEventsMap.delete(tempId)
+        set((s) => ({
+          sessions: {
+            ...ensureEntry(s.sessions, tempId),
+            [tempId]: {
+              ...createDefaultEntry(),
+              isStreaming: true,
+              turnAbort: turnController,
+              lastActiveAt: Date.now(),
+            },
+          },
+        }))
+
+        let resolvedSessionId: string | null = null
+
+        try {
+          const response = await createTrooperSessionStream(tenantId, trooperId, userInput)
+          if (!response.ok || !response.body) {
+            console.error('[agent-session-store] trooper session bad response:', response.status)
+            set((s) => {
+              const { [tempId]: _, ...rest } = s.sessions
+              return { sessions: rest }
+            })
+            return null
+          }
+
+          let activeBatcher = createEventBatcher(tempId, set)
+          await consumeSSEStream(
+            response,
+            (event) => {
+              // Extract session ID from session.start event
+              if (event.type === 'session.start' && event.sessionId) {
+                resolvedSessionId = event.sessionId
+                // Migrate temp entry to real session ID
+                set((s) => {
+                  const entry = s.sessions[tempId]
+                  if (!entry) return s
+                  const { [tempId]: _, ...rest } = s.sessions
+                  seenEventsMap.set(resolvedSessionId!, seenEventsMap.get(tempId) ?? new Set())
+                  seenEventsMap.delete(tempId)
+                  return { sessions: { ...rest, [resolvedSessionId!]: entry } }
+                })
+                // Switch batcher to target the real session ID
+                activeBatcher = createEventBatcher(resolvedSessionId, set)
+                // Notify caller immediately so UI can mount SessionTimeline
+                // while streaming is still in progress.
+                onSessionResolved?.(resolvedSessionId)
+              }
+              activeBatcher(event)
+            },
+            turnController.signal,
+            'startTrooperSession',
+          )
+        } catch (err) {
+          if ((err as Error).name !== 'AbortError') {
+            console.error('[agent-session-store] startTrooperSession error:', err)
+          }
+        } finally {
+          const finalId = resolvedSessionId ?? tempId
+          set((s) => {
+            const entry = s.sessions[finalId]
+            if (!entry) return s
+            return {
+              sessions: {
+                ...s.sessions,
+                [finalId]: { ...entry, isStreaming: false, turnAbort: null },
+              },
+            }
+          })
+          // Clean up temp entry if still around
+          if (resolvedSessionId && resolvedSessionId !== tempId) {
+            set((s) => {
+              const { [tempId]: _, ...rest } = s.sessions
+              return { sessions: rest }
+            })
+          }
+          setTimeout(() => {
+            queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY })
+          }, 1000)
+        }
+        return resolvedSessionId
+      },
+
+      runTrooperTurn: async (sessionId, tenantId, userInput, queryClient) => {
+        if (!sessionId || !tenantId) return
+
+        const existing = get().sessions[sessionId]
+        existing?.subscribeAbort?.abort()
+
+        const turnController = new AbortController()
+        // Reset dedup set for new turn, but preserve existing events
+        seenEventsMap.delete(sessionId)
+
+        const existingEvents = existing?.events ?? []
+        let maxTurn = 0
+        for (const e of existingEvents) {
+          if (e.turnNumber > maxTurn) maxTurn = e.turnNumber
+        }
+        const nextTurn = maxTurn + 1
+
+        const syntheticTurnStart: AgentStreamEvent = {
+          type: 'turn.start',
+          sessionId,
+          turnNumber: nextTurn,
+          textDelta: '',
+          toolCallId: '',
+          toolName: '',
+          toolArgs: '',
+          toolResult: '',
+          toolSuccess: false,
+          toolDurationMs: 0,
+          finishReason: '',
+          error: '',
+          promptTokens: 0,
+          completionTokens: 0,
+          totalTokens: 0,
+          reviewId: '',
+          approvalAction: '',
+          pendingToolCalls: [],
+          sandboxId: '',
+          sandboxExitCode: 0,
+          sandboxDurationMs: 0,
+          fallbackFromModel: '',
+          fallbackToModel: '',
+          fallbackAttempt: 0,
+          userInputId: '',
+          data: { user_input: userInput },
+        }
+
+        set((s) => ({
+          sessions: {
+            ...ensureEntry(s.sessions, sessionId),
+            [sessionId]: {
+              ...(s.sessions[sessionId] ?? createDefaultEntry()),
+              events: [...existingEvents, syntheticTurnStart],
+              isStreaming: true,
+              subscribeAbort: null,
+              turnAbort: turnController,
+              stoppedByUser: false,
+              lastActiveAt: Date.now(),
+            },
+          },
+        }))
+
+        try {
+          const { steerTrooperSessionStream } = await import('@/server/troopers')
+          const response = await steerTrooperSessionStream(tenantId, sessionId, userInput)
+          if (!response.ok || !response.body) {
+            const statusText = response.statusText || `HTTP ${response.status}`
+            console.error('[agent-session-store] trooper steer bad response:', response.status)
+            const errorEvent: AgentStreamEvent = {
+              ...syntheticTurnStart,
+              type: 'session.error',
+              error: `Request failed: ${statusText}`,
+            }
+            set((s) => ({
+              sessions: {
+                ...s.sessions,
+                [sessionId]: {
+                  ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                  events: [...(s.sessions[sessionId]?.events ?? []), errorEvent],
+                  isStreaming: false,
+                  turnAbort: null,
+                },
+              },
+            }))
+            return
+          }
+
+          const batchEvent = createEventBatcher(sessionId, set)
+          await consumeSSEStream(
+            response,
+            (event) => {
+              const current = get().sessions[sessionId]
+              if (current?.turnAbort !== turnController) return
+              batchEvent(event)
+            },
+            turnController.signal,
+            'runTrooperTurn',
+          )
+        } catch (err) {
+          if ((err as Error).name !== 'AbortError') {
+            console.error('[agent-session-store] runTrooperTurn error:', err)
+            const errorEvent: AgentStreamEvent = {
+              ...syntheticTurnStart,
+              type: 'session.error',
+              error: `Connection error: ${(err as Error).message}`,
+            }
+            set((s) => ({
+              sessions: {
+                ...s.sessions,
+                [sessionId]: {
+                  ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                  events: [...(s.sessions[sessionId]?.events ?? []), errorEvent],
+                  isStreaming: false,
+                  turnAbort: null,
+                },
+              },
+            }))
+          }
+        } finally {
+          const entry = get().sessions[sessionId]
+          if (entry?.turnAbort !== turnController) return
+          set((s) => ({
+            sessions: {
+              ...s.sessions,
+              [sessionId]: {
+                ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                isStreaming: false,
+                turnAbort: null,
+                stoppedByUser: false,
+              },
+            },
+          }))
+          setTimeout(() => {
+            queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY })
+          }, 1000)
+        }
       },
     }),
     { name: 'agent-session-store' },

@@ -123,7 +123,11 @@ export function useCreateAgent(): UseMutationResult<CreateAgentResponse, Error, 
     return useMutation({
         mutationFn: (params) => createAgent({ ...params, tenantId: orgId }),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY })
+            // Delay to give the async CQRS projection time to persist
+            // the new agent to the read model before re-querying.
+            setTimeout(() => {
+                queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY })
+            }, 500)
         },
     })
 }
@@ -135,7 +139,9 @@ export function useUpdateAgent(): UseMutationResult<UpdateAgentResponse, Error, 
     return useMutation({
         mutationFn: (params) => updateAgent({ ...params, tenantId: orgId }),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY })
+            setTimeout(() => {
+                queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY })
+            }, 500)
         },
     })
 }
@@ -147,7 +153,9 @@ export function useDeleteAgent(): UseMutationResult<DeleteAgentResponse, Error, 
     return useMutation({
         mutationFn: (id) => deleteAgent(id, orgId),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY })
+            setTimeout(() => {
+                queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY })
+            }, 500)
         },
     })
 }

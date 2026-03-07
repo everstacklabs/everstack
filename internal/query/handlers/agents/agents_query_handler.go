@@ -45,7 +45,7 @@ type AgentDefinitionReadModel struct {
 type AgentSessionReadModel struct {
 	ID               string         `db:"id" json:"id"`
 	TenantID         string         `db:"tenant_id" json:"tenant_id"`
-	AgentID          string         `db:"agent_id" json:"agent_id"`
+	AgentID          sql.NullString `db:"agent_id" json:"agent_id"`
 	Status           string         `db:"status" json:"status"`
 	TurnCount        int32          `db:"turn_count" json:"turn_count"`
 	TotalTokens      int32          `db:"total_tokens" json:"total_tokens"`
@@ -59,6 +59,7 @@ type AgentSessionReadModel struct {
 	ChannelConfigID  sql.NullString `db:"channel_config_id" json:"channel_config_id"`
 	PlatformUserID   sql.NullString `db:"platform_user_id" json:"platform_user_id"`
 	PlatformUserName sql.NullString `db:"platform_user_name" json:"platform_user_name"`
+	TrooperID      sql.NullString `db:"trooper_id" json:"trooper_id"`
 }
 
 // AgentSessionTurnReadModel maps to agent_session_turns table.
@@ -169,11 +170,12 @@ func (q GetSessionByIDQuery) Validate() error {
 // ListSessionsQuery retrieves sessions with optional filters.
 type ListSessionsQuery struct {
 	query.BaseQuery
-	TenantID string  `json:"tenant_id"`
-	AgentID  *string `json:"agent_id,omitempty"`
-	Status   *string `json:"status,omitempty"`
-	QLimit   int     `json:"limit,omitempty"`
-	QOffset  int     `json:"offset,omitempty"`
+	TenantID    string  `json:"tenant_id"`
+	AgentID     *string `json:"agent_id,omitempty"`
+	TrooperID *string `json:"trooper_id,omitempty"`
+	Status      *string `json:"status,omitempty"`
+	QLimit      int     `json:"limit,omitempty"`
+	QOffset     int     `json:"offset,omitempty"`
 }
 
 func NewListSessionsQuery(tenantID string, agentID, status *string, limit, offset int) *ListSessionsQuery {
@@ -444,6 +446,12 @@ func (h *ListSessionsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	if qry.AgentID != nil {
 		queryStr += fmt.Sprintf(" AND agent_id = $%d", argIndex)
 		args = append(args, *qry.AgentID)
+		argIndex++
+	}
+
+	if qry.TrooperID != nil {
+		queryStr += fmt.Sprintf(" AND trooper_id = $%d", argIndex)
+		args = append(args, *qry.TrooperID)
 		argIndex++
 	}
 

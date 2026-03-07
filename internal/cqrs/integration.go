@@ -17,6 +17,7 @@ import (
 	lbHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/load_balancer"
 	modelsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/models"
 	storageHandler "github.com/everstacklabs/everstack/internal/commands/handlers/storage"
+	troopersHandler "github.com/everstacklabs/everstack/internal/commands/handlers/troopers"
 	usageHandler "github.com/everstacklabs/everstack/internal/commands/handlers/usage"
 	workflowsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/workflows"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -37,6 +38,7 @@ import (
 	storageQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/storage"
 	tracesQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	enhancedHandler "github.com/everstacklabs/everstack/internal/query/handlers/traces/enhanced"
+	troopersQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/troopers"
 	workflowsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/workflows"
 	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
 	"github.com/jmoiron/sqlx"
@@ -186,6 +188,7 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 		s.CommandBus.RegisterHandler(annotationsHandler.NewAnnotationsCommandHandler())
 		s.CommandBus.RegisterHandler(datasetsHandler.NewDatasetsCommandHandler())
 		s.CommandBus.RegisterHandler(datasetsHandler.NewEvalCommandHandler())
+		s.CommandBus.RegisterHandler(troopersHandler.NewTroopersCommandHandler())
 	}
 
 	// Register query handlers (only if we have a database connection)
@@ -249,6 +252,11 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			// Spawn tree query handlers
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewGetSpawnTreeQueryHandler(db))
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSpawnNodesQueryHandler(db))
+			// Trooper query handlers
+			s.QueryBus.RegisterHandler(troopersQueryHandler.NewTrooperByIDQueryHandler(db))
+			s.QueryBus.RegisterHandler(troopersQueryHandler.NewListTroopersQueryHandler(db))
+			s.QueryBus.RegisterHandler(troopersQueryHandler.NewListTrooperLinksQueryHandler(db))
+			s.QueryBus.RegisterHandler(troopersQueryHandler.NewListChannelBindingsQueryHandler(db))
 			// Version history reads from the events table which lives in the writer's DB
 			// (ClickHouse in hybrid mode, Postgres otherwise)
 			// Storage query handlers

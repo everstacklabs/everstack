@@ -39,6 +39,10 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 		prefix + "/tenant-id":  config.TenantID,
 		prefix + "/managed-by": "everstack",
 	}
+	if config.AgentID != "" {
+		labels[prefix+"/persistent"] = "true"
+		labels[prefix+"/agent-id"] = config.AgentID
+	}
 
 	annotations := map[string]string{
 		prefix + "/expires-at":     expiresAt.Format(time.RFC3339),
@@ -47,25 +51,34 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 	}
 
 	// Environment variables — set sensible defaults for package managers so
-	// global installs and caches land on the writable workspace tmpfs instead
+	// global installs and caches land on the writable trooper tmpfs instead
 	// of the read-only root filesystem.
 	var envVars []corev1.EnvVar
 	workDir := config.WorkDir
 	if workDir == "" {
-		workDir = "/workspace"
+		workDir = "/trooper"
 	}
 	envVars = append(envVars,
 		corev1.EnvVar{Name: "HOME", Value: workDir},
-		corev1.EnvVar{Name: "TMPDIR", Value: "/workspace/.tmp"},
-		corev1.EnvVar{Name: "NPM_CONFIG_PREFIX", Value: "/workspace/.npm-global"},
-		corev1.EnvVar{Name: "NPM_CONFIG_CACHE", Value: "/workspace/.npm-cache"},
-		corev1.EnvVar{Name: "PIP_TARGET", Value: "/workspace/.pip-packages"},
-		corev1.EnvVar{Name: "CARGO_HOME", Value: "/workspace/.cargo"},
-		corev1.EnvVar{Name: "GOPATH", Value: "/workspace/.go"},
-		corev1.EnvVar{Name: "PATH", Value: "/workspace/.npm-global/bin:/workspace/.pip-packages/bin:/workspace/.cargo/bin:/workspace/.go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
+		corev1.EnvVar{Name: "TMPDIR", Value: "/trooper/.tmp"},
+		corev1.EnvVar{Name: "NPM_CONFIG_PREFIX", Value: "/trooper/.npm-global"},
+		corev1.EnvVar{Name: "NPM_CONFIG_CACHE", Value: "/trooper/.npm-cache"},
+		corev1.EnvVar{Name: "PIP_TARGET", Value: "/trooper/.pip-packages"},
+		corev1.EnvVar{Name: "CARGO_HOME", Value: "/trooper/.cargo"},
+		corev1.EnvVar{Name: "GOPATH", Value: "/trooper/.go"},
+		corev1.EnvVar{Name: "PATH", Value: "/trooper/.npm-global/bin:/trooper/.pip-packages/bin:/trooper/.cargo/bin:/trooper/.go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
 	)
-	// User/template env vars override defaults (K8s uses last-wins for dupes)
+	// User/template env vars — skip keys already set by defaults above to
+	// avoid K8s "hides previous definition" warnings.
+	defaultKeys := map[string]bool{
+		"HOME": true, "TMPDIR": true, "NPM_CONFIG_PREFIX": true,
+		"NPM_CONFIG_CACHE": true, "PIP_TARGET": true, "CARGO_HOME": true,
+		"GOPATH": true, "PATH": true,
+	}
 	for k, v := range config.EnvVars {
+		if defaultKeys[k] {
+			continue
+		}
 		envVars = append(envVars, corev1.EnvVar{Name: k, Value: v})
 	}
 
@@ -149,7 +162,7 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 						},
 					},
 					VolumeMounts: []corev1.VolumeMount{
-						{Name: "workspace", MountPath: workDir},
+						{Name: "trooper", MountPath: workDir},
 						{Name: "tmp", MountPath: "/tmp"},
 						{Name: "run", MountPath: "/run"},
 					},
@@ -157,7 +170,7 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 			},
 			Volumes: []corev1.Volume{
 				{
-					Name: "workspace",
+					Name: "trooper",
 					VolumeSource: corev1.VolumeSource{
 						EmptyDir: &corev1.EmptyDirVolumeSource{
 							SizeLimit: &diskLimit,

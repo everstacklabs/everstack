@@ -254,6 +254,7 @@ message ListSessionsRequest {
   optional SessionStatus status = 3;
   optional int32 limit = 4;
   optional int32 offset = 5;
+  optional string trooper_id = 6;
 }
 
 message ListSessionsResponse {
@@ -483,6 +484,10 @@ message SandboxInstance {
 
   // SSH info (Phase 4)
   bool ssh_enabled = 40;
+
+  // Persistent trooper fields (Phase 5)
+  bool persistent = 50;
+  string agent_id = 51;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -1550,5 +1555,324 @@ message ListAgentTriggerExecutionsRequest {
 }
 message ListAgentTriggerExecutionsResponse {
   repeated AgentTriggerExecution executions = 1;
+  int32 total = 2;
+}
+
+// ─── Troopers ─────────────────────────────────────────────────────
+
+// TrooperStatus tracks the lifecycle of a trooper.
+enum TrooperStatus {
+  TROOPER_STATUS_UNSPECIFIED = 0;
+  TROOPER_STATUS_CREATED = 1;
+  TROOPER_STATUS_PROVISIONING = 2;
+  TROOPER_STATUS_RUNNING = 3;
+  TROOPER_STATUS_SLEEPING = 4;
+  TROOPER_STATUS_WAKING = 5;
+  TROOPER_STATUS_FAILED = 6;
+  TROOPER_STATUS_TERMINATED = 7;
+}
+
+// TrooperLinkType describes the relationship between linked entities.
+enum TrooperLinkType {
+  TROOPER_LINK_TYPE_UNSPECIFIED = 0;
+  TROOPER_LINK_TYPE_COLLABORATOR = 1;
+  TROOPER_LINK_TYPE_SUPERVISOR = 2;
+  TROOPER_LINK_TYPE_SUBORDINATE = 3;
+  TROOPER_LINK_TYPE_PEER = 4;
+}
+
+// TrooperLinkProtocol describes how linked entities communicate.
+enum TrooperLinkProtocol {
+  TROOPER_LINK_PROTOCOL_UNSPECIFIED = 0;
+  TROOPER_LINK_PROTOCOL_INTERNAL = 1;
+  TROOPER_LINK_PROTOCOL_CHANNEL = 2;
+  TROOPER_LINK_PROTOCOL_WEBHOOK = 3;
+}
+
+// TrooperLinkStatus tracks whether a link is active.
+enum TrooperLinkStatus {
+  TROOPER_LINK_STATUS_UNSPECIFIED = 0;
+  TROOPER_LINK_STATUS_ACTIVE = 1;
+  TROOPER_LINK_STATUS_PAUSED = 2;
+  TROOPER_LINK_STATUS_REVOKED = 3;
+}
+
+// TrooperIdentity holds the identity markdown files for a trooper.
+message TrooperIdentity {
+  string soul_md = 1;
+  string identity_md = 2;
+  string user_md = 3;
+  string role_md = 4;
+}
+
+// TrooperSandboxConfig holds sandbox resource configuration.
+message TrooperSandboxConfig {
+  string image = 1;
+  double cpu_limit = 2;
+  int64 memory_mb = 3;
+  int64 disk_mb = 4;
+  int32 timeout_seconds = 5;
+  string network_mode = 6;
+  repeated string allowed_hosts = 7;
+  map<string, string> env_vars = 8;
+  bool ssh_enabled = 9;
+  string git_repo_url = 10;
+  string git_branch = 11;
+}
+
+// TrooperDatabaseConfig holds paths for trooper-local databases.
+message TrooperDatabaseConfig {
+  string sqlite_path = 1;
+  string lancedb_path = 2;
+  string redb_path = 3;
+}
+
+// TrooperWorkersConfig holds worker pool settings.
+message TrooperWorkersConfig {
+  int32 max_concurrent_workers = 1;
+  google.protobuf.Struct pool_config = 2;
+}
+
+// Trooper is a first-class intelligent agent environment.
+message Trooper {
+  string id = 1;
+  string tenant_id = 2;
+  string name = 3;
+  string description = 4;
+  TrooperStatus status = 5;
+
+  // Embedded agent config
+  string model = 6;
+  string system_prompt = 7;
+  repeated string tools = 8;
+  google.protobuf.Struct agent_config = 9;
+  int32 max_turns = 10;
+  int32 max_tool_calls_per_turn = 11;
+  optional int32 max_steps = 12;
+
+  // Identity
+  TrooperIdentity identity = 13;
+
+  // Sandbox
+  TrooperSandboxConfig sandbox = 14;
+  string sandbox_id = 15;
+
+  // Databases
+  TrooperDatabaseConfig databases = 16;
+
+  // Workers
+  TrooperWorkersConfig workers = 17;
+
+  // Display
+  optional string color = 18;
+  optional string icon = 19;
+
+  google.protobuf.Timestamp created_at = 20;
+  google.protobuf.Timestamp updated_at = 21;
+}
+
+// TrooperLink represents a connection between a trooper and another entity.
+message TrooperLink {
+  string id = 1;
+  string tenant_id = 2;
+  string source_trooper_id = 3;
+  string target_type = 4;
+  string target_id = 5;
+  string target_name = 6;
+  TrooperLinkType link_type = 7;
+  TrooperLinkProtocol protocol = 8;
+  TrooperLinkStatus status = 9;
+  google.protobuf.Struct config = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+}
+
+// TrooperChannelBinding represents a channel bound to a trooper.
+message TrooperChannelBinding {
+  string id = 1;
+  string trooper_id = 2;
+  string channel_config_id = 3;
+  bool enabled = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
+// --- Trooper CRUD ---
+
+message CreateTrooperRequest {
+  string tenant_id = 1;
+  string name = 2;
+  optional string description = 3;
+  string model = 4;
+  optional string system_prompt = 5;
+  repeated string tools = 6;
+  optional google.protobuf.Struct agent_config = 7;
+  optional int32 max_turns = 8;
+  optional int32 max_tool_calls_per_turn = 9;
+  optional int32 max_steps = 10;
+  TrooperIdentity identity = 11;
+  TrooperSandboxConfig sandbox = 12;
+  TrooperDatabaseConfig databases = 13;
+  TrooperWorkersConfig workers = 14;
+  optional string color = 15;
+  optional string icon = 16;
+  bool auto_provision = 17;
+}
+
+message CreateTrooperResponse {
+  Trooper trooper = 1;
+}
+
+message GetTrooperRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message GetTrooperResponse {
+  Trooper trooper = 1;
+}
+
+message ListTroopersRequest {
+  string tenant_id = 1;
+  optional TrooperStatus status = 2;
+  optional int32 limit = 3;
+  optional int32 offset = 4;
+}
+
+message ListTroopersResponse {
+  repeated Trooper troopers = 1;
+  int32 total = 2;
+}
+
+message UpdateTrooperRequest {
+  string tenant_id = 1;
+  string id = 2;
+  optional string name = 3;
+  optional string description = 4;
+  optional string model = 5;
+  optional string system_prompt = 6;
+  repeated string tools = 7;
+  optional google.protobuf.Struct agent_config = 8;
+  optional int32 max_turns = 9;
+  optional int32 max_tool_calls_per_turn = 10;
+  optional int32 max_steps = 11;
+  TrooperIdentity identity = 12;
+  TrooperSandboxConfig sandbox = 13;
+  TrooperDatabaseConfig databases = 14;
+  TrooperWorkersConfig workers = 15;
+  optional string color = 16;
+  optional string icon = 17;
+}
+
+message UpdateTrooperResponse {
+  Trooper trooper = 1;
+}
+
+message DeleteTrooperRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message DeleteTrooperResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// --- Trooper Lifecycle ---
+
+message ProvisionTrooperRequest {
+  string tenant_id = 1;
+  string trooper_id = 2;
+}
+
+message ProvisionTrooperResponse {
+  Trooper trooper = 1;
+}
+
+message SleepTrooperRequest {
+  string tenant_id = 1;
+  string trooper_id = 2;
+}
+
+message SleepTrooperResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message WakeTrooperRequest {
+  string tenant_id = 1;
+  string trooper_id = 2;
+}
+
+message WakeTrooperResponse {
+  Trooper trooper = 1;
+}
+
+// --- Trooper Links ---
+
+message CreateTrooperLinkRequest {
+  string tenant_id = 1;
+  string source_trooper_id = 2;
+  string target_type = 3;
+  string target_id = 4;
+  optional string target_name = 5;
+  TrooperLinkType link_type = 6;
+  TrooperLinkProtocol protocol = 7;
+  optional google.protobuf.Struct config = 8;
+}
+
+message CreateTrooperLinkResponse {
+  TrooperLink link = 1;
+}
+
+message ListTrooperLinksRequest {
+  string tenant_id = 1;
+  string trooper_id = 2;
+}
+
+message ListTrooperLinksResponse {
+  repeated TrooperLink links = 1;
+  int32 total = 2;
+}
+
+message DeleteTrooperLinkRequest {
+  string tenant_id = 1;
+  string link_id = 2;
+}
+
+message DeleteTrooperLinkResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// --- Trooper Channel Bindings ---
+
+message BindChannelToTrooperRequest {
+  string tenant_id = 1;
+  string trooper_id = 2;
+  string channel_config_id = 3;
+}
+
+message BindChannelToTrooperResponse {
+  TrooperChannelBinding binding = 1;
+}
+
+message UnbindChannelFromTrooperRequest {
+  string tenant_id = 1;
+  string trooper_id = 2;
+  string channel_config_id = 3;
+}
+
+message UnbindChannelFromTrooperResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message ListTrooperChannelBindingsRequest {
+  string tenant_id = 1;
+  string trooper_id = 2;
+}
+
+message ListTrooperChannelBindingsResponse {
+  repeated TrooperChannelBinding bindings = 1;
   int32 total = 2;
 }

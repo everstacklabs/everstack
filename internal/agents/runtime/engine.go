@@ -113,7 +113,9 @@ func (e *Engine) ExecuteTurn(ctx context.Context, input *TurnInput) (*TurnResult
 	})
 
 	// Build sampling params from agent config
-	sampling := gw.SamplingParams{}
+	sampling := gw.SamplingParams{
+		MaxTokens: 16384, // Default for agent calls — avoids truncated tool call JSON with providers that require max_tokens (e.g. Anthropic defaults to 8192)
+	}
 	if input.Config != nil {
 		if temp, ok := input.Config["temperature"].(float64); ok {
 			sampling.Temperature = temp
@@ -224,7 +226,9 @@ func (e *Engine) ExecuteTurnWithToolLoop(ctx context.Context, input *TurnInput) 
 	start := time.Now()
 
 	// Build sampling params from agent config
-	sampling := gw.SamplingParams{}
+	sampling := gw.SamplingParams{
+		MaxTokens: 16384, // Default for agent calls — avoids truncated tool call JSON with providers that require max_tokens (e.g. Anthropic defaults to 8192)
+	}
 	if input.Config != nil {
 		if temp, ok := input.Config["temperature"].(float64); ok {
 			sampling.Temperature = temp
@@ -271,7 +275,8 @@ func (e *Engine) ExecuteTurnWithToolLoop(ctx context.Context, input *TurnInput) 
 	}
 
 	// Determine loop limits from agent config.
-	maxToolCallsPerTurn := int32(10)
+	// 0 = unlimited tool calls per turn (no artificial cap)
+	var maxToolCallsPerTurn int32
 	if mtc, ok := numericConfigValue(input.Config, "max_tool_calls_per_turn"); ok && mtc > 0 {
 		maxToolCallsPerTurn = int32(mtc)
 	}

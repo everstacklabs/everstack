@@ -9,7 +9,7 @@ function SettingsDomainPage() {
     return (
         <ComingSoonRoute
             title="Domain"
-            description="Manage custom domains, DNS configuration, and verification settings for your workspace."
+            description="Manage custom domains, DNS configuration, and verification settings for your trooper."
         />
     )
 }

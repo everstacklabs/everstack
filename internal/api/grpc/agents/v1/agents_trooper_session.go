@@ -1,0 +1,976 @@
+package v1
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"connectrpc.com/connect"
+	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
+	agentskills "github.com/everstacklabs/everstack/internal/agents/skills"
+	channelpkg "github.com/everstacklabs/everstack/internal/channels"
+	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
+	"github.com/everstacklabs/everstack/internal/cqrs"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/query"
+	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
+	wsquery "github.com/everstacklabs/everstack/internal/query/handlers/troopers"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// ─── Trooper Session Handlers ─────────────────────────────────────
+
+// handleCreateTrooperSessionStream creates a new trooper session and streams
+// SSE events back to the client. This is the REST equivalent of creating an
+// agent session but for troopers.
+// Route: POST /v1/troopers/{trooper_id}/sessions/stream
+func (s *Server) handleCreateTrooperSessionStream(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+	trooperID := pathParams["trooper_id"]
+	if trooperID == "" {
+		http.Error(w, `{"error":{"code":"invalid_argument","message":"trooper_id is required"}}`, http.StatusBadRequest)
+		return
+	}
+
+	var body struct {
+		TenantID       string `json:"tenant_id"`
+		UserInput      string `json:"user_input"`
+		EnableStreaming bool   `json:"enable_streaming"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":{"code":"invalid_argument","message":"invalid JSON body"}}`, http.StatusBadRequest)
+		return
+	}
+
+	logger.WithFields("trooper_id", trooperID, "tenant_id", body.TenantID).
+		Info("handleCreateTrooperSessionStream: request received")
+
+	ctx := r.Context()
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		http.Error(w, `{"error":{"code":"internal","message":"CQRS system not available"}}`, http.StatusInternalServerError)
+		return
+	}
+
+	if s.sessionMgr == nil {
+		http.Error(w, `{"error":{"code":"internal","message":"session manager not initialized"}}`, http.StatusServiceUnavailable)
+		return
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, body.TenantID)
+	if err != nil {
+		http.Error(w, `{"error":{"code":"invalid_argument","message":"tenant_id is required"}}`, http.StatusBadRequest)
+		return
+	}
+
+	// Load trooper
+	ws, err := s.loadTrooperWithRetry(ctx, sys, trooperID, tenantID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf(`{"error":{"code":"not_found","message":"%s"}}`, err.Error()), http.StatusNotFound)
+		return
+	}
+
+	if ws.Status != "running" {
+		http.Error(w, `{"error":{"code":"failed_precondition","message":"trooper must be running to create a session"}}`, http.StatusPreconditionFailed)
+		return
+	}
+
+	// Create session via CQRS
+	cmd := agentscmd.NewCreateSessionCommand(tenantID, "", nil, "", "")
+	cmd.TrooperID = trooperID
+	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		logger.WithFields("trooper_id", trooperID).WithError(err).Error("trooper session: create command failed")
+		http.Error(w, `{"error":{"code":"internal","message":"failed to create session"}}`, http.StatusInternalServerError)
+		return
+	}
+	sessionID := cmd.ID
+
+	// Update source column
+	if s.db != nil {
+		_, _ = s.db.ExecContext(ctx,
+			`UPDATE everstack.agent_sessions SET source = 'trooper', trooper_id = $1 WHERE id = $2`,
+			trooperID, sessionID)
+	}
+
+	// Load session with retry (eventual consistency)
+	swt, err := s.loadSessionWithRetry(ctx, sys, sessionID, tenantID)
+	if err != nil {
+		logger.WithFields("session_id", sessionID).WithError(err).Error("trooper session: failed to load session")
+		http.Error(w, `{"error":{"code":"internal","message":"failed to load session"}}`, http.StatusInternalServerError)
+		return
+	}
+
+	// Build loop input from trooper config
+	result, err := s.buildTrooperLoopInput(sessionID, tenantID, body.UserInput, ws, swt)
+	if err != nil {
+		logger.WithFields("trooper_id", trooperID).WithError(err).Error("trooper session: failed to build loop input")
+		http.Error(w, `{"error":{"code":"internal","message":"failed to build session config"}}`, http.StatusInternalServerError)
+		return
+	}
+
+	// Prepare session (creates runner but does NOT start it)
+	emitter, err := s.prepareAndLaunchTrooperSession(ctx, sessionID, ws, result)
+	if err != nil {
+		logger.WithFields("session_id", sessionID).WithError(err).Error("trooper session: failed to prepare")
+		http.Error(w, `{"error":{"code":"internal","message":"failed to launch session"}}`, http.StatusInternalServerError)
+		return
+	}
+
+	// Set up SSE response headers and attach event sink BEFORE launching
+	// so no events are missed (mirrors the agent steer flow).
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, `{"error":{"code":"internal","message":"streaming not supported"}}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher.Flush()
+
+	sender := &sseEventSender{w: w, flusher: flusher}
+
+	// Attach event channel sink before launching to capture all events.
+	// Use done channel as safety net if end event can't fit in the channel.
+	eventCh := make(chan agentrt.Event, 128)
+	doneCh := make(chan struct{})
+	var doneOnce sync.Once
+	closeDone := func() { doneOnce.Do(func() { close(doneCh) }) }
+
+	emitter.AddSink(agentrt.EventSinkFunc(func(e agentrt.Event) error {
+		isEnd := e.Type == agentrt.EventSessionEnd || e.Type == agentrt.EventSessionError
+		select {
+		case eventCh <- e:
+			if isEnd {
+				closeDone()
+			}
+			return nil
+		default:
+			if isEnd {
+				closeDone()
+			}
+			return errors.New("event channel full")
+		}
+	}))
+
+	// Now launch the session
+	if err := s.launchTrooperSession(ctx, sessionID, result.loopInput); err != nil {
+		logger.WithFields("session_id", sessionID).WithError(err).Error("trooper session: failed to launch")
+		errJSON := fmt.Sprintf(`{"error":{"code":"internal","message":"%s"}}`, err.Error())
+		fmt.Fprintf(w, "event: error\ndata: %s\n\n", errJSON)
+		flusher.Flush()
+		return
+	}
+
+	// Stream events to client
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-doneCh:
+			for {
+				select {
+				case event := <-eventCh:
+					protoEvent := runtimeEventToProto(&event)
+					_ = sender.Send(protoEvent, event.Data)
+				default:
+					return
+				}
+			}
+		case event, chanOk := <-eventCh:
+			if !chanOk {
+				return
+			}
+			protoEvent := runtimeEventToProto(&event)
+			if err := sender.Send(protoEvent, event.Data); err != nil {
+				return
+			}
+			if event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError {
+				return
+			}
+		}
+	}
+}
+
+// handleSteerTrooperSessionStream sends a follow-up message to an existing trooper session.
+// Route: POST /v1/troopers/sessions/{session_id}/turns/stream
+func (s *Server) handleSteerTrooperSessionStream(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+	sessionID := pathParams["session_id"]
+	if sessionID == "" {
+		http.Error(w, `{"error":{"code":"invalid_argument","message":"session_id is required"}}`, http.StatusBadRequest)
+		return
+	}
+
+	var body struct {
+		TenantID  string `json:"tenant_id"`
+		UserInput string `json:"user_input"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":{"code":"invalid_argument","message":"invalid JSON body"}}`, http.StatusBadRequest)
+		return
+	}
+
+	logger.WithFields("session_id", sessionID, "tenant_id", body.TenantID).
+		Info("handleSteerTrooperSessionStream: request received")
+
+	ctx := r.Context()
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		http.Error(w, `{"error":{"code":"internal","message":"CQRS system not available"}}`, http.StatusInternalServerError)
+		return
+	}
+
+	if s.sessionMgr == nil {
+		http.Error(w, `{"error":{"code":"internal","message":"session manager not initialized"}}`, http.StatusServiceUnavailable)
+		return
+	}
+
+	tenantID, err := s.resolveTenantID(ctx, body.TenantID)
+	if err != nil {
+		http.Error(w, `{"error":{"code":"invalid_argument","message":"tenant_id is required"}}`, http.StatusBadRequest)
+		return
+	}
+
+	// Load session
+	swt, err := s.loadSessionWithRetry(ctx, sys, sessionID, tenantID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf(`{"error":{"code":"not_found","message":"%s"}}`, err.Error()), http.StatusNotFound)
+		return
+	}
+
+	// Extract trooper_id from session
+	trooperID := ""
+	if swt.Session.TrooperID.Valid {
+		trooperID = swt.Session.TrooperID.String
+	}
+	if trooperID == "" {
+		http.Error(w, `{"error":{"code":"failed_precondition","message":"session is not a trooper session"}}`, http.StatusBadRequest)
+		return
+	}
+
+	// Load trooper
+	ws, err := s.loadTrooperWithRetry(ctx, sys, trooperID, tenantID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf(`{"error":{"code":"not_found","message":"%s"}}`, err.Error()), http.StatusNotFound)
+		return
+	}
+
+	if ws.Status != "running" {
+		http.Error(w, `{"error":{"code":"failed_precondition","message":"trooper must be running"}}`, http.StatusPreconditionFailed)
+		return
+	}
+
+	// Update session status to running
+	if s.db != nil {
+		_, _ = s.db.ExecContext(ctx,
+			`UPDATE everstack.agent_sessions SET status = 'running', updated_at = NOW() WHERE id = $1`,
+			sessionID)
+	}
+
+	// Build loop input with new user message + previous turns
+	result, err := s.buildTrooperLoopInput(sessionID, tenantID, body.UserInput, ws, swt)
+	if err != nil {
+		logger.WithFields("trooper_id", trooperID).WithError(err).Error("trooper steer: failed to build loop input")
+		http.Error(w, `{"error":{"code":"internal","message":"failed to build session config"}}`, http.StatusInternalServerError)
+		return
+	}
+
+	// Prepare session (creates runner but does NOT start it)
+	emitter, err := s.prepareAndLaunchTrooperSession(ctx, sessionID, ws, result)
+	if err != nil {
+		logger.WithFields("session_id", sessionID).WithError(err).Error("trooper steer: failed to prepare")
+		http.Error(w, `{"error":{"code":"internal","message":"failed to launch session"}}`, http.StatusInternalServerError)
+		return
+	}
+
+	// Set up SSE and attach sink BEFORE launching
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, `{"error":{"code":"internal","message":"streaming not supported"}}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher.Flush()
+
+	sender := &sseEventSender{w: w, flusher: flusher}
+
+	eventCh := make(chan agentrt.Event, 128)
+	steerDoneCh := make(chan struct{})
+	var steerDoneOnce sync.Once
+	closeSteerDone := func() { steerDoneOnce.Do(func() { close(steerDoneCh) }) }
+
+	emitter.AddSink(agentrt.EventSinkFunc(func(e agentrt.Event) error {
+		isEnd := e.Type == agentrt.EventSessionEnd || e.Type == agentrt.EventSessionError
+		select {
+		case eventCh <- e:
+			if isEnd {
+				closeSteerDone()
+			}
+			return nil
+		default:
+			if isEnd {
+				closeSteerDone()
+			}
+			return errors.New("event channel full")
+		}
+	}))
+
+	// Now launch
+	if err := s.launchTrooperSession(ctx, sessionID, result.loopInput); err != nil {
+		logger.WithFields("session_id", sessionID).WithError(err).Error("trooper steer: failed to launch")
+		errJSON := fmt.Sprintf(`{"error":{"code":"internal","message":"%s"}}`, err.Error())
+		fmt.Fprintf(w, "event: error\ndata: %s\n\n", errJSON)
+		flusher.Flush()
+		return
+	}
+
+	// Stream events
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-steerDoneCh:
+			for {
+				select {
+				case event := <-eventCh:
+					protoEvent := runtimeEventToProto(&event)
+					_ = sender.Send(protoEvent, event.Data)
+				default:
+					return
+				}
+			}
+		case event, chanOk := <-eventCh:
+			if !chanOk {
+				return
+			}
+			protoEvent := runtimeEventToProto(&event)
+			if err := sender.Send(protoEvent, event.Data); err != nil {
+				return
+			}
+			if event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError {
+				return
+			}
+		}
+	}
+}
+
+// runTrooperTurnInternal is called by runTurnStreamInternal when it detects a trooper
+// session (no agent_id, has trooper_id). This allows the unified agent steer endpoint
+// to handle trooper sessions transparently, so SessionTimeline's startTurn works for both.
+func (s *Server) runTrooperTurnInternal(
+	ctx context.Context,
+	sys *cqrs.System,
+	swt *agentsquery.SessionWithTurns,
+	tenantID, userInput string,
+	stream agentEventSender,
+	span trace.Span,
+) error {
+	trooperID := swt.Session.TrooperID.String
+
+	logger.WithFields("session_id", swt.Session.ID, "trooper_id", trooperID, "turns", len(swt.Turns)).
+		Info("runTrooperTurnInternal: starting")
+
+	// Load trooper
+	ws, err := s.loadTrooperWithRetry(ctx, sys, trooperID, tenantID)
+	if err != nil {
+		logger.WithFields("trooper_id", trooperID).WithError(err).Error("runTrooperTurnInternal: trooper not found")
+		telemetry.RecordError(span, err)
+		return connect.NewError(connect.CodeNotFound, fmt.Errorf("trooper not found: %w", err))
+	}
+
+	logger.WithFields("session_id", swt.Session.ID, "trooper_status", ws.Status).
+		Info("runTrooperTurnInternal: trooper loaded")
+
+	if ws.Status != "running" {
+		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("trooper must be running"))
+		telemetry.RecordError(span, err)
+		return err
+	}
+
+	// Update session status to running
+	if s.db != nil {
+		_, _ = s.db.ExecContext(ctx,
+			`UPDATE everstack.agent_sessions SET status = 'running', updated_at = NOW() WHERE id = $1`,
+			swt.Session.ID)
+	}
+
+	// Build loop input from trooper config
+	logger.WithFields("session_id", swt.Session.ID).Info("runTrooperTurnInternal: building loop input")
+	result, err := s.buildTrooperLoopInput(swt.Session.ID, tenantID, userInput, ws, swt)
+	if err != nil {
+		logger.WithFields("trooper_id", trooperID).WithError(err).
+			Error("runTrooperTurnInternal: failed to build loop input")
+		telemetry.RecordError(span, err)
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to build session config: %w", err))
+	}
+
+	// Prepare (creates runner, does NOT start)
+	logger.WithFields("session_id", swt.Session.ID).Info("runTrooperTurnInternal: preparing session")
+	emitter, err := s.prepareAndLaunchTrooperSession(ctx, swt.Session.ID, ws, result)
+	if err != nil {
+		logger.WithFields("session_id", swt.Session.ID).WithError(err).
+			Error("runTrooperTurnInternal: failed to prepare")
+		telemetry.RecordError(span, err)
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to prepare session: %w", err))
+	}
+
+	// Attach event sink BEFORE launching so no events are missed.
+	// Use a done channel as a safety net: if the end event can't fit into
+	// eventCh (channel full), the done channel ensures the loop terminates
+	// rather than hanging forever.
+	eventCh := make(chan agentrt.Event, 128)
+	doneCh := make(chan struct{})
+	var doneOnce sync.Once
+	closeDone := func() { doneOnce.Do(func() { close(doneCh) }) }
+
+	emitter.AddSink(agentrt.EventSinkFunc(func(e agentrt.Event) error {
+		isEnd := e.Type == agentrt.EventSessionEnd || e.Type == agentrt.EventSessionError
+		select {
+		case eventCh <- e:
+			if isEnd {
+				closeDone()
+			}
+			return nil
+		default:
+			if isEnd {
+				// End event MUST signal completion even if channel is full
+				closeDone()
+			}
+			logger.WithFields("session_id", swt.Session.ID, "event_type", string(e.Type)).
+				Warn("runTrooperTurnInternal: event channel full, dropping event")
+			return errors.New("event channel full")
+		}
+	}))
+
+	// Now launch
+	logger.WithFields("session_id", swt.Session.ID).Info("runTrooperTurnInternal: launching session")
+	if err := s.launchTrooperSession(ctx, swt.Session.ID, result.loopInput); err != nil {
+		logger.WithFields("session_id", swt.Session.ID).WithError(err).
+			Error("runTrooperTurnInternal: failed to launch")
+		telemetry.RecordError(span, err)
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to launch session: %w", err))
+	}
+
+	logger.WithFields("session_id", swt.Session.ID).Info("runTrooperTurnInternal: streaming events")
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-doneCh:
+			// Runner finished — drain any remaining events in the channel
+			for {
+				select {
+				case event := <-eventCh:
+					protoEvent := runtimeEventToProto(&event)
+					_ = stream.Send(protoEvent, event.Data)
+				default:
+					return nil
+				}
+			}
+		case event, ok := <-eventCh:
+			if !ok {
+				return nil
+			}
+			protoEvent := runtimeEventToProto(&event)
+			if err := stream.Send(protoEvent, event.Data); err != nil {
+				telemetry.RecordError(span, err)
+				return err
+			}
+			if event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError {
+				return nil
+			}
+		}
+	}
+}
+
+// ─── Channel Integration ────────────────────────────────────────────
+
+// CreateTrooperChannelSession creates a new trooper session from a channel message.
+func (s *Server) CreateTrooperChannelSession(ctx context.Context, params channelpkg.CreateTrooperChannelSessionParams) (string, *agentrt.Emitter, error) {
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("CQRS system not available: %w", err)
+	}
+
+	if s.sessionMgr == nil {
+		return "", nil, fmt.Errorf("agent session manager not initialized")
+	}
+
+	// Load trooper
+	ws, err := s.loadTrooperWithRetry(ctx, sys, params.TrooperID, params.TenantID)
+	if err != nil {
+		return "", nil, err
+	}
+	if ws.Status != "running" {
+		return "", nil, fmt.Errorf("trooper %s is not running (status=%s)", params.TrooperID, ws.Status)
+	}
+
+	// Create session via CQRS
+	cmd := agentscmd.NewCreateSessionCommand(params.TenantID, "", nil, "", "")
+	cmd.TrooperID = params.TrooperID
+	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		return "", nil, fmt.Errorf("create session command: %w", err)
+	}
+	sessionID := cmd.ID
+
+	// Update source tracking
+	if s.db != nil {
+		_, _ = s.db.ExecContext(ctx,
+			`UPDATE everstack.agent_sessions SET source = $1, trooper_id = $2, channel_config_id = $3, platform_user_id = $4, platform_user_name = $5 WHERE id = $6`,
+			params.Source, params.TrooperID, params.ChannelConfigID, params.PlatformUserID, params.PlatformUserName, sessionID)
+	}
+
+	// Load session
+	swt, err := s.loadSessionWithRetry(ctx, sys, sessionID, params.TenantID)
+	if err != nil {
+		return "", nil, err
+	}
+
+	// Build loop
+	result, err := s.buildTrooperLoopInput(sessionID, params.TenantID, params.InitialMessage, ws, swt)
+	if err != nil {
+		return "", nil, err
+	}
+
+	// Prepare (don't launch yet — caller will attach sinks first)
+	emitter, err := s.prepareAndLaunchTrooperSession(ctx, sessionID, ws, result)
+	if err != nil {
+		return "", nil, err
+	}
+
+	// Channel sessions: launch immediately since the caller (channel manager)
+	// wires its own sink to the emitter after this returns.
+	// The emitter replays buffered events for late subscribers.
+	if err := s.launchTrooperSession(ctx, sessionID, result.loopInput); err != nil {
+		return "", nil, fmt.Errorf("launch trooper session: %w", err)
+	}
+
+	logger.WithFields(
+		"session_id", sessionID,
+		"trooper_id", params.TrooperID,
+		"source", params.Source,
+	).Info("trooper: created channel session")
+
+	return sessionID, emitter, nil
+}
+
+// ─── Core: Build LoopInput from Trooper ───────────────────────────
+
+func (s *Server) buildTrooperLoopInput(
+	sessionID, tenantID, userInput string,
+	ws *wsquery.TrooperReadModel,
+	swt *agentsquery.SessionWithTurns,
+) (*channelLoopResult, error) {
+	var agentConfig map[string]interface{}
+	if len(ws.AgentConfig) > 0 {
+		_ = json.Unmarshal(ws.AgentConfig, &agentConfig)
+	}
+	if agentConfig == nil {
+		agentConfig = make(map[string]interface{})
+	}
+
+	agentMode := "primary"
+	taskPermissionMode := "auto"
+	if pm, ok := agentConfig["task_permission_mode"].(string); ok && pm != "" {
+		taskPermissionMode = pm
+	}
+
+	var maxSteps int32
+	if ws.MaxSteps.Valid && ws.MaxSteps.Int32 > 0 {
+		maxSteps = ws.MaxSteps.Int32
+	}
+
+	sampling := gw.SamplingParams{}
+	if temp, ok := agentConfig["temperature"].(float64); ok {
+		sampling.Temperature = temp
+	}
+	if maxTokens, ok := agentConfig["max_tokens"].(float64); ok {
+		sampling.MaxTokens = int(maxTokens)
+	}
+
+	// Build system prompt with identity context
+	systemPrompt := ""
+	if ws.SystemPrompt.Valid {
+		systemPrompt = ws.SystemPrompt.String
+	}
+	identityBlock := buildTrooperIdentityPrompt(ws)
+	if identityBlock != "" {
+		systemPrompt = systemPrompt + "\n\n" + identityBlock
+	}
+
+	loopInput := &agentrt.LoopInput{
+		TenantID:           tenantID,
+		AgentID:            "",
+		TrooperID:        ws.ID,
+		SessionID:          sessionID,
+		Model:              ws.Model,
+		SystemPrompt:       systemPrompt,
+		Tools:              ws.Tools,
+		Sampling:           sampling,
+		UserInput:          userInput,
+		AgentMode:          agentMode,
+		TaskPermissionMode: taskPermissionMode,
+		MaxSteps:           maxSteps,
+	}
+
+	// Fallback config
+	fallbackConfig := agentrt.ParseFallbackConfig(agentConfig)
+	if fallbackConfig == nil {
+		fallbackConfig = agentrt.FallbackConfigFromGateway(context.Background())
+		if fallbackConfig == nil && s.ctx != nil {
+			fallbackConfig = agentrt.FallbackConfigFromGateway(s.ctx)
+		}
+	}
+	if fallbackConfig != nil {
+		loopInput.FallbackConfig = fallbackConfig
+	}
+	loopInput.APIType = agentrt.ParseAPIType(agentConfig)
+
+	// HITL config
+	if hitlConfig := agentrt.ParseHITLConfig(agentConfig); hitlConfig != nil {
+		loopInput.HITLConfig = hitlConfig
+	}
+
+	// Sandbox config: always enabled for troopers, persistent, reuses provisioned sandbox
+	spawnConfig := agenttools.ParseSpawnConfig(agentConfig)
+	sandboxConfig := sandbox.SandboxConfig{
+		Enabled:        true,
+		Persistent:     true,
+		Image:          ws.SandboxImage,
+		CPULimit:       ws.SandboxCPULimit,
+		MemoryMB:       int64(ws.SandboxMemoryMB),
+		DiskMB:         int64(ws.SandboxDiskMB),
+		NetworkMode:    ws.SandboxNetworkMode,
+		AllowedHosts:   ws.SandboxAllowedHosts,
+		TimeoutSeconds: int(ws.SandboxTimeoutSeconds),
+	}
+	if ws.SandboxGitRepoURL.Valid {
+		sandboxConfig.GitRepoURL = ws.SandboxGitRepoURL.String
+	}
+	if ws.SandboxGitBranch.Valid {
+		sandboxConfig.GitBranch = ws.SandboxGitBranch.String
+	}
+
+	loopInput.ExecutionMode = "sandbox"
+	loopInput.PersistenceMode = "persistent"
+	loopInput.SandboxEnabled = true
+	loopInput.GitRepoConfigured = strings.TrimSpace(sandboxConfig.GitRepoURL) != ""
+	loopInput.SystemPrompt = augmentSandboxSystemPrompt(loopInput.SystemPrompt, sandboxConfig)
+
+	// Web search
+	braveAPIKey := os.Getenv("EVS_BRAVE_SEARCH_API_KEY")
+	enableWebSearch := braveAPIKey != ""
+	if enableWebSearch {
+		loopInput.Tools = appendUnique(loopInput.Tools, "web_search", "web_fetch")
+	}
+
+	hasMemory := s.memoryStore != nil && s.memoryEmbedder != nil
+
+	// Build interceptor
+	interceptor := agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
+
+	if spawnConfig.Enabled {
+		spawnTracker := agenttools.NewSpawnTracker(sessionID, spawnConfig)
+		spawnHandler := &agenttools.SpawnAgentHandler{
+			ServerCtx:          s.ctx,
+			Registry:           s.engine.GetRegistry(),
+			Router:             s.engine.GetRouter(),
+			ToolLoop:           s.sessionMgr.GetToolLoop(),
+			Tracker:            spawnTracker,
+			ParentInput:        loopInput,
+			DB:                 s.db,
+			TaskPermissionMode: taskPermissionMode,
+			ParentMode:         agentMode,
+		}
+		interceptor.RegisterHandler(spawnHandler)
+		loopInput.Tools = appendUnique(loopInput.Tools, "spawn_agent")
+
+		if spawnConfig.Async {
+			taskQueue := s.sessionMgr.GetOrCreateTaskQueue(sessionID, spawnConfig.MaxConcurrentTasks)
+			spawnHandler.TaskQueue = taskQueue
+			loopInput.TaskResultCh = taskQueue.ResultCh()
+			interceptor.RegisterHandler(&agenttools.CheckTaskHandler{TaskQueue: taskQueue})
+			loopInput.Tools = appendUnique(loopInput.Tools, "check_task")
+		}
+	}
+
+	// Sandbox handlers — use the trooper's persistent sandbox (session ID = "trp-" + trooperID)
+	if s.sandboxMgr != nil {
+		clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
+		s.injectPortExposureDomain(&clampedConfig)
+		sandboxCtx := &agenttools.SandboxSessionContext{
+			Manager:                 s.sandboxMgr,
+			SessionID:               "trp-" + ws.ID, // reuse provisioned sandbox
+			TenantID:                tenantID,
+			Config:                  clampedConfig,
+			SessionStartedAt:        time.Now(),
+			ExecutionMode:           "sandbox",
+			PersistenceMode:         "persistent",
+			PortExposureBaseDomain:  s.portExposureBaseDomain,
+			PortExposureTLSEnabled:  s.portExposureTLSEnabled,
+			PortExposureListenPort:  s.portExposureListenPort,
+			AgentID:                 ws.ID,
+		}
+		handlers := agenttools.NewSandboxHandlers(sandboxCtx)
+		for _, h := range handlers {
+			interceptor.RegisterHandler(h)
+		}
+		// Ensure sandbox tool names are in the tools list so the LLM sees them
+		for _, h := range handlers {
+			loopInput.Tools = appendUnique(loopInput.Tools, h.Name())
+		}
+	}
+
+	// Web search/fetch handlers
+	if enableWebSearch {
+		interceptor.RegisterHandler(&agenttools.WebSearchHandler{
+			APIKey:     braveAPIKey,
+			HTTPClient: http.DefaultClient,
+		})
+		interceptor.RegisterHandler(&agenttools.WebFetchHandler{
+			HTTPClient: http.DefaultClient,
+		})
+	}
+
+	// Memory handlers
+	if hasMemory {
+		interceptor.RegisterHandler(&agenttools.MemoryStoreHandler{
+			Store:                     s.memoryStore,
+			Embedder:                  s.memoryEmbedder,
+			TenantID:                  tenantID,
+			DefaultEmbeddingModel:     s.memoryEmbeddingModel,
+			DefaultEmbeddingDimension: s.memoryEmbeddingDimension,
+		})
+		interceptor.RegisterHandler(&agenttools.MemoryQueryHandler{
+			Store:    s.memoryStore,
+			Embedder: s.memoryEmbedder,
+			TenantID: tenantID,
+		})
+	}
+
+	loopInput.Interceptor = interceptor
+
+	// Augment system prompt with spawn capabilities
+	var spawnable []SpawnableAgent
+	if spawnConfig.Enabled && s.ctx != nil {
+		spawnable = listSpawnableAgents(s.ctx, tenantID)
+	}
+	loopInput.SystemPrompt = augmentCapabilitiesSystemPrompt(
+		loopInput.SystemPrompt, spawnConfig,
+		agentrt.ForkConfig{}, agentrt.MonitorConfig{},
+		spawnable...,
+	)
+
+	// Persistent agent memory
+	memoryConfig := agentmem.ParseMemoryConfig(agentConfig)
+	if memoryConfig != nil && s.agentMemStore != nil {
+		extractionModel := ws.Model
+		if em, ok := agentConfig["memory_extraction_model"].(string); ok && em != "" {
+			extractionModel = em
+		}
+		loopInput.MemoryProvider = agentmem.NewAgentMemoryProvider(
+			s.agentMemStore, s.memoryStore, s.memoryEmbedder,
+			s.engine.GetRouter(), extractionModel, *memoryConfig,
+		)
+	}
+
+	// Wire skills
+	if skillDefs := agentskills.ParseSkillsConfig(agentConfig); len(skillDefs) > 0 {
+		for _, sd := range skillDefs {
+			loopInput.Skills = append(loopInput.Skills, agentrt.SkillEntry{
+				Name:    sd.Name,
+				Content: sd.Content,
+			})
+		}
+	}
+
+	// Augment system prompt with tool capabilities summary so the LLM knows what it can do
+	loopInput.SystemPrompt = augmentToolCapabilitiesPrompt(loopInput.SystemPrompt, loopInput.Tools)
+
+	// Loop config
+	maxHistoryMessages, sessionTokenBudget := resolveAgentLoopLimits(agentConfig)
+	maxIterations := int32(0)
+	if maxSteps > 0 {
+		maxIterations = maxSteps
+	}
+	turnTimeout := 5 * time.Minute
+	if loopInput.HITLConfig != nil {
+		approvalDuration := time.Duration(loopInput.HITLConfig.TimeoutSeconds) * time.Second
+		if turnTimeout < approvalDuration+time.Minute {
+			turnTimeout = approvalDuration + time.Minute
+		}
+	}
+
+	loopConfig := agentrt.LoopConfig{
+		MaxIterations:       maxIterations,
+		MaxToolCallsPerTurn: ws.MaxToolCallsPerTurn,
+		MaxHistoryMessages:  maxHistoryMessages,
+		EnableStreaming:     true,
+		TurnTimeout:         turnTimeout,
+		SessionTokenBudget:  sessionTokenBudget,
+	}
+
+	// Build initial state from previous turns
+	hasSystemPrompt := systemPrompt != ""
+	streamTurns := trimTurnsToHistoryBudget(swt.Turns, maxHistoryMessages, hasSystemPrompt, 1)
+	var messages []gw.Message
+	if hasSystemPrompt {
+		messages = append(messages, gw.Message{
+			Role:    gw.RoleSystem,
+			Content: []gw.ContentPart{{Type: "text", Text: strPtr(systemPrompt)}},
+		})
+	}
+	for _, t := range streamTurns {
+		if t.UserInput.Valid && t.UserInput.String != "" {
+			messages = append(messages, gw.Message{
+				Role:    gw.RoleUser,
+				Content: []gw.ContentPart{{Type: "text", Text: strPtr(t.UserInput.String)}},
+			})
+		}
+		if t.AssistantOutput.Valid && t.AssistantOutput.String != "" {
+			messages = append(messages, gw.Message{
+				Role:    gw.RoleAssistant,
+				Content: []gw.ContentPart{{Type: "text", Text: strPtr(t.AssistantOutput.String)}},
+			})
+		}
+	}
+
+	// Drain pending steers
+	if pendingSteers := s.sessionMgr.DrainPendingSteers(sessionID); len(pendingSteers) > 0 {
+		for _, ps := range pendingSteers {
+			role := gw.RoleSystem
+			if ps.Role == "user" {
+				role = gw.RoleUser
+			}
+			messages = append(messages, gw.Message{
+				Role:    role,
+				Content: []gw.ContentPart{{Type: "text", Text: strPtr(ps.Content)}},
+			})
+		}
+	}
+
+	return &channelLoopResult{
+		loopInput:   loopInput,
+		loopConfig:  loopConfig,
+		spawnConfig: spawnConfig,
+		sandboxCfg:  sandboxConfig,
+		initialState: &agentrt.LoopState{
+			TurnNumber:         int32(len(swt.Turns)),
+			Messages:           messages,
+			PriorSessionTokens: int(swt.Session.TotalTokens),
+		},
+	}, nil
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────
+
+func buildTrooperIdentityPrompt(ws *wsquery.TrooperReadModel) string {
+	var parts []string
+	if ws.SoulMD != "" {
+		parts = append(parts, "## SOUL.md\n"+ws.SoulMD)
+	}
+	if ws.IdentityMD != "" {
+		parts = append(parts, "## IDENTITY.md\n"+ws.IdentityMD)
+	}
+	if ws.UserMD != "" {
+		parts = append(parts, "## USER.md\n"+ws.UserMD)
+	}
+	if ws.RoleMD != "" {
+		parts = append(parts, "## ROLE.md\n"+ws.RoleMD)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "<identity>\n" + strings.Join(parts, "\n") + "\n</identity>"
+}
+
+func (s *Server) loadTrooperWithRetry(ctx context.Context, sys *cqrs.System, trooperID, tenantID string) (*wsquery.TrooperReadModel, error) {
+	q := wsquery.NewGetTrooperByIDQuery(trooperID, tenantID)
+	for attempt := 0; attempt < 5; attempt++ {
+		queryCtx, queryCancel := context.WithTimeout(ctx, 3*time.Second)
+		res, qErr := sys.QueryBus.Execute(queryCtx, q)
+		queryCancel()
+		if qErr != nil {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		if resp, ok := res.(*query.Response); ok {
+			if data, ok := resp.Data.(*wsquery.TrooperReadModel); ok {
+				return data, nil
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return nil, fmt.Errorf("trooper not found (id=%s)", trooperID)
+}
+
+func (s *Server) prepareAndLaunchTrooperSession(
+	ctx context.Context,
+	sessionID string,
+	ws *wsquery.TrooperReadModel,
+	result *channelLoopResult,
+) (*agentrt.Emitter, error) {
+	config := agentrt.SessionRunnerConfig{
+		LoopConfig:   result.loopConfig,
+		InitialState: result.initialState,
+	}
+
+	emitter, err := s.sessionMgr.PrepareSession(ctx, sessionID, "", result.loopInput.TenantID, result.loopInput, config)
+	if err != nil {
+		return nil, fmt.Errorf("prepare session: %w", err)
+	}
+
+	// Wire interceptor handlers that need emitter reference
+	if result.loopInput.Interceptor != nil {
+		if interceptor, ok := result.loopInput.Interceptor.(*agenttools.ToolInterceptor); ok {
+			if result.spawnConfig.Enabled {
+				if handler, ok := interceptor.Handlers["spawn_agent"]; ok {
+					if spawnHandler, ok := handler.(*agenttools.SpawnAgentHandler); ok {
+						spawnHandler.ParentEmitter = emitter
+					}
+				}
+			}
+			if result.sandboxCfg.Enabled && s.sandboxMgr != nil {
+				agenttools.WireSandboxEmitter(interceptor, emitter)
+			}
+			if handler, ok := interceptor.Handlers["web_search"]; ok {
+				if wsh, ok := handler.(*agenttools.WebSearchHandler); ok {
+					wsh.Emitter = emitter
+				}
+			}
+		}
+	}
+
+	return emitter, nil
+}
+
+// launchTrooperSession launches a prepared trooper session. Call this AFTER
+// attaching any event sinks/subscribers to the emitter so no events are missed.
+func (s *Server) launchTrooperSession(ctx context.Context, sessionID string, input *agentrt.LoopInput) error {
+	return s.sessionMgr.LaunchSession(ctx, sessionID, input)
+}
+

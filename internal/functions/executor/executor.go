@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -127,12 +128,81 @@ func (r *Registry) Execute(ctx context.Context, execCtx *ExecutionContext, confi
 }
 
 // ParseToolCallArguments parses JSON arguments string into a map.
+// If the JSON is truncated (e.g. LLM hit max_tokens), it attempts repair.
 func ParseToolCallArguments(argsJSON string) (map[string]interface{}, error) {
 	var args map[string]interface{}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return nil, fmt.Errorf("failed to parse tool arguments: %w", err)
+		// Attempt JSON repair for truncated output
+		repaired := RepairJSON(argsJSON)
+		if repaired != argsJSON {
+			if err2 := json.Unmarshal([]byte(repaired), &args); err2 == nil {
+				return args, nil
+			}
+		}
+		truncated := argsJSON
+		if len(truncated) > 200 {
+			truncated = truncated[:200] + "..."
+		}
+		return nil, fmt.Errorf("failed to parse tool arguments (malformed JSON — output was likely truncated). Truncated input: %s", truncated)
 	}
 	return args, nil
+}
+
+// RepairJSON attempts to fix common JSON truncation patterns caused by the LLM
+// hitting its output token limit mid-generation.
+func RepairJSON(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || json.Valid([]byte(s)) {
+		return s
+	}
+
+	inString := false
+	escaped := false
+	var stack []byte
+
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if c == '\\' && inString {
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			inString = !inString
+			continue
+		}
+		if inString {
+			continue
+		}
+		switch c {
+		case '{':
+			stack = append(stack, '}')
+		case '[':
+			stack = append(stack, ']')
+		case '}', ']':
+			if len(stack) > 0 && stack[len(stack)-1] == c {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+
+	if inString {
+		s += `"`
+	}
+
+	trimmed := strings.TrimRight(s, " \t\n\r")
+	if len(trimmed) > 0 && trimmed[len(trimmed)-1] == ',' {
+		s = trimmed[:len(trimmed)-1]
+	}
+
+	for i := len(stack) - 1; i >= 0; i-- {
+		s += string(stack[i])
+	}
+
+	return s
 }
 
 // FormatToolResult formats a tool result for inclusion in LLM messages.

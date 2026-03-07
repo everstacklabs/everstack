@@ -57,34 +57,51 @@ func (r *Reaper) sweep() {
 
 	// Pass 1: Idle running → stop (existing idle retention logic)
 	expired := r.manager.GetExpiredInstances()
-		if len(expired) > 0 {
-			logger.WithFields("count", len(expired)).Info("sandbox_reaper: stopping idle sandboxes")
-			for _, sessionID := range expired {
-				inst, ok := r.manager.GetInstance(sessionID)
-				if !ok {
+	r.manager.logReaperDebug()
+	if len(expired) > 0 {
+		logger.WithFields("count", len(expired)).Info("sandbox_reaper: stopping idle sandboxes")
+		for _, sessionID := range expired {
+			inst, ok := r.manager.GetInstance(sessionID)
+			if !ok {
+				continue
+			}
+			if err := r.manager.StopSandbox(ctx, inst.ID); err != nil {
+				// Only fallback to legacy destroy when lifecycle DB is unavailable.
+				if r.manager.db == nil {
+					if err2 := r.manager.DestroyWithReason(ctx, sessionID, "expired"); err2 != nil {
+						logger.WithFields("session_id", sessionID, "error", err2.Error()).
+							Warn("sandbox_reaper: failed to stop/destroy expired sandbox")
+					}
 					continue
 				}
-				if err := r.manager.StopSandbox(ctx, inst.ID); err != nil {
-					// Only fallback to legacy destroy when lifecycle DB is unavailable.
-					if r.manager.db == nil {
-						if err2 := r.manager.DestroyWithReason(ctx, sessionID, "expired"); err2 != nil {
-							logger.WithFields("session_id", sessionID, "error", err2.Error()).
-								Warn("sandbox_reaper: failed to stop/destroy expired sandbox")
-						}
-						continue
+
+				// If stop failed (e.g. snapshot failure), check if the container is
+				// still alive. If not, force-terminate to avoid infinite retry loops.
+				if _, statusErr := r.manager.backend.Status(ctx, inst.ID); statusErr != nil {
+					logger.WithFields("sandbox_id", inst.ID).
+						Warn("sandbox_reaper: stop failed and container is gone; force-terminating")
+					if termErr := r.manager.TerminateSandbox(ctx, inst.ID); termErr != nil {
+						logger.WithFields("sandbox_id", inst.ID, "error", termErr.Error()).
+							Warn("sandbox_reaper: force-terminate also failed")
 					}
-					logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
-						Warn("sandbox_reaper: failed to stop expired sandbox")
+					continue
 				}
+
+				logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
+					Warn("sandbox_reaper: failed to stop expired sandbox")
 			}
 		}
+	}
 
 	// Pass 2: Expired stopped → terminate (revivable_until < now)
+	// Persistent troopers do NOT auto-terminate when stopped — they remain
+	// revivable until explicitly terminated by the user.
 	if r.manager.db != nil {
 		var stoppedIDs []string
 		err := r.manager.db.SelectContext(ctx, &stoppedIDs, `
 			SELECT id FROM sandbox_instances
 			WHERE lifecycle_state = 'stopped'
+			  AND persistent = false
 			  AND revivable_until IS NOT NULL
 			  AND revivable_until < NOW()
 			LIMIT 50`)

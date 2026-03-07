@@ -11,10 +11,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
-// buildPortURL constructs the subdomain URL for an exposed sandbox port.
-// All traffic is routed through the SandboxProxy. If no base domain is
-// configured, defaults to localhost.
-func buildPortURL(baseDomain string, tlsEnabled bool, listenPort string, subdomain string) string {
+// buildPortURL constructs the URL for an exposed sandbox port.
+// For localhost/loopback domains, uses path-based routing (/_sandbox/{id}/port/{port}/)
+// since wildcard subdomains don't resolve locally. For real domains, uses subdomain routing.
+func buildPortURL(baseDomain string, tlsEnabled bool, listenPort string, subdomain string, sandboxID string, port int) string {
 	if baseDomain == "" {
 		baseDomain = "localhost"
 	}
@@ -22,6 +22,18 @@ func buildPortURL(baseDomain string, tlsEnabled bool, listenPort string, subdoma
 	scheme := "http"
 	if tlsEnabled {
 		scheme = "https"
+	}
+
+	// For localhost/loopback, use path-based routing since subdomains don't resolve.
+	// Matches "localhost", "*.localhost", "127.0.0.1", "0.0.0.0".
+	isLocal := baseDomain == "localhost" || baseDomain == "127.0.0.1" || baseDomain == "0.0.0.0" ||
+		strings.HasSuffix(baseDomain, ".localhost")
+	if isLocal {
+		host := baseDomain
+		if listenPort != "" && listenPort != "80" && listenPort != "443" {
+			host = fmt.Sprintf("%s:%s", baseDomain, listenPort)
+		}
+		return fmt.Sprintf("%s://%s/_sandbox/%s/port/%d/", scheme, host, sandboxID, port)
 	}
 
 	defaultPort := "80"
@@ -104,7 +116,7 @@ func (h *sandboxExposePortHandler) Execute(ctx context.Context, args map[string]
 		return fmt.Sprintf("Failed to expose port %d: %s", port, err.Error()), nil
 	}
 
-	url := buildPortURL(h.ctx.PortExposureBaseDomain, h.ctx.PortExposureTLSEnabled, h.ctx.PortExposureListenPort, mapping.Subdomain)
+	url := buildPortURL(h.ctx.PortExposureBaseDomain, h.ctx.PortExposureTLSEnabled, h.ctx.PortExposureListenPort, mapping.Subdomain, mapping.SandboxID, port)
 	h.ctx.AddPortURL(url)
 
 	if h.ctx.Emitter != nil {
@@ -234,7 +246,7 @@ func (h *sandboxListPortsHandler) Execute(ctx context.Context, args map[string]i
 	if len(mappings) > 0 {
 		sb.WriteString(fmt.Sprintf("%d port(s) exposed:\n", len(mappings)))
 		for _, m := range mappings {
-			url := buildPortURL(h.ctx.PortExposureBaseDomain, h.ctx.PortExposureTLSEnabled, h.ctx.PortExposureListenPort, m.Subdomain)
+			url := buildPortURL(h.ctx.PortExposureBaseDomain, h.ctx.PortExposureTLSEnabled, h.ctx.PortExposureListenPort, m.Subdomain, m.SandboxID, m.Port)
 			sb.WriteString(fmt.Sprintf("  - Port %d (%s): %s\n", m.Port, m.Protocol, url))
 		}
 	}

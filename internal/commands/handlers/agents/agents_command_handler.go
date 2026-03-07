@@ -101,10 +101,8 @@ func (h *AgentsCommandHandler) handleCreateAgent(ctx context.Context, cmd *Creat
 	if maxTurns < 0 {
 		maxTurns = 0
 	}
+	// 0 means unlimited tool calls per turn
 	maxToolCalls := cmd.MaxToolCallsPerTurn
-	if maxToolCalls <= 0 {
-		maxToolCalls = 10
-	}
 	mode := normalizeAgentMode(cmd.Mode)
 	taskPermissionMode := normalizeTaskPermissionMode(cmd.TaskPermissionMode)
 
@@ -301,6 +299,9 @@ func (h *AgentsCommandHandler) handleCreateSession(ctx context.Context, cmd *Cre
 		"created_at":     now.Format(time.RFC3339),
 		"updated_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,
+	}
+	if cmd.TrooperID != "" {
+		payload["trooper_id"] = cmd.TrooperID
 	}
 
 	data, _ := json.Marshal(payload)

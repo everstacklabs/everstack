@@ -1,3 +1,7 @@
+// Deprecated: This file is superseded by internal/gateway/.
+// The unified gateway package consolidates subdomain routing, webhook handling,
+// path-based routing, header-based routing, and session routing into a single listener.
+// This file is kept for reference during migration.
 package sandbox
 
 import (

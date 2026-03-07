@@ -46,10 +46,10 @@ var TemplateCatalog = []Template{
 			"*.yarnpkg.com",
 		},
 		EnvVars: map[string]string{
-			"NPM_CONFIG_PREFIX": "/workspace/.npm-global",
-			"NPM_CONFIG_CACHE":  "/workspace/.npm-cache",
+			"NPM_CONFIG_PREFIX": "/trooper/.npm-global",
+			"NPM_CONFIG_CACHE":  "/trooper/.npm-cache",
 		},
-		WorkDir: "/workspace",
+		WorkDir: "/trooper",
 		Tags:    []string{"javascript", "typescript", "runtime"},
 	},
 	{
@@ -70,7 +70,7 @@ var TemplateCatalog = []Template{
 			"esm.sh",
 			"cdn.jsdelivr.net",
 		},
-		WorkDir: "/workspace",
+		WorkDir: "/trooper",
 		Tags:    []string{"typescript", "javascript", "runtime"},
 	},
 	{
@@ -91,9 +91,9 @@ var TemplateCatalog = []Template{
 			"files.pythonhosted.org",
 		},
 		EnvVars: map[string]string{
-			"PIP_TARGET": "/workspace/.pip-packages",
+			"PIP_TARGET": "/trooper/.pip-packages",
 		},
-		WorkDir: "/workspace",
+		WorkDir: "/trooper",
 		Tags:    []string{"python", "runtime"},
 	},
 	{
@@ -114,9 +114,9 @@ var TemplateCatalog = []Template{
 			"sum.golang.org",
 		},
 		EnvVars: map[string]string{
-			"GOPATH": "/workspace/.go",
+			"GOPATH": "/trooper/.go",
 		},
-		WorkDir: "/workspace",
+		WorkDir: "/trooper",
 		Tags:    []string{"go", "compiled"},
 	},
 	{
@@ -138,9 +138,9 @@ var TemplateCatalog = []Template{
 			"index.crates.io",
 		},
 		EnvVars: map[string]string{
-			"CARGO_HOME": "/workspace/.cargo",
+			"CARGO_HOME": "/trooper/.cargo",
 		},
-		WorkDir: "/workspace",
+		WorkDir: "/trooper",
 		Tags:    []string{"rust", "compiled"},
 	},
 	{
@@ -160,7 +160,7 @@ var TemplateCatalog = []Template{
 			"archive.ubuntu.com",
 			"security.ubuntu.com",
 		},
-		WorkDir: "/workspace",
+		WorkDir: "/trooper",
 		Tags:    []string{"linux", "general"},
 	},
 }

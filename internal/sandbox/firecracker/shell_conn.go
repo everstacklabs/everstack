@@ -40,7 +40,7 @@ func newFirecrackerShellConn(parent context.Context, backend *FirecrackerBackend
 		sandboxID: sandboxID,
 		pr:        pr,
 		pw:        pw,
-		cwd:       "/workspace",
+		cwd:       "/trooper",
 	}
 	go func() {
 		<-ctx.Done()
@@ -181,7 +181,7 @@ func (c *firecrackerShellConn) runCommand(cmd string) error {
 func (c *firecrackerShellConn) runCD(cmd string) error {
 	target := strings.TrimSpace(strings.TrimPrefix(cmd, "cd"))
 	if target == "" || target == "~" {
-		target = "/workspace"
+		target = "/trooper"
 	}
 	if !filepath.IsAbs(target) {
 		target = filepath.Clean(filepath.Join(c.getCWD(), target))

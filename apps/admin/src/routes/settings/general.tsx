@@ -36,7 +36,7 @@ type LandingPage =
   | '/settings/general'
 
 type GeneralPrefs = {
-  workspaceDescription: string
+  trooperDescription: string
   timezone: string
   dateFormat: DateFormat
   locale: string
@@ -51,7 +51,7 @@ type GeneralPrefs = {
 }
 
 const DEFAULT_PREFS: GeneralPrefs = {
-  workspaceDescription: '',
+  trooperDescription: '',
   timezone: 'UTC',
   dateFormat: 'mdy',
   locale: 'en-US',
@@ -161,7 +161,7 @@ function GeneralSettingsPage() {
   const currentOrg = session?.user?.organizations?.[0]
   const orgId = currentOrg?.id ?? ''
 
-  const [workspaceName, setWorkspaceName] = useState(currentOrg?.name ?? '')
+  const [trooperName, setTrooperName] = useState(currentOrg?.name ?? '')
   const [supportEmail, setSupportEmail] = useState('')
   const [prefs, setPrefs] = useState<GeneralPrefs>(DEFAULT_PREFS)
 
@@ -184,21 +184,21 @@ function GeneralSettingsPage() {
       if (!orgId) throw new Error('Organization not found')
       return updateOrganization({
         organizationId: orgId,
-        name: workspaceName || undefined,
+        name: trooperName || undefined,
       })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['auth', 'session'] })
       queryClient.invalidateQueries({ queryKey: ['settings', 'general', 'organization', orgId] })
-      toast.success('Workspace profile saved')
+      toast.success('Trooper profile saved')
     },
     onError: (error) => {
-      toast.error((error as Error).message || 'Failed to save workspace profile')
+      toast.error((error as Error).message || 'Failed to save trooper profile')
     },
   })
 
   const metrics = useMemo(() => {
-    const hasDescription = prefs.workspaceDescription.trim().length > 0
+    const hasDescription = prefs.trooperDescription.trim().length > 0
     const enabledNotifications = [
       prefs.notifyProductUpdates,
       prefs.notifySystemAlerts,
@@ -221,7 +221,7 @@ function GeneralSettingsPage() {
       organization: {
         id: orgId,
         slug: currentOrg?.slug ?? '',
-        name: workspaceName,
+        name: trooperName,
       },
       supportContactEmail: supportEmail,
       preferences: prefs,
@@ -232,13 +232,13 @@ function GeneralSettingsPage() {
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = `workspace-metadata-${currentOrg?.slug || 'workspace'}.json`
+    anchor.download = `trooper-metadata-${currentOrg?.slug || 'trooper'}.json`
     document.body.appendChild(anchor)
     anchor.click()
     document.body.removeChild(anchor)
     URL.revokeObjectURL(url)
 
-    toast.success('Workspace metadata exported')
+    toast.success('Trooper metadata exported')
   }
 
   const handleDangerAction = (actionLabel: string) => {

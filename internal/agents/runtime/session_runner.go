@@ -150,23 +150,76 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 
 		logger.WithFields("session_id", sr.sessionID).Info("session_runner: calling loop.Run")
 
-		// Run the agentic loop (use span context so child spans are nested)
-		newState, err := sr.loop.Run(spanCtx, sr.state, input)
-		logger.WithFields(
-			"session_id", sr.sessionID,
-			"finish_reason", newState.FinishReason,
-			"turn_number", newState.TurnNumber,
-			"has_error", err != nil,
-		).Info("session_runner: loop.Run completed")
-		if err != nil {
-			sr.lastErr.Store(err)
-			telemetry.RecordError(sessionSpan, err)
+		// Run the agentic loop with auto-continue. When the loop exits due to
+		// a per-turn limit (max_iterations, timeout, etc.) rather than the LLM
+		// voluntarily stopping, automatically inject a continuation prompt and
+		// re-enter the loop so the agent keeps working on the task.
+		const maxAutoContinue = 5
+		var err error
+		for continueCount := 0; ; continueCount++ {
+			newState, loopErr := sr.loop.Run(spanCtx, sr.state, input)
+			sr.state = newState
+			err = loopErr
+
 			logger.WithFields(
 				"session_id", sr.sessionID,
-				"error", err.Error(),
-			).Error("session runner: loop failed")
+				"finish_reason", newState.FinishReason,
+				"turn_number", newState.TurnNumber,
+				"iteration_count", newState.IterationCount,
+				"has_error", loopErr != nil,
+				"auto_continue_count", continueCount,
+			).Info("session_runner: loop.Run completed")
+
+			if loopErr != nil {
+				sr.lastErr.Store(loopErr)
+				telemetry.RecordError(sessionSpan, loopErr)
+				logger.WithFields(
+					"session_id", sr.sessionID,
+					"error", loopErr.Error(),
+				).Error("session runner: loop failed")
+				break
+			}
+
+			// Auto-continue if the loop hit a per-turn limit or the LLM
+			// returned an empty stop (degenerate response). This keeps the
+			// agent working on complex tasks.
+			emptyStop := newState.FinishReason == "stop" && newState.LastAssistantText == ""
+			if (!shouldAutoContinue(newState.FinishReason) && !emptyStop) || continueCount >= maxAutoContinue {
+				break
+			}
+
+			// Check context before continuing
+			if spanCtx.Err() != nil {
+				break
+			}
+
+			logger.WithFields(
+				"session_id", sr.sessionID,
+				"finish_reason", newState.FinishReason,
+				"continue_count", continueCount+1,
+			).Info("session_runner: auto-continuing after per-turn limit")
+
+			sr.emitter.Emit(Event{
+				Type:      EventTurnEnd,
+				SessionID: sr.sessionID,
+				Timestamp: time.Now(),
+				Reason:    newState.FinishReason,
+				Data: map[string]interface{}{
+					"auto_continue": true,
+					"continue_count": continueCount + 1,
+				},
+			})
+
+			// Reset per-turn state for the continuation turn but preserve
+			// conversation history and cumulative usage.
+			sr.state.Done = false
+			sr.state.IterationCount = 0
+			sr.state.TotalToolCalls = 0
+			sr.state.FinishReason = ""
+
+			// Inject a continuation prompt so the LLM knows to keep going
+			input.UserInput = "Continue working on the task. You were interrupted because you hit the per-turn iteration limit. Pick up where you left off and keep going until the task is complete."
 		}
-		sr.state = newState
 
 		// Set session-level metrics on the span
 		attrs.SetAgentSessionMetrics(sessionSpan,
@@ -293,6 +346,22 @@ func (sr *SessionRunner) LastError() error {
 		return nil
 	}
 	return v.(error)
+}
+
+// shouldAutoContinue returns true if the given finish reason indicates the
+// loop hit a per-turn limit (not the LLM choosing to stop) and should
+// automatically continue with a new turn.
+func shouldAutoContinue(reason string) bool {
+	switch reason {
+	case "max_iterations", "max_steps", "max_tool_calls":
+		// The agent was still actively working when the limit was hit.
+		return true
+	default:
+		// "stop", "end_turn" = LLM chose to stop (task done or needs input)
+		// "error", "timeout", "cancelled" = unrecoverable
+		// "token_budget_exhausted" = cost control
+		return false
+	}
 }
 
 // formatPlanContext generates system prompt additions describing the spawn plan.

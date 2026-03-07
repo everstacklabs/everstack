@@ -60,4 +60,47 @@ function RootComponent() {
     )
   }
 
+  // Dashboard routes get the full layout with auth guard
+  return (
+    <>
+      <ApiProvider baseUrl={apiBaseUrl}>
+        <AuthGuard>
+          <LayoutProvider
+            config={{
+              mode: 'community',
+              apiBaseUrl,
+              showActivationGuard: false,
+              showTrialBanner: true,
+              showGatewayLockedBanner: true,
+            }}
+          >
+            <FeatureProvider availableFeatures={data?.availableFeatures}>
+              <MainLayout>
+                <Outlet />
+                <Toaster richColors />
+              </MainLayout>
+            </FeatureProvider>
+          </LayoutProvider>
+        </AuthGuard>
+      </ApiProvider>
+
+      {import.meta.env.DEV && (
+        <TanstackDevtools
+          config={{
+            position: 'bottom-left',
+          }}
+          plugins={[
+            {
+              name: 'Tanstack Router',
+              render: () => <TanStackRouterDevtoolsPanel />,
+            },
+            {
+              name: 'Tanstack Query',
+              render: () => <ReactQueryDevtoolsPanel />,
+            },
+          ]}
+        />
+      )}
+    </>
+  )
 }

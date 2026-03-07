@@ -32,6 +32,14 @@ type SandboxConfig struct {
 	// When true, the sandbox uses a longer idle timeout (DefaultKeepWarmIdleSecs)
 	// and is only reaped when no active triggers remain.
 	KeepWarm bool `json:"keep_warm"`
+
+	// Persistent marks this sandbox as a persistent trooper keyed by agent ID.
+	// Persistent troopers survive across sessions, sleep on idle, wake on demand,
+	// and are gated by plan tier limits. Cloud-only feature.
+	Persistent bool `json:"persistent"`
+
+	// AgentID is set at runtime for persistent troopers. Not parsed from config JSON.
+	AgentID string `json:"-"`
 }
 
 // defaultAllowedHosts is the set of package registries whitelisted by default.
@@ -165,6 +173,9 @@ func ParseSandboxConfig(config map[string]interface{}) SandboxConfig {
 	}
 	if sshEnabled, ok := sandboxMap["ssh_enabled"].(bool); ok {
 		cfg.SSHEnabled = sshEnabled
+	}
+	if persistent, ok := sandboxMap["persistent"].(bool); ok {
+		cfg.Persistent = persistent
 	}
 
 	return cfg

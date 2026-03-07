@@ -17,24 +17,29 @@ type Policy struct {
 	MeteredPathPrefixes []string
 }
 
+// NewDefaultPolicy returns a policy with minimal bypasses for bootstrap only.
+// All other endpoints require authentication. See POR-53 for full auth-on-startup plan.
 func NewDefaultPolicy() *Policy {
 	return &Policy{
 		BypassServices: map[string]struct{}{
-			"everstack.auth.v1.AuthService": {}, // Auth endpoints don't require API key
+			"everstack.health.v1.HealthService": {}, // Health checks must always be accessible
+			"everstack.auth.v1.AuthService":     {}, // Auth endpoints (login/register) must work pre-auth
 		},
 		BypassPrefixes: []string{
 			"/v1/auth/", // REST auth endpoints (grpc-gateway)
 
+			// Gateway bootstrap endpoints — minimum required for activation flow.
+			// Once POR-53 (auth-on-startup) is implemented, these move behind auth too.
 			"/everstack.gateway.v1.GatewayService/GetGatewayInstanceStatus",
 			"/everstack.gateway.v1.GatewayService/ActivateGatewayInstance",
-			"/everstack.gateway.v1.GatewayService/GetPlans",
-			"/everstack.gateway.v1.GatewayService/GetUpgradeCallbackSecret",
-			"/everstack.gateway.v1.GatewayService/StoreUpgradeCallbackSecret",
+			"/everstack.gateway.v1.GatewayService/GetTrialStatus", // Needed by activation guard to check trial mode
 			"/everstack.gateway.v1.GatewayService/ActivationCallback",
 			"/everstack.gateway.v1.GatewayService/SubscriptionStatusCallback",
 
-			// REST equivalents (grpc-gateway) for the above
-			"/v1/gateway/instance/",
+			// REST equivalents (grpc-gateway)
+			"/v1/gateway/instance/activate",
+			"/v1/gateway/instance/status",
+			"/v1/gateway/instance/trial-status",
 			"/v1/gateway/activation-callback",
 			"/v1/gateway/subscription-status-callback",
 		},

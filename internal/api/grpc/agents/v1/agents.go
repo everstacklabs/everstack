@@ -1063,7 +1063,7 @@ func (s *Server) GetSession(ctx context.Context, req *connect.Request[agentspb.G
 		session.Turns = append(session.Turns, turnReadModelToProto(&swt.Turns[i]))
 	}
 	span.SetAttributes(
-		attribute.String(attrs.AgentID, swt.Session.AgentID),
+		attribute.String(attrs.AgentID, swt.Session.AgentID.String),
 		attribute.Int("session.turn_count", len(swt.Turns)),
 	)
 	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
@@ -1109,6 +1109,9 @@ func (s *Server) ListSessions(ctx context.Context, req *connect.Request[agentspb
 	}
 
 	q := agentsquery.NewListSessionsQuery(tenantID, agentID, status, int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
+	if req.Msg.TrooperId != nil {
+		q.TrooperID = req.Msg.TrooperId
+	}
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		telemetry.RecordError(span, err)
@@ -1289,7 +1292,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		return nil, err
 	}
 	span.SetAttributes(
-		attribute.String(attrs.AgentID, swt.Session.AgentID),
+		attribute.String(attrs.AgentID, swt.Session.AgentID.String),
 		attribute.Int("session.turn_count", len(swt.Turns)),
 	)
 
@@ -1301,7 +1304,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	}
 
 	// Look up agent definition
-	agentQ := agentsquery.NewGetAgentByIDQuery(swt.Session.AgentID, tenantID)
+	agentQ := agentsquery.NewGetAgentByIDQuery(swt.Session.AgentID.String, tenantID)
 	var agentData interface{}
 	for attempt := 0; attempt < 5; attempt++ {
 		agentRes, qErr := sys.QueryBus.Execute(ctx, agentQ)
@@ -1686,12 +1689,17 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		telemetry.RecordError(span, err)
 		return err
 	}
+	logger.WithFields("session_id", req.Msg.GetSessionId()).Info("agents: resolving tenant ID")
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		logger.WithFields("session_id", req.Msg.GetSessionId(), "error", err.Error()).
+			Error("agents: tenant ID resolution failed")
 		telemetry.RecordError(span, err)
 		return err
 	}
 	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
+	logger.WithFields("session_id", req.Msg.GetSessionId(), "tenant_id", tenantID).
+		Info("agents: tenant resolved, refreshing providers")
 
 	// Refresh provider registry for the current tenant schema in shared mode.
 	// Without this, agent sessions use whatever providers were loaded at startup
@@ -1704,6 +1712,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			return connect.NewError(connect.CodeInternal, fmt.Errorf("provider refresh failed: %w", err))
 		}
 	}
+	logger.WithFields("session_id", req.Msg.GetSessionId()).Info("agents: providers refreshed, loading session")
 
 	// Look up session (retry briefly for CQRS eventual consistency)
 	sessionQ := agentsquery.NewGetSessionByIDQuery(req.Msg.GetSessionId(), tenantID)
@@ -1714,7 +1723,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		sessionRes, qErr := sys.QueryBus.Execute(queryCtx, sessionQ)
 		queryCancel()
 		if qErr != nil {
-			logger.WithFields("attempt", attempt, "error", qErr.Error()).
+			logger.WithFields("session_id", req.Msg.GetSessionId(), "attempt", attempt, "error", qErr.Error()).
 				Warn("agents: session query failed, retrying")
 			time.Sleep(100 * time.Millisecond)
 			continue
@@ -1725,6 +1734,8 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		if sessionData != nil {
 			break
 		}
+		logger.WithFields("session_id", req.Msg.GetSessionId(), "attempt", attempt).
+			Info("agents: session not found yet, retrying")
 		time.Sleep(100 * time.Millisecond)
 	}
 	if sessionData == nil {
@@ -1741,11 +1752,17 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		return err
 	}
 	span.SetAttributes(
-		attribute.String(attrs.AgentID, swt.Session.AgentID),
+		attribute.String(attrs.AgentID, swt.Session.AgentID.String),
 		attribute.Int("session.turn_count", len(swt.Turns)),
 	)
 
-	logger.WithFields("session_id", swt.Session.ID, "status", swt.Session.Status).Debug("agents: session loaded")
+	logger.WithFields(
+		"session_id", swt.Session.ID,
+		"status", swt.Session.Status,
+		"agent_id", swt.Session.AgentID.String,
+		"trooper_id", swt.Session.TrooperID.String,
+		"turns", len(swt.Turns),
+	).Info("agents: session loaded")
 
 	// Check session status — cancelled sessions are terminal.
 	if swt.Session.Status == "cancelled" {
@@ -1759,7 +1776,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	if swt.Session.Status == "completed" || swt.Session.Status == "failed" || swt.Session.Status == "waiting_for_input" {
 		if s.db != nil {
 			if _, err := s.db.ExecContext(ctx,
-				`UPDATE agent_sessions SET status = 'running', updated_at = NOW() WHERE id = $1`,
+				`UPDATE everstack.agent_sessions SET status = 'running', updated_at = NOW() WHERE id = $1`,
 				swt.Session.ID); err != nil {
 				logger.WithFields("session_id", swt.Session.ID, "error", err.Error()).
 					Error("agents: failed to update session status to running")
@@ -1767,8 +1784,26 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 	}
 
+	// If this is a trooper session (no agent_id, has trooper_id), delegate to trooper steer flow.
+	// This allows the unified agent steer endpoint to handle both agent and trooper sessions,
+	// so SessionTimeline's startTurn works transparently for trooper sessions.
+	if !swt.Session.AgentID.Valid || swt.Session.AgentID.String == "" {
+		if swt.Session.TrooperID.Valid && swt.Session.TrooperID.String != "" {
+			logger.WithFields(
+				"session_id", swt.Session.ID,
+				"trooper_id", swt.Session.TrooperID.String,
+				"agent_id_valid", swt.Session.AgentID.Valid,
+				"agent_id", swt.Session.AgentID.String,
+			).Info("agents: detected trooper session, delegating to runTrooperTurnInternal")
+			return s.runTrooperTurnInternal(ctx, sys, swt, tenantID, req.Msg.GetUserInput(), stream, span)
+		}
+		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("session has no agent_id or trooper_id"))
+		telemetry.RecordError(span, err)
+		return err
+	}
+
 	// Look up agent definition
-	agentQ := agentsquery.NewGetAgentByIDQuery(swt.Session.AgentID, tenantID)
+	agentQ := agentsquery.NewGetAgentByIDQuery(swt.Session.AgentID.String, tenantID)
 	var agentData interface{}
 	for attempt := 0; attempt < 5; attempt++ {
 		// Use a per-attempt timeout to prevent blocking on slow DB
@@ -1790,7 +1825,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		time.Sleep(100 * time.Millisecond)
 	}
 	if agentData == nil {
-		logger.WithFields("agent_id", swt.Session.AgentID).Error("agents: agent definition not found after retries")
+		logger.WithFields("agent_id", swt.Session.AgentID.String).Error("agents: agent definition not found after retries")
 		err := connect.NewError(connect.CodeNotFound, errors.New("agent definition not found"))
 		telemetry.RecordError(span, err)
 		return err
@@ -2007,10 +2042,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 			// Phase 1 (Task): wire async task queue if spawn.async is enabled
 			if spawnConfig.Async {
-				taskQueue = agentrt.NewLocalTaskQueue(spawnConfig.MaxConcurrentTasks, nil)
+				taskQueue = s.sessionMgr.GetOrCreateTaskQueue(swt.Session.ID, spawnConfig.MaxConcurrentTasks)
 				spawnHandler.TaskQueue = taskQueue
 				loopInput.TaskResultCh = taskQueue.ResultCh()
 				interceptor.RegisterHandler(&agenttools.CheckTaskHandler{TaskQueue: taskQueue})
+				loopInput.Tools = appendUnique(loopInput.Tools, "check_task")
 			}
 		}
 
@@ -2042,6 +2078,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				PortExposureBaseDomain:  s.portExposureBaseDomain,
 				PortExposureTLSEnabled:  s.portExposureTLSEnabled,
 				PortExposureListenPort:  s.portExposureListenPort,
+				AgentID:                 agent.ID,
 			}
 			handlers := agenttools.NewSandboxHandlers(sandboxCtx)
 			logger.WithFields(
@@ -2135,6 +2172,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		spawnable = listSpawnableAgents(ctx, tenantID)
 	}
 	loopInput.SystemPrompt = augmentCapabilitiesSystemPrompt(loopInput.SystemPrompt, spawnConfig, forkConfig, monitorConfig, spawnable...)
+	loopInput.SystemPrompt = augmentToolCapabilitiesPrompt(loopInput.SystemPrompt, loopInput.Tools)
 
 	// Wire persistent agent memory provider if configured
 	memoryConfig := agentmem.ParseMemoryConfig(agentConfig)
@@ -2175,9 +2213,9 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	// MaxIterations is the per-turn LLM→tool cycle limit, NOT the session-level
 	// turn limit (which is agent.MaxTurns). A single user message may require
-	// multiple LLM calls when tools are involved. Default to 25 iterations per
+	// multiple LLM calls when tools are involved. Default to 200 iterations per
 	// turn, which is the loop's built-in default.
-	turnTimeout := 5 * time.Minute
+	turnTimeout := 30 * time.Minute
 
 	// Extend turn timeout to accommodate approval wait time if HITL is configured
 	if hitlConfig != nil {
@@ -2187,8 +2225,8 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 	}
 
-	// Extend turn timeout to accommodate ask_user wait time (default 5 min + 1 min buffer)
-	askUserTimeout := 6 * time.Minute
+	// Extend turn timeout to accommodate ask_user wait time
+	askUserTimeout := 31 * time.Minute
 	if turnTimeout < askUserTimeout {
 		turnTimeout = askUserTimeout
 	}
@@ -2849,12 +2887,30 @@ func augmentSandboxSystemPrompt(base string, sandboxConfig sandbox.SandboxConfig
 3. Build frontend next and configure API calls to that exposed backend URL (never localhost).
 4. Start frontend with explicit host/port/strictPort, then expose frontend port.
 5. After each server start, verify with sandbox_list_ports and fix failures before ending the turn.
-6. Be decisive — choose the right tools and environment based on the task. Do not ask the user to make choices you can infer from context.`
+6. Be decisive — choose the right tools and environment based on the task. Do not ask the user to make choices you can infer from context.
+
+IMPORTANT — Task completion policy:
+- Do NOT stop after initial setup (installing dependencies, writing files, etc.). Keep working until the task is fully complete and verified.
+- After writing code, RUN it. After running it, verify the output is correct. If there are errors, debug and fix them.
+- If a command fails, diagnose the error and retry with a fix. Do not give up or ask the user unless you have exhausted all reasonable approaches.
+- Only end your turn when you have delivered a working result or are genuinely blocked and need user input.
+- When building an app, the turn should end with the app running and accessible, not just with files written or dependencies installed.`
+
+	envGuidance := `Sandbox environment details:
+- The root filesystem is READ-ONLY. Only /trooper (your working directory) and /tmp are writable.
+- Pre-installed runtimes: Node.js 24 (npm, tsx, typescript), Python 3.12 (pip), Ruby, Go 1.22, Rust.
+- npm/pip/cargo are configured to install into /trooper/.npm-global, /trooper/.pip-packages, /trooper/.cargo respectively. The PATH already includes these directories.
+- Always create projects and write files under /trooper. Never try to write to /usr, /etc, or other system paths.
+- Global npm installs (npm install -g) work because NPM_CONFIG_PREFIX is set to /trooper/.npm-global.`
 
 	workflowMarker := "When using sandbox tools, follow this workflow:"
 	repoMarker := "Git repository context for this session:"
+	envMarker := "Sandbox environment details:"
 
 	var guidanceParts []string
+	if !strings.Contains(base, envMarker) {
+		guidanceParts = append(guidanceParts, envGuidance)
+	}
 	if !strings.Contains(base, workflowMarker) {
 		guidanceParts = append(guidanceParts, workflowGuidance)
 	}
@@ -2879,6 +2935,60 @@ func augmentSandboxSystemPrompt(base string, sandboxConfig sandbox.SandboxConfig
 		return strings.Join(guidanceParts, "\n\n")
 	}
 	return base + "\n\n" + strings.Join(guidanceParts, "\n\n")
+}
+
+// augmentToolCapabilitiesPrompt injects a capabilities summary into the system prompt
+// so the LLM knows what tools it has access to and can respond appropriately.
+func augmentToolCapabilitiesPrompt(base string, tools []string) string {
+	if len(tools) == 0 {
+		return base
+	}
+
+	// Categorize tools into capability groups for a concise summary
+	var capabilities []string
+	hasSandbox := false
+	hasWebSearch := false
+	hasMemory := false
+	hasSpawn := false
+
+	for _, t := range tools {
+		switch {
+		case strings.HasPrefix(t, "sandbox_"):
+			hasSandbox = true
+		case t == "web_search" || t == "web_fetch":
+			hasWebSearch = true
+		case t == "memory_store" || t == "memory_query":
+			hasMemory = true
+		case t == "spawn_agent" || t == "check_task":
+			hasSpawn = true
+		}
+	}
+
+	if hasSandbox {
+		capabilities = append(capabilities, "- **Sandbox environment**: You can execute code, run shell commands, write/read/edit files, manage projects, install dependencies, start servers, and expose ports. Use sandbox tools to build, test, and run applications directly.")
+	}
+	if hasWebSearch {
+		capabilities = append(capabilities, "- **Web access**: You can search the web and fetch webpage content to find documentation, APIs, and solutions.")
+	}
+	if hasMemory {
+		capabilities = append(capabilities, "- **Persistent memory**: You can store and recall information across sessions.")
+	}
+	if hasSpawn {
+		capabilities = append(capabilities, "- **Sub-agents**: You can spawn specialized sub-agents for parallel tasks.")
+	}
+
+	if len(capabilities) == 0 {
+		return base
+	}
+
+	capBlock := "<capabilities>\nYou have access to the following capabilities:\n" +
+		strings.Join(capabilities, "\n") +
+		"\n\nWhen a user asks you to perform a task, use these tools proactively. Do not say you cannot run commands or build applications — you can, using your sandbox tools.\n</capabilities>"
+
+	if strings.TrimSpace(base) == "" {
+		return capBlock
+	}
+	return base + "\n\n" + capBlock
 }
 
 // listSpawnableAgents queries enabled sub-agents for system prompt injection.
@@ -2979,7 +3089,7 @@ func sessionReadModelToProto(rm *agentsquery.AgentSessionReadModel) *agentspb.Ag
 	session := &agentspb.AgentSession{
 		Id:          rm.ID,
 		TenantId:    rm.TenantID,
-		AgentId:     rm.AgentID,
+		AgentId:     rm.AgentID.String,
 		Status:      stringToSessionStatus(rm.Status),
 		TurnCount:   rm.TurnCount,
 		TotalTokens: rm.TotalTokens,
@@ -3485,7 +3595,7 @@ func (s *Server) ExposePort(ctx context.Context, req *connect.Request[agentspb.E
 			Port:      int32(mapping.Port),
 			Protocol:  mapping.Protocol,
 			Subdomain: mapping.Subdomain,
-			Url:       s.buildPortURL(mapping.Subdomain),
+			Url:       s.buildPortURL(mapping.Subdomain, mapping.SandboxID, mapping.Port),
 			Status:    mapping.Status,
 			CreatedAt: timestamppb.New(mapping.CreatedAt),
 		},
@@ -3535,7 +3645,7 @@ func (s *Server) ListExposedPorts(ctx context.Context, req *connect.Request[agen
 			Port:      int32(m.Port),
 			Protocol:  m.Protocol,
 			Subdomain: m.Subdomain,
-			Url:       s.buildPortURL(m.Subdomain),
+			Url:       s.buildPortURL(m.Subdomain, m.SandboxID, m.Port),
 			Status:    m.Status,
 			CreatedAt: timestamppb.New(m.CreatedAt),
 		})
@@ -3612,7 +3722,7 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 
 	workDir := req.Msg.GetWorkDir()
 	if workDir == "" {
-		workDir = "/workspace"
+		workDir = "/trooper"
 	}
 	timeoutSecs := req.Msg.GetTimeoutSeconds()
 	if timeoutSecs <= 0 {
@@ -3865,7 +3975,7 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 
 	workDir := req.Msg.GetWorkDir()
 	if workDir == "" {
-		workDir = "/workspace"
+		workDir = "/trooper"
 	}
 	timeoutSecs := req.Msg.GetTimeoutSeconds()
 	if timeoutSecs <= 0 {
@@ -4217,6 +4327,8 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 		Status:      stringToSandboxStatus(string(inst.Status)),
 		CreatedAt:   utils.ParseTimestamp(inst.CreatedAt.Format(time.RFC3339)),
 		Name:        inst.Name,
+		Persistent:  inst.Persistent,
+		AgentId:     inst.AgentID,
 	}
 	if !inst.ExpiresAt.IsZero() {
 		pi.ExpiresAt = utils.ParseTimestamp(inst.ExpiresAt.Format(time.RFC3339))
@@ -4259,6 +4371,12 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 	}
 	if rm.StoppedAt.Valid {
 		pi.StoppedAt = utils.ParseTimestamp(rm.StoppedAt.String)
+	}
+	if rm.Persistent.Valid {
+		pi.Persistent = rm.Persistent.Bool
+	}
+	if rm.AgentID.Valid {
+		pi.AgentId = rm.AgentID.String
 	}
 	return pi
 }

@@ -46,9 +46,10 @@ type userInputGate struct {
 // HITL approval gate coordination.
 type SessionManager struct {
 	runners       map[string]*SessionRunner
-	pendingSteers map[string][]SteerMessage // queued steers for idle sessions
-	approvals     map[string]*approvalGate  // keyed by reviewID
-	userInputs    map[string]*userInputGate // keyed by inputID
+	pendingSteers map[string][]SteerMessage    // queued steers for idle sessions
+	approvals     map[string]*approvalGate     // keyed by reviewID
+	userInputs    map[string]*userInputGate    // keyed by inputID
+	taskQueues    map[string]*LocalTaskQueue   // keyed by sessionID, persists across turns
 	mu            sync.RWMutex
 	engine        *Engine
 	toolLoop      *toolloop.LoopManager
@@ -84,6 +85,7 @@ func NewSessionManager(engine *Engine, toolLoop *toolloop.LoopManager, sys *cqrs
 		pendingSteers: make(map[string][]SteerMessage),
 		approvals:     make(map[string]*approvalGate),
 		userInputs:    make(map[string]*userInputGate),
+		taskQueues:    make(map[string]*LocalTaskQueue),
 		engine:        engine,
 		toolLoop:      toolLoop,
 		sys:           sys,
@@ -357,6 +359,7 @@ func (m *SessionManager) LaunchSession(ctx context.Context, sessionID string, in
 			delete(m.runners, sessionID)
 		}
 		m.mu.Unlock()
+		m.CleanupTaskQueue(sessionID)
 		emitter.Close()
 		if err := m.router.Unregister(context.Background(), sessionID); err != nil {
 			logger.WithFields("session_id", sessionID, "error", err.Error()).
@@ -933,6 +936,35 @@ func (m *SessionManager) SubmitUserInput(ctx context.Context, inputID string, te
 	return nil
 }
 
+// GetOrCreateTaskQueue returns the session-scoped task queue for the given
+// session, creating one if it doesn't exist yet. This ensures the task queue
+// persists across HTTP turns so async task IDs remain valid.
+func (m *SessionManager) GetOrCreateTaskQueue(sessionID string, maxConcurrent int) *LocalTaskQueue {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if q, ok := m.taskQueues[sessionID]; ok {
+		return q
+	}
+	q := NewLocalTaskQueue(maxConcurrent, nil)
+	m.taskQueues[sessionID] = q
+	return q
+}
+
+// CleanupTaskQueue shuts down and removes the task queue for a session.
+func (m *SessionManager) CleanupTaskQueue(sessionID string) {
+	m.mu.Lock()
+	q, ok := m.taskQueues[sessionID]
+	if ok {
+		delete(m.taskQueues, sessionID)
+	}
+	m.mu.Unlock()
+	if ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = q.Shutdown(ctx)
+	}
+}
+
 // SetSandboxCleanup is a no-op retained for backward compatibility.
 // Sandboxes are no longer destroyed on session end — the reaper handles
 // cleanup via idle retention (24h free, 7d basic, never for pro/enterprise).
@@ -1023,11 +1055,15 @@ func (m *SessionManager) deliverBridgeDecision(decision ApprovalDecision) {
 // and can accept more user input.
 func isTerminalFinishReason(reason string) bool {
 	switch reason {
-	case "error", "max_iterations", "max_steps", "max_tool_calls", "timeout",
-		"cancelled", "explicit_complete", "token_budget_exhausted":
+	case "error", "cancelled", "explicit_complete":
+		// Truly terminal: session cannot/should not continue.
 		return true
 	default:
-		// "stop", "end_turn", "interrupted", "" (empty) = session may continue
+		// Non-terminal: session stays in waiting_for_input so additional turns
+		// can be sent. This includes "stop", "end_turn", "max_iterations",
+		// "max_steps", "max_tool_calls", "timeout", "token_budget_exhausted",
+		// "interrupted", and "" (empty). The agent hit a per-turn limit but
+		// can continue working on the next turn.
 		return false
 	}
 }

@@ -6,7 +6,7 @@ import { EvaluationsDatasetsActions, EvaluationsDatasetsDetailActions, Evaluatio
 import { LicenseStatusAndUsageActions } from './license'
 import { AccountProfileActions } from './account'
 import { GatewayConfigActions, GatewayMcpGatewayActions } from './gateway'
-import { DeploymentsFunctionsActions, DeploymentsStudioActions, DeploymentsStudioNewActions, DeploymentsSandboxesActions, DeploymentsSandboxesNewActions, DeploymentsAgentsActions, DeploymentsAgentsDetailActions, DeploymentsAgentsSessionDetailActions, DeploymentsMemoryActions, DeploymentsMemoryDetailActions, DeploymentsChannelsActions, DeploymentsVoiceActions } from './deployments'
+import { DeploymentsFunctionsActions, DeploymentsStudioActions, DeploymentsStudioNewActions, DeploymentsSandboxesActions, DeploymentsSandboxesNewActions, DeploymentsAgentsActions, DeploymentsAgentsDetailActions, DeploymentsAgentsSessionDetailActions, DeploymentsMemoryActions, DeploymentsMemoryDetailActions, DeploymentsChannelsActions, DeploymentsVoiceActions, DeploymentsTroopersActions, DeploymentsTroopersDetailActions } from './deployments'
 export const routeActions: RouteActions = {
     '/vault': {
         "/api-keys": VaultApiKeysActions,
@@ -63,5 +63,7 @@ export const routeActions: RouteActions = {
         "/memory/*": DeploymentsMemoryDetailActions,
         "/channels": DeploymentsChannelsActions,
         "/voice": DeploymentsVoiceActions,
+        "/troopers": DeploymentsTroopersActions,
+        "/troopers/*": DeploymentsTroopersDetailActions,
     }
 }

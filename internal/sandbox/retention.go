@@ -51,3 +51,62 @@ func ResolveStopRetention(planTier string) time.Duration {
 	}
 	return DefaultStopRetentionMap["free"]
 }
+
+// ============================================================================
+// Persistent Trooper resolvers
+// ============================================================================
+
+// TrooperLimitResolver resolves the maximum number of persistent troopers
+// a tenant is allowed to create based on their plan tier.
+type TrooperLimitResolver interface {
+	ResolveMaxTroopers(tenantID string) int
+	// ResolvePlanTier returns the plan tier for a tenant (used for resource limits).
+	ResolvePlanTier(tenantID string) string
+	// IsTrooperFeatureEnabled returns true if the tenant's license includes
+	// the persistent_troopers feature flag (cloud-only gate).
+	IsTrooperFeatureEnabled(tenantID string) bool
+}
+
+// DefaultTrooperIdleMap maps plan tiers to the idle-to-sleep timeout for
+// persistent troopers. A value of 0 means no auto-sleep (enterprise configurable).
+var DefaultTrooperIdleMap = map[string]time.Duration{
+	"free":       30 * time.Second,
+	"basic":      2 * time.Minute,
+	"pro":        5 * time.Minute,
+	"enterprise": 0, // configurable, 0 = no auto-sleep
+}
+
+// DefaultTrooperLimitMap maps plan tiers to the maximum number of persistent
+// troopers allowed. -1 means unlimited.
+var DefaultTrooperLimitMap = map[string]int{
+	"free":       1,
+	"basic":      3,
+	"pro":        10,
+	"enterprise": -1,
+}
+
+// DefaultTrooperResourceMap maps plan tiers to trooper resource limits:
+// [0] = CPU cores, [1] = Memory MB, [2] = Disk MB.
+var DefaultTrooperResourceMap = map[string][3]float64{
+	"free":  {0.5, 256, 512},
+	"basic": {1, 1024, 2048},
+	"pro":   {2, 2048, 10240},
+}
+
+// ResolveTrooperIdleTimeout returns the idle-to-sleep timeout for persistent
+// troopers on the given plan tier.
+func ResolveTrooperIdleTimeout(planTier string) time.Duration {
+	if d, ok := DefaultTrooperIdleMap[planTier]; ok {
+		return d
+	}
+	return DefaultTrooperIdleMap["free"]
+}
+
+// ResolveTrooperResources returns (cpu, memMB, diskMB) limits for the tier.
+func ResolveTrooperResources(planTier string) (cpu float64, memMB, diskMB int64) {
+	r, ok := DefaultTrooperResourceMap[planTier]
+	if !ok {
+		r = DefaultTrooperResourceMap["free"]
+	}
+	return r[0], int64(r[1]), int64(r[2])
+}

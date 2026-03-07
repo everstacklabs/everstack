@@ -194,7 +194,7 @@ function Page() {
           components: {
             Item: SidebarItemWithMethod,
           },
-          defaultOpenLevel: 1,
+          defaultOpenLevel: 0,
           collapsible: true,
         }}
       >

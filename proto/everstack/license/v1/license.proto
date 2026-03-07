@@ -271,6 +271,7 @@ message UpdateSpendUsageRequest {
   string instance_id = 2;       // Optional: specific instance
   double estimated_cost = 3;    // Estimated cost to add (from gateway)
   double actual_cost = 4;       // Actual cost to add (from billing)
+  string idempotency_key = 5;   // UUID for deduplication (reused on retry, cleared on success)
 }
 
 message UpdateSpendUsageResponse {

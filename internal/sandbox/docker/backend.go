@@ -29,6 +29,7 @@ import (
 	isolationdocker "github.com/everstacklabs/everstack/internal/functions/isolation/docker"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/egress"
 	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
 )
 
@@ -43,6 +44,7 @@ type DockerBackend struct {
 	logs        map[string]*logbuffer.Buffer // sandbox ID → log buffer
 	proxyMu     sync.Mutex
 	portProxies map[string]map[int]*portProxy // sandbox ID → port → proxy
+	egress      egress.Controller              // optional egress sidecar controller
 }
 
 // DockerConfig holds configuration for the Docker sandbox backend.
@@ -118,6 +120,12 @@ func New(cfg DockerConfig) (*DockerBackend, error) {
 
 func (b *DockerBackend) Name() string { return "docker" }
 
+// SetEgressController sets the egress sidecar controller.
+// When set, whitelist-mode sandboxes get a DNS-proxy sidecar for egress enforcement.
+func (b *DockerBackend) SetEgressController(ctrl egress.Controller) {
+	b.egress = ctrl
+}
+
 // getOrCreateLogs returns the log buffer for a sandbox, creating one if needed.
 func (b *DockerBackend) getOrCreateLogs(id string) *logbuffer.Buffer {
 	b.logsMu.RLock()
@@ -154,30 +162,30 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 	// Build environment variables
 	workDir := config.WorkDir
 	if workDir == "" {
-		workDir = "/workspace"
+		workDir = "/trooper"
 	}
 
-	// Set HOME to the writable workspace so the shell can write history/profile
+	// Set HOME to the writable trooper so the shell can write history/profile
 	// files without needing a tmpfs on /home/ubuntu.
-	// Set TMPDIR to a workspace subdirectory so tools that respect it use the
-	// larger workspace tmpfs instead of the small /tmp (256MB vs workspace size).
+	// Set TMPDIR to a trooper subdirectory so tools that respect it use the
+	// larger trooper tmpfs instead of the small /tmp (256MB vs trooper size).
 	//
 	// Package manager configuration:
-	//   NPM_CONFIG_PREFIX  — redirects global installs to writable workspace
+	//   NPM_CONFIG_PREFIX  — redirects global installs to writable trooper
 	//   NPM_CONFIG_CACHE   — explicit cache location on writable tmpfs
 	//   PIP_TARGET         — pip install --target equivalent
 	//   CARGO_HOME         — cargo/rustup home directory
 	//   GOPATH             — Go module cache
-	//   PATH               — prepend workspace bin dirs so globally installed tools are found
+	//   PATH               — prepend trooper bin dirs so globally installed tools are found
 	envSlice := []string{
 		"HOME=" + workDir,
-		"TMPDIR=/workspace/.tmp",
-		"NPM_CONFIG_PREFIX=/workspace/.npm-global",
-		"NPM_CONFIG_CACHE=/workspace/.npm-cache",
-		"PIP_TARGET=/workspace/.pip-packages",
-		"CARGO_HOME=/workspace/.cargo",
-		"GOPATH=/workspace/.go",
-		"PATH=/workspace/.npm-global/bin:/workspace/.pip-packages/bin:/workspace/.cargo/bin:/workspace/.go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"TMPDIR=/trooper/.tmp",
+		"NPM_CONFIG_PREFIX=/trooper/.npm-global",
+		"NPM_CONFIG_CACHE=/trooper/.npm-cache",
+		"PIP_TARGET=/trooper/.pip-packages",
+		"CARGO_HOME=/trooper/.cargo",
+		"GOPATH=/trooper/.go",
+		"PATH=/trooper/.npm-global/bin:/trooper/.pip-packages/bin:/trooper/.cargo/bin:/trooper/.go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 	}
 	for k, v := range config.EnvVars {
 		envSlice = append(envSlice, fmt.Sprintf("%s=%s", k, v))
@@ -187,9 +195,9 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 	now := time.Now()
 
 	// Init command creates package-manager directories before sleeping.
-	// The workspace tmpfs starts empty, so npm/pip/cargo need their target
+	// The trooper tmpfs starts empty, so npm/pip/cargo need their target
 	// directories created up-front to avoid failures on first use.
-	// If a repo is bind-mounted at /repo, create a symlink /workspace/repo → /repo for convenience.
+	// If a repo is bind-mounted at /repo, create a symlink /trooper/repo → /repo for convenience.
 	repoSymlink := ""
 	if config.RepoHostPath != "" {
 		repoSymlink = " && ln -sf /repo " + workDir + "/repo"
@@ -215,6 +223,8 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 			b.config.LabelPrefix + ".expires_at":     expiresAt.Format(time.RFC3339),
 			b.config.LabelPrefix + ".last_used_at":   now.Format(time.RFC3339),
 			b.config.LabelPrefix + ".idle_retention": fmt.Sprintf("%d", config.TimeoutSeconds),
+			b.config.LabelPrefix + ".persistent":     fmt.Sprintf("%t", config.AgentID != ""),
+			b.config.LabelPrefix + ".agent_id":       config.AgentID,
 		},
 	}
 
@@ -287,6 +297,18 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 
 	logger.WithFields("sandbox_id", id, "container_id", resp.ID[:12], "image", imageName).
 		Info("docker_sandbox: container created and started")
+
+	// Start egress sidecar for whitelist mode
+	if b.egress != nil && config.NetworkMode == sandbox.NetworkWhitelist {
+		if err := b.egress.Start(ctx, id, egress.EgressConfig{
+			Mode:         egress.EgressWhitelist,
+			AllowedHosts: config.AllowedHosts,
+			DNSServers:   config.DNSServers,
+		}); err != nil {
+			logger.WithFields("sandbox_id", id, "error", err.Error()).
+				Warn("docker_sandbox: egress sidecar failed, continuing with unrestricted bridge")
+		}
+	}
 
 	// Initialize the application-level log buffer for this sandbox
 	sl := b.getOrCreateLogs(id)
@@ -384,7 +406,7 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 
 	workDir := req.WorkDir
 	if workDir == "" {
-		workDir = "/workspace"
+		workDir = "/trooper"
 	}
 
 	var envSlice []string
@@ -496,7 +518,7 @@ func (b *DockerBackend) WriteFile(ctx context.Context, id string, path string, c
 	encoded := base64.StdEncoding.EncodeToString(content)
 
 	// mkdir -p ensures parent directories exist — the writable tmpfs starts
-	// empty so any nested path like /workspace/a/b/file.txt would fail without it.
+	// empty so any nested path like /trooper/a/b/file.txt would fail without it.
 	dir := filepath.Dir(path)
 	execConfig := container.ExecOptions{
 		Cmd:          []string{"sh", "-c", fmt.Sprintf("mkdir -p '%s' && echo '%s' | base64 -d > '%s'", dir, encoded, path)},
@@ -607,6 +629,11 @@ func (b *DockerBackend) ListFiles(ctx context.Context, id string, path string) (
 
 // Destroy stops and removes the container.
 func (b *DockerBackend) Destroy(ctx context.Context, id string) error {
+	// Stop egress sidecar if running
+	if b.egress != nil {
+		_ = b.egress.Stop(ctx, id)
+	}
+
 	// Close all port proxies for this sandbox
 	b.closeAllProxies(id)
 
@@ -982,6 +1009,8 @@ func (b *DockerBackend) List(ctx context.Context) ([]*sandbox.Instance, error) {
 		expiresAtStr := c.Labels[b.config.LabelPrefix+".expires_at"]
 		lastUsedAtStr := c.Labels[b.config.LabelPrefix+".last_used_at"]
 		idleRetentionStr := c.Labels[b.config.LabelPrefix+".idle_retention"]
+		persistentStr := c.Labels[b.config.LabelPrefix+".persistent"]
+		agentID := c.Labels[b.config.LabelPrefix+".agent_id"]
 
 		if id == "" || sessionID == "" {
 			continue
@@ -1006,6 +1035,7 @@ func (b *DockerBackend) List(ctx context.Context) ([]*sandbox.Instance, error) {
 			fmt.Sscanf(idleRetentionStr, "%d", &idleRetentionSecs)
 		}
 
+		isPersistent := persistentStr == "true"
 		instances = append(instances, &sandbox.Instance{
 			ID:          id,
 			ContainerID: c.ID,
@@ -1015,6 +1045,7 @@ func (b *DockerBackend) List(ctx context.Context) ([]*sandbox.Instance, error) {
 				TenantID:  tenantID,
 				Image:     c.Image,
 				Name:      name,
+				AgentID:   agentID,
 			},
 			CreatedAt:         time.Unix(c.Created, 0),
 			ExpiresAt:         expiresAt,
@@ -1022,6 +1053,8 @@ func (b *DockerBackend) List(ctx context.Context) ([]*sandbox.Instance, error) {
 			IdleRetentionSecs: idleRetentionSecs,
 			Backend:           "docker",
 			Name:              name,
+			Persistent:        isPersistent,
+			AgentID:           agentID,
 		})
 	}
 

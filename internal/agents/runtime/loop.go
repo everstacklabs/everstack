@@ -24,11 +24,11 @@ import (
 
 // LoopConfig controls the agent loop behavior.
 type LoopConfig struct {
-	MaxIterations       int32         // Max LLM->tool cycles per user message (default: 25)
-	MaxToolCallsPerTurn int32         // Max tool calls across all iterations (default: 10)
+	MaxIterations       int32         // Max LLM->tool cycles per user message (default: 200)
+	MaxToolCallsPerTurn int32         // Max tool calls across all iterations (0 = unlimited)
 	MaxHistoryMessages  int32         // Max conversation messages to include in LLM context (0 = unlimited, default: 100)
 	EnableStreaming     bool          // Stream text deltas to EventSink (default: true)
-	TurnTimeout         time.Duration // Per-turn timeout including all iterations (default: 5m)
+	TurnTimeout         time.Duration // Per-turn timeout including all iterations (default: 30m)
 	SessionTokenBudget  int64         // Maximum total tokens per session (0 = unlimited)
 }
 
@@ -38,11 +38,11 @@ const maxRepeatedToolSignatures = 3
 // DefaultLoopConfig returns sensible defaults.
 func DefaultLoopConfig() LoopConfig {
 	return LoopConfig{
-		MaxIterations:       25,
-		MaxToolCallsPerTurn: 50,
+		MaxIterations:       200,
+		MaxToolCallsPerTurn: 0, // 0 = unlimited
 		MaxHistoryMessages:  100,
 		EnableStreaming:     true,
-		TurnTimeout:         5 * time.Minute,
+		TurnTimeout:         30 * time.Minute,
 	}
 }
 
@@ -78,6 +78,7 @@ type SteerMessage struct {
 type LoopInput struct {
 	TenantID           string
 	AgentID            string
+	TrooperID        string
 	SessionID          string
 	Model              string
 	SystemPrompt       string
@@ -173,16 +174,14 @@ type Loop struct {
 // NewLoop creates a new agent loop.
 func NewLoop(engine *Engine, toolLoop *toolloop.LoopManager, emitter *Emitter, config LoopConfig) *Loop {
 	if config.MaxIterations <= 0 {
-		config.MaxIterations = 25
+		config.MaxIterations = 200
 	}
-	if config.MaxToolCallsPerTurn <= 0 {
-		config.MaxToolCallsPerTurn = 50
-	}
+	// MaxToolCallsPerTurn: 0 = unlimited (no cap on tool calls per turn)
 	if config.MaxHistoryMessages <= 0 {
 		config.MaxHistoryMessages = 100
 	}
 	if config.TurnTimeout <= 0 {
-		config.TurnTimeout = 5 * time.Minute
+		config.TurnTimeout = 30 * time.Minute
 	}
 	return &Loop{
 		engine:   engine,
@@ -311,6 +310,10 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 	turnToolCalls := 0
 	turnSandboxToolCalls := 0
 	turnToolErrors := 0
+	emptyResponseRetries := 0
+	const maxEmptyResponseRetries = 3
+	lengthRetries := 0
+	const maxLengthRetries = 3
 
 	// Start OTEL turn span
 	turnCtxSpan, turnSpan := telemetry.StartAgentTurnSpan(turnCtx, input.SessionID, int(state.TurnNumber))
@@ -384,8 +387,8 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			break
 		}
 
-		// Check max tool calls
-		if state.TotalToolCalls >= l.config.MaxToolCallsPerTurn {
+		// Check max tool calls (0 = unlimited)
+		if l.config.MaxToolCallsPerTurn > 0 && state.TotalToolCalls >= l.config.MaxToolCallsPerTurn {
 			state.FinishReason = "max_tool_calls"
 			state.Done = true
 			l.emitter.Emit(Event{
@@ -612,6 +615,35 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 
 		shouldLoop := hasTools && (regularToolsNeeded || syntheticToolsNeeded)
 
+		// Handle finish_reason "length" — the LLM output was truncated by max_tokens.
+		// Tool call JSON will be malformed. Discard the truncated response and retry
+		// with a nudge to produce shorter output.
+		if len(resp.Choices) > 0 && resp.Choices[0].FinishReason == "length" && responseHasToolCalls {
+			lengthRetries++
+			if lengthRetries <= maxLengthRetries {
+				logger.WithFields(
+					"session_id", input.SessionID,
+					"iteration", state.IterationCount,
+					"length_retry", lengthRetries,
+					"tool_call_count", len(resp.Choices[0].Message.ToolCalls),
+				).Warn("loop: LLM output truncated (finish_reason=length), retrying with shorter output hint")
+
+				state.Messages = append(state.Messages, gw.Message{
+					Role: gw.RoleUser,
+					Content: []gw.ContentPart{{Type: "text", Text: strPtr(
+						"Your previous response was truncated because it exceeded the output token limit. " +
+							"Your tool call arguments were cut off and could not be parsed. " +
+							"Please retry with shorter content. If you are writing a file, break it into smaller chunks using multiple tool calls.",
+					)}},
+				})
+				continue
+			}
+			logger.WithFields(
+				"session_id", input.SessionID,
+				"length_retry", lengthRetries,
+			).Warn("loop: max length retries exceeded, attempting to proceed with truncated tool calls")
+		}
+
 		// Diagnostic: log the tool loop decision so we can trace hangs
 		if len(resp.Choices) > 0 {
 			var toolNames []string
@@ -634,19 +666,41 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 
 		if !shouldLoop {
 			// Extract final assistant text
+			hasText := false
 			if len(resp.Choices) > 0 {
 				state.FinishReason = resp.Choices[0].FinishReason
 				for _, part := range resp.Choices[0].Message.Content {
-					if part.Text != nil {
+					if part.Text != nil && strings.TrimSpace(*part.Text) != "" {
 						state.LastAssistantText = *part.Text
+						hasText = true
 						break
 					}
 				}
+
+				// Empty response guard: if the LLM returned finish_reason=stop
+				// with no text and no tool calls, it's a degenerate response.
+				// Nudge the LLM to keep working instead of terminating.
+				if !hasText && len(resp.Choices[0].Message.ToolCalls) == 0 && hasTools && emptyResponseRetries < maxEmptyResponseRetries {
+					emptyResponseRetries++
+					logger.WithFields(
+						"session_id", input.SessionID,
+						"iteration", state.IterationCount,
+						"finish_reason", state.FinishReason,
+						"empty_retry", emptyResponseRetries,
+					).Warn("loop: LLM returned empty response, nudging to continue")
+
+					state.Messages = append(state.Messages, gw.Message{
+						Role:    gw.RoleUser,
+						Content: []gw.ContentPart{{Type: "text", Text: strPtr("Your previous response was empty. Please continue working on the task. Use your available tools to make progress, or provide a status update if you're done.")}},
+					})
+					continue
+				}
+
 				logger.WithFields(
 					"session_id", input.SessionID,
 					"iteration", state.IterationCount,
 					"finish_reason", state.FinishReason,
-					"has_text", state.LastAssistantText != "",
+					"has_text", hasText,
 					"text_len", len(state.LastAssistantText),
 				).Info("loop: breaking, no tool execution needed")
 				// Append assistant message to history

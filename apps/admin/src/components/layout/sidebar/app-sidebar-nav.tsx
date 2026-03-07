@@ -1,5 +1,6 @@
 import { useLocation } from '@tanstack/react-router'
-import { useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
     SidebarNav,
     type SidebarNavAreas,
@@ -223,6 +224,11 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                 icon: 'lucide:box',
             },
             {
+                name: 'Troopers',
+                href: '/deployments/troopers' as const,
+                icon: 'lucide:hard-drive',
+            },
+            {
                 name: 'Functions',
                 href: '/deployments/functions' as const,
                 icon: 'hugeicons:function-square',
@@ -354,7 +360,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
     }),
 
     settings: ({ showNews, featureSet }) => {
-        const workspaceItems = [
+        const trooperItems = [
             {
                 name: 'General',
                 href: '/settings/general' as const,
@@ -386,8 +392,8 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
 
         const sections = [
             {
-                name: 'Workspace',
-                items: workspaceItems,
+                name: 'Trooper',
+                items: trooperItems,
             },
             ...(featureSet?.has(FeatureKey.AI_GATEWAY_SETTINGS) ? [{
                 name: 'AI Gateway',
@@ -433,7 +439,22 @@ export const AppSidebarNav = ({
     newsContent?: ReactNode
 }) => {
     const { pathname } = useLocation()
+    const queryClient = useQueryClient()
     const featureSet = useFeatureSet()
+
+    // the original tab picks up the plan change when the user switches back.
+    useEffect(() => {
+        const invalidate = () => {
+        }
+        const handleStorage = (e: StorageEvent) => {
+        }
+        window.addEventListener('focus', invalidate)
+        window.addEventListener('storage', handleStorage)
+        return () => {
+            window.removeEventListener('focus', invalidate)
+            window.removeEventListener('storage', handleStorage)
+        }
+    }, [queryClient])
 
 
 

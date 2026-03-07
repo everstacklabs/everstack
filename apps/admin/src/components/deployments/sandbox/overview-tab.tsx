@@ -1,8 +1,9 @@
 import { useRef, useEffect } from 'react'
 import { recharts } from '@everstack/ui'
-import { useSandboxOverview } from '@/hooks/deployments/use-sandbox'
+import { useSandboxOverview, useGatewayStatus } from '@/hooks/deployments/use-sandbox'
 import { Loader } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { useNavigate } from '@tanstack/react-router'
 import type { SandboxOverview } from '@/server/sandbox'
 
 const { AreaChart, Area, XAxis, YAxis, CartesianGrid, ResponsiveContainer, Tooltip } = recharts
@@ -251,6 +252,55 @@ export function OverviewTab() {
                         <p className="text-xs text-white/50 uppercase">Backend</p>
                         <p className="text-lg font-semibold text-white capitalize">{overview.backend}</p>
                     </div>
+                </div>
+            </div>
+
+            {/* ── Network Widget ─────────────────────────────────────── */}
+            <NetworkWidget />
+        </div>
+    )
+}
+
+// ─── Network Widget ──────────────────────────────────────────────────
+
+function NetworkWidget() {
+    const { data: gateway } = useGatewayStatus()
+    const navigate = useNavigate({ from: '/deployments/sandboxes/' })
+
+    const goToNetwork = () => {
+        navigate({ search: (prev) => ({ ...prev, tab: 'network' as const }) })
+    }
+
+    return (
+        <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-4 space-y-3">
+            <div className="flex items-center justify-between">
+                <h3 className="text-sm font-medium text-white/80">Network</h3>
+                <button
+                    onClick={goToNetwork}
+                    className="text-xs text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
+                >
+                    View details &rarr;
+                </button>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div>
+                    <p className="text-xs text-white/50 uppercase">Gateway</p>
+                    <div className="flex items-center gap-1.5 mt-1">
+                        <span className={`size-1.5 rounded-full ${gateway?.healthy ? 'bg-green-400' : 'bg-red-400'}`} />
+                        <p className="text-lg font-semibold text-white">{gateway?.healthy ? 'Healthy' : 'Down'}</p>
+                    </div>
+                </div>
+                <div>
+                    <p className="text-xs text-white/50 uppercase">Active Routes</p>
+                    <p className="text-lg font-semibold text-white">{gateway?.activeRoutes ?? 0}</p>
+                </div>
+                <div>
+                    <p className="text-xs text-white/50 uppercase">Base Domain</p>
+                    <p className="text-lg font-semibold text-white truncate">{gateway?.baseDomain || '--'}</p>
+                </div>
+                <div>
+                    <p className="text-xs text-white/50 uppercase">TLS</p>
+                    <p className="text-lg font-semibold text-white">{gateway?.tlsEnabled ? 'Enabled' : 'Disabled'}</p>
                 </div>
             </div>
         </div>

@@ -46,6 +46,17 @@ const (
 	// SSH events
 	EventSSHReady   EventType = "ssh.ready"
 	EventSSHConnect EventType = "ssh.connect"
+
+	// Filesystem events
+	EventFileDelete EventType = "file.delete"
+	EventFileMove   EventType = "file.move"
+	EventFileChmod  EventType = "file.chmod"
+	EventDirCreate  EventType = "dir.create"
+	EventDirDelete  EventType = "dir.delete"
+
+	// Egress events
+	EventEgressAllowed EventType = "egress.allowed"
+	EventEgressBlocked EventType = "egress.blocked"
 )
 
 // SandboxEvent represents a single lifecycle event for a sandbox instance.

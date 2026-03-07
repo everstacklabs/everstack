@@ -1,9 +1,13 @@
 package kubernetes
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -15,9 +19,19 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/portforward"
+	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/client-go/transport/spdy"
 	metricsv "k8s.io/metrics/pkg/client/clientset/versioned"
 )
+
+// portForwardEntry tracks a single active port-forward to a K8s service/pod.
+type portForwardEntry struct {
+	localPort int
+	stopCh    chan struct{}
+}
 
 // KubernetesBackend implements sandbox.Backend using Kubernetes Pods.
 type KubernetesBackend struct {
@@ -28,6 +42,9 @@ type KubernetesBackend struct {
 
 	logsMu sync.RWMutex
 	logs   map[string]*logbuffer.Buffer // sandbox ID → log buffer
+
+	portFwdMu    sync.Mutex
+	portForwards map[string]*portForwardEntry // "svcName:port" → entry
 }
 
 // ensure interface compliance at compile time.
@@ -58,12 +75,53 @@ func (b *KubernetesBackend) getOrCreateLogs(id string) *logbuffer.Buffer {
 }
 
 // Create provisions a new sandbox as a Kubernetes Pod.
+// If a pod with the same name is still being deleted (e.g. from a previous
+// session that was recreated), Create retries with backoff until the old pod
+// is fully gone or the context expires.
 func (b *KubernetesBackend) Create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
 	pod := b.buildPodSpec(id, config)
 
-	created, err := b.clientset.CoreV1().Pods(b.config.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-	if err != nil {
+	// Wait for any lingering pod with the same name to finish deleting.
+	// K8s returns "object is being deleted" if we try to create while the
+	// old pod is still in Terminating state.
+	if err := b.waitForPodDeletion(ctx, pod.Name, 30*time.Second); err != nil {
+		logger.WithFields("pod", pod.Name, "error", err.Error()).
+			Warn("k8s_sandbox: old pod still exists, force-deleting")
+		// Force-delete the stuck pod so creation can proceed immediately.
+		zero := int64(0)
+		_ = b.clientset.CoreV1().Pods(b.config.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{
+			GracePeriodSeconds: &zero,
+		})
+		// Brief wait for the force-delete to take effect.
+		time.Sleep(2 * time.Second)
+	}
+
+	var created *corev1.Pod
+	var err error
+	maxRetries := 5
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		created, err = b.clientset.CoreV1().Pods(b.config.Namespace).Create(ctx, pod, metav1.CreateOptions{})
+		if err == nil {
+			break
+		}
+		// Retry on "object is being deleted" — the old pod hasn't fully terminated yet
+		if strings.Contains(err.Error(), "object is being deleted") || strings.Contains(err.Error(), "already exists") {
+			if attempt < maxRetries-1 {
+				backoff := time.Duration(1<<uint(attempt)) * time.Second // 1s, 2s, 4s, 8s
+				logger.WithFields("pod", pod.Name, "attempt", attempt+1, "backoff", backoff.String()).
+					Info("k8s_sandbox: pod conflict, waiting for old pod to terminate")
+				select {
+				case <-time.After(backoff):
+					continue
+				case <-ctx.Done():
+					return nil, fmt.Errorf("context cancelled while waiting for pod cleanup: %w", ctx.Err())
+				}
+			}
+		}
 		return nil, fmt.Errorf("failed to create pod: %w", err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to create pod after retries: %w", err)
 	}
 
 	// Wait for the pod to reach Running phase.
@@ -147,9 +205,47 @@ func (b *KubernetesBackend) waitForPodRunning(ctx context.Context, name string, 
 	}
 }
 
+// waitForPodDeletion polls until the named pod no longer exists. This is used
+// before creating a pod to ensure a previous pod with the same name has fully
+// terminated. Returns nil immediately if the pod does not exist.
+func (b *KubernetesBackend) waitForPodDeletion(ctx context.Context, name string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	// Quick check — if the pod doesn't exist, we're done.
+	_, err := b.clientset.CoreV1().Pods(b.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil // pod not found or error — either way, safe to create
+	}
+
+	// Pod exists (likely Terminating). Watch for deletion.
+	watcher, err := b.clientset.CoreV1().Pods(b.config.Namespace).Watch(ctx, metav1.ListOptions{
+		FieldSelector: "metadata.name=" + name,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to watch pod for deletion: %w", err)
+	}
+	defer watcher.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for pod %s to be deleted", name)
+		case event, ok := <-watcher.ResultChan():
+			if !ok {
+				return fmt.Errorf("watch channel closed while waiting for pod %s deletion", name)
+			}
+			if event.Type == watch.Deleted {
+				return nil
+			}
+		}
+	}
+}
+
 // Destroy deletes the sandbox pod and its associated NetworkPolicy.
 func (b *KubernetesBackend) Destroy(ctx context.Context, id string) error {
-	// Clean up port exposure services
+	// Clean up port-forwards and exposure services
+	b.stopPortForwards(id)
 	b.deletePortServices(ctx, id)
 
 	// Close log buffer
@@ -170,6 +266,14 @@ func (b *KubernetesBackend) Destroy(ctx context.Context, id string) error {
 	if err != nil {
 		logger.WithFields("sandbox_id", id, "error", err.Error()).
 			Debug("k8s_sandbox: failed to delete pod")
+	} else {
+		// Wait for the pod to actually be removed. This prevents race
+		// conditions when the same sandbox ID is recreated immediately after
+		// destroy (K8s rejects creates while the old pod is terminating).
+		if waitErr := b.waitForPodDeletion(ctx, name, 15*time.Second); waitErr != nil {
+			logger.WithFields("sandbox_id", id, "error", waitErr.Error()).
+				Warn("k8s_sandbox: pod delete issued but pod not yet fully removed")
+		}
 	}
 
 	// Delete associated NetworkPolicy (best-effort)
@@ -281,6 +385,9 @@ func (b *KubernetesBackend) List(ctx context.Context) ([]*sandbox.Instance, erro
 
 		createdAt := pod.CreationTimestamp.Time
 
+		persistent := pod.Labels[prefix+"/persistent"] == "true"
+		agentID := pod.Labels[prefix+"/agent-id"]
+
 		instances = append(instances, &sandbox.Instance{
 			ID:                id,
 			ContainerID:       string(pod.UID),
@@ -291,6 +398,8 @@ func (b *KubernetesBackend) List(ctx context.Context) ([]*sandbox.Instance, erro
 			LastUsedAt:        createdAt, // best-effort; will be updated on first use
 			IdleRetentionSecs: idleRetentionSecs,
 			Backend:           "kubernetes",
+			Persistent:        persistent,
+			AgentID:           agentID,
 		})
 
 		// Re-create log buffer for restored pod
@@ -316,9 +425,98 @@ func mapPodPhase(phase corev1.PodPhase) sandbox.Status {
 	}
 }
 
-// Ensure KubernetesBackend implements PortExposer and BackendTargeter at compile time.
+// Ensure KubernetesBackend implements optional sandbox interfaces at compile time.
 var _ sandbox.PortExposer = (*KubernetesBackend)(nil)
 var _ sandbox.BackendTargeter = (*KubernetesBackend)(nil)
+var _ sandbox.Snapshotter = (*KubernetesBackend)(nil)
+
+// Snapshot archives srcPath from inside the pod to a local destPath (tar.gz).
+// Uses the K8s exec API to stream tar output directly to a file.
+func (b *KubernetesBackend) Snapshot(ctx context.Context, id string, srcPath string, destPath string) error {
+	return b.snapshotStream(ctx, id, srcPath, destPath)
+}
+
+// snapshotStream uses the K8s exec API to stream tar output directly to a file.
+func (b *KubernetesBackend) snapshotStream(ctx context.Context, id string, srcPath string, destPath string) error {
+	name := podName(id)
+
+	outFile, err := os.Create(destPath)
+	if err != nil {
+		return fmt.Errorf("failed to create snapshot file: %w", err)
+	}
+	defer outFile.Close()
+
+	execReq := b.clientset.CoreV1().RESTClient().Post().
+		Resource("pods").
+		Name(name).
+		Namespace(b.config.Namespace).
+		SubResource("exec").
+		VersionedParams(&corev1.PodExecOptions{
+			Container: "sandbox",
+			Command:   []string{"tar", "czf", "-", "-C", srcPath, "."},
+			Stdout:    true,
+			Stderr:    true,
+		}, scheme.ParameterCodec)
+
+	executor, err := remotecommand.NewSPDYExecutor(b.restConfig, "POST", execReq.URL())
+	if err != nil {
+		os.Remove(destPath)
+		return fmt.Errorf("failed to create SPDY executor: %w", err)
+	}
+
+	var stderr bytes.Buffer
+	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{
+		Stdout: outFile,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		os.Remove(destPath)
+		return fmt.Errorf("snapshot stream failed: %w (stderr: %s)", err, stderr.String())
+	}
+
+	return nil
+}
+
+// Restore extracts a tar.gz snapshot from the host into destPath inside the pod.
+func (b *KubernetesBackend) Restore(ctx context.Context, id string, snapshotFile string, destPath string) error {
+	name := podName(id)
+
+	inFile, err := os.Open(snapshotFile)
+	if err != nil {
+		return fmt.Errorf("failed to open snapshot file: %w", err)
+	}
+	defer inFile.Close()
+
+	execReq := b.clientset.CoreV1().RESTClient().Post().
+		Resource("pods").
+		Name(name).
+		Namespace(b.config.Namespace).
+		SubResource("exec").
+		VersionedParams(&corev1.PodExecOptions{
+			Container: "sandbox",
+			Command:   []string{"tar", "xzf", "-", "-C", destPath},
+			Stdin:     true,
+			Stdout:    true,
+			Stderr:    true,
+		}, scheme.ParameterCodec)
+
+	executor, err := remotecommand.NewSPDYExecutor(b.restConfig, "POST", execReq.URL())
+	if err != nil {
+		return fmt.Errorf("failed to create SPDY executor for restore: %w", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{
+		Stdin:  inFile,
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		return fmt.Errorf("restore stream failed: %w (stderr: %s)", err, stderr.String())
+	}
+
+	return nil
+}
 
 // isOutOfCluster returns true when the backend was configured with an external
 // kubeconfig (i.e. the gateway is not running inside the K8s cluster).
@@ -386,7 +584,7 @@ func (b *KubernetesBackend) ExposePort(ctx context.Context, id string, port int,
 }
 
 // BackendTarget returns the address the proxy should dial to reach the sandbox port.
-// Out-of-cluster: uses the first node's InternalIP with the NodePort.
+// Out-of-cluster: starts a kubectl port-forward to the service and returns localhost:{localPort}.
 // In-cluster: uses the service FQDN.
 func (b *KubernetesBackend) BackendTarget(ctx context.Context, id string, port int) (string, error) {
 	if !b.isOutOfCluster() {
@@ -396,10 +594,25 @@ func (b *KubernetesBackend) BackendTarget(ctx context.Context, id string, port i
 		return fmt.Sprintf("%s.%s.svc.cluster.local:%d", svcName, b.config.Namespace, port), nil
 	}
 
-	// Out-of-cluster: resolve the NodePort and a routable node IP
+	// Out-of-cluster: start a port-forward to the service so the gateway
+	// can reach the pod via localhost. This avoids requiring minikube tunnel
+	// or routable node IPs.
 	name := podName(id)
 	svcName := fmt.Sprintf("%s-%d", name, port)
 
+	localPort, err := b.startPortForward(ctx, svcName, port)
+	if err != nil {
+		// Fallback to NodePort + node IP if port-forward fails
+		logger.WithFields("service", svcName, "error", err.Error()).
+			Warn("k8s_sandbox: port-forward failed, falling back to NodePort")
+		return b.nodePortTarget(ctx, svcName)
+	}
+
+	return fmt.Sprintf("127.0.0.1:%d", localPort), nil
+}
+
+// nodePortTarget resolves the NodePort + node IP for out-of-cluster access.
+func (b *KubernetesBackend) nodePortTarget(ctx context.Context, svcName string) (string, error) {
 	svc, err := b.clientset.CoreV1().Services(b.config.Namespace).Get(ctx, svcName, metav1.GetOptions{})
 	if err != nil {
 		return "", fmt.Errorf("failed to get service %s: %w", svcName, err)
@@ -410,13 +623,114 @@ func (b *KubernetesBackend) BackendTarget(ctx context.Context, id string, port i
 	}
 	nodePort := svc.Spec.Ports[0].NodePort
 
-	// Get a routable node IP
 	nodeIP, err := b.getNodeIP(ctx)
 	if err != nil {
 		return "", fmt.Errorf("failed to get node IP: %w", err)
 	}
 
 	return fmt.Sprintf("%s:%d", nodeIP, nodePort), nil
+}
+
+// startPortForward creates a kubectl-style port-forward from a local ephemeral
+// port to the sandbox pod on the given container port. This avoids the need for
+// minikube tunnel or routable node IPs when running out-of-cluster.
+// The port-forward is cached and reused for subsequent calls with the same key.
+func (b *KubernetesBackend) startPortForward(ctx context.Context, svcName string, port int) (int, error) {
+	b.portFwdMu.Lock()
+	defer b.portFwdMu.Unlock()
+
+	key := fmt.Sprintf("%s:%d", svcName, port)
+	if entry, ok := b.portForwards[key]; ok {
+		return entry.localPort, nil
+	}
+
+	// Allocate a free local port.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, fmt.Errorf("failed to get free port: %w", err)
+	}
+	localPort := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+
+	// Port-forward targets a pod, not a service. Derive the pod name from the
+	// service name (service = podName-port, e.g. "sbx-abc-3000").
+	pName := strings.TrimSuffix(svcName, fmt.Sprintf("-%d", port))
+
+	transport, upgrader, err := spdy.RoundTripperFor(b.restConfig)
+	if err != nil {
+		return 0, fmt.Errorf("failed to create SPDY transport: %w", err)
+	}
+
+	pfURL := b.clientset.CoreV1().RESTClient().Post().
+		Resource("pods").
+		Namespace(b.config.Namespace).
+		Name(pName).
+		SubResource("portforward").
+		URL()
+
+	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: transport}, "POST", pfURL)
+
+	stopCh := make(chan struct{})
+	readyCh := make(chan struct{})
+
+	fw, err := portforward.New(dialer, []string{fmt.Sprintf("%d:%d", localPort, port)}, stopCh, readyCh, nil, nil)
+	if err != nil {
+		return 0, fmt.Errorf("failed to create port-forward: %w", err)
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- fw.ForwardPorts()
+	}()
+
+	// Wait for the port-forward to become ready or fail.
+	select {
+	case <-readyCh:
+		// ready
+	case err := <-errCh:
+		return 0, fmt.Errorf("port-forward failed: %w", err)
+	case <-time.After(10 * time.Second):
+		close(stopCh)
+		return 0, fmt.Errorf("port-forward timed out after 10s")
+	}
+
+	if b.portForwards == nil {
+		b.portForwards = make(map[string]*portForwardEntry)
+	}
+	b.portForwards[key] = &portForwardEntry{
+		localPort: localPort,
+		stopCh:    stopCh,
+	}
+
+	logger.WithFields("service", svcName, "port", port, "local_port", localPort).
+		Info("k8s_sandbox: port-forward started")
+
+	// Monitor for unexpected termination and clean up the cache entry.
+	go func() {
+		if err := <-errCh; err != nil {
+			logger.WithFields("service", svcName, "port", port, "error", err.Error()).
+				Warn("k8s_sandbox: port-forward terminated")
+			b.portFwdMu.Lock()
+			delete(b.portForwards, key)
+			b.portFwdMu.Unlock()
+		}
+	}()
+
+	return localPort, nil
+}
+
+// stopPortForwards tears down all active port-forwards for a given sandbox ID.
+func (b *KubernetesBackend) stopPortForwards(id string) {
+	b.portFwdMu.Lock()
+	defer b.portFwdMu.Unlock()
+
+	prefix := podName(id)
+	for key, entry := range b.portForwards {
+		if strings.HasPrefix(key, prefix) {
+			close(entry.stopCh)
+			delete(b.portForwards, key)
+		}
+	}
 }
 
 // getNodeIP returns the InternalIP of the first Ready node in the cluster.

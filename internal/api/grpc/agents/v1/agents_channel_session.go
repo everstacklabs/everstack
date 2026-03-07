@@ -168,7 +168,7 @@ func (s *Server) SteerChannelSession(ctx context.Context, sessionID, tenantID, m
 	if err != nil {
 		return nil, err
 	}
-	agent, err := s.loadAgentWithRetry(ctx, sys, swt.Session.AgentID, tenantID)
+	agent, err := s.loadAgentWithRetry(ctx, sys, swt.Session.AgentID.String, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -365,6 +365,15 @@ func (s *Server) buildChannelSessionLoop(
 			// Ensure spawn_agent is in the tools allowlist so the interceptor's
 			// BuildToolDefinitions includes it for the LLM.
 			loopInput.Tools = appendUnique(loopInput.Tools, "spawn_agent")
+
+			// Phase 1 (Task): wire async task queue if spawn.async is enabled
+			if spawnConfig.Async {
+				taskQueue := s.sessionMgr.GetOrCreateTaskQueue(sessionID, spawnConfig.MaxConcurrentTasks)
+				spawnHandler.TaskQueue = taskQueue
+				loopInput.TaskResultCh = taskQueue.ResultCh()
+				interceptor.RegisterHandler(&agenttools.CheckTaskHandler{TaskQueue: taskQueue})
+				loopInput.Tools = appendUnique(loopInput.Tools, "check_task")
+			}
 		}
 
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
@@ -382,6 +391,7 @@ func (s *Server) buildChannelSessionLoop(
 				PortExposureBaseDomain:  s.portExposureBaseDomain,
 				PortExposureTLSEnabled:  s.portExposureTLSEnabled,
 				PortExposureListenPort:  s.portExposureListenPort,
+				AgentID:                 agent.ID,
 			}
 			for _, h := range agenttools.NewSandboxHandlers(sandboxCtx) {
 				interceptor.RegisterHandler(h)
@@ -432,6 +442,7 @@ func (s *Server) buildChannelSessionLoop(
 		agentrt.ForkConfig{}, agentrt.MonitorConfig{},
 		spawnable...,
 	)
+	loopInput.SystemPrompt = augmentToolCapabilitiesPrompt(loopInput.SystemPrompt, loopInput.Tools)
 
 	// Persistent agent memory
 	memoryConfig := agentmem.ParseMemoryConfig(agentConfig)

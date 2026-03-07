@@ -155,11 +155,13 @@ func (c DeleteAgentCommand) Validate() error {
 }
 
 // CreateSessionCommand creates a new agent session.
+// Exactly one of AgentID or TrooperID must be set.
 type CreateSessionCommand struct {
 	commands.BaseCommand
-	TenantID string                 `json:"tenant_id"`
-	AgentID  string                 `json:"agent_id"`
-	Metadata map[string]interface{} `json:"metadata"`
+	TenantID    string                 `json:"tenant_id"`
+	AgentID     string                 `json:"agent_id"`
+	TrooperID string                 `json:"trooper_id,omitempty"`
+	Metadata    map[string]interface{} `json:"metadata"`
 }
 
 func NewCreateSessionCommand(tenantID, agentID string, metadata map[string]interface{}, userID, traceID string) *CreateSessionCommand {
@@ -179,8 +181,11 @@ func NewCreateSessionCommand(tenantID, agentID string, metadata map[string]inter
 func (c CreateSessionCommand) AggregateID() string { return c.ID }
 func (c CreateSessionCommand) CommandType() string  { return "CreateAgentSession" }
 func (c CreateSessionCommand) Validate() error {
-	if c.AgentID == "" {
-		return fmt.Errorf("agent_id cannot be empty")
+	if c.AgentID == "" && c.TrooperID == "" {
+		return fmt.Errorf("exactly one of agent_id or trooper_id must be set")
+	}
+	if c.AgentID != "" && c.TrooperID != "" {
+		return fmt.Errorf("exactly one of agent_id or trooper_id must be set, not both")
 	}
 	return nil
 }
