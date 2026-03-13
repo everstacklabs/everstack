@@ -39,6 +39,33 @@ type AgentDefinitionReadModel struct {
 	CreatedAt           string         `db:"created_at" json:"created_at"`
 	UpdatedAt           string         `db:"updated_at" json:"updated_at"`
 	DeletedAt           sql.NullString `db:"deleted_at" json:"deleted_at"`
+
+	// Persistent agent fields
+	LifecycleMode         string         `db:"lifecycle_mode" json:"lifecycle_mode"`
+	LifecycleStatus       string         `db:"lifecycle_status" json:"lifecycle_status"`
+	Icon                  sql.NullString `db:"icon" json:"icon"`
+	SoulMD                string         `db:"soul_md" json:"soul_md"`
+	IdentityMD            string         `db:"identity_md" json:"identity_md"`
+	UserMD                string         `db:"user_md" json:"user_md"`
+	RoleMD                string         `db:"role_md" json:"role_md"`
+	SandboxImage          sql.NullString `db:"sandbox_image" json:"sandbox_image"`
+	SandboxCPULimit       sql.NullFloat64 `db:"sandbox_cpu_limit" json:"sandbox_cpu_limit"`
+	SandboxMemoryMB       sql.NullInt32  `db:"sandbox_memory_mb" json:"sandbox_memory_mb"`
+	SandboxDiskMB         sql.NullInt32  `db:"sandbox_disk_mb" json:"sandbox_disk_mb"`
+	SandboxTimeoutSeconds sql.NullInt32  `db:"sandbox_timeout_seconds" json:"sandbox_timeout_seconds"`
+	SandboxNetworkMode    sql.NullString `db:"sandbox_network_mode" json:"sandbox_network_mode"`
+	SandboxAllowedHosts   pq.StringArray `db:"sandbox_allowed_hosts" json:"sandbox_allowed_hosts"`
+	SandboxEnvVars        []byte         `db:"sandbox_env_vars" json:"sandbox_env_vars"`
+	SandboxSSHEnabled     sql.NullBool   `db:"sandbox_ssh_enabled" json:"sandbox_ssh_enabled"`
+	SandboxGitRepoURL     sql.NullString `db:"sandbox_git_repo_url" json:"sandbox_git_repo_url"`
+	SandboxGitBranch      sql.NullString `db:"sandbox_git_branch" json:"sandbox_git_branch"`
+	DBSqlitePath          sql.NullString `db:"db_sqlite_path" json:"db_sqlite_path"`
+	DBLanceDBPath         sql.NullString `db:"db_lancedb_path" json:"db_lancedb_path"`
+	DBRedbPath            sql.NullString `db:"db_redb_path" json:"db_redb_path"`
+	MaxConcurrentWorkers  sql.NullInt32  `db:"max_concurrent_workers" json:"max_concurrent_workers"`
+	WorkerPoolConfig      []byte         `db:"worker_pool_config" json:"worker_pool_config"`
+	SandboxID             sql.NullString `db:"sandbox_id" json:"sandbox_id"`
+	PrimarySessionID      sql.NullString `db:"primary_session_id" json:"primary_session_id"`
 }
 
 // AgentSessionReadModel maps to agent_sessions table.
@@ -60,6 +87,9 @@ type AgentSessionReadModel struct {
 	PlatformUserID   sql.NullString `db:"platform_user_id" json:"platform_user_id"`
 	PlatformUserName sql.NullString `db:"platform_user_name" json:"platform_user_name"`
 	TrooperID      sql.NullString `db:"trooper_id" json:"trooper_id"`
+	HibernatedAt   sql.NullString `db:"hibernated_at" json:"hibernated_at"`
+	PendingSteers  []byte         `db:"pending_steers" json:"pending_steers"`
+	Summary        sql.NullString `db:"summary" json:"summary"`
 }
 
 // AgentSessionTurnReadModel maps to agent_session_turns table.
@@ -130,16 +160,18 @@ type ListAgentsQuery struct {
 	Enabled       *bool   `json:"enabled,omitempty"`
 	IncludeHidden bool    `json:"include_hidden"`
 	Mode          *string `json:"mode,omitempty"`
+	LifecycleMode *string `json:"lifecycle_mode,omitempty"`
 	QLimit        int     `json:"limit,omitempty"`
 	QOffset       int     `json:"offset,omitempty"`
 }
 
-func NewListAgentsQuery(tenantID string, enabled *bool, includeHidden bool, mode *string, limit, offset int) *ListAgentsQuery {
+func NewListAgentsQuery(tenantID string, enabled *bool, includeHidden bool, mode *string, lifecycleMode *string, limit, offset int) *ListAgentsQuery {
 	return &ListAgentsQuery{
 		TenantID:      tenantID,
 		Enabled:       enabled,
 		IncludeHidden: includeHidden,
 		Mode:          mode,
+		LifecycleMode: lifecycleMode,
 		QLimit:        limit,
 		QOffset:       offset,
 	}
@@ -337,6 +369,11 @@ func (h *ListAgentsQueryHandler) Handle(ctx context.Context, q query.Query) (int
 		args = append(args, *qry.Mode)
 		argIndex++
 	}
+	if qry.LifecycleMode != nil {
+		queryStr += fmt.Sprintf(" AND lifecycle_mode = $%d", argIndex)
+		args = append(args, *qry.LifecycleMode)
+		argIndex++
+	}
 
 	queryStr += " ORDER BY created_at DESC"
 
@@ -399,7 +436,7 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 	var turns []AgentSessionTurnReadModel
 	if err := h.db.SelectContext(ctx, &turns, `
 		SELECT * FROM agent_session_turns
-		WHERE session_id = $1 ORDER BY turn_number ASC
+		WHERE session_id = $1 ORDER BY created_at ASC, turn_number ASC
 	`, qry.ID); err != nil {
 		logger.WithFields("error", err.Error()).Warn("failed to fetch session turns")
 	}
@@ -439,7 +476,12 @@ func (h *ListSessionsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	var args []interface{}
 	var argIndex int
 
-	queryStr = `SELECT * FROM agent_sessions WHERE 1=1`
+	queryStr = `SELECT s.*,
+		LEFT(
+			(SELECT t.user_input FROM agent_session_turns t WHERE t.session_id = s.id ORDER BY t.turn_number ASC LIMIT 1),
+			120
+		) AS summary
+		FROM agent_sessions s WHERE 1=1`
 	args = []interface{}{}
 	argIndex = 1
 
@@ -797,4 +839,116 @@ func (h *ListSpawnNodesQueryHandler) Handle(ctx context.Context, q query.Query) 
 type SpawnTreeResult struct {
 	Nodes []SpawnTreeNodeReadModel `json:"nodes"`
 	Total int                      `json:"total"`
+}
+
+// ============================================================================
+// Agent Link Queries
+// ============================================================================
+
+// AgentLinkReadModel maps to agent_links table.
+type AgentLinkReadModel struct {
+	ID            string `db:"id" json:"id"`
+	TenantID      string `db:"tenant_id" json:"tenant_id"`
+	SourceAgentID string `db:"source_agent_id" json:"source_agent_id"`
+	TargetType    string `db:"target_type" json:"target_type"`
+	TargetID      string `db:"target_id" json:"target_id"`
+	TargetName    string `db:"target_name" json:"target_name"`
+	LinkType      string `db:"link_type" json:"link_type"`
+	Protocol      string `db:"protocol" json:"protocol"`
+	Status        string `db:"status" json:"status"`
+	Config        []byte `db:"config" json:"config"`
+	CreatedAt     string `db:"created_at" json:"created_at"`
+	UpdatedAt     string `db:"updated_at" json:"updated_at"`
+}
+
+// AgentChannelBindingReadModel maps to agent_channel_bindings table.
+type AgentChannelBindingReadModel struct {
+	ID              string `db:"id" json:"id"`
+	TenantID        string `db:"tenant_id" json:"tenant_id"`
+	AgentID         string `db:"agent_id" json:"agent_id"`
+	ChannelConfigID string `db:"channel_config_id" json:"channel_config_id"`
+	Enabled         bool   `db:"enabled" json:"enabled"`
+	CreatedAt       string `db:"created_at" json:"created_at"`
+}
+
+// ListAgentLinksQuery retrieves links for an agent.
+type ListAgentLinksQuery struct {
+	query.BaseQuery
+	TenantID string `json:"tenant_id"`
+	AgentID  string `json:"agent_id"`
+}
+
+func NewListAgentLinksQuery(tenantID, agentID string) *ListAgentLinksQuery {
+	return &ListAgentLinksQuery{TenantID: tenantID, AgentID: agentID}
+}
+
+func (q ListAgentLinksQuery) QueryType() string { return "ListAgentLinks" }
+func (q ListAgentLinksQuery) Validate() error   { return nil }
+
+// ListAgentLinksQueryHandler handles ListAgentLinks queries.
+type ListAgentLinksQueryHandler struct{ db *sqlx.DB }
+
+func NewListAgentLinksQueryHandler(db *sqlx.DB) *ListAgentLinksQueryHandler {
+	return &ListAgentLinksQueryHandler{db: db}
+}
+
+func (h *ListAgentLinksQueryHandler) QueryType() string { return "ListAgentLinks" }
+
+func (h *ListAgentLinksQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*ListAgentLinksQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected ListAgentLinksQuery")
+	}
+
+	var out []AgentLinkReadModel
+	err := h.db.SelectContext(ctx, &out, `
+		SELECT * FROM agent_links
+		WHERE source_agent_id = $1 AND tenant_id = $2
+		ORDER BY created_at DESC
+	`, qry.AgentID, qry.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list agent links: %w", err)
+	}
+	return out, nil
+}
+
+// ListAgentChannelBindingsQuery retrieves channel bindings for an agent.
+type ListAgentChannelBindingsQuery struct {
+	query.BaseQuery
+	TenantID string `json:"tenant_id"`
+	AgentID  string `json:"agent_id"`
+}
+
+func NewListAgentChannelBindingsQuery(tenantID, agentID string) *ListAgentChannelBindingsQuery {
+	return &ListAgentChannelBindingsQuery{TenantID: tenantID, AgentID: agentID}
+}
+
+func (q ListAgentChannelBindingsQuery) QueryType() string { return "ListAgentChannelBindings" }
+func (q ListAgentChannelBindingsQuery) Validate() error   { return nil }
+
+// ListAgentChannelBindingsQueryHandler handles ListAgentChannelBindings queries.
+type ListAgentChannelBindingsQueryHandler struct{ db *sqlx.DB }
+
+func NewListAgentChannelBindingsQueryHandler(db *sqlx.DB) *ListAgentChannelBindingsQueryHandler {
+	return &ListAgentChannelBindingsQueryHandler{db: db}
+}
+
+func (h *ListAgentChannelBindingsQueryHandler) QueryType() string { return "ListAgentChannelBindings" }
+
+func (h *ListAgentChannelBindingsQueryHandler) Handle(ctx context.Context, q query.Query) (interface{}, error) {
+	qry, ok := q.(*ListAgentChannelBindingsQuery)
+	if !ok {
+		return nil, fmt.Errorf("invalid query type, expected ListAgentChannelBindingsQuery")
+	}
+
+	var out []AgentChannelBindingReadModel
+	err := h.db.SelectContext(ctx, &out, `
+		SELECT * FROM agent_channel_bindings
+		WHERE agent_id = $1 AND tenant_id = $2
+		ORDER BY created_at DESC
+	`, qry.AgentID, qry.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list agent channel bindings: %w", err)
+	}
+	return out, nil
 }

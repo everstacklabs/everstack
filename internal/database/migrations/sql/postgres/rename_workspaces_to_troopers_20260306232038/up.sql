@@ -4,7 +4,8 @@
 DO $$
 BEGIN
     -- 1. Rename main table
-    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'everstack' AND table_name = 'workspaces') THEN
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'everstack' AND table_name = 'workspaces')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'everstack' AND table_name = 'troopers') THEN
         ALTER TABLE workspaces RENAME TO troopers;
         ALTER INDEX IF EXISTS idx_workspaces_tenant_id RENAME TO idx_troopers_tenant_id;
         ALTER INDEX IF EXISTS idx_workspaces_status RENAME TO idx_troopers_status;
@@ -12,7 +13,8 @@ BEGIN
     END IF;
 
     -- 2. Rename links table
-    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'everstack' AND table_name = 'workspace_links') THEN
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'everstack' AND table_name = 'workspace_links')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'everstack' AND table_name = 'trooper_links') THEN
         ALTER TABLE workspace_links RENAME COLUMN source_workspace_id TO source_trooper_id;
         ALTER TABLE workspace_links RENAME TO trooper_links;
         ALTER INDEX IF EXISTS idx_workspace_links_source RENAME TO idx_trooper_links_source;
@@ -21,7 +23,8 @@ BEGIN
     END IF;
 
     -- 3. Rename channel bindings table
-    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'everstack' AND table_name = 'workspace_channel_bindings') THEN
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'everstack' AND table_name = 'workspace_channel_bindings')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'everstack' AND table_name = 'trooper_channel_bindings') THEN
         ALTER TABLE workspace_channel_bindings RENAME COLUMN workspace_id TO trooper_id;
         ALTER TABLE workspace_channel_bindings RENAME TO trooper_channel_bindings;
         ALTER INDEX IF EXISTS idx_wcb_workspace RENAME TO idx_wcb_trooper;

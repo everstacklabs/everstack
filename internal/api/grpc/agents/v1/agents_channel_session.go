@@ -14,8 +14,10 @@ import (
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	agentskills "github.com/everstacklabs/everstack/internal/agents/skills"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
+	agentpolicy "github.com/everstacklabs/everstack/internal/agents/policy"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -366,19 +368,22 @@ func (s *Server) buildChannelSessionLoop(
 			// BuildToolDefinitions includes it for the LLM.
 			loopInput.Tools = appendUnique(loopInput.Tools, "spawn_agent")
 
-			// Phase 1 (Task): wire async task queue if spawn.async is enabled
+			// Phase 1 (Job): wire async job queue if spawn.async is enabled
 			if spawnConfig.Async {
-				taskQueue := s.sessionMgr.GetOrCreateTaskQueue(sessionID, spawnConfig.MaxConcurrentTasks)
-				spawnHandler.TaskQueue = taskQueue
-				loopInput.TaskResultCh = taskQueue.ResultCh()
-				interceptor.RegisterHandler(&agenttools.CheckTaskHandler{TaskQueue: taskQueue})
-				loopInput.Tools = appendUnique(loopInput.Tools, "check_task")
+				jobQueue := s.sessionMgr.GetOrCreateJobQueue(sessionID, spawnConfig.MaxConcurrentJobs)
+				spawnHandler.JobQueue = jobQueue
+				loopInput.JobResultCh = jobQueue.ResultCh()
+				interceptor.RegisterHandler(&agenttools.CheckJobHandler{JobQueue: jobQueue})
+				loopInput.Tools = appendUnique(loopInput.Tools, "check_job")
 			}
 		}
 
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
 			clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
 			s.injectPortExposureDomain(&clampedConfig)
+			// Attach browser sidecar if browser automation is enabled
+			browserCfg := sandbox.ParseBrowserConfig(agentConfig)
+			clampedConfig.BrowserSidecar = browserCfg.ToSidecarConfig()
 			sandboxCtx := &agenttools.SandboxSessionContext{
 				Manager:                 s.sandboxMgr,
 				SessionID:               sessionID,
@@ -395,6 +400,19 @@ func (s *Server) buildChannelSessionLoop(
 			}
 			for _, h := range agenttools.NewSandboxHandlers(sandboxCtx) {
 				interceptor.RegisterHandler(h)
+			}
+
+			// Register browser automation handlers (requires sandbox)
+			browserConfig := sandbox.ParseBrowserConfig(agentConfig)
+			if browserConfig.Enabled {
+				browserCtx := &agenttools.BrowserSessionContext{
+					SandboxCtx: sandboxCtx,
+					Config:     browserConfig,
+				}
+				for _, h := range agenttools.NewBrowserHandlers(browserCtx) {
+					interceptor.RegisterHandler(h)
+				}
+				loopInput.Tools = appendUnique(loopInput.Tools, agenttools.BrowserToolNames()...)
 			}
 		}
 
@@ -466,6 +484,16 @@ func (s *Server) buildChannelSessionLoop(
 			})
 		}
 	}
+
+	// Wire auto-scoring pipeline
+	if s.scoreRecorder != nil {
+		loopInput.AutoScorer = autoscorer.DefaultPipeline(s.scoreRecorder, nil)
+	}
+
+	// Wire policy evaluator
+	userPolicies := agentpolicy.ParsePolicyConfig(agentConfig)
+	mergedPolicies := agentpolicy.MergeWithDefaults(userPolicies)
+	loopInput.PolicyEvaluator = agentpolicy.NewEvaluator(mergedPolicies)
 
 	// Loop config
 	maxHistoryMessages, sessionTokenBudget := resolveAgentLoopLimits(agentConfig)
@@ -559,6 +587,14 @@ func (s *Server) prepareAndLaunchChannelSession(
 		return nil, fmt.Errorf("prepare session: %w", err)
 	}
 
+	// PrepareSession may have waited for an interrupted runner to finish.
+	// The async CQRS projection (INSERT into agent_session_turns) runs in a
+	// goroutine and may have completed since we loaded swt.Turns. Re-query
+	// the actual max turn_number to prevent collisions.
+	if s.db != nil {
+		s.reconcileTurnNumber(ctx, sessionID, result.initialState)
+	}
+
 	// Wire interceptor handlers that need emitter reference.
 	if result.loopInput.Interceptor != nil {
 		if interceptor, ok := result.loopInput.Interceptor.(*agenttools.ToolInterceptor); ok {
@@ -571,6 +607,7 @@ func (s *Server) prepareAndLaunchChannelSession(
 			}
 			if result.sandboxCfg.Enabled && s.sandboxMgr != nil {
 				agenttools.WireSandboxEmitter(interceptor, emitter)
+				agenttools.WireBrowserEmitter(interceptor, emitter)
 			}
 
 			// Wire web handler emitters
@@ -596,15 +633,54 @@ func (s *Server) prepareAndLaunchChannelSession(
 		}
 	}
 
+	// For persistent agents, mark lifecycle_status = 'running' on turn start
+	isPersistent := agent.LifecycleMode == "persistent"
+	if isPersistent && s.db != nil {
+		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1`, agent.ID)
+	}
+
 	// Launch in goroutine so caller can attach sinks before events flow
 	go func() {
 		if launchErr := s.sessionMgr.LaunchSession(ctx, sessionID, result.loopInput); launchErr != nil {
 			logger.WithFields("session_id", sessionID).WithError(launchErr).
 				Error("channels: failed to launch session")
 		}
+		// Revert lifecycle_status to 'idle' when the turn completes
+		if isPersistent && s.db != nil {
+			s.db.ExecContext(context.Background(),
+				`UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND lifecycle_status = 'running'`,
+				agent.ID)
+		}
 	}()
 
 	return emitter, nil
+}
+
+// reconcileTurnNumber re-queries the actual max turn_number from the
+// agent_session_turns table and updates the initial loop state if the
+// projected data shows a higher turn number than what was computed from
+// the (potentially stale) swt.Turns snapshot. This prevents turn_number
+// collisions when a new turn starts right after an interrupted turn's
+// checkpoint has been projected asynchronously.
+func (s *Server) reconcileTurnNumber(ctx context.Context, sessionID string, state *agentrt.LoopState) {
+	if state == nil {
+		return
+	}
+	var dbMax int32
+	row := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(turn_number), 0) FROM agent_session_turns WHERE session_id = $1`,
+		sessionID)
+	if err := row.Scan(&dbMax); err != nil {
+		return // best-effort
+	}
+	if dbMax > state.TurnNumber {
+		logger.WithFields(
+			"session_id", sessionID,
+			"stale_turn", state.TurnNumber,
+			"actual_turn", dbMax,
+		).Warn("reconcileTurnNumber: corrected stale TurnNumber")
+		state.TurnNumber = dbMax
+	}
 }
 
 // SubmitUserInput delivers a user's response to a pending ask_user call.

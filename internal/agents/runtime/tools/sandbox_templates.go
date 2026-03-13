@@ -47,32 +47,8 @@ func (h *sandboxListTemplatesHandler) Execute(ctx context.Context, args map[stri
 		return "No templates available", nil
 	}
 
-	// Emit structured template data so the frontend can render interactive cards.
-	if h.ctx.Emitter != nil {
-		templateData := make([]map[string]interface{}, 0, len(templates))
-		for _, t := range templates {
-			templateData = append(templateData, map[string]interface{}{
-				"id":           t.ID,
-				"name":         t.Name,
-				"slug":         t.Slug,
-				"description":  t.Description,
-				"icon":         t.Icon,
-				"icon_color":   t.IconColor,
-				"image":        t.Image,
-				"network_mode": t.NetworkMode,
-			})
-		}
-		h.ctx.Emitter.Emit(agentrt.Event{
-			Type:      agentrt.EventSandboxTemplateSelect,
-			SessionID: h.ctx.SessionID,
-			Timestamp: time.Now(),
-			Data: map[string]interface{}{
-				"templates": templateData,
-			},
-		})
-	}
-
-	// Return text summary for the LLM — the user will select via interactive cards.
+	// Return text summary for the LLM. The agent should pick the right
+	// template autonomously based on the user's request — no HITL needed.
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("%d environment(s) available:\n\n", len(templates)))
 	for _, t := range templates {
@@ -84,7 +60,7 @@ func (h *sandboxListTemplatesHandler) Execute(ctx context.Context, args map[stri
 		sb.WriteString(fmt.Sprintf("  %s | Image: %s | Network: %s\n", t.Description, t.Image, network))
 		sb.WriteString(fmt.Sprintf("  CPU: %.0f core, Memory: %dMB, Disk: %dMB\n\n", t.CPULimit, t.MemoryMB, t.DiskMB))
 	}
-	sb.WriteString("Select the most appropriate environment for the task using sandbox_set_template. If the task clearly implies a language or framework, choose it directly without asking.")
+	sb.WriteString("Select the most appropriate environment for the task using sandbox_set_template. If the task clearly implies a language or framework, choose it directly without asking the user.")
 	return sb.String(), nil
 }
 
@@ -144,6 +120,21 @@ func (h *sandboxSetTemplateHandler) Execute(ctx context.Context, args map[string
 			h.ctx.Config = mergedCfg
 			return fmt.Sprintf("Environment already set to **%s** (%s). Reusing existing sandbox.", tpl.Name, tpl.Description), nil
 		}
+		// Safety for persistent troopers: do not destroy/recreate a live trooper
+		// sandbox during normal chat turns when real workspace data exists.
+		// Allow reset only when /trooper is effectively empty (identity stubs only),
+		// so bootstrapping Node/Python tooling still works on fresh troopers.
+		if h.ctx.Config.Persistent && strings.TrimSpace(h.ctx.AgentID) != "" {
+			files, err := h.ctx.Manager.ListFiles(ctx, h.ctx.SessionID, "/trooper")
+			if err == nil && trooperWorkspaceLooksEmpty(files) {
+				// Workspace is empty, safe to reset template.
+			} else {
+				return fmt.Sprintf(
+					"Skipping environment reset to **%s** for this persistent trooper to preserve existing /trooper state. Continue with current environment.",
+					tpl.Name,
+				), nil
+			}
+		}
 	}
 
 	// If a sandbox already exists and the template actually changes, destroy it
@@ -178,10 +169,10 @@ func instanceMatchesTemplate(inst *sandbox.Instance, cfg sandbox.SandboxConfig) 
 	}
 	instCfg := inst.Config
 
+	// Only compare template-owned fields (image, network, hosts, env).
+	// Resource limits (CPU, memory, disk) are user-configured and not
+	// part of the template identity.
 	if instCfg.Image != cfg.Image ||
-		instCfg.CPULimit != cfg.CPULimit ||
-		instCfg.MemoryMB != cfg.MemoryMB ||
-		instCfg.DiskMB != cfg.DiskMB ||
 		instCfg.NetworkMode != sandbox.NetworkMode(cfg.NetworkMode) {
 		return false
 	}
@@ -201,10 +192,66 @@ func normalizeStrings(in []string) []string {
 	return out
 }
 
+func trooperWorkspaceLooksEmpty(files []sandbox.FileInfo) bool {
+	if len(files) == 0 {
+		return true
+	}
+	allowed := map[string]struct{}{
+		"IDENTITY.md": {},
+		"USER.md":     {},
+		"ROLE.md":     {},
+		"SOUL.md":     {},
+		".tmp":        {},
+	}
+	for _, f := range files {
+		name := strings.TrimSpace(f.Name)
+		if name == "" {
+			continue
+		}
+		// Skip directories — we only care about user-created content files.
+		if f.IsDir {
+			continue
+		}
+		// Skip hidden/dotfiles (e.g. .bashrc, .profile from base image)
+		// except explicitly allowed ones like .tmp.
+		if strings.HasPrefix(name, ".") {
+			if _, ok := allowed[name]; !ok {
+				continue
+			}
+		}
+		if _, ok := allowed[name]; ok {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // applyTemplatePreservingSessionFields applies template runtime settings while
 // preserving per-session metadata configured outside template selection.
+// Templates only change the image, env vars, allowed hosts, and network mode.
+// User-configured resource limits (CPU, memory, disk, timeout) are always preserved.
 func applyTemplatePreservingSessionFields(templateCfg, existing sandbox.SandboxConfig) sandbox.SandboxConfig {
 	cfg := templateCfg
+
+	// Preserve user-configured resource limits — templates are not authoritative
+	// for these; the user sets them via the agent definition's sandbox config.
+	if existing.CPULimit > 0 {
+		cfg.CPULimit = existing.CPULimit
+	}
+	if existing.MemoryMB > 0 {
+		cfg.MemoryMB = existing.MemoryMB
+	}
+	if existing.DiskMB > 0 {
+		cfg.DiskMB = existing.DiskMB
+	}
+	if existing.TimeoutSeconds > 0 {
+		cfg.TimeoutSeconds = existing.TimeoutSeconds
+	}
+
+	// Preserve trooper identity/persistence routing fields.
+	cfg.Persistent = existing.Persistent
+	cfg.AgentID = existing.AgentID
 
 	// Preserve git integration settings configured by the user/agent definition.
 	cfg.GitRepoURL = existing.GitRepoURL

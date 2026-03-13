@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -92,7 +93,9 @@ func initSingle(ctx context.Context, cfg *validator.Config) (*InitResult, error)
 	}
 	// Ping + schema ensure where applicable
 	if conn.RW != nil {
-		if err := conn.RW.PingContext(ctx); err != nil {
+		pingCtx, pingCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer pingCancel()
+		if err := conn.RW.PingContext(pingCtx); err != nil {
 			return nil, fmt.Errorf("%s ping failed: %w", dbc.Type, err)
 		}
 		var d dialect.Dialect
@@ -124,7 +127,9 @@ func initHybrid(ctx context.Context, cfg *validator.Config) (*InitResult, error)
 		return nil, fmt.Errorf("open postgres connection: %w", err)
 	}
 	if pgConn.RW != nil {
-		if err := pgConn.RW.PingContext(ctx); err != nil {
+		pingCtx, pingCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer pingCancel()
+		if err := pgConn.RW.PingContext(pingCtx); err != nil {
 			return nil, fmt.Errorf("postgres ping failed: %w", err)
 		}
 		if err := (dialect.Postgres{}).EnsureSchema(ctx, pgConn.RW); err != nil {
@@ -144,7 +149,9 @@ func initHybrid(ctx context.Context, cfg *validator.Config) (*InitResult, error)
 	}
 	var chx *sqlx.DB
 	if chConn.RW != nil {
-		if err := chConn.RW.PingContext(ctx); err != nil {
+		chPingCtx, chPingCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer chPingCancel()
+		if err := chConn.RW.PingContext(chPingCtx); err != nil {
 			return nil, fmt.Errorf("clickhouse ping failed: %w", err)
 		}
 		if err := (dialect.ClickHouse{}).EnsureSchema(ctx, chConn.RW); err != nil {

@@ -16,8 +16,10 @@ import (
 	fpmetrics "github.com/everstacklabs/everstack/internal/lib/handlers/gateway/metrics"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/retrypolicy"
+	"github.com/everstacklabs/everstack/internal/agents/policy"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -78,7 +80,7 @@ type SteerMessage struct {
 type LoopInput struct {
 	TenantID           string
 	AgentID            string
-	TrooperID        string
+	TrooperID        string // Deprecated: kept for backward compat; Phase 6 will remove.
 	SessionID          string
 	Model              string
 	SystemPrompt       string
@@ -132,8 +134,8 @@ type LoopInput struct {
 	PlanContext    string              // Injected into system prompt when plan exists
 	SpawnConfig    *SpawnConfig        // Mutable spawn config adjusted by planner
 
-	// Phase 1: Async Task Queue — completed task results injected between iterations
-	TaskResultCh <-chan TaskResult
+	// Phase 1: Async Job Queue — completed job results injected between iterations
+	JobResultCh <-chan JobResult
 
 	// Phase 2: Fork — fork conclusions injected between iterations
 	ForkResultCh <-chan ForkResult
@@ -145,8 +147,30 @@ type LoopInput struct {
 	// Phase 4: Digest — bulletin injected into system prompt
 	DigestBulletin string
 
+	// Phase 5: Peer Messages — cross-agent messages injected between iterations
+	PeerMessageCh <-chan PeerMessage
+
 	// Installed skills — injected into system prompt
 	Skills []SkillEntry
+
+	// Auto-scoring pipeline (nil = disabled).
+	// When set, heuristic scorers run asynchronously at turn end.
+	AutoScorer *autoscorer.Pipeline
+
+	// Policy evaluator (nil = disabled).
+	// When set, declarative policies are evaluated at pre-turn, post-tool, and post-turn.
+	PolicyEvaluator *policy.Evaluator
+}
+
+// PeerMessage is a message sent from one agent to another.
+type PeerMessage struct {
+	ID            string    `json:"id"`
+	SenderAgentID string    `json:"sender_agent_id"`
+	SenderName    string    `json:"sender_name"`
+	ThreadID      string    `json:"thread_id,omitempty"`
+	Content       string    `json:"content"`
+	MessageType   string    `json:"message_type"` // "message" | "job_result" | "delegation"
+	SentAt        time.Time `json:"sent_at"`
 }
 
 // SkillEntry holds a resolved skill's name and content for system prompt injection.
@@ -338,7 +362,9 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 	// Replace turnCtx with span context so child spans are nested under the turn
 	turnCtx = turnCtxSpan
 
-	turnStartData := map[string]interface{}{}
+	turnStartData := map[string]interface{}{
+		"model": input.Model,
+	}
 	if input.UserInput != "" {
 		turnStartData["user_input"] = input.UserInput
 	}
@@ -349,6 +375,50 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		Timestamp:  time.Now(),
 		Data:       turnStartData,
 	})
+
+	// Pre-turn policy check: evaluate budget, rate, and input policies before any LLM call
+	if input.PolicyEvaluator != nil {
+		preTurnDecisions := input.PolicyEvaluator.EvaluatePhase(policy.PhasePRETURN, &policy.EvalContext{
+			AgentID:            input.AgentID,
+			SessionID:          input.SessionID,
+			TenantID:           input.TenantID,
+			TurnNumber:         state.TurnNumber,
+			UserInput:          input.UserInput,
+			SessionTotalTokens: int64(state.PriorSessionTokens) + int64(state.CumulativeUsage.TotalTokens),
+		})
+		for _, d := range preTurnDecisions {
+			l.emitter.Emit(Event{
+				Type:       EventPolicyDecision,
+				SessionID:  input.SessionID,
+				TurnNumber: state.TurnNumber,
+				Timestamp:  time.Now(),
+				Data: map[string]interface{}{
+					"policy":   d.PolicyName,
+					"action":   string(d.Action),
+					"severity": d.Severity,
+					"details":  d.Details,
+					"phase":    "pre_turn",
+				},
+			})
+		}
+		if policy.HasBlockingDecision(preTurnDecisions) {
+			state.FinishReason = "policy_blocked"
+			state.Done = true
+			var blockedBy string
+			for _, d := range preTurnDecisions {
+				if d.Action == policy.ActionBLOCK {
+					blockedBy = d.PolicyName
+					break
+				}
+			}
+			state.LastAssistantText = fmt.Sprintf("Turn blocked by policy: %s", blockedBy)
+			logger.WithFields(
+				"session_id", input.SessionID,
+				"policy", blockedBy,
+			).Warn("loop: turn blocked by pre-turn policy")
+			return state, nil
+		}
+	}
 
 	// Tracks partial streamed text across chunks so we can preserve it on cancellation/error
 	var partialStreamedText strings.Builder
@@ -479,8 +549,13 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 
 		// Build request
 		req := l.engine.BuildChatRequest(input.Model, messagesToSend, toolDefs, input.Sampling)
+		// Only enable the Responses API when the resolved provider actually
+		// supports it (i.e. OpenAI). Stale config from a previous model
+		// selection should not route calls to OpenAI's endpoint.
 		if input.APIType == "responses" {
-			req.UseResponsesAPI = true
+			if named, ok := chatProvider.(interface{ Name() string }); ok && named.Name() == "openai" {
+				req.UseResponsesAPI = true
+			}
 		}
 
 		l.emitter.Emit(Event{
@@ -1270,6 +1345,53 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			forceRetryAfterToolFailure = false
 		}
 
+		// Post-tool policy check
+		if input.PolicyEvaluator != nil {
+			postToolDecisions := input.PolicyEvaluator.EvaluatePhase(policy.PhasePOSTTOOL, &policy.EvalContext{
+				AgentID:            input.AgentID,
+				SessionID:          input.SessionID,
+				TurnNumber:         state.TurnNumber,
+				IterationCount:     state.IterationCount,
+				ToolCalls:          turnToolCalls,
+				SandboxToolCalls:   turnSandboxToolCalls,
+				ToolErrors:         turnToolErrors,
+				SessionTotalTokens: int64(state.PriorSessionTokens) + int64(state.CumulativeUsage.TotalTokens),
+			})
+			for _, d := range postToolDecisions {
+				l.emitter.Emit(Event{
+					Type:       EventPolicyDecision,
+					SessionID:  input.SessionID,
+					TurnNumber: state.TurnNumber,
+					Timestamp:  time.Now(),
+					Data: map[string]interface{}{
+						"policy":   d.PolicyName,
+						"action":   string(d.Action),
+						"severity": d.Severity,
+						"details":  d.Details,
+						"phase":    "post_tool",
+					},
+				})
+			}
+			if policy.HasBlockingDecision(postToolDecisions) {
+				var blockedBy string
+				for _, d := range postToolDecisions {
+					if d.Action == policy.ActionBLOCK {
+						blockedBy = d.PolicyName
+						break
+					}
+				}
+				state.FinishReason = "policy_blocked"
+				msg := fmt.Sprintf("Turn stopped by policy: %s", blockedBy)
+				state.LastAssistantText = msg
+				state.Messages = append(state.Messages, gw.Message{
+					Role:    gw.RoleAssistant,
+					Content: []gw.ContentPart{{Type: "text", Text: strPtr(msg)}},
+				})
+				state.Done = true
+				break
+			}
+		}
+
 		// Guard: if we entered tool execution but produced no tool results, the
 		// loop cannot make forward progress and will likely spin.
 		if len(syntheticResults) == 0 && len(resultMessages) == 0 && len(toolCalls) > 0 {
@@ -1317,22 +1439,22 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			}
 		}
 
-		// Phase 1: Drain TaskResultCh — inject completed task results
-		if input.TaskResultCh != nil {
+		// Phase 1: Drain JobResultCh — inject completed job results
+		if input.JobResultCh != nil {
 			for {
 				select {
-				case result, ok := <-input.TaskResultCh:
+				case result, ok := <-input.JobResultCh:
 					if !ok {
-						goto taskDrainDone
+						goto jobDrainDone
 					}
 					var content string
 					switch result.Status {
-					case TaskStatusCompleted:
-						content = fmt.Sprintf("[Background task %s completed]\nResult: %s", result.TaskID, result.Result)
-					case TaskStatusFailed:
-						content = fmt.Sprintf("[Background task %s failed]\nError: %s", result.TaskID, result.Error)
-					case TaskStatusCancelled:
-						content = fmt.Sprintf("[Background task %s was cancelled]", result.TaskID)
+					case JobStatusCompleted:
+						content = fmt.Sprintf("[Background job %s completed]\nResult: %s", result.JobID, result.Result)
+					case JobStatusFailed:
+						content = fmt.Sprintf("[Background job %s failed]\nError: %s", result.JobID, result.Error)
+					case JobStatusCancelled:
+						content = fmt.Sprintf("[Background job %s was cancelled]", result.JobID)
 					default:
 						continue
 					}
@@ -1348,15 +1470,15 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 						Data: map[string]interface{}{
 							"role":    "system",
 							"content": content,
-							"source":  "task_result",
-							"task_id": result.TaskID,
+							"source":  "job_result",
+							"job_id":  result.JobID,
 						},
 					})
 				default:
-					goto taskDrainDone
+					goto jobDrainDone
 				}
 			}
-		taskDrainDone:
+		jobDrainDone:
 		}
 
 		// Phase 2: Drain ForkResultCh — inject fork conclusions
@@ -1400,6 +1522,48 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			}
 		forkDrainDone:
 		}
+
+		// Phase 5: Drain PeerMessageCh — inject cross-agent messages
+		if input.PeerMessageCh != nil {
+			for {
+				select {
+				case msg, ok := <-input.PeerMessageCh:
+					if !ok {
+						goto peerDrainDone
+					}
+					var content string
+					switch msg.MessageType {
+					case "delegation":
+						content = fmt.Sprintf("[Job delegation from @%s]: %s", msg.SenderName, msg.Content)
+					case "job_result":
+						content = fmt.Sprintf("[Job result from @%s]: %s", msg.SenderName, msg.Content)
+					default:
+						content = fmt.Sprintf("[Message from @%s]: %s", msg.SenderName, msg.Content)
+					}
+					state.Messages = append(state.Messages, gw.Message{
+						Role:    gw.RoleSystem,
+						Content: []gw.ContentPart{{Type: "text", Text: strPtr(content)}},
+					})
+					l.emitter.Emit(Event{
+						Type:       EventSteerReceived,
+						SessionID:  input.SessionID,
+						TurnNumber: state.TurnNumber,
+						Timestamp:  time.Now(),
+						Data: map[string]interface{}{
+							"role":            "system",
+							"content":         content,
+							"source":          "peer_message",
+							"sender_agent_id": msg.SenderAgentID,
+							"sender_name":     msg.SenderName,
+							"message_type":    msg.MessageType,
+						},
+					})
+				default:
+					goto peerDrainDone
+				}
+			}
+		peerDrainDone:
+		}
 	}
 
 	// Build final tool calls JSON for persistence
@@ -1425,6 +1589,49 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		}
 	}
 
+	// Post-turn policy check: evaluate output patterns, finish reasons, retry policies
+	if input.PolicyEvaluator != nil && state.FinishReason != "policy_blocked" {
+		postTurnDecisions := input.PolicyEvaluator.EvaluatePhase(policy.PhasePOSTTURN, &policy.EvalContext{
+			AgentID:            input.AgentID,
+			SessionID:          input.SessionID,
+			TurnNumber:         state.TurnNumber,
+			IterationCount:     state.IterationCount,
+			AssistantText:      state.LastAssistantText,
+			FinishReason:       state.FinishReason,
+			ToolCalls:          turnToolCalls,
+			SandboxToolCalls:   turnSandboxToolCalls,
+			ToolErrors:         turnToolErrors,
+			SessionTotalTokens: int64(state.PriorSessionTokens) + int64(state.CumulativeUsage.TotalTokens),
+		})
+		for _, d := range postTurnDecisions {
+			l.emitter.Emit(Event{
+				Type:       EventPolicyDecision,
+				SessionID:  input.SessionID,
+				TurnNumber: state.TurnNumber,
+				Timestamp:  time.Now(),
+				Data: map[string]interface{}{
+					"policy":   d.PolicyName,
+					"action":   string(d.Action),
+					"severity": d.Severity,
+					"details":  d.Details,
+					"phase":    "post_turn",
+				},
+			})
+		}
+		if policy.HasBlockingDecision(postTurnDecisions) {
+			state.FinishReason = "policy_blocked"
+			for _, d := range postTurnDecisions {
+				if d.Action == policy.ActionBLOCK {
+					logger.WithFields(
+						"session_id", input.SessionID,
+						"policy", d.PolicyName,
+					).Warn("loop: turn output blocked by post-turn policy")
+					break
+				}
+			}
+		}
+	}
+
 	l.emitter.Emit(Event{
 		Type:       EventTurnEnd,
 		SessionID:  input.SessionID,
@@ -1437,6 +1644,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			TotalTokens:      state.CumulativeUsage.TotalTokens,
 		},
 		Data: map[string]interface{}{
+			"model":                   input.Model,
 			"assistant_text":          state.LastAssistantText,
 			"iterations":              state.IterationCount,
 			"tool_calls":              state.TotalToolCalls,
@@ -1465,6 +1673,41 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 				).Warn("agent loop: memory extraction failed")
 			}
 		}()
+	}
+
+	// Auto-score this turn (non-blocking)
+	if input.AutoScorer != nil {
+		// Extract trace ID from the turn span
+		traceID := trace.SpanFromContext(turnCtxSpan).SpanContext().TraceID().String()
+
+		// Build per-tool details from state.ToolResults
+		toolDetails := make(map[string]autoscorer.ToolResult, len(state.ToolResults))
+		for id, tr := range state.ToolResults {
+			toolDetails[id] = autoscorer.ToolResult{
+				Result:     tr.Result,
+				Success:    tr.Success,
+				DurationMs: tr.DurationMs,
+			}
+		}
+
+		input.AutoScorer.ScoreTurnAsync(&autoscorer.TurnContext{
+			TraceID:          traceID,
+			SessionID:        input.SessionID,
+			AgentID:          input.AgentID,
+			TenantID:         input.TenantID,
+			TurnNumber:       state.TurnNumber,
+			UserInput:        input.UserInput,
+			AssistantText:    state.LastAssistantText,
+			FinishReason:     state.FinishReason,
+			ToolCalls:        turnToolCalls,
+			SandboxToolCalls: turnSandboxToolCalls,
+			ToolErrors:       turnToolErrors,
+			IterationCount:   state.IterationCount,
+			PromptTokens:     state.CumulativeUsage.PromptTokens,
+			CompletionTokens: state.CumulativeUsage.CompletionTokens,
+			TotalTokens:      state.CumulativeUsage.TotalTokens,
+			ToolResults:      toolDetails,
+		})
 	}
 
 	return state, nil

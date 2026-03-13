@@ -45,16 +45,18 @@ type userInputGate struct {
 // It handles lookup, steering, cancellation, graceful shutdown, and
 // HITL approval gate coordination.
 type SessionManager struct {
-	runners       map[string]*SessionRunner
-	pendingSteers map[string][]SteerMessage    // queued steers for idle sessions
-	approvals     map[string]*approvalGate     // keyed by reviewID
-	userInputs    map[string]*userInputGate    // keyed by inputID
-	taskQueues    map[string]*LocalTaskQueue   // keyed by sessionID, persists across turns
-	mu            sync.RWMutex
-	engine        *Engine
-	toolLoop      *toolloop.LoopManager
-	sys           *cqrs.System
-	db            *sqlx.DB // for direct approval operations (startup sweep, reaper, submit)
+	runners    map[string]*SessionRunner
+	approvals  map[string]*approvalGate  // keyed by reviewID
+	userInputs map[string]*userInputGate // keyed by inputID
+	jobQueues  map[string]*LocalJobQueue // keyed by sessionID, persists across turns
+	mu         sync.RWMutex
+	engine     *Engine
+	toolLoop   *toolloop.LoopManager
+	sys        *cqrs.System
+	db         *sqlx.DB // for direct approval operations (startup sweep, reaper, submit)
+
+	// Plan tier resolver for session hibernation timeouts
+	planTierResolver func(tenantID string) string
 
 	reaperCancel context.CancelFunc
 	reaperDone   chan struct{}
@@ -71,6 +73,11 @@ type SessionManager struct {
 
 	// Phase 4: Digest manager (server-level, shared across sessions)
 	digestManager *DigestManager
+
+	// Phase 5: Agent session registry — tracks agentID → active sessionID
+	// for cross-agent message delivery on this instance.
+	agentSessions map[string]string          // agentID → sessionID
+	peerChannels  map[string]chan PeerMessage // sessionID → peer message channel
 }
 
 // NewSessionManager creates a new session manager.
@@ -81,16 +88,17 @@ func NewSessionManager(engine *Engine, toolLoop *toolloop.LoopManager, sys *cqrs
 	instID := InstanceID()
 
 	m := &SessionManager{
-		runners:       make(map[string]*SessionRunner),
-		pendingSteers: make(map[string][]SteerMessage),
-		approvals:     make(map[string]*approvalGate),
-		userInputs:    make(map[string]*userInputGate),
-		taskQueues:    make(map[string]*LocalTaskQueue),
+		runners:    make(map[string]*SessionRunner),
+		approvals:  make(map[string]*approvalGate),
+		userInputs: make(map[string]*userInputGate),
+		jobQueues:  make(map[string]*LocalJobQueue),
 		engine:        engine,
 		toolLoop:      toolLoop,
 		sys:           sys,
 		db:            db,
 		instanceID:    instID,
+		agentSessions: make(map[string]string),
+		peerChannels:  make(map[string]chan PeerMessage),
 	}
 
 	// Choose router and bridge implementations based on Redis availability.
@@ -177,6 +185,7 @@ func (m *SessionManager) startReaper() {
 				return
 			case <-ticker.C:
 				m.reapExpiredReviews()
+				m.reapIdleSessions()
 			}
 		}
 	}()
@@ -249,10 +258,31 @@ func (m *SessionManager) PrepareSession(
 	input *LoopInput,
 	config SessionRunnerConfig,
 ) (*Emitter, error) {
+	// If there is an existing runner that is still shutting down (e.g. after
+	// InterruptSession), wait for it to finish before acquiring the lock.
+	// This prevents "session is already running" rejections when a user
+	// force-sends a queued message immediately after stopping the current turn.
+	m.mu.RLock()
+	existing, hasExisting := m.runners[sessionID]
+	m.mu.RUnlock()
+
+	if hasExisting && existing.IsRunning() {
+		doneCh := existing.Done()
+		waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		select {
+		case <-doneCh:
+			// Runner finished — proceed
+		case <-waitCtx.Done():
+			return nil, fmt.Errorf("session %s is still running after interrupt timeout", sessionID)
+		}
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Check for existing running session
+	// Re-check after acquiring write lock — another goroutine may have
+	// started a new runner while we were waiting.
 	if existing, ok := m.runners[sessionID]; ok && existing.IsRunning() {
 		return nil, fmt.Errorf("session %s is already running", sessionID)
 	}
@@ -358,8 +388,19 @@ func (m *SessionManager) LaunchSession(ctx context.Context, sessionID string, in
 		if existing, ok := m.runners[sessionID]; ok && existing == runner {
 			delete(m.runners, sessionID)
 		}
+		// Phase 5: Clean up peer message channel
+		if ch, ok := m.peerChannels[sessionID]; ok {
+			close(ch)
+			delete(m.peerChannels, sessionID)
+		}
+		for agentID, sid := range m.agentSessions {
+			if sid == sessionID {
+				delete(m.agentSessions, agentID)
+				break
+			}
+		}
 		m.mu.Unlock()
-		m.CleanupTaskQueue(sessionID)
+		m.CleanupJobQueue(sessionID)
 		emitter.Close()
 		if err := m.router.Unregister(context.Background(), sessionID); err != nil {
 			logger.WithFields("session_id", sessionID, "error", err.Error()).
@@ -393,6 +434,22 @@ func (m *SessionManager) LaunchSession(ctx context.Context, sessionID string, in
 					Debug("session_manager: updated session status after turn")
 			}
 			dbCancel()
+		}
+
+		// Safety net: transition persistent agent lifecycle_status from
+		// 'running' back to 'idle' so the sandbox reaper can idle-stop it.
+		// The streaming handlers should do this too, but if they miss it
+		// (e.g. channel sessions, context cancellation), this ensures the
+		// agent doesn't stay stuck in 'running' forever.
+		if m.db != nil && runner.agentID != "" {
+			idleCtx, idleCancel := context.WithTimeout(bgCtxForTenant(runner.tenantSchema), 5*time.Second)
+			if _, err := m.db.ExecContext(idleCtx,
+				`UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND lifecycle_status = 'running'`,
+				runner.agentID); err != nil {
+				logger.WithFields("agent_id", runner.agentID, "error", err.Error()).
+					Warn("session_manager: failed to transition agent to idle after turn")
+			}
+			idleCancel()
 		}
 
 		// Never destroy sandboxes on session end — regardless of finish reason.
@@ -476,33 +533,81 @@ func (m *SessionManager) SteerSession(sessionID string, msg SteerMessage) error 
 		return nil
 	}
 
-	// Session is idle (between turns). Queue the steer so it gets applied
-	// as a system message at the start of the next turn.
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	const maxPendingSteers = 16
-	pending := m.pendingSteers[sessionID]
-	if len(pending) >= maxPendingSteers {
-		return fmt.Errorf("session %s pending steer queue full", sessionID)
-	}
-	m.pendingSteers[sessionID] = append(pending, msg)
-	logger.WithFields("session_id", sessionID, "queued", len(m.pendingSteers[sessionID])).
-		Debug("session_manager: steer queued for idle session")
-	return nil
+	// Session is idle (between turns). Persist to DB so it survives
+	// both hibernation and process crashes.
+	return m.queueSteerToDB(sessionID, msg)
 }
 
 // DrainPendingSteers returns and clears any queued steer messages for the
-// given session. Called by PrepareSession so they can be injected into the
-// new turn's conversation history.
+// given session. Steers are persisted in the DB (pending_steers JSONB column)
+// so they survive hibernation and process crashes.
 func (m *SessionManager) DrainPendingSteers(sessionID string) []SteerMessage {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	pending := m.pendingSteers[sessionID]
-	if len(pending) == 0 {
+	if m.db == nil {
 		return nil
 	}
-	delete(m.pendingSteers, sessionID)
-	return pending
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var steersJSON []byte
+	err := m.db.QueryRowContext(ctx, `
+		WITH old AS (
+			SELECT pending_steers FROM agent_sessions WHERE id = $1
+		)
+		UPDATE agent_sessions SET pending_steers = '[]' WHERE id = $1
+		RETURNING (SELECT pending_steers FROM old)`,
+		sessionID).Scan(&steersJSON)
+	if err != nil || len(steersJSON) == 0 {
+		return nil
+	}
+	var steers []SteerMessage
+	if err := json.Unmarshal(steersJSON, &steers); err != nil {
+		logger.WithFields("session_id", sessionID, "error", err.Error()).
+			Warn("session_manager: failed to unmarshal pending steers from DB")
+		return nil
+	}
+	if len(steers) > 0 {
+		logger.WithFields("session_id", sessionID, "count", len(steers)).
+			Debug("session_manager: drained pending steers from DB")
+	}
+	return steers
+}
+
+// queueSteerToDB persists a steer message to the pending_steers JSONB column.
+// Cap at 16 entries to prevent unbounded growth.
+func (m *SessionManager) queueSteerToDB(sessionID string, msg SteerMessage) error {
+	if m.db == nil {
+		return fmt.Errorf("session %s: no database connection for steer persistence", sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	steerJSON, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("session %s: failed to marshal steer: %w", sessionID, err)
+	}
+
+	result, err := m.db.ExecContext(ctx, `
+		UPDATE agent_sessions
+		SET pending_steers = pending_steers || $1::jsonb,
+		    updated_at = NOW()
+		WHERE id = $2
+		  AND jsonb_array_length(COALESCE(pending_steers, '[]'::jsonb)) < 16`,
+		fmt.Sprintf("[%s]", steerJSON), sessionID)
+	if err != nil {
+		return fmt.Errorf("session %s: failed to persist steer: %w", sessionID, err)
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return fmt.Errorf("session %s pending steer queue full or session not found", sessionID)
+	}
+	logger.WithFields("session_id", sessionID).
+		Debug("session_manager: steer persisted to DB")
+	return nil
+}
+
+// SetPlanTierResolver sets the function used to resolve the plan tier for
+// session hibernation idle timeouts.
+func (m *SessionManager) SetPlanTierResolver(fn func(tenantID string) string) {
+	m.planTierResolver = fn
 }
 
 // CancelSession cancels a running session.
@@ -936,26 +1041,26 @@ func (m *SessionManager) SubmitUserInput(ctx context.Context, inputID string, te
 	return nil
 }
 
-// GetOrCreateTaskQueue returns the session-scoped task queue for the given
-// session, creating one if it doesn't exist yet. This ensures the task queue
-// persists across HTTP turns so async task IDs remain valid.
-func (m *SessionManager) GetOrCreateTaskQueue(sessionID string, maxConcurrent int) *LocalTaskQueue {
+// GetOrCreateJobQueue returns the session-scoped job queue for the given
+// session, creating one if it doesn't exist yet. This ensures the job queue
+// persists across HTTP turns so async job IDs remain valid.
+func (m *SessionManager) GetOrCreateJobQueue(sessionID string, maxConcurrent int) *LocalJobQueue {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if q, ok := m.taskQueues[sessionID]; ok {
+	if q, ok := m.jobQueues[sessionID]; ok {
 		return q
 	}
-	q := NewLocalTaskQueue(maxConcurrent, nil)
-	m.taskQueues[sessionID] = q
+	q := NewLocalJobQueue(maxConcurrent, nil)
+	m.jobQueues[sessionID] = q
 	return q
 }
 
-// CleanupTaskQueue shuts down and removes the task queue for a session.
-func (m *SessionManager) CleanupTaskQueue(sessionID string) {
+// CleanupJobQueue shuts down and removes the job queue for a session.
+func (m *SessionManager) CleanupJobQueue(sessionID string) {
 	m.mu.Lock()
-	q, ok := m.taskQueues[sessionID]
+	q, ok := m.jobQueues[sessionID]
 	if ok {
-		delete(m.taskQueues, sessionID)
+		delete(m.jobQueues, sessionID)
 	}
 	m.mu.Unlock()
 	if ok {
@@ -1064,6 +1169,68 @@ func isTerminalFinishReason(reason string) bool {
 		// "max_steps", "max_tool_calls", "timeout", "token_budget_exhausted",
 		// "interrupted", and "" (empty). The agent hit a per-turn limit but
 		// can continue working on the next turn.
+		return false
+	}
+}
+
+// ─── Phase 5: Agent Session Registry ──────────────────────────────────
+
+// RegisterAgentSession maps an agent ID to its active session ID and creates
+// the peer message channel for cross-agent communication.
+func (m *SessionManager) RegisterAgentSession(agentID, sessionID string) <-chan PeerMessage {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.agentSessions[agentID] = sessionID
+	ch := make(chan PeerMessage, 32)
+	m.peerChannels[sessionID] = ch
+	return ch
+}
+
+// UnregisterAgentSession removes the agent→session mapping and closes
+// the peer message channel.
+func (m *SessionManager) UnregisterAgentSession(agentID, sessionID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.agentSessions[agentID] == sessionID {
+		delete(m.agentSessions, agentID)
+	}
+	if ch, ok := m.peerChannels[sessionID]; ok {
+		close(ch)
+		delete(m.peerChannels, sessionID)
+	}
+}
+
+// LookupAgentSession returns the active session ID for the given agent ID.
+// Returns ("", false) if the agent has no active session on this instance.
+func (m *SessionManager) LookupAgentSession(agentID string) (string, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	sid, ok := m.agentSessions[agentID]
+	return sid, ok
+}
+
+// DeliverPeerMessage sends a message to an agent's active session on this instance.
+// Returns false if the agent has no active session or the channel is full.
+func (m *SessionManager) DeliverPeerMessage(targetAgentID string, msg PeerMessage) bool {
+	m.mu.RLock()
+	sessionID, ok := m.agentSessions[targetAgentID]
+	if !ok {
+		m.mu.RUnlock()
+		return false
+	}
+	ch, ok := m.peerChannels[sessionID]
+	m.mu.RUnlock()
+	if !ok {
+		return false
+	}
+
+	select {
+	case ch <- msg:
+		return true
+	default:
+		// Channel full — drop message (caller should queue to DB)
 		return false
 	}
 }

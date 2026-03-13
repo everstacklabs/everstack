@@ -1,3 +1,8 @@
+// Deprecated: This file contains the legacy Trooper CRUD handlers.
+// All Trooper RPCs are deprecated in favor of the unified Agent API
+// with lifecycle_mode=PERSISTENT. These handlers remain as shims
+// during migration. Do not add new functionality here.
+// See agents_lifecycle.go for the unified agent lifecycle RPCs.
 package v1
 
 import (
@@ -21,7 +26,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// ─── Trooper CRUD ─────────────────────────────────────────────────────────
+// ─── Trooper CRUD (DEPRECATED) ───────────────────────────────────────────
 
 func (s *Server) CreateTrooper(ctx context.Context, req *connect.Request[agentspb.CreateTrooperRequest]) (*connect.Response[agentspb.CreateTrooperResponse], error) {
 	sys, err := cqrs.GetSystemFromContext(ctx)
@@ -59,7 +64,7 @@ func (s *Server) CreateTrooper(ctx context.Context, req *connect.Request[agentsp
 	}
 
 	// Defaults
-	image := "ubuntu:22.04"
+	image := "everstacklabs/sandbox:base"
 	cpuLimit := 1.0
 	var memoryMB int64 = 512
 	var diskMB int64 = 2048

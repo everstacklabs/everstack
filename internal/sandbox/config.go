@@ -38,8 +38,101 @@ type SandboxConfig struct {
 	// and are gated by plan tier limits. Cloud-only feature.
 	Persistent bool `json:"persistent"`
 
-	// AgentID is set at runtime for persistent troopers. Not parsed from config JSON.
-	AgentID string `json:"-"`
+	// LinkedSessionID, when non-empty, attaches the agent to an existing
+	// sandbox identified by its session ID. Mutually exclusive with Persistent
+	// creating a new sandbox — the agent reuses the linked sandbox instead.
+	LinkedSessionID string `json:"linked_session_id"`
+
+	// AgentID is set at runtime for persistent troopers. Serialized to JSON so
+	// the Kubernetes pod config annotation preserves it across process restarts.
+	AgentID string `json:"agent_id,omitempty"`
+
+	// BrowserSidecar, when set, provisions a browser sidecar container alongside
+	// the sandbox. K8s: additional container in the pod. Docker: linked container.
+	BrowserSidecar *BrowserSidecarConfig `json:"browser_sidecar,omitempty"`
+}
+
+// BrowserConfig controls browser automation via CDP (Chrome DevTools Protocol).
+type BrowserConfig struct {
+	Enabled  bool `json:"enabled"`
+	Headless bool `json:"headless"`  // default: true
+	CDPPort  int  `json:"cdp_port"`  // default: 9222
+	VNCPort  int  `json:"vnc_port"`  // default: 6080 (noVNC websocket)
+}
+
+// ParseBrowserConfig extracts browser automation config from the agent config map.
+func ParseBrowserConfig(config map[string]interface{}) BrowserConfig {
+	cfg := BrowserConfig{
+		Headless: true,
+		CDPPort:  9222,
+		VNCPort:  6080,
+	}
+	if config == nil {
+		return cfg
+	}
+	browserRaw, ok := config["browser"].(map[string]interface{})
+	if !ok {
+		return cfg
+	}
+	if enabled, ok := browserRaw["enabled"].(bool); ok {
+		cfg.Enabled = enabled
+	}
+	if headless, ok := browserRaw["headless"].(bool); ok {
+		cfg.Headless = headless
+	}
+	if cdpPort, ok := browserRaw["cdp_port"].(float64); ok && cdpPort > 0 && cdpPort <= 65535 {
+		cfg.CDPPort = int(cdpPort)
+	}
+	if vncPort, ok := browserRaw["vnc_port"].(float64); ok && vncPort > 0 && vncPort <= 65535 {
+		cfg.VNCPort = int(vncPort)
+	}
+	return cfg
+}
+
+// ToSidecarConfig converts a BrowserConfig into a BrowserSidecarConfig
+// suitable for attaching to an InstanceConfig. Returns nil if browser is disabled.
+func (bc BrowserConfig) ToSidecarConfig() *BrowserSidecarConfig {
+	if !bc.Enabled {
+		return nil
+	}
+	return &BrowserSidecarConfig{
+		Image:    "everstacklabs/sandbox:browser",
+		Headless: bc.Headless,
+		CDPPort:  bc.CDPPort,
+		VNCPort:  bc.VNCPort,
+	}
+}
+
+// PeerConfig controls cross-agent communication.
+type PeerConfig struct {
+	// Enabled toggles cross-agent messaging for this agent.
+	Enabled bool `json:"enabled"`
+	// AllowedPeers is a list of agent names/IDs that can message this agent.
+	// Use "*" to allow any agent in the same tenant.
+	AllowedPeers []string `json:"allowed_peers"`
+}
+
+// ParsePeerConfig extracts peer communication config from the agent config map.
+func ParsePeerConfig(config map[string]interface{}) PeerConfig {
+	var cfg PeerConfig
+	if config == nil {
+		return cfg
+	}
+	peerRaw, ok := config["peer"].(map[string]interface{})
+	if !ok {
+		return cfg
+	}
+	if enabled, ok := peerRaw["enabled"].(bool); ok {
+		cfg.Enabled = enabled
+	}
+	if peers, ok := peerRaw["allowed_peers"].([]interface{}); ok {
+		for _, p := range peers {
+			if s, ok := p.(string); ok {
+				cfg.AllowedPeers = append(cfg.AllowedPeers, s)
+			}
+		}
+	}
+	return cfg
 }
 
 // defaultAllowedHosts is the set of package registries whitelisted by default.
@@ -176,6 +269,9 @@ func ParseSandboxConfig(config map[string]interface{}) SandboxConfig {
 	}
 	if persistent, ok := sandboxMap["persistent"].(bool); ok {
 		cfg.Persistent = persistent
+	}
+	if linkedSessionID, ok := sandboxMap["linked_session_id"].(string); ok {
+		cfg.LinkedSessionID = linkedSessionID
 	}
 
 	return cfg

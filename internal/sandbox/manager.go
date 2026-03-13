@@ -3,9 +3,11 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -273,9 +275,13 @@ func (m *SandboxManager) SetTrooperLimitResolver(r TrooperLimitResolver) {
 // IsTrooperFeatureEnabled returns true if the tenant has the persistent_troopers
 // feature flag enabled in their license. When no resolver is wired (dev mode),
 // defaults to true so developers can use troopers without a license service.
+// EVS_DEV_MODE=true bypasses the feature gate for internal Everstack developers.
 func (m *SandboxManager) IsTrooperFeatureEnabled(tenantID string) bool {
 	if m.trooperLimitResolver == nil {
 		return true // dev mode: everything on
+	}
+	if os.Getenv("EVS_DEV_MODE") == "true" {
+		return true
 	}
 	return m.trooperLimitResolver.IsTrooperFeatureEnabled(tenantID)
 }
@@ -287,41 +293,168 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	m.mu.RLock()
 	if inst, ok := m.troopers[agentID]; ok {
 		if inst.LifecycleState == LifecycleRunning || inst.Status == StatusRunning {
-			// Running — register this session and return
-			m.mu.RUnlock()
-			m.mu.Lock()
-			m.instances[sessionID] = inst
-			m.mu.Unlock()
-			m.touchLastUsed(sessionID)
-			return inst, nil
-		}
-		if inst.LifecycleState == LifecycleStopped {
-			// Stopped — revive
 			sandboxID := inst.ID
 			m.mu.RUnlock()
-			if _, err := m.ReviveSandbox(ctx, sandboxID); err != nil {
-				return nil, fmt.Errorf("failed to revive trooper %s: %w", sandboxID, err)
-			}
-			m.mu.Lock()
-			inst = m.troopers[agentID] // re-read after revive
-			if inst != nil {
+
+			// Verify the pod/container actually exists — the in-memory state
+			// can be stale if the pod was OOM-killed, evicted, or deleted.
+			if _, err := m.backend.Status(ctx, sandboxID); err != nil {
+				logger.WithFields(
+					"sandbox_id", sandboxID,
+					"agent_id", agentID,
+					"error", err.Error(),
+				).Warn("sandbox_manager: trooper pod is gone unexpectedly")
+
+				// Check if a snapshot exists from a previous stop cycle.
+				// If so, mark as stopped and let the revive path handle it
+				// to preserve as much workspace state as possible.
+				var snapshotRef string
+				if m.db != nil {
+					_ = m.db.QueryRowxContext(ctx,
+						`SELECT COALESCE(workspace_snapshot_ref, '') FROM sandbox_instances WHERE id = $1`,
+						sandboxID).Scan(&snapshotRef)
+				}
+				if snapshotRef != "" {
+					logger.WithFields("sandbox_id", sandboxID, "snapshot", snapshotRef).
+						Info("sandbox_manager: found existing snapshot, marking stopped for revive")
+					// Mark as stopped so revive path can pick it up
+					if m.db != nil {
+						m.db.ExecContext(ctx,
+							`UPDATE sandbox_instances SET lifecycle_state = 'stopped', updated_at = NOW() WHERE id = $1`,
+							sandboxID)
+					}
+					// Patch stored config with current browser sidecar setting
+					// so the revived pod includes/excludes the sidecar correctly.
+					if config.BrowserSidecar != nil {
+						_ = m.PatchInstanceConfig(ctx, sandboxID, func(cfg *InstanceConfig) {
+							cfg.BrowserSidecar = config.BrowserSidecar
+						})
+					}
+					m.mu.Lock()
+					inst.LifecycleState = LifecycleStopped
+					inst.Status = StatusStopped
+					m.mu.Unlock()
+					// Revive from snapshot
+					if revived, reviveErr := m.ReviveSandbox(ctx, sandboxID); reviveErr == nil {
+						m.mu.Lock()
+						m.instances[sessionID] = revived
+						m.mu.Unlock()
+						return revived, nil
+					}
+					logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+						Warn("sandbox_manager: revive from snapshot failed, falling through to recreation")
+				}
+
+				// No snapshot or revive failed — clean up and recreate.
+				// This is the last resort and will lose workspace state.
+				m.mu.Lock()
+				delete(m.instances, sessionID)
+				delete(m.instancesBySandbox, sandboxID)
+				delete(m.troopers, agentID)
+				m.mu.Unlock()
+
+				if m.db != nil {
+					m.db.ExecContext(ctx,
+						`UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW() WHERE id = $1`,
+						sandboxID)
+				}
+
+				// Fall through to Phase 2 (creation)
+			} else {
+				// Pod is alive — register session and return
+				m.mu.Lock()
 				m.instances[sessionID] = inst
+				m.mu.Unlock()
+				m.touchLastUsed(sessionID)
+				return inst, nil
 			}
-			m.mu.Unlock()
-			if inst == nil {
-				return nil, fmt.Errorf("trooper %s disappeared after revive", sandboxID)
+		} else if inst.LifecycleState == LifecycleStopped {
+			// Stopped — try to revive from snapshot to preserve /trooper state.
+			// If revive fails, fall through to recreation as a last resort.
+			// The agent needs a working sandbox even if it means losing workspace state.
+			sandboxID := inst.ID
+			m.mu.RUnlock()
+			// Patch stored config with current browser sidecar setting
+			// so the revived pod includes/excludes the sidecar correctly.
+			if config.BrowserSidecar != nil {
+				_ = m.PatchInstanceConfig(ctx, sandboxID, func(cfg *InstanceConfig) {
+					cfg.BrowserSidecar = config.BrowserSidecar
+				})
 			}
-			return inst, nil
+			if _, err := m.ReviveSandbox(ctx, sandboxID); err != nil {
+				logger.WithFields(
+					"sandbox_id", sandboxID,
+					"agent_id", agentID,
+					"error", err.Error(),
+				).Warn("sandbox_manager: revive failed for persistent trooper, falling through to fresh creation")
+
+				// Clean up the failed sandbox so we can recreate
+				m.mu.Lock()
+				delete(m.instances, sessionID)
+				delete(m.instancesBySandbox, sandboxID)
+				delete(m.troopers, agentID)
+				m.mu.Unlock()
+
+				if m.db != nil {
+					m.db.ExecContext(ctx,
+						`UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW() WHERE id = $1`,
+						sandboxID)
+				}
+
+				// Brief wait for backend cleanup
+				time.Sleep(2 * time.Second)
+				// Fall through to Phase 2 (creation)
+			} else {
+				m.mu.Lock()
+				inst = m.troopers[agentID] // re-read after revive
+				if inst != nil {
+					m.instances[sessionID] = inst
+				}
+				m.mu.Unlock()
+				if inst == nil {
+					return nil, fmt.Errorf("trooper %s disappeared after revive", sandboxID)
+				}
+				return inst, nil
+			}
+		} else {
+			m.mu.RUnlock()
 		}
+	} else {
+		m.mu.RUnlock()
 	}
-	m.mu.RUnlock()
 
 	// Phase 2: Write-lock for creation (double-check)
 	m.mu.Lock()
+	// Healing path: adopt an already-running canonical wks_<agentID> instance
+	// even if legacy bugs left Persistent/AgentID unset. This prevents a
+	// destructive recreate of the same pod ID that can wipe /trooper state.
+	sandboxID := fmt.Sprintf("wks_%s", agentID)
+	if existing, ok := m.instancesBySandbox[sandboxID]; ok && existing.Status == StatusRunning {
+		// Verify the pod is actually alive before adopting
+		if _, err := m.backend.Status(ctx, sandboxID); err == nil {
+			existing.Persistent = true
+			existing.AgentID = agentID
+			existing.LifecycleState = LifecycleRunning
+			m.instances[sessionID] = existing
+			m.troopers[agentID] = existing
+			m.mu.Unlock()
+			m.persistInstance(existing)
+			m.touchLastUsed(sessionID)
+			return existing, nil
+		}
+		// Pod is gone — remove stale entry
+		delete(m.instancesBySandbox, sandboxID)
+	}
 	if inst, ok := m.troopers[agentID]; ok && (inst.LifecycleState == LifecycleRunning || inst.Status == StatusRunning) {
-		m.instances[sessionID] = inst
-		m.mu.Unlock()
-		return inst, nil
+		// Already verified in Phase 1 and cleaned up if dead — skip
+		if _, err := m.backend.Status(ctx, inst.ID); err == nil {
+			m.instances[sessionID] = inst
+			m.mu.Unlock()
+			return inst, nil
+		}
+		// Stale — clean up
+		delete(m.troopers, agentID)
+		delete(m.instancesBySandbox, inst.ID)
 	}
 
 	// Check trooper limit for this tenant
@@ -334,7 +467,6 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	config = m.ClampToTrooperLimits(config, tenantID)
 	config = m.clampToGlobalLimits(config)
 
-	sandboxID := fmt.Sprintf("wks_%s", agentID)
 	name := config.Name
 	if name == "" {
 		name = fmt.Sprintf("trooper-%s", agentID[:min(8, len(agentID))])
@@ -361,6 +493,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		DNSServers:     m.globalConfig.DNSServers,
 		SSHEnabled:     config.SSHEnabled,
 		AgentID:        agentID,
+		BrowserSidecar: config.BrowserSidecar,
 	}
 
 	// Reserve slot
@@ -429,29 +562,31 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	return inst, nil
 }
 
-// checkTrooperLimit verifies that the tenant hasn't exceeded their persistent
-// trooper limit. Must be called under m.mu.Lock.
-func (m *SandboxManager) checkTrooperLimit(ctx context.Context, tenantID string) error {
-	if m.trooperLimitResolver == nil {
+// checkPersistentAgentLimit verifies that the tenant hasn't exceeded their
+// persistent agent limit. Must be called under m.mu.Lock.
+// Replaces the former checkTrooperLimit — both persistent agents and legacy
+// troopers count against the same PERSISTENT_AGENTS quota.
+func (m *SandboxManager) checkPersistentAgentLimit(ctx context.Context, tenantID string) error {
+	if m.trooperLimitResolver == nil || os.Getenv("EVS_DEV_MODE") == "true" {
 		return nil // dev mode: no limits
 	}
 
-	maxTroopers := m.trooperLimitResolver.ResolveMaxTroopers(tenantID)
-	if maxTroopers == -1 {
+	maxPersistent := m.trooperLimitResolver.ResolveMaxTroopers(tenantID)
+	if maxPersistent == -1 {
 		return nil // unlimited
 	}
 
-	// Count persistent troopers for this tenant from DB
+	// Count persistent agents for this tenant from DB
 	if m.db != nil {
 		var count int
 		queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		const q = `SELECT COUNT(*) FROM sandbox_instances WHERE tenant_id = $1 AND persistent = true AND lifecycle_state NOT IN ('terminated')`
 		if err := m.db.GetContext(queryCtx, &count, q, tenantID); err != nil {
-			return fmt.Errorf("failed to check trooper limit: %w", err)
+			return fmt.Errorf("failed to check persistent agent limit: %w", err)
 		}
-		if count >= maxTroopers {
-			return fmt.Errorf("trooper limit reached: %d/%d persistent troopers (upgrade at https://everstack.dev/pricing)", count, maxTroopers)
+		if count >= maxPersistent {
+			return fmt.Errorf("persistent agent limit reached: %d/%d (upgrade at https://everstack.dev/pricing)", count, maxPersistent)
 		}
 		return nil
 	}
@@ -463,10 +598,16 @@ func (m *SandboxManager) checkTrooperLimit(ctx context.Context, tenantID string)
 			count++
 		}
 	}
-	if count >= maxTroopers {
-		return fmt.Errorf("trooper limit reached: %d/%d persistent troopers", count, maxTroopers)
+	if count >= maxPersistent {
+		return fmt.Errorf("persistent agent limit reached: %d/%d", count, maxPersistent)
 	}
 	return nil
+}
+
+// checkTrooperLimit is a backwards-compatible alias for checkPersistentAgentLimit.
+// Deprecated: Use checkPersistentAgentLimit instead.
+func (m *SandboxManager) checkTrooperLimit(ctx context.Context, tenantID string) error {
+	return m.checkPersistentAgentLimit(ctx, tenantID)
 }
 
 func (m *SandboxManager) ClampToTrooperLimits(config SandboxConfig, tenantID string) SandboxConfig {
@@ -497,6 +638,8 @@ func (m *SandboxManager) restoreInstances() {
 		return
 	}
 
+	var cleanupLegacy []string
+
 	for _, inst := range instances {
 		sessionID := inst.Config.SessionID
 		if sessionID == "" {
@@ -508,10 +651,72 @@ func (m *SandboxManager) restoreInstances() {
 		if strings.TrimSpace(inst.Config.Name) == "" && strings.TrimSpace(inst.Name) != "" {
 			inst.Config.Name = inst.Name
 		}
-		m.instances[sessionID] = inst
+		// Legacy collision guard:
+		// - Old troopers could exist as non-persistent sbx_trp-* instances.
+		// - New troopers use persistent wks_* instances.
+		// If both restore with the same session ID, prefer the persistent/wks one.
+		if existing, ok := m.instances[sessionID]; ok {
+			switch {
+			case existing.Persistent && !inst.Persistent:
+				// keep existing mapping; legacy duplicate should be cleaned up.
+				if strings.HasPrefix(inst.ID, "sbx_") {
+					cleanupLegacy = append(cleanupLegacy, inst.ID)
+				}
+			case !existing.Persistent && inst.Persistent:
+				if strings.HasPrefix(existing.ID, "sbx_") {
+					cleanupLegacy = append(cleanupLegacy, existing.ID)
+				}
+				m.instances[sessionID] = inst
+			default:
+				// deterministic tie-break when persistence matches
+				if strings.HasPrefix(inst.ID, "wks_") && !strings.HasPrefix(existing.ID, "wks_") {
+					if strings.HasPrefix(existing.ID, "sbx_") {
+						cleanupLegacy = append(cleanupLegacy, existing.ID)
+					}
+					m.instances[sessionID] = inst
+				} else if strings.HasPrefix(existing.ID, "wks_") && strings.HasPrefix(inst.ID, "sbx_") {
+					cleanupLegacy = append(cleanupLegacy, inst.ID)
+				}
+			}
+		} else {
+			m.instances[sessionID] = inst
+		}
 		m.instancesBySandbox[inst.ID] = inst
 		if inst.Persistent && inst.AgentID != "" {
 			m.troopers[inst.AgentID] = inst
+		}
+	}
+
+	// Best-effort cleanup: destroy legacy shadow sandboxes that collide with a
+	// canonical persistent trooper session mapping.
+	if len(cleanupLegacy) > 0 {
+		seen := make(map[string]struct{}, len(cleanupLegacy))
+		for _, sandboxID := range cleanupLegacy {
+			if sandboxID == "" {
+				continue
+			}
+			if _, ok := seen[sandboxID]; ok {
+				continue
+			}
+			seen[sandboxID] = struct{}{}
+
+			destroyCtx, destroyCancel := context.WithTimeout(context.Background(), 20*time.Second)
+			err := m.backend.Destroy(destroyCtx, sandboxID)
+			destroyCancel()
+			if err != nil {
+				logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+					Warn("sandbox_manager: failed to destroy legacy shadow sandbox")
+				continue
+			}
+
+			if cur, ok := m.instancesBySandbox[sandboxID]; ok {
+				if live, liveOK := m.instances[cur.Config.SessionID]; liveOK && live.ID == sandboxID {
+					delete(m.instances, cur.Config.SessionID)
+				}
+			}
+			delete(m.instancesBySandbox, sandboxID)
+			logger.WithFields("sandbox_id", sandboxID).
+				Info("sandbox_manager: destroyed legacy shadow sandbox")
 		}
 	}
 
@@ -519,6 +724,33 @@ func (m *SandboxManager) restoreInstances() {
 		logger.WithFields("count", len(m.instances)).
 			Info("sandbox_manager: restored sandbox instances from previous run")
 	}
+}
+
+// GetLinked finds an existing running sandbox by its session ID and registers
+// the caller's session as an additional consumer. This allows multiple agents
+// to share the same sandbox instance (e.g. when an agent links to a
+// pre-existing sandbox created from the Sandboxes page).
+func (m *SandboxManager) GetLinked(ctx context.Context, linkedSessionID, callerSessionID, callerTenantID string) (*Instance, error) {
+	m.mu.RLock()
+	inst, ok := m.instances[linkedSessionID]
+	m.mu.RUnlock()
+
+	if !ok || inst.Status != StatusRunning {
+		return nil, fmt.Errorf("no running sandbox for linked session %s", linkedSessionID)
+	}
+
+	// Tenant isolation check
+	if inst.Config.TenantID != callerTenantID {
+		return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
+	}
+
+	// Register caller's session → same instance
+	m.mu.Lock()
+	m.instances[callerSessionID] = inst
+	m.mu.Unlock()
+
+	m.touchLastUsed(callerSessionID)
+	return inst, nil
 }
 
 // GetOrCreate returns an existing sandbox for the session, or creates a new one.
@@ -647,6 +879,7 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 		GitBranch:         config.GitBranch,
 		GitInstallationID: config.GitInstallationID,
 		SSHEnabled:        config.SSHEnabled,
+		BrowserSidecar:    config.BrowserSidecar,
 	}
 
 	// Git import: clone repo to host-side directory before container creation.
@@ -939,6 +1172,8 @@ func (m *SandboxManager) clearRepoLocks() {
 }
 
 // Exec runs a command in the sandbox associated with the given session.
+// If the underlying container/VM has died, the stale in-memory state is purged
+// and ErrSandboxNotRunning is returned so callers can recreate and retry.
 func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecRequest) (*ExecResult, error) {
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
@@ -957,6 +1192,11 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 
 	durationMs := time.Since(start).Milliseconds()
 	if err != nil {
+		// If the container/VM is gone, purge stale in-memory state so the
+		// next ensureSandbox call will create a fresh sandbox.
+		if errors.Is(err, ErrSandboxNotRunning) {
+			m.purgeStaleSandbox(sessionID, inst.ID)
+		}
 		m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution failed", map[string]interface{}{"command": cmdStr, "error": err.Error()}, &durationMs, err.Error())
 		return nil, err
 	}
@@ -971,6 +1211,7 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 }
 
 // WriteFile writes content to a file in the session's sandbox.
+// If the sandbox has died, stale state is purged and ErrSandboxNotRunning is returned.
 func (m *SandboxManager) WriteFile(ctx context.Context, sessionID, path string, content []byte) error {
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
@@ -982,13 +1223,18 @@ func (m *SandboxManager) WriteFile(ctx context.Context, sessionID, path string, 
 
 	defer m.touchLastUsed(sessionID)
 	err := m.backend.WriteFile(ctx, inst.ID, path, content)
-	if err == nil {
-		m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileWrite, "File written", map[string]interface{}{"path": path, "size": len(content)}, nil, "")
+	if err != nil {
+		if errors.Is(err, ErrSandboxNotRunning) {
+			m.purgeStaleSandbox(sessionID, inst.ID)
+		}
+		return err
 	}
-	return err
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileWrite, "File written", map[string]interface{}{"path": path, "size": len(content)}, nil, "")
+	return nil
 }
 
 // ReadFile reads content from a file in the session's sandbox.
+// If the sandbox has died, stale state is purged and ErrSandboxNotRunning is returned.
 func (m *SandboxManager) ReadFile(ctx context.Context, sessionID, path string) ([]byte, error) {
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
@@ -1000,13 +1246,18 @@ func (m *SandboxManager) ReadFile(ctx context.Context, sessionID, path string) (
 
 	defer m.touchLastUsed(sessionID)
 	data, err := m.backend.ReadFile(ctx, inst.ID, path)
-	if err == nil {
-		m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileRead, "File read", map[string]interface{}{"path": path}, nil, "")
+	if err != nil {
+		if errors.Is(err, ErrSandboxNotRunning) {
+			m.purgeStaleSandbox(sessionID, inst.ID)
+		}
+		return nil, err
 	}
-	return data, err
+	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileRead, "File read", map[string]interface{}{"path": path}, nil, "")
+	return data, nil
 }
 
 // ListFiles lists directory contents in the session's sandbox.
+// If the sandbox has died, stale state is purged and ErrSandboxNotRunning is returned.
 func (m *SandboxManager) ListFiles(ctx context.Context, sessionID, path string) ([]FileInfo, error) {
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
@@ -1017,7 +1268,36 @@ func (m *SandboxManager) ListFiles(ctx context.Context, sessionID, path string) 
 	}
 
 	defer m.touchLastUsed(sessionID)
-	return m.backend.ListFiles(ctx, inst.ID, path)
+	files, err := m.backend.ListFiles(ctx, inst.ID, path)
+	if err != nil {
+		if errors.Is(err, ErrSandboxNotRunning) {
+			m.purgeStaleSandbox(sessionID, inst.ID)
+		}
+		return nil, err
+	}
+	return files, nil
+}
+
+// purgeStaleSandbox removes the in-memory state for a sandbox whose
+// container/VM has died. This allows the next ensureSandbox / GetOrCreate
+// call to provision a fresh replacement.
+func (m *SandboxManager) purgeStaleSandbox(sessionID, sandboxID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	inst := m.instancesBySandbox[sandboxID]
+	delete(m.instances, sessionID)
+	delete(m.instancesBySandbox, sandboxID)
+
+	// Clean up trooper reference if this was a persistent sandbox.
+	if inst != nil && inst.Config.AgentID != "" {
+		delete(m.troopers, inst.Config.AgentID)
+	}
+
+	logger.WithFields(
+		"session_id", sessionID,
+		"sandbox_id", sandboxID,
+	).Warn("sandbox_manager: purged stale sandbox (container/VM is not running)")
 }
 
 // SearchFiles recursively searches for files matching a query under the given root path.
@@ -1153,15 +1433,36 @@ func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 	}
 
 	var lastErr error
+	stopped := 0
+	destroyed := 0
 	for _, inst := range instances {
+		// Persistent troopers: stop (snapshot) instead of destroying on shutdown
+		// so they can be revived on next startup.
+		if inst.Persistent {
+			if m.db != nil {
+				if err := m.StopSandbox(ctx, inst.ID); err != nil {
+					logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
+						Warn("sandbox_manager: failed to stop persistent trooper during shutdown, destroying")
+					if err := m.backend.Destroy(ctx, inst.ID); err != nil {
+						lastErr = err
+					}
+					destroyed++
+				} else {
+					stopped++
+				}
+				continue
+			}
+		}
 		if err := m.backend.Destroy(ctx, inst.ID); err != nil {
 			logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 				Warn("sandbox_manager: failed to destroy sandbox during shutdown")
 			lastErr = err
 		}
+		destroyed++
 	}
 
-	logger.WithFields("destroyed", len(instances)).Info("sandbox_manager: shutdown complete")
+	logger.WithFields("destroyed", destroyed, "stopped_persistent", stopped).
+		Info("sandbox_manager: shutdown complete")
 	return lastErr
 }
 
@@ -1314,6 +1615,20 @@ func (m *SandboxManager) BackendName() string {
 	return m.backend.Name()
 }
 
+// BackendStatus checks whether a sandbox actually exists at the backend level
+// (Docker container, K8s pod, etc.). Returns the instance if found, or an error
+// if the sandbox is gone. Used during startup reconciliation.
+func (m *SandboxManager) BackendStatus(ctx context.Context, sandboxID string) (*Instance, error) {
+	return m.backend.Status(ctx, sandboxID)
+}
+
+// BackendDestroy destroys a sandbox directly at the backend level (pod/container),
+// bypassing in-memory instance tracking. Used during startup reconciliation to
+// clean up stopped/orphaned sandboxes before re-provisioning.
+func (m *SandboxManager) BackendDestroy(ctx context.Context, sandboxID string) error {
+	return m.backend.Destroy(ctx, sandboxID)
+}
+
 // ListInstances returns a snapshot of all active sandbox instances.
 func (m *SandboxManager) ListInstances() []*Instance {
 	m.mu.RLock()
@@ -1334,6 +1649,24 @@ func (m *SandboxManager) GetInstance(sessionID string) (*Instance, bool) {
 	return inst, ok
 }
 
+// TrooperExists returns true if a trooper sandbox is tracked in-memory for the
+// given agent ID.
+func (m *SandboxManager) TrooperExists(agentID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	_, ok := m.troopers[agentID]
+	return ok
+}
+
+// SandboxExistsByID returns true if a sandbox with the given ID is tracked
+// in-memory (by sandbox ID, not session ID).
+func (m *SandboxManager) SandboxExistsByID(sandboxID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	_, ok := m.instancesBySandbox[sandboxID]
+	return ok
+}
+
 // Logs returns a log stream for the sandbox in the given session.
 func (m *SandboxManager) Logs(ctx context.Context, sessionID string, opts LogsOptions) (io.ReadCloser, error) {
 	m.mu.RLock()
@@ -1344,7 +1677,7 @@ func (m *SandboxManager) Logs(ctx context.Context, sessionID string, opts LogsOp
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
-	defer m.touchLastUsed(sessionID)
+	// Passive log reads (UI tailing) should not keep a sandbox alive.
 	return m.backend.Logs(ctx, inst.ID, opts)
 }
 
@@ -1358,7 +1691,7 @@ func (m *SandboxManager) Stats(ctx context.Context, sessionID string) (*Containe
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
-	defer m.touchLastUsed(sessionID)
+	// Polling stats from dashboards/health checks must not refresh idle timers.
 	return m.backend.Stats(ctx, inst.ID)
 }
 
@@ -1413,20 +1746,38 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		lastUsedAt = &inst.LastUsedAt
 	}
 
+	lifecycleState := inst.LifecycleState
+	if lifecycleState == "" {
+		lifecycleState = LifecycleRunning
+	}
+
 	const q = `
 		INSERT INTO sandbox_instances
 			(id, session_id, tenant_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name,
 			 git_repo_url, git_branch, git_commit_sha, git_installation_id, keep_warm,
-			 agent_id, persistent)
+			 agent_id, persistent, lifecycle_state)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
 		        $14, $15, $16, $17, $18,
-		        $19, $20)
+		        $19, $20, $21)
 		ON CONFLICT (id) DO UPDATE SET
 			status              = EXCLUDED.status,
 			container_id        = EXCLUDED.container_id,
+			config              = EXCLUDED.config,
 			expires_at          = EXCLUDED.expires_at,
 			last_used_at        = EXCLUDED.last_used_at,
 			idle_retention_secs = EXCLUDED.idle_retention_secs,
+			lifecycle_state     = CASE
+				-- Keep active transition ownership to avoid racing lifecycle ops.
+				WHEN sandbox_instances.lifecycle_state IN ('stopping', 'reviving', 'terminating')
+				THEN sandbox_instances.lifecycle_state
+				-- Recreated/running sandbox with same ID must reset terminal/stopped rows
+				-- back to running; otherwise reaper stop claims are permanently rejected.
+				WHEN EXCLUDED.status = 'running'
+				THEN EXCLUDED.lifecycle_state
+				WHEN sandbox_instances.lifecycle_state IN ('stopped', 'terminated', 'failed')
+				THEN sandbox_instances.lifecycle_state
+				ELSE EXCLUDED.lifecycle_state
+			END,
 			name                = CASE
 				WHEN EXCLUDED.name <> '' THEN EXCLUDED.name
 				ELSE sandbox_instances.name
@@ -1463,6 +1814,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		inst.KeepWarm,
 		nullableString(strings.TrimSpace(inst.AgentID)),
 		inst.Persistent,
+		lifecycleState,
 	); err != nil {
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 			Warn("sandbox_manager: failed to persist instance to DB")
@@ -1590,6 +1942,30 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 	return &cfg, cfg.SessionID, nil
 }
 
+// PatchInstanceConfig performs a partial update of the stored config for a
+// sandbox instance. The patchFn receives the current config and should mutate
+// it in-place. The updated config is written back to the database.
+// Used to propagate new config fields (e.g. BrowserSidecar) to previously
+// created troopers before reviving them.
+func (m *SandboxManager) PatchInstanceConfig(ctx context.Context, sandboxID string, patchFn func(*InstanceConfig)) error {
+	if m.db == nil {
+		return fmt.Errorf("database not available")
+	}
+	cfg, _, err := m.GetInstanceConfig(ctx, sandboxID)
+	if err != nil {
+		return err
+	}
+	patchFn(cfg)
+	configJSON, err := json.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("failed to marshal patched config: %w", err)
+	}
+	_, err = m.db.ExecContext(ctx,
+		`UPDATE sandbox_instances SET config = $1 WHERE id = $2`,
+		configJSON, sandboxID)
+	return err
+}
+
 // AggregateStats collects resource usage stats from all running instances and
 // returns the sum. Instances that fail to report stats are silently skipped.
 func (m *SandboxManager) AggregateStats(ctx context.Context) *ContainerStats {
@@ -1649,7 +2025,16 @@ func (m *SandboxManager) GetExpiredInstances() []string {
 		}
 
 		// Persistent troopers use their own idle-to-sleep timeout from the plan tier.
+		// Idle-stop (sleep) is fine — it preserves state via snapshots.
+		// The key invariant is: persistent troopers are NEVER destroyed/terminated
+		// automatically. They can only be stopped (sleeping) and revived.
 		if inst.Persistent {
+			// Never idle-stop while a trooper turn is in progress or blocked on
+			// HITL/user-input. This prevents mid-request sleep races.
+			if m.hasActiveTrooperSession(inst.AgentID) {
+				continue
+			}
+
 			tier := "free" // dev mode default: 30s idle-to-sleep
 			if m.trooperLimitResolver != nil {
 				tier = m.trooperLimitResolver.ResolvePlanTier(inst.Config.TenantID)
@@ -1713,16 +2098,27 @@ func (m *SandboxManager) logReaperDebug() {
 	now := time.Now()
 	for sessionID, inst := range m.instances {
 		idleSecs := int(now.Sub(inst.LastUsedAt).Seconds())
+		tier := ""
+		trooperIdleTimeoutSecs := 0
+		if inst.Persistent {
+			tier = "free"
+			if m.trooperLimitResolver != nil {
+				tier = m.trooperLimitResolver.ResolvePlanTier(inst.Config.TenantID)
+			}
+			trooperIdleTimeoutSecs = int(ResolveTrooperIdleTimeout(tier).Seconds())
+		}
 		logger.WithFields(
 			"session_id", sessionID,
 			"sandbox_id", inst.ID,
 			"status", string(inst.Status),
 			"lifecycle", inst.LifecycleState,
 			"persistent", inst.Persistent,
+			"plan_tier", tier,
+			"trooper_idle_timeout_secs", trooperIdleTimeoutSecs,
 			"idle_secs", idleSecs,
 			"idle_retention_secs", inst.IdleRetentionSecs,
 			"resolver_nil", m.trooperLimitResolver == nil,
-		).Debug("sandbox_reaper: instance state")
+		).Info("sandbox_reaper: instance state")
 	}
 }
 
@@ -1746,6 +2142,26 @@ func (m *SandboxManager) hasActiveTriggers(sandboxID string) bool {
 			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
 		) t`
 	if err := m.db.GetContext(ctx, &count, q, sandboxID); err != nil {
+		return false
+	}
+	return count > 0
+}
+
+// hasActiveTrooperSession returns true when a trooper has an in-flight session
+// that should block idle sleep.
+func (m *SandboxManager) hasActiveTrooperSession(agentID string) bool {
+	if m.db == nil || strings.TrimSpace(agentID) == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	var count int
+	const q = `
+		SELECT COUNT(*) FROM agent_sessions
+		WHERE trooper_id = $1
+		  AND status IN ('running', 'waiting_for_approval', 'waiting_for_user_input')`
+	if err := m.db.GetContext(ctx, &count, q, agentID); err != nil {
 		return false
 	}
 	return count > 0
@@ -1788,6 +2204,10 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 
 	hostPort, err := exposer.ExposePort(ctx, inst.ID, port, protocol)
 	if err != nil {
+		if errors.Is(err, ErrSandboxNotRunning) {
+			m.purgeStaleSandbox(sessionID, inst.ID)
+			return nil, fmt.Errorf("failed to expose port: %w", err)
+		}
 		return nil, fmt.Errorf("failed to expose port: %w", err)
 	}
 
@@ -2028,7 +2448,12 @@ func (m *SandboxManager) DetectListeningPorts(ctx context.Context, sessionID str
 		return nil, fmt.Errorf("backend %s does not support port detection", m.backend.Name())
 	}
 
-	return detector.DetectListeningPorts(ctx, inst.ID)
+	ports, err := detector.DetectListeningPorts(ctx, inst.ID)
+	if err != nil && errors.Is(err, ErrSandboxNotRunning) {
+		m.purgeStaleSandbox(sessionID, inst.ID)
+		return nil, fmt.Errorf("detect listening ports: %w", err)
+	}
+	return ports, err
 }
 
 // LookupPortMapping looks up an active port mapping by subdomain.

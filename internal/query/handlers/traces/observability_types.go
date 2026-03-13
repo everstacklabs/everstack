@@ -71,3 +71,29 @@ type UserListResult struct {
 	Users      []UserReadModel `json:"users"`
 	TotalCount uint64          `json:"total_count"`
 }
+
+// OutcomeDashboardResult contains aggregated outcome KPIs from auto-scoring
+type OutcomeDashboardResult struct {
+	TaskCompletionRate  float64              `json:"task_completion_rate"`
+	ToolSuccessRate     float64              `json:"tool_success_rate"`
+	PolicyComplianceRate float64             `json:"policy_compliance_rate"`
+	LoopHealthRate      float64              `json:"loop_health_rate"`
+	IterationEfficiency float64              `json:"iteration_efficiency"`
+	SandboxSuccessRate  float64              `json:"sandbox_success_rate"`
+	TotalEvaluations    uint64               `json:"total_evaluations"`
+	UniqueSessions      uint64               `json:"unique_sessions"`
+	Scores              []OutcomeScoreSummary `json:"scores"`
+}
+
+// OutcomeScoreSummary provides stats for a single score name
+type OutcomeScoreSummary struct {
+	ScoreName string  `json:"score_name"`
+	DataType  string  `json:"data_type"`
+	Count     uint64  `json:"count"`
+	Mean      float64 `json:"mean"`
+	Min       float64 `json:"min"`
+	Max       float64 `json:"max"`
+	P50       float64 `json:"p50"`
+	P95       float64 `json:"p95"`
+	PassRate  float64 `json:"pass_rate"`
+}

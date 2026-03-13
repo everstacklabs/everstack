@@ -188,7 +188,7 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 		s.CommandBus.RegisterHandler(annotationsHandler.NewAnnotationsCommandHandler())
 		s.CommandBus.RegisterHandler(datasetsHandler.NewDatasetsCommandHandler())
 		s.CommandBus.RegisterHandler(datasetsHandler.NewEvalCommandHandler())
-		s.CommandBus.RegisterHandler(troopersHandler.NewTroopersCommandHandler())
+		s.CommandBus.RegisterHandler(troopersHandler.NewTroopersCommandHandler()) // Deprecated: trooper handlers kept as shims during migration to unified agents
 	}
 
 	// Register query handlers (only if we have a database connection)
@@ -252,7 +252,11 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			// Spawn tree query handlers
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewGetSpawnTreeQueryHandler(db))
 			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListSpawnNodesQueryHandler(db))
-			// Trooper query handlers
+			// Agent link & channel binding query handlers
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListAgentLinksQueryHandler(db))
+			s.QueryBus.RegisterHandler(agentsQueryHandler.NewListAgentChannelBindingsQueryHandler(db))
+			// Trooper query handlers — deprecated: kept as shims during migration to unified agents.
+			// These will be removed once all clients have migrated to the unified Agent API.
 			s.QueryBus.RegisterHandler(troopersQueryHandler.NewTrooperByIDQueryHandler(db))
 			s.QueryBus.RegisterHandler(troopersQueryHandler.NewListTroopersQueryHandler(db))
 			s.QueryBus.RegisterHandler(troopersQueryHandler.NewListTrooperLinksQueryHandler(db))
@@ -342,6 +346,10 @@ func (s *System) RegisterTraceHandlers(conn clickhouse.Conn) error {
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewGetSessionHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewListUsersHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewGetUserHandler(conn))
+
+	// Register outcome dashboard handlers (Phase 4)
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewOutcomeDashboardHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewOutcomeTimeSeriesHandler(conn))
 
 	logger.Debug("Trace query handlers registered with native ClickHouse connection")
 	return nil

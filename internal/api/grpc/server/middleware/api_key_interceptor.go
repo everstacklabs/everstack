@@ -288,6 +288,12 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 
 		// Add correlation ID to response
 		if err != nil {
+			var connectErr *connect.Error
+			if errors.As(err, &connectErr) {
+				// Preserve the original error code; just attach the correlation header
+				connectErr.Meta().Set(correlation.CorrelationIDHeader, correlationID)
+				return nil, connectErr
+			}
 			wrapped := connect.NewError(connect.CodeUnknown, err)
 			wrapped.Meta().Set(correlation.CorrelationIDHeader, correlationID)
 			return nil, wrapped

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -108,6 +109,12 @@ func (h *sandboxExposePortHandler) Execute(ctx context.Context, args map[string]
 	}
 
 	mapping, err := h.ctx.Manager.ExposePort(ctx, h.ctx.SessionID, port, protocol)
+	if err != nil && errors.Is(err, sandbox.ErrSandboxNotRunning) {
+		if inst, recErr := recoverSandbox(ctx, h.ctx); recErr == nil {
+			_ = inst
+			mapping, err = h.ctx.Manager.ExposePort(ctx, h.ctx.SessionID, port, protocol)
+		}
+	}
 	if err != nil {
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "deny") || strings.Contains(errMsg, "network") {
@@ -184,8 +191,14 @@ func (h *sandboxUnexposePortHandler) Execute(ctx context.Context, args map[strin
 		return fmt.Sprintf("Failed to create sandbox: %s", err.Error()), nil
 	}
 
-	if err := h.ctx.Manager.UnexposePort(ctx, h.ctx.SessionID, port); err != nil {
-		return fmt.Sprintf("Failed to unexpose port %d: %s", port, err.Error()), nil
+	unexposeErr := h.ctx.Manager.UnexposePort(ctx, h.ctx.SessionID, port)
+	if unexposeErr != nil && errors.Is(unexposeErr, sandbox.ErrSandboxNotRunning) {
+		if _, recErr := recoverSandbox(ctx, h.ctx); recErr == nil {
+			unexposeErr = h.ctx.Manager.UnexposePort(ctx, h.ctx.SessionID, port)
+		}
+	}
+	if unexposeErr != nil {
+		return fmt.Sprintf("Failed to unexpose port %d: %s", port, unexposeErr.Error()), nil
 	}
 
 	if h.ctx.Emitter != nil {
@@ -298,6 +311,14 @@ func (h *sandboxListPortsHandler) detectListeningPortsWithRetry(ctx context.Cont
 	var lastErr error
 	for i := 0; i < 5; i++ {
 		ports, err := h.ctx.Manager.DetectListeningPorts(ctx, h.ctx.SessionID)
+		if err != nil && errors.Is(err, sandbox.ErrSandboxNotRunning) {
+			// Sandbox died — recover and retry detection from the top.
+			if _, recErr := recoverSandbox(ctx, h.ctx); recErr != nil {
+				return nil, fmt.Errorf("sandbox recovery failed during port detection: %w", recErr)
+			}
+			lastErr = err
+			continue
+		}
 		if err == nil && len(ports) > 0 {
 			return ports, nil
 		}

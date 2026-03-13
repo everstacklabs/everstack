@@ -28,6 +28,30 @@ type CreateAgentCommand struct {
 	Color               *string                `json:"color,omitempty"`
 	WorkingDirectory    *string                `json:"working_directory,omitempty"`
 	MentionAlias        *string                `json:"mention_alias,omitempty"`
+	// Persistent agent fields
+	LifecycleMode         string                 `json:"lifecycle_mode"`
+	Icon                  *string                `json:"icon,omitempty"`
+	SoulMD                string                 `json:"soul_md"`
+	IdentityMD            string                 `json:"identity_md"`
+	UserMD                string                 `json:"user_md"`
+	RoleMD                string                 `json:"role_md"`
+	SandboxImage          string                 `json:"sandbox_image"`
+	SandboxCPULimit       float64                `json:"sandbox_cpu_limit"`
+	SandboxMemoryMB       int64                  `json:"sandbox_memory_mb"`
+	SandboxDiskMB         int64                  `json:"sandbox_disk_mb"`
+	SandboxTimeoutSeconds int32                  `json:"sandbox_timeout_seconds"`
+	SandboxNetworkMode    string                 `json:"sandbox_network_mode"`
+	SandboxAllowedHosts   []string               `json:"sandbox_allowed_hosts"`
+	SandboxEnvVars        map[string]string      `json:"sandbox_env_vars"`
+	SandboxSSHEnabled     bool                   `json:"sandbox_ssh_enabled"`
+	SandboxGitRepoURL     string                 `json:"sandbox_git_repo_url"`
+	SandboxGitBranch      string                 `json:"sandbox_git_branch"`
+	DBSqlitePath          string                 `json:"db_sqlite_path"`
+	DBLanceDBPath         string                 `json:"db_lancedb_path"`
+	DBRedbPath            string                 `json:"db_redb_path"`
+	MaxConcurrentWorkers  int32                  `json:"max_concurrent_workers"`
+	WorkerPoolConfig      map[string]interface{} `json:"worker_pool_config"`
+	AutoProvision         bool                   `json:"auto_provision"`
 }
 
 func NewCreateAgentCommand(
@@ -40,6 +64,21 @@ func NewCreateAgentCommand(
 	taskPermissionMode string,
 	hidden bool,
 	color, workingDirectory, mentionAlias *string,
+	lifecycleMode string,
+	icon *string,
+	soulMD, identityMD, userMD, roleMD string,
+	sandboxImage, sandboxNetworkMode string,
+	sandboxCPULimit float64,
+	sandboxMemoryMB, sandboxDiskMB int64,
+	sandboxTimeoutSeconds int32,
+	sandboxAllowedHosts []string,
+	sandboxEnvVars map[string]string,
+	sandboxSSHEnabled bool,
+	sandboxGitRepoURL, sandboxGitBranch string,
+	dbSqlitePath, dbLanceDBPath, dbRedbPath string,
+	maxConcurrentWorkers int32,
+	workerPoolConfig map[string]interface{},
+	autoProvision bool,
 	userID, traceID string,
 ) *CreateAgentCommand {
 	return &CreateAgentCommand{
@@ -64,7 +103,30 @@ func NewCreateAgentCommand(
 		Hidden:              hidden,
 		Color:               color,
 		WorkingDirectory:    workingDirectory,
-		MentionAlias:        mentionAlias,
+		MentionAlias:            mentionAlias,
+		LifecycleMode:           lifecycleMode,
+		Icon:                    icon,
+		SoulMD:                  soulMD,
+		IdentityMD:              identityMD,
+		UserMD:                  userMD,
+		RoleMD:                  roleMD,
+		SandboxImage:            sandboxImage,
+		SandboxCPULimit:         sandboxCPULimit,
+		SandboxMemoryMB:         sandboxMemoryMB,
+		SandboxDiskMB:           sandboxDiskMB,
+		SandboxTimeoutSeconds:   sandboxTimeoutSeconds,
+		SandboxNetworkMode:      sandboxNetworkMode,
+		SandboxAllowedHosts:     sandboxAllowedHosts,
+		SandboxEnvVars:          sandboxEnvVars,
+		SandboxSSHEnabled:       sandboxSSHEnabled,
+		SandboxGitRepoURL:       sandboxGitRepoURL,
+		SandboxGitBranch:        sandboxGitBranch,
+		DBSqlitePath:            dbSqlitePath,
+		DBLanceDBPath:           dbLanceDBPath,
+		DBRedbPath:              dbRedbPath,
+		MaxConcurrentWorkers:    maxConcurrentWorkers,
+		WorkerPoolConfig:        workerPoolConfig,
+		AutoProvision:           autoProvision,
 	}
 }
 
@@ -101,6 +163,29 @@ type UpdateAgentCommand struct {
 	Color               *string                `json:"color,omitempty"`
 	WorkingDirectory    *string                `json:"working_directory,omitempty"`
 	MentionAlias        *string                `json:"mention_alias,omitempty"`
+	// Persistent agent fields
+	LifecycleMode         *string                `json:"lifecycle_mode,omitempty"`
+	Icon                  *string                `json:"icon,omitempty"`
+	SoulMD                *string                `json:"soul_md,omitempty"`
+	IdentityMD            *string                `json:"identity_md,omitempty"`
+	UserMD                *string                `json:"user_md,omitempty"`
+	RoleMD                *string                `json:"role_md,omitempty"`
+	SandboxImage          *string                `json:"sandbox_image,omitempty"`
+	SandboxCPULimit       *float64               `json:"sandbox_cpu_limit,omitempty"`
+	SandboxMemoryMB       *int64                 `json:"sandbox_memory_mb,omitempty"`
+	SandboxDiskMB         *int64                 `json:"sandbox_disk_mb,omitempty"`
+	SandboxTimeoutSeconds *int32                 `json:"sandbox_timeout_seconds,omitempty"`
+	SandboxNetworkMode    *string                `json:"sandbox_network_mode,omitempty"`
+	SandboxAllowedHosts   []string               `json:"sandbox_allowed_hosts,omitempty"`
+	SandboxEnvVars        map[string]string      `json:"sandbox_env_vars,omitempty"`
+	SandboxSSHEnabled     *bool                  `json:"sandbox_ssh_enabled,omitempty"`
+	SandboxGitRepoURL     *string                `json:"sandbox_git_repo_url,omitempty"`
+	SandboxGitBranch      *string                `json:"sandbox_git_branch,omitempty"`
+	DBSqlitePath          *string                `json:"db_sqlite_path,omitempty"`
+	DBLanceDBPath         *string                `json:"db_lancedb_path,omitempty"`
+	DBRedbPath            *string                `json:"db_redb_path,omitempty"`
+	MaxConcurrentWorkers  *int32                 `json:"max_concurrent_workers,omitempty"`
+	WorkerPoolConfig      map[string]interface{} `json:"worker_pool_config,omitempty"`
 }
 
 func NewUpdateAgentCommand(agentID, tenantID, userID, traceID string) *UpdateAgentCommand {
@@ -182,10 +267,7 @@ func (c CreateSessionCommand) AggregateID() string { return c.ID }
 func (c CreateSessionCommand) CommandType() string  { return "CreateAgentSession" }
 func (c CreateSessionCommand) Validate() error {
 	if c.AgentID == "" && c.TrooperID == "" {
-		return fmt.Errorf("exactly one of agent_id or trooper_id must be set")
-	}
-	if c.AgentID != "" && c.TrooperID != "" {
-		return fmt.Errorf("exactly one of agent_id or trooper_id must be set, not both")
+		return fmt.Errorf("agent_id is required")
 	}
 	return nil
 }
@@ -377,6 +459,234 @@ func (c RequestApprovalCommand) Validate() error {
 	}
 	if c.SessionID == "" {
 		return fmt.Errorf("session_id cannot be empty")
+	}
+	return nil
+}
+
+// ProvisionAgentCommand provisions a persistent agent's sandbox.
+type ProvisionAgentCommand struct {
+	commands.BaseCommand
+	AgentID  string `json:"agent_id"`
+	TenantID string `json:"tenant_id"`
+}
+
+func NewProvisionAgentCommand(agentID, tenantID, userID, traceID string) *ProvisionAgentCommand {
+	return &ProvisionAgentCommand{
+		BaseCommand: commands.BaseCommand{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceID,
+		},
+		AgentID:  agentID,
+		TenantID: tenantID,
+	}
+}
+
+func (c ProvisionAgentCommand) AggregateID() string { return c.AgentID }
+func (c ProvisionAgentCommand) CommandType() string  { return "ProvisionAgent" }
+func (c ProvisionAgentCommand) Validate() error {
+	if c.AgentID == "" {
+		return fmt.Errorf("agent_id cannot be empty")
+	}
+	return nil
+}
+
+// SleepAgentCommand puts a persistent agent to sleep.
+type SleepAgentCommand struct {
+	commands.BaseCommand
+	AgentID  string `json:"agent_id"`
+	TenantID string `json:"tenant_id"`
+}
+
+func NewSleepAgentCommand(agentID, tenantID, userID, traceID string) *SleepAgentCommand {
+	return &SleepAgentCommand{
+		BaseCommand: commands.BaseCommand{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceID,
+		},
+		AgentID:  agentID,
+		TenantID: tenantID,
+	}
+}
+
+func (c SleepAgentCommand) AggregateID() string { return c.AgentID }
+func (c SleepAgentCommand) CommandType() string  { return "SleepAgent" }
+func (c SleepAgentCommand) Validate() error {
+	if c.AgentID == "" {
+		return fmt.Errorf("agent_id cannot be empty")
+	}
+	return nil
+}
+
+// WakeAgentCommand wakes a sleeping persistent agent.
+type WakeAgentCommand struct {
+	commands.BaseCommand
+	AgentID  string `json:"agent_id"`
+	TenantID string `json:"tenant_id"`
+}
+
+func NewWakeAgentCommand(agentID, tenantID, userID, traceID string) *WakeAgentCommand {
+	return &WakeAgentCommand{
+		BaseCommand: commands.BaseCommand{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceID,
+		},
+		AgentID:  agentID,
+		TenantID: tenantID,
+	}
+}
+
+func (c WakeAgentCommand) AggregateID() string { return c.AgentID }
+func (c WakeAgentCommand) CommandType() string  { return "WakeAgent" }
+func (c WakeAgentCommand) Validate() error {
+	if c.AgentID == "" {
+		return fmt.Errorf("agent_id cannot be empty")
+	}
+	return nil
+}
+
+// CreateAgentLinkCommand creates a link between agents.
+type CreateAgentLinkCommand struct {
+	commands.BaseCommand
+	TenantID      string                 `json:"tenant_id"`
+	SourceAgentID string                 `json:"source_agent_id"`
+	TargetType    string                 `json:"target_type"`
+	TargetID      string                 `json:"target_id"`
+	TargetName    string                 `json:"target_name"`
+	LinkType      string                 `json:"link_type"`
+	Protocol      string                 `json:"protocol"`
+	Config        map[string]interface{} `json:"config"`
+}
+
+func NewCreateAgentLinkCommand(tenantID, sourceAgentID, targetType, targetID, targetName, linkType, protocol string, config map[string]interface{}, userID, traceID string) *CreateAgentLinkCommand {
+	return &CreateAgentLinkCommand{
+		BaseCommand: commands.BaseCommand{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceID,
+		},
+		TenantID:      tenantID,
+		SourceAgentID: sourceAgentID,
+		TargetType:    targetType,
+		TargetID:      targetID,
+		TargetName:    targetName,
+		LinkType:      linkType,
+		Protocol:      protocol,
+		Config:        config,
+	}
+}
+
+func (c CreateAgentLinkCommand) AggregateID() string { return c.ID }
+func (c CreateAgentLinkCommand) CommandType() string  { return "CreateAgentLink" }
+func (c CreateAgentLinkCommand) Validate() error {
+	if c.SourceAgentID == "" {
+		return fmt.Errorf("source_agent_id cannot be empty")
+	}
+	if c.TargetID == "" {
+		return fmt.Errorf("target_id cannot be empty")
+	}
+	return nil
+}
+
+// DeleteAgentLinkCommand deletes an agent link.
+type DeleteAgentLinkCommand struct {
+	commands.BaseCommand
+	LinkID   string `json:"link_id"`
+	TenantID string `json:"tenant_id"`
+}
+
+func NewDeleteAgentLinkCommand(linkID, tenantID, userID, traceID string) *DeleteAgentLinkCommand {
+	return &DeleteAgentLinkCommand{
+		BaseCommand: commands.BaseCommand{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceID,
+		},
+		LinkID:   linkID,
+		TenantID: tenantID,
+	}
+}
+
+func (c DeleteAgentLinkCommand) AggregateID() string { return c.LinkID }
+func (c DeleteAgentLinkCommand) CommandType() string  { return "DeleteAgentLink" }
+func (c DeleteAgentLinkCommand) Validate() error {
+	if c.LinkID == "" {
+		return fmt.Errorf("link_id cannot be empty")
+	}
+	return nil
+}
+
+// BindAgentChannelCommand binds a channel to an agent.
+type BindAgentChannelCommand struct {
+	commands.BaseCommand
+	TenantID        string `json:"tenant_id"`
+	AgentID         string `json:"agent_id"`
+	ChannelConfigID string `json:"channel_config_id"`
+}
+
+func NewBindAgentChannelCommand(tenantID, agentID, channelConfigID, userID, traceID string) *BindAgentChannelCommand {
+	return &BindAgentChannelCommand{
+		BaseCommand: commands.BaseCommand{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceID,
+		},
+		TenantID:        tenantID,
+		AgentID:         agentID,
+		ChannelConfigID: channelConfigID,
+	}
+}
+
+func (c BindAgentChannelCommand) AggregateID() string { return c.ID }
+func (c BindAgentChannelCommand) CommandType() string  { return "BindAgentChannel" }
+func (c BindAgentChannelCommand) Validate() error {
+	if c.AgentID == "" {
+		return fmt.Errorf("agent_id cannot be empty")
+	}
+	if c.ChannelConfigID == "" {
+		return fmt.Errorf("channel_config_id cannot be empty")
+	}
+	return nil
+}
+
+// UnbindAgentChannelCommand unbinds a channel from an agent.
+type UnbindAgentChannelCommand struct {
+	commands.BaseCommand
+	TenantID        string `json:"tenant_id"`
+	AgentID         string `json:"agent_id"`
+	ChannelConfigID string `json:"channel_config_id"`
+}
+
+func NewUnbindAgentChannelCommand(tenantID, agentID, channelConfigID, userID, traceID string) *UnbindAgentChannelCommand {
+	return &UnbindAgentChannelCommand{
+		BaseCommand: commands.BaseCommand{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			UserID:    userID,
+			TraceID:   traceID,
+		},
+		TenantID:        tenantID,
+		AgentID:         agentID,
+		ChannelConfigID: channelConfigID,
+	}
+}
+
+func (c UnbindAgentChannelCommand) AggregateID() string { return c.AgentID }
+func (c UnbindAgentChannelCommand) CommandType() string  { return "UnbindAgentChannel" }
+func (c UnbindAgentChannelCommand) Validate() error {
+	if c.AgentID == "" {
+		return fmt.Errorf("agent_id cannot be empty")
+	}
+	if c.ChannelConfigID == "" {
+		return fmt.Errorf("channel_config_id cannot be empty")
 	}
 	return nil
 }

@@ -2,9 +2,15 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 )
+
+// ErrSandboxNotRunning is returned when the sandbox container/VM has died or
+// been removed and can no longer execute commands. Callers should treat this
+// as a recoverable error — the sandbox can be recreated and the operation retried.
+var ErrSandboxNotRunning = errors.New("sandbox is not running")
 
 // Status represents the lifecycle state of a sandbox instance.
 type Status string
@@ -84,8 +90,21 @@ type InstanceConfig struct {
 	// SSH toggle
 	SSHEnabled bool `json:"ssh_enabled,omitempty"`
 
+	// Browser sidecar — when set, the backend provisions a browser container
+	// (K8s: sidecar in the pod, Docker: linked container) running Chromium
+	// with CDP exposed. The agent connects via localhost:<CDPPort>.
+	BrowserSidecar *BrowserSidecarConfig `json:"browser_sidecar,omitempty"`
+
 	// Persistent trooper fields
 	AgentID string `json:"agent_id,omitempty"`
+}
+
+// BrowserSidecarConfig defines the browser sidecar container settings.
+type BrowserSidecarConfig struct {
+	Image    string `json:"image"`    // default: everstacklabs/sandbox:browser
+	Headless bool   `json:"headless"` // default: true
+	CDPPort  int    `json:"cdp_port"` // default: 9222
+	VNCPort  int    `json:"vnc_port"` // default: 6080
 }
 
 // Instance represents a running sandbox environment.

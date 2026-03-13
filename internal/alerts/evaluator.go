@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -133,6 +134,16 @@ func (e *Evaluator) queryMetric(ctx context.Context, rule *AlertRuleRecord) (flo
 		return 0, fmt.Errorf("clickhouse connection not available")
 	}
 
+	// Route score-based metrics to otel_trace_scores table
+	if strings.HasPrefix(rule.Metric, "score.") {
+		return e.queryScoreMetric(ctx, rule)
+	}
+
+	return e.queryTraceMetric(ctx, rule)
+}
+
+// queryTraceMetric queries gateway-level metrics from the otel_traces table.
+func (e *Evaluator) queryTraceMetric(ctx context.Context, rule *AlertRuleRecord) (float64, error) {
 	window := time.Duration(rule.DurationSeconds) * time.Second
 	now := time.Now()
 	start := now.Add(-window)
@@ -202,6 +213,104 @@ func (e *Evaluator) queryMetric(ctx context.Context, rule *AlertRuleRecord) (flo
 	}
 
 	return value, nil
+}
+
+// queryScoreMetric queries outcome metrics from the otel_trace_scores table.
+// Score metrics use the format "score.<aggregation>.<score_name>" where:
+//   - aggregation: avg, rate_true, rate_false, count
+//   - score_name: the Name field in otel_trace_scores (e.g., "task_completion.finished")
+func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord) (float64, error) {
+	selectExpr, scoreName, err := scoreMetricSelectExpr(rule.Metric)
+	if err != nil {
+		return 0, err
+	}
+
+	window := time.Duration(rule.DurationSeconds) * time.Second
+	now := time.Now()
+	start := now.Add(-window)
+
+	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "Name = ?", "Source = 'EVAL'"}
+	args := []interface{}{start, now, scoreName}
+
+	// Tenant filter uses Environment field (set by recorder)
+	if rule.TenantID != "" {
+		whereConditions = append(whereConditions, "Environment = ?")
+		args = append(args, rule.TenantID)
+	}
+
+	where := ""
+	for i, cond := range whereConditions {
+		if i > 0 {
+			where += " AND "
+		}
+		where += cond
+	}
+
+	sqlQuery := fmt.Sprintf("SELECT %s FROM otel_trace_scores WHERE %s", selectExpr, where)
+
+	rows, err := e.chConn.Query(ctx, sqlQuery, args...)
+	if err != nil {
+		return 0, fmt.Errorf("clickhouse score query: %w", err)
+	}
+	defer rows.Close()
+
+	var value float64
+	if rows.Next() {
+		if err := rows.Scan(&value); err != nil {
+			return 0, fmt.Errorf("scan score metric: %w", err)
+		}
+	}
+
+	return value, nil
+}
+
+// scoreMetricSelectExpr parses a score metric key and returns the ClickHouse
+// SELECT expression and the score name to filter on.
+//
+// Format: score.<aggregation>.<score_name>
+//
+// Aggregations:
+//   - avg:        average of NumericValue (for numeric scores)
+//   - rate_true:  percentage of BooleanValue = 1 (for boolean scores)
+//   - rate_false: percentage of BooleanValue = 0 (for boolean scores, e.g., failure rate)
+//   - count:      total number of score records
+//   - min:        minimum NumericValue
+//   - max:        maximum NumericValue
+func scoreMetricSelectExpr(metric string) (selectExpr string, scoreName string, err error) {
+	// Strip "score." prefix
+	rest := strings.TrimPrefix(metric, "score.")
+	dotIdx := strings.Index(rest, ".")
+	if dotIdx < 0 {
+		return "", "", fmt.Errorf("invalid score metric format %q, expected score.<agg>.<name>", metric)
+	}
+
+	agg := rest[:dotIdx]
+	scoreName = rest[dotIdx+1:]
+
+	if scoreName == "" {
+		return "", "", fmt.Errorf("empty score name in metric %q", metric)
+	}
+
+	switch agg {
+	case "avg":
+		selectExpr = "avg(NumericValue)"
+	case "rate_true":
+		// Ratio of boolean=true scores: count(BooleanValue=1) / count(*)
+		selectExpr = "countIf(BooleanValue = 1) / greatest(count(), 1)"
+	case "rate_false":
+		// Ratio of boolean=false scores: count(BooleanValue=0) / count(*)
+		selectExpr = "countIf(BooleanValue = 0) / greatest(count(), 1)"
+	case "count":
+		selectExpr = "toFloat64(count())"
+	case "min":
+		selectExpr = "min(NumericValue)"
+	case "max":
+		selectExpr = "max(NumericValue)"
+	default:
+		return "", "", fmt.Errorf("unsupported score aggregation %q in metric %q", agg, metric)
+	}
+
+	return selectExpr, scoreName, nil
 }
 
 // metricSelectExpr returns the ClickHouse SELECT expression for a given metric key.

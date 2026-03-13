@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
+	agentpolicy "github.com/everstacklabs/everstack/internal/agents/policy"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	agentskills "github.com/everstacklabs/everstack/internal/agents/skills"
@@ -26,7 +27,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
+	"github.com/everstacklabs/everstack/internal/trooper"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -90,6 +93,143 @@ func stringToProtoAgentMode(mode string) agentspb.AgentMode {
 		return agentspb.AgentMode_AGENT_MODE_PRIMARY
 	default:
 		return agentspb.AgentMode_AGENT_MODE_UNSPECIFIED
+	}
+}
+
+func protoAgentLifecycleModeToString(mode agentspb.AgentLifecycleMode) string {
+	switch mode {
+	case agentspb.AgentLifecycleMode_AGENT_LIFECYCLE_MODE_EPHEMERAL:
+		return "ephemeral"
+	case agentspb.AgentLifecycleMode_AGENT_LIFECYCLE_MODE_PERSISTENT:
+		return "persistent"
+	default:
+		return ""
+	}
+}
+
+func stringToProtoAgentLifecycleMode(mode string) agentspb.AgentLifecycleMode {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "ephemeral":
+		return agentspb.AgentLifecycleMode_AGENT_LIFECYCLE_MODE_EPHEMERAL
+	case "persistent":
+		return agentspb.AgentLifecycleMode_AGENT_LIFECYCLE_MODE_PERSISTENT
+	default:
+		return agentspb.AgentLifecycleMode_AGENT_LIFECYCLE_MODE_UNSPECIFIED
+	}
+}
+
+func protoAgentLifecycleStatusToString(status agentspb.AgentLifecycleStatus) string {
+	switch status {
+	case agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_CREATED:
+		return "created"
+	case agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_PROVISIONING:
+		return "provisioning"
+	case agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_RUNNING:
+		return "running"
+	case agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_SLEEPING:
+		return "sleeping"
+	case agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_WAKING:
+		return "waking"
+	case agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_FAILED:
+		return "failed"
+	case agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_TERMINATED:
+		return "terminated"
+	case agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_IDLE:
+		return "idle"
+	default:
+		return ""
+	}
+}
+
+func stringToProtoAgentLifecycleStatus(status string) agentspb.AgentLifecycleStatus {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "created":
+		return agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_CREATED
+	case "provisioning":
+		return agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_PROVISIONING
+	case "running":
+		return agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_RUNNING
+	case "sleeping":
+		return agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_SLEEPING
+	case "waking":
+		return agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_WAKING
+	case "failed":
+		return agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_FAILED
+	case "terminated":
+		return agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_TERMINATED
+	case "idle":
+		return agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_IDLE
+	default:
+		return agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_UNSPECIFIED
+	}
+}
+
+func protoAgentLinkTypeToString(lt agentspb.AgentLinkType) string {
+	switch lt {
+	case agentspb.AgentLinkType_AGENT_LINK_TYPE_COLLABORATOR:
+		return "collaborator"
+	case agentspb.AgentLinkType_AGENT_LINK_TYPE_SUPERVISOR:
+		return "supervisor"
+	case agentspb.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE:
+		return "subordinate"
+	case agentspb.AgentLinkType_AGENT_LINK_TYPE_PEER:
+		return "peer"
+	default:
+		return "peer"
+	}
+}
+
+func stringToProtoAgentLinkType(lt string) agentspb.AgentLinkType {
+	switch strings.ToLower(strings.TrimSpace(lt)) {
+	case "collaborator":
+		return agentspb.AgentLinkType_AGENT_LINK_TYPE_COLLABORATOR
+	case "supervisor":
+		return agentspb.AgentLinkType_AGENT_LINK_TYPE_SUPERVISOR
+	case "subordinate":
+		return agentspb.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE
+	case "peer":
+		return agentspb.AgentLinkType_AGENT_LINK_TYPE_PEER
+	default:
+		return agentspb.AgentLinkType_AGENT_LINK_TYPE_UNSPECIFIED
+	}
+}
+
+func protoAgentLinkProtocolToString(p agentspb.AgentLinkProtocol) string {
+	switch p {
+	case agentspb.AgentLinkProtocol_AGENT_LINK_PROTOCOL_INTERNAL:
+		return "internal"
+	case agentspb.AgentLinkProtocol_AGENT_LINK_PROTOCOL_CHANNEL:
+		return "channel"
+	case agentspb.AgentLinkProtocol_AGENT_LINK_PROTOCOL_WEBHOOK:
+		return "webhook"
+	default:
+		return "internal"
+	}
+}
+
+func stringToProtoAgentLinkProtocol(p string) agentspb.AgentLinkProtocol {
+	switch strings.ToLower(strings.TrimSpace(p)) {
+	case "internal":
+		return agentspb.AgentLinkProtocol_AGENT_LINK_PROTOCOL_INTERNAL
+	case "channel":
+		return agentspb.AgentLinkProtocol_AGENT_LINK_PROTOCOL_CHANNEL
+	case "webhook":
+		return agentspb.AgentLinkProtocol_AGENT_LINK_PROTOCOL_WEBHOOK
+	default:
+		return agentspb.AgentLinkProtocol_AGENT_LINK_PROTOCOL_UNSPECIFIED
+	}
+}
+
+func stringToProtoAgentLinkStatus(s string) agentspb.AgentLinkStatus {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "active":
+		return agentspb.AgentLinkStatus_AGENT_LINK_STATUS_ACTIVE
+	case "paused":
+		return agentspb.AgentLinkStatus_AGENT_LINK_STATUS_PAUSED
+	case "revoked":
+		return agentspb.AgentLinkStatus_AGENT_LINK_STATUS_REVOKED
+	default:
+		return agentspb.AgentLinkStatus_AGENT_LINK_STATUS_UNSPECIFIED
 	}
 }
 
@@ -306,8 +446,31 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 		color,
 		workingDirectory,
 		mentionAlias,
+		protoAgentLifecycleModeToString(req.Msg.GetLifecycleMode()),
+		normalizedOptionalString(req.Msg.Icon),
+		req.Msg.GetIdentity().GetSoulMd(),
+		req.Msg.GetIdentity().GetIdentityMd(),
+		req.Msg.GetIdentity().GetUserMd(),
+		req.Msg.GetIdentity().GetRoleMd(),
+		req.Msg.GetSandboxConfig().GetImage(),
+		req.Msg.GetSandboxConfig().GetNetworkMode(),
+		req.Msg.GetSandboxConfig().GetCpuLimit(),
+		req.Msg.GetSandboxConfig().GetMemoryMb(),
+		req.Msg.GetSandboxConfig().GetDiskMb(),
+		req.Msg.GetSandboxConfig().GetTimeoutSeconds(),
+		req.Msg.GetSandboxConfig().GetAllowedHosts(),
+		req.Msg.GetSandboxConfig().GetEnvVars(),
+		req.Msg.GetSandboxConfig().GetSshEnabled(),
+		req.Msg.GetSandboxConfig().GetGitRepoUrl(),
+		req.Msg.GetSandboxConfig().GetGitBranch(),
+		req.Msg.GetDatabaseConfig().GetSqlitePath(),
+		req.Msg.GetDatabaseConfig().GetLancedbPath(),
+		req.Msg.GetDatabaseConfig().GetRedbPath(),
+		req.Msg.GetWorkersConfig().GetMaxConcurrentWorkers(),
+		nil, // worker pool config - will be populated from proto struct if present
+		req.Msg.GetAutoProvision(),
 		userID,
-		"",
+		"", // traceID
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
@@ -316,6 +479,57 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 	span.SetAttributes(attribute.String(attrs.AgentID, cmd.ID))
 	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
+
+	// If auto_provision is set and this is a persistent agent, provision the
+	// sandbox in the background (same pattern as trooper auto-provision).
+	logger.WithFields(
+		"agent_id", cmd.ID,
+		"auto_provision", req.Msg.GetAutoProvision(),
+		"lifecycle_mode", protoAgentLifecycleModeToString(req.Msg.GetLifecycleMode()),
+		"has_sandbox_config", req.Msg.GetSandboxConfig() != nil,
+	).Info("agents: create auto-provision check")
+	if req.Msg.GetAutoProvision() && protoAgentLifecycleModeToString(req.Msg.GetLifecycleMode()) == "persistent" {
+		logger.WithFields("agent_id", cmd.ID).Info("agents: starting auto-provision goroutine")
+		go func() {
+			provCtx := context.Background()
+			// Wait for agent projection to persist the row before ProvisionAgent
+			// tries to load it via query bus. The projection handler runs
+			// asynchronously (goroutine) with a 10s timeout, so we allow up
+			// to 15s here to account for DB pool contention.
+			if s.db != nil {
+				waitCtx, waitCancel := context.WithTimeout(provCtx, 15*time.Second)
+				defer waitCancel()
+				for {
+					var exists bool
+					_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_definitions WHERE id = $1)`, cmd.ID)
+					if exists {
+						break
+					}
+					select {
+					case <-waitCtx.Done():
+						logger.WithFields("agent_id", cmd.ID).
+							Warn("timed out waiting for agent projection before auto-provision, proceeding anyway")
+						// Don't return — proceed with provision attempt. The projection
+						// may land between our last check and the provision call.
+						goto provision
+					case <-time.After(200 * time.Millisecond):
+					}
+				}
+			}
+		provision:
+			logger.WithFields("agent_id", cmd.ID).Info("agents: agent projection ready, calling ProvisionAgent")
+			provReq := connect.NewRequest(&agentspb.ProvisionAgentRequest{
+				AgentId:  cmd.ID,
+				TenantId: tenantID,
+			})
+			if _, err := s.ProvisionAgent(provCtx, provReq); err != nil {
+				logger.WithFields("agent_id", cmd.ID, "error", err.Error()).
+					Error("failed to auto-provision agent")
+			} else {
+				logger.WithFields("agent_id", cmd.ID).Info("agents: auto-provision completed successfully")
+			}
+		}()
+	}
 
 	return connect.NewResponse(&agentspb.CreateAgentResponse{
 		Agent: &agentspb.AgentDefinition{
@@ -439,12 +653,20 @@ func (s *Server) ListAgents(ctx context.Context, req *connect.Request[agentspb.L
 			modeFilter = &m
 		}
 	}
+	var lifecycleModeFilter *string
+	if req.Msg.GetLifecycleMode() != agentspb.AgentLifecycleMode_AGENT_LIFECYCLE_MODE_UNSPECIFIED {
+		m := protoAgentLifecycleModeToString(req.Msg.GetLifecycleMode())
+		if m != "" {
+			lifecycleModeFilter = &m
+		}
+	}
 
 	q := agentsquery.NewListAgentsQuery(
 		tenantID,
 		enabled,
 		req.Msg.GetIncludeHidden(),
 		modeFilter,
+		lifecycleModeFilter,
 		int(req.Msg.GetLimit()),
 		int(req.Msg.GetOffset()),
 	)
@@ -501,6 +723,20 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		attribute.String(attrs.TenantID, tenantID),
 		attribute.String(attrs.UserID, userID),
 	)
+
+	// Load current agent state to detect changes for reprovision
+	var rm *agentsquery.AgentDefinitionReadModel
+	{
+		q := agentsquery.NewGetAgentByIDQuery(req.Msg.GetId(), tenantID)
+		res, qErr := sys.QueryBus.Execute(ctx, q)
+		if qErr == nil && res != nil {
+			var data interface{} = res
+			if resp, ok := res.(*query.Response); ok {
+				data = resp.Data
+			}
+			rm, _ = data.(*agentsquery.AgentDefinitionReadModel)
+		}
+	}
 
 	cmd := agentscmd.NewUpdateAgentCommand(req.Msg.GetId(), tenantID, userID, "")
 
@@ -623,10 +859,170 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		}
 	}
 
+	// Persistent agent fields
+	if req.Msg.GetIdentity() != nil {
+		soulMD := req.Msg.GetIdentity().GetSoulMd()
+		cmd.SoulMD = &soulMD
+		identityMD := req.Msg.GetIdentity().GetIdentityMd()
+		cmd.IdentityMD = &identityMD
+		userMD := req.Msg.GetIdentity().GetUserMd()
+		cmd.UserMD = &userMD
+		roleMD := req.Msg.GetIdentity().GetRoleMd()
+		cmd.RoleMD = &roleMD
+	}
+	if req.Msg.GetSandboxConfig() != nil {
+		sc := req.Msg.GetSandboxConfig()
+		if sc.GetImage() != "" {
+			img := sc.GetImage()
+			cmd.SandboxImage = &img
+		}
+		cpuLimit := sc.GetCpuLimit()
+		if cpuLimit > 0 {
+			cmd.SandboxCPULimit = &cpuLimit
+		}
+		memMB := sc.GetMemoryMb()
+		if memMB > 0 {
+			cmd.SandboxMemoryMB = &memMB
+		}
+		diskMB := sc.GetDiskMb()
+		if diskMB > 0 {
+			cmd.SandboxDiskMB = &diskMB
+		}
+		timeout := sc.GetTimeoutSeconds()
+		cmd.SandboxTimeoutSeconds = &timeout
+		nm := sc.GetNetworkMode()
+		if nm != "" {
+			cmd.SandboxNetworkMode = &nm
+		}
+		if len(sc.GetAllowedHosts()) > 0 {
+			cmd.SandboxAllowedHosts = sc.GetAllowedHosts()
+		}
+		if len(sc.GetEnvVars()) > 0 {
+			cmd.SandboxEnvVars = sc.GetEnvVars()
+		}
+		sshEnabled := sc.GetSshEnabled()
+		cmd.SandboxSSHEnabled = &sshEnabled
+		gitURL := sc.GetGitRepoUrl()
+		if gitURL != "" {
+			cmd.SandboxGitRepoURL = &gitURL
+		}
+		gitBranch := sc.GetGitBranch()
+		if gitBranch != "" {
+			cmd.SandboxGitBranch = &gitBranch
+		}
+	}
+	if req.Msg.GetDatabaseConfig() != nil {
+		dc := req.Msg.GetDatabaseConfig()
+		if dc.GetSqlitePath() != "" {
+			p := dc.GetSqlitePath()
+			cmd.DBSqlitePath = &p
+		}
+		if dc.GetLancedbPath() != "" {
+			p := dc.GetLancedbPath()
+			cmd.DBLanceDBPath = &p
+		}
+		if dc.GetRedbPath() != "" {
+			p := dc.GetRedbPath()
+			cmd.DBRedbPath = &p
+		}
+	}
+	if req.Msg.GetWorkersConfig() != nil {
+		wc := req.Msg.GetWorkersConfig()
+		maxW := wc.GetMaxConcurrentWorkers()
+		if maxW > 0 {
+			cmd.MaxConcurrentWorkers = &maxW
+		}
+	}
+	if req.Msg.Icon != nil {
+		cmd.Icon = normalizedOptionalString(req.Msg.Icon)
+	}
+
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+
+	// Persistent agent reprovision check
+	if s.trooperMgr != nil && s.sandboxMgr != nil && rm != nil {
+		isPersistent := strings.ToLower(rm.LifecycleMode) == "persistent"
+		// Check if lifecycle_mode is being changed to persistent in this update
+		if cmd.LifecycleMode != nil && strings.ToLower(*cmd.LifecycleMode) == "persistent" {
+			isPersistent = true
+		}
+		hasSandbox := rm.SandboxID.Valid && rm.SandboxID.String != ""
+
+		sbxCfg := req.Msg.GetSandboxConfig()
+		sbxImage := ""
+		if sbxCfg != nil {
+			sbxImage = sbxCfg.GetImage()
+		}
+		logger.WithFields(
+			"agent_id", rm.ID,
+			"is_persistent", isPersistent,
+			"has_sandbox", hasSandbox,
+			"sandbox_id", rm.SandboxID.String,
+			"lifecycle_status", rm.LifecycleStatus,
+			"has_sandbox_config", sbxCfg != nil,
+			"sandbox_image", sbxImage,
+			"rm_sandbox_image", rm.SandboxImage.String,
+		).Info("agents: update reprovision check")
+
+		// Verify the sandbox actually exists in the sandbox manager. If it was
+		// deleted externally the DB reference is orphaned and we should re-provision.
+		sandboxActuallyExists := hasSandbox && s.sandboxMgr.SandboxExistsByID(rm.SandboxID.String)
+
+		if isPersistent && hasSandbox && sandboxActuallyExists {
+			// Recovery: if lifecycle_status is stuck at "provisioning" or "created"
+			// but sandbox already exists, reset to "idle".
+			lcStatus := strings.ToLower(rm.LifecycleStatus)
+			if (lcStatus == "provisioning" || lcStatus == "created") && s.db != nil {
+				logger.WithFields("agent_id", rm.ID, "sandbox_id", rm.SandboxID.String).
+					Info("agents: recovering stuck lifecycle_status to idle (sandbox exists)")
+				s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1`, rm.ID)
+			}
+			// Already provisioned — check if infra/identity changed and reprovision
+			s.maybeReprovisionAgent(ctx, rm, cmd)
+		} else if isPersistent && hasSandbox && !sandboxActuallyExists {
+			// Orphaned sandbox reference — the sandbox was deleted externally.
+			// Clear the stale reference and mark the sandbox_instances row as
+			// terminated so it doesn't count against the persistent agent limit.
+			logger.WithFields("agent_id", rm.ID, "sandbox_id", rm.SandboxID.String).
+				Warn("agents: sandbox referenced in DB no longer exists, re-provisioning")
+			if s.db != nil {
+				s.db.ExecContext(ctx, `UPDATE agent_definitions SET sandbox_id = NULL, lifecycle_status = 'created', updated_at = NOW() WHERE id = $1`, rm.ID)
+				s.db.ExecContext(ctx, `UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW() WHERE id = $1`, rm.SandboxID.String)
+			}
+			go func() {
+				time.Sleep(500 * time.Millisecond)
+				provCtx := context.Background()
+				provReq := connect.NewRequest(&agentspb.ProvisionAgentRequest{
+					AgentId:  req.Msg.GetId(),
+					TenantId: tenantID,
+				})
+				if _, err := s.ProvisionAgent(provCtx, provReq); err != nil {
+					logger.WithFields("agent_id", req.Msg.GetId(), "error", err.Error()).
+						Error("failed to re-provision agent after orphaned sandbox detected")
+				}
+			}()
+		} else if isPersistent && !hasSandbox && (sbxCfg != nil || rm.SandboxImage.Valid) {
+			// Newly adding sandbox to a persistent agent — auto-provision
+			go func() {
+				// Brief wait for agent.updated projection to settle before
+				// ProvisionAgent re-reads the agent with sandbox config fields.
+				time.Sleep(500 * time.Millisecond)
+				provCtx := context.Background()
+				provReq := connect.NewRequest(&agentspb.ProvisionAgentRequest{
+					AgentId:  req.Msg.GetId(),
+					TenantId: tenantID,
+				})
+				if _, err := s.ProvisionAgent(provCtx, provReq); err != nil {
+					logger.WithFields("agent_id", req.Msg.GetId(), "error", err.Error()).
+						Error("failed to auto-provision agent after update")
+				}
+			}()
+		}
+	}
+
 	telemetry.AddSpanEvent(span, attrs.EventRequestComplete)
 
 	return connect.NewResponse(&agentspb.UpdateAgentResponse{
@@ -828,8 +1224,31 @@ func (s *Server) ImportAgentFromOpencode(ctx context.Context, req *connect.Reque
 		color,
 		workingDirectory,
 		mentionAlias,
+		"",                  // lifecycleMode (ephemeral default for imports)
+		nil,                 // icon
+		"",                  // soulMD
+		"",                  // identityMD
+		"",                  // userMD
+		"",                  // roleMD
+		"",                  // sandboxImage
+		"",                  // sandboxNetworkMode
+		0.0,                 // sandboxCPULimit
+		int64(0),            // sandboxMemoryMB
+		int64(0),            // sandboxDiskMB
+		int32(0),            // sandboxTimeoutSeconds
+		[]string{},          // sandboxAllowedHosts
+		map[string]string{}, // sandboxEnvVars
+		false,               // sandboxSSHEnabled
+		"",                  // sandboxGitRepoURL
+		"",                  // sandboxGitBranch
+		"",                  // dbSqlitePath
+		"",                  // dbLanceDBPath
+		"",                  // dbRedbPath
+		int32(0),            // maxConcurrentWorkers
+		nil,                 // workerPoolConfig
+		false,               // autoProvision
 		contextkeys.GetUserID(ctx),
-		"",
+		"", // traceID
 	)
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		telemetry.RecordError(span, err)
@@ -1772,11 +2191,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		return err
 	}
 
-	// If session was completed/failed or waiting, update status to running to indicate a new turn is starting.
-	if swt.Session.Status == "completed" || swt.Session.Status == "failed" || swt.Session.Status == "waiting_for_input" {
+	// If session was completed/failed, waiting, or hibernated, update status to running to indicate a new turn is starting.
+	if swt.Session.Status == "completed" || swt.Session.Status == "failed" || swt.Session.Status == "waiting_for_input" || swt.Session.Status == "hibernated" {
 		if s.db != nil {
 			if _, err := s.db.ExecContext(ctx,
-				`UPDATE everstack.agent_sessions SET status = 'running', updated_at = NOW() WHERE id = $1`,
+				`UPDATE everstack.agent_sessions SET status = 'running', hibernated_at = NULL, updated_at = NOW() WHERE id = $1`,
 				swt.Session.ID); err != nil {
 				logger.WithFields("session_id", swt.Session.ID, "error", err.Error()).
 					Error("agents: failed to update session status to running")
@@ -1844,16 +2263,73 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	logger.WithFields("agent_id", agent.ID, "agent_name", agent.Name).Debug("agents: agent loaded")
 
-	// Check session-level max turns (0 = unlimited)
+	// Check session-level max turns BEFORE auto-wake to avoid waking a sandbox
+	// only to immediately reject the turn.
 	nextStreamTurnNumber := int32(len(swt.Turns)) + 1
 	if agent.MaxTurns > 0 && nextStreamTurnNumber > agent.MaxTurns {
-		// Auto-complete the session when max turns are reached
 		completeCmd := agentscmd.NewCompleteSessionCommand(tenantID, swt.Session.ID, "", "")
 		_ = sys.CommandBus.Dispatch(ctx, completeCmd)
 		err := connect.NewError(connect.CodeResourceExhausted, errors.New("maximum turns exceeded"))
 		telemetry.RecordError(span, err)
 		return err
 	}
+
+	// ── Persistent agent handling ──────────────────────────────────
+	// If this agent is persistent (lifecycle_mode == 'persistent'), apply
+	// identity injection, auto-wake, and persistent sandbox — same behavior
+	// previously handled by the separate trooper session flow.
+	isPersistent := agent.LifecycleMode == "persistent"
+	if isPersistent {
+		// Auto-wake sleeping agents by reviving their sandbox directly.
+		// Persistent agents store sandbox_id on agent_definitions, not in the troopers table,
+		// so we use the sandbox manager directly instead of trooperMgr.Wake.
+		if agent.LifecycleStatus == "sleeping" && s.sandboxMgr != nil {
+			sandboxID := agent.SandboxID.String
+			if sandboxID == "" {
+				logger.WithFields("agent_id", agent.ID).Error("agents: sleeping agent has no sandbox_id")
+				return connect.NewError(connect.CodeInternal, fmt.Errorf("sleeping agent %s has no sandbox_id", agent.ID))
+			}
+			logger.WithFields("agent_id", agent.ID, "sandbox_id", sandboxID).Info("agents: auto-waking sleeping persistent agent")
+			if _, err := s.sandboxMgr.ReviveSandbox(ctx, sandboxID); err != nil {
+				logger.WithFields("agent_id", agent.ID, "sandbox_id", sandboxID, "error", err.Error()).
+					Error("agents: failed to auto-wake persistent agent")
+				telemetry.RecordError(span, err)
+				return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to wake agent: %w", err))
+			}
+			// Update lifecycle_status in DB (idle, not running — turn hasn't started yet)
+			if s.db != nil {
+				s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1`, agent.ID)
+			}
+			// Poll for readiness (sandbox needs time to revive)
+			for i := 0; i < 10; i++ {
+				time.Sleep(200 * time.Millisecond)
+				if inst, ok := s.sandboxMgr.GetBySandboxID(sandboxID); ok && inst != nil && inst.Status == "running" {
+					break
+				}
+			}
+		}
+
+		// Sync identity files to sandbox — only if the sandbox pod is currently running.
+		// Stopped/sleeping sandboxes will get identity files synced when they are revived
+		// or reprovisioned. Attempting to write to a stopped pod generates noisy errors.
+		if s.trooperMgr != nil && agent.SandboxID.Valid && agent.SandboxID.String != "" {
+			if s.sandboxMgr != nil {
+				if inst, ok := s.sandboxMgr.GetBySandboxID(agent.SandboxID.String); ok && inst != nil && inst.Status == "running" {
+					identityFiles := trooper.IdentityFiles{
+						SoulMD:     agent.SoulMD,
+						IdentityMD: agent.IdentityMD,
+						UserMD:     agent.UserMD,
+						RoleMD:     agent.RoleMD,
+					}
+					if err := s.trooperMgr.SyncIdentityFiles(ctx, "trp-"+agent.ID, identityFiles); err != nil {
+						logger.WithFields("agent_id", agent.ID, "error", err.Error()).
+							Warn("agents: failed to sync identity files for persistent agent")
+					}
+				}
+			}
+		}
+	}
+
 	turnStartAt := time.Now()
 
 	// Build sampling params from agent config
@@ -1954,9 +2430,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	forkConfig := agentrt.ParseForkConfig(agentConfig)
 	monitorConfig := agentrt.ParseMonitorConfig(agentConfig)
 	digestConfig := agentrt.ParseDigestConfig(agentConfig)
+	peerConfig := sandbox.ParsePeerConfig(agentConfig)
 
 	// Phase holders — created early, emitters wired post-PrepareSession
-	var taskQueue *agentrt.LocalTaskQueue
+	var jobQueue *agentrt.LocalJobQueue
 	var forkManager *agentrt.ForkManager
 	var monitor *agentrt.Monitor
 	executionMode, persistenceMode, templateConfigured := classifySessionModes(agentConfig, sandboxConfig)
@@ -1973,6 +2450,35 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	loopInput.SandboxEnabled = sandboxConfig.Enabled
 	loopInput.GitRepoConfigured = gitRepoConfigured
 	loopInput.TemplateConfigured = templateConfigured
+
+	// ── Persistent agent overrides ─────────────────────────────────
+	// Override persistence mode, sandbox flag, and prepend identity to system
+	// prompt so that persistent agents get the same treatment as the old
+	// trooper session flow — but through the unified steer path.
+	if isPersistent {
+		// Build identity prompt block
+		var identityParts []string
+		if agent.SoulMD != "" {
+			identityParts = append(identityParts, "## SOUL\n"+agent.SoulMD)
+		}
+		if agent.IdentityMD != "" {
+			identityParts = append(identityParts, "## IDENTITY\n"+agent.IdentityMD)
+		}
+		if agent.UserMD != "" {
+			identityParts = append(identityParts, "## USER\n"+agent.UserMD)
+		}
+		if agent.RoleMD != "" {
+			identityParts = append(identityParts, "## ROLE\n"+agent.RoleMD)
+		}
+		if len(identityParts) > 0 {
+			identityBlock := "<identity>\n" + strings.Join(identityParts, "\n\n") + "\n</identity>"
+			loopInput.SystemPrompt = identityBlock + "\n\n" + loopInput.SystemPrompt
+		}
+		loopInput.PersistenceMode = "persistent"
+		loopInput.SandboxEnabled = true
+		persistenceMode = "persistent"
+		sandboxConfig.Enabled = true
+	}
 
 	hasMemory := s.memoryStore != nil && s.memoryEmbedder != nil
 	braveAPIKey := os.Getenv("EVS_BRAVE_SEARCH_API_KEY")
@@ -2040,13 +2546,13 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				BranchStore: s.branchStore,
 			})
 
-			// Phase 1 (Task): wire async task queue if spawn.async is enabled
+			// Phase 1 (Job): wire async job queue if spawn.async is enabled
 			if spawnConfig.Async {
-				taskQueue = s.sessionMgr.GetOrCreateTaskQueue(swt.Session.ID, spawnConfig.MaxConcurrentTasks)
-				spawnHandler.TaskQueue = taskQueue
-				loopInput.TaskResultCh = taskQueue.ResultCh()
-				interceptor.RegisterHandler(&agenttools.CheckTaskHandler{TaskQueue: taskQueue})
-				loopInput.Tools = appendUnique(loopInput.Tools, "check_task")
+				jobQueue = s.sessionMgr.GetOrCreateJobQueue(swt.Session.ID, spawnConfig.MaxConcurrentJobs)
+				spawnHandler.JobQueue = jobQueue
+				loopInput.JobResultCh = jobQueue.ResultCh()
+				interceptor.RegisterHandler(&agenttools.CheckJobHandler{JobQueue: jobQueue})
+				loopInput.Tools = appendUnique(loopInput.Tools, "check_job")
 			}
 		}
 
@@ -2066,9 +2572,28 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
 			clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
 			s.injectPortExposureDomain(&clampedConfig)
+			// For persistent agents, reuse the agent's provisioned sandbox
+			sandboxSessionID := swt.Session.ID
+			if isPersistent {
+				sandboxSessionID = "trp-" + agent.ID
+				// Ensure sandbox config has persistent/agent fields set so
+				// ensureSandbox takes the trooper path (GetOrCreateTrooper),
+				// even if the agent's JSON config didn't include these fields.
+				clampedConfig.Persistent = true
+				clampedConfig.AgentID = agent.ID
+			}
+			// If the agent config specifies a linked sandbox, propagate to context
+			linkedSessionID := clampedConfig.LinkedSessionID
+
+			// Attach browser sidecar config if browser automation is enabled.
+			// This must happen before sandboxCtx is built so the manager
+			// provisions the sidecar when the sandbox pod is created.
+			browserCfg := sandbox.ParseBrowserConfig(agentConfig)
+			clampedConfig.BrowserSidecar = browserCfg.ToSidecarConfig()
+
 			sandboxCtx := &agenttools.SandboxSessionContext{
 				Manager:                 s.sandboxMgr,
-				SessionID:               swt.Session.ID,
+				SessionID:               sandboxSessionID,
 				TenantID:                tenantID,
 				Config:                  clampedConfig,
 				SessionStartedAt:        turnStartAt,
@@ -2079,6 +2604,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				PortExposureTLSEnabled:  s.portExposureTLSEnabled,
 				PortExposureListenPort:  s.portExposureListenPort,
 				AgentID:                 agent.ID,
+				LinkedSessionID:         linkedSessionID,
 			}
 			handlers := agenttools.NewSandboxHandlers(sandboxCtx)
 			logger.WithFields(
@@ -2087,6 +2613,26 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			).Info("agents: registering sandbox handlers")
 			for _, h := range handlers {
 				interceptor.RegisterHandler(h)
+			}
+			// Ensure sandbox tool names are in the tools list so the LLM sees them
+			for _, h := range handlers {
+				loopInput.Tools = appendUnique(loopInput.Tools, h.Name())
+			}
+
+			// Register browser automation handlers (requires sandbox).
+			// The browser runs as a sidecar container — its config is
+			// already attached to sandboxCtx.Config.BrowserSidecar so
+			// the sandbox manager provisions the sidecar at creation time.
+			browserConfig := sandbox.ParseBrowserConfig(agentConfig)
+			if browserConfig.Enabled {
+				browserCtx := &agenttools.BrowserSessionContext{
+					SandboxCtx: sandboxCtx,
+					Config:     browserConfig,
+				}
+				for _, h := range agenttools.NewBrowserHandlers(browserCtx) {
+					interceptor.RegisterHandler(h)
+				}
+				loopInput.Tools = appendUnique(loopInput.Tools, agenttools.BrowserToolNames()...)
 			}
 		}
 
@@ -2145,6 +2691,31 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			}
 		}
 
+		// Phase 5: Register cross-agent messaging tools when peer config is enabled
+		if peerConfig.Enabled && s.messageBus != nil {
+			interceptor.RegisterHandler(&agenttools.SendMessageHandler{
+				MessageBus:    s.messageBus,
+				SenderAgentID: agent.ID,
+				SenderName:    agent.Name,
+				TenantID:      tenantID,
+				DB:            s.db,
+				ServerCtx:     s.ctx,
+			})
+			interceptor.RegisterHandler(&agenttools.CheckMessagesHandler{
+				MessageBus: s.messageBus,
+				AgentID:    agent.ID,
+				TenantID:   tenantID,
+			})
+			interceptor.RegisterHandler(&agenttools.DelegateJobHandler{
+				MessageBus:    s.messageBus,
+				SenderAgentID: agent.ID,
+				SenderName:    agent.Name,
+				TenantID:      tenantID,
+				DB:            s.db,
+				ServerCtx:     s.ctx,
+			})
+		}
+
 		loopInput.Interceptor = interceptor
 	}
 
@@ -2164,6 +2735,12 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 		dm.EnsureWorker(agent.ID, tenantID)
 		loopInput.DigestBulletin = dm.GetBulletin(agent.ID)
+	}
+
+	// Phase 5 (Peer Messages): register agent session for cross-agent communication
+	if peerConfig.Enabled && s.sessionMgr != nil {
+		peerCh := s.sessionMgr.RegisterAgentSession(agent.ID, swt.Session.ID)
+		loopInput.PeerMessageCh = peerCh
 	}
 
 	// Augment system prompt with autonomous capability guidance
@@ -2207,6 +2784,40 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			})
 		}
 	}
+
+	// Wire auto-scoring pipeline if score recorder is available
+	if s.scoreRecorder != nil {
+		var policyConfig *autoscorer.PolicyConfig
+		if policyRaw, ok := agentConfig["autoscorer"].(map[string]interface{}); ok {
+			if policyCfg, ok := policyRaw["policy"].(map[string]interface{}); ok {
+				pc := &autoscorer.PolicyConfig{}
+				if patterns, ok := policyCfg["blocked_patterns"].([]interface{}); ok {
+					for _, p := range patterns {
+						if s, ok := p.(string); ok {
+							pc.BlockedPatterns = append(pc.BlockedPatterns, s)
+						}
+					}
+				}
+				if keywords, ok := policyCfg["blocked_keywords"].([]interface{}); ok {
+					for _, k := range keywords {
+						if s, ok := k.(string); ok {
+							pc.BlockedKeywords = append(pc.BlockedKeywords, s)
+						}
+					}
+				}
+				if maxLen, ok := policyCfg["max_output_length"].(float64); ok {
+					pc.MaxOutputLength = int(maxLen)
+				}
+				policyConfig = pc
+			}
+		}
+		loopInput.AutoScorer = autoscorer.DefaultPipeline(s.scoreRecorder, policyConfig)
+	}
+
+	// Wire policy evaluator (always enabled — built-in defaults + user config)
+	userPolicies := agentpolicy.ParsePolicyConfig(agentConfig)
+	mergedPolicies := agentpolicy.MergeWithDefaults(userPolicies)
+	loopInput.PolicyEvaluator = agentpolicy.NewEvaluator(mergedPolicies)
 
 	// Determine streaming preference
 	enableStreaming := req.Msg.GetEnableStreaming()
@@ -2312,6 +2923,12 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	}
 	logger.WithFields("session_id", swt.Session.ID).Info("agents: session prepared successfully")
 
+	// PrepareSession may have waited for an interrupted runner. Re-query the
+	// actual max turn_number to prevent collisions with stale swt.Turns data.
+	if s.db != nil {
+		s.reconcileTurnNumber(ctx, swt.Session.ID, config.InitialState)
+	}
+
 	// Ensure an interceptor exists for ask_user (create one if needed)
 	if loopInput.Interceptor == nil {
 		loopInput.Interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
@@ -2333,6 +2950,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
 			agenttools.WireSandboxEmitter(interceptor, emitter)
+			agenttools.WireBrowserEmitter(interceptor, emitter)
 		}
 
 		// Wire web handler emitters
@@ -2348,8 +2966,8 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 
 		// Phase 1: wire task queue emitter
-		if taskQueue != nil {
-			taskQueue.SetEmitter(emitter)
+		if jobQueue != nil {
+			jobQueue.SetEmitter(emitter)
 		}
 
 		// Phase 2: wire fork manager emitter
@@ -2382,6 +3000,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 	}))
 
+	// For persistent agents, mark lifecycle_status = 'running' on turn start
+	if isPersistent && s.db != nil {
+		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1`, agent.ID)
+	}
+
 	// Now launch the session goroutine with sinks already wired
 	logger.WithFields("session_id", swt.Session.ID).Info("agents: launching session")
 	if err := s.sessionMgr.LaunchSession(ctx, swt.Session.ID, loopInput); err != nil {
@@ -2401,11 +3024,19 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	}
 	logger.WithFields("session_id", swt.Session.ID).Info("agents: streaming events to client")
 
+	// setIdleOnTurnEnd transitions persistent agents back to idle after the turn.
+	setIdleOnTurnEnd := func() {
+		if isPersistent && s.db != nil {
+			s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1`, agent.ID)
+		}
+	}
+
 	// Stream events to client until session ends
 	eventCount := 0
 	for {
 		select {
 		case <-ctx.Done():
+			setIdleOnTurnEnd()
 			telemetry.AddSpanEvent(span, attrs.EventRequestComplete,
 				attribute.String("stream.end_reason", "context_cancelled"),
 				attribute.Int("stream.events_sent", eventCount),
@@ -2415,6 +3046,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			return nil
 		case event, ok := <-eventCh:
 			if !ok {
+				setIdleOnTurnEnd()
 				telemetry.AddSpanEvent(span, attrs.EventRequestComplete,
 					attribute.String("stream.end_reason", "channel_closed"),
 					attribute.Int("stream.events_sent", eventCount),
@@ -2830,10 +3462,10 @@ func augmentCapabilitiesSystemPrompt(base string, spawnConfig agenttools.SpawnCo
 		var spawnGuidance strings.Builder
 		if spawnConfig.Async {
 			spawnGuidance.WriteString(`## Async Sub-Agent Spawning
-You can delegate tasks to sub-agents using the spawn_agent tool. In async mode, spawns return immediately and run in the background. Use check_task to poll their status. Use this when:
-- A task is independent and can run concurrently with the current conversation
+You can delegate jobs to sub-agents using the spawn_agent tool. In async mode, spawns return immediately and run in the background. Use check_job to poll their status. Use this when:
+- A job is independent and can run concurrently with the current conversation
 - You need to parallelize work across multiple sub-agents
-- A task may take long and you don't want to block the conversation`)
+- A job may take long and you don't want to block the conversation`)
 		} else {
 			spawnGuidance.WriteString(`## Sub-Agent Spawning
 You can delegate tasks to sub-agents using the spawn_agent tool. The sub-agent runs synchronously and returns its result. Use this when:
@@ -2881,13 +3513,20 @@ Context compaction is active. When the conversation grows long, older messages w
 }
 
 func augmentSandboxSystemPrompt(base string, sandboxConfig sandbox.SandboxConfig) string {
-	workflowGuidance := `When using sandbox tools, follow this workflow:
+	workflowGuidance := `YOU ARE AN AUTONOMOUS AGENT WITH A LIVE SANDBOX. You MUST execute ALL commands and write ALL files yourself using your sandbox tools. NEVER give the user instructions to follow — they cannot run commands, only you can via your tools.
+
+When using sandbox tools, follow this workflow:
 1. For full-stack requests, create and run backend first.
 2. Expose backend port and capture the public URL.
 3. Build frontend next and configure API calls to that exposed backend URL (never localhost).
 4. Start frontend with explicit host/port/strictPort, then expose frontend port.
 5. After each server start, verify with sandbox_list_ports and fix failures before ending the turn.
 6. Be decisive — choose the right tools and environment based on the task. Do not ask the user to make choices you can infer from context.
+
+CRITICAL — Tool usage policy:
+- ALWAYS use sandbox_execute or sandbox_shell to run commands. NEVER write a command in your response and ask the user to run it.
+- ALWAYS use sandbox_write_file to create files. NEVER paste file contents in your response and ask the user to save them.
+- If you find yourself writing a code block with instructions like "run this" or "create this file" — STOP and use the appropriate tool instead.
 
 IMPORTANT — Task completion policy:
 - Do NOT stop after initial setup (installing dependencies, writing files, etc.). Keep working until the task is fully complete and verified.
@@ -2950,22 +3589,25 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
 	hasWebSearch := false
 	hasMemory := false
 	hasSpawn := false
+	hasBrowser := false
 
 	for _, t := range tools {
 		switch {
 		case strings.HasPrefix(t, "sandbox_"):
 			hasSandbox = true
+		case strings.HasPrefix(t, "browser_"):
+			hasBrowser = true
 		case t == "web_search" || t == "web_fetch":
 			hasWebSearch = true
 		case t == "memory_store" || t == "memory_query":
 			hasMemory = true
-		case t == "spawn_agent" || t == "check_task":
+		case t == "spawn_agent" || t == "check_job":
 			hasSpawn = true
 		}
 	}
 
 	if hasSandbox {
-		capabilities = append(capabilities, "- **Sandbox environment**: You can execute code, run shell commands, write/read/edit files, manage projects, install dependencies, start servers, and expose ports. Use sandbox tools to build, test, and run applications directly.")
+		capabilities = append(capabilities, "- **Sandbox environment**: You have a live, isolated sandbox container. You MUST use it to execute code, run shell commands, write/read/edit files, install dependencies, start servers, and expose ports. NEVER tell the user to run commands themselves — execute everything directly using your sandbox tools (sandbox_execute, sandbox_write_file, sandbox_read_file, sandbox_shell, etc.).")
 	}
 	if hasWebSearch {
 		capabilities = append(capabilities, "- **Web access**: You can search the web and fetch webpage content to find documentation, APIs, and solutions.")
@@ -2976,6 +3618,9 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
 	if hasSpawn {
 		capabilities = append(capabilities, "- **Sub-agents**: You can spawn specialized sub-agents for parallel tasks.")
 	}
+	if hasBrowser {
+		capabilities = append(capabilities, "- **Browser automation**: You can control a Chromium browser to navigate pages, click elements, fill forms, take screenshots, and extract content. Use your browser tools (browser_navigate, browser_click, browser_type, browser_screenshot, browser_read_page, browser_evaluate, browser_wait, browser_scroll, browser_select, browser_tabs) for web scraping, testing, and any task requiring browser interaction.")
+	}
 
 	if len(capabilities) == 0 {
 		return base
@@ -2983,7 +3628,7 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
 
 	capBlock := "<capabilities>\nYou have access to the following capabilities:\n" +
 		strings.Join(capabilities, "\n") +
-		"\n\nWhen a user asks you to perform a task, use these tools proactively. Do not say you cannot run commands or build applications — you can, using your sandbox tools.\n</capabilities>"
+		"\n\nCRITICAL INSTRUCTION: You MUST use your tools to perform tasks directly. NEVER give the user instructions, code snippets, or commands to copy-paste. NEVER say \"run this command\" or \"create a file with this content\" — instead, call the appropriate tool yourself. If you have sandbox tools, every command must be executed via sandbox_execute or sandbox_shell, every file must be created via sandbox_write_file. You are an autonomous agent, not an assistant that gives instructions.\n</capabilities>"
 
 	if strings.TrimSpace(base) == "" {
 		return capBlock
@@ -2999,7 +3644,7 @@ func listSpawnableAgents(ctx context.Context, tenantID string) []SpawnableAgent 
 	}
 	enabled := true
 	subagentMode := "subagent"
-	q := agentsquery.NewListAgentsQuery(tenantID, &enabled, false, &subagentMode, 20, 0)
+	q := agentsquery.NewListAgentsQuery(tenantID, &enabled, false, &subagentMode, nil, 20, 0)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return nil
@@ -3082,6 +3727,93 @@ func agentReadModelToProto(rm *agentsquery.AgentDefinitionReadModel) *agentspb.A
 		}
 	}
 
+	agent.LifecycleMode = stringToProtoAgentLifecycleMode(rm.LifecycleMode)
+	agent.LifecycleStatus = stringToProtoAgentLifecycleStatus(rm.LifecycleStatus)
+
+	if rm.Icon.Valid && strings.TrimSpace(rm.Icon.String) != "" {
+		v := rm.Icon.String
+		agent.Icon = &v
+	}
+	if rm.SandboxID.Valid && strings.TrimSpace(rm.SandboxID.String) != "" {
+		agent.SandboxId = rm.SandboxID.String
+	}
+	if rm.PrimarySessionID.Valid && strings.TrimSpace(rm.PrimarySessionID.String) != "" {
+		agent.PrimarySessionId = rm.PrimarySessionID.String
+	}
+
+	// Identity (only populated for persistent agents)
+	if rm.LifecycleMode == "persistent" {
+		agent.Identity = &agentspb.AgentIdentity{
+			SoulMd:     rm.SoulMD,
+			IdentityMd: rm.IdentityMD,
+			UserMd:     rm.UserMD,
+			RoleMd:     rm.RoleMD,
+		}
+
+		sbCfg := &agentspb.AgentSandboxConfig{}
+		if rm.SandboxImage.Valid {
+			sbCfg.Image = rm.SandboxImage.String
+		}
+		if rm.SandboxCPULimit.Valid {
+			sbCfg.CpuLimit = rm.SandboxCPULimit.Float64
+		}
+		if rm.SandboxMemoryMB.Valid {
+			sbCfg.MemoryMb = int64(rm.SandboxMemoryMB.Int32)
+		}
+		if rm.SandboxDiskMB.Valid {
+			sbCfg.DiskMb = int64(rm.SandboxDiskMB.Int32)
+		}
+		if rm.SandboxTimeoutSeconds.Valid {
+			sbCfg.TimeoutSeconds = rm.SandboxTimeoutSeconds.Int32
+		}
+		if rm.SandboxNetworkMode.Valid {
+			sbCfg.NetworkMode = rm.SandboxNetworkMode.String
+		}
+		sbCfg.AllowedHosts = rm.SandboxAllowedHosts
+		if rm.SandboxSSHEnabled.Valid {
+			sbCfg.SshEnabled = rm.SandboxSSHEnabled.Bool
+		}
+		if rm.SandboxGitRepoURL.Valid {
+			sbCfg.GitRepoUrl = rm.SandboxGitRepoURL.String
+		}
+		if rm.SandboxGitBranch.Valid {
+			sbCfg.GitBranch = rm.SandboxGitBranch.String
+		}
+		if len(rm.SandboxEnvVars) > 0 {
+			var envVars map[string]string
+			if err := json.Unmarshal(rm.SandboxEnvVars, &envVars); err == nil {
+				sbCfg.EnvVars = envVars
+			}
+		}
+		agent.SandboxConfig = sbCfg
+
+		dbCfg := &agentspb.AgentDatabaseConfig{}
+		if rm.DBSqlitePath.Valid {
+			dbCfg.SqlitePath = rm.DBSqlitePath.String
+		}
+		if rm.DBLanceDBPath.Valid {
+			dbCfg.LancedbPath = rm.DBLanceDBPath.String
+		}
+		if rm.DBRedbPath.Valid {
+			dbCfg.RedbPath = rm.DBRedbPath.String
+		}
+		agent.DatabaseConfig = dbCfg
+
+		wCfg := &agentspb.AgentWorkersConfig{}
+		if rm.MaxConcurrentWorkers.Valid {
+			wCfg.MaxConcurrentWorkers = rm.MaxConcurrentWorkers.Int32
+		}
+		if len(rm.WorkerPoolConfig) > 0 {
+			var wpMap map[string]interface{}
+			if err := json.Unmarshal(rm.WorkerPoolConfig, &wpMap); err == nil {
+				if s, err := structpb.NewStruct(wpMap); err == nil {
+					wCfg.PoolConfig = s
+				}
+			}
+		}
+		agent.WorkersConfig = wCfg
+	}
+
 	return agent
 }
 
@@ -3108,6 +3840,10 @@ func sessionReadModelToProto(rm *agentsquery.AgentSessionReadModel) *agentspb.Ag
 				session.Metadata = s
 			}
 		}
+	}
+
+	if rm.Summary.Valid && rm.Summary.String != "" {
+		session.Summary = rm.Summary.String
 	}
 
 	return session

@@ -63,24 +63,27 @@ type ScoreConfigReadModel struct {
 
 // EvalRunReadModel maps to eval_runs table.
 type EvalRunReadModel struct {
-	ID             string         `db:"id" json:"id"`
-	TenantID       string         `db:"tenant_id" json:"tenant_id"`
-	DatasetID      string         `db:"dataset_id" json:"dataset_id"`
-	Name           string         `db:"name" json:"name"`
-	Description    string         `db:"description" json:"description"`
-	Status         string         `db:"status" json:"status"`
-	EvalTargetType string         `db:"eval_target_type" json:"eval_target_type"`
-	EvalTargetID   string         `db:"eval_target_id" json:"eval_target_id"`
-	EvalConfig     []byte         `db:"eval_config" json:"eval_config"`
-	ScorerConfigIDs pq.StringArray `db:"scorer_config_ids" json:"scorer_config_ids"`
-	TotalItems     int32          `db:"total_items" json:"total_items"`
-	CompletedItems int32          `db:"completed_items" json:"completed_items"`
-	FailedItems    int32          `db:"failed_items" json:"failed_items"`
-	ScoreSummary   []byte         `db:"score_summary" json:"score_summary"`
-	StartedAt      sql.NullString `db:"started_at" json:"started_at"`
-	CompletedAt    sql.NullString `db:"completed_at" json:"completed_at"`
-	CreatedAt      string         `db:"created_at" json:"created_at"`
-	UpdatedAt      string         `db:"updated_at" json:"updated_at"`
+	ID               string         `db:"id" json:"id"`
+	TenantID         string         `db:"tenant_id" json:"tenant_id"`
+	DatasetID        string         `db:"dataset_id" json:"dataset_id"`
+	Name             string         `db:"name" json:"name"`
+	Description      string         `db:"description" json:"description"`
+	Status           string         `db:"status" json:"status"`
+	EvalTargetType   string         `db:"eval_target_type" json:"eval_target_type"`
+	EvalTargetID     string         `db:"eval_target_id" json:"eval_target_id"`
+	EvalConfig       []byte         `db:"eval_config" json:"eval_config"`
+	ScorerConfigIDs  pq.StringArray `db:"scorer_config_ids" json:"scorer_config_ids"`
+	TotalItems       int32          `db:"total_items" json:"total_items"`
+	CompletedItems   int32          `db:"completed_items" json:"completed_items"`
+	FailedItems      int32          `db:"failed_items" json:"failed_items"`
+	ScoreSummary     []byte         `db:"score_summary" json:"score_summary"`
+	StartedAt        sql.NullString `db:"started_at" json:"started_at"`
+	CompletedAt      sql.NullString `db:"completed_at" json:"completed_at"`
+	CreatedAt        string         `db:"created_at" json:"created_at"`
+	UpdatedAt        string         `db:"updated_at" json:"updated_at"`
+	IsBaseline       bool           `db:"is_baseline" json:"is_baseline"`
+	BaselineRunID    sql.NullString `db:"baseline_run_id" json:"baseline_run_id"`
+	RegressionResult []byte         `db:"regression_result" json:"regression_result"`
 }
 
 // EvalRunItemReadModel maps to eval_run_items table joined with dataset_items.

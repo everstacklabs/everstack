@@ -76,14 +76,18 @@ var DefaultTrooperIdleMap = map[string]time.Duration{
 	"enterprise": 0, // configurable, 0 = no auto-sleep
 }
 
-// DefaultTrooperLimitMap maps plan tiers to the maximum number of persistent
-// troopers allowed. -1 means unlimited.
-var DefaultTrooperLimitMap = map[string]int{
+// DefaultPersistentAgentLimitMap maps plan tiers to the maximum number of
+// persistent (always-on) agents allowed. -1 means unlimited.
+var DefaultPersistentAgentLimitMap = map[string]int{
 	"free":       1,
 	"basic":      3,
 	"pro":        10,
 	"enterprise": -1,
 }
+
+// DefaultTrooperLimitMap is a backwards-compatible alias for DefaultPersistentAgentLimitMap.
+// Deprecated: Use DefaultPersistentAgentLimitMap instead.
+var DefaultTrooperLimitMap = DefaultPersistentAgentLimitMap
 
 // DefaultTrooperResourceMap maps plan tiers to trooper resource limits:
 // [0] = CPU cores, [1] = Memory MB, [2] = Disk MB.

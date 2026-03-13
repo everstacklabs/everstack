@@ -15,7 +15,6 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.24.0"
 	"go.opentelemetry.io/otel/trace"
-	"google.golang.org/grpc"
 )
 
 // Config holds the configuration for OpenTelemetry initialization.
@@ -76,11 +75,12 @@ func initExternalOTEL(cfg Config) (*Telemetry, func(), error) {
 	collectorEndpoint := normalizeCollectorURL(cfg.CollectorURL)
 
 	// Create OTLP log exporter (async with BatchProcessor for low latency)
+	// No grpc.WithBlock() — connect lazily so startup is never blocked by an
+	// unreachable collector. Failed exports are retried by the batch processor.
 	logExporter, err := otlploggrpc.New(ctx,
 		otlploggrpc.WithEndpoint(collectorEndpoint),
 		otlploggrpc.WithInsecure(),
-		otlploggrpc.WithDialOption(grpc.WithBlock()),
-		otlploggrpc.WithTimeout(10*time.Second),
+		otlploggrpc.WithTimeout(5*time.Second),
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create OTLP log exporter: %w", err)
@@ -113,8 +113,7 @@ func initExternalOTEL(cfg Config) (*Telemetry, func(), error) {
 		traceExporter, err := otlptracegrpc.New(ctx,
 			otlptracegrpc.WithEndpoint(collectorEndpoint),
 			otlptracegrpc.WithInsecure(),
-			otlptracegrpc.WithDialOption(grpc.WithBlock()),
-			otlptracegrpc.WithTimeout(10*time.Second),
+			otlptracegrpc.WithTimeout(5*time.Second),
 		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to create OTLP trace exporter: %w", err)
@@ -225,8 +224,7 @@ func initEmbeddedOTEL(cfg Config) (*Telemetry, func(), error) {
 		traceExporter, err := otlptracegrpc.New(ctx,
 			otlptracegrpc.WithEndpoint(collectorEndpoint),
 			otlptracegrpc.WithInsecure(),
-			otlptracegrpc.WithDialOption(grpc.WithBlock()),
-			otlptracegrpc.WithTimeout(10*time.Second),
+			otlptracegrpc.WithTimeout(5*time.Second),
 		)
 		if err != nil {
 			logger.WithFields("error", err.Error()).Error("Failed to create OTLP trace exporter for embedded mode - traces will not be exported")

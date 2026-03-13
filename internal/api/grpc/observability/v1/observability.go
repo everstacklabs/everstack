@@ -362,6 +362,141 @@ func (s *Server) GetTraceUser(
 }
 
 // ============================================================================
+// GetOutcomeDashboard
+// ============================================================================
+
+func (s *Server) GetOutcomeDashboard(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetOutcomeDashboardRequest],
+) (*connect.Response[tracespb.GetOutcomeDashboardResponse], error) {
+	sys, err := s.getSystem(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	filter := req.Msg.GetFilter()
+	startTime, endTime := parseFilterTimes(filter)
+
+	dashQuery := traceshandler.NewOutcomeDashboardQuery(startTime, endTime, req.Msg.GetAgentId())
+
+	result, err := sys.QueryBus.Execute(ctx, dashQuery)
+	if err != nil {
+		logger.WithError(err).Error("failed to get outcome dashboard")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+
+	dashboard, ok := response.Data.(traceshandler.OutcomeDashboardResult)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	pbScores := make([]*tracespb.OutcomeScoreSummary, 0, len(dashboard.Scores))
+	for _, sc := range dashboard.Scores {
+		pbScores = append(pbScores, &tracespb.OutcomeScoreSummary{
+			ScoreName: sc.ScoreName,
+			DataType:  sc.DataType,
+			Count:     int64(sc.Count),
+			Mean:      sc.Mean,
+			Min:       sc.Min,
+			Max:       sc.Max,
+			P50:       sc.P50,
+			P95:       sc.P95,
+			PassRate:  sc.PassRate,
+		})
+	}
+
+	return connect.NewResponse(&tracespb.GetOutcomeDashboardResponse{
+		Dashboard: &tracespb.OutcomeDashboard{
+			TaskCompletionRate:  dashboard.TaskCompletionRate,
+			ToolSuccessRate:     dashboard.ToolSuccessRate,
+			PolicyComplianceRate: dashboard.PolicyComplianceRate,
+			LoopHealthRate:      dashboard.LoopHealthRate,
+			IterationEfficiency: dashboard.IterationEfficiency,
+			SandboxSuccessRate:  dashboard.SandboxSuccessRate,
+			TotalEvaluations:    int64(dashboard.TotalEvaluations),
+			UniqueSessions:      int64(dashboard.UniqueSessions),
+		},
+		Scores: pbScores,
+	}), nil
+}
+
+// ============================================================================
+// GetOutcomeTimeSeries
+// ============================================================================
+
+func (s *Server) GetOutcomeTimeSeries(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetOutcomeTimeSeriesRequest],
+) (*connect.Response[tracespb.GetOutcomeTimeSeriesResponse], error) {
+	sys, err := s.getSystem(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	filter := req.Msg.GetFilter()
+	startTime, endTime := parseFilterTimes(filter)
+
+	scoreName := req.Msg.GetScoreName()
+	if scoreName == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("score_name is required"))
+	}
+
+	aggregation := req.Msg.GetAggregation()
+	if aggregation == "" {
+		aggregation = "avg"
+	}
+
+	granularity := normalizeGranularity(req.Msg.GetGranularity())
+
+	tsQuery := traceshandler.NewOutcomeTimeSeriesQuery(
+		startTime, endTime,
+		scoreName, aggregation, granularity,
+		req.Msg.GetAgentId(),
+	)
+
+	result, err := sys.QueryBus.Execute(ctx, tsQuery)
+	if err != nil {
+		logger.WithError(err).Error("failed to get outcome time series")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+
+	seriesData, ok := response.Data.([]traceshandler.MetricsTimeSeriesResult)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	pbSeries := make([]*tracespb.MetricsTimeSeries, 0, len(seriesData))
+	for _, s := range seriesData {
+		pbBuckets := make([]*tracespb.TimeSeriesBucket, 0, len(s.Buckets))
+		for _, b := range s.Buckets {
+			pbBuckets = append(pbBuckets, &tracespb.TimeSeriesBucket{
+				Timestamp: timestamppb.New(b.Timestamp),
+				Value:     b.Value,
+				Label:     b.Label,
+			})
+		}
+		pbSeries = append(pbSeries, &tracespb.MetricsTimeSeries{
+			Buckets:    pbBuckets,
+			MetricName: s.MetricName,
+		})
+	}
+
+	return connect.NewResponse(&tracespb.GetOutcomeTimeSeriesResponse{
+		Series: pbSeries,
+	}), nil
+}
+
+// ============================================================================
 // Helpers
 // ============================================================================
 

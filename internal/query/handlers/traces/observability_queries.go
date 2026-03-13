@@ -244,3 +244,92 @@ func (q GetUserQuery) Validate() error {
 	}
 	return nil
 }
+
+// ============================================================================
+// Outcome Dashboard Query (scores-backed)
+// ============================================================================
+
+// OutcomeDashboardQuery requests aggregated outcome KPIs from otel_trace_scores
+type OutcomeDashboardQuery struct {
+	query.BaseQuery
+	StartTime time.Time `json:"start_time"`
+	EndTime   time.Time `json:"end_time"`
+	AgentID   string    `json:"agent_id,omitempty"`
+}
+
+func NewOutcomeDashboardQuery(startTime, endTime time.Time, agentID string) *OutcomeDashboardQuery {
+	return &OutcomeDashboardQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+		},
+		StartTime: startTime,
+		EndTime:   endTime,
+		AgentID:   agentID,
+	}
+}
+
+func (q OutcomeDashboardQuery) QueryType() string { return "GetOutcomeDashboard" }
+
+func (q OutcomeDashboardQuery) Validate() error {
+	if q.StartTime.IsZero() || q.EndTime.IsZero() {
+		return fmt.Errorf("start_time and end_time are required")
+	}
+	if q.StartTime.After(q.EndTime) {
+		return fmt.Errorf("start_time cannot be after end_time")
+	}
+	return nil
+}
+
+// ============================================================================
+// Outcome Time Series Query
+// ============================================================================
+
+// OutcomeTimeSeriesQuery requests time-bucketed score data from otel_trace_scores
+type OutcomeTimeSeriesQuery struct {
+	query.BaseQuery
+	StartTime   time.Time `json:"start_time"`
+	EndTime     time.Time `json:"end_time"`
+	ScoreName   string    `json:"score_name"`   // e.g. "task_completion.finished"
+	Aggregation string    `json:"aggregation"`   // "avg", "rate_true", "rate_false", "count"
+	Granularity string    `json:"granularity"`   // "minute", "hour", "day"
+	AgentID     string    `json:"agent_id,omitempty"`
+}
+
+func NewOutcomeTimeSeriesQuery(startTime, endTime time.Time, scoreName, aggregation, granularity, agentID string) *OutcomeTimeSeriesQuery {
+	return &OutcomeTimeSeriesQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+		},
+		StartTime:   startTime,
+		EndTime:     endTime,
+		ScoreName:   scoreName,
+		Aggregation: aggregation,
+		Granularity: granularity,
+		AgentID:     agentID,
+	}
+}
+
+func (q OutcomeTimeSeriesQuery) QueryType() string { return "GetOutcomeTimeSeries" }
+
+func (q OutcomeTimeSeriesQuery) Validate() error {
+	if q.StartTime.IsZero() || q.EndTime.IsZero() {
+		return fmt.Errorf("start_time and end_time are required")
+	}
+	if q.StartTime.After(q.EndTime) {
+		return fmt.Errorf("start_time cannot be after end_time")
+	}
+	if q.ScoreName == "" {
+		return fmt.Errorf("score_name is required")
+	}
+	validAggs := map[string]bool{"avg": true, "rate_true": true, "rate_false": true, "count": true}
+	if !validAggs[q.Aggregation] {
+		return fmt.Errorf("invalid aggregation: %s", q.Aggregation)
+	}
+	validGranularities := map[string]bool{"": true, "minute": true, "hour": true, "day": true}
+	if !validGranularities[q.Granularity] {
+		return fmt.Errorf("invalid granularity: %s", q.Granularity)
+	}
+	return nil
+}

@@ -39,15 +39,63 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		return fmt.Errorf("lifecycle operations require a database connection")
 	}
 
-	// Phase 1: Claim (running → stopping)
-	var id string
-	err := m.db.QueryRowxContext(ctx, `
-		UPDATE sandbox_instances
-		SET lifecycle_state = 'stopping'
-		WHERE id = $1 AND lifecycle_state = 'running'
-		RETURNING id`, sandboxID).Scan(&id)
+	// Phase 1: Claim (running → stopping). Some older/self-healed rows may have
+	// drift between lifecycle_state and status; handle that gracefully.
+	claimRunning := func() error {
+		var id string
+		return m.db.QueryRowxContext(ctx, `
+			UPDATE sandbox_instances
+			SET lifecycle_state = 'stopping'
+			WHERE id = $1 AND COALESCE(NULLIF(lifecycle_state, ''), 'running') = 'running'
+			RETURNING id`, sandboxID).Scan(&id)
+	}
+
+	err := claimRunning()
+	if errors.Is(err, sql.ErrNoRows) {
+		// Backfill missing/drifted DB rows from current in-memory instance, then retry.
+		if inst := m.findInstanceBySandboxID(sandboxID); inst != nil {
+			m.persistInstance(inst)
+			err = claimRunning()
+		}
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		// Legacy recovery: if row says status=running but lifecycle_state drifted,
+		// still allow stop-claim unless it's already in a terminal transition.
+		var id string
+		err = m.db.QueryRowxContext(ctx, `
+			UPDATE sandbox_instances
+			SET lifecycle_state = 'stopping'
+			WHERE id = $1
+			  AND status = 'running'
+			  AND COALESCE(NULLIF(lifecycle_state, ''), 'running') NOT IN ('stopping','reviving','terminating','terminated')
+			RETURNING id`, sandboxID).Scan(&id)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		// Final recovery: trust runtime state for currently running instances and
+		// force-claim stop unless another active transition already owns it.
+		inst := m.findInstanceBySandboxID(sandboxID)
+		if inst != nil && (inst.Status == StatusRunning || inst.LifecycleState == "" || inst.LifecycleState == LifecycleRunning) {
+			var id string
+			err = m.db.QueryRowxContext(ctx, `
+				UPDATE sandbox_instances
+				SET lifecycle_state = 'stopping'
+				WHERE id = $1
+				  AND COALESCE(NULLIF(lifecycle_state, ''), 'running') NOT IN ('stopping','reviving','terminating')
+				RETURNING id`, sandboxID).Scan(&id)
+		}
+	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			var lifecycleState, status string
+			_ = m.db.QueryRowxContext(ctx, `
+				SELECT COALESCE(lifecycle_state, ''), COALESCE(status, '')
+				FROM sandbox_instances
+				WHERE id = $1`, sandboxID).Scan(&lifecycleState, &status)
+			logger.WithFields(
+				"sandbox_id", sandboxID,
+				"lifecycle_state", lifecycleState,
+				"status", status,
+			).Warn("sandbox_manager: stop claim rejected by lifecycle gate")
 			return fmt.Errorf("%w: stop requires running state", ErrLifecycleTransitionRejected)
 		}
 		return fmt.Errorf("failed to claim stop transition: %w", err)
@@ -168,6 +216,22 @@ finalize:
 	m.recordEvent(sandboxID, sessionID, tenantID, EventSandboxStopped, "Sandbox stopped", map[string]interface{}{
 		"snapshot": snapshotPath,
 	}, nil, "")
+	if m.db != nil {
+		// Keep trooper read-model status aligned with automatic lifecycle stop.
+		_, _ = m.db.ExecContext(ctx, `
+			UPDATE troopers
+			SET status = 'sleeping', updated_at = NOW()
+			WHERE sandbox_id = $1 AND deleted_at IS NULL
+		`, sandboxID)
+
+		// Update agent lifecycle_status so the frontend shows the correct state.
+		if inst != nil && inst.Persistent && inst.AgentID != "" {
+			_, _ = m.db.ExecContext(ctx, `
+				UPDATE agent_definitions SET lifecycle_status = 'sleeping', updated_at = NOW()
+				WHERE id = $1
+			`, inst.AgentID)
+		}
+	}
 
 	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: sandbox stopped")
 	return nil
@@ -200,12 +264,31 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
 		return nil, fmt.Errorf("failed to get saved config: %w", err)
 	}
+	prevInst := m.findInstanceBySandboxID(sandboxID)
 
 	// Phase 2a: Create new container with same config
 	inst, err := m.backend.Create(ctx, sandboxID, *savedConfig)
 	if err != nil {
 		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
 		return nil, fmt.Errorf("failed to create container for revive: %w", err)
+	}
+	// Preserve trooper metadata across revive. Backend.Create returns a fresh
+	// instance without manager-only fields like Persistent/AgentID.
+	if prevInst != nil {
+		inst.Persistent = prevInst.Persistent
+		if strings.TrimSpace(inst.AgentID) == "" {
+			inst.AgentID = strings.TrimSpace(prevInst.AgentID)
+		}
+		if inst.IdleRetentionSecs == 0 && prevInst.IdleRetentionSecs > 0 {
+			inst.IdleRetentionSecs = prevInst.IdleRetentionSecs
+		}
+		inst.KeepWarm = prevInst.KeepWarm
+	}
+	if strings.TrimSpace(inst.AgentID) == "" {
+		inst.AgentID = strings.TrimSpace(savedConfig.AgentID)
+	}
+	if strings.TrimSpace(inst.AgentID) != "" {
+		inst.Persistent = true
 	}
 
 	// Phase 2b: Restore /trooper from snapshot tarball
@@ -288,8 +371,17 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		m.troopers[inst.AgentID] = inst
 	}
 	m.mu.Unlock()
+	m.persistInstance(inst)
 
 	m.recordEvent(sandboxID, sessionID, savedConfig.TenantID, EventSandboxRevived, "Sandbox revived", nil, nil, "")
+	if m.db != nil {
+		// Keep trooper read-model status aligned with automatic/on-demand revive.
+		_, _ = m.db.ExecContext(ctx, `
+			UPDATE troopers
+			SET status = 'running', updated_at = NOW()
+			WHERE sandbox_id = $1 AND deleted_at IS NULL
+		`, sandboxID)
+	}
 
 	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: sandbox revived")
 	return inst, nil
@@ -629,7 +721,7 @@ func (m *SandboxManager) dockerSnapshot(ctx context.Context, containerID string,
 func (m *SandboxManager) dockerRestore(ctx context.Context, containerID string, snapshotFile string) error {
 	gunzipCmd := exec.CommandContext(ctx, "gunzip", "-c", snapshotFile)
 	tarCmd := exec.CommandContext(ctx, "docker", "exec", "-i", containerID,
-		"tar", "xf", "-", "--strip-components=1", "-C", "/trooper")
+		"tar", "xf", "-", "--strip-components=1", "-C", "/trooper", "--no-same-owner", "--no-same-permissions")
 
 	pipe, err := gunzipCmd.StdoutPipe()
 	if err != nil {

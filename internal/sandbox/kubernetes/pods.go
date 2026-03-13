@@ -66,7 +66,7 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 		corev1.EnvVar{Name: "PIP_TARGET", Value: "/trooper/.pip-packages"},
 		corev1.EnvVar{Name: "CARGO_HOME", Value: "/trooper/.cargo"},
 		corev1.EnvVar{Name: "GOPATH", Value: "/trooper/.go"},
-		corev1.EnvVar{Name: "PATH", Value: "/trooper/.npm-global/bin:/trooper/.pip-packages/bin:/trooper/.cargo/bin:/trooper/.go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
+		corev1.EnvVar{Name: "PATH", Value: "/trooper/.npm-global/bin:/trooper/.pip-packages/bin:/trooper/.cargo/bin:/trooper/.go/bin:/usr/local/go/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
 	)
 	// User/template env vars — skip keys already set by defaults above to
 	// avoid K8s "hides previous definition" warnings.
@@ -122,6 +122,146 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 		}
 	}
 
+	containers := []corev1.Container{
+		{
+			Name:            "sandbox",
+			Image:           imageName,
+			ImagePullPolicy: pullPolicy,
+			Command:         []string{"sleep", "infinity"},
+			WorkingDir:      workDir,
+			Env:             envVars,
+			Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:    cpuRequest,
+					corev1.ResourceMemory: memRequest,
+				},
+				Limits: corev1.ResourceList{
+					corev1.ResourceCPU:    cpuLimit,
+					corev1.ResourceMemory: memLimit,
+				},
+			},
+			SecurityContext: &corev1.SecurityContext{
+				RunAsNonRoot:             &falseVal,
+				ReadOnlyRootFilesystem:   boolPtr(true),
+				AllowPrivilegeEscalation: &falseVal,
+				Capabilities: &corev1.Capabilities{
+					Drop: []corev1.Capability{"ALL"},
+				},
+			},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "trooper", MountPath: workDir},
+				{Name: "tmp", MountPath: "/tmp"},
+				{Name: "run", MountPath: "/run"},
+			},
+		},
+	}
+
+	volumes := []corev1.Volume{
+		{
+			Name: "trooper",
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{
+					SizeLimit: &diskLimit,
+				},
+			},
+		},
+		{
+			Name: "tmp",
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{
+					SizeLimit: &tmpLimit,
+				},
+			},
+		},
+		{
+			Name: "run",
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{
+					SizeLimit: &runLimit,
+				},
+			},
+		},
+	}
+
+	// Browser sidecar — Chromium runs in a separate container sharing the
+	// pod's network namespace. The agent reaches it on localhost:<cdpPort>.
+	if sc := config.BrowserSidecar; sc != nil {
+		browserImage := sc.Image
+		if browserImage == "" {
+			browserImage = "everstacklabs/sandbox:browser"
+		}
+		cdpPort := sc.CDPPort
+		if cdpPort == 0 {
+			cdpPort = 9222
+		}
+		vncPort := sc.VNCPort
+		if vncPort == 0 {
+			vncPort = 6080
+		}
+		headless := "true"
+		if !sc.Headless {
+			headless = "false"
+		}
+
+		browserShmLimit := resource.MustParse("256Mi")
+		browserCPU := resource.MustParse("1000m")
+		browserCPUReq := resource.MustParse("500m")
+		browserMem := resource.MustParse("1Gi")
+		browserMemReq := resource.MustParse("512Mi")
+
+		browserTmpLimit := resource.MustParse("256Mi")
+
+		containers = append(containers, corev1.Container{
+			Name:            "browser",
+			Image:           browserImage,
+			ImagePullPolicy: pullPolicy,
+			Env: []corev1.EnvVar{
+				{Name: "BROWSER_HEADLESS", Value: headless},
+				{Name: "BROWSER_CDP_PORT", Value: fmt.Sprintf("%d", cdpPort)},
+				{Name: "BROWSER_VNC_PORT", Value: fmt.Sprintf("%d", vncPort)},
+				{Name: "HOME", Value: "/tmp/browser-home"},
+			},
+			Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:    browserCPUReq,
+					corev1.ResourceMemory: browserMemReq,
+				},
+				Limits: corev1.ResourceList{
+					corev1.ResourceCPU:    browserCPU,
+					corev1.ResourceMemory: browserMem,
+				},
+			},
+			SecurityContext: &corev1.SecurityContext{
+				RunAsNonRoot:             &falseVal,
+				AllowPrivilegeEscalation: &falseVal,
+			},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "browser-shm", MountPath: "/dev/shm"},
+				{Name: "browser-tmp", MountPath: "/tmp"},
+			},
+		})
+
+		// Chromium needs writable /dev/shm larger than the default 64MB
+		volumes = append(volumes, corev1.Volume{
+			Name: "browser-shm",
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{
+					Medium:    corev1.StorageMediumMemory,
+					SizeLimit: &browserShmLimit,
+				},
+			},
+		})
+		// Writable /tmp for Chromium profiles, crash dumps, and user data dir
+		volumes = append(volumes, corev1.Volume{
+			Name: "browser-tmp",
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{
+					SizeLimit: &browserTmpLimit,
+				},
+			},
+		})
+	}
+
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        name,
@@ -135,65 +275,8 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 			NodeSelector:       b.config.NodeSelector,
 			DNSPolicy:          dnsPolicy,
 			DNSConfig:          dnsConfig,
-			Containers: []corev1.Container{
-				{
-					Name:            "sandbox",
-					Image:           imageName,
-					ImagePullPolicy: pullPolicy,
-					Command:         []string{"sleep", "infinity"},
-					WorkingDir:      workDir,
-					Env:             envVars,
-					Resources: corev1.ResourceRequirements{
-						Requests: corev1.ResourceList{
-							corev1.ResourceCPU:    cpuRequest,
-							corev1.ResourceMemory: memRequest,
-						},
-						Limits: corev1.ResourceList{
-							corev1.ResourceCPU:    cpuLimit,
-							corev1.ResourceMemory: memLimit,
-						},
-					},
-					SecurityContext: &corev1.SecurityContext{
-						RunAsNonRoot:             &falseVal,
-						ReadOnlyRootFilesystem:   boolPtr(true),
-						AllowPrivilegeEscalation: &falseVal,
-						Capabilities: &corev1.Capabilities{
-							Drop: []corev1.Capability{"ALL"},
-						},
-					},
-					VolumeMounts: []corev1.VolumeMount{
-						{Name: "trooper", MountPath: workDir},
-						{Name: "tmp", MountPath: "/tmp"},
-						{Name: "run", MountPath: "/run"},
-					},
-				},
-			},
-			Volumes: []corev1.Volume{
-				{
-					Name: "trooper",
-					VolumeSource: corev1.VolumeSource{
-						EmptyDir: &corev1.EmptyDirVolumeSource{
-							SizeLimit: &diskLimit,
-						},
-					},
-				},
-				{
-					Name: "tmp",
-					VolumeSource: corev1.VolumeSource{
-						EmptyDir: &corev1.EmptyDirVolumeSource{
-							SizeLimit: &tmpLimit,
-						},
-					},
-				},
-				{
-					Name: "run",
-					VolumeSource: corev1.VolumeSource{
-						EmptyDir: &corev1.EmptyDirVolumeSource{
-							SizeLimit: &runLimit,
-						},
-					},
-				},
-			},
+			Containers:         containers,
+			Volumes:            volumes,
 		},
 	}
 

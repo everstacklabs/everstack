@@ -35,6 +35,8 @@ func NewDefaultPolicy() *Policy {
 			"/everstack.gateway.v1.GatewayService/GetTrialStatus", // Needed by activation guard to check trial mode
 			"/everstack.gateway.v1.GatewayService/ActivationCallback",
 			"/everstack.gateway.v1.GatewayService/SubscriptionStatusCallback",
+			"/everstack.gateway.v1.GatewayService/GetPlans",                   // Billing page needs plan list for upgrade
+			"/everstack.gateway.v1.GatewayService/StoreUpgradeCallbackSecret", // Upgrade flow requires storing callback secret before redirect
 
 			// REST equivalents (grpc-gateway)
 			"/v1/gateway/instance/activate",

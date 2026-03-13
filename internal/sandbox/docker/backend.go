@@ -390,6 +390,22 @@ func (b *DockerBackend) resolveContainerNetworkMode(ctx context.Context, request
 	return networkNames[0]
 }
 
+// isContainerGone returns true if the error indicates the Docker container
+// has been removed or is not running. This is used to distinguish between
+// transient errors (retryable) and permanent sandbox death (needs recreation).
+func isContainerGone(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "no such container") ||
+		strings.Contains(msg, "is not running") ||
+		strings.Contains(msg, "container not found") ||
+		strings.Contains(msg, "is restarting") ||
+		strings.Contains(msg, "removal of container") ||
+		strings.Contains(msg, "is dead")
+}
+
 // Exec runs a command inside the running container.
 func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	start := time.Now()
@@ -424,11 +440,17 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 
 	execResp, err := b.client.ContainerExecCreate(execCtx, id, execConfig)
 	if err != nil {
+		if isContainerGone(err) {
+			return nil, fmt.Errorf("%w: %v", sandbox.ErrSandboxNotRunning, err)
+		}
 		return nil, fmt.Errorf("failed to create exec: %w", err)
 	}
 
 	attachResp, err := b.client.ContainerExecAttach(execCtx, execResp.ID, container.ExecAttachOptions{})
 	if err != nil {
+		if isContainerGone(err) {
+			return nil, fmt.Errorf("%w: %v", sandbox.ErrSandboxNotRunning, err)
+		}
 		return nil, fmt.Errorf("failed to attach exec: %w", err)
 	}
 
@@ -528,11 +550,17 @@ func (b *DockerBackend) WriteFile(ctx context.Context, id string, path string, c
 
 	execResp, err := b.client.ContainerExecCreate(ctx, id, execConfig)
 	if err != nil {
+		if isContainerGone(err) {
+			return fmt.Errorf("%w: %v", sandbox.ErrSandboxNotRunning, err)
+		}
 		return fmt.Errorf("failed to create exec: %w", err)
 	}
 
 	attachResp, err := b.client.ContainerExecAttach(ctx, execResp.ID, container.ExecAttachOptions{})
 	if err != nil {
+		if isContainerGone(err) {
+			return fmt.Errorf("%w: %v", sandbox.ErrSandboxNotRunning, err)
+		}
 		return fmt.Errorf("failed to attach exec: %w", err)
 	}
 	defer attachResp.Close()
@@ -543,6 +571,9 @@ func (b *DockerBackend) WriteFile(ctx context.Context, id string, path string, c
 	// Check exit code
 	inspectResp, err := b.client.ContainerExecInspect(ctx, execResp.ID)
 	if err != nil {
+		if isContainerGone(err) {
+			return fmt.Errorf("%w: %v", sandbox.ErrSandboxNotRunning, err)
+		}
 		return fmt.Errorf("failed to inspect exec: %w", err)
 	}
 	if inspectResp.ExitCode != 0 {
@@ -1092,6 +1123,9 @@ func (b *DockerBackend) ExposePort(ctx context.Context, id string, port int, pro
 	// Inspect container to get its bridge IP
 	inspect, err := b.client.ContainerInspect(ctx, id)
 	if err != nil {
+		if isContainerGone(err) {
+			return 0, fmt.Errorf("failed to inspect container: %w", sandbox.ErrSandboxNotRunning)
+		}
 		return 0, fmt.Errorf("failed to inspect container: %w", err)
 	}
 

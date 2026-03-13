@@ -102,12 +102,121 @@ var builtinGatewayAlerts = []BuiltinRule{
 	},
 }
 
+// builtinOutcomeAlerts are agent-outcome-level built-in rules that query
+// the otel_trace_scores table (populated by the auto-scoring pipeline).
+// Metric format: score.<aggregation>.<score_name>
+var builtinOutcomeAlerts = []BuiltinRule{
+	{
+		Key:             "low_task_completion",
+		Name:            "Low Task Completion Rate",
+		Description:     "Agent turns are failing to complete naturally (hitting limits or stalling)",
+		Category:        "performance",
+		Severity:        "warning",
+		Metric:          "score.rate_true.task_completion.finished",
+		Operator:        "<",
+		Threshold:       0.7,
+		DurationSeconds: 600,
+	},
+	{
+		Key:             "high_tool_failure",
+		Name:            "High Tool Failure Rate",
+		Description:     "Agent tool calls are failing at an elevated rate",
+		Category:        "performance",
+		Severity:        "warning",
+		Metric:          "score.avg.tool_quality.success_rate",
+		Operator:        "<",
+		Threshold:       0.8,
+		DurationSeconds: 600,
+	},
+	{
+		Key:             "agent_looping",
+		Name:            "Agent Looping Detected",
+		Description:     "Agent is repeatedly making identical tool calls (stuck in a loop)",
+		Category:        "performance",
+		Severity:        "critical",
+		Metric:          "score.rate_true.loop_health.looping",
+		Operator:        ">",
+		Threshold:       0.1,
+		DurationSeconds: 300,
+	},
+	{
+		Key:             "agent_stalling",
+		Name:            "Agent Stalling",
+		Description:     "Agent turns are ending due to timeouts or max iteration limits",
+		Category:        "performance",
+		Severity:        "warning",
+		Metric:          "score.rate_true.loop_health.stalled",
+		Operator:        ">",
+		Threshold:       0.2,
+		DurationSeconds: 600,
+	},
+	{
+		Key:             "policy_violations",
+		Name:            "Policy Compliance Violations",
+		Description:     "Agent output is failing policy compliance checks (PII, blocked content)",
+		Category:        "custom",
+		Severity:        "critical",
+		Metric:          "score.rate_false.policy.compliant",
+		Operator:        ">",
+		Threshold:       0.05,
+		DurationSeconds: 300,
+	},
+	{
+		Key:             "low_iteration_efficiency",
+		Name:            "Low Iteration Efficiency",
+		Description:     "Agent is wasting iterations on retries and errors",
+		Category:        "performance",
+		Severity:        "warning",
+		Metric:          "score.avg.task_completion.efficiency",
+		Operator:        "<",
+		Threshold:       0.6,
+		DurationSeconds: 900,
+	},
+	{
+		Key:             "sandbox_failures",
+		Name:            "Sandbox Execution Failures",
+		Description:     "Sandbox tool executions are failing at an elevated rate",
+		Category:        "performance",
+		Severity:        "warning",
+		Metric:          "score.avg.sandbox_hygiene.exit_code_rate",
+		Operator:        "<",
+		Threshold:       0.7,
+		DurationSeconds: 600,
+	},
+}
+
+// builtinRegressionAlerts are eval regression alerts, fired by the eval runner
+// when a completed run's scores drop below its baseline.
+var builtinRegressionAlerts = []BuiltinRule{
+	{
+		Key:             "eval_regression",
+		Name:            "Eval Score Regression",
+		Description:     "An evaluation run's scores have regressed compared to the baseline",
+		Category:        "regression",
+		Severity:        "warning",
+		Metric:          "eval.regression",
+		Operator:        ">",
+		Threshold:       0,
+		DurationSeconds: 0,
+	},
+}
+
+// AllBuiltinRules returns gateway-level, outcome-level, and regression built-in rules.
+func AllBuiltinRules() []BuiltinRule {
+	all := make([]BuiltinRule, 0, len(builtinGatewayAlerts)+len(builtinOutcomeAlerts)+len(builtinRegressionAlerts))
+	all = append(all, builtinGatewayAlerts...)
+	all = append(all, builtinOutcomeAlerts...)
+	all = append(all, builtinRegressionAlerts...)
+	return all
+}
+
 // SeedBuiltinRules inserts built-in rules for a tenant, skipping any that
-// already exist (matched by builtin_key).
+// already exist (matched by builtin_key). Seeds both gateway-level and
+// outcome-level alert rules.
 func SeedBuiltinRules(ctx context.Context, store AlertStore, tenantID string) (int32, error) {
 	var seeded int32
 
-	for _, b := range builtinGatewayAlerts {
+	for _, b := range AllBuiltinRules() {
 		existing, err := store.GetAlertRuleByBuiltinKey(ctx, tenantID, b.Key)
 		if err != nil {
 			return seeded, err

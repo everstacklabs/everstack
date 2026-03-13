@@ -25,6 +25,7 @@ import (
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
+	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
@@ -96,6 +97,12 @@ type Server struct {
 
 	// Trooper manager (may be nil if trooper feature is disabled)
 	trooperMgr *trooper.Manager
+
+	// Phase 5: Cross-agent message bus (may be nil if not configured)
+	messageBus *agentrt.AgentMessageBus
+
+	// Auto-scoring pipeline for outcome observability (may be nil)
+	scoreRecorder autoscorer.ScoreRecorder
 }
 
 // GrpcServer wraps Server for classic gRPC compatibility.
@@ -202,6 +209,12 @@ func (s *Server) SetPortExposureConfig(baseDomain string, tlsEnabled bool, liste
 	s.portExposureBaseDomain = baseDomain
 	s.portExposureTLSEnabled = tlsEnabled
 	s.portExposureListenPort = listenPort
+}
+
+// SetScoreRecorder wires the ClickHouse score recorder for auto-scoring.
+// When set, every agent turn is automatically scored by heuristic scorers.
+func (s *Server) SetScoreRecorder(recorder autoscorer.ScoreRecorder) {
+	s.scoreRecorder = recorder
 }
 
 // injectPortExposureDomain ensures the port-exposure base domain is included

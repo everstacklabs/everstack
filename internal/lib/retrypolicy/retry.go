@@ -35,7 +35,9 @@ func IsRetryable(err error) bool {
 		strings.Contains(strings.ToLower(msg), "temporar") ||
 		strings.Contains(strings.ToLower(msg), "rate limit") ||
 		strings.Contains(strings.ToLower(msg), "too many requests") ||
-		strings.Contains(strings.ToLower(msg), "unavailable") {
+		strings.Contains(strings.ToLower(msg), "unavailable") ||
+		strings.Contains(strings.ToLower(msg), "overloaded") ||
+		strings.Contains(strings.ToLower(msg), "529") {
 		return true
 	}
 	return false
@@ -55,7 +57,9 @@ func IsRateLimitError(err error) bool {
 	return strings.Contains(msg, "rate limit") ||
 		strings.Contains(msg, "rate_limit") ||
 		strings.Contains(msg, "too many requests") ||
-		strings.Contains(msg, "429")
+		strings.Contains(msg, "429") ||
+		strings.Contains(msg, "overloaded") ||
+		strings.Contains(msg, "529")
 }
 
 // IsAuthenticationError returns true if the error is an authentication/authorization failure.

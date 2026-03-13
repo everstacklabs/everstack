@@ -192,6 +192,62 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	); err != nil {
 		return err
 	}
+	if err := pm.bus.Subscribe(
+		"agent-provisioning-projection",
+		"agent.provisioning",
+		"agents",
+		pm.handleAgentUpdated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"agent-sleeping-projection",
+		"agent.sleeping",
+		"agents",
+		pm.handleAgentUpdated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"agent-waking-projection",
+		"agent.waking",
+		"agents",
+		pm.handleAgentUpdated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"agent-link-created-projection",
+		"agent.link.created",
+		"agents",
+		pm.handleAgentLinkCreated,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"agent-link-deleted-projection",
+		"agent.link.deleted",
+		"agents",
+		pm.handleAgentLinkDeleted,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"agent-channel-bound-projection",
+		"agent.channel.bound",
+		"agents",
+		pm.handleAgentChannelBound,
+	); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe(
+		"agent-channel-unbound-projection",
+		"agent.channel.unbound",
+		"agents",
+		pm.handleAgentChannelUnbound,
+	); err != nil {
+		return err
+	}
 
 	// Agent session projections
 	if err := pm.bus.Subscribe(
@@ -1159,12 +1215,32 @@ func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event
 		}
 	}
 
+	// Marshal JSONB fields for sandbox and worker config
+	envVarsJSON, _ := json.Marshal(payload["sandbox_env_vars"])
+	if payload["sandbox_env_vars"] == nil {
+		envVarsJSON = []byte("{}")
+	}
+	workerPoolJSON, _ := json.Marshal(payload["worker_pool_config"])
+	if payload["worker_pool_config"] == nil {
+		workerPoolJSON = []byte("{}")
+	}
+
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO agent_definitions (
 			id, tenant_id, name, description, model, system_prompt, tools, config,
 			max_turns, max_tool_calls_per_turn, mode, max_steps, task_permission_mode,
-			hidden, color, working_directory, mention_alias, enabled, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::timestamptz, $20::timestamptz)
+			hidden, color, working_directory, mention_alias, enabled,
+			lifecycle_mode, lifecycle_status, icon,
+			soul_md, identity_md, user_md, role_md,
+			sandbox_image, sandbox_cpu_limit, sandbox_memory_mb, sandbox_disk_mb,
+			sandbox_timeout_seconds, sandbox_network_mode, sandbox_allowed_hosts,
+			sandbox_env_vars, sandbox_ssh_enabled, sandbox_git_repo_url, sandbox_git_branch,
+			db_sqlite_path, db_lancedb_path, db_redb_path,
+			max_concurrent_workers, worker_pool_config,
+			created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+		          $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34,
+		          $35, $36, $37, $38, $39, $40, $41, $42::timestamptz, $43::timestamptz)
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, model=EXCLUDED.model,
 			system_prompt=EXCLUDED.system_prompt, tools=EXCLUDED.tools, config=EXCLUDED.config,
@@ -1172,14 +1248,34 @@ func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event
 			mode=EXCLUDED.mode, max_steps=EXCLUDED.max_steps,
 			task_permission_mode=EXCLUDED.task_permission_mode, hidden=EXCLUDED.hidden,
 			color=EXCLUDED.color, working_directory=EXCLUDED.working_directory,
-			mention_alias=EXCLUDED.mention_alias,
-			enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at
+			mention_alias=EXCLUDED.mention_alias, enabled=EXCLUDED.enabled,
+			lifecycle_mode=EXCLUDED.lifecycle_mode, lifecycle_status=EXCLUDED.lifecycle_status,
+			icon=EXCLUDED.icon, soul_md=EXCLUDED.soul_md, identity_md=EXCLUDED.identity_md,
+			user_md=EXCLUDED.user_md, role_md=EXCLUDED.role_md,
+			sandbox_image=EXCLUDED.sandbox_image, sandbox_cpu_limit=EXCLUDED.sandbox_cpu_limit,
+			sandbox_memory_mb=EXCLUDED.sandbox_memory_mb, sandbox_disk_mb=EXCLUDED.sandbox_disk_mb,
+			sandbox_timeout_seconds=EXCLUDED.sandbox_timeout_seconds,
+			sandbox_network_mode=EXCLUDED.sandbox_network_mode,
+			sandbox_allowed_hosts=EXCLUDED.sandbox_allowed_hosts,
+			sandbox_env_vars=EXCLUDED.sandbox_env_vars, sandbox_ssh_enabled=EXCLUDED.sandbox_ssh_enabled,
+			sandbox_git_repo_url=EXCLUDED.sandbox_git_repo_url, sandbox_git_branch=EXCLUDED.sandbox_git_branch,
+			db_sqlite_path=EXCLUDED.db_sqlite_path, db_lancedb_path=EXCLUDED.db_lancedb_path,
+			db_redb_path=EXCLUDED.db_redb_path, max_concurrent_workers=EXCLUDED.max_concurrent_workers,
+			worker_pool_config=EXCLUDED.worker_pool_config, updated_at=EXCLUDED.updated_at
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payload["description"],
 		payload["model"], payload["system_prompt"], tools, configJSON,
 		payload["max_turns"], payload["max_tool_calls_per_turn"], payload["mode"], payload["max_steps"],
 		payload["task_permission_mode"], payload["hidden"], payload["color"], payload["working_directory"],
-		payload["mention_alias"], payload["enabled"], payload["created_at"], payload["updated_at"],
+		payload["mention_alias"], payload["enabled"],
+		payload["lifecycle_mode"], payload["lifecycle_status"], payload["icon"],
+		payload["soul_md"], payload["identity_md"], payload["user_md"], payload["role_md"],
+		payload["sandbox_image"], payload["sandbox_cpu_limit"], payload["sandbox_memory_mb"], payload["sandbox_disk_mb"],
+		payload["sandbox_timeout_seconds"], payload["sandbox_network_mode"], payload["sandbox_allowed_hosts"],
+		envVarsJSON, payload["sandbox_ssh_enabled"], payload["sandbox_git_repo_url"], payload["sandbox_git_branch"],
+		payload["db_sqlite_path"], payload["db_lancedb_path"], payload["db_redb_path"],
+		payload["max_concurrent_workers"], workerPoolJSON,
+		payload["created_at"], payload["updated_at"],
 	)
 	return err
 }
@@ -1256,6 +1352,123 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 		args = append(args, enabled)
 		argIndex++
 	}
+	if v, ok := payload["lifecycle_mode"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("lifecycle_mode = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["lifecycle_status"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("lifecycle_status = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["icon"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("icon = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["soul_md"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("soul_md = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["identity_md"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("identity_md = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["user_md"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("user_md = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["role_md"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("role_md = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_image"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_image = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_cpu_limit"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_cpu_limit = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_memory_mb"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_memory_mb = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_disk_mb"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_disk_mb = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_timeout_seconds"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_timeout_seconds = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_network_mode"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_network_mode = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_allowed_hosts"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_allowed_hosts = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_env_vars"]; ok {
+		envJSON, _ := json.Marshal(v)
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_env_vars = $%d", argIndex))
+		args = append(args, envJSON)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_ssh_enabled"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_ssh_enabled = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_git_repo_url"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_git_repo_url = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_git_branch"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_git_branch = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["db_sqlite_path"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("db_sqlite_path = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["db_lancedb_path"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("db_lancedb_path = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["db_redb_path"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("db_redb_path = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["max_concurrent_workers"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("max_concurrent_workers = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["worker_pool_config"]; ok {
+		wpJSON, _ := json.Marshal(v)
+		setClauses = append(setClauses, fmt.Sprintf("worker_pool_config = $%d", argIndex))
+		args = append(args, wpJSON)
+		argIndex++
+	}
 
 	query := fmt.Sprintf("UPDATE agent_definitions SET %s WHERE id = $1",
 		joinStrings(setClauses, ", "))
@@ -1293,6 +1506,71 @@ func (pm *ProjectionManager) handleAgentDeleted(ctx context.Context, event Event
 		SET deleted_at = $2::timestamptz, enabled = FALSE, updated_at = $2::timestamptz
 		WHERE id = $1 AND deleted_at IS NULL
 	`, payload["id"], payload["deleted_at"])
+	return err
+}
+
+func (pm *ProjectionManager) handleAgentLinkCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.link.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+	configJSON, _ := json.Marshal(payload["config"])
+	if payload["config"] == nil {
+		configJSON = []byte("{}")
+	}
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO agent_links (id, tenant_id, source_agent_id, target_type, target_id, target_name, link_type, protocol, status, config, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz, $12::timestamptz)
+		ON CONFLICT (id) DO NOTHING
+	`, payload["id"], payload["tenant_id"], payload["source_agent_id"], payload["target_type"],
+		payload["target_id"], payload["target_name"], payload["link_type"], payload["protocol"],
+		payload["status"], configJSON, payload["created_at"], payload["updated_at"])
+	return err
+}
+
+func (pm *ProjectionManager) handleAgentLinkDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.link.deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+	_, err := pm.db.ExecContext(ctx, `DELETE FROM agent_links WHERE id = $1`, payload["link_id"])
+	return err
+}
+
+func (pm *ProjectionManager) handleAgentChannelBound(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.channel.bound: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO agent_channel_bindings (id, tenant_id, agent_id, channel_config_id, enabled, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
+		ON CONFLICT (agent_id, channel_config_id) DO NOTHING
+	`, payload["id"], payload["tenant_id"], payload["agent_id"], payload["channel_config_id"],
+		payload["enabled"], payload["created_at"])
+	return err
+}
+
+func (pm *ProjectionManager) handleAgentChannelUnbound(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal agent.channel.unbound: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+	_, err := pm.db.ExecContext(ctx, `
+		DELETE FROM agent_channel_bindings WHERE agent_id = $1 AND channel_config_id = $2
+	`, payload["agent_id"], payload["channel_config_id"])
 	return err
 }
 
@@ -1436,7 +1714,8 @@ func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event
 			prompt_tokens, completion_tokens, total_tokens, latency_ms, error, created_at, completed_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz, $14::timestamptz)
 		ON CONFLICT (session_id, turn_number) DO UPDATE SET
-			status=EXCLUDED.status, assistant_output=EXCLUDED.assistant_output, tool_calls=EXCLUDED.tool_calls,
+			status=EXCLUDED.status, user_input=EXCLUDED.user_input, assistant_output=EXCLUDED.assistant_output,
+			tool_calls=EXCLUDED.tool_calls,
 			prompt_tokens=EXCLUDED.prompt_tokens, completion_tokens=EXCLUDED.completion_tokens,
 			total_tokens=EXCLUDED.total_tokens, latency_ms=EXCLUDED.latency_ms, error=EXCLUDED.error,
 			completed_at=EXCLUDED.completed_at

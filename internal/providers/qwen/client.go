@@ -35,16 +35,45 @@ func (p *Provider) Name() string {
 	return "qwen"
 }
 
+// --- Wire types (OpenAI-compatible) ---
+
 type qwenMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string         `json:"role"`
+	Content    string         `json:"content,omitempty"`
+	ToolCalls  []qwenToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string         `json:"tool_call_id,omitempty"`
+}
+
+type qwenToolCall struct {
+	ID       string             `json:"id"`
+	Type     string             `json:"type"`
+	Function qwenToolCallFunc   `json:"function"`
+}
+
+type qwenToolCallFunc struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type qwenTool struct {
+	Type     string          `json:"type"`
+	Function qwenToolFuncDef `json:"function"`
+}
+
+type qwenToolFuncDef struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description,omitempty"`
+	Parameters  map[string]interface{} `json:"parameters,omitempty"`
 }
 
 type qwenChatReq struct {
-	Model       string        `json:"model"`
-	Messages    []qwenMessage `json:"messages"`
-	Temperature float64       `json:"temperature,omitempty"`
-	MaxTokens   int           `json:"max_tokens,omitempty"`
+	Model          string        `json:"model"`
+	Messages       []qwenMessage `json:"messages"`
+	Tools          []qwenTool    `json:"tools,omitempty"`
+	Temperature    float64       `json:"temperature,omitempty"`
+	MaxTokens      int           `json:"max_tokens,omitempty"`
+	EnableThinking *bool         `json:"enable_thinking,omitempty"`
+	Stream         bool          `json:"stream,omitempty"`
 }
 
 type qwenChatResp struct {
@@ -52,7 +81,8 @@ type qwenChatResp struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Message struct {
-			Content string `json:"content"`
+			Content   string         `json:"content"`
+			ToolCalls []qwenToolCall `json:"tool_calls,omitempty"`
 		} `json:"message"`
 	} `json:"choices"`
 	Usage struct {
@@ -62,25 +92,94 @@ type qwenChatResp struct {
 	} `json:"usage"`
 }
 
-func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	messages := make([]qwenMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
+// --- Message conversion ---
+
+func convertMessages(msgs []gw.Message) []qwenMessage {
+	out := make([]qwenMessage, 0, len(msgs))
+	for _, m := range msgs {
+		qm := qwenMessage{
+			Role: string(m.Role),
+		}
+
+		// Tool response message
+		if m.ToolCallID != "" {
+			qm.ToolCallID = m.ToolCallID
+			qm.Role = "tool"
+			for _, c := range m.Content {
+				if c.Type == "text" && c.Text != nil {
+					qm.Content = *c.Text
+					break
+				}
+			}
+			out = append(out, qm)
+			continue
+		}
+
+		// Assistant message with tool calls
+		if len(m.ToolCalls) > 0 {
+			for _, tc := range m.ToolCalls {
+				qm.ToolCalls = append(qm.ToolCalls, qwenToolCall{
+					ID:   tc.ID,
+					Type: tc.Type,
+					Function: qwenToolCallFunc{
+						Name:      tc.Function.Name,
+						Arguments: tc.Function.Arguments,
+					},
+				})
+			}
+			// Assistant messages with tool calls may also have text content
+			for _, c := range m.Content {
+				if c.Type == "text" && c.Text != nil {
+					qm.Content = *c.Text
+					break
+				}
+			}
+			out = append(out, qm)
+			continue
+		}
+
+		// Regular text message
 		for _, c := range m.Content {
 			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
+				qm.Content = *c.Text
 				break
 			}
 		}
-		messages = append(messages, qwenMessage{
-			Role:    string(m.Role),
-			Content: textContent,
+		out = append(out, qm)
+	}
+	return out
+}
+
+func convertTools(tools []gw.ToolDefinition) []qwenTool {
+	if len(tools) == 0 {
+		return nil
+	}
+	out := make([]qwenTool, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, qwenTool{
+			Type: t.Type,
+			Function: qwenToolFuncDef{
+				Name:        t.Function.Name,
+				Description: t.Function.Description,
+				Parameters:  t.Function.Parameters,
+			},
 		})
 	}
+	return out
+}
 
+// --- Chat (non-streaming) ---
+
+func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	// Qwen thinking models (qwen3-*) require enable_thinking to be explicitly
+	// set to false for non-streaming calls, otherwise the API returns
+	// "parameter.enable_thinking must be set to false for non-streaming calls".
+	thinkingDisabled := false
 	qwenReq := qwenChatReq{
-		Model:    req.Model,
-		Messages: messages,
+		Model:          req.Model,
+		Messages:       convertMessages(req.Messages),
+		Tools:          convertTools(req.Tools),
+		EnableThinking: &thinkingDisabled,
 	}
 
 	if req.Sampling.Temperature > 0 {
@@ -104,6 +203,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		"endpoint", p.cfg.BaseURL+"/chat/completions",
 		"model", req.Model,
 		"stream", false,
+		"tools", len(qwenReq.Tools),
 		"correlation_id", cid,
 	).Info("provider request issued")
 
@@ -127,13 +227,27 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 
 	var content string
+	var toolCalls []gw.ToolCall
 	if len(qwenResp.Choices) > 0 {
 		content = qwenResp.Choices[0].Message.Content
+		for _, tc := range qwenResp.Choices[0].Message.ToolCalls {
+			toolCalls = append(toolCalls, gw.ToolCall{
+				ID:   tc.ID,
+				Type: tc.Type,
+				Function: gw.ToolCallFunction{
+					Name:      tc.Function.Name,
+					Arguments: tc.Function.Arguments,
+				},
+			})
+		}
 	}
+
+	msg := gw.NewMessage(gw.RoleAssistant, gw.Text(content))
+	msg.ToolCalls = toolCalls
 
 	choice := gw.Choice{
 		Index:   0,
-		Message: gw.NewMessage(gw.RoleAssistant, gw.Text(content)),
+		Message: msg,
 	}
 
 	usage := gw.Usage{
@@ -145,32 +259,14 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	return gw.NewChatResponse(qwenResp.ID, qwenResp.Model, []gw.Choice{choice}, usage), nil
 }
 
-func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	messages := make([]qwenMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
-		for _, c := range m.Content {
-			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
-				break
-			}
-		}
-		messages = append(messages, qwenMessage{
-			Role:    string(m.Role),
-			Content: textContent,
-		})
-	}
+// --- Chat (streaming) ---
 
-	type streamReq struct {
-		qwenChatReq
-		Stream bool `json:"stream"`
-	}
-	qReq := streamReq{
-		qwenChatReq: qwenChatReq{
-			Model:    req.Model,
-			Messages: messages,
-		},
-		Stream: true,
+func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+	qReq := qwenChatReq{
+		Model:    req.Model,
+		Messages: convertMessages(req.Messages),
+		Tools:    convertTools(req.Tools),
+		Stream:   true,
 	}
 	if req.Sampling.Temperature > 0 {
 		qReq.Temperature = req.Sampling.Temperature
@@ -190,6 +286,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		"endpoint", p.cfg.BaseURL+"/chat/completions",
 		"model", req.Model,
 		"stream", true,
+		"tools", len(qReq.Tools),
 		"correlation_id", cid,
 	).Info("provider stream request issued")
 
@@ -206,6 +303,15 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("qwen stream error: %s", string(bodyBytes))
 	}
+
+	// Track in-flight tool calls being accumulated across chunks.
+	type pendingToolCall struct {
+		ID        string
+		Type      string
+		Name      string
+		Arguments strings.Builder
+	}
+	pendingCalls := make(map[int]*pendingToolCall)
 
 	reader := bufio.NewReader(resp.Body)
 	for {
@@ -229,7 +335,16 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				Choices []struct {
 					Index int `json:"index"`
 					Delta struct {
-						Content string `json:"content"`
+						Content   string `json:"content"`
+						ToolCalls []struct {
+							Index    int    `json:"index"`
+							ID       string `json:"id,omitempty"`
+							Type     string `json:"type,omitempty"`
+							Function struct {
+								Name      string `json:"name,omitempty"`
+								Arguments string `json:"arguments,omitempty"`
+							} `json:"function"`
+						} `json:"tool_calls,omitempty"`
 					} `json:"delta"`
 					FinishReason string `json:"finish_reason"`
 				} `json:"choices"`
@@ -254,7 +369,30 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					TotalTokens:      partial.Usage.TotalTokens,
 				}
 			}
+
 			for _, ch := range partial.Choices {
+				// Accumulate streaming tool call deltas
+				for _, tc := range ch.Delta.ToolCalls {
+					pc, exists := pendingCalls[tc.Index]
+					if !exists {
+						pc = &pendingToolCall{}
+						pendingCalls[tc.Index] = pc
+					}
+					if tc.ID != "" {
+						pc.ID = tc.ID
+					}
+					if tc.Type != "" {
+						pc.Type = tc.Type
+					}
+					if tc.Function.Name != "" {
+						pc.Name = tc.Function.Name
+					}
+					if tc.Function.Arguments != "" {
+						pc.Arguments.WriteString(tc.Function.Arguments)
+					}
+				}
+
+				// Emit text content chunks
 				if ch.Delta.Content != "" {
 					delta := gw.ChoiceDelta{
 						Index:        ch.Index,
@@ -263,7 +401,35 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					}
 					chunk.Choices = append(chunk.Choices, delta)
 				}
+
+				// When finish_reason is "tool_calls" or "stop" and we have pending calls,
+				// emit them as completed tool calls.
+				if ch.FinishReason != "" && len(pendingCalls) > 0 {
+					var toolCalls []gw.ToolCall
+					for _, pc := range pendingCalls {
+						toolCalls = append(toolCalls, gw.ToolCall{
+							ID:   pc.ID,
+							Type: pc.Type,
+							Function: gw.ToolCallFunction{
+								Name:      pc.Name,
+								Arguments: pc.Arguments.String(),
+							},
+						})
+					}
+
+					msg := gw.NewMessage(gw.RoleAssistant, gw.Text(""))
+					msg.ToolCalls = toolCalls
+
+					delta := gw.ChoiceDelta{
+						Index:        ch.Index,
+						Delta:        msg,
+						FinishReason: ch.FinishReason,
+					}
+					chunk.Choices = append(chunk.Choices, delta)
+					pendingCalls = make(map[int]*pendingToolCall)
+				}
 			}
+
 			if err := onChunk(chunk); err != nil {
 				return err
 			}
@@ -277,6 +443,8 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	}
 	return nil
 }
+
+// --- Embeddings ---
 
 func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
 	qwenReq := map[string]interface{}{
@@ -316,6 +484,8 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 
 	return gw.EmbeddingsResponse{Embedding: []float64{}}, nil
 }
+
+// --- Model support ---
 
 // qwenTTSModelPrefixes lists prefixes for DashScope-native TTS models that
 // should always be accepted by the Qwen provider regardless of the configured

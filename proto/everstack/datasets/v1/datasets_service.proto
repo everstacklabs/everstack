@@ -313,4 +313,75 @@ service EvalService {
       body: "*"
     };
   }
+
+  rpc SetBaseline(SetBaselineRequest) returns (SetBaselineResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Set an eval run as the baseline for regression detection"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/eval-runs/{eval_run_id}/baseline"
+      body: "*"
+    };
+  }
+
+  // --- Eval Schedules ---
+
+  rpc CreateEvalSchedule(CreateEvalScheduleRequest) returns (CreateEvalScheduleResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a new eval schedule"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/eval-schedules"
+      body: "*"
+    };
+  }
+
+  rpc GetEvalSchedule(GetEvalScheduleRequest) returns (GetEvalScheduleResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get eval schedule by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/eval-schedules/{id}"};
+  }
+
+  rpc ListEvalSchedules(ListEvalSchedulesRequest) returns (ListEvalSchedulesResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List eval schedules"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/eval-schedules"};
+  }
+
+  rpc UpdateEvalSchedule(UpdateEvalScheduleRequest) returns (UpdateEvalScheduleResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Update eval schedule"}
+      }
+    };
+    option (google.api.http) = {
+      patch: "/v1/eval-schedules/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteEvalSchedule(DeleteEvalScheduleRequest) returns (DeleteEvalScheduleResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete eval schedule"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/eval-schedules/{id}"};
+  }
 }

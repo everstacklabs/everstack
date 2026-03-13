@@ -67,9 +67,165 @@ func ParseSkillSpec(spec string) (*SkillSpec, error) {
 	return s, nil
 }
 
-// FetchSkills downloads the repo zipball from GitHub and extracts all SKILL.md files.
+// FetchSkills discovers SKILL.md files in a GitHub repo and fetches their contents.
+// Uses the Git Trees API to locate files without downloading the entire archive,
+// then fetches each SKILL.md individually via the Contents API.
+// Falls back to the zipball approach for repos where the tree API fails.
 // If spec.SkillName is set, only the matching skill is returned.
 func FetchSkills(ctx context.Context, spec SkillSpec) ([]SkillDefinition, error) {
+	skills, err := fetchSkillsViaTree(ctx, spec)
+	if err != nil {
+		// Fallback to zipball for private repos or API issues
+		skills, fallbackErr := fetchSkillsViaZipball(ctx, spec)
+		if fallbackErr != nil {
+			return nil, err // return original tree error
+		}
+		return skills, nil
+	}
+	return skills, nil
+}
+
+// fetchSkillsViaTree uses the GitHub Git Trees API (recursive) to find SKILL.md files,
+// then fetches each one individually. This avoids downloading the entire repo archive.
+func fetchSkillsViaTree(ctx context.Context, spec SkillSpec) ([]SkillDefinition, error) {
+	// Get the recursive tree for the default branch
+	treeURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/git/trees/HEAD?recursive=1", spec.Owner, spec.Repo)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, treeURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create tree request: %w", err)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "Everstack-Skills-Fetcher/1.0")
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch tree: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub tree API returned status %d", resp.StatusCode)
+	}
+
+	var tree struct {
+		Tree []struct {
+			Path string `json:"path"`
+			Type string `json:"type"`
+			Size int64  `json:"size"`
+		} `json:"tree"`
+		Truncated bool `json:"truncated"`
+	}
+	if err := decodeJSON(resp.Body, &tree); err != nil {
+		return nil, fmt.Errorf("failed to parse tree: %w", err)
+	}
+
+	// Find all SKILL.md files in the tree
+	type skillFile struct {
+		path      string
+		skillName string
+	}
+	var targets []skillFile
+	for _, entry := range tree.Tree {
+		if entry.Type != "blob" {
+			continue
+		}
+		base := path.Base(entry.Path)
+		if !strings.EqualFold(base, "SKILL.md") {
+			continue
+		}
+		if entry.Size > int64(maxSkillMDSize) {
+			continue
+		}
+
+		// Determine skill name from parent directory
+		dir := path.Dir(entry.Path)
+		skillName := path.Base(dir)
+		if skillName == "." || skillName == "" {
+			skillName = spec.Repo
+		}
+
+		// Filter by requested skill name
+		if spec.SkillName != "" && skillName != spec.SkillName {
+			continue
+		}
+
+		targets = append(targets, skillFile{path: entry.Path, skillName: skillName})
+	}
+
+	if len(targets) == 0 {
+		target := fmt.Sprintf("%s/%s", spec.Owner, spec.Repo)
+		if spec.SkillName != "" {
+			target += "/" + spec.SkillName
+		}
+		return nil, fmt.Errorf("no SKILL.md found in %s", target)
+	}
+
+	source := fmt.Sprintf("%s/%s", spec.Owner, spec.Repo)
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	var skills []SkillDefinition
+	for _, sf := range targets {
+		content, err := fetchFileContents(ctx, spec.Owner, spec.Repo, sf.path)
+		if err != nil {
+			continue
+		}
+
+		skillSource := source
+		if sf.skillName != spec.Repo {
+			skillSource = source + "/" + sf.skillName
+		}
+
+		def, err := parseSkillMD(content, skillSource)
+		if err != nil {
+			continue
+		}
+		if def.Name == "" {
+			def.Name = sf.skillName
+		}
+		def.InstalledAt = now
+
+		skills = append(skills, *def)
+	}
+
+	if len(skills) == 0 {
+		target := source
+		if spec.SkillName != "" {
+			target = source + "/" + spec.SkillName
+		}
+		return nil, fmt.Errorf("no valid SKILL.md found in %s", target)
+	}
+
+	return skills, nil
+}
+
+// fetchFileContents fetches a single file's raw content from GitHub.
+func fetchFileContents(ctx context.Context, owner, repo, filePath string) ([]byte, error) {
+	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/%s", owner, repo, filePath)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github.raw+json")
+	req.Header.Set("User-Agent", "Everstack-Skills-Fetcher/1.0")
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub contents API returned status %d for %s", resp.StatusCode, filePath)
+	}
+
+	return io.ReadAll(io.LimitReader(resp.Body, int64(maxSkillMDSize)))
+}
+
+// fetchSkillsViaZipball is the legacy approach that downloads the full repo archive.
+// Used as fallback when the tree API is unavailable (e.g. empty repos, API issues).
+func fetchSkillsViaZipball(ctx context.Context, spec SkillSpec) ([]SkillDefinition, error) {
 	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/zipball", spec.Owner, spec.Repo)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

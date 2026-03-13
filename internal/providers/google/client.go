@@ -38,14 +38,42 @@ func (p *Provider) Name() string {
 	return "gemini"
 }
 
-// Wire types for Google Gemini API
+// --- Wire types for Google Gemini API ---
+
+type geminiPart struct {
+	Text         string                  `json:"text,omitempty"`
+	FunctionCall *geminiFunctionCall     `json:"functionCall,omitempty"`
+	FunctionResp *geminiFunctionResponse `json:"functionResponse,omitempty"`
+}
+
+type geminiFunctionCall struct {
+	Name string                 `json:"name"`
+	Args map[string]interface{} `json:"args,omitempty"`
+}
+
+type geminiFunctionResponse struct {
+	Name     string                 `json:"name"`
+	Response map[string]interface{} `json:"response"`
+}
+
 type geminiContent struct {
-	Role  string                   `json:"role"`
-	Parts []map[string]interface{} `json:"parts"`
+	Role  string       `json:"role"`
+	Parts []geminiPart `json:"parts"`
+}
+
+type geminiToolDecl struct {
+	FunctionDeclarations []geminiFuncDecl `json:"functionDeclarations,omitempty"`
+}
+
+type geminiFuncDecl struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description,omitempty"`
+	Parameters  map[string]interface{} `json:"parameters,omitempty"`
 }
 
 type geminiChatReq struct {
 	Contents         []geminiContent        `json:"contents"`
+	Tools            []geminiToolDecl       `json:"tools,omitempty"`
 	GenerationConfig map[string]interface{} `json:"generationConfig,omitempty"`
 }
 
@@ -53,7 +81,8 @@ type geminiChatResp struct {
 	Candidates []struct {
 		Content struct {
 			Parts []struct {
-				Text string `json:"text"`
+				Text         string              `json:"text,omitempty"`
+				FunctionCall *geminiFunctionCall  `json:"functionCall,omitempty"`
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
@@ -62,27 +91,105 @@ type geminiChatResp struct {
 		CandidatesTokenCount      int `json:"candidatesTokenCount"`
 		TotalTokenCount           int `json:"totalTokenCount"`
 		CachedContentTokenCount   int `json:"cachedContentTokenCount,omitempty"`
-		ThoughtTokenCount         int `json:"thoughtTokenCount,omitempty"` // For reasoning models like Gemini 2.0 Flash Thinking
+		ThoughtTokenCount         int `json:"thoughtTokenCount,omitempty"`
 	} `json:"usageMetadata"`
 }
 
-// Chat sends a chat completion request to Google Gemini
-func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	contents := make([]geminiContent, 0, len(req.Messages))
-	for _, msg := range req.Messages {
+// --- Conversion helpers ---
+
+func convertMessages(msgs []gw.Message) []geminiContent {
+	out := make([]geminiContent, 0, len(msgs))
+	for _, m := range msgs {
+		role := convertRole(string(m.Role))
+
+		// Tool response messages
+		if m.ToolCallID != "" {
+			var textContent string
+			for _, c := range m.Content {
+				if c.Type == "text" && c.Text != nil {
+					textContent = *c.Text
+					break
+				}
+			}
+			// Parse tool call ID to extract function name (stored as "funcName" in our system)
+			// Gemini needs the function name, not an ID. We extract it from the content or use a fallback.
+			// The tool_call_id in our system is an opaque ID. We need the function name from context.
+			// For now, use the tool_call_id as a best-effort function name.
+			var respData map[string]interface{}
+			if err := json.Unmarshal([]byte(textContent), &respData); err != nil {
+				respData = map[string]interface{}{"result": textContent}
+			}
+			out = append(out, geminiContent{
+				Role: "function",
+				Parts: []geminiPart{{
+					FunctionResp: &geminiFunctionResponse{
+						Name:     m.ToolCallID, // Best-effort: may need mapping
+						Response: respData,
+					},
+				}},
+			})
+			continue
+		}
+
+		// Assistant message with tool calls
+		if len(m.ToolCalls) > 0 {
+			var parts []geminiPart
+			// Add text part if present
+			for _, c := range m.Content {
+				if c.Type == "text" && c.Text != nil && *c.Text != "" {
+					parts = append(parts, geminiPart{Text: *c.Text})
+					break
+				}
+			}
+			// Add function call parts
+			for _, tc := range m.ToolCalls {
+				var args map[string]interface{}
+				_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
+				parts = append(parts, geminiPart{
+					FunctionCall: &geminiFunctionCall{
+						Name: tc.Function.Name,
+						Args: args,
+					},
+				})
+			}
+			out = append(out, geminiContent{Role: role, Parts: parts})
+			continue
+		}
+
+		// Regular text message
 		var textContent string
-		for _, c := range msg.Content {
+		for _, c := range m.Content {
 			if c.Type == "text" && c.Text != nil {
 				textContent = *c.Text
 				break
 			}
 		}
-		contents = append(contents, geminiContent{
-			Role:  convertRole(string(msg.Role)),
-			Parts: []map[string]interface{}{{"text": textContent}},
+		out = append(out, geminiContent{
+			Role:  role,
+			Parts: []geminiPart{{Text: textContent}},
 		})
 	}
+	return out
+}
 
+func convertTools(tools []gw.ToolDefinition) []geminiToolDecl {
+	if len(tools) == 0 {
+		return nil
+	}
+	decls := make([]geminiFuncDecl, 0, len(tools))
+	for _, t := range tools {
+		decls = append(decls, geminiFuncDecl{
+			Name:        t.Function.Name,
+			Description: t.Function.Description,
+			Parameters:  t.Function.Parameters,
+		})
+	}
+	return []geminiToolDecl{{FunctionDeclarations: decls}}
+}
+
+// --- Chat (non-streaming) ---
+
+func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 	genConfig := make(map[string]interface{})
 	if req.Sampling.Temperature > 0 {
 		genConfig["temperature"] = req.Sampling.Temperature
@@ -92,7 +199,8 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 
 	geminiReq := geminiChatReq{
-		Contents:         contents,
+		Contents:         convertMessages(req.Messages),
+		Tools:            convertTools(req.Tools),
 		GenerationConfig: genConfig,
 	}
 
@@ -112,6 +220,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		"endpoint", url,
 		"model", req.Model,
 		"stream", false,
+		"tools", len(req.Tools),
 		"correlation_id", cid,
 	).Info("provider request issued")
 
@@ -135,14 +244,28 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 
 	var content string
-	if len(geminiResp.Candidates) > 0 && len(geminiResp.Candidates[0].Content.Parts) > 0 {
-		content = geminiResp.Candidates[0].Content.Parts[0].Text
+	var toolCalls []gw.ToolCall
+	if len(geminiResp.Candidates) > 0 {
+		for i, part := range geminiResp.Candidates[0].Content.Parts {
+			if part.Text != "" {
+				content += part.Text
+			}
+			if part.FunctionCall != nil {
+				argsJSON, _ := json.Marshal(part.FunctionCall.Args)
+				toolCalls = append(toolCalls, gw.ToolCall{
+					ID:   fmt.Sprintf("call_%d", i),
+					Type: "function",
+					Function: gw.ToolCallFunction{
+						Name:      part.FunctionCall.Name,
+						Arguments: string(argsJSON),
+					},
+				})
+			}
+		}
 	}
 
-	choice := gw.Choice{
-		Index:   0,
-		Message: gw.NewMessage(gw.RoleAssistant, gw.Text(content)),
-	}
+	msg := gw.NewMessage(gw.RoleAssistant, gw.Text(content))
+	msg.ToolCalls = toolCalls
 
 	usage := gw.Usage{
 		PromptTokens:     geminiResp.UsageMetadata.PromptTokenCount,
@@ -150,14 +273,12 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		TotalTokens:      geminiResp.UsageMetadata.TotalTokenCount,
 	}
 
-	// Parse Gemini-specific token details if available
 	if geminiResp.UsageMetadata.CachedContentTokenCount > 0 {
 		usage.PromptDetails = &gw.TokenDetails{
 			CachedTokens: geminiResp.UsageMetadata.CachedContentTokenCount,
 			TextTokens:   geminiResp.UsageMetadata.PromptTokenCount - geminiResp.UsageMetadata.CachedContentTokenCount,
 		}
 	}
-	// Track reasoning/thought tokens for Gemini 2.0 Flash Thinking models
 	if geminiResp.UsageMetadata.ThoughtTokenCount > 0 {
 		if usage.CompletionDetails == nil {
 			usage.CompletionDetails = &gw.TokenDetails{}
@@ -166,28 +287,12 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		usage.CompletionDetails.TextTokens = geminiResp.UsageMetadata.CandidatesTokenCount - geminiResp.UsageMetadata.ThoughtTokenCount
 	}
 
-	return gw.NewChatResponse(fmt.Sprintf("google-%d", time.Now().Unix()), req.Model, []gw.Choice{choice}, usage), nil
+	return gw.NewChatResponse(fmt.Sprintf("google-%d", time.Now().Unix()), req.Model, []gw.Choice{{Index: 0, Message: msg}}, usage), nil
 }
 
-// ChatStream implements streaming for Google Gemini.
-// Gemini's streamGenerateContent returns newline-delimited JSON objects,
-// each with the same structure as the non-streaming response but with partial content.
-func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	contents := make([]geminiContent, 0, len(req.Messages))
-	for _, msg := range req.Messages {
-		var textContent string
-		for _, c := range msg.Content {
-			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
-				break
-			}
-		}
-		contents = append(contents, geminiContent{
-			Role:  convertRole(string(msg.Role)),
-			Parts: []map[string]interface{}{{"text": textContent}},
-		})
-	}
+// --- Chat (streaming) ---
 
+func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
 	genConfig := make(map[string]interface{})
 	if req.Sampling.Temperature > 0 {
 		genConfig["temperature"] = req.Sampling.Temperature
@@ -197,7 +302,8 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	}
 
 	geminiReq := geminiChatReq{
-		Contents:         contents,
+		Contents:         convertMessages(req.Messages),
+		Tools:            convertTools(req.Tools),
 		GenerationConfig: genConfig,
 	}
 
@@ -214,6 +320,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		"endpoint", url,
 		"model", req.Model,
 		"stream", true,
+		"tools", len(req.Tools),
 		"correlation_id", cid,
 	).Info("provider stream request issued")
 
@@ -231,7 +338,6 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		return fmt.Errorf("google stream error: %s", string(bodyBytes))
 	}
 
-	// Gemini with alt=sse returns SSE-formatted events with "data:" prefix.
 	reader := bufio.NewReader(resp.Body)
 	chunkID := fmt.Sprintf("google-%d", time.Now().Unix())
 
@@ -255,25 +361,39 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				continue
 			}
 
-			// Extract text from candidates
-			var text string
-			if len(partial.Candidates) > 0 && len(partial.Candidates[0].Content.Parts) > 0 {
-				text = partial.Candidates[0].Content.Parts[0].Text
-			}
-			if text == "" {
-				if err != nil {
-					break
+			chunk := gw.NewChatChunk(chunkID, req.Model, nil)
+
+			if len(partial.Candidates) > 0 {
+				for i, part := range partial.Candidates[0].Content.Parts {
+					// Text content
+					if part.Text != "" {
+						chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
+							Index: 0,
+							Delta: gw.NewMessage(gw.RoleAssistant, gw.Text(part.Text)),
+						})
+					}
+					// Function call
+					if part.FunctionCall != nil {
+						argsJSON, _ := json.Marshal(part.FunctionCall.Args)
+						msg := gw.NewMessage(gw.RoleAssistant, gw.Text(""))
+						msg.ToolCalls = []gw.ToolCall{{
+							ID:   fmt.Sprintf("call_%d", i),
+							Type: "function",
+							Function: gw.ToolCallFunction{
+								Name:      part.FunctionCall.Name,
+								Arguments: string(argsJSON),
+							},
+						}}
+						chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
+							Index:        0,
+							Delta:        msg,
+							FinishReason: "tool_calls",
+						})
+					}
 				}
-				continue
 			}
 
-			delta := gw.ChoiceDelta{
-				Index: 0,
-				Delta: gw.NewMessage(gw.RoleAssistant, gw.Text(text)),
-			}
-			chunk := gw.NewChatChunk(chunkID, req.Model, []gw.ChoiceDelta{delta})
-
-			// Add usage from final chunk if available
+			// Add usage from chunk if available
 			if partial.UsageMetadata.TotalTokenCount > 0 {
 				chunk.Usage = &gw.Usage{
 					PromptTokens:     partial.UsageMetadata.PromptTokenCount,
@@ -292,8 +412,10 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				}
 			}
 
-			if err := onChunk(chunk); err != nil {
-				return err
+			if len(chunk.Choices) > 0 || chunk.Usage != nil {
+				if err := onChunk(chunk); err != nil {
+					return err
+				}
 			}
 		}
 		if err != nil {

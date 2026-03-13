@@ -1252,6 +1252,20 @@ func evalRunToProto(rm *datasetsquery.EvalRunReadModel) *datasetspb.EvalRun {
 		run.CompletedAt = utils.ParseTimestamp(rm.CompletedAt.String)
 	}
 
+	run.IsBaseline = rm.IsBaseline
+	if rm.BaselineRunID.Valid {
+		run.BaselineRunId = rm.BaselineRunID.String
+	}
+
+	if len(rm.RegressionResult) > 0 {
+		var m map[string]interface{}
+		if err := json.Unmarshal(rm.RegressionResult, &m); err == nil {
+			if s, err := structpb.NewStruct(m); err == nil {
+				run.RegressionResult = s
+			}
+		}
+	}
+
 	return run
 }
 

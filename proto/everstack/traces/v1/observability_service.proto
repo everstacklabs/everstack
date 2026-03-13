@@ -54,4 +54,20 @@ service ObservabilityService {
       get: "/v1/observability/users/{user_id}"
     };
   }
+
+  // GetOutcomeDashboard returns aggregated outcome KPIs from auto-scoring data
+  rpc GetOutcomeDashboard(GetOutcomeDashboardRequest) returns (GetOutcomeDashboardResponse) {
+    option (google.api.http) = {
+      post: "/v1/observability/outcomes/dashboard"
+      body: "*"
+    };
+  }
+
+  // GetOutcomeTimeSeries returns time-bucketed score data for trend charts
+  rpc GetOutcomeTimeSeries(GetOutcomeTimeSeriesRequest) returns (GetOutcomeTimeSeriesResponse) {
+    option (google.api.http) = {
+      post: "/v1/observability/outcomes/timeseries"
+      body: "*"
+    };
+  }
 }

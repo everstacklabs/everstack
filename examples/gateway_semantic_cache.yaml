@@ -162,16 +162,16 @@ gateway:
           default_alias: gpt-5.2-codex
         - provider: qwen
           model:
-            - qwen2.5-72b-instruct
             - qwen3-tts-vc
             - qwen3-tts-flash
             - qwen3-tts-vd
             - qwen3-tts-instruct-flash
+            - qwen3-8b
           api_key: "YOUR_VALUE"
           base_url: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
           max_tokens: 4096
           default: true
-          default_alias: qwen3-tts-flash
+          default_alias: qwen3-8b
     # Rate limiting
     rate_limit:
         enabled: true

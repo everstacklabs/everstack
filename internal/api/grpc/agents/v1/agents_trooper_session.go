@@ -1,3 +1,8 @@
+// Deprecated: This file contains the legacy Trooper session handlers.
+// All Trooper session endpoints are deprecated in favor of the unified Agent
+// session flow which handles persistent agents transparently via
+// lifecycle_mode detection. These handlers remain as shims during migration.
+// See runTurnStreamInternal in agents.go for the unified session handling.
 package v1
 
 import (
@@ -17,9 +22,11 @@ import (
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	agentskills "github.com/everstacklabs/everstack/internal/agents/skills"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
+	agentpolicy "github.com/everstacklabs/everstack/internal/agents/policy"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
@@ -29,7 +36,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// ─── Trooper Session Handlers ─────────────────────────────────────
+// ─── Trooper Session Handlers (DEPRECATED) ────────────────────────
 
 // handleCreateTrooperSessionStream creates a new trooper session and streams
 // SSE events back to the client. This is the REST equivalent of creating an
@@ -76,15 +83,14 @@ func (s *Server) handleCreateTrooperSessionStream(w http.ResponseWriter, r *http
 		return
 	}
 
-	// Load trooper
-	ws, err := s.loadTrooperWithRetry(ctx, sys, trooperID, tenantID)
+	// Load trooper (auto-wake if sleeping).
+	ws, err := s.ensureTrooperReadyForMessage(ctx, sys, trooperID, tenantID)
 	if err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":{"code":"not_found","message":"%s"}}`, err.Error()), http.StatusNotFound)
 		return
 	}
-
 	if ws.Status != "running" {
-		http.Error(w, `{"error":{"code":"failed_precondition","message":"trooper must be running to create a session"}}`, http.StatusPreconditionFailed)
+		http.Error(w, fmt.Sprintf(`{"error":{"code":"failed_precondition","message":"trooper is not ready (status=%s)"}}`, ws.Status), http.StatusPreconditionFailed)
 		return
 	}
 
@@ -265,15 +271,14 @@ func (s *Server) handleSteerTrooperSessionStream(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// Load trooper
-	ws, err := s.loadTrooperWithRetry(ctx, sys, trooperID, tenantID)
+	// Load trooper (auto-wake if sleeping).
+	ws, err := s.ensureTrooperReadyForMessage(ctx, sys, trooperID, tenantID)
 	if err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":{"code":"not_found","message":"%s"}}`, err.Error()), http.StatusNotFound)
 		return
 	}
-
 	if ws.Status != "running" {
-		http.Error(w, `{"error":{"code":"failed_precondition","message":"trooper must be running"}}`, http.StatusPreconditionFailed)
+		http.Error(w, fmt.Sprintf(`{"error":{"code":"failed_precondition","message":"trooper is not ready (status=%s)"}}`, ws.Status), http.StatusPreconditionFailed)
 		return
 	}
 
@@ -344,10 +349,20 @@ func (s *Server) handleSteerTrooperSessionStream(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Transition persistent agent back to idle when the turn ends.
+	setIdleOnTurnEnd := func() {
+		if s.db != nil && trooperID != "" {
+			s.db.ExecContext(context.Background(),
+				`UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND lifecycle_status = 'running'`,
+				trooperID)
+		}
+	}
+
 	// Stream events
 	for {
 		select {
 		case <-r.Context().Done():
+			setIdleOnTurnEnd()
 			return
 		case <-steerDoneCh:
 			for {
@@ -356,18 +371,22 @@ func (s *Server) handleSteerTrooperSessionStream(w http.ResponseWriter, r *http.
 					protoEvent := runtimeEventToProto(&event)
 					_ = sender.Send(protoEvent, event.Data)
 				default:
+					setIdleOnTurnEnd()
 					return
 				}
 			}
 		case event, chanOk := <-eventCh:
 			if !chanOk {
+				setIdleOnTurnEnd()
 				return
 			}
 			protoEvent := runtimeEventToProto(&event)
 			if err := sender.Send(protoEvent, event.Data); err != nil {
+				setIdleOnTurnEnd()
 				return
 			}
 			if event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError {
+				setIdleOnTurnEnd()
 				return
 			}
 		}
@@ -390,8 +409,8 @@ func (s *Server) runTrooperTurnInternal(
 	logger.WithFields("session_id", swt.Session.ID, "trooper_id", trooperID, "turns", len(swt.Turns)).
 		Info("runTrooperTurnInternal: starting")
 
-	// Load trooper
-	ws, err := s.loadTrooperWithRetry(ctx, sys, trooperID, tenantID)
+	// Load trooper (auto-wake if sleeping).
+	ws, err := s.ensureTrooperReadyForMessage(ctx, sys, trooperID, tenantID)
 	if err != nil {
 		logger.WithFields("trooper_id", trooperID).WithError(err).Error("runTrooperTurnInternal: trooper not found")
 		telemetry.RecordError(span, err)
@@ -402,7 +421,7 @@ func (s *Server) runTrooperTurnInternal(
 		Info("runTrooperTurnInternal: trooper loaded")
 
 	if ws.Status != "running" {
-		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("trooper must be running"))
+		err := connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("trooper is not ready (status=%s)", ws.Status))
 		telemetry.RecordError(span, err)
 		return err
 	}
@@ -473,9 +492,19 @@ func (s *Server) runTrooperTurnInternal(
 
 	logger.WithFields("session_id", swt.Session.ID).Info("runTrooperTurnInternal: streaming events")
 
+	// Transition persistent agent back to idle when the turn ends.
+	setIdleOnTurnEnd := func() {
+		if s.db != nil && trooperID != "" {
+			s.db.ExecContext(context.Background(),
+				`UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND lifecycle_status = 'running'`,
+				trooperID)
+		}
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
+			setIdleOnTurnEnd()
 			return nil
 		case <-doneCh:
 			// Runner finished — drain any remaining events in the channel
@@ -485,19 +514,23 @@ func (s *Server) runTrooperTurnInternal(
 					protoEvent := runtimeEventToProto(&event)
 					_ = stream.Send(protoEvent, event.Data)
 				default:
+					setIdleOnTurnEnd()
 					return nil
 				}
 			}
 		case event, ok := <-eventCh:
 			if !ok {
+				setIdleOnTurnEnd()
 				return nil
 			}
 			protoEvent := runtimeEventToProto(&event)
 			if err := stream.Send(protoEvent, event.Data); err != nil {
+				setIdleOnTurnEnd()
 				telemetry.RecordError(span, err)
 				return err
 			}
 			if event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError {
+				setIdleOnTurnEnd()
 				return nil
 			}
 		}
@@ -520,13 +553,13 @@ func (s *Server) CreateTrooperChannelSession(ctx context.Context, params channel
 		return "", nil, fmt.Errorf("agent session manager not initialized")
 	}
 
-	// Load trooper
-	ws, err := s.loadTrooperWithRetry(ctx, sys, params.TrooperID, params.TenantID)
+	// Load trooper (auto-wake if sleeping).
+	ws, err := s.ensureTrooperReadyForMessage(ctx, sys, params.TrooperID, params.TenantID)
 	if err != nil {
 		return "", nil, err
 	}
 	if ws.Status != "running" {
-		return "", nil, fmt.Errorf("trooper %s is not running (status=%s)", params.TrooperID, ws.Status)
+		return "", nil, fmt.Errorf("trooper %s is not ready (status=%s)", params.TrooperID, ws.Status)
 	}
 
 	// Create session via CQRS
@@ -710,11 +743,11 @@ func (s *Server) buildTrooperLoopInput(
 		loopInput.Tools = appendUnique(loopInput.Tools, "spawn_agent")
 
 		if spawnConfig.Async {
-			taskQueue := s.sessionMgr.GetOrCreateTaskQueue(sessionID, spawnConfig.MaxConcurrentTasks)
-			spawnHandler.TaskQueue = taskQueue
-			loopInput.TaskResultCh = taskQueue.ResultCh()
-			interceptor.RegisterHandler(&agenttools.CheckTaskHandler{TaskQueue: taskQueue})
-			loopInput.Tools = appendUnique(loopInput.Tools, "check_task")
+			jobQueue := s.sessionMgr.GetOrCreateJobQueue(sessionID, spawnConfig.MaxConcurrentJobs)
+			spawnHandler.JobQueue = jobQueue
+			loopInput.JobResultCh = jobQueue.ResultCh()
+			interceptor.RegisterHandler(&agenttools.CheckJobHandler{JobQueue: jobQueue})
+			loopInput.Tools = appendUnique(loopInput.Tools, "check_job")
 		}
 	}
 
@@ -722,6 +755,9 @@ func (s *Server) buildTrooperLoopInput(
 	if s.sandboxMgr != nil {
 		clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
 		s.injectPortExposureDomain(&clampedConfig)
+		// Attach browser sidecar if browser automation is enabled
+		browserCfg := sandbox.ParseBrowserConfig(agentConfig)
+		clampedConfig.BrowserSidecar = browserCfg.ToSidecarConfig()
 		sandboxCtx := &agenttools.SandboxSessionContext{
 			Manager:                 s.sandboxMgr,
 			SessionID:               "trp-" + ws.ID, // reuse provisioned sandbox
@@ -742,6 +778,19 @@ func (s *Server) buildTrooperLoopInput(
 		// Ensure sandbox tool names are in the tools list so the LLM sees them
 		for _, h := range handlers {
 			loopInput.Tools = appendUnique(loopInput.Tools, h.Name())
+		}
+
+		// Register browser automation handlers (requires sandbox)
+		browserConfig := sandbox.ParseBrowserConfig(agentConfig)
+		if browserConfig.Enabled {
+			browserCtx := &agenttools.BrowserSessionContext{
+				SandboxCtx: sandboxCtx,
+				Config:     browserConfig,
+			}
+			for _, h := range agenttools.NewBrowserHandlers(browserCtx) {
+				interceptor.RegisterHandler(h)
+			}
+			loopInput.Tools = appendUnique(loopInput.Tools, agenttools.BrowserToolNames()...)
 		}
 	}
 
@@ -807,6 +856,16 @@ func (s *Server) buildTrooperLoopInput(
 			})
 		}
 	}
+
+	// Wire auto-scoring pipeline
+	if s.scoreRecorder != nil {
+		loopInput.AutoScorer = autoscorer.DefaultPipeline(s.scoreRecorder, nil)
+	}
+
+	// Wire policy evaluator
+	userPolicies := agentpolicy.ParsePolicyConfig(agentConfig)
+	mergedPolicies := agentpolicy.MergeWithDefaults(userPolicies)
+	loopInput.PolicyEvaluator = agentpolicy.NewEvaluator(mergedPolicies)
 
 	// Augment system prompt with tool capabilities summary so the LLM knows what it can do
 	loopInput.SystemPrompt = augmentToolCapabilitiesPrompt(loopInput.SystemPrompt, loopInput.Tools)
@@ -928,6 +987,46 @@ func (s *Server) loadTrooperWithRetry(ctx context.Context, sys *cqrs.System, tro
 	return nil, fmt.Errorf("trooper not found (id=%s)", trooperID)
 }
 
+// ensureTrooperReadyForMessage ensures a trooper is running before processing
+// inbound UI/channel messages. If the trooper is sleeping, it triggers wake and
+// waits briefly for status to transition to running.
+func (s *Server) ensureTrooperReadyForMessage(ctx context.Context, sys *cqrs.System, trooperID, tenantID string) (*wsquery.TrooperReadModel, error) {
+	ws, err := s.loadTrooperWithRetry(ctx, sys, trooperID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if ws.Status == "running" {
+		return ws, nil
+	}
+
+	if ws.Status == "sleeping" && s.trooperMgr != nil {
+		if wakeErr := s.trooperMgr.Wake(ctx, trooperID); wakeErr != nil {
+			logger.WithFields("trooper_id", trooperID, "error", wakeErr.Error()).
+				Warn("trooper session: auto-wake failed")
+		}
+	}
+
+	// Poll read model briefly so callers can proceed without a second request.
+	for i := 0; i < 10; i++ {
+		select {
+		case <-ctx.Done():
+			return ws, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+
+		latest, loadErr := s.loadTrooperWithRetry(ctx, sys, trooperID, tenantID)
+		if loadErr != nil {
+			continue
+		}
+		ws = latest
+		if ws.Status == "running" {
+			return ws, nil
+		}
+	}
+
+	return ws, nil
+}
+
 func (s *Server) prepareAndLaunchTrooperSession(
 	ctx context.Context,
 	sessionID string,
@@ -956,6 +1055,7 @@ func (s *Server) prepareAndLaunchTrooperSession(
 			}
 			if result.sandboxCfg.Enabled && s.sandboxMgr != nil {
 				agenttools.WireSandboxEmitter(interceptor, emitter)
+				agenttools.WireBrowserEmitter(interceptor, emitter)
 			}
 			if handler, ok := interceptor.Handlers["web_search"]; ok {
 				if wsh, ok := handler.(*agenttools.WebSearchHandler); ok {
@@ -973,4 +1073,3 @@ func (s *Server) prepareAndLaunchTrooperSession(
 func (s *Server) launchTrooperSession(ctx context.Context, sessionID string, input *agentrt.LoopInput) error {
 	return s.sessionMgr.LaunchSession(ctx, sessionID, input)
 }
-

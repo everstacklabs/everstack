@@ -59,12 +59,12 @@ const (
 	EventPlanStart    EventType = "plan.start"
 	EventPlanComplete EventType = "plan.complete"
 
-	// Async task lifecycle events (Phase 1)
-	EventTaskEnqueued  EventType = "task.enqueued"
-	EventTaskStarted   EventType = "task.started"
-	EventTaskCompleted EventType = "task.completed"
-	EventTaskFailed    EventType = "task.failed"
-	EventTaskCancelled EventType = "task.cancelled"
+	// Async job lifecycle events (Phase 1)
+	EventJobEnqueued  EventType = "job.enqueued"
+	EventJobStarted   EventType = "job.started"
+	EventJobCompleted EventType = "job.completed"
+	EventJobFailed    EventType = "job.failed"
+	EventJobCancelled EventType = "job.cancelled"
 
 	// Fork lifecycle events (Phase 2)
 	EventForkStart     EventType = "fork.start"
@@ -86,6 +86,15 @@ const (
 	// Digest lifecycle events (Phase 4)
 	EventDigestRefreshed EventType = "digest.refreshed"
 	EventDigestFailed    EventType = "digest.failed"
+
+	// Browser automation lifecycle events
+	EventBrowserStart      EventType = "browser.start"
+	EventBrowserReady      EventType = "browser.ready"
+	EventBrowserNavigate   EventType = "browser.navigate"
+	EventBrowserScreenshot EventType = "browser.screenshot"
+	EventBrowserAction     EventType = "browser.action"
+	EventBrowserError      EventType = "browser.error"
+	EventBrowserClose      EventType = "browser.close"
 )
 
 // Event represents a single runtime lifecycle event.

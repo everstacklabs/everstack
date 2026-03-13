@@ -33,6 +33,11 @@ type RunnerOpts struct {
 	SandboxMgr  *sandbox.SandboxManager  // optional
 }
 
+// RegressionNotifier is called when a regression is detected after a run completes.
+type RegressionNotifier interface {
+	NotifyRegression(ctx context.Context, tenantID, runID string, result *RegressionResult)
+}
+
 type Runner struct {
 	db           *sqlx.DB
 	chConn       clickhouse.Conn
@@ -40,9 +45,16 @@ type Runner struct {
 
 	retriever      *EvalRetriever  // nil if no vector store
 	sandboxScorer  *SandboxScorer  // nil if no sandbox manager
+	regNotifier    RegressionNotifier // nil until set via SetRegressionNotifier
 
 	mu      sync.Mutex
 	running map[string]struct{}
+}
+
+// SetRegressionNotifier sets the notifier that fires alerts on regressions.
+// Called after alert system initialization (which happens after runner start).
+func (r *Runner) SetRegressionNotifier(n RegressionNotifier) {
+	r.regNotifier = n
 }
 
 type evalRunRow struct {
@@ -746,7 +758,32 @@ func (r *Runner) finalizeRun(ctx context.Context, runID string) error {
 		SET status = $2, completed_at = NOW(), updated_at = NOW()
 		WHERE id = $1 AND status != 'cancelled'
 	`, runID, finalStatus)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// Run regression detection against baseline (best-effort, don't fail the run)
+	if finalStatus == "completed" {
+		if regResult, regErr := CheckRegression(ctx, r.db, runID); regErr != nil {
+			logger.WithError(regErr).Warn("regression check failed for run ", runID)
+		} else if regResult != nil {
+			if storeErr := StoreRegressionResult(ctx, r.db, runID, regResult); storeErr != nil {
+				logger.WithError(storeErr).Warn("failed to store regression result for run ", runID)
+			}
+			if regResult.HasRegression {
+				logger.Warn("regression detected in eval run ", runID, " vs baseline ", regResult.BaselineRunID)
+				if r.regNotifier != nil {
+					// Fetch tenant ID for the alert
+					var tenantID string
+					if tErr := r.db.GetContext(ctx, &tenantID, `SELECT tenant_id FROM eval_runs WHERE id = $1`, runID); tErr == nil {
+						r.regNotifier.NotifyRegression(ctx, tenantID, runID, regResult)
+					}
+				}
+			}
+		}
+	}
+
+	return nil
 }
 
 func (r *Runner) getTrace(ctx context.Context, traceID string) (*query.TraceReadModel, error) {

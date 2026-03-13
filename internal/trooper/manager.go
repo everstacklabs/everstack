@@ -55,6 +55,7 @@ type ProvisionConfig struct {
 	SSHEnabled        bool
 	GitRepoURL        string
 	GitBranch         string
+	BrowserSidecar    *sandbox.BrowserSidecarConfig
 	Identity          IdentityFiles
 	Databases         DatabaseConfig
 }
@@ -85,14 +86,15 @@ func (m *Manager) Provision(ctx context.Context, cfg ProvisionConfig) (string, e
 		SSHEnabled:     cfg.SSHEnabled,
 		GitRepoURL:     cfg.GitRepoURL,
 		GitBranch:      cfg.GitBranch,
+		BrowserSidecar: cfg.BrowserSidecar,
 		Persistent:     true,
 		Name:           cfg.Name,
 		AgentID:        cfg.TrooperID,
 	}
 
-	// Use trooper ID as session ID for persistent trooper
+	// Use trooper ID as session ID and provision through the persistent trooper path.
 	sessionID := "trp-" + cfg.TrooperID
-	inst, err := m.sandboxMgr.GetOrCreate(ctx, sessionID, cfg.TenantID, sandboxCfg)
+	inst, err := m.sandboxMgr.GetOrCreateTrooper(ctx, cfg.TrooperID, sessionID, cfg.TenantID, sandboxCfg)
 	if err != nil {
 		return "", fmt.Errorf("failed to create trooper sandbox: %w", err)
 	}
@@ -114,7 +116,7 @@ func (m *Manager) Provision(ctx context.Context, cfg ProvisionConfig) (string, e
 	// Update trooper row with sandbox_id
 	if m.db != nil {
 		_, err := m.db.ExecContext(ctx, `
-			UPDATE troopers SET sandbox_id = $1, status = 'running', updated_at = NOW()
+			UPDATE troopers SET sandbox_id = $1, status = 'idle', updated_at = NOW()
 			WHERE id = $2
 		`, sandboxID, cfg.TrooperID)
 		if err != nil {
@@ -251,7 +253,7 @@ func (m *Manager) Wake(ctx context.Context, trooperID string) error {
 		}
 
 		_, _ = m.db.ExecContext(ctx, `
-			UPDATE troopers SET status = 'running', updated_at = NOW() WHERE id = $1
+			UPDATE troopers SET status = 'idle', updated_at = NOW() WHERE id = $1
 		`, trooperID)
 	}
 

@@ -893,9 +893,121 @@ service AgentsService {
     option (google.api.http) = {get: "/v1/agent-triggers/{trigger_id}/executions"};
   }
 
-  // ─── Troopers ─────────────────────────────────────────────────────
+  // ─── Agent Lifecycle (Persistent) ────────────────────────────────
+
+  rpc ProvisionAgent(ProvisionAgentRequest) returns (ProvisionAgentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Provision a persistent agent sandbox"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/{agent_id}/provision"
+      body: "*"
+    };
+  }
+
+  rpc SleepAgent(SleepAgentRequest) returns (SleepAgentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Put a persistent agent to sleep"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/{agent_id}/sleep"
+      body: "*"
+    };
+  }
+
+  rpc WakeAgent(WakeAgentRequest) returns (WakeAgentResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Wake a sleeping persistent agent"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/{agent_id}/wake"
+      body: "*"
+    };
+  }
+
+  // ─── Agent Links ───────────────────────────────────────────────────
+
+  rpc CreateAgentLink(CreateAgentLinkRequest) returns (CreateAgentLinkResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a link between agents"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/{source_agent_id}/links"
+      body: "*"
+    };
+  }
+
+  rpc ListAgentLinks(ListAgentLinksRequest) returns (ListAgentLinksResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List agent links"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/{agent_id}/links"};
+  }
+
+  rpc DeleteAgentLink(DeleteAgentLinkRequest) returns (DeleteAgentLinkResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete an agent link"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/agent-links/{link_id}"};
+  }
+
+  // ─── Agent Channel Bindings ────────────────────────────────────────
+
+  rpc BindAgentChannel(BindAgentChannelRequest) returns (BindAgentChannelResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Bind a channel to an agent"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/agents/{agent_id}/channels"
+      body: "*"
+    };
+  }
+
+  rpc UnbindAgentChannel(UnbindAgentChannelRequest) returns (UnbindAgentChannelResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Unbind a channel from an agent"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/agents/{agent_id}/channels/{channel_config_id}"};
+  }
+
+  rpc ListAgentChannelBindings(ListAgentChannelBindingsRequest) returns (ListAgentChannelBindingsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List channel bindings for an agent"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/agents/{agent_id}/channels"};
+  }
+
+  // ─── Troopers (DEPRECATED — use unified Agent API with lifecycle_mode=PERSISTENT) ───
 
   rpc CreateTrooper(CreateTrooperRequest) returns (CreateTrooperResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -909,6 +1021,7 @@ service AgentsService {
   }
 
   rpc GetTrooper(GetTrooperRequest) returns (GetTrooperResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -919,6 +1032,7 @@ service AgentsService {
   }
 
   rpc ListTroopers(ListTroopersRequest) returns (ListTroopersResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -929,6 +1043,7 @@ service AgentsService {
   }
 
   rpc UpdateTrooper(UpdateTrooperRequest) returns (UpdateTrooperResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -942,6 +1057,7 @@ service AgentsService {
   }
 
   rpc DeleteTrooper(DeleteTrooperRequest) returns (DeleteTrooperResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -952,6 +1068,7 @@ service AgentsService {
   }
 
   rpc ProvisionTrooper(ProvisionTrooperRequest) returns (ProvisionTrooperResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -965,6 +1082,7 @@ service AgentsService {
   }
 
   rpc SleepTrooper(SleepTrooperRequest) returns (SleepTrooperResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -978,6 +1096,7 @@ service AgentsService {
   }
 
   rpc WakeTrooper(WakeTrooperRequest) returns (WakeTrooperResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -991,6 +1110,7 @@ service AgentsService {
   }
 
   rpc CreateTrooperLink(CreateTrooperLinkRequest) returns (CreateTrooperLinkResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -1004,6 +1124,7 @@ service AgentsService {
   }
 
   rpc ListTrooperLinks(ListTrooperLinksRequest) returns (ListTrooperLinksResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -1014,6 +1135,7 @@ service AgentsService {
   }
 
   rpc DeleteTrooperLink(DeleteTrooperLinkRequest) returns (DeleteTrooperLinkResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -1024,6 +1146,7 @@ service AgentsService {
   }
 
   rpc BindChannelToTrooper(BindChannelToTrooperRequest) returns (BindChannelToTrooperResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -1037,6 +1160,7 @@ service AgentsService {
   }
 
   rpc UnbindChannelFromTrooper(UnbindChannelFromTrooperRequest) returns (UnbindChannelFromTrooperResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
@@ -1047,6 +1171,7 @@ service AgentsService {
   }
 
   rpc ListTrooperChannelBindings(ListTrooperChannelBindingsRequest) returns (ListTrooperChannelBindingsResponse) {
+    option deprecated = true;
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"

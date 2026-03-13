@@ -103,6 +103,18 @@ var defaultProviderMapping = &ProviderMapping{
 		// Deepseek
 		"deepseek-":    "deepseek",
 
+		// Qwen
+		"qwen":         "qwen",
+		"qwq-":         "qwen",
+		"qwen-vl-":     "qwen",
+
+		// MiniMax
+		"minimax-":     "minimax",
+
+		// Moonshot / Kimi
+		"kimi-":        "moonshot",
+		"moonshot-":    "moonshot",
+
 		// Groq
 		"groq/":        "groq",
 

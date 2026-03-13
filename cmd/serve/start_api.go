@@ -1270,10 +1270,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		agentsServer.SetSandboxManager(sandboxMgr)
 		// Wire trooper manager for trooper provisioning/lifecycle
 		agentsServer.SetTrooperManager(trooper.NewManager(sandboxMgr, agentsDB))
-		// Wire sandbox cleanup into session manager
+		// Wire sandbox cleanup and plan tier resolver into session manager
 		if mgr := agentsServer.GetSessionManager(); mgr != nil {
 			mgr.SetSandboxCleanup(sandboxMgr.Destroy)
 		}
+
 		// Wire sandbox HTTP handlers (pre-registered on router before /v1 middleware chain)
 		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
 		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
@@ -1639,6 +1640,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// ─── Eval Runner (started after memory + sandbox init) ──────────
+	var evalRunner *evalrunner.Runner
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		evalOpts := evalrunner.RunnerOpts{
 			DB:     initRes.Primary.RW,
@@ -1653,8 +1655,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if sandboxMgr != nil {
 			evalOpts.SandboxMgr = sandboxMgr
 		}
-		evalrunner.Start(ctx, evalOpts)
+		evalRunner = evalrunner.Start(ctx, evalOpts)
 		logger.Info("Eval runner started")
+
+		// Start eval scheduler for cron-based eval runs
+		evalrunner.StartScheduler(ctx, initRes.Primary.RW)
 	}
 
 	// ─── Channel Connectors (Discord, Slack, Telegram) ──────────────
@@ -1733,6 +1738,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithError(err).Warn("alerts: failed to register alerts service")
 		}
 		logger.Info("alerts: alerting system initialized")
+
+		// Wire regression detection → alert system
+		if evalRunner != nil {
+			regNotifier := evalrunner.NewAlertRegressionNotifier(alertStore, alertNotifier)
+			evalRunner.SetRegressionNotifier(regNotifier)
+			logger.Info("alerts: eval regression notifier wired")
+		}
 	}
 
 	// ─── Storage service (created early so voice + workflows can use it) ──
@@ -1890,7 +1902,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if err != nil {
 			logger.WithError(err).Warn("Failed to open ClickHouse for score recorder")
 		} else {
-			tracesServer.SetScoreRecorder(scores.NewRecorder(chScoreDB))
+			scoreRecorder := scores.NewRecorder(chScoreDB)
+			tracesServer.SetScoreRecorder(scoreRecorder)
+			// Wire auto-scoring into agent turns
+			agentsServer.SetScoreRecorder(scoreRecorder)
+			logger.Info("autoscorer: outcome scoring pipeline enabled for agent turns")
 		}
 	}
 	if err := apis.RegisterService(ctx, tracesServer); err != nil {

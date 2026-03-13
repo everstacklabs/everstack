@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
@@ -37,6 +39,10 @@ type SandboxSessionContext struct {
 	// is true, the sandbox is keyed by agent ID instead of session ID.
 	AgentID string
 
+	// LinkedSessionID, when non-empty, links this agent to an existing sandbox
+	// instead of creating a new one. The sandbox is identified by its session ID.
+	LinkedSessionID string
+
 	// Channel context — set when the session originates from a messaging
 	// platform. Used by the cron handler to configure channel notifications.
 	ChannelConfigID string
@@ -51,6 +57,54 @@ type SandboxSessionContext struct {
 
 	readyMetricMu      sync.Mutex
 	readyMetricEmitted bool
+}
+
+// recoverSandbox attempts to recover a sandbox that has died.
+// For persistent troopers, it revives the sandbox from its snapshot to
+// preserve /trooper state. For ephemeral sandboxes, it creates a fresh
+// container via ensureSandbox.
+func recoverSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.Instance, error) {
+	logger.WithFields(
+		"session_id", sctx.SessionID,
+		"agent_id", sctx.AgentID,
+		"persistent", sctx.Config.Persistent,
+	).Warn("sandbox_tools: sandbox died mid-session, attempting automatic recovery")
+
+	if sctx.Emitter != nil {
+		sctx.Emitter.Emit(agentrt.Event{
+			Type:      agentrt.EventSandboxError,
+			SessionID: sctx.SessionID,
+			Timestamp: time.Now(),
+			Error:     "sandbox not responding — recovering",
+		})
+	}
+
+	// For persistent troopers, use GetOrCreateTrooper which will attempt
+	// revive from snapshot first, preserving /trooper workspace state.
+	// We never do a bare "recreate from scratch" for persistent agents.
+	inst, err := ensureSandbox(ctx, sctx)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox recovery failed: %w", err)
+	}
+
+	logger.WithFields(
+		"session_id", sctx.SessionID,
+		"sandbox_id", inst.ID,
+		"persistent", sctx.Config.Persistent,
+	).Info("sandbox_tools: sandbox recovered successfully")
+
+	if sctx.Emitter != nil {
+		sctx.Emitter.Emit(agentrt.Event{
+			Type:      agentrt.EventSandboxReady,
+			SessionID: sctx.SessionID,
+			Timestamp: time.Now(),
+			SandboxID: inst.ID,
+			Data: map[string]interface{}{
+				"recovered": true,
+			},
+		})
+	}
+	return inst, nil
 }
 
 // AddPortURL records a sandbox port exposure URL.
@@ -105,13 +159,19 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 		&sandboxExposePortHandler{ctx: ctx},
 		&sandboxUnexposePortHandler{ctx: ctx},
 		&sandboxListPortsHandler{ctx: ctx},
-		&sandboxListTemplatesHandler{ctx: ctx},
-		&sandboxSetTemplateHandler{ctx: ctx},
 		// File tools (edit, grep, glob, patch)
 		&sandboxEditHandler{ctx: ctx},
 		&sandboxGrepHandler{ctx: ctx},
 		&sandboxGlobHandler{ctx: ctx},
 		&sandboxPatchHandler{ctx: ctx},
+	}
+
+	// Template tools are only available for ephemeral sessions. Persistent
+	// agents always use their provisioned sandbox — the LLM should not have
+	// the power to destroy/recreate the sandbox environment.
+	if !ctx.Config.Persistent {
+		handlers = append(handlers, &sandboxListTemplatesHandler{ctx: ctx})
+		handlers = append(handlers, &sandboxSetTemplateHandler{ctx: ctx})
 	}
 
 	// If a repo is already configured on the session (from agent config / GitHub app
@@ -155,8 +215,14 @@ func ensureSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.I
 	var inst *sandbox.Instance
 	var err error
 
-	if sctx.Config.Persistent && sctx.AgentID != "" {
-		if !sctx.Manager.IsTrooperFeatureEnabled(sctx.TenantID) {
+	if sctx.LinkedSessionID != "" {
+		// Link to an existing sandbox instead of creating a new one
+		inst, err = sctx.Manager.GetLinked(ctx, sctx.LinkedSessionID, sctx.SessionID, sctx.TenantID)
+	} else if sctx.Config.Persistent && sctx.AgentID != "" {
+		// Only gate on the feature flag when creating a NEW trooper.
+		// If the trooper already exists (was provisioned earlier), allow usage
+		// even if the license state is temporarily unavailable.
+		if !sctx.Manager.TrooperExists(sctx.AgentID) && !sctx.Manager.IsTrooperFeatureEnabled(sctx.TenantID) {
 		}
 		inst, err = sctx.Manager.GetOrCreateTrooper(ctx, sctx.AgentID, sctx.SessionID, sctx.TenantID, sctx.Config)
 	} else {
@@ -350,7 +416,18 @@ func (h *sandboxExecuteHandler) Execute(ctx context.Context, args map[string]int
 
 	filePath := "/trooper/.sandbox_exec" + ext
 	if err := h.ctx.Manager.WriteFile(ctx, h.ctx.SessionID, filePath, []byte(code)); err != nil {
-		return fmt.Sprintf("Failed to write code file: %s", err.Error()), nil
+		// Sandbox died — recover and retry the write
+		if errors.Is(err, sandbox.ErrSandboxNotRunning) {
+			inst, err = recoverSandbox(ctx, h.ctx)
+			if err != nil {
+				return fmt.Sprintf("Sandbox crashed and recovery failed: %s", err.Error()), nil
+			}
+			if err := h.ctx.Manager.WriteFile(ctx, h.ctx.SessionID, filePath, []byte(code)); err != nil {
+				return fmt.Sprintf("Failed to write code file after recovery: %s", err.Error()), nil
+			}
+		} else {
+			return fmt.Sprintf("Failed to write code file: %s", err.Error()), nil
+		}
 	}
 
 	if h.ctx.Emitter != nil {
@@ -371,7 +448,26 @@ func (h *sandboxExecuteHandler) Execute(ctx context.Context, args map[string]int
 		Timeout: time.Duration(timeout) * time.Second,
 	})
 	if err != nil {
-		return "", fmt.Errorf("execution failed: %w", err)
+		// Sandbox died during exec — recover and retry
+		if errors.Is(err, sandbox.ErrSandboxNotRunning) {
+			inst, err = recoverSandbox(ctx, h.ctx)
+			if err != nil {
+				return "", fmt.Errorf("sandbox crashed and recovery failed: %w", err)
+			}
+			// Re-write the code file and retry exec on the new sandbox
+			if err := h.ctx.Manager.WriteFile(ctx, h.ctx.SessionID, filePath, []byte(code)); err != nil {
+				return "", fmt.Errorf("failed to write code file after recovery: %w", err)
+			}
+			result, err = h.ctx.Manager.Exec(ctx, h.ctx.SessionID, sandbox.ExecRequest{
+				Command: cmd,
+				Timeout: time.Duration(timeout) * time.Second,
+			})
+			if err != nil {
+				return "", fmt.Errorf("execution failed after recovery: %w", err)
+			}
+		} else {
+			return "", fmt.Errorf("execution failed: %w", err)
+		}
 	}
 
 	if h.ctx.Emitter != nil {
@@ -528,13 +624,26 @@ func (h *sandboxShellHandler) Execute(ctx context.Context, args map[string]inter
 		})
 	}
 
-	result, err := h.ctx.Manager.Exec(ctx, h.ctx.SessionID, sandbox.ExecRequest{
+	execReq := sandbox.ExecRequest{
 		Command: []string{"sh", "-c", command},
 		WorkDir: workDir,
 		Timeout: time.Duration(timeout) * time.Second,
-	})
+	}
+	result, err := h.ctx.Manager.Exec(ctx, h.ctx.SessionID, execReq)
 	if err != nil {
-		return "", fmt.Errorf("shell execution failed: %w", err)
+		// Sandbox died — recover and retry
+		if errors.Is(err, sandbox.ErrSandboxNotRunning) {
+			inst, err = recoverSandbox(ctx, h.ctx)
+			if err != nil {
+				return "", fmt.Errorf("sandbox crashed and recovery failed: %w", err)
+			}
+			result, err = h.ctx.Manager.Exec(ctx, h.ctx.SessionID, execReq)
+			if err != nil {
+				return "", fmt.Errorf("shell execution failed after recovery: %w", err)
+			}
+		} else {
+			return "", fmt.Errorf("shell execution failed: %w", err)
+		}
 	}
 
 	if h.ctx.Emitter != nil {
@@ -657,7 +766,16 @@ func (h *sandboxWriteFileHandler) Execute(ctx context.Context, args map[string]i
 	}
 
 	if err := h.ctx.Manager.WriteFile(ctx, h.ctx.SessionID, path, data); err != nil {
-		return fmt.Sprintf("Failed to write file: %s", err.Error()), nil
+		if errors.Is(err, sandbox.ErrSandboxNotRunning) {
+			if _, recErr := recoverSandbox(ctx, h.ctx); recErr != nil {
+				return fmt.Sprintf("Sandbox crashed and recovery failed: %s", recErr.Error()), nil
+			}
+			if err := h.ctx.Manager.WriteFile(ctx, h.ctx.SessionID, path, data); err != nil {
+				return fmt.Sprintf("Failed to write file after recovery: %s", err.Error()), nil
+			}
+		} else {
+			return fmt.Sprintf("Failed to write file: %s", err.Error()), nil
+		}
 	}
 
 	return fmt.Sprintf("Successfully wrote %d bytes to %s", len(data), path), nil
@@ -721,7 +839,17 @@ func (h *sandboxReadFileHandler) Execute(ctx context.Context, args map[string]in
 
 	data, err := h.ctx.Manager.ReadFile(ctx, h.ctx.SessionID, path)
 	if err != nil {
-		return fmt.Sprintf("Failed to read file: %s", err.Error()), nil
+		if errors.Is(err, sandbox.ErrSandboxNotRunning) {
+			if _, recErr := recoverSandbox(ctx, h.ctx); recErr != nil {
+				return fmt.Sprintf("Sandbox crashed and recovery failed: %s", recErr.Error()), nil
+			}
+			data, err = h.ctx.Manager.ReadFile(ctx, h.ctx.SessionID, path)
+			if err != nil {
+				return fmt.Sprintf("Failed to read file after recovery: %s", err.Error()), nil
+			}
+		} else {
+			return fmt.Sprintf("Failed to read file: %s", err.Error()), nil
+		}
 	}
 
 	encoding, _ := args["encoding"].(string)
@@ -785,13 +913,26 @@ func (h *sandboxListFilesHandler) Execute(ctx context.Context, args map[string]i
 
 	var files []sandbox.FileInfo
 	if recursive {
-		// Use SearchFiles with an empty query to list all files recursively.
 		files, err = h.ctx.Manager.SearchFiles(ctx, h.ctx.SessionID, path, "", 100)
 	} else {
 		files, err = h.ctx.Manager.ListFiles(ctx, h.ctx.SessionID, path)
 	}
 	if err != nil {
-		return fmt.Sprintf("Failed to list files: %s", err.Error()), nil
+		if errors.Is(err, sandbox.ErrSandboxNotRunning) {
+			if _, recErr := recoverSandbox(ctx, h.ctx); recErr != nil {
+				return fmt.Sprintf("Sandbox crashed and recovery failed: %s", recErr.Error()), nil
+			}
+			if recursive {
+				files, err = h.ctx.Manager.SearchFiles(ctx, h.ctx.SessionID, path, "", 100)
+			} else {
+				files, err = h.ctx.Manager.ListFiles(ctx, h.ctx.SessionID, path)
+			}
+			if err != nil {
+				return fmt.Sprintf("Failed to list files after recovery: %s", err.Error()), nil
+			}
+		} else {
+			return fmt.Sprintf("Failed to list files: %s", err.Error()), nil
+		}
 	}
 
 	if len(files) == 0 {

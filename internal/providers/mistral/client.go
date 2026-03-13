@@ -38,25 +38,53 @@ func (p *Provider) Name() string {
 	return "mistral"
 }
 
-// Wire types for Mistral API (OpenAI-compatible)
-type mistralMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+// --- Wire types (OpenAI-compatible) ---
+
+type mMessage struct {
+	Role       string      `json:"role"`
+	Content    string      `json:"content,omitempty"`
+	ToolCalls  []mToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string      `json:"tool_call_id,omitempty"`
 }
 
-type mistralChatReq struct {
-	Model       string           `json:"model"`
-	Messages    []mistralMessage `json:"messages"`
-	Temperature float64          `json:"temperature,omitempty"`
-	MaxTokens   int              `json:"max_tokens,omitempty"`
+type mToolCall struct {
+	ID       string        `json:"id"`
+	Type     string        `json:"type"`
+	Function mToolCallFunc `json:"function"`
 }
 
-type mistralChatResp struct {
+type mToolCallFunc struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type mTool struct {
+	Type     string       `json:"type"`
+	Function mToolFuncDef `json:"function"`
+}
+
+type mToolFuncDef struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description,omitempty"`
+	Parameters  map[string]interface{} `json:"parameters,omitempty"`
+}
+
+type mChatReq struct {
+	Model       string     `json:"model"`
+	Messages    []mMessage `json:"messages"`
+	Tools       []mTool    `json:"tools,omitempty"`
+	Temperature float64    `json:"temperature,omitempty"`
+	MaxTokens   int        `json:"max_tokens,omitempty"`
+	Stream      bool       `json:"stream,omitempty"`
+}
+
+type mChatResp struct {
 	ID      string `json:"id"`
 	Model   string `json:"model"`
 	Choices []struct {
 		Message struct {
-			Content string `json:"content"`
+			Content   string      `json:"content"`
+			ToolCalls []mToolCall `json:"tool_calls,omitempty"`
 		} `json:"message"`
 	} `json:"choices"`
 	Usage struct {
@@ -66,36 +94,78 @@ type mistralChatResp struct {
 	} `json:"usage"`
 }
 
-// Chat sends a chat completion request to Mistral AI
-func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	messages := make([]mistralMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
+// --- Conversion helpers ---
+
+func convertMessages(msgs []gw.Message) []mMessage {
+	out := make([]mMessage, 0, len(msgs))
+	for _, m := range msgs {
+		mm := mMessage{Role: string(m.Role)}
+
+		if m.ToolCallID != "" {
+			mm.ToolCallID = m.ToolCallID
+			mm.Role = "tool"
+			for _, c := range m.Content {
+				if c.Type == "text" && c.Text != nil {
+					mm.Content = *c.Text
+					break
+				}
+			}
+			out = append(out, mm)
+			continue
+		}
+
+		if len(m.ToolCalls) > 0 {
+			for _, tc := range m.ToolCalls {
+				mm.ToolCalls = append(mm.ToolCalls, mToolCall{
+					ID: tc.ID, Type: tc.Type,
+					Function: mToolCallFunc{Name: tc.Function.Name, Arguments: tc.Function.Arguments},
+				})
+			}
+		}
+
 		for _, c := range m.Content {
 			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
+				mm.Content = *c.Text
 				break
 			}
 		}
-		messages = append(messages, mistralMessage{
-			Role:    string(m.Role),
-			Content: textContent,
+		out = append(out, mm)
+	}
+	return out
+}
+
+func convertTools(tools []gw.ToolDefinition) []mTool {
+	if len(tools) == 0 {
+		return nil
+	}
+	out := make([]mTool, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, mTool{
+			Type: t.Type,
+			Function: mToolFuncDef{
+				Name: t.Function.Name, Description: t.Function.Description, Parameters: t.Function.Parameters,
+			},
 		})
 	}
+	return out
+}
 
-	mistralReq := mistralChatReq{
+// --- Chat (non-streaming) ---
+
+func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	mReq := mChatReq{
 		Model:    req.Model,
-		Messages: messages,
+		Messages: convertMessages(req.Messages),
+		Tools:    convertTools(req.Tools),
 	}
-
 	if req.Sampling.Temperature > 0 {
-		mistralReq.Temperature = req.Sampling.Temperature
+		mReq.Temperature = req.Sampling.Temperature
 	}
 	if req.Sampling.MaxTokens > 0 {
-		mistralReq.MaxTokens = req.Sampling.MaxTokens
+		mReq.MaxTokens = req.Sampling.MaxTokens
 	}
 
-	body, _ := json.Marshal(mistralReq)
+	body, _ := json.Marshal(mReq)
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 
@@ -109,6 +179,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		"endpoint", p.cfg.BaseURL+"/chat/completions",
 		"model", req.Model,
 		"stream", false,
+		"tools", len(mReq.Tools),
 		"correlation_id", cid,
 	).Info("provider request issued")
 
@@ -126,57 +197,43 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		return gw.ChatCompletionResponse{}, fmt.Errorf("mistral error: %s", string(bodyBytes))
 	}
 
-	var mistralResp mistralChatResp
-	if err := json.NewDecoder(resp.Body).Decode(&mistralResp); err != nil {
+	var mResp mChatResp
+	if err := json.NewDecoder(resp.Body).Decode(&mResp); err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
 
 	var content string
-	if len(mistralResp.Choices) > 0 {
-		content = mistralResp.Choices[0].Message.Content
+	var toolCalls []gw.ToolCall
+	if len(mResp.Choices) > 0 {
+		content = mResp.Choices[0].Message.Content
+		for _, tc := range mResp.Choices[0].Message.ToolCalls {
+			toolCalls = append(toolCalls, gw.ToolCall{
+				ID: tc.ID, Type: tc.Type,
+				Function: gw.ToolCallFunction{Name: tc.Function.Name, Arguments: tc.Function.Arguments},
+			})
+		}
 	}
 
-	choice := gw.Choice{
-		Index:   0,
-		Message: gw.NewMessage(gw.RoleAssistant, gw.Text(content)),
-	}
+	msg := gw.NewMessage(gw.RoleAssistant, gw.Text(content))
+	msg.ToolCalls = toolCalls
 
 	usage := gw.Usage{
-		PromptTokens:     mistralResp.Usage.PromptTokens,
-		CompletionTokens: mistralResp.Usage.CompletionTokens,
-		TotalTokens:      mistralResp.Usage.TotalTokens,
+		PromptTokens:     mResp.Usage.PromptTokens,
+		CompletionTokens: mResp.Usage.CompletionTokens,
+		TotalTokens:      mResp.Usage.TotalTokens,
 	}
 
-	return gw.NewChatResponse(mistralResp.ID, mistralResp.Model, []gw.Choice{choice}, usage), nil
+	return gw.NewChatResponse(mResp.ID, mResp.Model, []gw.Choice{{Index: 0, Message: msg}}, usage), nil
 }
 
-// ChatStream implements streaming for Mistral AI (OpenAI-compatible SSE format).
-func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	messages := make([]mistralMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
-		for _, c := range m.Content {
-			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
-				break
-			}
-		}
-		messages = append(messages, mistralMessage{
-			Role:    string(m.Role),
-			Content: textContent,
-		})
-	}
+// --- Chat (streaming) ---
 
-	type streamReq struct {
-		mistralChatReq
-		Stream bool `json:"stream"`
-	}
-	mReq := streamReq{
-		mistralChatReq: mistralChatReq{
-			Model:    req.Model,
-			Messages: messages,
-		},
-		Stream: true,
+func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+	mReq := mChatReq{
+		Model:    req.Model,
+		Messages: convertMessages(req.Messages),
+		Tools:    convertTools(req.Tools),
+		Stream:   true,
 	}
 	if req.Sampling.Temperature > 0 {
 		mReq.Temperature = req.Sampling.Temperature
@@ -196,6 +253,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		"endpoint", p.cfg.BaseURL+"/chat/completions",
 		"model", req.Model,
 		"stream", true,
+		"tools", len(mReq.Tools),
 		"correlation_id", cid,
 	).Info("provider stream request issued")
 
@@ -212,6 +270,12 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("mistral stream error: %s", string(bodyBytes))
 	}
+
+	type pendingToolCall struct {
+		ID, Type, Name string
+		Arguments      strings.Builder
+	}
+	pendingCalls := make(map[int]*pendingToolCall)
 
 	reader := bufio.NewReader(resp.Body)
 	for {
@@ -235,7 +299,16 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				Choices []struct {
 					Index int `json:"index"`
 					Delta struct {
-						Content string `json:"content"`
+						Content   string `json:"content"`
+						ToolCalls []struct {
+							Index    int    `json:"index"`
+							ID       string `json:"id,omitempty"`
+							Type     string `json:"type,omitempty"`
+							Function struct {
+								Name      string `json:"name,omitempty"`
+								Arguments string `json:"arguments,omitempty"`
+							} `json:"function"`
+						} `json:"tool_calls,omitempty"`
 					} `json:"delta"`
 					FinishReason string `json:"finish_reason"`
 				} `json:"choices"`
@@ -260,16 +333,51 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					TotalTokens:      partial.Usage.TotalTokens,
 				}
 			}
+
 			for _, ch := range partial.Choices {
-				if ch.Delta.Content != "" {
-					delta := gw.ChoiceDelta{
-						Index:        ch.Index,
-						Delta:        gw.NewMessage(gw.RoleAssistant, gw.Text(ch.Delta.Content)),
-						FinishReason: ch.FinishReason,
+				for _, tc := range ch.Delta.ToolCalls {
+					pc, exists := pendingCalls[tc.Index]
+					if !exists {
+						pc = &pendingToolCall{}
+						pendingCalls[tc.Index] = pc
 					}
-					chunk.Choices = append(chunk.Choices, delta)
+					if tc.ID != "" {
+						pc.ID = tc.ID
+					}
+					if tc.Type != "" {
+						pc.Type = tc.Type
+					}
+					if tc.Function.Name != "" {
+						pc.Name = tc.Function.Name
+					}
+					if tc.Function.Arguments != "" {
+						pc.Arguments.WriteString(tc.Function.Arguments)
+					}
+				}
+
+				if ch.Delta.Content != "" {
+					chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
+						Index: ch.Index, Delta: gw.NewMessage(gw.RoleAssistant, gw.Text(ch.Delta.Content)), FinishReason: ch.FinishReason,
+					})
+				}
+
+				if ch.FinishReason != "" && len(pendingCalls) > 0 {
+					var toolCalls []gw.ToolCall
+					for _, pc := range pendingCalls {
+						toolCalls = append(toolCalls, gw.ToolCall{
+							ID: pc.ID, Type: pc.Type,
+							Function: gw.ToolCallFunction{Name: pc.Name, Arguments: pc.Arguments.String()},
+						})
+					}
+					msg := gw.NewMessage(gw.RoleAssistant, gw.Text(""))
+					msg.ToolCalls = toolCalls
+					chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
+						Index: ch.Index, Delta: msg, FinishReason: ch.FinishReason,
+					})
+					pendingCalls = make(map[int]*pendingToolCall)
 				}
 			}
+
 			if err := onChunk(chunk); err != nil {
 				return err
 			}

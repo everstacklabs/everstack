@@ -17,6 +17,7 @@ enum SessionStatus {
   SESSION_STATUS_COMPLETED = 5;
   SESSION_STATUS_FAILED = 6;
   SESSION_STATUS_CANCELLED = 7;
+  SESSION_STATUS_HIBERNATED = 8;
 }
 
 // TurnStatus tracks the lifecycle of a single turn.
@@ -43,6 +44,114 @@ enum TaskPermissionMode {
   TASK_PERMISSION_MODE_DENY = 3;
 }
 
+// AgentLifecycleMode distinguishes ephemeral (session-scoped) from persistent (always-on) agents.
+enum AgentLifecycleMode {
+  AGENT_LIFECYCLE_MODE_UNSPECIFIED = 0;
+  AGENT_LIFECYCLE_MODE_EPHEMERAL = 1;
+  AGENT_LIFECYCLE_MODE_PERSISTENT = 2;
+}
+
+// AgentLifecycleStatus tracks the lifecycle of a persistent agent.
+enum AgentLifecycleStatus {
+  AGENT_LIFECYCLE_STATUS_UNSPECIFIED = 0;
+  AGENT_LIFECYCLE_STATUS_CREATED = 1;
+  AGENT_LIFECYCLE_STATUS_PROVISIONING = 2;
+  AGENT_LIFECYCLE_STATUS_RUNNING = 3;
+  AGENT_LIFECYCLE_STATUS_SLEEPING = 4;
+  AGENT_LIFECYCLE_STATUS_WAKING = 5;
+  AGENT_LIFECYCLE_STATUS_FAILED = 6;
+  AGENT_LIFECYCLE_STATUS_TERMINATED = 7;
+  AGENT_LIFECYCLE_STATUS_IDLE = 8;
+}
+
+// AgentLinkType describes the relationship between linked agents.
+enum AgentLinkType {
+  AGENT_LINK_TYPE_UNSPECIFIED = 0;
+  AGENT_LINK_TYPE_COLLABORATOR = 1;
+  AGENT_LINK_TYPE_SUPERVISOR = 2;
+  AGENT_LINK_TYPE_SUBORDINATE = 3;
+  AGENT_LINK_TYPE_PEER = 4;
+}
+
+// AgentLinkProtocol describes how linked agents communicate.
+enum AgentLinkProtocol {
+  AGENT_LINK_PROTOCOL_UNSPECIFIED = 0;
+  AGENT_LINK_PROTOCOL_INTERNAL = 1;
+  AGENT_LINK_PROTOCOL_CHANNEL = 2;
+  AGENT_LINK_PROTOCOL_WEBHOOK = 3;
+}
+
+// AgentLinkStatus tracks whether an agent link is active.
+enum AgentLinkStatus {
+  AGENT_LINK_STATUS_UNSPECIFIED = 0;
+  AGENT_LINK_STATUS_ACTIVE = 1;
+  AGENT_LINK_STATUS_PAUSED = 2;
+  AGENT_LINK_STATUS_REVOKED = 3;
+}
+
+// AgentIdentity holds identity markdown files for persistent agents.
+message AgentIdentity {
+  string soul_md = 1;
+  string identity_md = 2;
+  string user_md = 3;
+  string role_md = 4;
+}
+
+// AgentSandboxConfig holds sandbox resource configuration for persistent agents.
+message AgentSandboxConfig {
+  string image = 1;
+  double cpu_limit = 2;
+  int64 memory_mb = 3;
+  int64 disk_mb = 4;
+  int32 timeout_seconds = 5;
+  string network_mode = 6;
+  repeated string allowed_hosts = 7;
+  map<string, string> env_vars = 8;
+  bool ssh_enabled = 9;
+  string git_repo_url = 10;
+  string git_branch = 11;
+  // When set, links the agent to an existing sandbox instead of creating a new one.
+  optional string linked_session_id = 12;
+}
+
+// AgentDatabaseConfig holds paths for agent-local databases within the sandbox.
+message AgentDatabaseConfig {
+  string sqlite_path = 1;
+  string lancedb_path = 2;
+  string redb_path = 3;
+}
+
+// AgentWorkersConfig holds worker pool settings for persistent agents.
+message AgentWorkersConfig {
+  int32 max_concurrent_workers = 1;
+  google.protobuf.Struct pool_config = 2;
+}
+
+// AgentLink represents a connection between an agent and another entity.
+message AgentLink {
+  string id = 1;
+  string tenant_id = 2;
+  string source_agent_id = 3;
+  string target_type = 4;
+  string target_id = 5;
+  string target_name = 6;
+  AgentLinkType link_type = 7;
+  AgentLinkProtocol protocol = 8;
+  AgentLinkStatus status = 9;
+  google.protobuf.Struct config = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+}
+
+// AgentChannelBinding represents a channel bound to an agent.
+message AgentChannelBinding {
+  string id = 1;
+  string agent_id = 2;
+  string channel_config_id = 3;
+  bool enabled = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
 // AgentDefinition is the blueprint/config for an agent.
 message AgentDefinition {
   string id = 1;
@@ -67,6 +176,16 @@ message AgentDefinition {
   optional string mention_alias = 20;
   AgentExecutionPolicy execution_policy = 21;
   optional AgentMemoryConfig memory_config = 22;
+  // Persistent agent fields (lifecycle_mode = PERSISTENT)
+  AgentLifecycleMode lifecycle_mode = 23;
+  AgentLifecycleStatus lifecycle_status = 24;
+  optional string icon = 25;
+  AgentIdentity identity = 26;
+  AgentSandboxConfig sandbox_config = 27;
+  AgentDatabaseConfig database_config = 28;
+  AgentWorkersConfig workers_config = 29;
+  string sandbox_id = 30;
+  string primary_session_id = 31;
 }
 
 // AgentSession is an execution instance of an agent.
@@ -82,6 +201,8 @@ message AgentSession {
   google.protobuf.Timestamp updated_at = 9;
   google.protobuf.Timestamp completed_at = 10;
   repeated AgentSessionTurn turns = 11;
+  // Short summary derived from the first user message in this session.
+  string summary = 12;
 }
 
 // AgentSessionTurn is a single conversation turn within a session.
@@ -139,6 +260,13 @@ message CreateAgentRequest {
   optional string mention_alias = 16;
   AgentExecutionPolicy execution_policy = 17;
   optional AgentMemoryConfig memory_config = 18;
+  AgentLifecycleMode lifecycle_mode = 19;
+  AgentIdentity identity = 20;
+  AgentSandboxConfig sandbox_config = 21;
+  AgentDatabaseConfig database_config = 22;
+  AgentWorkersConfig workers_config = 23;
+  optional string icon = 24;
+  bool auto_provision = 25;
 }
 
 message CreateAgentResponse {
@@ -161,6 +289,7 @@ message ListAgentsRequest {
   optional int32 offset = 4;
   bool include_hidden = 5;
   AgentMode mode = 6;
+  AgentLifecycleMode lifecycle_mode = 7;
 }
 
 message ListAgentsResponse {
@@ -189,6 +318,12 @@ message UpdateAgentRequest {
   optional string mention_alias = 18;
   AgentExecutionPolicy execution_policy = 19;
   optional AgentMemoryConfig memory_config = 20;
+  AgentIdentity identity = 21;
+  AgentSandboxConfig sandbox_config = 22;
+  AgentDatabaseConfig database_config = 23;
+  AgentWorkersConfig workers_config = 24;
+  optional string icon = 25;
+  optional AgentLifecycleMode lifecycle_mode = 26;
 }
 
 message UpdateAgentResponse {
@@ -1555,6 +1690,106 @@ message ListAgentTriggerExecutionsRequest {
 }
 message ListAgentTriggerExecutionsResponse {
   repeated AgentTriggerExecution executions = 1;
+  int32 total = 2;
+}
+
+// ─── Agent Lifecycle (Persistent) ────────────────────────────────
+
+message ProvisionAgentRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+}
+
+message ProvisionAgentResponse {
+  AgentDefinition agent = 1;
+}
+
+message SleepAgentRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+}
+
+message SleepAgentResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message WakeAgentRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+}
+
+message WakeAgentResponse {
+  AgentDefinition agent = 1;
+}
+
+// ─── Agent Links ─────────────────────────────────────────────────
+
+message CreateAgentLinkRequest {
+  string tenant_id = 1;
+  string source_agent_id = 2;
+  string target_type = 3;
+  string target_id = 4;
+  optional string target_name = 5;
+  AgentLinkType link_type = 6;
+  AgentLinkProtocol protocol = 7;
+  optional google.protobuf.Struct config = 8;
+}
+
+message CreateAgentLinkResponse {
+  AgentLink link = 1;
+}
+
+message ListAgentLinksRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+}
+
+message ListAgentLinksResponse {
+  repeated AgentLink links = 1;
+  int32 total = 2;
+}
+
+message DeleteAgentLinkRequest {
+  string tenant_id = 1;
+  string link_id = 2;
+}
+
+message DeleteAgentLinkResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// ─── Agent Channel Bindings ──────────────────────────────────────
+
+message BindAgentChannelRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+  string channel_config_id = 3;
+}
+
+message BindAgentChannelResponse {
+  AgentChannelBinding binding = 1;
+}
+
+message UnbindAgentChannelRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+  string channel_config_id = 3;
+}
+
+message UnbindAgentChannelResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message ListAgentChannelBindingsRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+}
+
+message ListAgentChannelBindingsResponse {
+  repeated AgentChannelBinding bindings = 1;
   int32 total = 2;
 }
 

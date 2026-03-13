@@ -68,6 +68,12 @@ func (r *Reaper) sweep() {
 			if err := r.manager.StopSandbox(ctx, inst.ID); err != nil {
 				// Only fallback to legacy destroy when lifecycle DB is unavailable.
 				if r.manager.db == nil {
+					// Never destroy persistent troopers — just log and skip.
+					if inst.Persistent {
+						logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
+							Warn("sandbox_reaper: stop failed for persistent trooper (no DB); skipping")
+						continue
+					}
 					if err2 := r.manager.DestroyWithReason(ctx, sessionID, "expired"); err2 != nil {
 						logger.WithFields("session_id", sessionID, "error", err2.Error()).
 							Warn("sandbox_reaper: failed to stop/destroy expired sandbox")
@@ -76,8 +82,27 @@ func (r *Reaper) sweep() {
 				}
 
 				// If stop failed (e.g. snapshot failure), check if the container is
-				// still alive. If not, force-terminate to avoid infinite retry loops.
+				// still alive. If not, mark as stopped (not terminated) for persistent
+				// troopers so they can be revived. Only force-terminate ephemeral sandboxes.
 				if _, statusErr := r.manager.backend.Status(ctx, inst.ID); statusErr != nil {
+					if inst.Persistent {
+						logger.WithFields("sandbox_id", inst.ID).
+							Warn("sandbox_reaper: stop failed and container is gone for persistent trooper; marking stopped")
+						r.manager.db.ExecContext(ctx,
+							`UPDATE sandbox_instances SET lifecycle_state = 'stopped', stopped_at = NOW(), updated_at = NOW() WHERE id = $1`,
+							inst.ID)
+						// Update agent lifecycle_status so frontend shows sleeping state
+						if inst.AgentID != "" {
+							r.manager.db.ExecContext(ctx,
+								`UPDATE agent_definitions SET lifecycle_status = 'sleeping', updated_at = NOW() WHERE id = $1`,
+								inst.AgentID)
+						}
+						r.manager.mu.Lock()
+						inst.LifecycleState = LifecycleStopped
+						inst.Status = StatusStopped
+						r.manager.mu.Unlock()
+						continue
+					}
 					logger.WithFields("sandbox_id", inst.ID).
 						Warn("sandbox_reaper: stop failed and container is gone; force-terminating")
 					if termErr := r.manager.TerminateSandbox(ctx, inst.ID); termErr != nil {

@@ -27,7 +27,7 @@ type SpawnConfig struct {
 	Async              bool          `json:"async"` // When true, spawn_agent returns immediately
 	MaxDepth           int           `json:"maxDepth"`
 	MaxTotalSpawns     int           `json:"maxTotalSpawns"`
-	MaxConcurrentTasks int           `json:"maxConcurrentTasks"` // For async mode
+	MaxConcurrentJobs int            `json:"maxConcurrentJobs"` // For async mode
 	ChildTimeout       time.Duration `json:"childTimeout"`
 	TotalTokenBudget   int           `json:"totalTokenBudget"`
 	AllowedAgents      []string      `json:"allowedAgents"` // empty = allow all
@@ -40,7 +40,7 @@ func DefaultSpawnConfig() SpawnConfig {
 		Async:              false,
 		MaxDepth:           3,
 		MaxTotalSpawns:     10,
-		MaxConcurrentTasks: 5,
+		MaxConcurrentJobs: 5,
 		ChildTimeout:       2 * time.Minute,
 		TotalTokenBudget:   100000,
 	}
@@ -79,8 +79,8 @@ func ParseSpawnConfig(config map[string]interface{}) SpawnConfig {
 	if async, ok := spawnMap["async"].(bool); ok {
 		cfg.Async = async
 	}
-	if maxConcurrent, ok := spawnMap["maxConcurrentTasks"].(float64); ok && maxConcurrent >= 1 && maxConcurrent <= 50 {
-		cfg.MaxConcurrentTasks = int(maxConcurrent)
+	if maxConcurrent, ok := spawnMap["maxConcurrentJobs"].(float64); ok && maxConcurrent >= 1 && maxConcurrent <= 50 {
+		cfg.MaxConcurrentJobs = int(maxConcurrent)
 	}
 	if allowed, ok := spawnMap["allowedAgents"].([]interface{}); ok {
 		for _, a := range allowed {
@@ -161,8 +161,8 @@ type SpawnAgentHandler struct {
 	// Set by the planner when planning_mode is on.
 	EphemeralAgents map[string]*agentrt.PlannedAgent
 
-	// TaskQueue for async spawn mode (nil = sync mode).
-	TaskQueue agentrt.TaskQueue
+	// JobQueue for async spawn mode (nil = sync mode).
+	JobQueue agentrt.JobQueue
 
 	// BranchStore persists full conversation traces for child branches (may be nil).
 	BranchStore *agentrt.BranchStore
@@ -329,9 +329,9 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 
 	h.Tracker.SpawnCount.Add(1)
 
-	// Check for async mode: if TaskQueue is available and config says async,
-	// enqueue the task and return immediately.
-	if h.TaskQueue != nil && h.Tracker.Config.Async {
+	// Check for async mode: if JobQueue is available and config says async,
+	// enqueue the job and return immediately.
+	if h.JobQueue != nil && h.Tracker.Config.Async {
 		return h.executeAsync(ctx, args, parentInput, task, agentID, additionalContext, ephemeralAgent)
 	}
 
@@ -435,7 +435,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 			// Inherit parent tools but strip spawn_agent to prevent
 			// recursive delegation chains — the child should do the work.
 			for _, t := range parentInput.Tools {
-				if t != "spawn_agent" && t != "parallel_tasks" && t != "check_task" {
+				if t != "spawn_agent" && t != "parallel_tasks" && t != "check_job" {
 					childTools = append(childTools, t)
 				}
 			}
@@ -572,7 +572,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 					TaskPermissionMode: childTaskPermissionMode,
 					ParentMode:         childMode,
 					BranchStore:        h.BranchStore,
-					TaskQueue:          h.TaskQueue,
+					JobQueue:           h.JobQueue,
 				}
 				childInterceptor.RegisterHandler(childSpawnHandler)
 			} else {
@@ -713,7 +713,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 	return "Sub-agent completed but produced no output.", nil
 }
 
-// executeAsync enqueues a spawn as an async task and returns immediately.
+// executeAsync enqueues a spawn as an async job and returns immediately.
 func (h *SpawnAgentHandler) executeAsync(
 	ctx context.Context,
 	args map[string]interface{},
@@ -722,7 +722,7 @@ func (h *SpawnAgentHandler) executeAsync(
 	ephemeralAgent *agentrt.PlannedAgent,
 ) (string, error) {
 	// Build the run function that will execute in the background.
-	// We create a copy of the handler without async to run synchronously inside the task.
+	// We create a copy of the handler without async to run synchronously inside the job.
 	syncHandler := &SpawnAgentHandler{
 		ServerCtx:          h.ServerCtx,
 		Registry:           h.Registry,
@@ -735,29 +735,29 @@ func (h *SpawnAgentHandler) executeAsync(
 		TaskPermissionMode: h.TaskPermissionMode,
 		ParentMode:         h.ParentMode,
 		EphemeralAgents:    h.EphemeralAgents,
-		// TaskQueue intentionally nil — child runs synchronously
+		// JobQueue intentionally nil — child runs synchronously
 	}
 	// Temporarily disable async on the tracker config so the child runs sync
 	origAsync := syncHandler.Tracker.Config.Async
 	syncHandler.Tracker.Config.Async = false
 
-	runFunc := func(taskCtx context.Context) (string, error) {
+	runFunc := func(jobCtx context.Context) (string, error) {
 		defer func() { syncHandler.Tracker.Config.Async = origAsync }()
-		return syncHandler.execute(taskCtx, args, parentInput)
+		return syncHandler.execute(jobCtx, args, parentInput)
 	}
 
-	handle, err := h.TaskQueue.Enqueue(ctx, agentrt.TaskRequest{
+	handle, err := h.JobQueue.Enqueue(ctx, agentrt.JobRequest{
 		SessionID: parentInput.SessionID,
 		AgentID:   agentID,
 		TenantID:  parentInput.TenantID,
-		Task:      task,
+		Job:       task,
 		RunFunc:   runFunc,
 	})
 	if err != nil {
-		return fmt.Sprintf("Failed to enqueue async task: %s", err.Error()), nil
+		return fmt.Sprintf("Failed to enqueue async job: %s", err.Error()), nil
 	}
 
-	return fmt.Sprintf("Task %s enqueued. The sub-agent is running in the background. Its result will appear automatically when completed, or you can check status with check_task(task_id=\"%s\").", handle.TaskID, handle.TaskID), nil
+	return fmt.Sprintf("Job %s enqueued. The sub-agent is running in the background. Its result will appear automatically when completed, or you can check status with check_job(job_id=\"%s\").", handle.JobID, handle.JobID), nil
 }
 
 // loadAgent loads an agent definition via CQRS.
@@ -821,7 +821,7 @@ func (h *SpawnAgentHandler) listAvailableAgents(ctx context.Context) string {
 	tenantID := contextkeys.GetTenantID(ctx)
 	subagentMode := "subagent"
 	enabled := true
-	q := agentsquery.NewListAgentsQuery(tenantID, &enabled, false, &subagentMode, 20, 0)
+	q := agentsquery.NewListAgentsQuery(tenantID, &enabled, false, &subagentMode, nil, 20, 0)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return ""

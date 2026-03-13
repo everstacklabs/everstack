@@ -75,6 +75,9 @@ message EvalRun {
   google.protobuf.Timestamp completed_at = 16;
   google.protobuf.Timestamp created_at = 17;
   google.protobuf.Timestamp updated_at = 18;
+  bool is_baseline = 19;
+  string baseline_run_id = 20;
+  google.protobuf.Struct regression_result = 21;
 }
 
 // RetryEvalRunRequest restarts an eval run, optionally retrying all items.
@@ -412,4 +415,99 @@ message CompareEvalRunsRequest {
 message CompareEvalRunsResponse {
   repeated EvalRun eval_runs = 1;
   google.protobuf.Struct comparison = 2;
+}
+
+// --- Baseline ---
+
+message SetBaselineRequest {
+  string tenant_id = 1;
+  string eval_run_id = 2;
+}
+
+message SetBaselineResponse {
+  EvalRun eval_run = 1;
+}
+
+// --- Eval Schedules ---
+
+message EvalSchedule {
+  string id = 1;
+  string tenant_id = 2;
+  string name = 3;
+  string description = 4;
+  string dataset_id = 5;
+  string eval_target_type = 6;
+  string eval_target_id = 7;
+  google.protobuf.Struct eval_config = 8;
+  repeated string scorer_config_ids = 9;
+  string cron_expression = 10;
+  string timezone = 11;
+  bool enabled = 12;
+  google.protobuf.Timestamp last_run_at = 13;
+  google.protobuf.Timestamp next_run_at = 14;
+  google.protobuf.Timestamp created_at = 15;
+  google.protobuf.Timestamp updated_at = 16;
+}
+
+message CreateEvalScheduleRequest {
+  string tenant_id = 1;
+  string name = 2;
+  optional string description = 3;
+  string dataset_id = 4;
+  string eval_target_type = 5;
+  optional string eval_target_id = 6;
+  optional google.protobuf.Struct eval_config = 7;
+  repeated string scorer_config_ids = 8;
+  string cron_expression = 9;
+  optional string timezone = 10;
+}
+
+message CreateEvalScheduleResponse {
+  EvalSchedule schedule = 1;
+}
+
+message GetEvalScheduleRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message GetEvalScheduleResponse {
+  EvalSchedule schedule = 1;
+}
+
+message ListEvalSchedulesRequest {
+  string tenant_id = 1;
+  optional string dataset_id = 2;
+  optional int32 limit = 3;
+  optional int32 offset = 4;
+}
+
+message ListEvalSchedulesResponse {
+  repeated EvalSchedule schedules = 1;
+  int32 total = 2;
+}
+
+message UpdateEvalScheduleRequest {
+  string tenant_id = 1;
+  string id = 2;
+  optional string name = 3;
+  optional string description = 4;
+  optional string cron_expression = 5;
+  optional string timezone = 6;
+  optional bool enabled = 7;
+  repeated string scorer_config_ids = 8;
+}
+
+message UpdateEvalScheduleResponse {
+  EvalSchedule schedule = 1;
+}
+
+message DeleteEvalScheduleRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message DeleteEvalScheduleResponse {
+  bool success = 1;
+  string message = 2;
 }

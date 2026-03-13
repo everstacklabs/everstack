@@ -22,7 +22,7 @@ capabilities:
   completions: false
   embeddings: true
   function_calling: true
-  vision: false
+  vision: true
   streaming: true
   fine_tuning: false
   assistants: false
@@ -32,6 +32,22 @@ model_families:
   qwen3:
     description: "Qwen3 family — dense and MoE models with hybrid thinking"
     capabilities: ["chat", "function_calling"]
+    max_tokens: 131072
+  qwen3.5:
+    description: "Qwen3.5 family — commercial models with up to 1M context"
+    capabilities: ["chat", "function_calling", "vision"]
+    max_tokens: 1000000
+  qwen3-commercial:
+    description: "Qwen3 commercial models — max performance API models"
+    capabilities: ["chat", "function_calling"]
+    max_tokens: 262144
+  qwq:
+    description: "QwQ reasoning models — extended thinking for complex tasks"
+    capabilities: ["chat", "function_calling"]
+    max_tokens: 131072
+  qwen-vl:
+    description: "Qwen vision-language models — multimodal understanding"
+    capabilities: ["chat", "function_calling", "vision"]
     max_tokens: 131072
   qwen2.5:
     description: "Qwen2.5 family — instruction-tuned models"

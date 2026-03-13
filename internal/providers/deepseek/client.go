@@ -35,24 +35,53 @@ func (p *Provider) Name() string {
 	return "deepseek"
 }
 
-type deepseekMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+// --- Wire types (OpenAI-compatible) ---
+
+type dsMessage struct {
+	Role       string       `json:"role"`
+	Content    string       `json:"content,omitempty"`
+	ToolCalls  []dsToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string       `json:"tool_call_id,omitempty"`
 }
 
-type deepseekChatReq struct {
-	Model       string            `json:"model"`
-	Messages    []deepseekMessage `json:"messages"`
-	Temperature float64           `json:"temperature,omitempty"`
-	MaxTokens   int               `json:"max_tokens,omitempty"`
+type dsToolCall struct {
+	ID       string         `json:"id"`
+	Type     string         `json:"type"`
+	Function dsToolCallFunc `json:"function"`
 }
 
-type deepseekChatResp struct {
+type dsToolCallFunc struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type dsTool struct {
+	Type     string        `json:"type"`
+	Function dsToolFuncDef `json:"function"`
+}
+
+type dsToolFuncDef struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description,omitempty"`
+	Parameters  map[string]interface{} `json:"parameters,omitempty"`
+}
+
+type dsChatReq struct {
+	Model       string      `json:"model"`
+	Messages    []dsMessage `json:"messages"`
+	Tools       []dsTool    `json:"tools,omitempty"`
+	Temperature float64     `json:"temperature,omitempty"`
+	MaxTokens   int         `json:"max_tokens,omitempty"`
+	Stream      bool        `json:"stream,omitempty"`
+}
+
+type dsChatResp struct {
 	ID      string `json:"id"`
 	Model   string `json:"model"`
 	Choices []struct {
 		Message struct {
-			Content string `json:"content"`
+			Content   string       `json:"content"`
+			ToolCalls []dsToolCall `json:"tool_calls,omitempty"`
 		} `json:"message"`
 	} `json:"choices"`
 	Usage struct {
@@ -62,35 +91,78 @@ type deepseekChatResp struct {
 	} `json:"usage"`
 }
 
-func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	messages := make([]deepseekMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
+// --- Conversion helpers ---
+
+func convertMessages(msgs []gw.Message) []dsMessage {
+	out := make([]dsMessage, 0, len(msgs))
+	for _, m := range msgs {
+		dm := dsMessage{Role: string(m.Role)}
+
+		if m.ToolCallID != "" {
+			dm.ToolCallID = m.ToolCallID
+			dm.Role = "tool"
+			for _, c := range m.Content {
+				if c.Type == "text" && c.Text != nil {
+					dm.Content = *c.Text
+					break
+				}
+			}
+			out = append(out, dm)
+			continue
+		}
+
+		if len(m.ToolCalls) > 0 {
+			for _, tc := range m.ToolCalls {
+				dm.ToolCalls = append(dm.ToolCalls, dsToolCall{
+					ID: tc.ID, Type: tc.Type,
+					Function: dsToolCallFunc{Name: tc.Function.Name, Arguments: tc.Function.Arguments},
+				})
+			}
+		}
+
 		for _, c := range m.Content {
 			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
+				dm.Content = *c.Text
 				break
 			}
 		}
-		messages = append(messages, deepseekMessage{
-			Role:    string(m.Role),
-			Content: textContent,
+		out = append(out, dm)
+	}
+	return out
+}
+
+func convertTools(tools []gw.ToolDefinition) []dsTool {
+	if len(tools) == 0 {
+		return nil
+	}
+	out := make([]dsTool, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, dsTool{
+			Type: t.Type,
+			Function: dsToolFuncDef{
+				Name: t.Function.Name, Description: t.Function.Description, Parameters: t.Function.Parameters,
+			},
 		})
 	}
+	return out
+}
 
-	deepseekReq := deepseekChatReq{
+// --- Chat (non-streaming) ---
+
+func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	dsReq := dsChatReq{
 		Model:    req.Model,
-		Messages: messages,
+		Messages: convertMessages(req.Messages),
+		Tools:    convertTools(req.Tools),
 	}
-
 	if req.Sampling.Temperature > 0 {
-		deepseekReq.Temperature = req.Sampling.Temperature
+		dsReq.Temperature = req.Sampling.Temperature
 	}
 	if req.Sampling.MaxTokens > 0 {
-		deepseekReq.MaxTokens = req.Sampling.MaxTokens
+		dsReq.MaxTokens = req.Sampling.MaxTokens
 	}
 
-	body, _ := json.Marshal(deepseekReq)
+	body, _ := json.Marshal(dsReq)
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 
@@ -104,6 +176,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		"endpoint", p.cfg.BaseURL+"/chat/completions",
 		"model", req.Model,
 		"stream", false,
+		"tools", len(dsReq.Tools),
 		"correlation_id", cid,
 	).Info("provider request issued")
 
@@ -121,65 +194,52 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		return gw.ChatCompletionResponse{}, fmt.Errorf("deepseek error: %s", string(bodyBytes))
 	}
 
-	var deepseekResp deepseekChatResp
-	if err := json.NewDecoder(resp.Body).Decode(&deepseekResp); err != nil {
+	var dsResp dsChatResp
+	if err := json.NewDecoder(resp.Body).Decode(&dsResp); err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
 
 	var content string
-	if len(deepseekResp.Choices) > 0 {
-		content = deepseekResp.Choices[0].Message.Content
+	var toolCalls []gw.ToolCall
+	if len(dsResp.Choices) > 0 {
+		content = dsResp.Choices[0].Message.Content
+		for _, tc := range dsResp.Choices[0].Message.ToolCalls {
+			toolCalls = append(toolCalls, gw.ToolCall{
+				ID: tc.ID, Type: tc.Type,
+				Function: gw.ToolCallFunction{Name: tc.Function.Name, Arguments: tc.Function.Arguments},
+			})
+		}
 	}
 
-	choice := gw.Choice{
-		Index:   0,
-		Message: gw.NewMessage(gw.RoleAssistant, gw.Text(content)),
-	}
+	msg := gw.NewMessage(gw.RoleAssistant, gw.Text(content))
+	msg.ToolCalls = toolCalls
 
 	usage := gw.Usage{
-		PromptTokens:     deepseekResp.Usage.PromptTokens,
-		CompletionTokens: deepseekResp.Usage.CompletionTokens,
-		TotalTokens:      deepseekResp.Usage.TotalTokens,
+		PromptTokens:     dsResp.Usage.PromptTokens,
+		CompletionTokens: dsResp.Usage.CompletionTokens,
+		TotalTokens:      dsResp.Usage.TotalTokens,
 	}
 
-	return gw.NewChatResponse(deepseekResp.ID, deepseekResp.Model, []gw.Choice{choice}, usage), nil
+	return gw.NewChatResponse(dsResp.ID, dsResp.Model, []gw.Choice{{Index: 0, Message: msg}}, usage), nil
 }
 
-func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	messages := make([]deepseekMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
-		for _, c := range m.Content {
-			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
-				break
-			}
-		}
-		messages = append(messages, deepseekMessage{
-			Role:    string(m.Role),
-			Content: textContent,
-		})
-	}
+// --- Chat (streaming) ---
 
-	type streamReq struct {
-		deepseekChatReq
-		Stream bool `json:"stream"`
-	}
-	dReq := streamReq{
-		deepseekChatReq: deepseekChatReq{
-			Model:    req.Model,
-			Messages: messages,
-		},
-		Stream: true,
+func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+	dsReq := dsChatReq{
+		Model:    req.Model,
+		Messages: convertMessages(req.Messages),
+		Tools:    convertTools(req.Tools),
+		Stream:   true,
 	}
 	if req.Sampling.Temperature > 0 {
-		dReq.Temperature = req.Sampling.Temperature
+		dsReq.Temperature = req.Sampling.Temperature
 	}
 	if req.Sampling.MaxTokens > 0 {
-		dReq.MaxTokens = req.Sampling.MaxTokens
+		dsReq.MaxTokens = req.Sampling.MaxTokens
 	}
 
-	body, _ := json.Marshal(dReq)
+	body, _ := json.Marshal(dsReq)
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
 	httpReq.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -190,6 +250,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		"endpoint", p.cfg.BaseURL+"/chat/completions",
 		"model", req.Model,
 		"stream", true,
+		"tools", len(dsReq.Tools),
 		"correlation_id", cid,
 	).Info("provider stream request issued")
 
@@ -206,6 +267,12 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("deepseek stream error: %s", string(bodyBytes))
 	}
+
+	type pendingToolCall struct {
+		ID, Type, Name string
+		Arguments      strings.Builder
+	}
+	pendingCalls := make(map[int]*pendingToolCall)
 
 	reader := bufio.NewReader(resp.Body)
 	for {
@@ -229,7 +296,16 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				Choices []struct {
 					Index int `json:"index"`
 					Delta struct {
-						Content string `json:"content"`
+						Content   string `json:"content"`
+						ToolCalls []struct {
+							Index    int    `json:"index"`
+							ID       string `json:"id,omitempty"`
+							Type     string `json:"type,omitempty"`
+							Function struct {
+								Name      string `json:"name,omitempty"`
+								Arguments string `json:"arguments,omitempty"`
+							} `json:"function"`
+						} `json:"tool_calls,omitempty"`
 					} `json:"delta"`
 					FinishReason string `json:"finish_reason"`
 				} `json:"choices"`
@@ -254,16 +330,51 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					TotalTokens:      partial.Usage.TotalTokens,
 				}
 			}
+
 			for _, ch := range partial.Choices {
-				if ch.Delta.Content != "" {
-					delta := gw.ChoiceDelta{
-						Index:        ch.Index,
-						Delta:        gw.NewMessage(gw.RoleAssistant, gw.Text(ch.Delta.Content)),
-						FinishReason: ch.FinishReason,
+				for _, tc := range ch.Delta.ToolCalls {
+					pc, exists := pendingCalls[tc.Index]
+					if !exists {
+						pc = &pendingToolCall{}
+						pendingCalls[tc.Index] = pc
 					}
-					chunk.Choices = append(chunk.Choices, delta)
+					if tc.ID != "" {
+						pc.ID = tc.ID
+					}
+					if tc.Type != "" {
+						pc.Type = tc.Type
+					}
+					if tc.Function.Name != "" {
+						pc.Name = tc.Function.Name
+					}
+					if tc.Function.Arguments != "" {
+						pc.Arguments.WriteString(tc.Function.Arguments)
+					}
+				}
+
+				if ch.Delta.Content != "" {
+					chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
+						Index: ch.Index, Delta: gw.NewMessage(gw.RoleAssistant, gw.Text(ch.Delta.Content)), FinishReason: ch.FinishReason,
+					})
+				}
+
+				if ch.FinishReason != "" && len(pendingCalls) > 0 {
+					var toolCalls []gw.ToolCall
+					for _, pc := range pendingCalls {
+						toolCalls = append(toolCalls, gw.ToolCall{
+							ID: pc.ID, Type: pc.Type,
+							Function: gw.ToolCallFunction{Name: pc.Name, Arguments: pc.Arguments.String()},
+						})
+					}
+					msg := gw.NewMessage(gw.RoleAssistant, gw.Text(""))
+					msg.ToolCalls = toolCalls
+					chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
+						Index: ch.Index, Delta: msg, FinishReason: ch.FinishReason,
+					})
+					pendingCalls = make(map[int]*pendingToolCall)
 				}
 			}
+
 			if err := onChunk(chunk); err != nil {
 				return err
 			}

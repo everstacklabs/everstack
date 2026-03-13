@@ -385,8 +385,14 @@ func (b *KubernetesBackend) List(ctx context.Context) ([]*sandbox.Instance, erro
 
 		createdAt := pod.CreationTimestamp.Time
 
-		persistent := pod.Labels[prefix+"/persistent"] == "true"
-		agentID := pod.Labels[prefix+"/agent-id"]
+		agentID := strings.TrimSpace(pod.Labels[prefix+"/agent-id"])
+		// Backward compatibility: older pods may not have persistent/agent labels.
+		// Fall back to config annotation (which includes agent_id) so restored
+		// troopers still idle-stop correctly after restart.
+		if agentID == "" {
+			agentID = strings.TrimSpace(cfg.AgentID)
+		}
+		persistent := pod.Labels[prefix+"/persistent"] == "true" || agentID != ""
 
 		instances = append(instances, &sandbox.Instance{
 			ID:                id,
@@ -429,6 +435,7 @@ func mapPodPhase(phase corev1.PodPhase) sandbox.Status {
 var _ sandbox.PortExposer = (*KubernetesBackend)(nil)
 var _ sandbox.BackendTargeter = (*KubernetesBackend)(nil)
 var _ sandbox.Snapshotter = (*KubernetesBackend)(nil)
+var _ sandbox.PortDetector = (*KubernetesBackend)(nil)
 
 // Snapshot archives srcPath from inside the pod to a local destPath (tar.gz).
 // Uses the K8s exec API to stream tar output directly to a file.
@@ -453,7 +460,10 @@ func (b *KubernetesBackend) snapshotStream(ctx context.Context, id string, srcPa
 		SubResource("exec").
 		VersionedParams(&corev1.PodExecOptions{
 			Container: "sandbox",
-			Command:   []string{"tar", "czf", "-", "-C", srcPath, "."},
+			// Use find piped to tar to exclude the root "." entry from the
+			// archive. Including "." causes chmod warnings on restore when
+			// the mount-point is read-only or capabilities are dropped.
+			Command: []string{"sh", "-c", fmt.Sprintf("cd '%s' && find . -mindepth 1 -print0 | tar czf - --null -T -", srcPath)},
 			Stdout:    true,
 			Stderr:    true,
 		}, scheme.ParameterCodec)
@@ -487,6 +497,13 @@ func (b *KubernetesBackend) Restore(ctx context.Context, id string, snapshotFile
 	}
 	defer inFile.Close()
 
+	// Wrap tar in sh -c to tolerate exit code 1 (warnings). GNU tar exits
+	// 1 when it can't chmod the "." mount-point entry (read-only root +
+	// dropped capabilities). Exit 0-1 → success, exit 2 → fatal error.
+	tarCmd := fmt.Sprintf(
+		"tar xzf - -C '%s' --no-overwrite-dir --no-same-owner --no-same-permissions --warning=no-timestamp 2>/dev/null; rc=$?; [ $rc -le 1 ] && exit 0 || exit $rc",
+		destPath,
+	)
 	execReq := b.clientset.CoreV1().RESTClient().Post().
 		Resource("pods").
 		Name(name).
@@ -494,7 +511,7 @@ func (b *KubernetesBackend) Restore(ctx context.Context, id string, snapshotFile
 		SubResource("exec").
 		VersionedParams(&corev1.PodExecOptions{
 			Container: "sandbox",
-			Command:   []string{"tar", "xzf", "-", "-C", destPath},
+			Command:   []string{"sh", "-c", tarCmd},
 			Stdin:     true,
 			Stdout:    true,
 			Stderr:    true,

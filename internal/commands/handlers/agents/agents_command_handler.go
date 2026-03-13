@@ -20,7 +20,7 @@ type AgentsCommandHandler struct{}
 func NewAgentsCommandHandler() *AgentsCommandHandler { return &AgentsCommandHandler{} }
 
 func (h *AgentsCommandHandler) CommandType() string {
-	return "CreateAgent|UpdateAgent|DeleteAgent|CreateAgentSession|RunAgentTurn|CancelAgentSession|CompleteAgentSession|CompleteAgentTurn|RequestApproval"
+	return "CreateAgent|UpdateAgent|DeleteAgent|CreateAgentSession|RunAgentTurn|CancelAgentSession|CompleteAgentSession|CompleteAgentTurn|RequestApproval|ProvisionAgent|SleepAgent|WakeAgent|CreateAgentLink|DeleteAgentLink|BindAgentChannel|UnbindAgentChannel"
 }
 
 func (h *AgentsCommandHandler) Handle(ctx context.Context, cmd commands.Command) ([]database.Event, error) {
@@ -43,6 +43,20 @@ func (h *AgentsCommandHandler) Handle(ctx context.Context, cmd commands.Command)
 		return h.handleCompleteTurn(ctx, c)
 	case *RequestApprovalCommand:
 		return h.handleRequestApproval(ctx, c)
+	case *ProvisionAgentCommand:
+		return h.handleProvisionAgent(ctx, c)
+	case *SleepAgentCommand:
+		return h.handleSleepAgent(ctx, c)
+	case *WakeAgentCommand:
+		return h.handleWakeAgent(ctx, c)
+	case *CreateAgentLinkCommand:
+		return h.handleCreateAgentLink(ctx, c)
+	case *DeleteAgentLinkCommand:
+		return h.handleDeleteAgentLink(ctx, c)
+	case *BindAgentChannelCommand:
+		return h.handleBindAgentChannel(ctx, c)
+	case *UnbindAgentChannelCommand:
+		return h.handleUnbindAgentChannel(ctx, c)
 	default:
 		return nil, fmt.Errorf("unsupported command type")
 	}
@@ -129,6 +143,30 @@ func (h *AgentsCommandHandler) handleCreateAgent(ctx context.Context, cmd *Creat
 		"color":                   cmd.Color,
 		"working_directory":       cmd.WorkingDirectory,
 		"mention_alias":           cmd.MentionAlias,
+		"lifecycle_mode":          cmd.LifecycleMode,
+		"lifecycle_status":        "created",
+		"icon":                    cmd.Icon,
+		"soul_md":                 cmd.SoulMD,
+		"identity_md":             cmd.IdentityMD,
+		"user_md":                 cmd.UserMD,
+		"role_md":                 cmd.RoleMD,
+		"sandbox_image":           cmd.SandboxImage,
+		"sandbox_cpu_limit":       cmd.SandboxCPULimit,
+		"sandbox_memory_mb":       cmd.SandboxMemoryMB,
+		"sandbox_disk_mb":         cmd.SandboxDiskMB,
+		"sandbox_timeout_seconds": cmd.SandboxTimeoutSeconds,
+		"sandbox_network_mode":    cmd.SandboxNetworkMode,
+		"sandbox_allowed_hosts":   cmd.SandboxAllowedHosts,
+		"sandbox_env_vars":        cmd.SandboxEnvVars,
+		"sandbox_ssh_enabled":     cmd.SandboxSSHEnabled,
+		"sandbox_git_repo_url":    cmd.SandboxGitRepoURL,
+		"sandbox_git_branch":      cmd.SandboxGitBranch,
+		"db_sqlite_path":          cmd.DBSqlitePath,
+		"db_lancedb_path":         cmd.DBLanceDBPath,
+		"db_redb_path":            cmd.DBRedbPath,
+		"max_concurrent_workers":  cmd.MaxConcurrentWorkers,
+		"worker_pool_config":      cmd.WorkerPoolConfig,
+		"auto_provision":          cmd.AutoProvision,
 		"enabled":                 true,
 		"created_at":              now.Format(time.RFC3339),
 		"updated_at":              now.Format(time.RFC3339),
@@ -218,6 +256,73 @@ func (h *AgentsCommandHandler) handleUpdateAgent(ctx context.Context, cmd *Updat
 	}
 	if cmd.MentionAlias != nil {
 		payload["mention_alias"] = *cmd.MentionAlias
+	}
+	if cmd.LifecycleMode != nil {
+		payload["lifecycle_mode"] = *cmd.LifecycleMode
+	}
+	if cmd.Icon != nil {
+		payload["icon"] = *cmd.Icon
+	}
+	if cmd.SoulMD != nil {
+		payload["soul_md"] = *cmd.SoulMD
+	}
+	if cmd.IdentityMD != nil {
+		payload["identity_md"] = *cmd.IdentityMD
+	}
+	if cmd.UserMD != nil {
+		payload["user_md"] = *cmd.UserMD
+	}
+	if cmd.RoleMD != nil {
+		payload["role_md"] = *cmd.RoleMD
+	}
+	if cmd.SandboxImage != nil {
+		payload["sandbox_image"] = *cmd.SandboxImage
+	}
+	if cmd.SandboxCPULimit != nil {
+		payload["sandbox_cpu_limit"] = *cmd.SandboxCPULimit
+	}
+	if cmd.SandboxMemoryMB != nil {
+		payload["sandbox_memory_mb"] = *cmd.SandboxMemoryMB
+	}
+	if cmd.SandboxDiskMB != nil {
+		payload["sandbox_disk_mb"] = *cmd.SandboxDiskMB
+	}
+	if cmd.SandboxTimeoutSeconds != nil {
+		payload["sandbox_timeout_seconds"] = *cmd.SandboxTimeoutSeconds
+	}
+	if cmd.SandboxNetworkMode != nil {
+		payload["sandbox_network_mode"] = *cmd.SandboxNetworkMode
+	}
+	if cmd.SandboxAllowedHosts != nil {
+		payload["sandbox_allowed_hosts"] = cmd.SandboxAllowedHosts
+	}
+	if cmd.SandboxEnvVars != nil {
+		payload["sandbox_env_vars"] = cmd.SandboxEnvVars
+	}
+	if cmd.SandboxSSHEnabled != nil {
+		payload["sandbox_ssh_enabled"] = *cmd.SandboxSSHEnabled
+	}
+	if cmd.SandboxGitRepoURL != nil {
+		payload["sandbox_git_repo_url"] = *cmd.SandboxGitRepoURL
+	}
+	if cmd.SandboxGitBranch != nil {
+		payload["sandbox_git_branch"] = *cmd.SandboxGitBranch
+	}
+	if cmd.DBSqlitePath != nil {
+		payload["db_sqlite_path"] = *cmd.DBSqlitePath
+	}
+	if cmd.DBLanceDBPath != nil {
+		payload["db_lancedb_path"] = *cmd.DBLanceDBPath
+	}
+	if cmd.DBRedbPath != nil {
+		payload["db_redb_path"] = *cmd.DBRedbPath
+	}
+	if cmd.MaxConcurrentWorkers != nil {
+		payload["max_concurrent_workers"] = *cmd.MaxConcurrentWorkers
+	}
+	if cmd.WorkerPoolConfig != nil {
+		wpJSON, _ := json.Marshal(cmd.WorkerPoolConfig)
+		payload["worker_pool_config"] = json.RawMessage(wpJSON)
 	}
 
 	data, _ := json.Marshal(payload)
@@ -477,6 +582,188 @@ func (h *AgentsCommandHandler) handleRequestApproval(_ context.Context, cmd *Req
 		ID:        uuid.New().String(),
 		Type:      "agent.approval.requested",
 		Stream:    "agent-sessions",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
+}
+
+func (h *AgentsCommandHandler) handleProvisionAgent(ctx context.Context, cmd *ProvisionAgentCommand) ([]database.Event, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, err
+	}
+	correlationID := correlation.GetCorrelationID(ctx)
+	now := time.Now()
+
+	payload := map[string]interface{}{
+		"id":               cmd.AgentID,
+		"tenant_id":        cmd.TenantID,
+		"lifecycle_status": "provisioning",
+		"updated_at":       now.Format(time.RFC3339),
+		"correlation_id":   correlationID,
+	}
+	data, _ := json.Marshal(payload)
+	return []database.Event{{
+		ID:        uuid.New().String(),
+		Type:      "agent.provisioning",
+		Stream:    "agents",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
+}
+
+func (h *AgentsCommandHandler) handleSleepAgent(ctx context.Context, cmd *SleepAgentCommand) ([]database.Event, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, err
+	}
+	correlationID := correlation.GetCorrelationID(ctx)
+	now := time.Now()
+
+	payload := map[string]interface{}{
+		"id":               cmd.AgentID,
+		"tenant_id":        cmd.TenantID,
+		"lifecycle_status": "sleeping",
+		"updated_at":       now.Format(time.RFC3339),
+		"correlation_id":   correlationID,
+	}
+	data, _ := json.Marshal(payload)
+	return []database.Event{{
+		ID:        uuid.New().String(),
+		Type:      "agent.sleeping",
+		Stream:    "agents",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
+}
+
+func (h *AgentsCommandHandler) handleWakeAgent(ctx context.Context, cmd *WakeAgentCommand) ([]database.Event, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, err
+	}
+	correlationID := correlation.GetCorrelationID(ctx)
+	now := time.Now()
+
+	payload := map[string]interface{}{
+		"id":               cmd.AgentID,
+		"tenant_id":        cmd.TenantID,
+		"lifecycle_status": "waking",
+		"updated_at":       now.Format(time.RFC3339),
+		"correlation_id":   correlationID,
+	}
+	data, _ := json.Marshal(payload)
+	return []database.Event{{
+		ID:        uuid.New().String(),
+		Type:      "agent.waking",
+		Stream:    "agents",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
+}
+
+func (h *AgentsCommandHandler) handleCreateAgentLink(ctx context.Context, cmd *CreateAgentLinkCommand) ([]database.Event, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, err
+	}
+	correlationID := correlation.GetCorrelationID(ctx)
+	now := time.Now()
+
+	configJSON, _ := json.Marshal(cmd.Config)
+	if cmd.Config == nil {
+		configJSON = []byte("{}")
+	}
+
+	payload := map[string]interface{}{
+		"id":              uuid.New().String(),
+		"tenant_id":       cmd.TenantID,
+		"source_agent_id": cmd.SourceAgentID,
+		"target_type":     cmd.TargetType,
+		"target_id":       cmd.TargetID,
+		"target_name":     cmd.TargetName,
+		"link_type":       cmd.LinkType,
+		"protocol":        cmd.Protocol,
+		"status":          "active",
+		"config":          json.RawMessage(configJSON),
+		"created_at":      now.Format(time.RFC3339),
+		"updated_at":      now.Format(time.RFC3339),
+		"correlation_id":  correlationID,
+	}
+	data, _ := json.Marshal(payload)
+	return []database.Event{{
+		ID:        uuid.New().String(),
+		Type:      "agent.link.created",
+		Stream:    "agents",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
+}
+
+func (h *AgentsCommandHandler) handleDeleteAgentLink(ctx context.Context, cmd *DeleteAgentLinkCommand) ([]database.Event, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, err
+	}
+	correlationID := correlation.GetCorrelationID(ctx)
+	now := time.Now()
+
+	payload := map[string]interface{}{
+		"link_id":        cmd.LinkID,
+		"tenant_id":      cmd.TenantID,
+		"deleted_at":     now.Format(time.RFC3339),
+		"correlation_id": correlationID,
+	}
+	data, _ := json.Marshal(payload)
+	return []database.Event{{
+		ID:        uuid.New().String(),
+		Type:      "agent.link.deleted",
+		Stream:    "agents",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
+}
+
+func (h *AgentsCommandHandler) handleBindAgentChannel(ctx context.Context, cmd *BindAgentChannelCommand) ([]database.Event, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, err
+	}
+	correlationID := correlation.GetCorrelationID(ctx)
+	now := time.Now()
+
+	payload := map[string]interface{}{
+		"id":                uuid.New().String(),
+		"tenant_id":         cmd.TenantID,
+		"agent_id":          cmd.AgentID,
+		"channel_config_id": cmd.ChannelConfigID,
+		"enabled":           true,
+		"created_at":        now.Format(time.RFC3339),
+		"correlation_id":    correlationID,
+	}
+	data, _ := json.Marshal(payload)
+	return []database.Event{{
+		ID:        uuid.New().String(),
+		Type:      "agent.channel.bound",
+		Stream:    "agents",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}, nil
+}
+
+func (h *AgentsCommandHandler) handleUnbindAgentChannel(ctx context.Context, cmd *UnbindAgentChannelCommand) ([]database.Event, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, err
+	}
+	correlationID := correlation.GetCorrelationID(ctx)
+	now := time.Now()
+
+	payload := map[string]interface{}{
+		"tenant_id":         cmd.TenantID,
+		"agent_id":          cmd.AgentID,
+		"channel_config_id": cmd.ChannelConfigID,
+		"deleted_at":        now.Format(time.RFC3339),
+		"correlation_id":    correlationID,
+	}
+	data, _ := json.Marshal(payload)
+	return []database.Event{{
+		ID:        uuid.New().String(),
+		Type:      "agent.channel.unbound",
+		Stream:    "agents",
 		Payload:   data,
 		CreatedAt: now.Unix(),
 	}}, nil

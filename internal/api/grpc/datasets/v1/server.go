@@ -363,3 +363,57 @@ func (g *EvalGrpcServer) CompareEvalRuns(ctx context.Context, req *datasetspb.Co
 	}
 	return resp.Msg, nil
 }
+
+func (g *EvalGrpcServer) SetBaseline(ctx context.Context, req *datasetspb.SetBaselineRequest) (*datasetspb.SetBaselineResponse, error) {
+	cReq := &connect.Request[datasetspb.SetBaselineRequest]{Msg: req}
+	resp, err := g.base.SetBaseline(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) CreateEvalSchedule(ctx context.Context, req *datasetspb.CreateEvalScheduleRequest) (*datasetspb.CreateEvalScheduleResponse, error) {
+	cReq := &connect.Request[datasetspb.CreateEvalScheduleRequest]{Msg: req}
+	resp, err := g.base.CreateEvalSchedule(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) GetEvalSchedule(ctx context.Context, req *datasetspb.GetEvalScheduleRequest) (*datasetspb.GetEvalScheduleResponse, error) {
+	cReq := &connect.Request[datasetspb.GetEvalScheduleRequest]{Msg: req}
+	resp, err := g.base.GetEvalSchedule(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) ListEvalSchedules(ctx context.Context, req *datasetspb.ListEvalSchedulesRequest) (*datasetspb.ListEvalSchedulesResponse, error) {
+	cReq := &connect.Request[datasetspb.ListEvalSchedulesRequest]{Msg: req}
+	resp, err := g.base.ListEvalSchedules(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) UpdateEvalSchedule(ctx context.Context, req *datasetspb.UpdateEvalScheduleRequest) (*datasetspb.UpdateEvalScheduleResponse, error) {
+	cReq := &connect.Request[datasetspb.UpdateEvalScheduleRequest]{Msg: req}
+	resp, err := g.base.UpdateEvalSchedule(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) DeleteEvalSchedule(ctx context.Context, req *datasetspb.DeleteEvalScheduleRequest) (*datasetspb.DeleteEvalScheduleResponse, error) {
+	cReq := &connect.Request[datasetspb.DeleteEvalScheduleRequest]{Msg: req}
+	resp, err := g.base.DeleteEvalSchedule(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}

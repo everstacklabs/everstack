@@ -37,15 +37,38 @@ func (p *Provider) Name() string {
 	return "ollama"
 }
 
-// Wire types for Ollama API
+// --- Wire types for Ollama API ---
+
 type ollamaMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string           `json:"role"`
+	Content    string           `json:"content"`
+	ToolCalls  []ollamaToolCall `json:"tool_calls,omitempty"`
+}
+
+type ollamaToolCall struct {
+	Function ollamaToolCallFunc `json:"function"`
+}
+
+type ollamaToolCallFunc struct {
+	Name      string                 `json:"name"`
+	Arguments map[string]interface{} `json:"arguments"`
+}
+
+type ollamaTool struct {
+	Type     string              `json:"type"`
+	Function ollamaToolFuncDef   `json:"function"`
+}
+
+type ollamaToolFuncDef struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description,omitempty"`
+	Parameters  map[string]interface{} `json:"parameters,omitempty"`
 }
 
 type ollamaChatReq struct {
 	Model    string                 `json:"model"`
 	Messages []ollamaMessage        `json:"messages"`
+	Tools    []ollamaTool           `json:"tools,omitempty"`
 	Stream   bool                   `json:"stream"`
 	Options  map[string]interface{} `json:"options,omitempty"`
 }
@@ -54,31 +77,79 @@ type ollamaChatResp struct {
 	Model     string `json:"model"`
 	CreatedAt string `json:"created_at"`
 	Message   struct {
-		Content string `json:"content"`
+		Role      string           `json:"role"`
+		Content   string           `json:"content"`
+		ToolCalls []ollamaToolCall `json:"tool_calls,omitempty"`
 	} `json:"message"`
 	Done bool `json:"done"`
 }
 
-// Chat sends a chat completion request to Ollama
-func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	messages := make([]ollamaMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
+// --- Conversion helpers ---
+
+func convertMessages(msgs []gw.Message) []ollamaMessage {
+	out := make([]ollamaMessage, 0, len(msgs))
+	for _, m := range msgs {
+		om := ollamaMessage{Role: string(m.Role)}
+
+		// Ollama uses role "tool" for tool responses
+		if m.ToolCallID != "" {
+			om.Role = "tool"
+			for _, c := range m.Content {
+				if c.Type == "text" && c.Text != nil {
+					om.Content = *c.Text
+					break
+				}
+			}
+			out = append(out, om)
+			continue
+		}
+
+		// Assistant message with tool calls
+		if len(m.ToolCalls) > 0 {
+			for _, tc := range m.ToolCalls {
+				// Ollama expects arguments as a map, not a JSON string
+				var args map[string]interface{}
+				_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
+				om.ToolCalls = append(om.ToolCalls, ollamaToolCall{
+					Function: ollamaToolCallFunc{Name: tc.Function.Name, Arguments: args},
+				})
+			}
+		}
+
 		for _, c := range m.Content {
 			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
+				om.Content = *c.Text
 				break
 			}
 		}
-		messages = append(messages, ollamaMessage{
-			Role:    string(m.Role),
-			Content: textContent,
+		out = append(out, om)
+	}
+	return out
+}
+
+func convertTools(tools []gw.ToolDefinition) []ollamaTool {
+	if len(tools) == 0 {
+		return nil
+	}
+	out := make([]ollamaTool, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, ollamaTool{
+			Type: t.Type,
+			Function: ollamaToolFuncDef{
+				Name: t.Function.Name, Description: t.Function.Description, Parameters: t.Function.Parameters,
+			},
 		})
 	}
+	return out
+}
 
+// --- Chat (non-streaming) ---
+
+func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 	ollamaReq := ollamaChatReq{
 		Model:    req.Model,
-		Messages: messages,
+		Messages: convertMessages(req.Messages),
+		Tools:    convertTools(req.Tools),
 		Stream:   false,
 	}
 
@@ -95,7 +166,6 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/api/chat", bytes.NewReader(body))
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	// Add authorization header for Ollama Cloud
 	if p.cfg.APIKey != "" {
 		httpReq.Header.Set("Authorization", fmt.Sprintf("Bearer %s", p.cfg.APIKey))
 	}
@@ -106,6 +176,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		"endpoint", p.cfg.BaseURL+"/api/chat",
 		"model", req.Model,
 		"stream", false,
+		"tools", len(ollamaReq.Tools),
 		"correlation_id", cid,
 	).Info("provider request issued")
 
@@ -125,41 +196,37 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		return gw.ChatCompletionResponse{}, err
 	}
 
-	choice := gw.Choice{
-		Index:   0,
-		Message: gw.NewMessage(gw.RoleAssistant, gw.Text(ollamaResp.Message.Content)),
+	msg := gw.NewMessage(gw.RoleAssistant, gw.Text(ollamaResp.Message.Content))
+
+	// Convert Ollama tool calls to gateway format
+	for i, tc := range ollamaResp.Message.ToolCalls {
+		argsJSON, _ := json.Marshal(tc.Function.Arguments)
+		msg.ToolCalls = append(msg.ToolCalls, gw.ToolCall{
+			ID:   fmt.Sprintf("call_%d", i),
+			Type: "function",
+			Function: gw.ToolCallFunction{
+				Name:      tc.Function.Name,
+				Arguments: string(argsJSON),
+			},
+		})
 	}
 
 	usage := gw.Usage{
-		PromptTokens:     0, // Ollama doesn't provide token counts in standard response
+		PromptTokens:     0,
 		CompletionTokens: 0,
 		TotalTokens:      0,
 	}
 
-	return gw.NewChatResponse(fmt.Sprintf("ollama-%s", ollamaResp.CreatedAt), ollamaResp.Model, []gw.Choice{choice}, usage), nil
+	return gw.NewChatResponse(fmt.Sprintf("ollama-%s", ollamaResp.CreatedAt), ollamaResp.Model, []gw.Choice{{Index: 0, Message: msg}}, usage), nil
 }
 
-// ChatStream implements streaming for Ollama.
+// --- Chat (streaming) ---
 // Ollama uses NDJSON: each line is a complete JSON object when stream=true.
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
-	messages := make([]ollamaMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		var textContent string
-		for _, c := range m.Content {
-			if c.Type == "text" && c.Text != nil {
-				textContent = *c.Text
-				break
-			}
-		}
-		messages = append(messages, ollamaMessage{
-			Role:    string(m.Role),
-			Content: textContent,
-		})
-	}
-
 	ollamaReq := ollamaChatReq{
 		Model:    req.Model,
-		Messages: messages,
+		Messages: convertMessages(req.Messages),
+		Tools:    convertTools(req.Tools),
 		Stream:   true,
 	}
 	if req.Sampling.Temperature > 0 {
@@ -181,6 +248,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		"endpoint", p.cfg.BaseURL+"/api/chat",
 		"model", req.Model,
 		"stream", true,
+		"tools", len(ollamaReq.Tools),
 		"correlation_id", cid,
 	).Info("provider stream request issued")
 
@@ -218,6 +286,31 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				continue
 			}
 
+			// Handle tool calls in streaming (Ollama sends them in a single message)
+			if len(partial.Message.ToolCalls) > 0 {
+				var toolCalls []gw.ToolCall
+				for i, tc := range partial.Message.ToolCalls {
+					argsJSON, _ := json.Marshal(tc.Function.Arguments)
+					toolCalls = append(toolCalls, gw.ToolCall{
+						ID:   fmt.Sprintf("call_%d", i),
+						Type: "function",
+						Function: gw.ToolCallFunction{
+							Name:      tc.Function.Name,
+							Arguments: string(argsJSON),
+						},
+					})
+				}
+				msg := gw.NewMessage(gw.RoleAssistant, gw.Text(""))
+				msg.ToolCalls = toolCalls
+				chunk := gw.NewChatChunk(chunkID, partial.Model, []gw.ChoiceDelta{{
+					Index: 0, Delta: msg, FinishReason: "tool_calls",
+				}})
+				if err := onChunk(chunk); err != nil {
+					return err
+				}
+			}
+
+			// Handle text content
 			text := partial.Message.Content
 			if text != "" {
 				delta := gw.ChoiceDelta{
@@ -256,7 +349,6 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/api/embeddings", bytes.NewReader(body))
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	// Add authorization header for Ollama Cloud
 	if p.cfg.APIKey != "" {
 		httpReq.Header.Set("Authorization", fmt.Sprintf("Bearer %s", p.cfg.APIKey))
 	}
