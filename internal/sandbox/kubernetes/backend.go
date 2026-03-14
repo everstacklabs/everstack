@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
@@ -585,7 +586,22 @@ func (b *KubernetesBackend) ExposePort(ctx context.Context, id string, port int,
 
 	created, err := b.clientset.CoreV1().Services(b.config.Namespace).Create(ctx, svc, metav1.CreateOptions{})
 	if err != nil {
-		return 0, fmt.Errorf("failed to create service: %w", err)
+		if k8serrors.IsAlreadyExists(err) {
+			// Service already exists (e.g. from a previous session before server restart).
+			// Reuse it — the selector still targets the same pod.
+			existing, getErr := b.clientset.CoreV1().Services(b.config.Namespace).Get(ctx, svcName, metav1.GetOptions{})
+			if getErr != nil {
+				return 0, fmt.Errorf("service already exists and failed to get it: %w", getErr)
+			}
+			created = existing
+			logger.WithFields("sandbox_id", id, "port", port, "service", svcName).
+				Info("k8s_sandbox: reusing existing service for port exposure")
+		} else {
+			return 0, fmt.Errorf("failed to create service: %w", err)
+		}
+	} else {
+		logger.WithFields("sandbox_id", id, "port", port, "type", string(svcType), "service", svcName).
+			Info("k8s_sandbox: service created for port exposure")
 	}
 
 	// For NodePort services, return the allocated node port
@@ -593,9 +609,6 @@ func (b *KubernetesBackend) ExposePort(ctx context.Context, id string, port int,
 	if svcType == corev1.ServiceTypeNodePort && len(created.Spec.Ports) > 0 {
 		hostPort = int(created.Spec.Ports[0].NodePort)
 	}
-
-	logger.WithFields("sandbox_id", id, "port", port, "host_port", hostPort, "type", string(svcType), "service", svcName).
-		Info("k8s_sandbox: service created for port exposure")
 
 	return hostPort, nil
 }

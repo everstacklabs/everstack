@@ -28,7 +28,7 @@ const OUTPUT_PATH = path.resolve(
     "../src/generated/models.ts"
 );
 
-type Capability = "chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use";
+type Capability = "chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions";
 
 interface ModelEntry {
     name: string;
@@ -37,7 +37,7 @@ interface ModelEntry {
     max_tokens: number;
     input_cost_per_1k: number;
     output_cost_per_1k: number;
-    status: "stable" | "deprecated" | "experimental";
+    status: "stable" | "deprecated" | "experimental" | "preview";
 }
 
 interface ProviderEntry {
@@ -177,11 +177,11 @@ function generateModelsFile(catalog: Catalog): string {
     lines.push("  /** Human-readable display name */");
     lines.push("  displayName: string;");
     lines.push("  /** Model capabilities */");
-    lines.push('  capabilities: readonly ("chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use")[];');
+    lines.push('  capabilities: readonly ("chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions")[];');
     lines.push("  /** Maximum context window in tokens */");
     lines.push("  maxTokens: number;");
     lines.push("  /** Model status */");
-    lines.push('  status: "stable" | "experimental";');
+    lines.push('  status: "stable" | "experimental" | "preview";');
     lines.push("}");
     lines.push("");
 

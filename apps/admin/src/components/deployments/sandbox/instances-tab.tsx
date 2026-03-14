@@ -186,8 +186,8 @@ export function InstancesTab() {
         {
             id: 'createdAt',
             header: 'Created',
-            width: 180,
-            minWidth: 140,
+            width: 280,
+            minWidth: 240,
             render: (inst) => (
                 <span className="text-sm text-white/50">
                     {inst.createdAt ? new Date(inst.createdAt).toLocaleString() : '-'}
@@ -197,9 +197,9 @@ export function InstancesTab() {
         {
             id: 'actions',
             header: '',
-            width: 170,
-            minWidth: 130,
-            maxWidth: 200,
+            width: 70,
+            minWidth: 70,
+            maxWidth: 70,
             resizable: false,
             render: (inst) => {
                 const lifecycle = inst.lifecycleState ?? ''

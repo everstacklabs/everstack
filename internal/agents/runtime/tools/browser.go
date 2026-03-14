@@ -22,7 +22,7 @@ import (
 // Architecture: Chromium runs in a separate sidecar container that shares
 // the pod's network namespace (K8s) or bridge network (Docker). The agent
 // connects via localhost:<CDPPort>. The sidecar's entrypoint handles
-// launching Chromium and optionally Xvfb + noVNC for headed mode.
+// launching Chromium and the browser-streamer for headed mode.
 type BrowserSessionContext struct {
 	SandboxCtx *SandboxSessionContext
 	Config     sandbox.BrowserConfig
@@ -37,7 +37,7 @@ type BrowserSessionContext struct {
 
 // ensureBrowser lazily connects to the Chromium sidecar. The sidecar starts
 // Chromium automatically via its entrypoint — we just need to ensure the
-// sandbox pod is running, expose the CDP/VNC ports, and connect Rod.
+// sandbox pod is running, expose the CDP/stream ports, and connect Rod.
 func (b *BrowserSessionContext) ensureBrowser(ctx context.Context) (*rod.Browser, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -85,12 +85,14 @@ func (b *BrowserSessionContext) ensureBrowser(ctx context.Context) (*rod.Browser
 		return nil, fmt.Errorf("browser: CDP not reachable at %s: %w", cdpBaseURL, err)
 	}
 
-	// 3. If headed mode, expose VNC port for the frontend viewer
-	var vncURL string
+	// 3. If headed mode, expose the streamer port for the frontend viewer.
+	// The browser-streamer sidecar process serves a WebSocket at :6080/ws
+	// that streams CDP screencast frames and accepts input events.
+	var streamURL string
 	if !b.Config.Headless {
-		vncMapping, vncErr := b.SandboxCtx.Manager.ExposePort(ctx, b.SandboxCtx.SessionID, b.Config.VNCPort, "tcp")
-		if vncErr == nil && vncMapping.BackendTarget != "" {
-			vncURL = fmt.Sprintf("http://%s/vnc.html?autoconnect=true&resize=scale", vncMapping.BackendTarget)
+		streamMapping, streamErr := b.SandboxCtx.Manager.ExposePort(ctx, b.SandboxCtx.SessionID, b.Config.StreamPort, "tcp")
+		if streamErr == nil && streamMapping.BackendTarget != "" {
+			streamURL = fmt.Sprintf("ws://%s/ws", streamMapping.BackendTarget)
 		}
 	}
 
@@ -113,11 +115,12 @@ func (b *BrowserSessionContext) ensureBrowser(ctx context.Context) (*rod.Browser
 
 	if b.Emitter != nil {
 		readyData := map[string]interface{}{
-			"cdp_port": b.Config.CDPPort,
-			"headless": b.Config.Headless,
+			"cdp_port":    b.Config.CDPPort,
+			"headless":    b.Config.Headless,
+			"stream_port": b.Config.StreamPort,
 		}
-		if vncURL != "" {
-			readyData["vnc_url"] = vncURL
+		if streamURL != "" {
+			readyData["stream_url"] = streamURL
 		}
 		b.Emitter.Emit(agentrt.Event{
 			Type:      agentrt.EventBrowserReady,
@@ -132,6 +135,10 @@ func (b *BrowserSessionContext) ensureBrowser(ctx context.Context) (*rod.Browser
 }
 
 // ensurePage returns the current active page, creating one if needed.
+// It prefers reusing the existing first page rather than creating a new tab,
+// because the browser-streamer sidecar attaches its CDP screencast to the
+// first page target. Creating a new target would leave the sidecar streaming
+// a stale/empty page.
 func (b *BrowserSessionContext) ensurePage(ctx context.Context) (*rod.Page, error) {
 	if _, err := b.ensureBrowser(ctx); err != nil {
 		return nil, err
@@ -144,6 +151,15 @@ func (b *BrowserSessionContext) ensurePage(ctx context.Context) (*rod.Page, erro
 		return b.page, nil
 	}
 
+	// Try to reuse the existing first page (the one the sidecar screencaster is attached to).
+	pages, err := b.browser.Pages()
+	if err == nil && len(pages) > 0 {
+		b.page = pages[0]
+		b.pages[string(pages[0].TargetID)] = pages[0]
+		return b.page, nil
+	}
+
+	// Fallback: create a new page if none exist.
 	page, err := b.browser.Page(proto.TargetCreateTarget{URL: "about:blank"})
 	if err != nil {
 		return nil, fmt.Errorf("browser: failed to create page: %w", err)

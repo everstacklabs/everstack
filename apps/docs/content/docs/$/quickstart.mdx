@@ -9,9 +9,10 @@ This guide picks up where [Installation](/docs/getting-started/installation) lef
 <Callout type="info">
   Make sure Everstack is running and the health check passes before continuing:
 
-  ```bash
-  curl http://localhost:8089/debug/healthz
-  ```
+```bash
+curl http://localhost:8089/debug/healthz
+```
+
 </Callout>
 
 <Steps>
@@ -22,6 +23,7 @@ This guide picks up where [Installation](/docs/getting-started/installation) lef
 Navigate to [http://localhost:8089](http://localhost:8089) in your browser.
 
 If authentication is enabled, you'll be prompted to create an account. **The first user to register automatically becomes the owner** with full admin access.
+
 </Step>
 
 <Step>
@@ -37,6 +39,7 @@ Go to **Vault → LLM Providers** and click **Add Provider**. Enter your credent
     | API Key | `sk-…` |
 
     Supported models: `gpt-4o`, `gpt-4o-mini`, `o3-mini`, and more.
+
   </Tab>
   <Tab value="Anthropic">
     | Field | Value |
@@ -45,6 +48,7 @@ Go to **Vault → LLM Providers** and click **Add Provider**. Enter your credent
     | API Key | `sk-ant-…` |
 
     Supported models: `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5`, and more.
+
   </Tab>
   <Tab value="Google">
     | Field | Value |
@@ -53,6 +57,7 @@ Go to **Vault → LLM Providers** and click **Add Provider**. Enter your credent
     | API Key | `AIza…` |
 
     Supported models: `gemini-2.0-flash`, `gemini-2.5-pro`, and more.
+
   </Tab>
   <Tab value="Azure OpenAI">
     | Field | Value |
@@ -62,10 +67,12 @@ Go to **Vault → LLM Providers** and click **Add Provider**. Enter your credent
     | Base URL | `https://<resource>.openai.azure.com/openai/deployments/<deployment>` |
 
     The base URL must point to a specific deployment endpoint.
+
   </Tab>
 </Tabs>
 
 You can add multiple providers. The gateway routes requests to the right provider based on the model name in the request.
+
 </Step>
 
 <Step>
@@ -74,6 +81,7 @@ You can add multiple providers. The gateway routes requests to the right provide
 Go to **Vault → API Keys** and click **Create Key**. Give it a name, set an optional expiry, and copy the key — **it's only shown once**.
 
 This is the key your applications will use when calling the gateway.
+
 </Step>
 
 <Step>
@@ -96,6 +104,7 @@ Everstack is OpenAI API-compatible — any existing OpenAI SDK or tool works by 
     ```
   </Tab>
   <Tab value="Python">
+
   </Tab>
   <Tab value="Node.js">
     ```typescript
@@ -113,10 +122,12 @@ Everstack is OpenAI API-compatible — any existing OpenAI SDK or tool works by 
 
     console.log(response.choices[0].message.content);
     ```
+
   </Tab>
 </Tabs>
 
 You should get a response from the provider within a few hundred milliseconds. The request is routed, logged, and traced automatically.
+
 </Step>
 
 <Step>
@@ -125,6 +136,7 @@ You should get a response from the provider within a few hundred milliseconds. T
 Go to **Observability → Traces** in the dashboard. You'll see your request listed with its full trace — latency breakdown, token counts, cost estimate, and the raw provider response.
 
 Every request is traced automatically with no SDK or instrumentation required in your application.
+
 </Step>
 
 </Steps>
@@ -133,7 +145,12 @@ Every request is traced automatically with no SDK or instrumentation required in
 
 <Cards>
   <Card title="Configuration" href="/docs/getting-started/configuration">
-    Set up the YAML config file, environment variables, database modes, and more.
+    Set up the YAML config file, environment variables, database modes, and
+    more.
+  </Card>
+  <Card title="Node SDK" href="/docs/sdks/client-libraries/typescript">
+    Integrate chat, memory, agents, sandboxes, datasets, and evaluations from
+    Node.js.
   </Card>
   <Card title="Gateway" href="/docs/gateway/overview">
     Routing rules, fallbacks, load balancing, and rate limiting.

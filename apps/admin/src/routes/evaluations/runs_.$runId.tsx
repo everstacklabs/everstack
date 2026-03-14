@@ -1,10 +1,10 @@
 import { useCallback, useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEvalRun, useEvalRunItems, useEvalRunSummary } from '@/hooks/evaluations/use-evals'
+import { useEvalRun, useEvalRunItems, useEvalRunSummary, useSetBaseline } from '@/hooks/evaluations/use-evals'
 import { ui } from '@everstack/ui'
 import { Button, Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { Activity, CheckCircle, XCircle, Clock, BarChart3, Target, Check, X, Download } from 'lucide-react'
+import { Activity, CheckCircle, XCircle, Clock, BarChart3, Target, Check, X, Download, Flag, TrendingDown, ArrowDown } from 'lucide-react'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { EvalItemSheet } from '@/components/evaluations/eval-item-sheet'
 import { useFileUpload } from '@/hooks/storage/use-file-upload'
@@ -76,6 +76,7 @@ function EvalRunDetailPage() {
     const { data: summary } = useEvalRunSummary(runId, isActive)
 
     const { upload: uploadToStorage, isUploading: isExportingToStorage } = useFileUpload()
+    const setBaselineMutation = useSetBaseline()
 
     const exportResults = useCallback(
         (mode: 'csv' | 'json' | 'storage') => {
@@ -277,13 +278,39 @@ function EvalRunDetailPage() {
     const progressPercent = totalItems > 0 ? (processedItems / totalItems) * 100 : 0
     const isRunning = (run as any).status?.toLowerCase() === 'running'
     const isPending = (run as any).status?.toLowerCase() === 'pending'
+    const isCompleted = (run as any).status?.toLowerCase() === 'completed'
+    const isBaseline = (run as any)?.isBaseline === true
+    const regressionResult = (run as any)?.regressionResult
+    const hasRegression = regressionResult?.hasRegression === true
+    const regressedScores = (regressionResult?.scores as any[])?.filter((s: any) => s.regressed) ?? []
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
             {/* Fixed header section */}
             <div className="flex-shrink-0 p-3 space-y-3">
                 {/* Actions */}
-                <div className="flex items-center justify-end">
+                <div className="flex items-center justify-end gap-2">
+                    {isBaseline && (
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                            <Flag className="h-3 w-3" /> Baseline
+                        </span>
+                    )}
+                    {isCompleted && !isBaseline && (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={setBaselineMutation.isPending}
+                            onClick={() => {
+                                setBaselineMutation.mutate(runId, {
+                                    onSuccess: () => toast.success('Run set as baseline'),
+                                    onError: () => toast.error('Failed to set baseline'),
+                                })
+                            }}
+                        >
+                            <Flag className="w-3.5 h-3.5 mr-1.5" />
+                            {setBaselineMutation.isPending ? 'Setting...' : 'Set as Baseline'}
+                        </Button>
+                    )}
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button variant="outline" size="sm" disabled={!items?.length || isExportingToStorage}>
@@ -373,6 +400,37 @@ function EvalRunDetailPage() {
                                                 min: {score.minScore?.toFixed?.(2) ?? score.minScore} / max: {score.maxScore?.toFixed?.(2) ?? score.maxScore}
                                             </div>
                                         )}
+                                    </div>
+                                ))}
+                            </div>
+                        </CardContent>
+                    </Card>
+                )}
+
+                {/* Regression Result */}
+                {hasRegression && regressedScores.length > 0 && (
+                    <Card className="border-red-500/30 bg-red-950/20">
+                        <CardHeader className="!pb-2">
+                            <CardTitle className="text-red-400 text-sm font-medium flex items-center gap-2">
+                                <TrendingDown className="h-4 w-4" /> Regression Detected
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent className="!pt-0">
+                            <p className="text-xs text-white/50 mb-3">
+                                {regressedScores.length} score{regressedScores.length > 1 ? 's' : ''} regressed compared to baseline run
+                            </p>
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                                {regressedScores.map((score: any) => (
+                                    <div key={score.scoreName} className="bg-red-900/20 rounded-md p-3 border border-red-500/20">
+                                        <div className="text-white/40 text-xs uppercase tracking-wide">{score.scoreName}</div>
+                                        <div className="flex items-center gap-2 mt-1">
+                                            <span className="text-white/50 text-sm">{score.baselineAvg?.toFixed(2)}</span>
+                                            <ArrowDown className="h-3 w-3 text-red-400" />
+                                            <span className="text-red-400 text-sm font-bold">{score.currentAvg?.toFixed(2)}</span>
+                                        </div>
+                                        <div className="text-[10px] text-red-400/60 mt-1">
+                                            {(score.deltaPercent * -100)?.toFixed(1)}% drop
+                                        </div>
                                     </div>
                                 ))}
                             </div>

@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient, type UseQueryResult, type UseMutationResult } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, type UseQueryResult, type UseMutationResult, type QueryClient } from '@tanstack/react-query'
 import {
     listTroopers,
     getTrooper,
@@ -47,6 +47,8 @@ export function useTroopers(
         queryFn: () => listTroopers(orgId, opts),
         enabled: !!orgId,
         refetchInterval: 5000,
+        refetchOnWindowFocus: 'always',
+        refetchOnReconnect: true,
     })
 }
 
@@ -57,6 +59,9 @@ export function useTrooper(id: string | undefined): UseQueryResult<Trooper, Erro
         queryKey: [...TROOPERS_KEY, orgId, id],
         queryFn: () => getTrooper(orgId, id!),
         enabled: !!orgId && !!id,
+        refetchInterval: 5000,
+        refetchOnWindowFocus: 'always',
+        refetchOnReconnect: true,
     })
 }
 
@@ -121,6 +126,7 @@ export function useDeleteTrooper(): UseMutationResult<{ success: boolean; messag
         onSuccess: (_data, deletedId) => {
             // Clear stale session cache for the deleted trooper
             trooperSessionMap.delete(deletedId)
+            clearTrooperLastSessionId(orgId, deletedId)
             queryClient.removeQueries({ queryKey: [...TROOPER_SESSIONS_KEY, orgId, deletedId] })
             setTimeout(() => {
                 queryClient.invalidateQueries({ queryKey: TROOPERS_KEY })
@@ -231,6 +237,62 @@ export function useUnbindChannel(): UseMutationResult<{ success: boolean; messag
 
 const TROOPER_SESSIONS_KEY = ['trooper-sessions']
 const EMPTY_EVENTS: AgentStreamEvent[] = []
+const TROOPER_LAST_SESSION_STORAGE_PREFIX = 'trooper:last-session'
+
+function getTrooperLastSessionStorageKey(orgId: string, trooperId: string): string {
+    return `${TROOPER_LAST_SESSION_STORAGE_PREFIX}:${orgId}:${trooperId}`
+}
+
+function readTrooperLastSessionId(orgId: string, trooperId: string): string | null {
+    if (!orgId || !trooperId || typeof window === 'undefined') return null
+    try {
+        const value = window.localStorage.getItem(getTrooperLastSessionStorageKey(orgId, trooperId))
+        return value && value.trim() ? value : null
+    } catch {
+        return null
+    }
+}
+
+function writeTrooperLastSessionId(orgId: string, trooperId: string, sessionId: string): void {
+    if (!orgId || !trooperId || !sessionId || typeof window === 'undefined') return
+    try {
+        window.localStorage.setItem(getTrooperLastSessionStorageKey(orgId, trooperId), sessionId)
+    } catch {
+        // ignore storage errors
+    }
+}
+
+function clearTrooperLastSessionId(orgId: string, trooperId: string): void {
+    if (!orgId || !trooperId || typeof window === 'undefined') return
+    try {
+        window.localStorage.removeItem(getTrooperLastSessionStorageKey(orgId, trooperId))
+    } catch {
+        // ignore storage errors
+    }
+}
+
+function setTrooperStatusInCache(queryClient: QueryClient, trooperId: string, status: string) {
+    queryClient.setQueriesData({ queryKey: TROOPERS_KEY }, (old: unknown) => {
+        if (!old) return old
+        if (typeof old !== 'object') return old
+        const data = old as { id?: string; status?: string; troopers?: Trooper[]; total?: number }
+
+        // Detail query shape: Trooper
+        if (data.id === trooperId) {
+            return { ...data, status }
+        }
+
+        // List query shape: { troopers, total }
+        if (Array.isArray(data.troopers)) {
+            return {
+                ...data,
+                troopers: data.troopers.map((t) => (t.id === trooperId ? { ...t, status } : t)),
+            }
+        }
+
+        return old
+    })
+}
 
 /**
  * Module-level map: trooperId → resolved sessionId.
@@ -254,6 +316,10 @@ export function useTrooperSession(trooperId: string) {
 
     const startTrooperSession = useAgentSessionStore((s) => s.startTrooperSession)
     const sessions = useAgentSessionStore((s) => s.sessions)
+    const persistedSessionId = React.useMemo(
+        () => readTrooperLastSessionId(orgId, trooperId),
+        [orgId, trooperId],
+    )
 
     // Load the latest session for this trooper from the DB.
     // This survives navigation — React Query caches the result.
@@ -263,9 +329,15 @@ export function useTrooperSession(trooperId: string) {
             const resp = await listSessions({
                 tenantId: orgId,
                 trooperId,
-                limit: 1,
+                limit: 20,
             })
-            const first = resp.sessions?.[0]
+            const list = resp.sessions ?? []
+            if (list.length === 0) return null
+            const persisted = persistedSessionId
+                ? list.find((s) => s.id === persistedSessionId)
+                : undefined
+            const withTurns = list.find((s) => (s.turnCount ?? 0) > 0)
+            const first = persisted ?? withTurns ?? list[0]
             if (!first?.id) return null
             return { id: first.id, status: first.status }
         },
@@ -285,29 +357,60 @@ export function useTrooperSession(trooperId: string) {
         }
     }, [trooperId])
 
-    // Resolve session ID: override (this mount) > module map (cross-navigation) > DB query
+    // Resolve session ID: override > module map > DB query.
+    // Use persisted fallback only before the first DB fetch resolves.
     const mapSessionId = trooperSessionMap.get(trooperId) ?? null
-    const sessionId = overrideSessionId ?? mapSessionId ?? latestSession?.id ?? null
+    const hasResolvedLatestSession = latestSession !== undefined
+    const sessionId = overrideSessionId
+        ?? mapSessionId
+        ?? latestSession?.id
+        ?? (!hasResolvedLatestSession ? persistedSessionId : null)
 
-    // Keep module map in sync with DB ground truth
+    // Keep module map + local storage in sync with DB ground truth.
     React.useEffect(() => {
-        if (latestSession?.id && !trooperSessionMap.has(trooperId)) {
-            // DB has a session we didn't know about — cache it
+        if (latestSession?.id) {
             trooperSessionMap.set(trooperId, latestSession.id)
-        } else if (latestSession === null && trooperSessionMap.has(trooperId)) {
-            // DB says no sessions for this trooper — stale cache from deleted trooper
+            writeTrooperLastSessionId(orgId, trooperId, latestSession.id)
+            return
+        }
+        if (latestSession === null) {
             trooperSessionMap.delete(trooperId)
+            clearTrooperLastSessionId(orgId, trooperId)
             setOverrideSessionId(null)
         }
-    }, [trooperId, latestSession])
+    }, [orgId, trooperId, latestSession])
+
+    React.useEffect(() => {
+        if (!sessionId) return
+        trooperSessionMap.set(trooperId, sessionId)
+        writeTrooperLastSessionId(orgId, trooperId, sessionId)
+    }, [orgId, trooperId, sessionId])
 
     const entry = sessionId ? sessions[sessionId] : undefined
 
+    // Optimistic UI: as soon as a turn starts streaming, reflect running state
+    // immediately in trooper badge/actions instead of waiting for poll cadence.
+    React.useEffect(() => {
+        if (!entry?.isStreaming) return
+        setTrooperStatusInCache(queryClient, trooperId, 'running')
+    }, [entry?.isStreaming, queryClient, trooperId])
+
     const startSession = React.useCallback(
-        (userInput: string) => {
-            startTrooperSession(trooperId, orgId, userInput, queryClient, (resolvedId) => {
+        async (userInput: string) => {
+            // Point the hook at the temp session ID IMMEDIATELY so the component
+            // can see isStreaming/events while the backend processes the request.
+            const tempId = `ws-pending-${trooperId}`
+            setOverrideSessionId(tempId)
+
+            // Immediate UI feedback while backend wakes/starts stream.
+            setTrooperStatusInCache(queryClient, trooperId, 'waking')
+            // Fetch latest status before send (sleeping/running may have changed).
+            await queryClient.invalidateQueries({ queryKey: [...TROOPERS_KEY, orgId, trooperId] })
+            await startTrooperSession(trooperId, orgId, userInput, queryClient, (resolvedId) => {
+                setTrooperStatusInCache(queryClient, trooperId, 'running')
                 // Persist in module-level map (survives navigation)
                 trooperSessionMap.set(trooperId, resolvedId)
+                writeTrooperLastSessionId(orgId, trooperId, resolvedId)
                 setOverrideSessionId(resolvedId)
                 // Update the React Query cache so navigating away and back picks up this session
                 queryClient.setQueryData(
@@ -315,9 +418,20 @@ export function useTrooperSession(trooperId: string) {
                     { id: resolvedId, status: 2 /* RUNNING */ },
                 )
             }).catch(console.error)
+            // Refresh status/icon after backend wake/dispatch.
+            await queryClient.invalidateQueries({ queryKey: [...TROOPERS_KEY, orgId, trooperId] })
+            await queryClient.invalidateQueries({ queryKey: TROOPERS_KEY })
         },
         [trooperId, orgId, queryClient, startTrooperSession],
     )
+
+    const resetSessionPointer = React.useCallback(() => {
+        trooperSessionMap.delete(trooperId)
+        clearTrooperLastSessionId(orgId, trooperId)
+        setOverrideSessionId(null)
+        queryClient.removeQueries({ queryKey: [...TROOPER_SESSIONS_KEY, orgId, trooperId] })
+        void queryClient.invalidateQueries({ queryKey: [...TROOPER_SESSIONS_KEY, orgId, trooperId] })
+    }, [orgId, queryClient, trooperId])
 
     return {
         sessionId,
@@ -325,5 +439,6 @@ export function useTrooperSession(trooperId: string) {
         events: entry?.events ?? EMPTY_EVENTS,
         isStreaming: entry?.isStreaming ?? false,
         startSession,
+        resetSessionPointer,
     }
 }

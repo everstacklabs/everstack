@@ -148,7 +148,7 @@ func (e *Evaluator) queryTraceMetric(ctx context.Context, rule *AlertRuleRecord)
 	now := time.Now()
 	start := now.Add(-window)
 
-	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "ParentSpanId = ''"}
+	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "SpanName IN ('gateway.chat.completion', 'gateway.embeddings')"}
 	args := []interface{}{start, now}
 
 	// Add tenant filter
@@ -318,9 +318,9 @@ func metricSelectExpr(metric string) (string, error) {
 	switch metric {
 	// ─── Error metrics ───────────────────────────────────────────────
 	case "error_rate":
-		return "countIf(lower(StatusCode) = 'error') / greatest(count(), 1)", nil
+		return "countIf(StatusCode = 'STATUS_CODE_ERROR') / greatest(count(), 1)", nil
 	case "error_count":
-		return "toFloat64(countIf(lower(StatusCode) = 'error'))", nil
+		return "toFloat64(countIf(StatusCode = 'STATUS_CODE_ERROR'))", nil
 
 	// ─── Latency metrics ─────────────────────────────────────────────
 	case "avg_latency_ms":
@@ -342,9 +342,9 @@ func metricSelectExpr(metric string) (string, error) {
 
 	// ─── Cost metrics ────────────────────────────────────────────────
 	case "total_cost":
-		return "sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd']))", nil
+		return "sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total'])))", nil
 	case "avg_cost_per_request":
-		return "sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd'])) / greatest(count(), 1)", nil
+		return "sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) / greatest(count(), 1)", nil
 	case "cost_savings":
 		return "sum(toFloat64OrZero(SpanAttributes['cost.savings_usd']))", nil
 
@@ -368,7 +368,7 @@ func metricSelectExpr(metric string) (string, error) {
 
 	// Legacy aliases
 	case "hourly_cost":
-		return "sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd']))", nil
+		return "sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total'])))", nil
 	case "token_count":
 		return "sum(toInt64OrZero(SpanAttributes['llm.tokens.total']))", nil
 

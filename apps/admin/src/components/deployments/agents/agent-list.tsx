@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useAgents, useDeleteAgent, useUpdateAgent } from '@/hooks/deployments/use-agents'
-import { AgentMode, type AgentDefinition } from '@/server/agents'
+import { AgentMode, AgentLifecycleMode, AgentLifecycleStatus, type AgentDefinition } from '@/server/agents'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, Pencil, ui } from '@everstack/ui'
 import { Loader, toast } from '@everstack/ui/components'
@@ -24,9 +24,10 @@ const {
 
 interface AgentListProps {
     onEdit?: (agent: AgentDefinition) => void
+    lifecycleMode?: 'ephemeral' | 'persistent'
 }
 
-export function AgentList({ onEdit }: AgentListProps) {
+export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
     const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
     const [includeHidden, setIncludeHidden] = useState(false)
@@ -41,6 +42,7 @@ export function AgentList({ onEdit }: AgentListProps) {
                 : modeFilter === 'subagent'
                     ? AgentMode.SUBAGENT
                     : undefined,
+        lifecycleMode,
     })
     const navigate = useNavigate()
 
@@ -118,6 +120,27 @@ export function AgentList({ onEdit }: AgentListProps) {
             minWidth: 140,
         },
         {
+            id: 'status',
+            header: 'Status',
+            width: 120,
+            minWidth: 100,
+            render: (agent: AgentDefinition) => (
+                <div className="flex items-center gap-1.5">
+                    {agent.lifecycleMode === AgentLifecycleMode.PERSISTENT ? (
+                        agent.lifecycleStatus > 0 ? (
+                            <LifecycleStatusPill status={agent.lifecycleStatus} />
+                        ) : (
+                            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/15 text-blue-300">
+                                Persistent
+                            </span>
+                        )
+                    ) : (
+                        <span className="text-xs text-brand-main-300">Ephemeral</span>
+                    )}
+                </div>
+            ),
+        },
+        {
             id: 'description',
             header: 'Description',
             width: 240,
@@ -143,7 +166,7 @@ export function AgentList({ onEdit }: AgentListProps) {
             width: 180,
             minWidth: 120,
             render: (agent: AgentDefinition) => (
-                <span className="text-xs text-brand-main-100 font-mono">{agent.model}</span>
+                <span className="truncate text-xs text-brand-main-100 font-mono">{agent.model}</span>
             ),
         },
         {
@@ -256,5 +279,26 @@ export function AgentList({ onEdit }: AgentListProps) {
                 </DialogContent>
             </Dialog>
         </div>
+    )
+}
+
+const LIFECYCLE_STATUS_PILL_META: Record<number, { label: string; colors: string; pulse?: boolean }> = {
+    [AgentLifecycleStatus.CREATED]: { label: 'Created', colors: 'bg-gray-500/20 text-gray-400' },
+    [AgentLifecycleStatus.PROVISIONING]: { label: 'Provisioning', colors: 'bg-blue-500/20 text-blue-300' },
+    [AgentLifecycleStatus.RUNNING]: { label: 'Running', colors: 'bg-green-500/20 text-green-300', pulse: true },
+    [AgentLifecycleStatus.IDLE]: { label: 'Idle', colors: 'bg-amber-500/20 text-amber-300' },
+    [AgentLifecycleStatus.SLEEPING]: { label: 'Sleeping', colors: 'bg-gray-500/20 text-gray-400' },
+    [AgentLifecycleStatus.WAKING]: { label: 'Waking', colors: 'bg-yellow-500/20 text-yellow-300' },
+    [AgentLifecycleStatus.FAILED]: { label: 'Failed', colors: 'bg-red-500/20 text-red-300' },
+    [AgentLifecycleStatus.TERMINATED]: { label: 'Terminated', colors: 'bg-gray-500/20 text-gray-400' },
+}
+
+function LifecycleStatusPill({ status }: { status: AgentLifecycleStatus }) {
+    const meta = LIFECYCLE_STATUS_PILL_META[status] ?? LIFECYCLE_STATUS_PILL_META[AgentLifecycleStatus.CREATED]
+    return (
+        <span className={`inline-flex items-center gap-1 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${meta.colors}`}>
+            {meta.pulse && <span className="h-1.5 w-1.5 rounded-full bg-green-400 animate-pulse" />}
+            {meta.label}
+        </span>
     )
 }

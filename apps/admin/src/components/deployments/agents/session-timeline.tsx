@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
-import { ArrowUp, Paperclip, ImageIcon, ChevronDown, Sparkles, Box, Loader2, AlertTriangle, ExternalLink, MessageCircleQuestion, Send, Clock, Square, Terminal, Globe, GitBranch, X } from 'lucide-react'
+import { ArrowUp, Paperclip, ImageIcon, ChevronDown, Sparkles, Box, Loader2, AlertTriangle, ExternalLink, MessageCircleQuestion, Clock, Square, Terminal, Globe, GitBranch, X } from 'lucide-react'
 import { AgentMode, SessionStatus, type AgentDefinition, type AgentSession, type AgentSessionTurn } from '@/server/agents'
-import { TurnCard } from './turn-card'
+import { TurnCard, parseAttachedFiles, AttachedFilesPreview } from './turn-card'
 import { ToolCallCard, SANDBOX_TOOLS, SANDBOX_TOOL_LABELS } from './tool-call-card'
 import { SpawnCard } from './spawn-card'
 import { useSessionEvents, useCompleteSession, useSteerSession, useAgent, useAgents, useAgentCapabilities, type AgentStreamEvent, type ToolResultCacheEntry } from '@/hooks/deployments/use-agents'
@@ -21,6 +21,8 @@ import { useGitHubInstallations, useGitHubRepositories, useGitHubBranches, useGi
 import { useNavigate } from '@tanstack/react-router'
 import { useFileUpload } from '@/hooks/storage/use-file-upload'
 import { ObjectPurpose } from '@/server/storage'
+import { useLicenseStatus } from '@/hooks/license/use-license-status'
+import { BrowserStreamViewer } from './browser-stream-viewer'
 
 const { Sheet, SheetContent, SheetHeader, SheetBody, SheetTitle, Select, SelectTrigger, SelectValue, SelectContent, SelectItem, Tooltip, Popover, PopoverTrigger, PopoverContent } = ui
 
@@ -32,6 +34,7 @@ const SESSION_STATUS_STYLES: Record<number, { label: string; className: string }
     [SessionStatus.COMPLETED]: { label: 'Completed', className: 'bg-brand-secondary-400 text-brand-secondary-800' },
     [SessionStatus.FAILED]: { label: 'Failed', className: 'bg-red-500/15 text-red-400' },
     [SessionStatus.CANCELLED]: { label: 'Cancelled', className: 'bg-brand-main-700/30 text-brand-main-300' },
+    [8 /* SessionStatus.HIBERNATED */]: { label: 'Hibernated', className: 'bg-brand-main-700/40 text-brand-main-200' },
 }
 
 function envFlag(value: unknown, defaultValue: boolean): boolean {
@@ -62,6 +65,7 @@ interface TemplateCardData {
 
 interface SessionTimelineProps {
     session: AgentSession
+    hideStatusBar?: boolean
 }
 
 /** Groups spawn events by tree_id into spawn cards */
@@ -323,24 +327,49 @@ function LiveTokenCounter({
     )
 }
 
-export function SessionTimeline({ session }: SessionTimelineProps) {
+export function SessionTimeline({ session, hideStatusBar }: SessionTimelineProps) {
     const [userInput, setUserInput] = useState('')
     const [pendingMessage, setPendingMessage] = useState<string | null>(null)
     const [queuedMessage, setQueuedMessage] = useState<string | null>(null)
     const [feedbackByTurn, setFeedbackByTurn] = useState<Record<string, 'up' | 'down' | null>>({})
-    const { events, isStreaming, startTurn, stopStream, clearEvents, toolResultsCache, exposedURLs } = useSessionEvents(session.id, session.status)
+    const { events, isStreaming, startTurn, stopStream, discardTurnEvents, toolResultsCache, exposedURLs, browserStreamActive, browserStreamSessionId, hydrationDone } = useSessionEvents(session.id, session.status, session.turns)
+    const [browserViewerDismissed, setBrowserViewerDismissed] = useState(false)
+    const [browserPanelWidth, setBrowserPanelWidth] = useState(480)
+    // Reset dismissed state when browser stream becomes active
+    const prevBrowserActiveRef = useRef(false)
+    useEffect(() => {
+        if (browserStreamActive && !prevBrowserActiveRef.current) {
+            setBrowserViewerDismissed(false)
+        }
+        prevBrowserActiveRef.current = browserStreamActive
+    }, [browserStreamActive])
     const completeMutation = useCompleteSession()
     const steerSessionMutation = useSteerSession()
+
+    // Build a map of turn number → model name from stream events
+    const modelByTurn = useMemo(() => {
+        const map: Record<number, string> = {}
+        for (const e of events) {
+            if ((e.type === 'turn.start' || e.type === 'turn.end') && e.data?.model && e.turnNumber > 0) {
+                map[e.turnNumber] = String(e.data.model)
+            }
+        }
+        return map
+    }, [events])
 
     const composerRef = useRef<MentionComposerInputHandle>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
     const scrollRef = useRef<HTMLDivElement>(null)
     const [autoScroll, setAutoScroll] = useState(true)
-    const prevTurnsLenRef = useRef(session.turns?.length ?? 0)
     const [attachedFiles, setAttachedFiles] = useState<Array<{ file: File; objectId?: string; url?: string; uploading?: boolean }>>([])
     const { upload: uploadFile } = useFileUpload()
+    const { data: licenseData } = useLicenseStatus()
+    const currentTier = licenseData?.license?.tier ?? 'free'
 
     const [sandboxSheetOpen, setSandboxSheetOpen] = useState(false)
+    const sandboxSheetRef = useRef<HTMLDivElement>(null)
+    const sandboxAutoScroll = useRef(true)
+    const prevSandboxCountRef = useRef(0)
     const [urlDropdownOpen, setUrlDropdownOpen] = useState(false)
     const [liveToolDetailsOverride, setLiveToolDetailsOverride] = useState<'auto' | 'open' | 'closed'>(
         TIMELINE_DEBUG_TRACE_PANEL ? 'open' : 'auto',
@@ -552,37 +581,67 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         }
     }, [contextPath, contextPathOptions])
 
-    // Clear streaming events and pending message only when the session.turns array
-    // actually grows (meaning the turn data is persisted and available for rendering).
-    const currentTurnsLen = session.turns?.length ?? 0
+    // Discard events for turns that are fully persisted (have assistantOutput).
+    // Events are kept until the TurnCard has content, preventing the "flash"
+    // where content disappears during the CQRS handoff.
+    const discardedTurnsRef = useRef<Set<number>>(new Set())
+    // Sticky ref: holds the last known user message for the current turn so it
+    // survives the brief window where events are discarded but TurnCard hasn't
+    // rendered yet (CQRS handoff race condition).
+    const stickyUserMessageRef = useRef<string | null>(null)
+
+    // Save tool results from events to the store cache so they survive event cleanup.
+    // Runs separately from the discard logic since it depends on events.
     useEffect(() => {
-        if (currentTurnsLen > prevTurnsLenRef.current) {
-            // Save tool call results to the store before clearing events
-            const entries: Record<string, ToolResultCacheEntry> = {}
-            for (const e of events) {
-                if (e.type === 'tool_call.end' && e.toolCallId) {
-                    entries[e.toolCallId] = {
-                        toolResult: e.toolResult,
-                        toolSuccess: e.toolSuccess,
-                        toolDurationMs: e.toolDurationMs,
-                        sandboxId: e.sandboxId,
-                        sandboxExitCode: e.sandboxExitCode,
-                        sandboxDurationMs: e.sandboxDurationMs,
-                        sandboxParentDurationMs: e.sandboxParentDurationMs,
-                    }
+        const entries: Record<string, ToolResultCacheEntry> = {}
+        for (const e of events) {
+            if (e.type === 'tool_call.end' && e.toolCallId) {
+                entries[e.toolCallId] = {
+                    toolResult: e.toolResult,
+                    toolSuccess: e.toolSuccess,
+                    toolDurationMs: e.toolDurationMs,
+                    sandboxId: e.sandboxId,
+                    sandboxExitCode: e.sandboxExitCode,
+                    sandboxDurationMs: e.sandboxDurationMs,
+                    sandboxParentDurationMs: e.sandboxParentDurationMs,
                 }
             }
-            if (Object.keys(entries).length > 0) {
-                useAgentSessionStore.getState().updateToolResultsCache(session.id, entries)
+        }
+        if (Object.keys(entries).length > 0) {
+            useAgentSessionStore.getState().updateToolResultsCache(session.id, entries)
+        }
+    }, [events, session.id])
+
+    // Discard events and clear UI state only when turns are FULLY persisted
+    // (both userInput AND assistantOutput present). This matches the
+    // currentTurnPersisted gate so TurnCard can render the full user+assistant
+    // pair before live content is removed. Does NOT depend on `events`.
+    useEffect(() => {
+        if (!session.turns?.length) return
+
+        let didDiscardNew = false
+        for (const turn of session.turns) {
+            if (turn.assistantOutput && turn.userInput && !discardedTurnsRef.current.has(turn.turnNumber)) {
+                discardedTurnsRef.current.add(turn.turnNumber)
+                discardTurnEvents(turn.turnNumber)
+                didDiscardNew = true
             }
-            clearEvents()
+        }
+
+        // Clear all pending state when a turn was newly discarded (backend
+        // persisted it with both userInput AND assistantOutput). Since both
+        // fields are present, the TurnCard will render the full turn in the
+        // same React commit — no flash. Clearing stickyUserMessageRef prevents
+        // a duplicate user bubble in the live block (events are gone, but the
+        // stale ref would keep currentTurnUserMessage non-null).
+        if (didDiscardNew) {
             setPendingMessage(null)
             setSubmittedUserInput(null)
+            stickyUserMessageRef.current = null
         }
-        prevTurnsLenRef.current = currentTurnsLen
-    }, [currentTurnsLen, clearEvents, events, session.id])
+    }, [session.turns, discardTurnEvents])
 
-    // Process queued message when streaming ends
+    // Process queued message when streaming ends naturally
     const prevStreamingRef = useRef(isStreaming)
     useEffect(() => {
         const wasStreaming = prevStreamingRef.current
@@ -600,6 +659,28 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         }
     }, [isStreaming, queuedMessage, startTurnWithMentionRouting])
 
+    // Force-send: stop current turn and immediately dispatch queued message.
+    // Kept as a ref-stable callback so the queued message banner can call it.
+    const forceSendQueuedRef = useRef<(() => void) | null>(null)
+    forceSendQueuedRef.current = () => {
+        const msg = queuedMessage
+        if (!msg) return
+        setQueuedMessage(null)
+        setPendingMessage(msg)
+        // MUST await stopStream() before starting the new turn.
+        // The POST to /turns/stop is async — if we fire-and-forget it,
+        // the stop can arrive at the backend AFTER the new turn starts,
+        // killing the new turn instead of the old one.
+        void (async () => {
+            try {
+                await stopStream()
+            } catch {
+                // Treat abort errors as fire-and-forget (opencode pattern)
+            }
+            await startTurnWithMentionRouting(msg)
+        })()
+    }
+
     useEffect(() => {
         setSelectedAgentMentionIndex(0)
     }, [mentionFilter, showAgentMentionDropdown])
@@ -609,7 +690,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         if (autoScroll && scrollRef.current) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight
         }
-    }, [events.length, autoScroll, currentTurnsLen])
+    }, [events.length, autoScroll, session.turns?.length])
 
     const handleScroll = useCallback(() => {
         if (!scrollRef.current) return
@@ -651,6 +732,26 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
 
     const handleSend = async () => {
         const input = userInput.trim()
+
+        // HITL mode: route input to the user-input submit handler
+        if (pendingUserInput && !submittedUserInput && input) {
+            setUserInput('')
+            setAutoScroll(true)
+            await handleUserInputSubmit(input)
+            return
+        }
+
+        // If there's a queued message from a stopped turn and no new input,
+        // dispatch the queued message now.
+        if (!input && attachedFiles.length === 0 && queuedMessage && !isStreaming) {
+            const msg = queuedMessage
+            setQueuedMessage(null)
+            setPendingMessage(msg)
+            setAutoScroll(true)
+            await startTurnWithMentionRouting(msg)
+            return
+        }
+
         if (!input && attachedFiles.length === 0) return
 
         let message = input
@@ -755,7 +856,9 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         completeMutation.mutate(session.id)
     }
 
+    const stoppedByUserRef = useRef(false)
     const handleStop = () => {
+        stoppedByUserRef.current = true
         void stopStream()
     }
 
@@ -822,19 +925,84 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         return () => clearTimeout(t)
     }, [contextSaveStatus])
 
-    // Build live streaming display elements
+    // Scope all streaming display to the LATEST turn only.
+    // When events from multiple turns accumulate (e.g. trooper stub sessions
+    // where clearEvents doesn't fire until the DB catches up), we must avoid
+    // concatenating responses from previous turns into the current one.
+    // Slice from the LAST turn.start boundary — more reliable than turnNumber
+    // because synthetic turn.start events may have a different turnNumber
+    // than the backend's events.
+    const latestTurnEvents = useMemo(() => {
+        if (events.length === 0) return events
+        // Find the index of the last turn.start event
+        let lastTurnStartIdx = -1
+        for (let i = events.length - 1; i >= 0; i--) {
+            if (events[i]?.type === 'turn.start') {
+                lastTurnStartIdx = i
+                break
+            }
+        }
+        if (lastTurnStartIdx <= 0) return events // 0 or no boundary — use all
+        // Include session-level events (sandbox.ready, etc.) that came before the turn.
+        // Exclude sandbox.template.select — it's turn-specific (HITL card), not session-level.
+        const sessionLevelEvents = events.slice(0, lastTurnStartIdx).filter(
+            (e) => (e.type?.startsWith('sandbox.') && e.type !== 'sandbox.template.select') || e.type === 'session.start'
+        )
+        return [...sessionLevelEvents, ...events.slice(lastTurnStartIdx)]
+    }, [events])
+
+    // Detect whether the latest turn's events are from a turn that's already been
+    // fully persisted by the backend (both userInput AND assistantOutput).
+    // When true, the TurnCard is the source of truth — the live block is suppressed.
+    //
+    // OpenCode-inspired approach: we also track whether the user message is already
+    // rendered by a persisted TurnCard, to prevent the duplicate user bubble that
+    // appears during the CQRS handoff window.
+    const currentTurnPersisted = useMemo(() => {
+        if (isStreaming) return false // never suppress live content while streaming
+
+        // Primary check: match by turn number from events
+        for (let i = latestTurnEvents.length - 1; i >= 0; i--) {
+            const tn = latestTurnEvents[i]?.turnNumber
+            if (tn && tn > 0) {
+                return session.turns.some(
+                    (t) => t.turnNumber === tn && !!t.assistantOutput && !!t.userInput
+                )
+            }
+        }
+
+        // No turn-level events found (all were discarded or none exist).
+        // If we're not streaming and there are persisted turns, there's no
+        // active turn — treat as persisted to avoid showing a stale live block.
+        return !isStreaming && (session.turns?.length ?? 0) > 0
+    }, [latestTurnEvents, session.turns, isStreaming])
+
+    // Build live streaming text from chunk events.
+    // Smoothing is handled upstream by the RAF-based drip queue in the store
+    // (createEventBatcher) — chunks arrive at ~60fps instead of in bursts.
     const streamingText = useMemo(() => {
         let text = ''
-        for (const e of events) {
+        for (const e of latestTurnEvents) {
             if (e.type === 'llm.chunk' && !(e as any).spawnDepth && !(e as any).spawn_depth) {
                 text += e.textDelta
             }
         }
         return text
-    }, [events])
+    }, [latestTurnEvents])
+
+    // Build chronological timeline segments that interleave text with HITL exchanges.
+    // This ensures HITL questions appear between the text that came before and after them.
+    type TimelineSegment =
+        | { kind: 'text'; content: string }
+        | { kind: 'hitl-resolved'; inputId: string; question: string; response: string }
+        | { kind: 'hitl-cancelled'; inputId: string; question: string; reason: string }
+        | { kind: 'hitl-pending'; inputId: string; question: string; options: string[] }
+
+    // timelineSegments is computed below (after dedupeOptions is declared)
+    // to avoid the "used before declaration" error. See timelineSegments memo.
 
     const toolCallStarts = useMemo(() => {
-        const starts = events.filter(
+        const starts = latestTurnEvents.filter(
             (e) => e.type === 'tool_call.start' && !(e as any).spawnDepth && !(e as any).spawn_depth
         )
         const seen = new Set<string>()
@@ -848,9 +1016,9 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
             deduped.push(e)
         }
         return deduped
-    }, [events])
+    }, [latestTurnEvents])
     const toolCallEndByKey = useMemo(() => {
-        const ends = events.filter(
+        const ends = latestTurnEvents.filter(
             (e) => e.type === 'tool_call.end' && !(e as any).spawnDepth && !(e as any).spawn_depth
         )
         const byKey = new Map<string, AgentStreamEvent>()
@@ -862,10 +1030,10 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
             byKey.set(key, e)
         }
         return byKey
-    }, [events])
+    }, [latestTurnEvents])
     const nonSandboxToolCalls = useMemo(() => {
         return toolCallStarts
-            .filter((tc) => !SANDBOX_TOOLS.has(tc.toolName))
+            .filter((tc) => !SANDBOX_TOOLS.has(tc.toolName) && tc.toolName !== 'ask_user')
             .map((tc) => {
                 const key = tc.toolCallId
                     ? `id:${tc.toolCallId}`
@@ -899,27 +1067,208 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         return nonSandboxToolCalls
     }, [failedNonSandboxToolCalls, liveToolDetailsOverride, nonSandboxToolCalls, showLiveToolDetails])
 
-    const spawnGroups = useMemo(() => groupSpawnEvents(events), [events])
+    const spawnGroups = useMemo(() => groupSpawnEvents(latestTurnEvents), [latestTurnEvents])
 
-    // Extract user input from turn.start event — used when messages arrive
-    // from external sources (Discord, Slack) where pendingMessage isn't set.
-    const externalUserInput = useMemo(() => {
-        if (pendingMessage) return null // UI-initiated message already displayed
-        for (const e of events) {
+    // ── Persistent activity summary ──────────────────────────────────────
+    // Aggregates tool/spawn/sandbox activity from BOTH persisted turns AND live events.
+    // This data drives the sticky activity bar that survives page refresh.
+    type ActivityItem = {
+        id: string
+        name: string
+        category: 'tool' | 'sandbox' | 'spawn'
+        status: 'running' | 'done' | 'failed'
+        durationMs?: number
+        /** For spawns: the delegated task description */
+        task?: string
+        /** Turn number this activity belongs to */
+        turnNumber?: number
+    }
+
+    const activitySummary = useMemo(() => {
+        const items: ActivityItem[] = []
+        const seenIds = new Set<string>()
+
+        // 1. From persisted turns
+        for (const turn of session.turns) {
+            if (!turn.toolCalls) continue
+            let tcs: Array<{ id: string; function: { name: string; arguments: string }; result?: string; success?: boolean; duration_ms?: number }> = []
+            try { tcs = JSON.parse(turn.toolCalls) } catch { continue }
+            for (const tc of tcs) {
+                if (seenIds.has(tc.id)) continue
+                seenIds.add(tc.id)
+                const name = tc.function.name
+                if (name === 'ask_user') continue
+
+                if (name === 'spawn_agent') {
+                    let task = 'Sub-agent task'
+                    try {
+                        const args = JSON.parse(tc.function.arguments)
+                        task = args.task?.slice(0, 120) || task
+                    } catch { /* */ }
+                    items.push({
+                        id: tc.id,
+                        name,
+                        category: 'spawn',
+                        status: tc.success === false ? 'failed' : 'done',
+                        durationMs: tc.duration_ms,
+                        task,
+                        turnNumber: turn.turnNumber,
+                    })
+                } else if (SANDBOX_TOOLS.has(name)) {
+                    items.push({
+                        id: tc.id,
+                        name,
+                        category: 'sandbox',
+                        status: tc.success === false ? 'failed' : 'done',
+                        durationMs: tc.duration_ms,
+                        turnNumber: turn.turnNumber,
+                    })
+                } else {
+                    items.push({
+                        id: tc.id,
+                        name,
+                        category: 'tool',
+                        status: tc.success === false ? 'failed' : 'done',
+                        durationMs: tc.duration_ms,
+                        turnNumber: turn.turnNumber,
+                    })
+                }
+            }
+        }
+
+        // 2. From live tool call events (dedup against persisted)
+        for (const tc of toolCallStarts) {
+            if (tc.toolCallId && seenIds.has(tc.toolCallId)) continue
+            if (tc.toolCallId) seenIds.add(tc.toolCallId)
+            if (tc.toolName === 'ask_user') continue
+
+            const key = tc.toolCallId ? `id:${tc.toolCallId}` : `sig:${tc.toolName ?? ''}:${tc.toolArgs ?? ''}`
+            const ended = toolCallEndByKey.get(key)
+
+            if (tc.toolName === 'spawn_agent') {
+                let task = 'Sub-agent task'
+                try {
+                    const args = JSON.parse(tc.toolArgs || '{}')
+                    task = args.task?.slice(0, 120) || task
+                } catch { /* */ }
+                items.push({
+                    id: tc.toolCallId || key,
+                    name: tc.toolName,
+                    category: 'spawn',
+                    status: ended ? (ended.toolSuccess ? 'done' : 'failed') : 'running',
+                    durationMs: ended?.toolDurationMs,
+                    task,
+                    turnNumber: tc.turnNumber,
+                })
+            } else if (SANDBOX_TOOLS.has(tc.toolName)) {
+                items.push({
+                    id: tc.toolCallId || key,
+                    name: tc.toolName,
+                    category: 'sandbox',
+                    status: ended ? (ended.toolSuccess ? 'done' : 'failed') : 'running',
+                    durationMs: ended?.toolDurationMs,
+                    turnNumber: tc.turnNumber,
+                })
+            } else {
+                items.push({
+                    id: tc.toolCallId || key,
+                    name: tc.toolName,
+                    category: 'tool',
+                    status: ended ? (ended.toolSuccess ? 'done' : 'failed') : 'running',
+                    durationMs: ended?.toolDurationMs,
+                    turnNumber: tc.turnNumber,
+                })
+            }
+        }
+
+        // 3. Live spawn groups (supplement with spawn events that don't have tool_call counterparts)
+        for (const sg of spawnGroups) {
+            // Check if already tracked via tool call
+            const alreadyTracked = items.some((it) => it.category === 'spawn' && it.status === sg.status && it.task === sg.task)
+            if (!alreadyTracked) {
+                items.push({
+                    id: sg.key,
+                    name: 'spawn_agent',
+                    category: 'spawn',
+                    status: sg.status,
+                    task: sg.task,
+                })
+            }
+        }
+
+        const tools = items.filter((i) => i.category === 'tool')
+        const sandbox = items.filter((i) => i.category === 'sandbox')
+        const spawns = items.filter((i) => i.category === 'spawn')
+
+        return {
+            items,
+            tools,
+            sandbox,
+            spawns,
+            totalTools: tools.length,
+            failedTools: tools.filter((i) => i.status === 'failed').length,
+            sandboxOps: sandbox.length,
+            spawnCount: spawns.length,
+            spawnRunning: spawns.filter((i) => i.status === 'running').length,
+            spawnFailed: spawns.filter((i) => i.status === 'failed').length,
+            hasActivity: items.length > 0,
+        }
+    }, [session.turns, toolCallStarts, toolCallEndByKey, spawnGroups])
+
+    const [activityBarExpanded, setActivityBarExpanded] = useState(false)
+    const [expandedActivityRows, setExpandedActivityRows] = useState<Set<string>>(new Set())
+
+    // Derive the current turn's user message from events (authoritative source).
+    // The synthetic turn.start always carries data.user_input, so this works for
+    // both UI-initiated and external (Discord/Slack) messages. Falls back to
+    // pendingMessage for the brief moment before the synthetic event is in the store.
+    //
+    const currentTurnUserMessage = useMemo(() => {
+        // First try events — the most reliable source
+        for (let i = latestTurnEvents.length - 1; i >= 0; i--) {
+            const e = latestTurnEvents[i]
             if (e.type === 'turn.start' && e.data?.user_input) {
                 return e.data.user_input as string
             }
         }
-        return null
-    }, [events, pendingMessage])
+        // Fall back to pendingMessage (set immediately by handleSend, before events exist)
+        if (pendingMessage) return pendingMessage
+        // Last resort: sticky ref holds the last known user message for this turn,
+        // preventing it from vanishing during the CQRS handoff window.
+        return stickyUserMessageRef.current
+    }, [latestTurnEvents, pendingMessage])
 
-    // Derive the current thinking/processing phase from events
+    // Keep the sticky ref in sync: capture non-null messages.
+    // Clear it when the turn is fully persisted so the live block doesn't
+    // show a stale user message from the sticky ref.
+    if (currentTurnPersisted) {
+        stickyUserMessageRef.current = null
+    } else if (currentTurnUserMessage) {
+        stickyUserMessageRef.current = currentTurnUserMessage
+    }
+
+    // For backward compat — thinkingPhase and other code that checked externalUserInput
+    const externalUserInput = currentTurnUserMessage && !pendingMessage ? currentTurnUserMessage : null
+
+    // Guard against duplicate user message bubbles during CQRS handoff.
+    // If the last persisted turn's userInput matches the live turn's message,
+    // the TurnCard will render it (or already rendered it) — suppress the live copy.
+    const liveUserMessageAlreadyPersisted = useMemo(() => {
+        if (!currentTurnUserMessage) return false
+        if (isStreaming) return false // during streaming, live block owns the message
+        const lastTurn = session.turns.length > 0 ? session.turns[session.turns.length - 1] : null
+        if (!lastTurn) return false
+        return !!lastTurn.userInput && !!lastTurn.assistantOutput &&
+            lastTurn.userInput === currentTurnUserMessage
+    }, [currentTurnUserMessage, session.turns, isStreaming])
+
+    // Derive the current thinking/processing phase from latest turn events
     const thinkingPhase = useMemo(() => {
-        if (!isStreaming || (!pendingMessage && !externalUserInput)) return null
-        if (events.length === 0) return 'Thinking'
+        if (!isStreaming || !currentTurnUserMessage) return null
+        if (latestTurnEvents.length === 0) return 'Thinking'
 
         // Walk events to determine current phase
-        const types = new Set(events.map((e) => e.type))
+        const types = new Set(latestTurnEvents.map((e) => e.type))
 
         // Once we have text or tool calls, the main UI takes over
         if (streamingText || toolCallStarts.length > 0 || spawnGroups.length > 0) return null
@@ -929,27 +1278,48 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         if (types.has('session.start')) return 'Analyzing'
 
         return 'Thinking'
-    }, [isStreaming, pendingMessage, externalUserInput, events, streamingText, toolCallStarts, spawnGroups])
+    }, [isStreaming, pendingMessage, externalUserInput, latestTurnEvents, streamingText, toolCallStarts, spawnGroups])
 
     const sandboxState = useMemo(() => {
         let isReady = false
         let sandboxId = ''
         let hasError = false
         let errorMsg = ''
+        let isProvisioning = false
+        let isGitCloning = false
 
+        // Sandbox events are session-level (turn 0) — scan all events, not just latest turn.
+        // A sandbox.ready AFTER a sandbox.error clears the error (sandbox became available).
+        // A new turn starting after a sandbox.error also clears it — the sandbox was usable
+        // enough to accept the new turn.
         for (const e of events) {
-            if (e.type === 'sandbox.ready') {
+            if (e.type === 'sandbox.create') {
+                isProvisioning = true
+                isGitCloning = false
+            } else if (e.type === 'sandbox.git.clone') {
+                isGitCloning = true
+            } else if (e.type === 'sandbox.ready') {
                 isReady = true
+                isProvisioning = false
+                isGitCloning = false
                 sandboxId = e.sandboxId || (e as any).sandbox_id || ''
+                hasError = false
+                errorMsg = ''
             } else if (e.type === 'sandbox.error') {
                 hasError = true
+                isProvisioning = false
+                isGitCloning = false
                 errorMsg = e.error || (e as any).message || 'Unknown sandbox error'
             } else if (e.type === 'sandbox.destroy') {
                 isReady = false
+            } else if (e.type === 'turn.start' && hasError) {
+                // A new turn started after an error — the sandbox recovered
+                hasError = false
+                errorMsg = ''
             }
         }
 
-        return { isReady, sandboxId, hasError, errorMsg }
+        return { isReady, sandboxId, hasError, errorMsg, isProvisioning, isGitCloning }
     }, [events])
 
     // Collect all sandbox tool calls from both persisted turns and live streaming events
@@ -1033,17 +1403,70 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         return calls
     }, [session.turns, session.id, toolCallStarts, toolCallEndByKey, sandboxState.sandboxId])
 
+    // Scroll sandbox sheet to bottom on open
+    useEffect(() => {
+        if (!sandboxSheetOpen) {
+            sandboxAutoScroll.current = true
+            return
+        }
+        const timer = setTimeout(() => {
+            const el = sandboxSheetRef.current
+            if (el) el.scrollTop = el.scrollHeight
+        }, 50)
+        return () => clearTimeout(timer)
+    }, [sandboxSheetOpen])
+
+    // Auto-scroll when new sandbox events arrive (only if user is near bottom)
+    useEffect(() => {
+        const count = sandboxToolCalls.length
+        if (count <= prevSandboxCountRef.current) {
+            prevSandboxCountRef.current = count
+            return
+        }
+        prevSandboxCountRef.current = count
+        if (!sandboxSheetOpen || !sandboxAutoScroll.current) return
+        requestAnimationFrame(() => {
+            const el = sandboxSheetRef.current
+            if (el) el.scrollTop = el.scrollHeight
+        })
+    }, [sandboxToolCalls.length, sandboxSheetOpen])
+
+    // Track user scroll to pause auto-scroll when they scroll up
+    useEffect(() => {
+        const el = sandboxSheetRef.current
+        if (!el || !sandboxSheetOpen) return
+        const onScroll = () => {
+            const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+            sandboxAutoScroll.current = distanceFromBottom < 80
+        }
+        el.addEventListener('scroll', onScroll, { passive: true })
+        return () => el.removeEventListener('scroll', onScroll)
+    }, [sandboxSheetOpen])
+
     const portExposeEvents = useMemo(() => {
-        return events.filter((e) => e.type === 'sandbox.port.expose')
-    }, [events])
+        // Deduplicate by port — keep the latest event per port number
+        const byPort = new Map<number, AgentStreamEvent>()
+        for (const e of latestTurnEvents) {
+            if (e.type !== 'sandbox.port.expose') continue
+            const port = (e.data?.port as number) ?? 0
+            byPort.set(port, e)
+        }
+        return Array.from(byPort.values())
+    }, [latestTurnEvents])
 
     // Template selection cards — persist across event clears so cards remain
     // visible after the turn is persisted (events are cleared at that point).
     const [pendingTemplates, setPendingTemplates] = useState<TemplateCardData[] | null>(null)
+    // Once the user clicks a template card, suppress all future template cards
+    // for this session. The LLM may call sandbox_list_templates again (e.g. after
+    // sandbox_set_template fails), but re-showing the HITL cards is confusing.
+    const templateAnsweredRef = useRef(false)
 
     useEffect(() => {
+        if (templateAnsweredRef.current) return
+
         // Detect template select event → show cards
-        const selectEvent = events.find((e) => e.type === 'sandbox.template.select')
+        const selectEvent = latestTurnEvents.find((e) => e.type === 'sandbox.template.select')
         if (selectEvent) {
             const data = selectEvent.data || {}
             if (data.templates && Array.isArray(data.templates)) {
@@ -1061,16 +1484,17 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         }
 
         // Clear cards if sandbox_set_template was called (user already selected)
-        const setTemplateCall = events.find(
+        const setTemplateCall = latestTurnEvents.find(
             (e) => e.type === 'tool_call.start' && e.toolName === 'sandbox_set_template'
         )
         if (setTemplateCall) {
             setPendingTemplates(null)
         }
-    }, [events])
+    }, [latestTurnEvents])
 
     const handleTemplateSelect = useCallback((slug: string, name: string) => {
         if (isStreaming) return
+        templateAnsweredRef.current = true
         setPendingTemplates(null)
         setPendingMessage(`Use the **${name}** environment`)
         setAutoScroll(true)
@@ -1078,13 +1502,18 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
     }, [isStreaming, startTurn])
 
     const fallbackEvents = useMemo(() => {
-        return events.filter(
+        return latestTurnEvents.filter(
             (e) => e.type === 'fallback.triggered' || e.type === 'fallback.succeeded' || e.type === 'fallback.failed'
         )
-    }, [events])
+    }, [latestTurnEvents])
+
+    // Session-level errors (model not found, config errors, etc.)
+    // Scoped to latestTurnEvents so old errors clear when a new turn starts.
+    const sessionErrors = useMemo(() => {
+        return latestTurnEvents.filter((e) => e.type === 'session.error' && e.error)
+    }, [latestTurnEvents])
 
     // User input (ask_user) state
-    const [userInputResponse, setUserInputResponse] = useState('')
     const [userInputSubmitting, setUserInputSubmitting] = useState(false)
     const [submittedUserInput, setSubmittedUserInput] = useState<string | null>(null)
 
@@ -1105,16 +1534,15 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         let latestRequest: { inputId: string; question: string; options: string[] } | null = null
         const resolvedIds = new Set<string>()
 
-        for (const e of events) {
+        for (const e of latestTurnEvents) {
             if (e.type === 'user_input.received' || e.type === 'user_input.cancelled') {
                 resolvedIds.add(e.userInputId || (e.data?.input_id as string) || '')
             }
         }
 
-        for (const e of events) {
+        for (const e of latestTurnEvents) {
             if (e.type === 'user_input.requested') {
                 const inputId = e.userInputId || (e.data?.input_id as string) || ''
-                console.log('[pendingUserInput] user_input.requested event:', { userInputId: e.userInputId, dataInputId: e.data?.input_id, resolvedInputId: inputId })
                 if (!resolvedIds.has(inputId)) {
                     latestRequest = {
                         inputId,
@@ -1126,7 +1554,20 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         }
 
         return latestRequest
-    }, [events, dedupeOptions])
+    }, [latestTurnEvents, dedupeOptions])
+
+    const isHitlMode = !!pendingUserInput && !submittedUserInput
+
+    // Auto-focus composer and scroll to bottom when HITL question arrives
+    useEffect(() => {
+        if (isHitlMode) {
+            composerRef.current?.focus()
+            setAutoScroll(true)
+            if (scrollRef.current) {
+                scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+            }
+        }
+    }, [isHitlMode])
 
     const handleUserInputSubmit = useCallback(async (text: string) => {
         if (!pendingUserInput || userInputSubmitting) return
@@ -1143,9 +1584,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ input_id: inputId, text }),
             })
-            if (res.ok) {
-                setUserInputResponse('')
-            } else {
+            if (!res.ok) {
                 const errBody = await res.text().catch(() => '')
                 console.error('[handleUserInputSubmit] Error:', res.status, errBody)
                 setSubmittedUserInput(null)
@@ -1155,55 +1594,75 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
         }
     }, [pendingUserInput, userInputSubmitting, session.id])
 
-    const resolvedUserInputs = useMemo(() => {
-        const resolved: Array<{ inputId: string; question: string; response: string }> = []
-        const questionMap = new Map<string, string>()
-        for (const e of events) {
-            if (e.type === 'user_input.requested') {
-                const inputId = e.userInputId || ''
-                questionMap.set(inputId, (e.data?.question as string) || '')
-            }
-        }
-        for (const e of events) {
-            if (e.type === 'user_input.received') {
-                const inputId = e.userInputId || ''
-                resolved.push({
-                    inputId,
-                    question: questionMap.get(inputId) || '',
-                    response: (e.data?.response as string) || '',
-                })
-            }
-        }
-        return resolved
-    }, [events])
+    // Build chronological timeline segments that interleave text with HITL exchanges.
+    // This ensures HITL questions appear between the text that came before and after them,
+    // maintaining proper chronological order in the chat.
+    const timelineSegments = useMemo((): TimelineSegment[] => {
+        const segments: TimelineSegment[] = []
+        let currentText = ''
 
-    const cancelledUserInputs = useMemo(() => {
-        const cancelled: Array<{ inputId: string; question: string; reason: string }> = []
+        // Build question lookup
         const questionMap = new Map<string, string>()
-        for (const e of events) {
+        const optionsMap = new Map<string, string[]>()
+        for (const e of latestTurnEvents) {
             if (e.type === 'user_input.requested') {
-                const inputId = e.userInputId || ''
+                const inputId = e.userInputId || (e.data?.input_id as string) || ''
                 questionMap.set(inputId, (e.data?.question as string) || '')
+                optionsMap.set(inputId, dedupeOptions((e.data?.options as string[]) || []))
             }
         }
-        for (const e of events) {
+
+        // Build resolved/cancelled sets
+        const resolvedMap = new Map<string, string>()
+        const cancelledMap = new Map<string, string>()
+        for (const e of latestTurnEvents) {
+            if (e.type === 'user_input.received') {
+                const inputId = e.userInputId || (e.data?.input_id as string) || ''
+                resolvedMap.set(inputId, (e.data?.response as string) || '')
+            }
             if (e.type === 'user_input.cancelled') {
-                const inputId = e.userInputId || ''
-                cancelled.push({
-                    inputId,
-                    question: questionMap.get(inputId) || '',
-                    reason: e.finishReason || (e.data?.reason as string) || 'timeout',
-                })
+                const inputId = e.userInputId || (e.data?.input_id as string) || ''
+                cancelledMap.set(inputId, e.finishReason || (e.data?.reason as string) || 'timeout')
             }
         }
-        return cancelled
-    }, [events])
+
+        const flushText = () => {
+            if (currentText) {
+                segments.push({ kind: 'text', content: currentText })
+                currentText = ''
+            }
+        }
+
+        for (const e of latestTurnEvents) {
+            if (e.type === 'llm.chunk' && !(e as any).spawnDepth && !(e as any).spawn_depth) {
+                currentText += e.textDelta
+            } else if (e.type === 'user_input.requested') {
+                flushText()
+                const inputId = e.userInputId || (e.data?.input_id as string) || ''
+                const question = questionMap.get(inputId) || ''
+                if (resolvedMap.has(inputId)) {
+                    segments.push({ kind: 'hitl-resolved', inputId, question, response: resolvedMap.get(inputId)! })
+                } else if (cancelledMap.has(inputId)) {
+                    segments.push({ kind: 'hitl-cancelled', inputId, question, reason: cancelledMap.get(inputId)! })
+                } else {
+                    segments.push({ kind: 'hitl-pending', inputId, question, options: optionsMap.get(inputId) || [] })
+                }
+            }
+        }
+        flushText()
+
+        return segments
+    }, [latestTurnEvents, dedupeOptions])
+
+    const showBrowserPanel = browserStreamActive && !browserViewerDismissed
 
     return (
         <TooltipProvider>
-            <div className="flex flex-col h-full">
+            <div className="flex h-full">
+              {/* Main chat column */}
+              <div className="flex flex-col flex-1 min-w-0 h-full">
                 {/* Status bar */}
-                <div className="shrink-0 flex items-center justify-between px-4 py-2.5 border-b border-brand-main-800/30">
+                {!hideStatusBar && <div className="shrink-0 flex items-center justify-between px-4 py-2.5 border-b border-brand-main-800/30">
                     <div className="flex items-center gap-3">
                         <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium ${statusStyle.className}`}>
                             {statusStyle.label}
@@ -1222,11 +1681,17 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                 Streaming
                             </span>
                         )}
+                        {sandboxState.isProvisioning && !sandboxState.isReady && (
+                            <span className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400/70">
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                {sandboxState.isGitCloning ? 'Cloning repo...' : 'Provisioning...'}
+                            </span>
+                        )}
                         {(sandboxState.isReady || sandboxToolCalls.length > 0) && (
                             <button
                                 type="button"
                                 onClick={() => setSandboxSheetOpen(true)}
-                                className="flex items-center gap-1.5 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
+                                className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
                             >
                                 {sandboxToolCalls.some((tc) => tc.status === 'running') ? (
                                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -1235,7 +1700,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                 )}
                                 Sandbox active
                                 {sandboxToolCalls.length > 0 && (
-                                    <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 font-medium">
+                                    <span className="px-1.5 py-0.5 rounded-full bg-brand-secondary-500/15 text-brand-secondary-300 font-medium">
                                         {sandboxToolCalls.length}
                                     </span>
                                 )}
@@ -1251,7 +1716,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                         href={url}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="flex items-center gap-1.5 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
+                                        className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
                                     >
                                         <Globe className="w-3 h-3" />
                                         Open App
@@ -1264,7 +1729,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                     <button
                                         type="button"
                                         onClick={() => setUrlDropdownOpen((v) => !v)}
-                                        className="flex items-center gap-1.5 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
+                                        className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
                                     >
                                         <Globe className="w-3 h-3" />
                                         Open App
@@ -1278,7 +1743,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                                     href={url}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
-                                                    className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-cyan-300 hover:bg-brand-main-800 transition-colors"
+                                                    className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-brand-secondary-300 hover:bg-brand-main-800 transition-colors"
                                                 >
                                                     Port {port}
                                                     <ExternalLink className="w-2.5 h-2.5 ml-auto opacity-50" />
@@ -1303,7 +1768,182 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                             </button>
                         )}
                     </div>
-                </div>
+                </div>}
+
+                {/* ── Activity bar ── persistent summary of tool/spawn/sandbox activity */}
+                {activitySummary.hasActivity && (
+                    <div className="shrink-0 border-b border-brand-main-700/30 bg-brand-main-900/60">
+                        <div className="max-w-3xl mx-auto px-6">
+                            <button
+                                type="button"
+                                onClick={() => setActivityBarExpanded((v) => !v)}
+                                className="flex items-center gap-3 w-full py-2 text-left"
+                            >
+                                <div className="flex items-center gap-2 flex-1 min-w-0">
+                                    {activitySummary.totalTools > 0 && (
+                                        <span className="flex items-center gap-1.5 text-[11px] text-white/40">
+                                            <Terminal className="w-3 h-3 text-white/25" />
+                                            <span>{activitySummary.totalTools} tool{activitySummary.totalTools === 1 ? '' : 's'}</span>
+                                            {activitySummary.failedTools > 0 && (
+                                                <span className="text-red-400/70">({activitySummary.failedTools} failed)</span>
+                                            )}
+                                        </span>
+                                    )}
+                                    {activitySummary.sandboxOps > 0 && (
+                                        <span className="flex items-center gap-1.5 text-[11px] text-white/40">
+                                            <span className="text-white/15">|</span>
+                                            <Box className="w-3 h-3 text-brand-secondary-400/50" />
+                                            <span>{activitySummary.sandboxOps} sandbox op{activitySummary.sandboxOps === 1 ? '' : 's'}</span>
+                                        </span>
+                                    )}
+                                    {activitySummary.spawnCount > 0 && (
+                                        <span className="flex items-center gap-1.5 text-[11px] text-white/40">
+                                            <span className="text-white/15">|</span>
+                                            <GitBranch className="w-3 h-3 text-white/25" />
+                                            <span>{activitySummary.spawnCount} sub-agent{activitySummary.spawnCount === 1 ? '' : 's'}</span>
+                                            {activitySummary.spawnRunning > 0 && (
+                                                <span className="flex items-center gap-1">
+                                                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
+                                                    <span className="text-blue-400/70">{activitySummary.spawnRunning} active</span>
+                                                </span>
+                                            )}
+                                            {activitySummary.spawnFailed > 0 && (
+                                                <span className="text-red-400/70">({activitySummary.spawnFailed} failed)</span>
+                                            )}
+                                        </span>
+                                    )}
+                                </div>
+                                <ChevronDown className={`w-3 h-3 text-white/20 transition-transform ${activityBarExpanded ? 'rotate-180' : ''}`} />
+                            </button>
+
+                            {activityBarExpanded && (
+                                <div className="pb-3 max-h-56 overflow-y-auto scrollbar-none space-y-0.5">
+                                    {/* Sub-agents — shown individually with task descriptions */}
+                                    {activitySummary.spawns.map((spawn) => (
+                                        <div key={spawn.id} className="flex items-center gap-2 py-1 px-1.5 rounded hover:bg-white/[0.03] transition-colors">
+                                            {spawn.status === 'running' ? (
+                                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0" />
+                                            ) : spawn.status === 'failed' ? (
+                                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+                                            ) : (
+                                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-green-400/60 shrink-0" />
+                                            )}
+                                            <GitBranch className="w-3 h-3 text-white/20 shrink-0" />
+                                            <span className="text-[11px] text-white/40 truncate flex-1">{spawn.task ?? 'Sub-agent'}</span>
+                                            {spawn.durationMs != null && spawn.durationMs > 0 && (
+                                                <span className="text-[10px] text-white/15 tabular-nums shrink-0">
+                                                    {spawn.durationMs > 1000 ? `${(spawn.durationMs / 1000).toFixed(1)}s` : `${spawn.durationMs}ms`}
+                                                </span>
+                                            )}
+                                        </div>
+                                    ))}
+
+                                    {/* Tools — aggregated by name, expandable on click */}
+                                    {(() => {
+                                        const toolGroups = new Map<string, { items: typeof activitySummary.tools; running: number; failed: number }>()
+                                        for (const t of activitySummary.tools) {
+                                            const entry = toolGroups.get(t.name) ?? { items: [], running: 0, failed: 0 }
+                                            entry.items.push(t)
+                                            if (t.status === 'running') entry.running++
+                                            if (t.status === 'failed') entry.failed++
+                                            toolGroups.set(t.name, entry)
+                                        }
+                                        return Array.from(toolGroups.entries())
+                                            .sort((a, b) => b[1].items.length - a[1].items.length)
+                                            .map(([name, group]) => {
+                                                const rowKey = `tool-${name}`
+                                                const isExpanded = expandedActivityRows.has(rowKey)
+                                                return (
+                                                    <div key={rowKey}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setExpandedActivityRows((prev) => {
+                                                                const next = new Set(prev)
+                                                                if (next.has(rowKey)) next.delete(rowKey)
+                                                                else next.add(rowKey)
+                                                                return next
+                                                            })}
+                                                            className="flex items-center gap-2 w-full py-1 px-1.5 rounded hover:bg-white/[0.03] transition-colors text-left"
+                                                        >
+                                                            {group.running > 0 ? (
+                                                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0" />
+                                                            ) : group.failed > 0 ? (
+                                                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+                                                            ) : (
+                                                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-green-400/60 shrink-0" />
+                                                            )}
+                                                            <Terminal className="w-3 h-3 text-white/20 shrink-0" />
+                                                            <span className="text-[11px] text-white/40 font-mono">{name}</span>
+                                                            <span className="text-[10px] text-white/20 tabular-nums">x{group.items.length}</span>
+                                                            {group.failed > 0 && <span className="text-[10px] text-red-400/60">{group.failed} failed</span>}
+                                                            <ChevronDown className={`w-2.5 h-2.5 text-white/15 ml-auto transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                                                        </button>
+                                                        {isExpanded && (
+                                                            <div className="ml-6 border-l border-white/[0.06] pl-2 space-y-0.5 py-0.5">
+                                                                {group.items.map((t, i) => (
+                                                                    <div key={t.id} className="flex items-center gap-2 py-0.5 text-[10px]">
+                                                                        {t.status === 'running' ? (
+                                                                            <span className="inline-block w-1 h-1 rounded-full bg-blue-400 animate-pulse shrink-0" />
+                                                                        ) : t.status === 'failed' ? (
+                                                                            <span className="inline-block w-1 h-1 rounded-full bg-red-400 shrink-0" />
+                                                                        ) : (
+                                                                            <span className="inline-block w-1 h-1 rounded-full bg-green-400/60 shrink-0" />
+                                                                        )}
+                                                                        <span className="text-white/25">#{i + 1}</span>
+                                                                        {t.turnNumber != null && <span className="text-white/15">T{t.turnNumber}</span>}
+                                                                        {t.durationMs != null && t.durationMs > 0 && (
+                                                                            <span className="text-white/15 tabular-nums ml-auto">
+                                                                                {t.durationMs > 1000 ? `${(t.durationMs / 1000).toFixed(1)}s` : `${t.durationMs}ms`}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )
+                                            })
+                                    })()}
+
+                                    {/* Sandbox — aggregated by name, click opens sandbox sheet */}
+                                    {(() => {
+                                        const sbCounts = new Map<string, { count: number; running: number; failed: number }>()
+                                        for (const op of activitySummary.sandbox) {
+                                            const entry = sbCounts.get(op.name) ?? { count: 0, running: 0, failed: 0 }
+                                            entry.count++
+                                            if (op.status === 'running') entry.running++
+                                            if (op.status === 'failed') entry.failed++
+                                            sbCounts.set(op.name, entry)
+                                        }
+                                        return Array.from(sbCounts.entries())
+                                            .sort((a, b) => b[1].count - a[1].count)
+                                            .map(([name, stats]) => (
+                                                <button
+                                                    key={`sb-${name}`}
+                                                    type="button"
+                                                    onClick={() => setSandboxSheetOpen(true)}
+                                                    className="flex items-center gap-2 w-full py-1 px-1.5 rounded hover:bg-white/[0.03] transition-colors text-left"
+                                                >
+                                                    {stats.running > 0 ? (
+                                                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0" />
+                                                    ) : stats.failed > 0 ? (
+                                                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+                                                    ) : (
+                                                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-green-400/60 shrink-0" />
+                                                    )}
+                                                    <Box className="w-3 h-3 text-brand-secondary-400/40 shrink-0" />
+                                                    <span className="text-[11px] text-white/40">{SANDBOX_TOOL_LABELS[name] ?? name}</span>
+                                                    <span className="text-[10px] text-white/20 tabular-nums">x{stats.count}</span>
+                                                    {stats.failed > 0 && <span className="text-[10px] text-red-400/60">{stats.failed} failed</span>}
+                                                    <ExternalLink className="w-2.5 h-2.5 text-white/10 ml-auto" />
+                                                </button>
+                                            ))
+                                    })()}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
 
                 {/* Chat area */}
                 <div
@@ -1312,145 +1952,84 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                     className="flex-1 overflow-y-auto min-h-0"
                 >
                     <div className="max-w-3xl mx-auto pl-6 pr-3 py-6 space-y-6">
-                        {/* Empty state */}
-                        {session.turns.length === 0 && !pendingMessage && events.length === 0 && (
+                        {/* Empty state — only show when hydration is complete */}
+                        {hydrationDone && session.turns.length === 0 && !currentTurnUserMessage && events.length === 0 && (
                             <div className="flex flex-col items-center justify-center pt-44 text-brand-main-300">
                                 <Sparkles className="w-8 h-8 mb-3 text-brand-secondary-500/30" />
                                 <p className="text-sm">Start a conversation with the agent</p>
                             </div>
                         )}
 
-                        {/* Persisted turns */}
-                        {session.turns.map((turn) => (
-                            <TurnCard
-                                key={turn.id}
-                                turn={turn}
-                                sessionId={session.id}
-                                toolResultsCache={toolResultsCache}
-                                hideSandboxTools
-                                toolCallView={TIMELINE_PHASE_SUMMARY ? 'summary' : 'full'}
-                                showFailedToolCallsOnly={TIMELINE_SHOW_FAILED_ONLY}
-                                onCopy={handleCopyTurn}
-                                onRetry={handleRetryTurn}
-                                onShare={handleShareTurn}
-                                onFeedback={handleFeedback}
-                                feedbackValue={feedbackByTurn[turn.id] ?? null}
-                                disableActions={isStreaming}
-                            />
-                        ))}
+                        {/* ── Persisted turns ──
+                             Only render turns that are FULLY persisted: both userInput AND
+                             assistantOutput present. Partially-persisted turns are handled
+                             by the live turn block below to avoid duplicate/missing content. */}
+                        {session.turns.map((turn) => {
+                            // Skip the latest turn if it's not fully persisted — the live block handles it
+                            if (!turn.userInput || !turn.assistantOutput) return null
+                            return (
+                                <TurnCard
+                                    key={turn.id}
+                                    turn={turn}
+                                    sessionId={session.id}
+                                    toolResultsCache={toolResultsCache}
+                                    hideSandboxTools
+                                    toolCallView={TIMELINE_PHASE_SUMMARY ? 'summary' : 'full'}
+                                    showFailedToolCallsOnly={TIMELINE_SHOW_FAILED_ONLY}
+                                    onCopy={handleCopyTurn}
+                                    onRetry={handleRetryTurn}
+                                    onShare={handleShareTurn}
+                                    onFeedback={handleFeedback}
+                                    feedbackValue={feedbackByTurn[turn.id] ?? null}
+                                    disableActions={isStreaming}
+                                    model={modelByTurn[turn.turnNumber]}
+                                />
+                            )
+                        })}
 
-                        {/* Pending user message (UI-initiated or external source) */}
-                        {(pendingMessage || externalUserInput) && (
-                            <div className="flex justify-end">
-                                <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                    <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{pendingMessage ?? externalUserInput ?? ''}</MentionText>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Queued message — rendered above input area instead */}
-
-                        {/* Thinking indicator — shown before first meaningful event */}
-                        {thinkingPhase && (
-                            <div className="flex gap-3">
-                                <div className="shrink-0 w-6 h-6 rounded-full bg-brand-secondary-500/15 flex items-center justify-center mt-0.5">
-                                    <Sparkles className="w-3.5 h-3.5 text-brand-secondary-400" />
-                                </div>
-                                <div className="flex items-center gap-2 text-sm text-white/40">
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    <span>{thinkingPhase}</span>
-                                    <span className="flex gap-0.5">
-                                        <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:0ms]" />
-                                        <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:150ms]" />
-                                        <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:300ms]" />
-                                    </span>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Live streaming content */}
-                        {events.length > 0 && (
+                        {/* ── Live turn block ──
+                             Renders the current in-progress or recently-completed turn from
+                             events. This single block owns ALL rendering for the current turn:
+                             user message, thinking indicator, streaming text, tool calls, HITL.
+                             It stays visible until currentTurnPersisted is true (meaning the
+                             TurnCard above is confirmed to be rendering the full turn). */}
+                        {!currentTurnPersisted && (currentTurnUserMessage || events.length > 0) && (
                             <div className="space-y-4">
-                                {/* Live tool calls (sandbox tools shown in sheet instead) */}
-                                {nonSandboxToolCalls.length > 0 && TIMELINE_PHASE_SUMMARY && (
-                                    <div className="flex items-center gap-2 rounded px-3 py-2 border border-brand-main-700/40 bg-brand-main-900/40">
-                                        <Terminal className="w-3.5 h-3.5 text-brand-main-300" />
-                                        <span className="text-xs text-white/70">
-                                            Used {nonSandboxToolCalls.length} tool{nonSandboxToolCalls.length === 1 ? '' : 's'}
-                                            {liveToolBreakdown && <span className="text-white/45"> ({liveToolBreakdown})</span>}
-                                            {failedNonSandboxToolCalls.length > 0 && (
-                                                <span className="text-red-400"> ({failedNonSandboxToolCalls.length} failed)</span>
-                                            )}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={() => setLiveToolDetailsOverride(showLiveToolDetails ? 'closed' : 'open')}
-                                            className="ml-auto text-[11px] text-cyan-300 hover:text-cyan-200 transition-colors"
-                                        >
-                                            {showLiveToolDetails ? 'Hide details' : 'Debug details'}
-                                        </button>
-                                    </div>
-                                )}
-                                {liveDetailedToolCalls.map((tc, i) => (
-                                    <ToolCallCard
-                                        key={`${tc.toolCallId}-${i}`}
-                                        toolCallId={tc.toolCallId}
-                                        toolName={tc.toolName}
-                                        toolArgs={tc.toolArgs}
-                                        toolResult={tc.ended?.toolResult}
-                                        toolSuccess={tc.ended?.toolSuccess}
-                                        toolDurationMs={tc.ended?.toolDurationMs}
-                                        status={tc.status}
-                                    />
-                                ))}
-
-                                {/* Inline sandbox indicator — stays visible throughout streaming, not just while running */}
-                                {sandboxToolCalls.length > 0 && (() => {
-                                    const runningSandbox = sandboxToolCalls.filter((tc) => tc.status === 'running')
-                                    const completedCount = sandboxToolCalls.filter((tc) => tc.status === 'done').length
-                                    const failedCount = sandboxToolCalls.filter((tc) => tc.status === 'failed').length
-                                    const isRunning = runningSandbox.length > 0
-                                    const current = isRunning ? runningSandbox[runningSandbox.length - 1] : sandboxToolCalls[sandboxToolCalls.length - 1]
-                                    const label = SANDBOX_TOOL_LABELS[current.toolName] ?? current.toolName
+                                {/* User message for the current turn.
+                                     Suppressed when a persisted TurnCard already renders the same message
+                                     to prevent the duplicate bubble during the CQRS handoff. */}
+                                {currentTurnUserMessage && !liveUserMessageAlreadyPersisted && (() => {
+                                    const rawMsg = currentTurnUserMessage
+                                    const { message: msgText, attachments: msgAttachments } = parseAttachedFiles(rawMsg)
                                     return (
-                                        <button
-                                            type="button"
-                                            onClick={() => setSandboxSheetOpen(true)}
-                                            className="flex items-center gap-2 w-full rounded px-3 py-2 border border-cyan-500/15 bg-cyan-500/5 hover:bg-cyan-500/10 transition-colors text-left"
-                                        >
-                                            {isRunning ? (
-                                                <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
-                                            ) : (
-                                                <Box className="w-3.5 h-3.5 text-cyan-400/70 shrink-0" />
-                                            )}
-                                            <span className="text-xs text-cyan-300">
-                                                {isRunning ? (
-                                                    <>Running in sandbox: <span className="font-medium">{label}</span></>
-                                                ) : (
-                                                    <>Sandbox: {completedCount} completed{failedCount > 0 && <span className="text-red-400">, {failedCount} failed</span>}</>
+                                        <div className="flex justify-end">
+                                            <div className="max-w-[80%] rounded-md bg-brand-secondary-600/20 px-4 pt-1.5 pb-2">
+                                                {msgText && (
+                                                    <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{msgText}</MentionText>
                                                 )}
-                                            </span>
-                                            {sandboxToolCalls.length > 1 && (
-                                                <span className="ml-auto px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 text-[10px] font-medium">
-                                                    {sandboxToolCalls.length} ops
-                                                </span>
-                                            )}
-                                        </button>
+                                                <AttachedFilesPreview attachments={msgAttachments} />
+                                            </div>
+                                        </div>
                                     )
                                 })()}
 
-                                {/* Spawn cards */}
-                                {spawnGroups.map((spawn) => (
-                                    <SpawnCard
-                                        key={spawn.key}
-                                        task={spawn.task}
-                                        agentId={spawn.agentId}
-                                        events={spawn.events}
-                                        status={spawn.status}
-                                        tokensUsed={spawn.tokensUsed}
-                                    />
-                                ))}
-
+                                {/* Thinking indicator — shown before first meaningful event */}
+                                {thinkingPhase && (
+                                    <div className="flex gap-3">
+                                        <div className="shrink-0 w-6 h-6 rounded-full bg-brand-secondary-500/15 flex items-center justify-center mt-0.5">
+                                            <Sparkles className="w-3.5 h-3.5 text-brand-secondary-400" />
+                                        </div>
+                                        <div className="flex items-center gap-2 text-sm text-white/40">
+                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            <span>{thinkingPhase}</span>
+                                            <span className="flex gap-0.5">
+                                                <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:0ms]" />
+                                                <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:150ms]" />
+                                                <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:300ms]" />
+                                            </span>
+                                        </div>
+                                    </div>
+                                )}
                                 {/* Fallback events */}
                                 {fallbackEvents.map((fe, i) => (
                                     <div
@@ -1477,150 +2056,243 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                     </div>
                                 ))}
 
+                                {/* Session errors (model not found, config errors, etc.) */}
+                                {sessionErrors.map((se, i) => {
+                                    const isMaxTurns = se.error?.toLowerCase().includes('maximum turns exceeded')
+                                    return (
+                                        <div
+                                            key={`session-error-${i}`}
+                                            className={`rounded px-4 py-3 border ${isMaxTurns ? 'bg-amber-500/10 border-amber-500/20' : 'bg-red-500/10 border-red-500/20'}`}
+                                        >
+                                            <div className="flex items-start gap-2.5">
+                                                <AlertTriangle
+                                                    className={`w-4 h-4 shrink-0 mt-0.5 ${isMaxTurns ? 'text-amber-400' : 'text-red-400'}`}
+                                                />
+                                                <div className="min-w-0">
+                                                    <p className={`text-sm font-medium ${isMaxTurns ? 'text-amber-300' : 'text-red-300'}`}>
+                                                        {isMaxTurns ? 'Session Limit Reached' : 'Session Error'}
+                                                    </p>
+                                                    <p className={`text-sm mt-1 wrap-break-words ${isMaxTurns ? 'text-amber-400/90' : 'text-red-400/90'}`}>
+                                                        {isMaxTurns
+                                                            ? 'This session has reached its maximum number of turns. Please start a new session to continue.'
+                                                            : se.error}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )
+                                })}
+
+                                {/* Sandbox provisioning indicator */}
+                                {sandboxState.isProvisioning && (
+                                    <div className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
+                                        <Loader2 className="w-4 h-4 text-brand-secondary-400 animate-spin shrink-0" />
+                                        <div className="min-w-0">
+                                            <span className="text-xs font-medium text-brand-secondary-300">
+                                                {sandboxState.isGitCloning ? 'Cloning repository...' : 'Provisioning sandbox...'}
+                                            </span>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Sandbox error — suppressed when a sandbox is already available (limit error is about
+                                   creating additional sandboxes, not about the existing one being broken) */}
+                                {sandboxState.hasError && !sandboxState.isReady && (() => {
+                                    const isLimitError = /limit reached|upgrade/i.test(sandboxState.errorMsg)
+                                })()}
+
+                                {/* Chronological timeline segments: text + HITL interleaved in order */}
+                                {timelineSegments.map((seg, segIdx) => {
+                                    if (seg.kind === 'text') {
+                                        // Determine if this is the last text segment (for streaming cursor)
+                                        const isLastTextSegment = !timelineSegments.slice(segIdx + 1).some((s) => s.kind === 'text')
+                                        return (
+                                            <div key={`seg-text-${segIdx}`} className="min-w-0">
+                                                <div className="w-full rounded-2xl border border-brand-main-700/40 px-4 py-3 text-sm text-white/90">
+                                                    <AgentMarkdown variant="chat" isStreaming={isStreaming && isLastTextSegment}>{seg.content}</AgentMarkdown>
+                                                </div>
+                                            </div>
+                                        )
+                                    }
+                                    if (seg.kind === 'hitl-resolved') {
+                                        return (
+                                            <div key={`seg-hitl-resolved-${seg.inputId}`} className="space-y-2">
+                                                <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
+                                                    <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
+                                                    <div className="text-sm text-white/80">{seg.question}</div>
+                                                </div>
+                                                <div className="flex justify-end">
+                                                    <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
+                                                        <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{seg.response}</MentionText>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )
+                                    }
+                                    if (seg.kind === 'hitl-cancelled') {
+                                        return (
+                                            <div key={`seg-hitl-cancelled-${seg.inputId}`} className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-yellow-500/20 bg-yellow-500/5">
+                                                <Clock className="w-4 h-4 text-yellow-400 shrink-0 mt-0.5" />
+                                                <div>
+                                                    <div className="text-sm text-white/70">{seg.question}</div>
+                                                    <div className="text-xs text-yellow-400/70 mt-1">No response received ({seg.reason})</div>
+                                                </div>
+                                            </div>
+                                        )
+                                    }
+                                    if (seg.kind === 'hitl-pending') {
+                                        if (submittedUserInput) {
+                                            // Show as resolved with the locally submitted response
+                                            return (
+                                                <div key={`seg-hitl-submitted-${seg.inputId}`} className="space-y-2">
+                                                    <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
+                                                        <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
+                                                        <div className="text-sm text-white/80">{seg.question}</div>
+                                                    </div>
+                                                    <div className="flex justify-end">
+                                                        <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
+                                                            <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{submittedUserInput}</MentionText>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )
+                                        }
+                                        // Pending HITL: show question in timeline, input is in the composer
+                                        if (session.status === SessionStatus.RUNNING || session.status === SessionStatus.WAITING_FOR_INPUT || isStreaming) {
+                                            return (
+                                                <div key={`seg-hitl-pending-${seg.inputId}`} className="flex items-start gap-2.5 rounded-lg px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
+                                                    <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
+                                                    <div className="flex-1 min-w-0">
+                                                        <div className="text-sm text-white/80">{seg.question}</div>
+                                                        <div className="flex items-center gap-1.5 mt-1.5 text-[10px] text-brand-secondary-400/50">
+                                                            <ChevronDown className="w-3 h-3" />
+                                                            Respond in the composer below
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )
+                                        }
+                                    }
+                                    return null
+                                })}
+
+                                {/* Live tool calls (sandbox tools shown in sheet instead) */}
+                                {nonSandboxToolCalls.length > 0 && TIMELINE_PHASE_SUMMARY && (
+                                    <div className="flex items-center gap-2 rounded px-3 py-2 border border-brand-main-700/40 bg-brand-main-900/40">
+                                        <Terminal className="w-3.5 h-3.5 text-brand-main-300" />
+                                        <span className="text-xs text-white/70">
+                                            Used {nonSandboxToolCalls.length} tool{nonSandboxToolCalls.length === 1 ? '' : 's'}
+                                            {liveToolBreakdown && <span className="text-white/45"> ({liveToolBreakdown})</span>}
+                                            {failedNonSandboxToolCalls.length > 0 && (
+                                                <span className="text-red-400"> ({failedNonSandboxToolCalls.length} failed)</span>
+                                            )}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setLiveToolDetailsOverride(showLiveToolDetails ? 'closed' : 'open')}
+                                            className="ml-auto text-[11px] text-brand-secondary-300 hover:text-brand-secondary-200 transition-colors"
+                                        >
+                                            {showLiveToolDetails ? 'Hide details' : 'Debug details'}
+                                        </button>
+                                    </div>
+                                )}
+                                {liveDetailedToolCalls.map((tc, i) => (
+                                    <ToolCallCard
+                                        key={`${tc.toolCallId}-${i}`}
+                                        toolCallId={tc.toolCallId}
+                                        toolName={tc.toolName}
+                                        toolArgs={tc.toolArgs}
+                                        toolResult={tc.ended?.toolResult}
+                                        toolSuccess={tc.ended?.toolSuccess}
+                                        toolDurationMs={tc.ended?.toolDurationMs}
+                                        status={tc.status}
+                                    />
+                                ))}
+
+                                {/* Inline sandbox indicator */}
+                                {sandboxToolCalls.length > 0 && (() => {
+                                    const runningSandbox = sandboxToolCalls.filter((tc) => tc.status === 'running')
+                                    const completedCount = sandboxToolCalls.filter((tc) => tc.status === 'done').length
+                                    const failedCount = sandboxToolCalls.filter((tc) => tc.status === 'failed').length
+                                    const isRunning = runningSandbox.length > 0
+                                    const current = isRunning ? runningSandbox[runningSandbox.length - 1] : sandboxToolCalls[sandboxToolCalls.length - 1]
+                                    const label = SANDBOX_TOOL_LABELS[current.toolName] ?? current.toolName
+                                    return (
+                                        <button
+                                            type="button"
+                                            onClick={() => setSandboxSheetOpen(true)}
+                                            className="flex items-center gap-2 w-full rounded px-3 py-2 border border-brand-secondary-500/15 bg-brand-secondary-500/5 hover:bg-brand-secondary-500/10 transition-colors text-left"
+                                        >
+                                            {isRunning ? (
+                                                <Loader2 className="w-3.5 h-3.5 text-brand-secondary-400 animate-spin shrink-0" />
+                                            ) : (
+                                                <Box className="w-3.5 h-3.5 text-brand-secondary-400/70 shrink-0" />
+                                            )}
+                                            <span className="text-xs text-brand-secondary-300">
+                                                {isRunning ? (
+                                                    <>Running in sandbox: <span className="font-medium">{label}</span></>
+                                                ) : (
+                                                    <>Sandbox: {completedCount} completed{failedCount > 0 && <span className="text-red-400">, {failedCount} failed</span>}</>
+                                                )}
+                                            </span>
+                                            {sandboxToolCalls.length > 1 && (
+                                                <span className="ml-auto px-1.5 py-0.5 rounded-full bg-brand-secondary-500/15 text-brand-secondary-300 text-[10px] font-medium">
+                                                    {sandboxToolCalls.length} ops
+                                                </span>
+                                            )}
+                                        </button>
+                                    )
+                                })()}
+
+                                {/* Spawn cards */}
+                                {spawnGroups.map((spawn) => (
+                                    <SpawnCard
+                                        key={spawn.key}
+                                        task={spawn.task}
+                                        agentId={spawn.agentId}
+                                        events={spawn.events}
+                                        status={spawn.status}
+                                        tokensUsed={spawn.tokensUsed}
+                                    />
+                                ))}
+
                                 {/* Port exposure events */}
-                                {portExposeEvents.map((pe, i) => {
+                                {portExposeEvents.map((pe) => {
                                     const data = pe.data || {}
                                     const url = data.url as string | undefined
                                     const port = data.port as number | undefined
                                     return (
                                         <div
-                                            key={`port-${i}`}
-                                            className="flex items-center gap-2 rounded px-3 py-2 text-xs border bg-cyan-500/8 text-cyan-300 border-cyan-500/15"
+                                            key={`port-${port}`}
+                                            className="rounded-md border border-brand-secondary-500/20 bg-brand-secondary-500/[0.06] overflow-hidden"
                                         >
-                                            <Box className="w-3.5 h-3.5 shrink-0 text-cyan-400/70" />
-                                            <span>Port {port} exposed</span>
+                                            <div className="flex items-center gap-2.5 px-3 py-2">
+                                                <span className="flex items-center justify-center w-6 h-6 rounded-md bg-brand-secondary-500/15 shrink-0">
+                                                    <Globe className="w-3.5 h-3.5 text-brand-secondary-400" />
+                                                </span>
+                                                <span className="text-xs font-medium text-brand-secondary-200">Port {port} exposed</span>
+                                                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-brand-secondary-500/15 text-brand-secondary-300">
+                                                    :{port}
+                                                </span>
+                                            </div>
                                             {url && (
                                                 <a
                                                     href={url}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
-                                                    className="ml-1 inline-flex items-center gap-1 font-mono text-cyan-300 hover:text-cyan-200 underline underline-offset-2 decoration-cyan-500/30 hover:decoration-cyan-400/50 transition-colors"
+                                                    className="flex items-center gap-2 px-3 py-2 border-t border-brand-secondary-500/10 bg-black/20 group min-w-0"
                                                 >
-                                                    {url}
-                                                    <ExternalLink className="w-3 h-3" />
+                                                    <ExternalLink className="w-3 h-3 text-brand-secondary-400/60 group-hover:text-brand-secondary-300 shrink-0 transition-colors" />
+                                                    <code className="text-[11px] font-mono text-brand-secondary-300/80 group-hover:text-brand-secondary-200 truncate transition-colors">
+                                                        {url}
+                                                    </code>
                                                 </a>
                                             )}
                                         </div>
                                     )
                                 })}
 
-                                {/* Sandbox error */}
-                                {sandboxState.hasError && (
-                                    <div className="rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-400 border border-red-500/15">
-                                        Sandbox error: {sandboxState.errorMsg}
-                                    </div>
-                                )}
-
-                                {/* Resolved user input exchanges */}
-                                {resolvedUserInputs.map((ui) => (
-                                    <div key={`ui-resolved-${ui.inputId}`} className="space-y-2">
-                                        <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
-                                            <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
-                                            <div className="text-sm text-white/80">{ui.question}</div>
-                                        </div>
-                                        <div className="flex justify-end">
-                                            <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                                <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{ui.response}</MentionText>
-                                            </div>
-                                        </div>
-                                    </div>
-                                ))}
-
-                                {/* Cancelled user input */}
-                                {cancelledUserInputs.map((ui) => (
-                                    <div key={`ui-cancelled-${ui.inputId}`} className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-yellow-500/20 bg-yellow-500/5">
-                                        <Clock className="w-4 h-4 text-yellow-400 shrink-0 mt-0.5" />
-                                        <div>
-                                            <div className="text-sm text-white/70">{ui.question}</div>
-                                            <div className="text-xs text-yellow-400/70 mt-1">No response received ({ui.reason})</div>
-                                        </div>
-                                    </div>
-                                ))}
-
-                                {/* Pending user input card (ask_user) */}
-                                {pendingUserInput && !submittedUserInput && (
-                                    <div className="rounded-xl border border-brand-secondary-500/30 bg-brand-secondary-500/5 p-4 space-y-3">
-                                        <div className="flex items-start gap-2.5">
-                                            <MessageCircleQuestion className="w-5 h-5 text-brand-secondary-400 shrink-0 mt-0.5" />
-                                            <div>
-                                                <div className="text-sm text-white/90 font-medium">Agent needs your input</div>
-                                                <div className="text-sm text-white/70 mt-1">{pendingUserInput.question}</div>
-                                            </div>
-                                        </div>
-
-                                        {pendingUserInput.options.length > 0 && (
-                                            <div className="flex flex-wrap gap-1.5 ml-7">
-                                                {pendingUserInput.options.map((opt, i) => (
-                                                    <button
-                                                        key={i}
-                                                        type="button"
-                                                        onClick={() => handleUserInputSubmit(opt)}
-                                                        disabled={userInputSubmitting}
-                                                        className="px-3 py-1.5 rounded-md border border-brand-main-600 bg-brand-main-800/40 hover:border-brand-secondary-500/60 hover:bg-brand-main-700/50 transition-colors text-xs text-white/80 disabled:opacity-50"
-                                                    >
-                                                        {opt}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        )}
-
-                                        {/* Only show freeform text input when no options are provided */}
-                                        {pendingUserInput.options.length === 0 && (
-                                            <div className="flex gap-2 ml-7">
-                                                <input
-                                                    type="text"
-                                                    value={userInputResponse}
-                                                    onChange={(e) => setUserInputResponse(e.target.value)}
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === 'Enter' && !e.shiftKey && userInputResponse.trim()) {
-                                                            e.preventDefault()
-                                                            handleUserInputSubmit(userInputResponse.trim())
-                                                        }
-                                                    }}
-                                                    placeholder="Type your response..."
-                                                    disabled={userInputSubmitting}
-                                                    className="flex-1 bg-brand-main-900/60 border border-brand-main-600 rounded px-3 py-2 text-sm text-white placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500 disabled:opacity-50"
-                                                />
-                                                <Button
-                                                    size="xs"
-                                                    variant="default"
-                                                    type="button"
-                                                    onClick={() => handleUserInputSubmit(userInputResponse.trim())}
-                                                    disabled={userInputSubmitting || !userInputResponse.trim()}
-                                                >
-                                                    {userInputSubmitting ? (
-                                                        <Loader2 className="w-4 h-4 animate-spin" />
-                                                    ) : (
-                                                        <Send className="w-4 h-4" />
-                                                    )}
-                                                </Button>
-                                            </div>
-                                        )}
-
-                                        <div className="flex items-center gap-1.5 ml-7 text-[10px] text-white/30">
-                                            <Loader2 className="w-3 h-3 animate-spin" />
-                                            Waiting for your response...
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* Show submitted user input as a chat bubble (only if not already shown via resolved events) */}
-                                {submittedUserInput && resolvedUserInputs.length === 0 && (
-                                    <div className="flex justify-end">
-                                        <div className="max-w-[80%] rounded bg-brand-secondary-700/15 px-4 py-2">
-                                            <MentionText className="text-sm text-white/90 whitespace-pre-wrap">{submittedUserInput}</MentionText>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* Streaming assistant text */}
-                                {streamingText && (
-                                    <div className="min-w-0">
-                                        <div className="w-full rounded-2xl border border-brand-main-700/40 px-4 py-3 text-sm text-white/90">
-                                            <AgentMarkdown variant="chat" isStreaming={isStreaming}>{streamingText}</AgentMarkdown>
-                                        </div>
-                                    </div>
-                                )}
+                                {/* HITL blocks are now rendered chronologically via timelineSegments above */}
                             </div>
                         )}
 
@@ -1674,7 +2346,15 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                         <Loader2 className="w-3 h-3 animate-spin text-white/30" />
                                         <span className="text-[10px] font-medium uppercase tracking-wider text-white/30">Queued</span>
                                     </div>
-                                    <MentionText className="text-sm text-white/50 whitespace-pre-wrap break-words min-w-0 flex-1">{queuedMessage}</MentionText>
+                                    <MentionText className="text-sm text-white/50 whitespace-pre-wrap wrap-break-words min-w-0 flex-1">{queuedMessage}</MentionText>
+                                    <button
+                                        type="button"
+                                        onClick={() => forceSendQueuedRef.current?.()}
+                                        className="shrink-0 px-2 py-0.5 rounded text-[10px] font-medium text-brand-secondary-300/70 hover:text-brand-secondary-200 border border-brand-secondary-500/20 hover:border-brand-secondary-500/40 bg-brand-secondary-500/5 hover:bg-brand-secondary-500/10 transition-colors"
+                                        title="Stop current response and send this message now"
+                                    >
+                                        Send now
+                                    </button>
                                     <button
                                         type="button"
                                         onClick={() => setQueuedMessage(null)}
@@ -1685,7 +2365,35 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                     </button>
                                 </div>
                             )}
-                            <div className="relative rounded border border-brand-main-600 bg-brand-main-950 focus-within:ring-1 focus-within:ring-brand-secondary-500 transition-colors">
+
+                            {/* HITL question banner in composer */}
+                            {pendingUserInput && !submittedUserInput && (
+                                <div className="mb-2 rounded-lg border border-brand-secondary-500/30 bg-brand-secondary-500/5 p-3 space-y-2.5">
+                                    <div className="flex items-start gap-2">
+                                        <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
+                                        <div className="flex-1 min-w-0">
+                                            <div className="text-[10px] font-medium uppercase tracking-wider text-brand-secondary-400/70 mb-1">Agent needs your input</div>
+                                            <div className="text-sm text-white/85">{pendingUserInput.question}</div>
+                                        </div>
+                                    </div>
+                                    {pendingUserInput.options.length > 0 && (
+                                        <div className="flex flex-wrap gap-1.5 pl-6">
+                                            {pendingUserInput.options.map((opt, i) => (
+                                                <button
+                                                    key={i}
+                                                    type="button"
+                                                    onClick={() => handleUserInputSubmit(opt)}
+                                                    disabled={userInputSubmitting}
+                                                    className="px-3 py-1.5 rounded-full border border-brand-secondary-500/30 bg-brand-secondary-500/10 hover:bg-brand-secondary-500/20 hover:border-brand-secondary-500/50 transition-colors text-xs text-white/80 disabled:opacity-50"
+                                                >
+                                                    {opt}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                            <div className={`relative rounded border bg-brand-main-950 transition-colors focus-within:ring-1 ${isHitlMode ? 'border-brand-secondary-500/40 focus-within:ring-brand-secondary-500/60' : 'border-brand-main-600 focus-within:ring-brand-secondary-500'}`}>
                                 {mentionOpen && showAgentMentionDropdown && (
                                     <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded shadow-xl overflow-hidden">
                                         <div className="flex items-center gap-2 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40">
@@ -1732,7 +2440,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                     value={userInput}
                                     onValueCursorChange={handleInputChange}
                                     onKeyDown={handleKeyDown}
-                                    placeholder={isStreaming ? 'Type a message to queue for after this turn...' : sessionDormant ? 'Send a message to resume this session...' : 'Message agent... (type @ for files or subagents)'}
+                                    placeholder={pendingUserInput && !submittedUserInput ? 'Type your response...' : isStreaming ? 'Type a message to queue for after this turn...' : sessionDormant ? 'Send a message to resume this session...' : 'Message agent... (type @ for files or subagents)'}
                                 />
                                 {/* Attached files preview */}
                                 {attachedFiles.length > 0 && (
@@ -1868,7 +2576,7 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                         {!isStreaming && userInput.trim() && (
                                             <span className="text-[11px] text-brand-main-300 font-light hidden sm:flex items-center gap-1 select-none">
                                                 <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">↵</kbd>
-                                                to send ·
+                                                to {isHitlMode ? 'respond' : 'send'} ·
                                                 <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">⇧↵</kbd>
                                                 for newline
                                             </span>
@@ -1879,10 +2587,11 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                                 variant="default"
                                                 type="button"
                                                 onClick={handleSend}
-                                                disabled={isStreaming && queuedMessage !== null}
-                                                title={isStreaming ? 'Queue message for after this turn' : undefined}
+                                                disabled={(isStreaming && queuedMessage !== null) || userInputSubmitting}
+                                                title={isHitlMode ? 'Send response to agent' : isStreaming ? 'Queue message for after this turn' : undefined}
+                                                className={isHitlMode ? 'bg-brand-secondary-500/20 hover:bg-brand-secondary-500/30 text-brand-secondary-400 border-brand-secondary-500/30' : undefined}
                                             >
-                                                <ArrowUp className="w-4 h-4" />
+                                                {userInputSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}
                                             </Button>
                                         )}
                                     </div>
@@ -2041,19 +2750,19 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                     <SheetContent side="right" className="sm:max-w-lg" overlayClassName="bg-transparent">
                         <SheetHeader>
                             <SheetTitle className="flex items-center gap-2 text-base">
-                                <Terminal className="w-4 h-4 text-cyan-400" />
+                                <Terminal className="w-4 h-4 text-brand-secondary-400" />
                                 Sandbox Operations
                                 {sandboxToolCalls.length > 0 && (
-                                    <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 text-xs font-medium">
+                                    <span className="px-1.5 py-0.5 rounded-full bg-brand-secondary-500/15 text-brand-secondary-300 text-xs font-medium">
                                         {sandboxToolCalls.length}
                                     </span>
                                 )}
                             </SheetTitle>
                         </SheetHeader>
-                        <SheetBody className="py-4">
+                        <SheetBody ref={sandboxSheetRef} className="py-4">
                             {sandboxToolCalls.length === 0 ? (
                                 <div className="flex flex-col items-center justify-center py-16 text-white/20">
-                                    <Terminal className="w-8 h-8 mb-3 text-cyan-500/20" />
+                                    <Terminal className="w-8 h-8 mb-3 text-brand-secondary-500/20" />
                                     <p className="text-sm">No sandbox operations yet</p>
                                 </div>
                             ) : (
@@ -2086,9 +2795,9 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                                         )
                                     })}
                                     {sandboxToolCalls.some((tc) => tc.status === 'running') && (
-                                        <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-cyan-500/5 border border-cyan-500/10">
-                                            <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
-                                            <span className="text-xs text-cyan-300/70">Executing in sandbox...</span>
+                                        <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-brand-secondary-500/5 border border-brand-secondary-500/10">
+                                            <Loader2 className="w-3.5 h-3.5 text-brand-secondary-400 animate-spin shrink-0" />
+                                            <span className="text-xs text-brand-secondary-300/70">Executing in sandbox...</span>
                                         </div>
                                     )}
                                 </div>
@@ -2096,6 +2805,50 @@ export function SessionTimeline({ session }: SessionTimelineProps) {
                         </SheetBody>
                     </SheetContent>
                 </Sheet>
+              </div>
+              {/* Browser side panel — slides in from right when stream is active */}
+              {showBrowserPanel && browserStreamSessionId && (
+                <div
+                    className="shrink-0 border-l border-brand-secondary-500/20 flex flex-col h-full bg-brand-main-950 animate-in slide-in-from-right duration-200 relative"
+                    style={{ width: browserPanelWidth }}
+                >
+                    {/* Resize handle on the left edge */}
+                    <div
+                        className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize z-20 hover:bg-brand-secondary-400/30 active:bg-brand-secondary-400/50 transition-colors"
+                        onMouseDown={(e) => {
+                            e.preventDefault()
+                            const startX = e.clientX
+                            const startWidth = browserPanelWidth
+                            const onMouseMove = (ev: MouseEvent) => {
+                                const delta = startX - ev.clientX
+                                setBrowserPanelWidth(Math.max(320, Math.min(startWidth + delta, 900)))
+                            }
+                            const onMouseUp = () => {
+                                document.removeEventListener('mousemove', onMouseMove)
+                                document.removeEventListener('mouseup', onMouseUp)
+                            }
+                            document.addEventListener('mousemove', onMouseMove)
+                            document.addEventListener('mouseup', onMouseUp)
+                        }}
+                    />
+                    <div className="flex items-center justify-between px-3 py-1.5 border-b border-brand-secondary-500/20 bg-brand-main-900/80 shrink-0">
+                        <div className="flex items-center gap-2">
+                            <Iconify.Icon icon="simple-icons:googlechrome" className="w-3.5 h-3.5 text-brand-secondary-400" />
+                            <span className="text-[11px] font-medium text-brand-secondary-300">Browser</span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setBrowserViewerDismissed(true)}
+                            className="text-white/30 hover:text-white/60 transition-colors p-0.5"
+                        >
+                            <X className="w-3.5 h-3.5" />
+                        </button>
+                    </div>
+                    <div className="flex-1 min-h-0">
+                        <BrowserStreamViewer sessionId={browserStreamSessionId} />
+                    </div>
+                </div>
+              )}
             </div>
         </TooltipProvider>
     )

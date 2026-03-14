@@ -27,6 +27,8 @@ import {
     GetTraceSessionRequestSchema,
     ListTraceUsersRequestSchema,
     GetTraceUserRequestSchema,
+    GetOutcomeDashboardRequestSchema,
+    GetOutcomeTimeSeriesRequestSchema,
 } from '@everstack/proto/everstack/traces/v1/observability_pb'
 function timestampFromDate(date: Date) {
     const ms = date.getTime()
@@ -155,6 +157,46 @@ export async function listTraceUsers(params: ListUsersParams = {}): Promise<List
 export async function getTraceUser(userId: string): Promise<GetTraceUserResponse> {
     const req: GetTraceUserRequest = create(GetTraceUserRequestSchema, { userId })
     return observabilityClient.getTraceUser(req)
+}
+
+// ─── Outcome Dashboard ───────────────────────────────────────────────
+
+export type OutcomeDashboardParams = {
+  filter: MetricsFilter
+  agentId?: string
+}
+
+export async function getOutcomeDashboard(params: OutcomeDashboardParams) {
+  const req = create(GetOutcomeDashboardRequestSchema, {
+    filter: {
+      startTime: params.filter.startTime ? timestampFromDate(params.filter.startTime) : undefined,
+      endTime: params.filter.endTime ? timestampFromDate(params.filter.endTime) : undefined,
+    },
+    agentId: params.agentId ?? '',
+  })
+  return observabilityClient.getOutcomeDashboard(req)
+}
+
+export type OutcomeTimeSeriesParams = {
+  filter: MetricsFilter
+  scoreName: string
+  aggregation?: string
+  granularity?: string
+  agentId?: string
+}
+
+export async function getOutcomeTimeSeries(params: OutcomeTimeSeriesParams) {
+  const req = create(GetOutcomeTimeSeriesRequestSchema, {
+    filter: {
+      startTime: params.filter.startTime ? timestampFromDate(params.filter.startTime) : undefined,
+      endTime: params.filter.endTime ? timestampFromDate(params.filter.endTime) : undefined,
+    },
+    scoreName: params.scoreName,
+    aggregation: params.aggregation ?? 'avg',
+    granularity: params.granularity ?? 'hour',
+    agentId: params.agentId ?? '',
+  })
+  return observabilityClient.getOutcomeTimeSeries(req)
 }
 
 export type { MetricsDashboard, MetricsTimeSeries, TraceSession, TraceUser }

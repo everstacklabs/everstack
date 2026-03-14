@@ -66,6 +66,25 @@ func (p *Pipeline) ScoreTurn(parentCtx context.Context, tc *TurnContext) {
 		return
 	}
 
+	// Enrich scores with context that individual scorers don't set:
+	// - ObservationID = AgentID (so dashboard can filter by agent)
+	// - Environment = TenantID (so dashboard can filter by tenant)
+	// - Metadata with session_id (so we can count unique sessions)
+	for _, s := range allScores {
+		if s.ObservationID == "" && tc.AgentID != "" {
+			s.ObservationID = tc.AgentID
+		}
+		if s.Environment == "" && tc.TenantID != "" {
+			s.Environment = tc.TenantID
+		}
+		if tc.SessionID != "" {
+			if s.Metadata == nil {
+				s.Metadata = make(map[string]interface{})
+			}
+			s.Metadata["session_id"] = tc.SessionID
+		}
+	}
+
 	if err := p.recorder.RecordBatch(ctx, allScores); err != nil {
 		logger.WithFields(
 			"trace_id", tc.TraceID,

@@ -490,7 +490,7 @@ export const MentionComposerInput = forwardRef<MentionComposerInputHandle, Menti
                     suppressContentEditableWarning
                     spellCheck={false}
                     className={cn(
-                        'w-full max-h-[200px] overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-4 pt-3 pb-1 text-sm text-white focus:outline-none',
+                        'w-full max-h-[200px] overflow-y-auto whitespace-pre-wrap wrap-break-words bg-transparent px-4 pt-3 pb-1 text-sm text-white focus:outline-none',
                         className,
                     )}
                     onInput={handleInput}

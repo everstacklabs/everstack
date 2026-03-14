@@ -52,9 +52,12 @@ export function useGitHubRepositories(
     opts?: { query?: string; page?: number; perPage?: number }
 ): UseQueryResult<{ repositories: GitHubRepository[]; total: number }, Error> {
     const { orgId, isSessionReady } = useOrganizationContext()
+    const repoQuery = opts?.query
+    const repoPage = opts?.page
+    const repoPerPage = opts?.perPage
 
     return useQuery({
-        queryKey: [...GITHUB_REPOS_KEY, orgId, installationId, opts],
+        queryKey: [...GITHUB_REPOS_KEY, orgId, installationId, repoQuery ?? null, repoPage ?? null, repoPerPage ?? null],
         queryFn: () => listGitHubRepositories(orgId, installationId, opts),
         enabled: isSessionReady && !!orgId && installationId > 0,
         staleTime: 60 * 1000,
@@ -70,9 +73,11 @@ export function useGitHubBranches(
     opts?: { page?: number; perPage?: number }
 ): UseQueryResult<GitHubBranch[], Error> {
     const { orgId, isSessionReady } = useOrganizationContext()
+    const branchPage = opts?.page
+    const branchPerPage = opts?.perPage
 
     return useQuery({
-        queryKey: [...GITHUB_BRANCHES_KEY, orgId, installationId, owner, repo, opts],
+        queryKey: [...GITHUB_BRANCHES_KEY, orgId, installationId, owner, repo, branchPage ?? null, branchPerPage ?? null],
         queryFn: () => listGitHubBranches(orgId, installationId, owner, repo, opts),
         enabled: isSessionReady && !!orgId && installationId > 0 && !!owner && !!repo,
         staleTime: 60 * 1000,

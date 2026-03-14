@@ -37,6 +37,10 @@ func (h *OutcomeTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 	switch tsq.Granularity {
 	case "minute":
 		timeBucket = "toStartOfMinute(Timestamp)"
+	case "5minute":
+		timeBucket = "toStartOfFiveMinutes(Timestamp)"
+	case "6hour":
+		timeBucket = "toStartOfInterval(Timestamp, INTERVAL 6 HOUR)"
 	case "day":
 		timeBucket = "toStartOfDay(Timestamp)"
 	default:
@@ -47,7 +51,7 @@ func (h *OutcomeTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 	var valueExpr string
 	switch tsq.Aggregation {
 	case "avg":
-		valueExpr = "CAST(avg(NumericValue) AS Float64)"
+		valueExpr = "CAST(ifNotFinite(avg(NumericValue), 0) AS Float64)"
 	case "rate_true":
 		valueExpr = "CAST(countIf(BooleanValue = 1) / greatest(count(), 1) AS Float64)"
 	case "rate_false":
@@ -55,7 +59,7 @@ func (h *OutcomeTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 	case "count":
 		valueExpr = "CAST(count() AS Float64)"
 	default:
-		valueExpr = "CAST(avg(NumericValue) AS Float64)"
+		valueExpr = "CAST(ifNotFinite(avg(NumericValue), 0) AS Float64)"
 	}
 
 	// WHERE clause

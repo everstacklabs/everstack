@@ -15,6 +15,9 @@ export function getProviderAsset(providerName: string): { type: 'image' | 'icon'
         mistral: { type: 'image', value: '/providers/mistral.png' },
         openrouter: { type: 'image', value: '/providers/openrouter.png' },
         huggingface: { type: 'image', value: '/providers/huggingface.png' },
+        qwen: { type: 'image', value: '/providers/qwen.png' },
+        minimax: { type: 'image', value: '/providers/minimax.png' },
+        moonshot: { type: 'image', value: '/providers/moonshot.png' },
 
         // Providers with icons
         openai: { type: 'icon', value: 'simple-icons:openai' },

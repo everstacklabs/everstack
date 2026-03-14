@@ -14,6 +14,9 @@ import {
     listReviews,
     submitReview,
     getAgentCapabilities,
+    listAgentLinks,
+    createAgentLink,
+    deleteAgentLink,
     type ListAgentsParams,
     type CreateAgentParams,
     type UpdateAgentParams,
@@ -22,8 +25,10 @@ import {
     type SteerSessionParams,
     type ListReviewsParams,
     type SubmitReviewParams,
+    type CreateAgentLinkParams,
     type AgentDefinition,
     type AgentSession,
+    type AgentLink,
     type ApprovalReview,
     type AgentCapabilities,
     ApprovalReviewStatus,
@@ -39,10 +44,12 @@ import type {
     CompleteSessionResponse,
     SteerSessionResponse,
     SubmitReviewResponse,
+    CreateAgentLinkResponse,
+    DeleteAgentLinkResponse,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { useSession } from '@/hooks/auth/use-auth'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useAgentSessionStore, type ToolResultCacheEntry } from '@/stores/agent-session-store'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useAgentSessionStore, type ToolResultCacheEntry, readPersistedExposedURLs } from '@/stores/agent-session-store'
 
 const AGENTS_QUERY_KEY = ['agents']
 const SESSIONS_QUERY_KEY = ['agent-sessions']
@@ -63,9 +70,10 @@ export function useAgents(params: Omit<ListAgentsParams, 'tenantId'> = {}): UseQ
     const offset = params.offset
     const includeHidden = params.includeHidden ?? false
     const mode = params.mode ?? AgentMode.UNSPECIFIED
+    const lifecycleMode = params.lifecycleMode
 
     return useQuery({
-        queryKey: [...AGENTS_QUERY_KEY, orgId, enabledFilter ?? null, limit ?? null, offset ?? null, includeHidden, mode],
+        queryKey: [...AGENTS_QUERY_KEY, orgId, enabledFilter ?? null, limit ?? null, offset ?? null, includeHidden, mode, lifecycleMode ?? null],
         queryFn: async () => {
             const response = await listAgents({
                 tenantId: orgId,
@@ -74,6 +82,7 @@ export function useAgents(params: Omit<ListAgentsParams, 'tenantId'> = {}): UseQ
                 offset,
                 includeHidden,
                 mode,
+                lifecycleMode,
             })
             return response.agents ?? []
         },
@@ -289,9 +298,10 @@ export function useSteerSession(): UseMutationResult<SteerSessionResponse, Error
 
 export function useReviews(params: Omit<ListReviewsParams, 'tenantId'> = {}): UseQueryResult<ApprovalReview[], Error> {
     const orgId = useOrganizationId()
+    const { sessionId, status, limit, offset } = params
 
     return useQuery({
-        queryKey: [...REVIEWS_QUERY_KEY, orgId, params],
+        queryKey: [...REVIEWS_QUERY_KEY, orgId, sessionId ?? null, status ?? null, limit ?? null, offset ?? null],
         queryFn: async () => {
             const response = await listReviews({ ...params, tenantId: orgId })
             return response.reviews ?? []
@@ -316,6 +326,54 @@ export function useSubmitReview(): UseMutationResult<SubmitReviewResponse, Error
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: REVIEWS_QUERY_KEY })
             queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY })
+        },
+    })
+}
+
+// ─── Agent Link Hooks ───────────────────────────────────────────────
+
+const AGENT_LINKS_QUERY_KEY = ['agent-links']
+
+export function useAgentLinks(agentId: string): UseQueryResult<AgentLink[], Error> {
+    const orgId = useOrganizationId()
+
+    return useQuery({
+        queryKey: [...AGENT_LINKS_QUERY_KEY, orgId, agentId],
+        queryFn: async () => {
+            if (!agentId) return []
+            const response = await listAgentLinks({ tenantId: orgId, agentId })
+            return response.links ?? []
+        },
+        enabled: !!agentId && !!orgId,
+        refetchOnWindowFocus: false,
+        staleTime: 30_000,
+    })
+}
+
+export function useCreateAgentLink(): UseMutationResult<CreateAgentLinkResponse, Error, Omit<CreateAgentLinkParams, 'tenantId'>> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (params) => createAgentLink({ ...params, tenantId: orgId }),
+        onSuccess: () => {
+            setTimeout(() => {
+                queryClient.invalidateQueries({ queryKey: AGENT_LINKS_QUERY_KEY })
+            }, 500)
+        },
+    })
+}
+
+export function useDeleteAgentLink(): UseMutationResult<DeleteAgentLinkResponse, Error, string> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+
+    return useMutation({
+        mutationFn: (linkId) => deleteAgentLink(linkId, orgId),
+        onSuccess: () => {
+            setTimeout(() => {
+                queryClient.invalidateQueries({ queryKey: AGENT_LINKS_QUERY_KEY })
+            }, 500)
         },
     })
 }
@@ -366,7 +424,9 @@ function useSessionStoreEntry(sessionId: string) {
     return entry
 }
 
-export function useSessionEvents(sessionId: string, sessionStatus?: number) {
+import type { AgentSessionTurn } from '@/server/agents'
+
+export function useSessionEvents(sessionId: string, sessionStatus?: number, persistedTurns?: AgentSessionTurn[]) {
     const orgId = useOrganizationId()
     const queryClient = useQueryClient()
 
@@ -374,7 +434,30 @@ export function useSessionEvents(sessionId: string, sessionStatus?: number) {
     const events = entry?.events ?? EMPTY_EVENTS
     const isStreaming = entry?.isStreaming ?? false
     const toolResultsCache = entry?.toolResultsCache ?? EMPTY_CACHE
-    const exposedURLs = entry?.exposedURLs ?? EMPTY_URLS
+    const persistedExposedURLs = useMemo(
+        () => (sessionId ? readPersistedExposedURLs(sessionId) : EMPTY_URLS),
+        [sessionId],
+    )
+    const exposedURLs = entry?.exposedURLs ?? persistedExposedURLs
+    const browserStreamActive = entry?.browserStreamActive ?? false
+    const browserStreamSessionId = entry?.browserStreamSessionId ?? null
+
+    // Hydrate from IndexedDB, passing persisted turn numbers so stale data is filtered out.
+    // Re-runs when persistedTurns changes (e.g. CQRS projection catches up after page load).
+    const persistedTurnNumbers = useMemo(() => {
+        const s = new Set<number>()
+        if (persistedTurns) {
+            for (const t of persistedTurns) s.add(t.turnNumber)
+        }
+        return s
+    }, [persistedTurns])
+
+    useEffect(() => {
+        if (!sessionId) return
+        void useAgentSessionStore.getState().hydrateSessionFromCache(sessionId, persistedTurnNumbers)
+    }, [sessionId, persistedTurnNumbers])
+
+    const hydrationDone = useAgentSessionStore((s) => s.hydrationDone[sessionId] ?? false)
 
     // Auto-subscribe for active sessions (running or waiting for input).
     // Channel sessions spend most time in WAITING_FOR_INPUT between turns,
@@ -401,5 +484,9 @@ export function useSessionEvents(sessionId: string, sessionStatus?: number) {
         useAgentSessionStore.getState().clearEvents(sessionId)
     }, [sessionId])
 
-    return { events, isStreaming, startTurn, stopStream, clearEvents, toolResultsCache, exposedURLs }
+    const discardTurnEvents = useCallback((turnNumber: number) => {
+        useAgentSessionStore.getState().discardTurnEvents(sessionId, turnNumber)
+    }, [sessionId])
+
+    return { events, isStreaming, startTurn, stopStream, clearEvents, discardTurnEvents, toolResultsCache, exposedURLs, browserStreamActive, browserStreamSessionId, hydrationDone }
 }

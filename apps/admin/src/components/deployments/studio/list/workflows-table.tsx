@@ -51,7 +51,7 @@ export function WorkflowsTable({ workflows }: WorkflowsTableProps) {
             minWidth: 200,
             render: (w: Workflow) => (
                 <div className='flex flex-col'>
-                    <span className='truncate font-medium'>{w.name}</span>
+                    <span className='truncate text-xs font-medium text-brand-secondary-100'>{w.name}</span>
                     {w.description && (
                         <span className='truncate text-xs text-brand-main-100'>{w.description}</span>
                     )}
@@ -64,10 +64,10 @@ export function WorkflowsTable({ workflows }: WorkflowsTableProps) {
             width: 100,
             minWidth: 80,
             render: (w: Workflow) => (
-                <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
+                <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border ${
                     w.enabled
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-amber-500/20 text-amber-300'
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                        : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                 }`}>
                     {w.enabled ? 'Published' : 'Draft'}
                 </span>
@@ -79,7 +79,7 @@ export function WorkflowsTable({ workflows }: WorkflowsTableProps) {
             width: 80,
             minWidth: 60,
             render: (w: Workflow) => (
-                <span className='text-sm text-brand-main-100'>v{w.version ?? 1}</span>
+                <span className='text-xs text-brand-main-100'>v{w.version ?? 1}</span>
             ),
         },
         {
@@ -88,7 +88,7 @@ export function WorkflowsTable({ workflows }: WorkflowsTableProps) {
             width: 160,
             minWidth: 140,
             render: (w: Workflow) => (
-                <span className='truncate text-sm text-brand-main-100'>{formatTimestamp(w.createdAt)}</span>
+                <span className='truncate text-xs text-brand-main-100'>{formatTimestamp(w.createdAt)}</span>
             ),
         },
         {
@@ -97,7 +97,7 @@ export function WorkflowsTable({ workflows }: WorkflowsTableProps) {
             width: 160,
             minWidth: 140,
             render: (w: Workflow) => (
-                <span className='truncate text-sm text-brand-main-100'>{formatTimestamp(w.updatedAt)}</span>
+                <span className='truncate text-xs text-brand-main-100'>{formatTimestamp(w.updatedAt)}</span>
             ),
         },
         {

@@ -28,9 +28,10 @@ function useOrganizationId(): string {
 
 export function useFunctions(params: Omit<ListFunctionsParams, 'tenantId'> = {}): UseQueryResult<Function[], Error> {
     const orgId = useOrganizationId()
+    const { limit, offset } = params
 
     return useQuery({
-        queryKey: [...FUNCTIONS_QUERY_KEY, orgId, params],
+        queryKey: [...FUNCTIONS_QUERY_KEY, orgId, limit ?? null, offset ?? null],
         queryFn: async () => {
             const response = await listFunctions({ ...params, tenantId: orgId })
             return response.functions ?? []

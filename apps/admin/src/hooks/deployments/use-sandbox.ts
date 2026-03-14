@@ -77,9 +77,12 @@ export function useSandboxInstances(
     opts?: { status?: string; limit?: number; offset?: number }
 ): UseQueryResult<{ instances: SandboxInstance[]; total: number }, Error> {
     const orgId = useOrganizationId()
+    const status = opts?.status
+    const limit = opts?.limit
+    const offset = opts?.offset
 
     return useQuery({
-        queryKey: [...SANDBOX_INSTANCES_KEY, orgId, opts],
+        queryKey: [...SANDBOX_INSTANCES_KEY, orgId, status ?? null, limit ?? null, offset ?? null],
         queryFn: () => listSandboxInstances(orgId, opts),
         enabled: !!orgId,
         refetchInterval: 5000,
@@ -91,9 +94,11 @@ export function useSandboxExecutions(
     opts?: { limit?: number; offset?: number }
 ): UseQueryResult<{ executions: SandboxExecution[]; total: number }, Error> {
     const orgId = useOrganizationId()
+    const execLimit = opts?.limit
+    const execOffset = opts?.offset
 
     return useQuery({
-        queryKey: [...SANDBOX_EXECUTIONS_KEY, orgId, sandboxId, opts],
+        queryKey: [...SANDBOX_EXECUTIONS_KEY, orgId, sandboxId, execLimit ?? null, execOffset ?? null],
         queryFn: () => listSandboxExecutions(orgId, sandboxId, opts),
         enabled: !!orgId && !!sandboxId,
     })
@@ -206,9 +211,12 @@ export function useSandboxEvents(
     opts?: { eventType?: string; limit?: number; offset?: number }
 ): UseQueryResult<{ events: SandboxEvent[]; totalCount: number }, Error> {
     const orgId = useOrganizationId()
+    const eventType = opts?.eventType
+    const evtLimit = opts?.limit
+    const evtOffset = opts?.offset
 
     return useQuery({
-        queryKey: [...SANDBOX_EVENTS_KEY, orgId, sandboxId, opts],
+        queryKey: [...SANDBOX_EVENTS_KEY, orgId, sandboxId, eventType ?? null, evtLimit ?? null, evtOffset ?? null],
         queryFn: () => listSandboxEvents(orgId, sandboxId!, opts),
         enabled: !!orgId && !!sandboxId,
         refetchInterval: 5000,
@@ -371,9 +379,12 @@ export function useEgressEvents(
     opts?: { action?: string; limit?: number; offset?: number }
 ): UseQueryResult<{ events: EgressEvent[]; totalCount: number }, Error> {
     const orgId = useOrganizationId()
+    const egressAction = opts?.action
+    const egressLimit = opts?.limit
+    const egressOffset = opts?.offset
 
     return useQuery({
-        queryKey: [...EGRESS_EVENTS_KEY, orgId, sandboxId, opts],
+        queryKey: [...EGRESS_EVENTS_KEY, orgId, sandboxId, egressAction ?? null, egressLimit ?? null, egressOffset ?? null],
         queryFn: () => listEgressEvents(orgId, sandboxId!, opts),
         enabled: !!orgId && !!sandboxId,
         refetchInterval: 10000,

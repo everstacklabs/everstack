@@ -31,65 +31,82 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 
 	tenantID := database.TenantSchemaFromContext(ctx)
 
-	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?"}
-	args := []interface{}{dashQuery.StartTime, dashQuery.EndTime}
+	// Base conditions (shared by root-span query and all-spans discovery query)
+	baseConditions := []string{"Timestamp >= ?", "Timestamp <= ?"}
+	baseArgs := []interface{}{dashQuery.StartTime, dashQuery.EndTime}
 
 	if tenantID != "" {
-		whereConditions = append(whereConditions, "SpanAttributes['tenant.id'] = ?")
-		args = append(args, tenantID)
+		baseConditions = append(baseConditions, "SpanAttributes['tenant.id'] = ?")
+		baseArgs = append(baseArgs, tenantID)
 	}
 
-	// Only count root spans for request-level metrics
-	whereConditions = append(whereConditions, "ParentSpanId = ''")
+	// Gateway-span conditions for request-level KPIs.
+	// Filter by SpanName to only match the gateway-level span (one per request).
+	// model.requested is also set on child spans (model resolution, agents) so
+	// filtering on that attribute alone would double-count requests.
+	rootConditions := make([]string, len(baseConditions))
+	copy(rootConditions, baseConditions)
+	rootConditions = append(rootConditions, "SpanName IN ('gateway.chat.completion', 'gateway.embeddings')")
+	rootArgs := make([]interface{}, len(baseArgs))
+	copy(rootArgs, baseArgs)
 
 	if len(dashQuery.Models) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Models))
-		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['llm.model'] IN (%s) OR SpanAttributes['model.served'] IN (%s) OR SpanAttributes['model.requested'] IN (%s))", placeholders, placeholders, placeholders))
-		for _, m := range dashQuery.Models {
-			args = append(args, m)
-		}
-		for _, m := range dashQuery.Models {
-			args = append(args, m)
-		}
-		for _, m := range dashQuery.Models {
-			args = append(args, m)
+		rootConditions = append(rootConditions, fmt.Sprintf("(SpanAttributes['model.served'] IN (%s) OR SpanAttributes['llm.response.model'] IN (%s) OR SpanAttributes['model.requested'] IN (%s))", placeholders, placeholders, placeholders))
+		for range 3 {
+			for _, m := range dashQuery.Models {
+				rootArgs = append(rootArgs, m)
+			}
 		}
 	}
 
 	if len(dashQuery.Providers) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Providers))
-		whereConditions = append(whereConditions, fmt.Sprintf("SpanAttributes['provider'] IN (%s)", placeholders))
+		rootConditions = append(rootConditions, fmt.Sprintf("SpanAttributes['provider'] IN (%s)", placeholders))
 		for _, p := range dashQuery.Providers {
-			args = append(args, p)
+			rootArgs = append(rootArgs, p)
 		}
 	}
 
 	if len(dashQuery.Environments) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Environments))
-		whereConditions = append(whereConditions, fmt.Sprintf("ResourceAttributes['deployment.environment'] IN (%s)", placeholders))
+		rootConditions = append(rootConditions, fmt.Sprintf("ResourceAttributes['deployment.environment'] IN (%s)", placeholders))
 		for _, e := range dashQuery.Environments {
-			args = append(args, e)
+			rootArgs = append(rootArgs, e)
 		}
 	}
 
-	sqlQuery := fmt.Sprintf(`
+	rootWhere := joinConditions(rootConditions)
+
+	// Query 1: Main KPIs from root spans
+	kpiSQL := fmt.Sprintf(`
 		SELECT
 			count() as total_requests,
 			avg(toInt64(Duration)) / 1e6 as avg_latency_ms,
-			sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd'])) as total_cost,
-			countIf(lower(StatusCode) = 'error') / greatest(count(), 1) as error_rate,
-			sum(toInt64OrZero(SpanAttributes['llm.tokens.total'])) as total_tokens,
-			sum(toInt64OrZero(SpanAttributes['llm.tokens.input'])) as total_input_tokens,
-			sum(toInt64OrZero(SpanAttributes['llm.tokens.output'])) as total_output_tokens,
-			uniq(coalesce(nullIf(SpanAttributes['llm.model'], ''), nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.requested'], ''))) as unique_models,
-			uniq(SpanAttributes['provider']) as unique_providers
+			sum(greatest(
+				toFloat64OrZero(SpanAttributes['cost.estimated_usd']),
+				toFloat64OrZero(SpanAttributes['llm.cost.total'])
+			)) as total_cost,
+			countIf(StatusCode = 'STATUS_CODE_ERROR') / greatest(count(), 1) as error_rate,
+			sum(greatest(
+				toInt64OrZero(SpanAttributes['llm.tokens.total']),
+				toInt64OrZero(SpanAttributes['response.total_tokens'])
+			)) as total_tokens,
+			sum(greatest(
+				toInt64OrZero(SpanAttributes['llm.tokens.input']),
+				toInt64OrZero(SpanAttributes['response.prompt_tokens'])
+			)) as total_input_tokens,
+			sum(greatest(
+				toInt64OrZero(SpanAttributes['llm.tokens.output']),
+				toInt64OrZero(SpanAttributes['response.completion_tokens'])
+			)) as total_output_tokens
 		FROM otel_traces
 		WHERE %s
-	`, joinConditions(whereConditions))
+	`, rootWhere)
 
-	rows, err := h.conn.Query(ctx, sqlQuery, args...)
+	rows, err := h.conn.Query(ctx, kpiSQL, rootArgs...)
 	if err != nil {
-		logger.WithFields("error", err.Error()).Error("failed to query metrics dashboard")
+		logger.WithFields("error", err.Error()).Error("failed to query metrics dashboard KPIs")
 		return nil, fmt.Errorf("failed to query metrics dashboard: %w", err)
 	}
 	defer rows.Close()
@@ -104,16 +121,50 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 			&result.TotalTokens,
 			&result.TotalInputTokens,
 			&result.TotalOutputTokens,
-			&result.UniqueModels,
-			&result.UniqueProviders,
 		); err != nil {
-			logger.WithFields("error", err.Error()).Error("failed to scan metrics dashboard row")
+			logger.WithFields("error", err.Error()).Error("failed to scan metrics dashboard KPI row")
 			return nil, fmt.Errorf("failed to scan metrics dashboard: %w", err)
 		}
 	}
+	rows.Close()
 
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating metrics dashboard: %w", err)
+	// Query 2: Unique models and providers from ALL spans in matching traces.
+	// Child spans (provider middleware) have accurate provider and model attrs
+	// even when root spans had "unknown" provider due to mapper issues.
+	discoverySQL := fmt.Sprintf(`
+		SELECT
+			uniq(coalesce(
+				nullIf(SpanAttributes['model.served'], ''),
+				nullIf(SpanAttributes['llm.response.model'], ''),
+				nullIf(SpanAttributes['model.requested'], ''),
+				nullIf(SpanAttributes['llm.request.model'], '')
+			)) as unique_models,
+			uniqIf(
+				SpanAttributes['provider'],
+				SpanAttributes['provider'] != '' AND SpanAttributes['provider'] != 'unknown'
+			) as unique_providers
+		FROM otel_traces
+		WHERE Timestamp >= ? AND Timestamp <= ?
+		  AND TraceId IN (
+			SELECT TraceId FROM otel_traces WHERE %s
+		  )
+	`, rootWhere)
+
+	// Args: [startTime, endTime] for outer WHERE + rootArgs for inner subquery
+	discoveryArgs := []interface{}{dashQuery.StartTime, dashQuery.EndTime}
+	discoveryArgs = append(discoveryArgs, rootArgs...)
+
+	dRows, err := h.conn.Query(ctx, discoverySQL, discoveryArgs...)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Warn("failed to query metrics dashboard discovery, falling back")
+		// Non-fatal: leave models/providers at 0
+	} else {
+		defer dRows.Close()
+		if dRows.Next() {
+			if err := dRows.Scan(&result.UniqueModels, &result.UniqueProviders); err != nil {
+				logger.WithFields("error", err.Error()).Warn("failed to scan metrics dashboard discovery row")
+			}
+		}
 	}
 
 	return result, nil

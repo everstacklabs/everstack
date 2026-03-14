@@ -22,6 +22,7 @@ type SidebarNavData = {
     unreadMessagesCount?: number
     showConversionGuides?: boolean
     featureSet?: FeatureSet
+    isDevMode?: boolean
 }
 
 const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
@@ -224,11 +225,6 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                 icon: 'lucide:box',
             },
             {
-                name: 'Troopers',
-                href: '/deployments/troopers' as const,
-                icon: 'lucide:hard-drive',
-            },
-            {
                 name: 'Functions',
                 href: '/deployments/functions' as const,
                 icon: 'hugeicons:function-square',
@@ -263,7 +259,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         }
     },
 
-    observability: ({ showNews, featureSet }) => ({
+    observability: ({ showNews, featureSet, isDevMode }) => ({
         title: 'Observability',
         showNews,
         direction: 'left',
@@ -292,10 +288,10 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         href: '/observability/metrics',
                         icon: 'solar:chart-square-broken',
                     },
-                    ...(featureSet?.has(FeatureKey.ADVANCED_ANALYTICS) ? [{
-                        name: 'Reports',
+                    ...(isDevMode ? [{
+                        name: 'Outcomes',
                         href: '/observability/reports' as const,
-                        icon: 'lucide:file-text',
+                        icon: 'lucide:target',
                     }] : []),
                     {
                         name: 'Alerts',
@@ -458,10 +454,13 @@ export const AppSidebarNav = ({
 
 
 
+    const isDevMode = import.meta.env.VITE_EVS_DEV_MODE === 'true'
+
     const data = {
         pathname,
         queryString: '',
         featureSet,
+        isDevMode,
     }
 
     const currentArea = useMemo(() => {

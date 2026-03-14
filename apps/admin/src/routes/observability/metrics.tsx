@@ -15,9 +15,6 @@ import {
   Hash,
   Box,
   Cloud,
-  TrendingUp,
-  TrendingDown,
-  Minus,
 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
@@ -371,35 +368,30 @@ function OverviewTab({
           icon={<Activity className="h-4 w-4" />}
           label="Requests"
           value={formatNumber(Number(dashboard?.totalRequests ?? 0))}
-          trend={12.5}
           isLoading={isLoading}
         />
         <MetricCard
           icon={<Clock className="h-4 w-4" />}
           label="Latency"
           value={formatLatency(dashboard?.avgLatencyMs ?? 0)}
-          trend={-8.2}
           isLoading={isLoading}
         />
         <MetricCard
           icon={<DollarSign className="h-4 w-4" />}
           label="Cost"
           value={formatCost(dashboard?.totalCost ?? 0)}
-          trend={5.3}
           isLoading={isLoading}
         />
         <MetricCard
           icon={<AlertTriangle className="h-4 w-4" />}
           label="Errors"
           value={`${((dashboard?.errorRate ?? 0) * 100).toFixed(1)}%`}
-          trend={-2.1}
           isLoading={isLoading}
         />
         <MetricCard
           icon={<Hash className="h-4 w-4" />}
           label="Tokens"
           value={formatNumber(Number(dashboard?.totalTokens ?? 0))}
-          trend={15.7}
           isLoading={isLoading}
         />
         <MetricCard
@@ -888,24 +880,13 @@ function MetricCard({
   icon,
   label,
   value,
-  trend,
   isLoading,
 }: {
   icon: React.ReactNode
   label: string
   value: string
-  trend?: number
   isLoading?: boolean
 }) {
-  const TrendIcon =
-    trend === undefined ? Minus : trend > 0 ? TrendingUp : TrendingDown
-  const trendColor =
-    trend === undefined
-      ? 'text-white/30'
-      : trend > 0
-        ? 'text-emerald-400'
-        : 'text-red-400'
-
   return (
     <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
       <CardContent className="">
@@ -918,14 +899,6 @@ function MetricCard({
               <div className="text-xs text-white uppercase tracking-wide truncate">
                 {label}
               </div>
-              {trend !== undefined && (
-                <div
-                  className={`flex items-center gap-0.5 text-[10px] ${trendColor}`}
-                >
-                  <TrendIcon className="h-2.5 w-2.5" />
-                  <span>{Math.abs(trend)}%</span>
-                </div>
-              )}
             </div>
           </div>
           {isLoading ? (

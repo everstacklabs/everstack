@@ -1,18 +1,21 @@
 import { useState } from 'react'
-import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { Link, useLocation } from '@tanstack/react-router'
 import { Button } from '@everstack/ui/components'
 import { type ActionGroup } from '@/components/layout/topbar/types'
-import { useAgent, useCreateSession } from '@/hooks/deployments/use-agents'
+import { useAgent } from '@/hooks/deployments/use-agents'
 import { AgentFormDialog } from '@/components/deployments/agents'
+import { AgentLifecycleMode } from '@/server/agents'
+import { LifecycleStatusBadge } from '@/components/deployments/agents/lifecycle-status-badge'
 
 function AgentBreadcrumb() {
     const { pathname } = useLocation()
     const segments = pathname.split('/').filter(Boolean)
-    // pathname: /deployments/agents/{agentId}
-    // segments: ['gateway', 'agents', '{agentId}']
+    // pathname: /deployments/agents/{agentId}/chat (or /overview, etc.)
     const agentId = segments.length > 2 ? segments[2] : ''
 
     const { data: agent, isLoading } = useAgent(agentId)
+
+    const isPersistent = agent?.lifecycleMode === AgentLifecycleMode.PERSISTENT
 
     return (
         <div className="flex items-center gap-1.5">
@@ -25,9 +28,27 @@ function AgentBreadcrumb() {
                     {isLoading ? (
                         <span className="inline-block h-4 w-24 rounded bg-white/10 animate-pulse" />
                     ) : (
-                        <span className="text-sm text-white font-normal">
+                        <Link
+                            to="/deployments/agents/$agentId/chat"
+                            params={{ agentId }}
+                            className="text-sm text-white font-normal hover:text-white/80 transition-colors"
+                        >
                             {agent?.name ?? agentId}
+                        </Link>
+                    )}
+                    {/* Status badges */}
+                    {agent && (
+                        <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-medium ${agent.enabled ? 'bg-green-500/20 text-green-300' : 'bg-gray-500/20 text-gray-400'}`}>
+                            {agent.enabled ? 'Enabled' : 'Disabled'}
                         </span>
+                    )}
+                    {isPersistent && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-500/15 text-blue-300">
+                            Persistent
+                        </span>
+                    )}
+                    {isPersistent && agent?.lifecycleStatus != null && (
+                        <LifecycleStatusBadge status={agent.lifecycleStatus} />
                     )}
                 </>
             )}
@@ -39,7 +60,6 @@ function SessionBreadcrumb() {
     const { pathname } = useLocation()
     const segments = pathname.split('/').filter(Boolean)
     // pathname: /deployments/agents/sessions/{sessionId}
-    // segments: ['gateway', 'agents', 'sessions', '{sessionId}']
     const sessionId = segments.length > 3 ? segments[3] : ''
 
     return (
@@ -48,9 +68,9 @@ function SessionBreadcrumb() {
                 Agents
             </Link>
             <span className="text-brand-main-400 text-sm">/</span>
-            <Link to="/deployments/agents" search={{ tab: 'sessions' }} className="text-sm text-brand-main-300 font-normal hover:text-white/80 transition-colors">
+            <span className="text-sm text-brand-main-300 font-normal">
                 Sessions
-            </Link>
+            </span>
             {sessionId && (
                 <>
                     <span className="text-brand-main-400 text-sm">/</span>
@@ -77,38 +97,6 @@ export const DeploymentsAgentsActions: ActionGroup[] = [
         ]
     }
 ]
-
-function NewSessionButton() {
-    const { pathname } = useLocation()
-    const agentId = pathname.split('/').filter(Boolean)[2] ?? ''
-    const { data: agent } = useAgent(agentId)
-    const createSessionMutation = useCreateSession()
-    const navigate = useNavigate()
-
-    const handleNewSession = () => {
-        createSessionMutation.mutate(
-            { agentId },
-            {
-                onSuccess: (response) => {
-                    const newSessionId = response.session?.id
-                    if (newSessionId) {
-                        navigate({ to: '/deployments/agents/sessions/$sessionId', params: { sessionId: newSessionId } })
-                    }
-                },
-            },
-        )
-    }
-
-    return (
-        <Button
-            variant="default"
-            onClick={handleNewSession}
-            disabled={createSessionMutation.isPending || !agent?.enabled}
-        >
-            {createSessionMutation.isPending ? 'Creating...' : 'New Session'}
-        </Button>
-    )
-}
 
 function EditAgentButton() {
     const { pathname } = useLocation()
@@ -143,12 +131,6 @@ export const DeploymentsAgentsDetailActions: ActionGroup[] = [
                 key: 'edit-agent',
                 label: 'Edit',
                 component: EditAgentButton,
-            },
-            {
-                type: 'custom',
-                key: 'new-session',
-                label: 'New Session',
-                component: NewSessionButton,
             },
         ],
     },

@@ -58,11 +58,50 @@ func isSameOriginShellRequest(r *http.Request) bool {
 		return true
 	}
 	// 3) Sec-Fetch-Site header (cannot be spoofed by scripts)
-	if sfs := r.Header.Get("Sec-Fetch-Site"); strings.EqualFold(sfs, "same-origin") || strings.EqualFold(sfs, "none") {
+	// "same-site" covers dev setups where the admin UI (e.g. localhost:5173) and the
+	// API server (e.g. localhost:8089) share the same host but use different ports.
+	if sfs := r.Header.Get("Sec-Fetch-Site"); strings.EqualFold(sfs, "same-origin") || strings.EqualFold(sfs, "same-site") || strings.EqualFold(sfs, "none") {
 		return true
 	}
 
+	// 4) WebSocket upgrade: browsers send Origin but NOT Sec-Fetch-* headers on
+	// WebSocket connections. For same-host requests (e.g. localhost:5173 → localhost:8089),
+	// check that the Origin hostname matches the server hostname (port may differ in dev).
+	if isWebSocketUpgrade(r) {
+		if o := r.Header.Get(common.Origin); o != "" {
+			return sameHost(o, serverOrigin)
+		}
+	}
+
 	return false
+}
+
+// isWebSocketUpgrade returns true if the request is a WebSocket upgrade.
+func isWebSocketUpgrade(r *http.Request) bool {
+	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+}
+
+// sameHost returns true if two origin URLs share the same hostname (ignoring port and scheme).
+func sameHost(a, b string) bool {
+	return extractHost(a) == extractHost(b)
+}
+
+// extractHost returns the hostname portion of an origin URL, stripping scheme and port.
+func extractHost(origin string) string {
+	// Strip scheme
+	h := origin
+	if idx := strings.Index(h, "://"); idx >= 0 {
+		h = h[idx+3:]
+	}
+	// Strip port
+	if idx := strings.LastIndex(h, ":"); idx >= 0 {
+		h = h[:idx]
+	}
+	// Strip trailing slash/path
+	if idx := strings.Index(h, "/"); idx >= 0 {
+		h = h[:idx]
+	}
+	return strings.ToLower(h)
 }
 
 // verifySSHSignature validates the SSH key signature sent as query parameters.

@@ -159,6 +159,8 @@ export function StudioCanvas() {
                 nodeTypes={nodeTypes}
                 edgeTypes={edgeTypes}
                 fitView
+                fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+                defaultViewport={{ x: 0, y: 0, zoom: 1 }}
                 panOnDrag={false}
                 selectionOnDrag
                 panOnScroll

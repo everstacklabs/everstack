@@ -51,13 +51,16 @@ function NavigationMenuItem({
 function NavigationMenuTrigger({
   className,
   children,
+  showChevron = true,
   ...props
-}: React.ComponentProps<typeof NavigationMenuPrimitive.Trigger>) {
+}: React.ComponentProps<typeof NavigationMenuPrimitive.Trigger> & {
+  showChevron?: boolean
+}) {
   return (
     <NavigationMenuPrimitive.Trigger
       data-slot="navigation-menu-trigger"
       className={cn(
-        "group inline-flex items-center justify-center gap-1 rounded-sm px-3 py-1.5 text-[13px] font-medium transition-colors",
+        "group inline-flex items-center justify-center rounded px-2.5 pb-1 pt-1.5 text-[13px] font-medium transition-colors",
         "text-brand-main-300 border border-transparent",
         "hover:bg-brand-main-300/20 hover:text-brand-main-50 hover:border-brand-main-300/25",
         "data-[state=open]:bg-brand-main-300/20 data-[state=open]:text-brand-main-50 data-[state=open]:border-brand-main-300/25",
@@ -67,10 +70,12 @@ function NavigationMenuTrigger({
       {...props}
     >
       {children}
-      <ChevronDownIcon
-        className="relative top-px ml-0.5 mb-1 size-3 transition-transform duration-200 group-data-[state=open]:rotate-180"
-        aria-hidden="true"
-      />
+      {showChevron && (
+        <ChevronDownIcon
+          className="relative top-px ml-0.5 mb-1 size-3 transition-transform duration-200 group-data-[state=open]:rotate-180"
+          aria-hidden="true"
+        />
+      )}
     </NavigationMenuPrimitive.Trigger>
   )
 }
@@ -103,7 +108,7 @@ function NavigationMenuLink({
     <NavigationMenuPrimitive.Link
       data-slot="navigation-menu-link"
       className={cn(
-        "inline-flex items-center justify-center rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors",
+        "inline-flex items-center justify-center rounded px-2.5 pb-1 pt-1.5 text-[13px] font-medium transition-colors",
         "text-brand-main-300 border border-transparent",
         "hover:bg-brand-main-300/20 hover:text-brand-main-50 hover:border-brand-main-300/25",
         "focus:outline-none",

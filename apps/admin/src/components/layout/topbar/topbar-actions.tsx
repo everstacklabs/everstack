@@ -1,4 +1,4 @@
-import { useLocation } from '@tanstack/react-router'
+import { useLocation, useSearch } from '@tanstack/react-router'
 import { useState, useCallback, useMemo } from 'react'
 import { CreateApiKeyDialog } from '@/components/keys'
 import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
@@ -18,8 +18,32 @@ import { FeatureKey } from '@/config/features'
 
 export function TopbarActions() {
     const { pathname } = useLocation()
+    const search = useSearch({ strict: false, structuralSharing: false }) as Record<string, unknown>
+    const isAgentsRoute = pathname === '/deployments/agents'
+    const hasCreateTab = isAgentsRoute && typeof search.createTab === 'string'
     const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
     const featureSet = useFeatureSet()
+
+    const handleCreateDialogOpenChange = useCallback((open: boolean) => {
+        if (isAgentsRoute) {
+            const params = new URLSearchParams(window.location.search)
+            if (open) {
+                if (!params.has('createTab')) params.set('createTab', 'basics')
+            } else {
+                params.delete('createTab')
+            }
+            window.history.replaceState(null, '', `${pathname}${params.size > 0 ? `?${params}` : ''}`)
+        }
+        setIsCreateDialogOpen(open)
+    }, [isAgentsRoute, pathname])
+
+    const handleCreateTabChange = useCallback((tab: string) => {
+        const params = new URLSearchParams(window.location.search)
+        params.set('createTab', tab)
+        window.history.replaceState(null, '', `${pathname}?${params}`)
+    }, [pathname])
+
+    const agentCreateOpen = isAgentsRoute ? hasCreateTab || isCreateDialogOpen : isCreateDialogOpen
 
     // Get action groups for current route
     const currentGroups: ActionGroup[] = useMemo(() => {
@@ -43,12 +67,11 @@ export function TopbarActions() {
         if (baseRouteConfig[subRoute]) return normalize(baseRouteConfig[subRoute])
 
         // Fallback: for dynamic segments like /studio/$workflowId,
-        // try matching the parent prefix (e.g., /studio/abc123 -> check /studio/* pattern)
+        // try matching parent prefixes with wildcard (e.g., /agents/abc123/chat -> /agents/abc123/* -> /agents/*)
         const subParts = subRoute.split('/').filter(Boolean)
-        if (subParts.length >= 2) {
-            const parentPrefix = `/${subParts.slice(0, -1).join('/')}`
-            // If the last segment doesn't match a known static route, use a wildcard key
-            const wildcardKey = `${parentPrefix}/*`
+        for (let depth = subParts.length - 1; depth >= 1; depth--) {
+            const prefix = `/${subParts.slice(0, depth).join('/')}`
+            const wildcardKey = `${prefix}/*`
             if (baseRouteConfig[wildcardKey]) return normalize(baseRouteConfig[wildcardKey])
         }
 
@@ -137,8 +160,10 @@ export function TopbarActions() {
 
             {pathname === '/deployments/agents' && (
                 <AgentFormDialog
-                    open={isCreateDialogOpen}
-                    onOpenChange={setIsCreateDialogOpen}
+                    open={agentCreateOpen}
+                    onOpenChange={handleCreateDialogOpenChange}
+                    activeTab={search.createTab as string | undefined}
+                    onActiveTabChange={handleCreateTabChange}
                 />
             )}
 

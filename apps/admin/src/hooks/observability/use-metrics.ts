@@ -43,16 +43,25 @@ export function useMetricsDashboard(
   })
 }
 
+const ALL_METRICS = ['request_count', 'avg_latency_ms', 'total_cost', 'total_tokens', 'error_rate'] as const
+
 export function useMetricsTimeSeries(
   filters: MetricsFilterOptions = {},
 ): UseQueryResult<GetMetricsTimeSeriesResponse, Error> {
   return useQuery({
     queryKey: [...METRICS_TIMESERIES_KEY, filters],
-    queryFn: () =>
-      getMetricsTimeSeries({
-        filter: toFilter(filters),
-        granularity: filters.interval ?? 'hour',
-      }),
+    queryFn: async () => {
+      const filter = toFilter(filters)
+      const granularity = filters.interval ?? 'hour'
+      const results = await Promise.all(
+        ALL_METRICS.map((metric) =>
+          getMetricsTimeSeries({ filter, granularity, metric }),
+        ),
+      )
+      // Merge all series into a single response
+      const series = results.flatMap((r) => r.series ?? [])
+      return { series } as GetMetricsTimeSeriesResponse
+    },
     refetchOnWindowFocus: false,
     staleTime: 30_000,
     refetchInterval: 60_000,

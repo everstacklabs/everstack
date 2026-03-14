@@ -51,15 +51,16 @@ func (h *OutcomeDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 		SELECT
 			countIf(Name = 'task_completion.finished' AND BooleanValue = 1)
 				/ greatest(countIf(Name = 'task_completion.finished'), 1) as task_completion_rate,
-			avgIf(NumericValue, Name = 'tool_quality.success_rate')                as tool_success_rate,
+			ifNotFinite(avgIf(NumericValue, Name = 'tool_quality.success_rate'), 0)   as tool_success_rate,
 			countIf(Name = 'policy.compliant' AND BooleanValue = 1)
 				/ greatest(countIf(Name = 'policy.compliant'), 1)          as policy_compliance_rate,
 			1 - (countIf(Name = 'loop_health.looping' AND BooleanValue = 1)
 				/ greatest(countIf(Name = 'loop_health.looping'), 1))      as loop_health_rate,
-			avgIf(NumericValue, Name = 'task_completion.efficiency')               as iteration_efficiency,
-			avgIf(NumericValue, Name = 'sandbox_hygiene.exit_code_rate')           as sandbox_success_rate,
-			count()                                                                as total_evaluations,
-			uniqExact(TraceId)                                                     as unique_sessions
+			ifNotFinite(avgIf(NumericValue, Name = 'task_completion.efficiency'), 0)  as iteration_efficiency,
+			ifNotFinite(avgIf(NumericValue, Name = 'sandbox_hygiene.exit_code_rate'), 0) as sandbox_success_rate,
+			uniqExact(TraceId)                                                     as total_evaluations,
+			uniqExactIf(JSONExtractString(Metadata, 'session_id'),
+				JSONExtractString(Metadata, 'session_id') != '')           as unique_sessions
 		FROM otel_trace_scores
 		WHERE %s
 	`, where)
@@ -92,15 +93,15 @@ func (h *OutcomeDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 	// ── Per-score breakdown ─────────────────────────────────────────
 	scoreSQL := fmt.Sprintf(`
 		SELECT
-			Name                                                        as score_name,
-			DataType                                                    as data_type,
-			count()                                                     as cnt,
-			avg(NumericValue)                                           as mean,
-			min(NumericValue)                                           as mn,
-			max(NumericValue)                                           as mx,
-			quantile(0.50)(NumericValue)                                as p50,
-			quantile(0.95)(NumericValue)                                as p95,
-			countIf(BooleanValue = 1) / greatest(count(), 1)           as pass_rate
+			Name                                                              as score_name,
+			DataType                                                          as data_type,
+			count()                                                           as cnt,
+			ifNotFinite(avg(NumericValue), 0)                                 as mean,
+			ifNotFinite(min(NumericValue), 0)                                 as mn,
+			ifNotFinite(max(NumericValue), 0)                                 as mx,
+			ifNotFinite(quantile(0.50)(NumericValue), 0)                      as p50,
+			ifNotFinite(quantile(0.95)(NumericValue), 0)                      as p95,
+			countIf(BooleanValue = 1) / greatest(count(), 1)                  as pass_rate
 		FROM otel_trace_scores
 		WHERE %s
 		GROUP BY Name, DataType

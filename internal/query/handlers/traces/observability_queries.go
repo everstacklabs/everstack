@@ -97,15 +97,18 @@ func (q MetricsTimeSeriesQuery) Validate() error {
 		"total_cost":     true,
 		"error_rate":     true,
 		"tokens":         true,
+		"total_tokens":   true,
 	}
 	if !validMetrics[q.Metric] {
 		return fmt.Errorf("invalid metric: %s", q.Metric)
 	}
 	validGranularities := map[string]bool{
-		"":       true,
-		"minute": true,
-		"hour":   true,
-		"day":    true,
+		"":        true,
+		"minute":  true,
+		"5minute": true,
+		"hour":    true,
+		"6hour":   true,
+		"day":     true,
 	}
 	if !validGranularities[q.Granularity] {
 		return fmt.Errorf("invalid granularity: %s", q.Granularity)
@@ -327,7 +330,7 @@ func (q OutcomeTimeSeriesQuery) Validate() error {
 	if !validAggs[q.Aggregation] {
 		return fmt.Errorf("invalid aggregation: %s", q.Aggregation)
 	}
-	validGranularities := map[string]bool{"": true, "minute": true, "hour": true, "day": true}
+	validGranularities := map[string]bool{"": true, "minute": true, "5minute": true, "hour": true, "6hour": true, "day": true}
 	if !validGranularities[q.Granularity] {
 		return fmt.Errorf("invalid granularity: %s", q.Granularity)
 	}

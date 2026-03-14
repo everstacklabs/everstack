@@ -48,6 +48,13 @@ import type {
     DeactivateAgentMemoryRequest,
     DeactivateAgentMemoryResponse,
     AgentMemoryEntry,
+    AgentLink,
+    CreateAgentLinkRequest,
+    CreateAgentLinkResponse,
+    ListAgentLinksRequest,
+    ListAgentLinksResponse,
+    DeleteAgentLinkRequest,
+    DeleteAgentLinkResponse,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 import {
     ListAgentsRequestSchema,
@@ -69,12 +76,19 @@ import {
     DeleteAgentMemoryRequestSchema,
     UpdateAgentMemoryRequestSchema,
     DeactivateAgentMemoryRequestSchema,
+    CreateAgentLinkRequestSchema,
+    ListAgentLinksRequestSchema,
+    DeleteAgentLinkRequestSchema,
+    AgentLinkType,
+    AgentLinkProtocol,
     SessionStatus,
     TurnStatus,
     ApprovalReviewStatus,
     ApprovalAction,
     AgentMode,
     TaskPermissionMode,
+    AgentLifecycleMode,
+    AgentLifecycleStatus,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 type JsonObject = { [k: string]: JsonValue }
 type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
@@ -96,6 +110,21 @@ const agentsClient = createClientFor(AgentsService)(transport)
 
 // ─── Agent CRUD ──────────────────────────────────────────────────────
 
+export type SandboxConfigParams = {
+    image?: string
+    cpuLimit?: number
+    memoryMb?: number
+    diskMb?: number
+    timeoutSeconds?: number
+    networkMode?: string
+    allowedHosts?: string[]
+    envVars?: Record<string, string>
+    sshEnabled?: boolean
+    gitRepoUrl?: string
+    gitBranch?: string
+    linkedSessionId?: string
+}
+
 export type CreateAgentParams = {
     tenantId: string
     name: string
@@ -113,11 +142,16 @@ export type CreateAgentParams = {
     color?: string
     workingDirectory?: string
     mentionAlias?: string
+    lifecycleMode?: AgentLifecycleMode
+    identity?: AgentIdentityParams
+    sandboxConfig?: SandboxConfigParams
+    autoProvision?: boolean
 }
 
 export async function createAgent(params: CreateAgentParams): Promise<CreateAgentResponse> {
     const mode = params.mode ?? AgentMode.PRIMARY
     const taskPermissionMode = params.taskPermissionMode ?? TaskPermissionMode.ASK
+    const lifecycleMode = params.lifecycleMode ?? AgentLifecycleMode.EPHEMERAL
     const req: CreateAgentRequest = create(CreateAgentRequestSchema, {
         tenantId: params.tenantId,
         name: params.name,
@@ -135,11 +169,37 @@ export async function createAgent(params: CreateAgentParams): Promise<CreateAgen
         color: params.color,
         workingDirectory: params.workingDirectory,
         mentionAlias: params.mentionAlias,
+        lifecycleMode,
         executionPolicy: {
             taskPermissionMode,
             maxSteps: params.maxSteps,
             workingDirectory: params.workingDirectory,
         },
+        ...(params.identity ? {
+            identity: {
+                soulMd: params.identity.soulMd ?? '',
+                identityMd: params.identity.identityMd ?? '',
+                userMd: params.identity.userMd ?? '',
+                roleMd: params.identity.roleMd ?? '',
+            },
+        } : {}),
+        ...(params.sandboxConfig ? {
+            sandboxConfig: {
+                image: params.sandboxConfig.image ?? '',
+                cpuLimit: params.sandboxConfig.cpuLimit ?? 0,
+                memoryMb: BigInt(params.sandboxConfig.memoryMb ?? 0),
+                diskMb: BigInt(params.sandboxConfig.diskMb ?? 0),
+                timeoutSeconds: params.sandboxConfig.timeoutSeconds ?? 0,
+                networkMode: params.sandboxConfig.networkMode ?? '',
+                allowedHosts: params.sandboxConfig.allowedHosts ?? [],
+                envVars: params.sandboxConfig.envVars ?? {},
+                sshEnabled: params.sandboxConfig.sshEnabled ?? false,
+                gitRepoUrl: params.sandboxConfig.gitRepoUrl ?? '',
+                gitBranch: params.sandboxConfig.gitBranch ?? '',
+                ...(params.sandboxConfig.linkedSessionId ? { linkedSessionId: params.sandboxConfig.linkedSessionId } : {}),
+            },
+        } : {}),
+        autoProvision: params.autoProvision ?? false,
     })
     return agentsClient.createAgent(req)
 }
@@ -156,10 +216,11 @@ export type ListAgentsParams = {
     offset?: number
     includeHidden?: boolean
     mode?: AgentMode
+    lifecycleMode?: 'ephemeral' | 'persistent'
 }
 
 export async function listAgents(params: ListAgentsParams = {}): Promise<ListAgentsResponse> {
-    const { tenantId, enabled, limit, offset, includeHidden, mode } = params
+    const { tenantId, enabled, limit, offset, includeHidden, mode, lifecycleMode } = params
     const req: ListAgentsRequest = create(ListAgentsRequestSchema, {
         tenantId: tenantId ?? '',
         enabled,
@@ -167,8 +228,18 @@ export async function listAgents(params: ListAgentsParams = {}): Promise<ListAge
         offset,
         includeHidden: includeHidden ?? false,
         mode: mode ?? AgentMode.UNSPECIFIED,
+        // lifecycleMode filter: 1 = ephemeral, 2 = persistent (proto enum values)
+        ...(lifecycleMode === 'ephemeral' ? { lifecycleMode: 1 } :
+            lifecycleMode === 'persistent' ? { lifecycleMode: 2 } : {}),
     })
     return agentsClient.listAgents(req)
+}
+
+export type AgentIdentityParams = {
+    soulMd?: string
+    identityMd?: string
+    userMd?: string
+    roleMd?: string
 }
 
 export type UpdateAgentParams = {
@@ -190,6 +261,9 @@ export type UpdateAgentParams = {
     color?: string
     workingDirectory?: string
     mentionAlias?: string
+    lifecycleMode?: AgentLifecycleMode
+    identity?: AgentIdentityParams
+    sandboxConfig?: SandboxConfigParams
 }
 
 export async function updateAgent(params: UpdateAgentParams): Promise<UpdateAgentResponse> {
@@ -198,6 +272,15 @@ export async function updateAgent(params: UpdateAgentParams): Promise<UpdateAgen
             taskPermissionMode: params.taskPermissionMode ?? TaskPermissionMode.UNSPECIFIED,
             maxSteps: params.maxSteps,
             workingDirectory: params.workingDirectory,
+        }
+        : undefined
+
+    const identity = params.identity
+        ? {
+            soulMd: params.identity.soulMd ?? '',
+            identityMd: params.identity.identityMd ?? '',
+            userMd: params.identity.userMd ?? '',
+            roleMd: params.identity.roleMd ?? '',
         }
         : undefined
 
@@ -220,7 +303,25 @@ export async function updateAgent(params: UpdateAgentParams): Promise<UpdateAgen
         color: params.color,
         workingDirectory: params.workingDirectory,
         mentionAlias: params.mentionAlias,
+        lifecycleMode: params.lifecycleMode,
         executionPolicy,
+        identity,
+        ...(params.sandboxConfig ? {
+            sandboxConfig: {
+                image: params.sandboxConfig.image ?? '',
+                cpuLimit: params.sandboxConfig.cpuLimit ?? 0,
+                memoryMb: BigInt(params.sandboxConfig.memoryMb ?? 0),
+                diskMb: BigInt(params.sandboxConfig.diskMb ?? 0),
+                timeoutSeconds: params.sandboxConfig.timeoutSeconds ?? 0,
+                networkMode: params.sandboxConfig.networkMode ?? '',
+                allowedHosts: params.sandboxConfig.allowedHosts ?? [],
+                envVars: params.sandboxConfig.envVars ?? {},
+                sshEnabled: params.sandboxConfig.sshEnabled ?? false,
+                gitRepoUrl: params.sandboxConfig.gitRepoUrl ?? '',
+                gitBranch: params.sandboxConfig.gitBranch ?? '',
+                ...(params.sandboxConfig.linkedSessionId ? { linkedSessionId: params.sandboxConfig.linkedSessionId } : {}),
+            },
+        } : {}),
     })
     return agentsClient.updateAgent(req)
 }
@@ -454,7 +555,53 @@ export async function getAgentCapabilities(): Promise<AgentCapabilities> {
     return response.json()
 }
 
-export { SessionStatus, TurnStatus, ApprovalReviewStatus, ApprovalAction, AgentMode, TaskPermissionMode }
+// ─── Agent Links ────────────────────────────────────────────────────
+
+export type CreateAgentLinkParams = {
+    tenantId: string
+    sourceAgentId: string
+    targetType?: string
+    targetId: string
+    targetName?: string
+    linkType: AgentLinkType
+    protocol?: AgentLinkProtocol
+}
+
+export async function createAgentLink(params: CreateAgentLinkParams): Promise<CreateAgentLinkResponse> {
+    const req: CreateAgentLinkRequest = create(CreateAgentLinkRequestSchema, {
+        tenantId: params.tenantId,
+        sourceAgentId: params.sourceAgentId,
+        targetType: params.targetType ?? 'agent',
+        targetId: params.targetId,
+        targetName: params.targetName,
+        linkType: params.linkType,
+        protocol: params.protocol ?? AgentLinkProtocol.INTERNAL,
+    })
+    return agentsClient.createAgentLink(req)
+}
+
+export type ListAgentLinksParams = {
+    tenantId: string
+    agentId: string
+}
+
+export async function listAgentLinks(params: ListAgentLinksParams): Promise<ListAgentLinksResponse> {
+    const req: ListAgentLinksRequest = create(ListAgentLinksRequestSchema, {
+        tenantId: params.tenantId,
+        agentId: params.agentId,
+    })
+    return agentsClient.listAgentLinks(req)
+}
+
+export async function deleteAgentLink(linkId: string, tenantId: string): Promise<DeleteAgentLinkResponse> {
+    const req: DeleteAgentLinkRequest = create(DeleteAgentLinkRequestSchema, {
+        tenantId,
+        linkId,
+    })
+    return agentsClient.deleteAgentLink(req)
+}
+
+export { SessionStatus, TurnStatus, ApprovalReviewStatus, ApprovalAction, AgentMode, TaskPermissionMode, AgentLifecycleMode, AgentLifecycleStatus, AgentLinkType, AgentLinkProtocol }
 export type {
     AgentDefinition,
     AgentSession,
@@ -464,4 +611,5 @@ export type {
     ToolCallDecision,
     AgentEvent,
     AgentMemoryEntry,
+    AgentLink,
 }

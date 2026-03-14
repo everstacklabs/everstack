@@ -29,7 +29,12 @@
     "dev": "tsup --watch",
     "clean": "rm -rf dist .turbo node_modules",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint \"src/**/*.ts\""
+    "lint": "eslint \"src/**/*.ts\"",
+    "test": "node --import tsx --test src/**/*.test.ts",
+    "example:test-sdk": "tsx examples/test-sdk.ts",
+    "example:test-all": "tsx examples/test-all.ts",
+    "example:agents": "tsx examples/agents-basic.ts",
+    "example:datasets": "tsx examples/datasets-evaluations.ts"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.2.2",

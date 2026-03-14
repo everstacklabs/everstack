@@ -94,7 +94,7 @@ function SandboxPreview({ result }: { result: string }) {
     )
 }
 
-/** Cyan-tinted banner showing sandbox metadata and "View Sandbox" link */
+/** brand-secondary-tinted banner showing sandbox metadata and "View Sandbox" link */
 function SandboxBanner({
     sandboxId,
     sandboxExitCode,
@@ -111,21 +111,20 @@ function SandboxBanner({
     status?: 'running' | 'done' | 'failed'
 }) {
     return (
-        <div className="flex items-center gap-2 px-3 py-1.5 bg-cyan-500/8 border-t border-cyan-500/10 text-[10px]">
-            <Box className="w-3 h-3 text-cyan-400/70 shrink-0" />
-            <span className="font-mono text-cyan-400/60">{sandboxId.slice(0, 12)}</span>
+        <div className="flex items-center gap-2 px-3 py-1.5 bg-brand-secondary-500/8 border-t border-brand-secondary-500/10 text-[10px]">
+            <Box className="w-3 h-3 text-brand-secondary-400/70 shrink-0" />
+            <span className="font-mono text-brand-secondary-400/60">{sandboxId.slice(0, 12)}</span>
             {status === 'running' && (
-                <span className="flex items-center gap-1 text-cyan-300">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                <span className="flex items-center gap-1 text-brand-secondary-300">
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-brand-secondary-400 animate-pulse" />
                     Executing in sandbox
                 </span>
             )}
             {sandboxExitCode != null && status !== 'running' && (
-                <span className={`px-1.5 py-0.5 rounded font-mono font-medium ${
-                    sandboxExitCode === 0
-                        ? 'bg-green-500/15 text-green-400'
-                        : 'bg-red-500/15 text-red-400'
-                }`}>
+                <span className={`px-1.5 py-0.5 rounded font-mono font-medium ${sandboxExitCode === 0
+                    ? 'bg-green-500/15 text-green-400'
+                    : 'bg-red-500/15 text-red-400'
+                    }`}>
                     exit {sandboxExitCode}
                 </span>
             )}
@@ -140,7 +139,7 @@ function SandboxBanner({
                     to="/deployments/sandboxes"
                     search={{ tab: 'logs', sessionId }}
                     target="_blank"
-                    className="ml-auto flex items-center gap-1 text-cyan-400/70 hover:text-cyan-300 transition-colors"
+                    className="ml-auto flex items-center gap-1 text-brand-secondary-400/70 hover:text-brand-secondary-300 transition-colors"
                 >
                     View Sandbox <ExternalLink className="w-2.5 h-2.5" />
                 </Link>
@@ -170,16 +169,16 @@ function SandboxArgs({ args, toolName }: { args: string; toolName: string }) {
                 {path && (
                     <div>
                         <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Path</div>
-                        <div className="flex items-start gap-2 rounded-md bg-black/30 border border-brand-main-800/40 px-3 py-2">
-                            <Box className="w-3.5 h-3.5 text-cyan-400/70 shrink-0 mt-0.5" />
-                            <code className="text-[11px] font-mono text-cyan-300/90 whitespace-pre-wrap break-all">{path}</code>
+                        <div className="flex items-start gap-2 rounded bg-black/30 border border-brand-main-800/40 px-3 py-2">
+                            <Box className="w-3.5 h-3.5 text-brand-secondary-400/70 shrink-0 mt-0.5" />
+                            <code className="text-[11px] font-mono text-brand-secondary-300/90 whitespace-pre-wrap break-all">{path}</code>
                         </div>
                     </div>
                 )}
                 {content && toolName === 'sandbox_write_file' && (
                     <div>
                         <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Content</div>
-                        <div className="rounded-md bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-48 overflow-y-auto">
+                        <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-48 overflow-y-auto">
                             <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all">{content}</pre>
                         </div>
                     </div>
@@ -208,7 +207,7 @@ function SandboxArgs({ args, toolName }: { args: string; toolName: string }) {
             {command && (
                 <div>
                     <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Command</div>
-                    <div className="flex items-start gap-2 rounded-md bg-black/30 border border-brand-main-800/40 px-3 py-2">
+                    <div className="flex items-start gap-2 rounded bg-black/30 border border-brand-main-800/40 px-3 py-2">
                         <Terminal className="w-3.5 h-3.5 text-green-400/70 shrink-0 mt-0.5" />
                         <code className="text-[11px] font-mono text-green-300/90 whitespace-pre-wrap break-all">{command}</code>
                     </div>
@@ -224,7 +223,7 @@ function SandboxArgs({ args, toolName }: { args: string; toolName: string }) {
                             </span>
                         )}
                     </div>
-                    <div className="rounded-md bg-black/30 border border-brand-main-800/40 max-h-72 overflow-y-auto">
+                    <div className="rounded bg-black/30 border border-brand-main-800/40 max-h-72 overflow-y-auto">
                         <AgentMarkdown>{`\`\`\`${language}\n${code}\n\`\`\``}</AgentMarkdown>
                     </div>
                 </div>
@@ -249,7 +248,7 @@ function PortArgs({ args, toolName }: { args: string; toolName: string }) {
             {port != null && (
                 <div className="flex items-center gap-2">
                     <span className="text-[10px] uppercase tracking-wider text-white/30">Port</span>
-                    <code className="text-[11px] font-mono text-cyan-300/90 px-1.5 py-0.5 rounded bg-cyan-500/10">{port}</code>
+                    <code className="text-[11px] font-mono text-brand-secondary-300/90 px-1.5 py-0.5 rounded bg-brand-secondary-500/10">{port}</code>
                     {protocol && protocol !== 'tcp' && (
                         <span className="text-[10px] font-mono text-white/30">{protocol}</span>
                     )}
@@ -269,13 +268,13 @@ function PortResult({ result }: { result: string }) {
         return (
             <div>
                 <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Exposed URL</div>
-                <div className="flex items-center gap-2 rounded-md bg-cyan-500/8 border border-cyan-500/15 px-3 py-2">
-                    <ExternalLink className="w-3.5 h-3.5 text-cyan-400/70 shrink-0" />
+                <div className="flex items-center gap-2 rounded bg-brand-secondary-500/8 border border-brand-secondary-500/15 px-3 py-2">
+                    <ExternalLink className="w-3.5 h-3.5 text-brand-secondary-400/70 shrink-0" />
                     <a
                         href={urlMatch[1]}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[11px] font-mono text-cyan-300 hover:text-cyan-200 underline underline-offset-2 decoration-cyan-500/30 hover:decoration-cyan-400/50 transition-colors break-all"
+                        className="text-[11px] font-mono text-brand-secondary-300 hover:text-brand-secondary-200 underline underline-offset-2 decoration-brand-secondary-500/30 hover:decoration-brand-secondary-400/50 transition-colors break-all"
                     >
                         {urlMatch[1]}
                     </a>
@@ -288,7 +287,7 @@ function PortResult({ result }: { result: string }) {
     return (
         <div>
             <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Result</div>
-            <div className="rounded-md bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
+            <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
                 <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all">{result}</pre>
             </div>
         </div>
@@ -304,7 +303,7 @@ function SandboxResult({ result }: { result: string }) {
         return (
             <div>
                 <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Output</div>
-                <div className="rounded-md bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
+                <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
                     <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all">{result}</pre>
                 </div>
             </div>
@@ -325,11 +324,10 @@ function SandboxResult({ result }: { result: string }) {
             {exitCode != null && (
                 <div className="flex items-center gap-2">
                     <span className="text-[10px] uppercase tracking-wider text-white/30">Exit code</span>
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${
-                        exitCode === 0
-                            ? 'bg-green-500/15 text-green-400'
-                            : 'bg-red-500/15 text-red-400'
-                    }`}>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${exitCode === 0
+                        ? 'bg-green-500/15 text-green-400'
+                        : 'bg-red-500/15 text-red-400'
+                        }`}>
                         {exitCode}
                     </span>
                 </div>
@@ -337,7 +335,7 @@ function SandboxResult({ result }: { result: string }) {
             {stdout && (
                 <div>
                     <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Output</div>
-                    <div className="rounded-md bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
+                    <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
                         <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all">{stdout}</pre>
                     </div>
                 </div>
@@ -345,7 +343,7 @@ function SandboxResult({ result }: { result: string }) {
             {stderr && (
                 <div>
                     <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Stderr</div>
-                    <div className="rounded-md bg-red-950/30 border border-red-500/15 px-3 py-2 max-h-48 overflow-y-auto">
+                    <div className="rounded bg-red-950/30 border border-red-500/15 px-3 py-2 max-h-48 overflow-y-auto">
                         <pre className="text-[11px] font-mono text-red-300/80 whitespace-pre-wrap break-all">{stderr}</pre>
                     </div>
                 </div>
@@ -408,7 +406,7 @@ function SpawnResult({ result }: { result: string }) {
         return (
             <div>
                 <div className="text-[10px] uppercase tracking-wider text-white/25 mb-1">Result</div>
-                <div className="rounded-md bg-brand-main-900/40 border border-brand-main-800/20 px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-white/60">
+                <div className="rounded bg-brand-main-900/40 border border-brand-main-800/20 px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-white/60">
                     <AgentMarkdown>{content}</AgentMarkdown>
                 </div>
             </div>
@@ -464,7 +462,7 @@ function MemoryArgs({ args }: { args: string }) {
             {content && (
                 <div>
                     <div className="text-[10px] uppercase tracking-wider text-white/25 mb-1">Content</div>
-                    <div className="rounded-md bg-brand-main-900/40 border border-brand-main-800/20 px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-white/60">
+                    <div className="rounded bg-brand-main-900/40 border border-brand-main-800/20 px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-white/60">
                         <AgentMarkdown>{String(content)}</AgentMarkdown>
                     </div>
                 </div>
@@ -488,7 +486,7 @@ function MemoryResult({ result }: { result: string }) {
         return (
             <div>
                 <div className="text-[10px] uppercase tracking-wider text-white/25 mb-1">Result</div>
-                <div className="rounded-md bg-brand-main-900/40 border border-brand-main-800/20 px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-white/60">
+                <div className="rounded bg-brand-main-900/40 border border-brand-main-800/20 px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-white/60">
                     <AgentMarkdown>{content}</AgentMarkdown>
                 </div>
             </div>
@@ -539,7 +537,7 @@ function WebSearchArgs({ args }: { args: string }) {
     return (
         <div className="space-y-2">
             {query && (
-                <div className="flex items-start gap-2 rounded-md bg-blue-500/8 border border-blue-500/15 px-3 py-2">
+                <div className="flex items-start gap-2 rounded bg-blue-500/8 border border-blue-500/15 px-3 py-2">
                     <Globe className="w-3.5 h-3.5 text-blue-400/70 shrink-0 mt-0.5" />
                     <span className="text-[11px] text-blue-300/90 font-medium">{query}</span>
                     {maxResults && (
@@ -559,7 +557,7 @@ function WebSearchResult({ result }: { result: string }) {
         return (
             <div>
                 <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Result</div>
-                <div className="rounded-md bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
+                <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
                     <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all">{result}</pre>
                 </div>
             </div>
@@ -625,7 +623,7 @@ function WebFetchArgs({ args }: { args: string }) {
     return (
         <div className="space-y-2">
             {url && (
-                <div className="flex items-start gap-2 rounded-md bg-blue-500/8 border border-blue-500/15 px-3 py-2">
+                <div className="flex items-start gap-2 rounded bg-blue-500/8 border border-blue-500/15 px-3 py-2">
                     <Globe className="w-3.5 h-3.5 text-blue-400/70 shrink-0 mt-0.5" />
                     <code className="text-[11px] font-mono text-blue-300/90 whitespace-pre-wrap break-all">{url}</code>
                     {maxLength && (
@@ -654,16 +652,15 @@ function WebFetchResult({ result }: { result: string }) {
         <div className="space-y-2">
             <div className="flex items-center gap-2">
                 <span className="text-[10px] uppercase tracking-wider text-white/30">Content</span>
-                <span className={`px-1.5 py-0.5 rounded text-[9px] font-medium ${
-                    isJina ? 'bg-blue-500/15 text-blue-400' : 'bg-white/5 text-white/40'
-                }`}>
+                <span className={`px-1.5 py-0.5 rounded text-[9px] font-medium ${isJina ? 'bg-blue-500/15 text-blue-400' : 'bg-white/5 text-white/40'
+                    }`}>
                     {methodBadge}
                 </span>
                 {charCount != null && (
                     <span className="text-[10px] text-white/25">{charCount.toLocaleString()} chars</span>
                 )}
             </div>
-            <div className="rounded-md bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
+            <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
                 <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all">{content}</pre>
             </div>
         </div>
@@ -745,7 +742,7 @@ export function ToolCallCard({
             <CollapsibleTrigger asChild>
                 <button
                     type="button"
-                    className="flex items-center gap-2 w-full px-3 py-1.5 rounded-md bg-brand-main-800/40 hover:bg-brand-main-800/60 transition-colors text-left"
+                    className="flex items-center gap-2 w-full px-3 py-1.5 rounded border border-brand-main-600 bg-brand-main-900/40 hover:bg-brand-main-800/60 transition-colors text-left"
                 >
                     {statusIndicator}
                     {toolIcon}
@@ -774,25 +771,25 @@ export function ToolCallCard({
                 />
             )}
             <CollapsibleContent>
-                <div className="mt-1 rounded-md bg-brand-main-900/40 border border-brand-main-800/20 p-3 space-y-3 text-xs">
+                <div className="mt-1 rounded bg-brand-main-900/40 border border-brand-main-800/20 p-3 space-y-3 text-xs">
                     {/* Arguments */}
                     {toolArgs && (
                         isPortTool ? <PortArgs args={toolArgs} toolName={toolName} /> :
-                        isSandbox ? <SandboxArgs args={toolArgs} toolName={toolName} /> :
-                        isSpawn ? <SpawnArgs args={toolArgs} /> :
-                        isMemory ? <MemoryArgs args={toolArgs} /> :
-                        isWeb ? (toolName === 'web_search' ? <WebSearchArgs args={toolArgs} /> : <WebFetchArgs args={toolArgs} />) :
-                        <GenericJson text={formattedArgs!} />
+                            isSandbox ? <SandboxArgs args={toolArgs} toolName={toolName} /> :
+                                isSpawn ? <SpawnArgs args={toolArgs} /> :
+                                    isMemory ? <MemoryArgs args={toolArgs} /> :
+                                        isWeb ? (toolName === 'web_search' ? <WebSearchArgs args={toolArgs} /> : <WebFetchArgs args={toolArgs} />) :
+                                            <GenericJson text={formattedArgs!} />
                     )}
 
                     {/* Result */}
                     {toolResult && (
                         isPortTool ? <PortResult result={toolResult} /> :
-                        isSandbox ? <SandboxResult result={toolResult} /> :
-                        isSpawn ? <SpawnResult result={toolResult} /> :
-                        isMemory ? <MemoryResult result={toolResult} /> :
-                        isWeb ? (toolName === 'web_search' ? <WebSearchResult result={toolResult} /> : <WebFetchResult result={toolResult} />) :
-                        <GenericJson text={formattedResult!} label="Result" />
+                            isSandbox ? <SandboxResult result={toolResult} /> :
+                                isSpawn ? <SpawnResult result={toolResult} /> :
+                                    isMemory ? <MemoryResult result={toolResult} /> :
+                                        isWeb ? (toolName === 'web_search' ? <WebSearchResult result={toolResult} /> : <WebFetchResult result={toolResult} />) :
+                                            <GenericJson text={formattedResult!} label="Result" />
                     )}
                 </div>
             </CollapsibleContent>

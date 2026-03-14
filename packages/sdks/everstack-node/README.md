@@ -37,6 +37,8 @@ console.log(response.choices[0].message.content);
 - **Multi-provider routing** - Seamlessly switch between OpenAI, Anthropic, Google, Mistral, and more
 - **Fallback handling** - Automatic model fallback with detailed info
 - **Memory store** - Vector-based document storage and semantic search
+- **Agents API** - Agent CRUD, sessions, runtime turns, reviews, sandboxes, deployments, triggers, SSH, and GitHub integration
+- **Datasets + Evaluations API** - Dataset management, items, score configs, builtin metrics, eval runs, and eval schedules
 - **OpenAI SDK compatibility** - Use with the official OpenAI SDK
 
 ## Usage
@@ -136,6 +138,59 @@ const { collections } = await client.memory.collections.list();
 // Delete a collection
 await client.memory.collections.delete("product-docs");
 ```
+
+### Agents
+
+```typescript
+const agent = await client.agents.definitions.create({
+  name: "Support Agent",
+  systemPrompt: "You are a helpful support assistant.",
+});
+
+const session = await client.agents.sessions.create({
+  agentId: agent.agent?.id,
+});
+
+const turn = await client.agents.sessions.runTurn({
+  sessionId: session.session?.id,
+  input: "Summarize open tickets",
+});
+
+console.log(turn.outputText);
+```
+
+### Datasets and Evaluations
+
+```typescript
+const dataset = await client.datasets.create({
+  name: "support-evals",
+  description: "Regression set for support agent",
+});
+
+await client.datasets.items.createBatch({
+  datasetId: dataset.dataset?.id,
+  items: [
+    { input: { user_query: "How do I reset my password?" } },
+    { input: { user_query: "Where is billing history?" } },
+  ],
+});
+
+const run = await client.evaluations.runs.create({
+  datasetId: dataset.dataset?.id,
+  name: "nightly-regression",
+});
+
+console.log(run.evalRun?.id);
+```
+
+### SDK Method Groups
+
+- `client.agents.definitions.*` - agent CRUD + import/export
+- `client.agents.sessions.*` - session create/get/list + run/stream/steer/cancel/complete turns
+- `client.agents.sandboxes.*` - lifecycle, templates, executions, events, ports
+- `client.agents.deployments.*`, `client.agents.triggers.*`, `client.agents.memories.*`, `client.agents.ssh.*`, `client.agents.integrations.github.*`
+- `client.datasets.*`, `client.datasets.items.*`, `client.datasets.scoreConfigs.*`, `client.datasets.metrics.listBuiltin()`
+- `client.evaluations.runs.*`, `client.evaluations.schedules.*`
 
 ## Type-Safe Models
 

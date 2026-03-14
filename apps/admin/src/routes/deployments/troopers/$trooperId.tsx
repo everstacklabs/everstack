@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useEffect } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { Trash2, Sparkles, ArrowUp } from 'lucide-react'
 import { ui } from '@everstack/ui'
@@ -69,6 +69,11 @@ const STATUS_STYLES: Record<string, string> = {
     waking: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
     failed: 'bg-red-500/20 text-red-400 border-red-500/30',
     terminated: 'bg-red-500/20 text-red-300 border-red-500/30',
+}
+
+function formatTrooperStatus(status: string): string {
+    if (status === 'sleeping') return 'Idle'
+    return status.charAt(0).toUpperCase() + status.slice(1)
 }
 
 export const Route = createFileRoute('/deployments/troopers/$trooperId')({
@@ -556,26 +561,61 @@ function LinksTab({ trooperId }: { trooperId: string }) {
 
 // ─── Trooper Session Tab ───────────────────────────────────────────
 
-function TrooperSessionTab({ trooperId, isRunning }: { trooperId: string; isRunning: boolean }) {
-    const { sessionId, startSession, isStreaming } = useTrooperSession(trooperId)
-    const { data: session } = useSession_(sessionId ?? '')
+function TrooperSessionTab({ trooperId }: { trooperId: string }) {
+    const { sessionId, startSession, isStreaming, events, resetSessionPointer } = useTrooperSession(trooperId)
+    // Only query the DB for real session IDs — temp IDs (ws-pending-*) are store-only.
+    const isRealSessionId = !!sessionId && !sessionId.startsWith('ws-pending-')
+    const sessionQuery = useSession_(isRealSessionId ? sessionId : '')
+    const { data: session, isLoading: isSessionLoading, isError: isSessionError } = sessionQuery
     const [userInput, setUserInput] = useState('')
+    const hasStoreEvents = events.length > 0
+
+    // Retry the session query when it fails but we have store events (CQRS lag).
+    // The session was just created — the projection simply hasn't caught up yet.
+    useEffect(() => {
+        if (!isSessionError || !hasStoreEvents) return
+        const timer = setTimeout(() => {
+            sessionQuery.refetch()
+        }, 1500)
+        return () => clearTimeout(timer)
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isSessionError, hasStoreEvents])
+
+    useEffect(() => {
+        if (!sessionId || !isSessionError || isStreaming) return
+        // Don't reset the pointer if we still have SSE events in the store —
+        // the session exists but CQRS projection hasn't caught up yet.
+        if (hasStoreEvents) return
+        const errorText = String(sessionQuery.error?.message ?? '').toLowerCase()
+        const isNotFound =
+            errorText.includes('not found') ||
+            errorText.includes('404') ||
+            errorText.includes('unknown session')
+        if (!isNotFound) return
+        resetSessionPointer()
+    }, [sessionId, isSessionError, isStreaming, hasStoreEvents, resetSessionPointer, sessionQuery.error?.message])
 
     // Create a stub session so SessionTimeline can mount immediately while the DB catch-up fetch is in flight.
     // Once the real session loads from useSession_(), it replaces the stub seamlessly.
+    // We keep the stub visible while streaming, loading, OR when store has events (CQRS lag),
+    // so that SSE events aren't lost by unmounting SessionTimeline prematurely.
     const effectiveSession = useMemo(() => {
         if (session) return session
         if (!sessionId) return null
-        return create(AgentSessionSchema, {
-            id: sessionId,
-            status: SessionStatus.RUNNING,
-            agentId: '',
-            tenantId: '',
-            turns: [],
-            turnCount: 0,
-            totalTokens: 0,
-        })
-    }, [session, sessionId])
+        // Keep the stub alive if the store has events (stream completed but DB hasn't caught up).
+        if (hasStoreEvents || isStreaming || isSessionLoading) {
+            return create(AgentSessionSchema, {
+                id: sessionId,
+                status: SessionStatus.RUNNING,
+                agentId: '',
+                tenantId: '',
+                turns: [],
+                turnCount: 0,
+                totalTokens: 0,
+            })
+        }
+        return null
+    }, [session, sessionId, isSessionLoading, isStreaming, hasStoreEvents])
 
     const handleSend = useCallback(async () => {
         const text = userInput.trim()
@@ -593,14 +633,6 @@ function TrooperSessionTab({ trooperId, isRunning }: { trooperId: string; isRunn
         },
         [handleSend],
     )
-
-    if (!isRunning) {
-        return (
-            <div className="flex items-center justify-center py-16 text-white/40 text-sm">
-                Trooper must be running to start a session.
-            </div>
-        )
-    }
 
     // Once we have a session (real or stub), delegate entirely to SessionTimeline
     if (effectiveSession) {

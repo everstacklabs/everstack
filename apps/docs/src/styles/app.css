@@ -81,8 +81,8 @@ html {
 }
 
 /* ── Hide the root "Documentation" link (redundant with sidebar tabs) ── */
-#nd-sidebar a[href="/docs"],
-#nd-sidebar-mobile a[href="/docs"] {
+#nd-sidebar > div > a[href="/docs"],
+#nd-sidebar-mobile > div > a[href="/docs"] {
   display: none;
 }
 

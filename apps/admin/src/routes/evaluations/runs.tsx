@@ -8,7 +8,7 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader, toast } from '@everstack/ui/components'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { Activity, Clock, Check, X, Trash2 } from 'lucide-react'
+import { Activity, Clock, Check, X, Trash2, Flag, TrendingDown } from 'lucide-react'
 import { ui } from '@everstack/ui'
 
 const {
@@ -139,17 +139,31 @@ function EvalRunsPage() {
       width: 220,
       minWidth: 140,
       render: (run: any) => (
-        <span className="truncate font-medium text-brand-secondary-100 text-xs">
+        <span className="truncate font-medium text-brand-secondary-100 text-xs flex items-center gap-1.5">
           {run.name}
+          {run.isBaseline && (
+            <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[10px] font-medium bg-amber-500/20 text-amber-400 border border-amber-500/30 flex-shrink-0">
+              <Flag className="h-2.5 w-2.5" /> Baseline
+            </span>
+          )}
         </span>
       ),
     },
     {
       id: 'status',
       header: 'Status',
-      width: 60,
-      minWidth: 50,
-      render: (run: any) => <StatusIcon status={run.status} />,
+      width: 80,
+      minWidth: 60,
+      render: (run: any) => (
+        <span className="flex items-center gap-1.5">
+          <StatusIcon status={run.status} />
+          {run.regressionResult?.hasRegression && (
+            <span title="Regression detected">
+              <TrendingDown className="h-3.5 w-3.5 text-red-400" />
+            </span>
+          )}
+        </span>
+      ),
     },
     {
       id: 'dataset',

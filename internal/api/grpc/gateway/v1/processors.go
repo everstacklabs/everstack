@@ -375,6 +375,19 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			if streamUsage != nil {
 				streamProvider := base.getProviderForModel(streamModel)
 				costDetails := metrics.CalculateCost(streamProvider, streamModel, streamUsage.PromptTokens, streamUsage.CompletionTokens, 0)
+
+				// Set attributes on root span for dashboard queries
+				span.SetAttributes(
+					attribute.String("model.served", streamModel),
+					attribute.String("provider", streamProvider),
+				)
+				attrs.SetLLMTokens(span,
+					int64(streamUsage.PromptTokens),
+					int64(streamUsage.CompletionTokens),
+					int64(streamUsage.TotalTokens),
+				)
+				attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
+
 				base.recordUsageMetrics(
 					int64(streamUsage.PromptTokens),
 					int64(streamUsage.CompletionTokens),
@@ -851,9 +864,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		_, respSpan := telemetry.StartResponseProcessingSpan(ctx)
 
 		latencyMs := time.Since(startTime).Milliseconds()
+		respProvider := base.getProviderForModel(resp.Model)
 		span.SetAttributes(
 			attribute.String("model.served", resp.Model),
-			attribute.String("provider", telemetry.GetProviderForModel(resp.Model)),
+			attribute.String("provider", respProvider),
 			attribute.Int64("latency_ms", latencyMs),
 			attribute.Bool("fallback.triggered", false),
 		)
@@ -862,6 +876,12 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
 			// Record token usage on response processing span
 			attrs.SetLLMTokens(respSpan,
+				int64(resp.Usage.PromptTokens),
+				int64(resp.Usage.CompletionTokens),
+				int64(resp.Usage.TotalTokens),
+			)
+			// Also record on root span for dashboard aggregation
+			attrs.SetLLMTokens(span,
 				int64(resp.Usage.PromptTokens),
 				int64(resp.Usage.CompletionTokens),
 				int64(resp.Usage.TotalTokens),
@@ -893,8 +913,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// Capture output at trace level (root span)
 		attrs.SetTraceOutput(span, resp.Choices)
 
-		// Calculate and set cost details using the resolved provider
-		respProvider := base.getProviderForModel(resp.Model)
+		// Calculate and set cost details using the resolved provider (respProvider resolved above)
 		costDetails := metrics.CalculateCost(respProvider, resp.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, 0)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
 
@@ -1184,7 +1203,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				// Record fallback success on main span
 				span.SetAttributes(
 					attribute.String("model.served", rr.Model),
-					attribute.String("provider", telemetry.GetProviderForModel(rr.Model)),
+					attribute.String("provider", base.getProviderForModel(rr.Model)),
 					attribute.Int("fallback.attempts", int(fallbackAttempts)),
 				)
 				span.SetStatus(codes.Ok, "fallback succeeded")
@@ -1255,7 +1274,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					// Record fallback success on main span
 					span.SetAttributes(
 						attribute.String("model.served", rr.Model),
-						attribute.String("provider", telemetry.GetProviderForModel(rr.Model)),
+						attribute.String("provider", base.getProviderForModel(rr.Model)),
 						attribute.Int("fallback.attempts", int(fallbackAttempts)),
 						attribute.Int64("latency_ms", elapsed.Milliseconds()),
 					)

@@ -54,18 +54,18 @@ type SandboxConfig struct {
 
 // BrowserConfig controls browser automation via CDP (Chrome DevTools Protocol).
 type BrowserConfig struct {
-	Enabled  bool `json:"enabled"`
-	Headless bool `json:"headless"`  // default: true
-	CDPPort  int  `json:"cdp_port"`  // default: 9222
-	VNCPort  int  `json:"vnc_port"`  // default: 6080 (noVNC websocket)
+	Enabled    bool `json:"enabled"`
+	Headless   bool `json:"headless"`    // default: true
+	CDPPort    int  `json:"cdp_port"`    // default: 9222
+	StreamPort int  `json:"stream_port"` // default: 6080 (WebSocket streamer)
 }
 
 // ParseBrowserConfig extracts browser automation config from the agent config map.
 func ParseBrowserConfig(config map[string]interface{}) BrowserConfig {
 	cfg := BrowserConfig{
-		Headless: true,
-		CDPPort:  9222,
-		VNCPort:  6080,
+		Headless:   true,
+		CDPPort:    9222,
+		StreamPort: 6080,
 	}
 	if config == nil {
 		return cfg
@@ -83,8 +83,8 @@ func ParseBrowserConfig(config map[string]interface{}) BrowserConfig {
 	if cdpPort, ok := browserRaw["cdp_port"].(float64); ok && cdpPort > 0 && cdpPort <= 65535 {
 		cfg.CDPPort = int(cdpPort)
 	}
-	if vncPort, ok := browserRaw["vnc_port"].(float64); ok && vncPort > 0 && vncPort <= 65535 {
-		cfg.VNCPort = int(vncPort)
+	if streamPort, ok := browserRaw["stream_port"].(float64); ok && streamPort > 0 && streamPort <= 65535 {
+		cfg.StreamPort = int(streamPort)
 	}
 	return cfg
 }
@@ -96,10 +96,10 @@ func (bc BrowserConfig) ToSidecarConfig() *BrowserSidecarConfig {
 		return nil
 	}
 	return &BrowserSidecarConfig{
-		Image:    "everstacklabs/sandbox:browser",
-		Headless: bc.Headless,
-		CDPPort:  bc.CDPPort,
-		VNCPort:  bc.VNCPort,
+		Image:      "everstacklabs/sandbox:browser",
+		Headless:   bc.Headless,
+		CDPPort:    bc.CDPPort,
+		StreamPort: bc.StreamPort,
 	}
 }
 

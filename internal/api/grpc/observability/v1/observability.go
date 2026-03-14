@@ -510,11 +510,15 @@ func (s *Server) getSystem(ctx context.Context) (*cqrs.System, error) {
 
 func normalizeGranularity(g string) string {
 	switch g {
-	case "1m", "5m", "10m", "15m", "30m", "minute":
+	case "1m", "minute":
 		return "minute"
+	case "5m", "10m", "15m", "30m", "5minute":
+		return "5minute"
+	case "6h", "12h", "6hour":
+		return "6hour"
 	case "1d", "7d", "30d", "day":
 		return "day"
-	case "1h", "6h", "12h", "hour", "":
+	case "1h", "hour", "":
 		return "hour"
 	default:
 		return "hour"

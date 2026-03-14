@@ -282,6 +282,8 @@ export function ConfigureProviderSheet({ open, onOpenChange, providerName }: Con
 
         try {
             await configureProviderMutation.mutateAsync(params)
+            // Also refresh gateway models so the agent form model selector picks up new models
+            await queryClient.invalidateQueries({ queryKey: ['gateway-models'] })
             toast.success(`${catalog?.displayName || providerName} settings updated successfully`)
             onOpenChange(false)
         } catch (error) {

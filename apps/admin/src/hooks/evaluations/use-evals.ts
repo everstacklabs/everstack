@@ -8,9 +8,17 @@ import {
     retryEvalRun,
     getEvalRunItems,
     getEvalRunSummary,
+    setBaseline,
+    listEvalSchedules,
+    createEvalSchedule,
+    updateEvalSchedule,
+    deleteEvalSchedule,
     type CreateEvalRunParams,
+    type CreateEvalScheduleParams,
+    type UpdateEvalScheduleParams,
     type EvalRun,
     type EvalRunItem,
+    type EvalSchedule,
 } from '@/server/evals'
 import type { GetEvalRunSummaryResponse } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
 import { useSession } from '@/hooks/auth'
@@ -18,6 +26,7 @@ import { useSession } from '@/hooks/auth'
 const EVAL_RUNS_KEY = ['eval-runs']
 const EVAL_RUN_ITEMS_KEY = ['eval-run-items']
 const EVAL_RUN_SUMMARY_KEY = ['eval-run-summary']
+const EVAL_SCHEDULES_KEY = ['eval-schedules']
 
 function useOrganizationId(): string {
     const { data: session } = useSession()
@@ -161,6 +170,69 @@ export function useRetryEvalRun(): UseMutationResult<
             await queryClient.invalidateQueries({ queryKey: EVAL_RUNS_KEY })
             await queryClient.invalidateQueries({ queryKey: EVAL_RUN_ITEMS_KEY })
             await queryClient.invalidateQueries({ queryKey: EVAL_RUN_SUMMARY_KEY })
+        },
+    })
+}
+
+// ─── Baseline ────────────────────────────────────────────────────────
+
+export function useSetBaseline(): UseMutationResult<unknown, Error, string> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: (runId: string) => setBaseline(runId, orgId),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: EVAL_RUNS_KEY })
+        },
+    })
+}
+
+// ─── Eval Schedules ──────────────────────────────────────────────────
+
+export function useEvalSchedules(datasetId?: string): UseQueryResult<EvalSchedule[], Error> {
+    const orgId = useOrganizationId()
+    return useQuery({
+        queryKey: [...EVAL_SCHEDULES_KEY, orgId, datasetId],
+        queryFn: async () => {
+            const response = await listEvalSchedules({ tenantId: orgId, datasetId })
+            return response.schedules ?? []
+        },
+        enabled: !!orgId,
+        refetchOnWindowFocus: false,
+        staleTime: 15_000,
+        refetchInterval: 60_000,
+    })
+}
+
+export function useCreateEvalSchedule(): UseMutationResult<unknown, Error, Omit<CreateEvalScheduleParams, 'tenantId'>> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: (params) => createEvalSchedule({ ...params, tenantId: orgId }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: EVAL_SCHEDULES_KEY })
+        },
+    })
+}
+
+export function useUpdateEvalSchedule(): UseMutationResult<unknown, Error, Omit<UpdateEvalScheduleParams, 'tenantId'>> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: (params) => updateEvalSchedule({ ...params, tenantId: orgId }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: EVAL_SCHEDULES_KEY })
+        },
+    })
+}
+
+export function useDeleteEvalSchedule(): UseMutationResult<unknown, Error, string> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: (id: string) => deleteEvalSchedule(id, orgId),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: EVAL_SCHEDULES_KEY })
         },
     })
 }

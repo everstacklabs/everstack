@@ -537,6 +537,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var sandboxSearchFilesExecdHandler, sandboxReplaceFileHandler, sandboxUploadFileHandler, sandboxDownloadFileHandler http.Handler
 	var sandboxCreateDirsHandler, sandboxDeleteDirsHandler http.Handler
 	var sandboxMetricsHandler, sandboxRenewExpirationHandler http.Handler
+	var browserStreamHandler, browserStreamByIDHandler http.Handler
 	var userInputHandler, stopTurnHandler, agentCapabilitiesHandler http.Handler
 	var deployInvokeHandler, deployStreamHandler http.Handler
 	var triggerWebhookRouteHandler http.Handler
@@ -600,6 +601,22 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// without needing to resolve a session ID first.
 	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/shell", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxShellByIDHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	})
+
+	// Browser stream — WebSocket relay to the browser-streamer sidecar for live viewport streaming.
+	router.HandleFunc("/v1/sandbox/{session_id}/browser/stream", func(w http.ResponseWriter, r *http.Request) {
+		if h := browserStreamHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	})
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/browser/stream", func(w http.ResponseWriter, r *http.Request) {
+		if h := browserStreamByIDHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
@@ -1284,6 +1301,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxFilesHandler = http.HandlerFunc(agentsServer.HandleSandboxFilesHTTP)
 		sandboxFileSearchHandler = http.HandlerFunc(agentsServer.HandleSearchSandboxFilesHTTP)
 		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
+		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
+		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
 
 		// Wire sandbox execution API handlers
 		sandboxCommandHandler = http.HandlerFunc(agentsServer.HandleSandboxCommand)

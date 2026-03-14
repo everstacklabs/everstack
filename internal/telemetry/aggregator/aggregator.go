@@ -101,8 +101,8 @@ func (a *Aggregator) RunSessionAggregation(ctx context.Context) error {
 			toUInt64(sum(toInt64(Duration))) as total_duration_ns,
 			toUInt64(sum(toInt64OrZero(SpanAttributes['llm.tokens.input']))) as total_input_tokens,
 			toUInt64(sum(toInt64OrZero(SpanAttributes['llm.tokens.output']))) as total_output_tokens,
-			sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd'])) as total_cost,
-			toUInt32(countIf(lower(StatusCode) = 'error')) as error_count,
+			sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) as total_cost,
+			toUInt32(countIf(StatusCode = 'STATUS_CODE_ERROR')) as error_count,
 			groupUniqArray(SpanAttributes['model.requested']) as models,
 			[] as tags,
 			anyIf(ResourceAttributes['deployment.environment'], ResourceAttributes['deployment.environment'] != '') as environment,
@@ -138,8 +138,8 @@ func (a *Aggregator) RunUserAggregation(ctx context.Context) error {
 			toUInt32(uniq(SpanAttributes['trace.session_id'])) as session_count,
 			toUInt32(count(DISTINCT TraceId)) as trace_count,
 			toUInt64(sum(toInt64OrZero(SpanAttributes['llm.tokens.total']))) as total_tokens,
-			sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd'])) as total_cost,
-			countIf(lower(StatusCode) = 'error') / greatest(count(), 1) as error_rate,
+			sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) as total_cost,
+			countIf(StatusCode = 'STATUS_CODE_ERROR') / greatest(count(), 1) as error_rate,
 			toUInt64(avg(toInt64(Duration))) as avg_latency_ns,
 			now64(3) as updated_at
 		FROM otel_traces

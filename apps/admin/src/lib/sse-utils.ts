@@ -42,24 +42,14 @@ export async function consumeSSEStream(
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
-    let chunkCount = 0
-    let eventCount = 0
-
     try {
         while (true) {
             const { done, value } = await reader.read()
-            if (done) {
-                console.log(`[${debugLabel}] Stream done. Total chunks:`, chunkCount, 'events:', eventCount)
-                break
-            }
+            if (done) break
 
-            chunkCount++
             const chunk = decoder.decode(value, { stream: true })
             buffer += chunk
 
-            if (chunkCount <= 3) {
-                console.log(`[${debugLabel}] Chunk`, chunkCount, ':', chunk.substring(0, 200))
-            }
 
             const lines = buffer.split('\n')
             buffer = lines.pop() ?? ''
@@ -77,10 +67,6 @@ export async function consumeSSEStream(
                         typeof parentDuration === 'number'
                     ) {
                         event.sandboxParentDurationMs = parentDuration
-                    }
-                    eventCount++
-                    if (eventCount <= 5) {
-                        console.log(`[${debugLabel}] Event`, eventCount, ':', event.type)
                     }
                     onEvent(event)
                 } catch (parseErr) {

@@ -7,12 +7,16 @@ export type {
     AllModels,
     AnthropicModel,
     CohereModel,
+    DeepseekModel,
     GoogleModel,
     HuggingfaceModel,
+    MinimaxModel,
     MistralModel,
     ModelMetadata,
+    MoonshotModel,
     OpenaiModel,
     OpenrouterModel,
+    QwenModel,
     Provider,
 } from "../generated/models.js";
 

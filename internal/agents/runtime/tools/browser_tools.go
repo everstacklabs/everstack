@@ -81,6 +81,11 @@ func (h *browserNavigateHandler) Execute(ctx context.Context, args map[string]in
 		}
 	}
 
+	// Auto-dismiss cookie consent banners. Most sites use common CMP frameworks
+	// (OneTrust, CookieBot, Didomi, IAB TCF, etc.) with predictable selectors.
+	// This runs best-effort after page load — failures are silently ignored.
+	dismissCookieBanners(page)
+
 	info, err := page.Info()
 	if err != nil {
 		return fmt.Sprintf("Navigated to %s (could not read page info)", url), nil
@@ -246,7 +251,7 @@ func (h *browserScreenshotHandler) Definition() gw.ToolDefinition {
 		Type: "function",
 		Function: gw.ToolFunctionDef{
 			Name:        "browser_screenshot",
-			Description: "Take a screenshot of the current page or a specific element.",
+			Description: "Take a screenshot of the current page or a specific element. Saves to /tmp/screenshot.jpg. Prefer browser_read_page to extract text content — screenshots are for visual verification only.",
 			Parameters: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -260,7 +265,7 @@ func (h *browserScreenshotHandler) Definition() gw.ToolDefinition {
 					},
 					"return_base64": map[string]interface{}{
 						"type":        "boolean",
-						"description": "Return the screenshot as base64 in the result (default: false). When false, saves to /tmp/screenshot.png.",
+						"description": "Return the screenshot as base64 (default: false). WARNING: large images will be truncated. Prefer saving to file.",
 					},
 				},
 			},
@@ -278,20 +283,23 @@ func (h *browserScreenshotHandler) Execute(ctx context.Context, args map[string]
 		return fmt.Sprintf("Failed to initialize browser: %s", err.Error()), nil
 	}
 
+	// Use JPEG format to keep screenshots small (PNG can be 10-50x larger).
 	var data []byte
+	const jpegQuality = 60
 
 	if selector != "" {
 		el, elErr := page.Element(selector)
 		if elErr != nil {
 			return fmt.Sprintf("Element not found for selector '%s': %s", selector, elErr.Error()), nil
 		}
-		data, err = el.Screenshot(proto.PageCaptureScreenshotFormatPng, 0)
+		data, err = el.Screenshot(proto.PageCaptureScreenshotFormatJpeg, jpegQuality)
 		if err != nil {
 			return fmt.Sprintf("Failed to screenshot element: %s", err.Error()), nil
 		}
 	} else {
 		data, err = page.Screenshot(fullPage, &proto.PageCaptureScreenshot{
-			Format: proto.PageCaptureScreenshotFormatPng,
+			Format:  proto.PageCaptureScreenshotFormatJpeg,
+			Quality: intPtr(jpegQuality),
 		})
 		if err != nil {
 			return fmt.Sprintf("Failed to take screenshot: %s", err.Error()), nil
@@ -311,16 +319,26 @@ func (h *browserScreenshotHandler) Execute(ctx context.Context, args map[string]
 		})
 	}
 
+	// Always save to sandbox filesystem first.
+	savePath := "/tmp/screenshot.jpg"
+	writeErr := h.bctx.SandboxCtx.Manager.WriteFile(ctx, h.bctx.SandboxCtx.SessionID, savePath, data)
+
 	if returnBase64 {
+		// Cap base64 output to prevent token explosion (~100KB JPEG ≈ ~50K tokens).
+		// If the screenshot exceeds the cap, return only the file path.
+		const maxBase64Bytes = 100_000 // ~75KB raw image
 		b64 := base64.StdEncoding.EncodeToString(data)
+		if len(b64) > maxBase64Bytes {
+			if writeErr == nil {
+				return fmt.Sprintf("Screenshot saved to %s (%d bytes). Base64 omitted — image too large (%d bytes). Use browser_read_page to extract text content instead.", savePath, len(data), len(data)), nil
+			}
+			return fmt.Sprintf("Screenshot taken (%d bytes) but too large to return as base64. Use browser_read_page to extract text content instead.", len(data)), nil
+		}
 		return fmt.Sprintf("Screenshot taken (%d bytes).\nBase64:\n%s", len(data), b64), nil
 	}
 
-	// Save to sandbox filesystem
-	savePath := "/tmp/screenshot.png"
-	if writeErr := h.bctx.SandboxCtx.Manager.WriteFile(ctx, h.bctx.SandboxCtx.SessionID, savePath, data); writeErr != nil {
-		b64 := base64.StdEncoding.EncodeToString(data)
-		return fmt.Sprintf("Screenshot taken (%d bytes). Could not save to file: %s\nBase64:\n%s", len(data), writeErr.Error(), b64), nil
+	if writeErr != nil {
+		return fmt.Sprintf("Screenshot taken (%d bytes) but could not save to file: %s. Use browser_read_page to extract text content instead.", len(data), writeErr.Error()), nil
 	}
 
 	return fmt.Sprintf("Screenshot saved to %s (%d bytes)", savePath, len(data)), nil
@@ -856,7 +874,80 @@ func (h *browserTabsHandler) Execute(ctx context.Context, args map[string]interf
 	}
 }
 
+// ─── Cookie consent auto-dismiss ────────────────────────────────────
+
+// dismissCookieBanners attempts to click common cookie consent "Accept" buttons.
+// This covers the major CMP frameworks: OneTrust, CookieBot, Didomi, IAB TCF,
+// Quantcast, TrustArc, and generic patterns. Runs best-effort — errors ignored.
+func dismissCookieBanners(page *rod.Page) {
+	// Give consent banners a moment to appear (they often load async)
+	time.Sleep(1500 * time.Millisecond)
+
+	// Try clicking common accept/consent buttons via JavaScript.
+	// We use JS instead of Rod selectors because we want to try many selectors
+	// quickly without Rod's auto-wait overhead on each miss.
+	_, _ = page.Eval(`() => {
+		const selectors = [
+			// OneTrust
+			'#onetrust-accept-btn-handler',
+			'.onetrust-close-btn-handler',
+			// CookieBot
+			'#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll',
+			'#CybotCookiebotDialogBodyButtonAccept',
+			// Didomi
+			'#didomi-notice-agree-button',
+			'.didomi-popup-notice-buttons button:first-child',
+			// Quantcast / IAB TCF
+			'.qc-cmp2-summary-buttons button[mode="primary"]',
+			'button.fc-cta-consent',
+			'button.fc-primary-button',
+			// TrustArc / Evidon
+			'.trustarc-agree-btn',
+			'#truste-consent-button',
+			// Fandom / Wikia (matches the screenshot)
+			'[data-tracking-opt-in-accept]',
+			'div[class*="consent"] button[class*="accept"]',
+			// Generic patterns (text-based)
+			'button[id*="accept"]',
+			'button[id*="consent"]',
+			'button[class*="accept"]',
+			'button[class*="consent"]',
+			'a[id*="accept"]',
+			'a[class*="accept-cookies"]',
+		];
+		for (const sel of selectors) {
+			try {
+				const el = document.querySelector(sel);
+				if (el && el.offsetParent !== null) {
+					el.click();
+					return 'clicked: ' + sel;
+				}
+			} catch (e) {}
+		}
+		// Fallback: find buttons by visible text content
+		const texts = ['I Accept', 'Accept All', 'Accept Cookies', 'Accept all cookies',
+			'Allow All', 'Allow all', 'Agree', 'OK', 'Got it', 'I agree',
+			'Accept & Continue', 'Consent', 'Allow Cookies'];
+		const buttons = document.querySelectorAll('button, a[role="button"], [class*="btn"]');
+		for (const btn of buttons) {
+			const t = btn.textContent.trim();
+			if (texts.some(txt => t === txt || t.toLowerCase() === txt.toLowerCase())) {
+				if (btn.offsetParent !== null) {
+					btn.click();
+					return 'clicked by text: ' + t;
+				}
+			}
+		}
+		return 'no banner found';
+	}`)
+
+	// Brief wait for the banner dismissal animation to complete
+	time.Sleep(500 * time.Millisecond)
+}
+
 // ─── Helpers ────────────────────────────────────────────────────────
+
+func intPtr(v int) *int { return &v }
 
 func emitBrowserAction(bctx *BrowserSessionContext, action, selector string) {
 	if bctx.Emitter != nil {

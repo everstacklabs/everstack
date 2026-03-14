@@ -146,7 +146,7 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 			max(Timestamp) as end_time,
 			toInt64(sum(Duration)) as total_duration_ns,
 			count(*) as total_observations,
-			countIf(StatusCode = 'ERROR') as error_count,
+			countIf(StatusCode = 'STATUS_CODE_ERROR') as error_count,
 			
 			-- Performance percentiles
 			toInt64(quantile(0.50)(Duration)) as p50_latency_ns,
@@ -159,7 +159,7 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 			-- Token and cost statistics
 			sum(toInt64OrZero(SpanAttributes['llm.usage.prompt_tokens'])) as total_input_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.usage.completion_tokens'])) as total_output_tokens,
-			sum(toFloat64OrZero(SpanAttributes['cost.estimated_usd'])) as total_cost,
+			sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			

@@ -31,6 +31,11 @@ const STATUS_STYLES: Record<string, string> = {
     terminated: 'bg-red-500/20 text-red-300 border-red-500/30',
 }
 
+function formatTrooperStatus(status: string): string {
+    if (status === 'sleeping') return 'Idle'
+    return status.charAt(0).toUpperCase() + status.slice(1)
+}
+
 const EMPTY_TROOPERS: Trooper[] = []
 
 function TroopersPage() {
@@ -98,7 +103,7 @@ function TroopersPage() {
             minWidth: 90,
             render: (ws) => (
                 <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border ${STATUS_STYLES[ws.status] ?? STATUS_STYLES.created}`}>
-                    {ws.status.charAt(0).toUpperCase() + ws.status.slice(1)}
+                    {formatTrooperStatus(ws.status)}
                 </span>
             ),
         },

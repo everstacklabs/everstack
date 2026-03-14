@@ -8,9 +8,36 @@ export function baseOptions(): BaseLayoutProps {
     },
     links: [
       {
+        type: 'menu',
         text: 'Documentation',
         url: '/docs',
-        active: 'nested-url',
+        items: [
+          {
+            text: 'Documentation',
+            url: '/docs',
+            description: 'Guides, concepts, and features',
+          },
+          {
+            text: 'SDKs',
+            url: '/docs/sdks',
+            description: 'TypeScript and other client libraries',
+          },
+          {
+            text: 'Deployment',
+            url: '/docs/deployment',
+            description: 'Docker, Kubernetes, and database setup',
+          },
+          {
+            text: 'API Reference',
+            url: '/docs/api-reference',
+            description: 'REST API documentation',
+          },
+          {
+            text: 'CLI',
+            url: '/docs/cli',
+            description: 'Command-line interface reference',
+          },
+        ],
       },
     ],
     githubUrl: 'https://github.com/everstackhq/everstack',

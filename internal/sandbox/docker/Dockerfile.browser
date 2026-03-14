@@ -1,15 +1,24 @@
-# Lightweight browser sidecar image for agent browser automation.
+# Browser sidecar image for agent browser automation.
 # Runs Chromium with CDP (Chrome DevTools Protocol) exposed on port 9222.
-# Optionally runs Xvfb + noVNC for headed mode (live browser viewing).
+# Includes browser-streamer for live WebSocket streaming of the browser viewport.
 #
 # This image runs alongside the main sandbox container:
 #   - K8s: sidecar container sharing the pod network namespace
 #   - Docker: linked container on the same bridge network
 #
 # The agent connects to Chromium via CDP on localhost:9222.
+# The frontend connects via WebSocket relay to the streamer on port 6080.
 #
 # Uses Debian bookworm instead of Ubuntu 24.04 because Ubuntu replaced
 # chromium-browser with a snap stub that doesn't work in containers.
+
+FROM golang:1.25-bookworm AS builder
+
+WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/browser-streamer/ cmd/browser-streamer/
+RUN CGO_ENABLED=0 go build -o /browser-streamer ./cmd/browser-streamer/
 
 FROM debian:bookworm-slim
 
@@ -31,20 +40,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     && rm -rf /var/lib/apt/lists/*
 
-# Headed mode support: Xvfb (virtual display) + x11vnc + noVNC
+# Headed mode: Xvfb (virtual display) for Chromium to render into.
+# No VNC/noVNC — streaming is handled by browser-streamer via CDP screencast.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     xvfb \
-    x11vnc \
-    novnc \
-    websockify \
     && rm -rf /var/lib/apt/lists/*
 
-COPY entrypoint.sh /entrypoint.sh
+# Copy the browser-streamer binary
+COPY --from=builder /browser-streamer /usr/local/bin/browser-streamer
+
+COPY internal/sandbox/docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
 # CDP port
 EXPOSE 9222
-# noVNC port (headed mode)
+# Browser streamer WebSocket port
 EXPOSE 6080
 
 ENTRYPOINT ["/entrypoint.sh"]

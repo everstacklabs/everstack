@@ -1,14 +1,20 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
-import { X, ChevronUp, ChevronDown, Search, ChevronRight, Loader2, BookOpen, Sparkles } from 'lucide-react'
+import { X, ChevronUp, ChevronDown, Search, ChevronRight, Loader2, BookOpen, Sparkles, Trash2 } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
-import { useCreateAgent, useUpdateAgent } from '@/hooks/deployments/use-agents'
+import { useCreateAgent, useUpdateAgent, useAgents, useAgentLinks, useCreateAgentLink, useDeleteAgentLink } from '@/hooks/deployments/use-agents'
 import { useFunctions } from '@/hooks/deployments/use-functions'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { useGitHubInstallations, useGitHubRepositories, useGitHubBranches } from '@/hooks/integrations/use-github'
 import { useCollections } from '@/hooks/deployments/use-memory'
-import { AgentMode, TaskPermissionMode, type AgentDefinition } from '@/server/agents'
+import { AgentMode, TaskPermissionMode, AgentLifecycleMode, AgentLinkType, type AgentDefinition } from '@/server/agents'
+import { useSandboxTemplates, useSandboxInstances } from '@/hooks/deployments/use-sandbox'
+import type { SandboxTemplate } from '@/server/sandbox'
+import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
+import { useLicenseStatus } from '@/hooks/license/use-license-status'
+import { Iconify } from '@everstack/ui/icons'
 import { getApiBaseUrl } from '@/lib/api-url'
+import { ConfigureProviderSheet } from '@/components/providers'
 
 const {
     Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody,
@@ -40,6 +46,52 @@ const AGENT_COLORS = [
     { hex: '#ec4899', label: 'Pink' },
     { hex: '#f43f5e', label: 'Rose' },
 ] as const
+
+// ─── Sandbox templates (fallback when API unavailable) ─────────────
+const FALLBACK_TEMPLATES: SandboxTemplate[] = [
+    { id: 'tpl_node', name: 'Node.js', slug: 'node', description: 'JavaScript/TypeScript runtime', icon: 'simple-icons:nodedotjs', iconColor: '#5FA04E', image: 'everstacklabs/sandbox:base', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/trooper' },
+    { id: 'tpl_deno', name: 'Deno', slug: 'deno', description: 'Secure TypeScript runtime', icon: 'simple-icons:deno', iconColor: '#70FFAF', image: 'everstacklabs/sandbox:base', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/trooper' },
+    { id: 'tpl_python', name: 'Python', slug: 'python', description: 'Python 3 with pip', icon: 'simple-icons:python', iconColor: '#3776AB', image: 'everstacklabs/sandbox:base', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/trooper' },
+    { id: 'tpl_rust', name: 'Rust', slug: 'rust', description: 'Rust with cargo', icon: 'simple-icons:rust', iconColor: '#DEA584', image: 'everstacklabs/sandbox:base', cpuLimit: 2, memoryMb: 1024, diskMb: 2048, timeoutSeconds: 600, networkMode: 'whitelist', workDir: '/trooper' },
+    { id: 'tpl_go', name: 'Go', slug: 'go', description: 'Go with modules', icon: 'simple-icons:go', iconColor: '#00ADD8', image: 'everstacklabs/sandbox:base', cpuLimit: 2, memoryMb: 1024, diskMb: 2048, timeoutSeconds: 600, networkMode: 'whitelist', workDir: '/trooper' },
+    { id: 'tpl_ubuntu', name: 'Ubuntu', slug: 'ubuntu', description: 'General-purpose Linux', icon: 'simple-icons:ubuntu', iconColor: '#E95420', image: 'everstacklabs/sandbox:base', cpuLimit: 1, memoryMb: 512, diskMb: 1024, timeoutSeconds: 300, networkMode: 'whitelist', workDir: '/trooper' },
+]
+
+const CUSTOM_TEMPLATE_OPTION = {
+    id: 'custom', name: 'Custom', slug: 'custom', description: 'Use any Docker image',
+    icon: 'heroicons:cube-transparent', iconColor: '#a78bfa', image: '',
+} as const
+
+// ─── Machine profiles ──────────────────────────────────────────────
+interface MachineProfile {
+    id: string
+    label: string
+    cpu: number
+    memoryMb: number
+    diskMb: number
+}
+
+
+function matchMachineProfile(cpu: number, memoryMb: number, diskMb: number): string {
+    const match = MACHINE_PROFILES.find(
+        (p) => p.cpu === cpu && p.memoryMb === memoryMb && p.diskMb === diskMb,
+    )
+    return match?.id ?? 'custom'
+}
+
+function matchTemplateSlug(image: string, templates: SandboxTemplate[]): string {
+    if (!image) return 'custom'
+    const match = templates.find((t) => t.image === image)
+    return match?.slug ?? 'custom'
+}
+
+function formatCost(amount: number): string {
+    const decimals = Math.abs(amount) >= 1 ? 2 : 4
+    return new Intl.NumberFormat('en-US', {
+        style: 'currency', currency: 'USD',
+        minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+    }).format(amount)
+}
 
 type AgentModeValue = 'primary' | 'subagent'
 type TaskPermissionValue = 'ask' | 'always' | 'deny'
@@ -94,6 +146,8 @@ interface AgentFormProps {
     open: boolean
     onOpenChange: (open: boolean) => void
     agent?: AgentDefinition | null
+    activeTab?: string
+    onActiveTabChange?: (tab: string) => void
 }
 
 function parseExistingSpawnConfig(agent?: AgentDefinition | null) {
@@ -203,6 +257,7 @@ function parseExistingSandboxConfig(agent?: AgentDefinition | null) {
                 gitBranch: '',
                 gitInstallationId: 0,
                 persistent: false,
+                linkedSessionId: '',
             }
         }
 
@@ -237,6 +292,9 @@ function parseExistingSandboxConfig(agent?: AgentDefinition | null) {
                 ? Math.trunc(gitInstallationId)
                 : 0,
             persistent: sb.persistent === true,
+            linkedSessionId: typeof sb.linked_session_id === 'string'
+                ? sb.linked_session_id
+                : (typeof sb.linkedSessionId === 'string' ? sb.linkedSessionId : ''),
         }
     } catch {
         return {
@@ -251,7 +309,22 @@ function parseExistingSandboxConfig(agent?: AgentDefinition | null) {
             gitBranch: '',
             gitInstallationId: 0,
             persistent: false,
+            linkedSessionId: '',
         }
+    }
+}
+
+function parseExistingBrowserConfig(agent?: AgentDefinition | null) {
+    try {
+        const cfg = agent?.config as Record<string, any> | undefined
+        const br = cfg?.browser as Record<string, any> | undefined
+        if (!br) return { enabled: false, headless: true }
+        return {
+            enabled: br.enabled === true,
+            headless: br.headless !== false,
+        }
+    } catch {
+        return { enabled: false, headless: true }
     }
 }
 
@@ -332,13 +405,17 @@ function parseGitHubRepo(value: string): { owner: string; repo: string; fullName
     return { owner, repo, fullName: `${owner}/${repo}` }
 }
 
-export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
+export function AgentFormDialog({ open, onOpenChange, agent, activeTab: activeTabProp, onActiveTabChange }: AgentFormProps) {
     const isEditing = !!agent
     const createMutation = useCreateAgent()
     const updateMutation = useUpdateAgent()
     const { data: functions = [] } = useFunctions()
     const { data: gatewayModels = [], isLoading: modelsLoading } = useGatewayModels()
     const { data: gitHubInstallations = [], isLoading: gitHubInstallationsLoading } = useGitHubInstallations()
+
+    // Inline provider connect sheet (shown when no models are configured)
+    const [connectProviderOpen, setConnectProviderOpen] = useState(false)
+    const [connectProviderName, setConnectProviderName] = useState<string | null>(null)
 
     const [name, setName] = useState(agent?.name ?? '')
     const [model, setModel] = useState(agent?.model ?? '')
@@ -354,6 +431,11 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     const [workingDirectory, setWorkingDirectory] = useState(agent?.workingDirectory ?? DEFAULT_WORKING_DIRECTORY)
     const [mentionAlias, setMentionAlias] = useState(agent?.mentionAlias ?? '')
     const [enabled, setEnabled] = useState(agent?.enabled ?? true)
+    const [lifecycleMode, setLifecycleMode] = useState<AgentLifecycleMode>(
+        agent?.lifecycleMode === AgentLifecycleMode.PERSISTENT
+            ? AgentLifecycleMode.PERSISTENT
+            : AgentLifecycleMode.EPHEMERAL,
+    )
     const [selectedTools, setSelectedTools] = useState<string[]>(agent?.tools ?? [])
     const [apiType, setApiType] = useState(parseExistingAPIType(agent))
 
@@ -386,6 +468,13 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     const [digestModel, setDigestModel] = useState(existingDigest.digestModel)
     const [digestMaxBulletinSize, setDigestMaxBulletinSize] = useState(existingDigest.maxBulletinSize)
 
+    // Identity state (persistent agents only)
+    const existingIdentity = (agent as any)?.identity
+    const [soulMd, setSoulMd] = useState(existingIdentity?.soulMd ?? '')
+    const [identityMd, setIdentityMd] = useState(existingIdentity?.identityMd ?? '')
+    const [userMd, setUserMd] = useState(existingIdentity?.userMd ?? '')
+    const [roleMd, setRoleMd] = useState(existingIdentity?.roleMd ?? '')
+
     const existingSandbox = parseExistingSandboxConfig(agent)
     const [sandboxEnabled, setSandboxEnabled] = useState(existingSandbox.enabled)
     const [sandboxImage, setSandboxImage] = useState(existingSandbox.image)
@@ -401,7 +490,37 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     const [sandboxGitInstallationId, setSandboxGitInstallationId] = useState(
         existingSandbox.gitInstallationId > 0 ? String(existingSandbox.gitInstallationId) : '',
     )
-    const [sandboxPersistent, setSandboxPersistent] = useState(existingSandbox.persistent ?? false)
+
+    // Browser automation config
+    const existingBrowser = parseExistingBrowserConfig(agent)
+    const [browserEnabled, setBrowserEnabled] = useState(existingBrowser.enabled)
+    const [browserHeadless, setBrowserHeadless] = useState(existingBrowser.headless)
+
+    // Sandbox mode: 'new' creates a fresh sandbox, 'existing' links to a running one
+    const [sandboxMode, setSandboxMode] = useState<'new' | 'existing'>(
+        existingSandbox.linkedSessionId ? 'existing' : 'new',
+    )
+    const [linkedSessionId, setLinkedSessionId] = useState(existingSandbox.linkedSessionId)
+    const RUNNING_SANDBOX_OPTS = useMemo(() => ({ status: 'running' as const, limit: 100 }), [])
+    const { data: runningSandboxes } = useSandboxInstances(RUNNING_SANDBOX_OPTS)
+
+    // Sandbox template & machine profile state
+    const { data: apiTemplates } = useSandboxTemplates()
+    const sandboxTemplates = apiTemplates && apiTemplates.length > 0 ? apiTemplates : FALLBACK_TEMPLATES
+    const [selectedTemplateSlug, setSelectedTemplateSlug] = useState(() => matchTemplateSlug(existingSandbox.image, sandboxTemplates))
+    const [selectedMachineId, setSelectedMachineId] = useState(() => matchMachineProfile(existingSandbox.cpuLimit, existingSandbox.memoryMb, existingSandbox.diskMb))
+
+    // Pricing
+    const { data: licenseData } = useLicenseStatus()
+    const { data: featuresSection } = useRuntimeConfigSection('features')
+    const tier = licenseData?.license?.tier ?? 'free'
+    const sandboxPricing = useMemo(
+        () => resolveSandboxPricing(featuresSection?.config),
+        [featuresSection?.config],
+    )
+    const computeCost = useMemo(() => {
+        return { perHour, perDay: perHour * 24, perMonth: perHour * 24 * 30 }
+    }, [sandboxCpuLimit, sandboxMemoryMb, sandboxDiskMb, sandboxPricing, tier])
 
     // Memory config state
     const existingMemory = parseExistingMemoryConfig(agent)
@@ -431,11 +550,33 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
     const [customSkillOpen, setCustomSkillOpen] = useState(false)
     const skillsScrollRef = useRef<HTMLDivElement>(null)
 
+    // Agent links (peer communication)
+    const { data: agentLinks = [] } = useAgentLinks(agent?.id ?? '')
+    const PERSISTENT_AGENTS_OPTS = useMemo(() => ({ lifecycleMode: 'persistent' as const }), [])
+    const { data: allAgents = [] } = useAgents(PERSISTENT_AGENTS_OPTS)
+    const createLinkMutation = useCreateAgentLink()
+    const deleteLinkMutation = useDeleteAgentLink()
+    const [peerAgentId, setPeerAgentId] = useState('')
+    const [peerLinkType, setPeerLinkType] = useState<'peer' | 'supervisor' | 'subordinate'>('peer')
+    const linkTypeToEnum = (t: string) => {
+        if (t === 'supervisor') return AgentLinkType.SUPERVISOR
+        if (t === 'subordinate') return AgentLinkType.SUBORDINATE
+        return AgentLinkType.PEER
+    }
+    // Agents available for linking (exclude self and already-linked agents)
+    const linkedTargetIds = useMemo(() => new Set(agentLinks.map((l) => l.targetId)), [agentLinks])
+    const availablePeerAgents = useMemo(
+        () => allAgents.filter((a) => a.id !== agent?.id && !linkedTargetIds.has(a.id)),
+        [allAgents, agent?.id, linkedTargetIds],
+    )
+
     const existingFallback = parseExistingFallbackConfig(agent)
     const [fallbackEnabled, setFallbackEnabled] = useState(existingFallback.enabled)
     const [fallbackModels, setFallbackModels] = useState<string[]>(existingFallback.models)
     const [fallbackModelToAdd, setFallbackModelToAdd] = useState('')
-    const [activeTab, setActiveTab] = useState('basics')
+    const [activeTabLocal, setActiveTabLocal] = useState('basics')
+    const activeTab = activeTabProp ?? activeTabLocal
+    const setActiveTab = onActiveTabChange ?? setActiveTabLocal
     const [gitRepoSearch, setGitRepoSearch] = useState('')
     // Determine if the selected model is from an OpenAI provider
     const isOpenAIModel = useMemo(() => {
@@ -445,6 +586,15 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         )
         return openaiGroup?.models.includes(model) ?? false
     }, [model, gatewayModels])
+
+    // Auto-reset API type when switching away from OpenAI models.
+    // The Responses API is OpenAI-specific; leaving it set for non-OpenAI
+    // models would route calls to OpenAI's endpoint and fail.
+    useEffect(() => {
+        if (!isOpenAIModel && apiType === 'responses') {
+            setApiType('chat_completions')
+        }
+    }, [isOpenAIModel, apiType])
 
     // Available fallback models (exclude the primary model)
     const availableFallbackModels = useMemo(() => {
@@ -468,11 +618,12 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         Number.isFinite(selectedGitInstallationId) ? selectedGitInstallationId : 0,
         repoQueryOptions,
     )
+    const BRANCH_OPTS = useMemo(() => ({ page: 1, perPage: 100 }), [])
     const { data: gitHubBranches = [], isLoading: gitHubBranchesLoading } = useGitHubBranches(
         Number.isFinite(selectedGitInstallationId) ? selectedGitInstallationId : 0,
         parsedSandboxRepo?.owner ?? '',
         parsedSandboxRepo?.repo ?? '',
-        { page: 1, perPage: 100 },
+        BRANCH_OPTS,
     )
     const gitHubRepos = gitHubReposData?.repositories ?? []
     const selectedRepoIsInList = useMemo(
@@ -505,6 +656,11 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         setWorkingDirectory(agent?.workingDirectory ?? DEFAULT_WORKING_DIRECTORY)
         setMentionAlias(agent?.mentionAlias ?? '')
         setEnabled(agent?.enabled ?? true)
+        setLifecycleMode(
+            agent?.lifecycleMode === AgentLifecycleMode.PERSISTENT
+                ? AgentLifecycleMode.PERSISTENT
+                : AgentLifecycleMode.EPHEMERAL,
+        )
         setSelectedTools(agent?.tools ?? [])
         setApiType(parseExistingAPIType(agent))
 
@@ -545,13 +701,20 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         setSandboxGitRepoUrl(sb.gitRepoUrl)
         setSandboxGitBranch(sb.gitBranch)
         setSandboxGitInstallationId(sb.gitInstallationId > 0 ? String(sb.gitInstallationId) : '')
-        setSandboxPersistent(sb.persistent ?? false)
+        setSelectedTemplateSlug(matchTemplateSlug(sb.image, sandboxTemplates))
+        setSelectedMachineId(matchMachineProfile(sb.cpuLimit, sb.memoryMb, sb.diskMb))
 
         setFallbackEnabled(fallback.enabled)
         setFallbackModels(fallback.models)
         setFallbackModelToAdd('')
         setActiveTab('basics')
         setGitRepoSearch('')
+
+        const identity = (agent as any)?.identity
+        setSoulMd(identity?.soulMd ?? '')
+        setIdentityMd(identity?.identityMd ?? '')
+        setUserMd(identity?.userMd ?? '')
+        setRoleMd(identity?.roleMd ?? '')
 
         setSkills(parseExistingSkillsConfig(agent))
         setSkillSpecInput('')
@@ -672,63 +835,107 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
         }
 
         if (sandboxEnabled) {
-            const gitRepoUrl = sandboxGitRepoUrl.trim()
-            const gitBranch = sandboxGitBranch.trim()
-            const gitInstallationId = Number(sandboxGitInstallationId)
+            if (sandboxMode === 'existing' && linkedSessionId) {
+                // Link to existing sandbox — minimal config
+                const existingSandboxConfig =
+                    config.sandbox && typeof config.sandbox === 'object'
+                        ? (config.sandbox as Record<string, any>)
+                        : {}
 
-            if (gitRepoUrl && (!Number.isFinite(gitInstallationId) || gitInstallationId <= 0)) {
-                toast.error('GitHub installation is required when a repository is set')
-                return
-            }
-            if (!gitRepoUrl && gitBranch) {
-                toast.error('Repository is required when a git branch is set')
-                return
-            }
-
-            const existingSandboxConfig =
-                config.sandbox && typeof config.sandbox === 'object'
-                    ? (config.sandbox as Record<string, any>)
-                    : {}
-
-            config.sandbox = {
-                ...existingSandboxConfig,
-                enabled: true,
-                image: sandboxImage || undefined,
-                cpu_limit: sandboxCpuLimit,
-                memory_mb: sandboxMemoryMb,
-                disk_mb: sandboxDiskMb,
-                timeout_seconds: sandboxTimeoutSeconds,
-                network_mode: sandboxNetworkMode,
-                persistent: sandboxPersistent,
-                ...(sandboxNetworkMode === 'whitelist' && sandboxAllowedHosts.length > 0
-                    ? { allowed_hosts: sandboxAllowedHosts }
-                    : {}),
-            }
-
-            if (gitRepoUrl) {
-                config.sandbox.git_repo_url = gitRepoUrl
-            } else {
+                config.sandbox = {
+                    ...existingSandboxConfig,
+                    enabled: true,
+                    linked_session_id: linkedSessionId,
+                    persistent: lifecycleMode === AgentLifecycleMode.PERSISTENT,
+                }
+                // Remove fields that don't apply when linking
+                delete config.sandbox.image
+                delete config.sandbox.cpu_limit
+                delete config.sandbox.memory_mb
+                delete config.sandbox.disk_mb
+                delete config.sandbox.timeout_seconds
+                delete config.sandbox.network_mode
+                delete config.sandbox.allowed_hosts
                 delete config.sandbox.git_repo_url
-            }
-
-            if (gitBranch) {
-                config.sandbox.git_branch = gitBranch
-            } else {
                 delete config.sandbox.git_branch
-            }
-
-            if (Number.isFinite(gitInstallationId) && gitInstallationId > 0) {
-                config.sandbox.git_installation_id = Math.trunc(gitInstallationId)
-            } else {
                 delete config.sandbox.git_installation_id
+            } else {
+                const gitRepoUrl = sandboxGitRepoUrl.trim()
+                const gitBranch = sandboxGitBranch.trim()
+                const gitInstallationId = Number(sandboxGitInstallationId)
+
+                if (gitRepoUrl && (!Number.isFinite(gitInstallationId) || gitInstallationId <= 0)) {
+                    toast.error('GitHub installation is required when a repository is set')
+                    return
+                }
+                if (!gitRepoUrl && gitBranch) {
+                    toast.error('Repository is required when a git branch is set')
+                    return
+                }
+
+                const existingSandboxConfig =
+                    config.sandbox && typeof config.sandbox === 'object'
+                        ? (config.sandbox as Record<string, any>)
+                        : {}
+
+                const persistentImage = 'everstacklabs/sandbox:base'
+                config.sandbox = {
+                    ...existingSandboxConfig,
+                    enabled: true,
+                    image: lifecycleMode === AgentLifecycleMode.PERSISTENT ? persistentImage : (sandboxImage || undefined),
+                    cpu_limit: sandboxCpuLimit,
+                    memory_mb: sandboxMemoryMb,
+                    disk_mb: sandboxDiskMb,
+                    timeout_seconds: sandboxTimeoutSeconds,
+                    network_mode: sandboxNetworkMode,
+                    persistent: lifecycleMode === AgentLifecycleMode.PERSISTENT,
+                    ...(sandboxNetworkMode === 'whitelist' && sandboxAllowedHosts.length > 0
+                        ? { allowed_hosts: sandboxAllowedHosts }
+                        : {}),
+                }
+                // Clear linked_session_id when creating new
+                delete config.sandbox.linked_session_id
+
+                if (gitRepoUrl) {
+                    config.sandbox.git_repo_url = gitRepoUrl
+                } else {
+                    delete config.sandbox.git_repo_url
+                }
+
+                if (gitBranch) {
+                    config.sandbox.git_branch = gitBranch
+                } else {
+                    delete config.sandbox.git_branch
+                }
+
+                if (Number.isFinite(gitInstallationId) && gitInstallationId > 0) {
+                    config.sandbox.git_installation_id = Math.trunc(gitInstallationId)
+                } else {
+                    delete config.sandbox.git_installation_id
+                }
             }
         } else {
             delete config.sandbox
         }
 
+        // Browser automation config (nested under top-level "browser" key)
+        if (sandboxEnabled && browserEnabled) {
+            config.browser = {
+                enabled: true,
+                headless: browserHeadless,
+            }
+        } else {
+            delete config.browser
+        }
+
+        const identityPayload = lifecycleMode === AgentLifecycleMode.PERSISTENT
+            && (soulMd.trim() || identityMd.trim() || userMd.trim() || roleMd.trim())
+            ? { soulMd: soulMd.trim(), identityMd: identityMd.trim(), userMd: userMd.trim(), roleMd: roleMd.trim() }
+            : undefined
+
         try {
             if (isEditing && agent) {
-                await updateMutation.mutateAsync({
+                const updateParams: Parameters<typeof updateMutation.mutateAsync>[0] = {
                     id: agent.id,
                     name,
                     model,
@@ -746,10 +953,37 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
                     workingDirectory: workingDirectoryValue,
                     mentionAlias: mentionAliasValue,
                     enabled,
-                })
+                    lifecycleMode,
+                    identity: identityPayload,
+                }
+
+                // Send sandboxConfig so the backend can auto-provision if
+                // a sandbox is being added to a persistent agent for the first time.
+                if (sandboxEnabled && lifecycleMode === AgentLifecycleMode.PERSISTENT) {
+                    if (sandboxMode === 'existing' && linkedSessionId) {
+                        updateParams.sandboxConfig = { linkedSessionId }
+                    } else {
+                        updateParams.sandboxConfig = {
+                            image: lifecycleMode === AgentLifecycleMode.PERSISTENT ? 'everstacklabs/sandbox:base' : (sandboxImage || undefined),
+                            cpuLimit: sandboxCpuLimit,
+                            memoryMb: sandboxMemoryMb,
+                            diskMb: sandboxDiskMb,
+                            timeoutSeconds: sandboxTimeoutSeconds,
+                            networkMode: sandboxNetworkMode,
+                            ...(sandboxNetworkMode === 'whitelist' && sandboxAllowedHosts.length > 0
+                                ? { allowedHosts: sandboxAllowedHosts }
+                                : {}),
+                            sshEnabled: false,
+                            gitRepoUrl: sandboxGitRepoUrl.trim() || undefined,
+                            gitBranch: sandboxGitBranch.trim() || undefined,
+                        }
+                    }
+                }
+
+                await updateMutation.mutateAsync(updateParams)
                 toast.success('Agent updated')
             } else {
-                await createMutation.mutateAsync({
+                const createParams: Parameters<typeof createMutation.mutateAsync>[0] = {
                     name,
                     model,
                     description,
@@ -765,7 +999,35 @@ export function AgentFormDialog({ open, onOpenChange, agent }: AgentFormProps) {
                     color: color.trim() || undefined,
                     workingDirectory: workingDirectoryValue,
                     mentionAlias: mentionAliasValue,
-                })
+                    lifecycleMode,
+                }
+
+                // When sandbox is enabled and lifecycle is persistent, send
+                // sandboxConfig + autoProvision so the backend provisions
+                // the sandbox immediately after creation.
+                if (sandboxEnabled && lifecycleMode === AgentLifecycleMode.PERSISTENT) {
+                    if (sandboxMode === 'existing' && linkedSessionId) {
+                        createParams.sandboxConfig = { linkedSessionId }
+                    } else {
+                        createParams.sandboxConfig = {
+                            image: sandboxImage || undefined,
+                            cpuLimit: sandboxCpuLimit,
+                            memoryMb: sandboxMemoryMb,
+                            diskMb: sandboxDiskMb,
+                            timeoutSeconds: sandboxTimeoutSeconds,
+                            networkMode: sandboxNetworkMode,
+                            ...(sandboxNetworkMode === 'whitelist' && sandboxAllowedHosts.length > 0
+                                ? { allowedHosts: sandboxAllowedHosts }
+                                : {}),
+                            sshEnabled: false,
+                            gitRepoUrl: sandboxGitRepoUrl.trim() || undefined,
+                            gitBranch: sandboxGitBranch.trim() || undefined,
+                        }
+                    }
+                    createParams.autoProvision = true
+                }
+
+                await createMutation.mutateAsync(createParams)
                 toast.success('Agent created')
             }
             onOpenChange(false)

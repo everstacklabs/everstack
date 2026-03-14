@@ -212,7 +212,7 @@ func (h *WorkflowMetricsHandler) queryStepMetrics(ctx context.Context, workflowI
 			t.NodeName,
 			t.ObservationType,
 			toInt64(t.Duration) as Duration,
-			toFloat64OrZero(t.SpanAttributes['cost.estimated_usd']) as cost,
+			greatest(toFloat64OrZero(t.SpanAttributes['cost.estimated_usd']), toFloat64OrZero(t.SpanAttributes['llm.cost.total'])) as cost,
 			toInt64OrZero(t.SpanAttributes['llm.usage.total_tokens']) as tokens,
 			t.StatusCode
 		FROM otel_workflow_metadata wm

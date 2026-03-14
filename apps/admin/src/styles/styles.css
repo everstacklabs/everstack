@@ -242,23 +242,314 @@ code {
     display: none !important;
   }
 
-  /* Streaming cursor blink for agent chat — only one cursor on the very last element */
-  .streaming-cursor > p:last-child::after,
-  .streaming-cursor > ul:last-child > li:last-child::after,
-  .streaming-cursor > ol:last-child > li:last-child::after,
-  .streaming-cursor > pre:last-child code::after {
+  /* ── Streaming markdown engine ─────────────────────────────────────────── */
+
+  /* Block-level element entrance animation */
+  @keyframes sd-slideIn {
+    from { opacity: 0; transform: translateY(3px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .sd-prose [data-sd-new] {
+    animation: sd-slideIn 120ms ease-out both;
+  }
+
+  /* Streaming cursor — clean thin caret on the last text node */
+  .streaming-cursor > *:last-child::after,
+  .streaming-cursor > *:last-child > *:last-child::after {
     content: '';
     display: inline-block;
     width: 1.5px;
-    height: 1.1em;
+    height: 1em;
     vertical-align: text-bottom;
     margin-left: 1px;
-    background-color: var(--color-brand-secondary-400);
-    animation: cursor-blink 1s steps(2) infinite;
+    background: var(--color-brand-secondary-400);
+    border-radius: 1px;
+    animation: sd-cursor-pulse 0.8s ease-in-out infinite;
+  }
+  /* Prevent double-cursors — only the deepest last-child shows one */
+  .streaming-cursor > *:last-child::after {
+    content: none;
+  }
+  .streaming-cursor > *:last-child > *:last-child::after {
+    content: '';
+  }
+  /* Fallback for top-level <p> with no nesting */
+  .streaming-cursor > p:last-child::after {
+    content: '';
   }
 
-  @keyframes cursor-blink {
+  @keyframes sd-cursor-pulse {
     0%, 100% { opacity: 1; }
-    50% { opacity: 0; }
+    50% { opacity: 0.3; }
+  }
+
+  /* ── sd-prose: streaming HTML typography ──────────────────────────────── */
+
+  .sd-prose {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-size: 14px;
+    line-height: 1.6;
+    letter-spacing: -0.006em;
+    color: oklch(1 0 0 / 0.88);
+    word-break: break-word;
+    overflow-wrap: break-word;
+  }
+
+  .sd-prose > *:first-child { margin-top: 0; }
+  .sd-prose > *:last-child  { margin-bottom: 0; }
+
+  .sd-prose p {
+    margin: 0.5em 0;
+    line-height: 1.6;
+  }
+
+  .sd-prose strong {
+    color: oklch(1 0 0 / 0.95);
+    font-weight: 600;
+  }
+
+  .sd-prose em {
+    color: oklch(1 0 0 / 0.78);
+  }
+
+  /* Headings — tight tracking, clear hierarchy */
+  .sd-prose h1 {
+    font-size: 1.5em;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    color: oklch(1 0 0);
+    margin: 1.25em 0 0.4em;
+    line-height: 1.3;
+  }
+  .sd-prose h2 {
+    font-size: 1.25em;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    color: oklch(1 0 0);
+    margin: 1.1em 0 0.35em;
+    line-height: 1.35;
+  }
+  .sd-prose h3 {
+    font-size: 1.1em;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: oklch(1 0 0 / 0.95);
+    margin: 1em 0 0.25em;
+    line-height: 1.4;
+  }
+  .sd-prose h4 {
+    font-size: 1em;
+    font-weight: 600;
+    color: oklch(1 0 0 / 0.9);
+    margin: 0.85em 0 0.2em;
+    line-height: 1.45;
+  }
+  .sd-prose h1:first-child,
+  .sd-prose h2:first-child,
+  .sd-prose h3:first-child,
+  .sd-prose h4:first-child { margin-top: 0; }
+
+  /* Lists */
+  .sd-prose ul {
+    margin: 0.5em 0;
+    padding-left: 1.5em;
+    list-style-type: disc;
+  }
+  .sd-prose ol {
+    margin: 0.5em 0;
+    padding-left: 1.5em;
+    list-style-type: decimal;
+  }
+  .sd-prose li {
+    color: oklch(1 0 0 / 0.88);
+    line-height: 1.6;
+    padding: 0.1em 0;
+  }
+  .sd-prose li::marker {
+    color: oklch(1 0 0 / 0.3);
+  }
+  .sd-prose ol > li::marker {
+    color: oklch(1 0 0 / 0.45);
+    font-size: 0.9em;
+  }
+  .sd-prose li > p {
+    margin: 0;
+  }
+  .sd-prose li > ul,
+  .sd-prose li > ol {
+    margin: 0.15em 0;
+  }
+
+  /* Inline code */
+  .sd-prose code {
+    background: oklch(0.2 0.01 260 / 0.5);
+    color: var(--color-brand-secondary-300);
+    border-radius: 5px;
+    padding: 1.5px 6px;
+    font-size: 0.88em;
+    font-weight: 500;
+    font-family: ui-monospace, 'SF Mono', 'Cascadia Code', 'Fira Code', Menlo, monospace;
+  }
+
+  /* Fenced code blocks */
+  .sd-prose pre {
+    margin: 0.75em 0;
+    padding: 0.85em 1em;
+    background: oklch(0.08 0.005 260 / 0.8);
+    border: 1px solid oklch(0.3 0.01 260 / 0.5);
+    border-radius: 10px;
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.65;
+  }
+  .sd-prose pre code {
+    background: none;
+    padding: 0;
+    border-radius: 0;
+    font-size: inherit;
+    font-weight: normal;
+    color: oklch(1 0 0 / 0.82);
+  }
+
+  /* Links */
+  .sd-prose a {
+    color: var(--color-brand-secondary-400);
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    text-decoration-color: oklch(0.7 0.15 260 / 0.3);
+    transition: text-decoration-color 0.15s;
+  }
+  .sd-prose a:hover {
+    text-decoration-color: oklch(0.7 0.15 260 / 0.6);
+  }
+
+  /* Blockquotes */
+  .sd-prose blockquote {
+    margin: 0.6em 0;
+    padding-left: 1em;
+    border-left: 3px solid oklch(0.5 0.12 260 / 0.3);
+    color: oklch(1 0 0 / 0.65);
+    font-style: italic;
+  }
+  .sd-prose blockquote p {
+    margin: 0.2em 0;
+  }
+
+  /* Tables */
+  .sd-prose table {
+    width: 100%;
+    margin: 0.75em 0;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  .sd-prose thead {
+    background: oklch(0.15 0.005 260 / 0.5);
+  }
+  .sd-prose th {
+    padding: 0.5em 0.9em;
+    text-align: left;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: oklch(1 0 0 / 0.6);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    border-bottom: 1px solid oklch(0.3 0.01 260 / 0.4);
+  }
+  .sd-prose td {
+    padding: 0.5em 0.9em;
+    color: oklch(1 0 0 / 0.75);
+    border-bottom: 1px solid oklch(0.3 0.01 260 / 0.25);
+  }
+  .sd-prose tr:hover td {
+    background: oklch(0.2 0.005 260 / 0.15);
+  }
+
+  /* Horizontal rule */
+  .sd-prose hr {
+    margin: 1.25em 0;
+    border: none;
+    border-top: 1px solid oklch(0.3 0.01 260 / 0.25);
+  }
+
+  /* Images */
+  .sd-prose img {
+    border-radius: 10px;
+    border: 1px solid oklch(0.3 0.01 260 / 0.5);
+    max-width: 100%;
+  }
+
+  /* Strikethrough */
+  .sd-prose del {
+    color: oklch(1 0 0 / 0.4);
+  }
+
+  /* ── Compact variant overrides ─────────────────────────────────── */
+  .sd-prose.sd-compact {
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+  .sd-prose.sd-compact p { margin: 0.25em 0; }
+  .sd-prose.sd-compact h1 { margin-top: 0.8em; margin-bottom: 0.3em; padding-bottom: 0.25em; border-bottom: 1px solid oklch(0.3 0.01 260 / 0.25); }
+  .sd-prose.sd-compact h2 { margin-top: 0.7em; margin-bottom: 0.25em; padding-bottom: 0.15em; border-bottom: 1px solid oklch(0.3 0.01 260 / 0.15); }
+  .sd-prose.sd-compact h3 { margin-top: 0.5em; }
+  .sd-prose.sd-compact ul,
+  .sd-prose.sd-compact ol { margin: 0.25em 0; }
+  .sd-prose.sd-compact li { padding: 0; }
+  .sd-prose.sd-compact blockquote { margin: 0.35em 0; color: oklch(1 0 0 / 0.55); }
+
+  /* ── Decorated code block ──────────────────────────────────────── */
+  .sd-code-block {
+    margin: 0.75em 0;
+    border-radius: 10px;
+    border: 1px solid oklch(0.3 0.01 260 / 0.5);
+    overflow: hidden;
+  }
+
+  .sd-code-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.4em 1em;
+    background: oklch(0.12 0.005 260 / 0.8);
+    border-bottom: 1px solid oklch(0.3 0.01 260 / 0.35);
+  }
+
+  .sd-code-lang {
+    font-size: 11px;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    color: oklch(1 0 0 / 0.35);
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+
+  .sd-code-copy {
+    opacity: 0;
+    padding: 0.25em 0.4em;
+    border-radius: 5px;
+    color: oklch(1 0 0 / 0.4);
+    cursor: pointer;
+    transition: opacity 0.15s, color 0.15s, background 0.15s;
+    background: none;
+    border: none;
+  }
+  .sd-code-block:hover .sd-code-copy { opacity: 1; }
+  .sd-code-copy:hover { color: oklch(1 0 0 / 0.7); background: oklch(1 0 0 / 0.06); }
+  .sd-code-copied { color: oklch(0.7 0.2 150) !important; }
+
+  .sd-code-block pre {
+    margin: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: oklch(0.08 0.005 260 / 0.8) !important;
+  }
+
+  /* Shiki-highlighted code — transparent backgrounds */
+  .sd-code-block pre code .shiki,
+  .sd-code-block pre code [style*="background-color"] {
+    background-color: transparent !important;
   }
 }

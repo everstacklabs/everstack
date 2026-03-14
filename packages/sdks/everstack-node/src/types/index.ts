@@ -48,14 +48,18 @@ export type {
     AllModels,
     AnthropicModel,
     CohereModel,
+    DeepseekModel,
     GoogleModel,
     HuggingfaceModel,
+    MinimaxModel,
     MistralModel,
     Model,
     ModelMetadata,
     ModelsListResponse,
+    MoonshotModel,
     OpenaiModel,
     OpenrouterModel,
+    QwenModel,
     Provider,
 } from "./models.js";
 

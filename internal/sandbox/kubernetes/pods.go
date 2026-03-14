@@ -194,9 +194,9 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 		if cdpPort == 0 {
 			cdpPort = 9222
 		}
-		vncPort := sc.VNCPort
-		if vncPort == 0 {
-			vncPort = 6080
+		streamPort := sc.StreamPort
+		if streamPort == 0 {
+			streamPort = 6080
 		}
 		headless := "true"
 		if !sc.Headless {
@@ -218,7 +218,7 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 			Env: []corev1.EnvVar{
 				{Name: "BROWSER_HEADLESS", Value: headless},
 				{Name: "BROWSER_CDP_PORT", Value: fmt.Sprintf("%d", cdpPort)},
-				{Name: "BROWSER_VNC_PORT", Value: fmt.Sprintf("%d", vncPort)},
+				{Name: "BROWSER_STREAM_PORT", Value: fmt.Sprintf("%d", streamPort)},
 				{Name: "HOME", Value: "/tmp/browser-home"},
 			},
 			Resources: corev1.ResourceRequirements{

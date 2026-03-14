@@ -18,6 +18,7 @@ export const env = createEnv({
     VITE_CONNECT_BASE_PATH: z.string().optional(),
     VITE_API_KEY: z.string().optional(),
     VITE_CLOUD_URL: z.string().url().optional(),
+    VITE_EVS_DEV_MODE: z.string().optional(),
   },
 
   /**
