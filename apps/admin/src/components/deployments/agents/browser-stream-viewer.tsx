@@ -3,6 +3,8 @@ import { getApiBaseUrl } from '@/lib/api-url'
 
 interface BrowserStreamViewerProps {
   sessionId: string
+  /** Base64-encoded JPEG screenshot from browser.screenshot events — displayed as fallback when stream isn't delivering frames. */
+  screenshotBase64?: string | null
 }
 
 /**
@@ -12,15 +14,20 @@ interface BrowserStreamViewerProps {
  *   Canvas <- binary JPEG frames <- WebSocket <- Go backend relay <- sidecar streamer <- CDP screencast
  *   Canvas -> JSON input events -> WebSocket -> Go backend relay -> sidecar streamer -> CDP Input.dispatch*
  *
+ * Fallback: When the WebSocket stream isn't delivering frames, displays the latest
+ * screenshot from browser.screenshot events (sent as base64 via SSE).
+ *
  * The WebSocket endpoint is /v1/sandbox/{sessionId}/browser/stream
  */
-export function BrowserStreamViewer({ sessionId }: BrowserStreamViewerProps) {
+export function BrowserStreamViewer({ sessionId, screenshotBase64 }: BrowserStreamViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const [status, setStatus] = useState<'connecting' | 'connected' | 'error'>('connecting')
   const [statusMsg, setStatusMsg] = useState('Connecting...')
   const [frameCount, setFrameCount] = useState(0)
   const frameCountRef = useRef(0)
+  const lastFrameAtRef = useRef(0) // timestamp of last received frame
+  const [streamStale, setStreamStale] = useState(false) // true if no frames for 3+ seconds
 
   // Build WebSocket URL from the API base
   const wsUrl = useCallback(() => {
@@ -51,6 +58,8 @@ export function BrowserStreamViewer({ sessionId }: BrowserStreamViewerProps) {
       ctx.drawImage(img, 0, 0)
       URL.revokeObjectURL(url)
       frameCountRef.current++
+      lastFrameAtRef.current = Date.now()
+      setStreamStale(false)
       // Update React state every 10 frames to avoid excessive renders
       if (frameCountRef.current <= 1 || frameCountRef.current % 10 === 0) {
         setFrameCount(frameCountRef.current)
@@ -213,12 +222,34 @@ export function BrowserStreamViewer({ sessionId }: BrowserStreamViewerProps) {
     }
   }, [wsUrl, renderFrame])
 
-  const showOverlay = status !== 'connected' || frameCount === 0
+  // Detect stale stream — if connected but no frames for 3+ seconds, show fallback
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (lastFrameAtRef.current > 0 && Date.now() - lastFrameAtRef.current > 3000) {
+        setStreamStale(true)
+      }
+    }, 1000)
+    return () => clearInterval(interval)
+  }, [])
+
+  const hasStreamFrames = frameCount > 0 && !streamStale
+  const showOverlay = status !== 'connected' || !hasStreamFrames
+  // Show screenshot fallback when stream isn't delivering frames or went stale
+  const showScreenshotFallback = !hasStreamFrames && screenshotBase64
 
   return (
     <div className="relative bg-black w-full h-full">
-      {/* Connection status overlay — always visible until first frame renders */}
-      {showOverlay && (
+      {/* Screenshot fallback — displayed when WebSocket stream isn't delivering frames */}
+      {showScreenshotFallback && (
+        <img
+          src={`data:image/jpeg;base64,${screenshotBase64}`}
+          alt="Browser screenshot"
+          className="absolute inset-0 w-full h-full object-contain z-[5]"
+        />
+      )}
+
+      {/* Connection status overlay — visible until first stream frame (hidden when screenshot fallback is shown) */}
+      {showOverlay && !showScreenshotFallback && (
         <div className="absolute inset-0 flex items-center justify-center z-10 bg-zinc-900">
           <div className="text-center px-4">
             {status === 'error' ? (
@@ -233,6 +264,13 @@ export function BrowserStreamViewer({ sessionId }: BrowserStreamViewerProps) {
               {sessionId.slice(0, 20)}... | frames: {frameCount}
             </p>
           </div>
+        </div>
+      )}
+
+      {/* Status badge over screenshot fallback */}
+      {showScreenshotFallback && (
+        <div className="absolute top-2 right-2 z-10 bg-black/60 text-[10px] text-zinc-400 px-2 py-0.5 rounded font-mono">
+          {streamStale ? 'stream stale' : status === 'connected' ? 'stream: no frames' : status} | screenshot
         </div>
       )}
 

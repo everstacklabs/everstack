@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
@@ -217,8 +218,14 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 			sr.state.TotalToolCalls = 0
 			sr.state.FinishReason = ""
 
-			// Inject a continuation prompt so the LLM knows to keep going
-			input.UserInput = "Continue working on the task. You were interrupted because you hit the per-turn iteration limit. Pick up where you left off and keep going until the task is complete."
+			// Inject a continuation prompt as a system message so the LLM
+			// knows to keep going without it appearing as a user message
+			// in the session timeline.
+			sr.state.Messages = append(sr.state.Messages, gw.Message{
+				Role:    gw.RoleSystem,
+				Content: []gw.ContentPart{{Type: "text", Text: strPtr("Continue working on the task. You were interrupted because you hit the per-turn iteration limit. Pick up where you left off and keep going until the task is complete.")}},
+			})
+			input.UserInput = ""
 		}
 
 		// Set session-level metrics on the span

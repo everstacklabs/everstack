@@ -316,11 +316,14 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		})
 	}
 
-	// Append current user input
-	state.Messages = append(state.Messages, gw.Message{
-		Role:    gw.RoleUser,
-		Content: []gw.ContentPart{{Type: "text", Text: strPtr(input.UserInput)}},
-	})
+	// Append current user input (skip for auto-continue turns where the
+	// continuation prompt is injected as a system message instead)
+	if input.UserInput != "" {
+		state.Messages = append(state.Messages, gw.Message{
+			Role:    gw.RoleUser,
+			Content: []gw.ContentPart{{Type: "text", Text: strPtr(input.UserInput)}},
+		})
+	}
 
 	state.TurnNumber++
 	state.IterationCount = 0
@@ -341,6 +344,15 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 
 	// Start OTEL turn span
 	turnCtxSpan, turnSpan := telemetry.StartAgentTurnSpan(turnCtx, input.SessionID, int(state.TurnNumber))
+
+	// Set tenant.id, model on turn span for metrics aggregation
+	if input.TenantID != "" {
+		turnSpan.SetAttributes(attribute.String(attrs.TenantID, input.TenantID))
+	}
+	if input.Model != "" {
+		turnSpan.SetAttributes(attribute.String(attrs.ModelRequested, input.Model))
+	}
+
 	defer func() {
 		attrs.SetAgentTurnMetrics(turnSpan,
 			int(state.IterationCount),
@@ -528,6 +540,12 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			}
 		compactDone:
 		}
+
+		// Compact verbose tool results from prior iterations. The LLM has already
+		// seen and acted on these results — keeping the full text wastes context.
+		// We truncate tool result content older than the last 6 messages to a
+		// short prefix, preserving the most recent results in full.
+		compactToolResults(state.Messages, 6)
 
 		// Truncate conversation history to fit within the configured limit.
 		// Always preserves the system prompt (first message) and the most recent
@@ -1934,6 +1952,40 @@ func (l *Loop) executeLLMCall(
 		}
 	}
 	return &chatResp, nil
+}
+
+// compactToolResults truncates verbose tool result content from older messages
+// in-place. Tool results that the LLM has already processed don't need their
+// full text retained — a short prefix is enough for the LLM to recall context.
+// The most recent `keepRecent` messages are left intact.
+//
+// This runs at the top of each iteration, effectively compacting the output of
+// the previous iteration's tool calls before they're sent in the next prompt.
+const toolResultCompactThreshold = 300 // chars — results shorter than this are kept in full
+
+func compactToolResults(messages []gw.Message, keepRecent int) {
+	if len(messages) <= keepRecent {
+		return
+	}
+	cutoff := len(messages) - keepRecent
+	for i := 0; i < cutoff; i++ {
+		msg := &messages[i]
+		if msg.Role != gw.RoleTool || msg.ToolCallID == "" {
+			continue
+		}
+		for j := range msg.Content {
+			if msg.Content[j].Text == nil {
+				continue
+			}
+			text := *msg.Content[j].Text
+			if len(text) <= toolResultCompactThreshold {
+				continue
+			}
+			// Keep the first 200 chars as context + a truncation note
+			truncated := text[:200] + "\n...[truncated — " + fmt.Sprintf("%d", len(text)) + " chars total]"
+			msg.Content[j].Text = &truncated
+		}
+	}
 }
 
 func annotateCacheTrace(ctx context.Context, outcome cacheexec.CacheOutcome, model string) {

@@ -39,7 +39,7 @@ func defaultStr(s, fallback string) string {
 // ─── Agent Lifecycle ──────────────────────────────────────────────────────
 
 func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agentspb.ProvisionAgentRequest]) (*connect.Response[agentspb.ProvisionAgentResponse], error) {
-	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.provision_agent")
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.provision")
 	ctx = spanCtx
 	defer span.End()
 	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)

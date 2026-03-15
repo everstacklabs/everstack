@@ -150,25 +150,34 @@ func (s *Server) openBrowserStreamWebSocket(w http.ResponseWriter, r *http.Reque
 		defer close(done)
 		defer cancel()
 		var frameCount int
+		var totalBytes int64
+		lastLogAt := time.Now()
 		for {
 			msgType, data, err := sidecarConn.Read(ctx)
 			if err != nil {
 				if ctx.Err() == nil {
-					logger.WithFields("error", err.Error(), "frames_relayed", frameCount).
-						Debug("browser_stream: sidecar read error")
+					logger.WithFields("error", err.Error(), "frames_relayed", frameCount, "total_bytes", totalBytes).
+						Warn("browser_stream: sidecar read error (relay dying)")
 				}
-				logger.WithFields("session_id", sessionID, "frames_relayed", frameCount).
+				logger.WithFields("session_id", sessionID, "frames_relayed", frameCount, "total_bytes", totalBytes).
 					Info("browser_stream: relay sidecar→client ended")
 				return
 			}
 			frameCount++
+			totalBytes += int64(len(data))
 			if frameCount == 1 {
 				logger.WithFields("session_id", sessionID, "msg_type", int(msgType), "size", len(data)).
 					Info("browser_stream: first frame received from sidecar")
 			}
+			// Log frame stats every 5 seconds to trace throughput
+			if time.Since(lastLogAt) >= 5*time.Second {
+				logger.WithFields("session_id", sessionID, "frames_relayed", frameCount, "total_bytes", totalBytes, "last_frame_size", len(data)).
+					Info("browser_stream: relay stats")
+				lastLogAt = time.Now()
+			}
 			if writeErr := clientConn.Write(ctx, msgType, data); writeErr != nil {
 				logger.WithFields("session_id", sessionID, "frames_relayed", frameCount, "error", writeErr.Error()).
-					Info("browser_stream: client write failed")
+					Warn("browser_stream: client write failed (relay dying)")
 				return
 			}
 		}
@@ -180,12 +189,18 @@ func (s *Server) openBrowserStreamWebSocket(w http.ResponseWriter, r *http.Reque
 		if err != nil {
 			select {
 			case <-done:
+				logger.WithFields("session_id", sessionID).
+					Info("browser_stream: client read ended (sidecar already closed)")
 				clientConn.Close(websocket.StatusNormalClosure, "stream ended")
 			default:
+				logger.WithFields("session_id", sessionID, "error", err.Error()).
+					Info("browser_stream: client read error")
 			}
 			return
 		}
 		if writeErr := sidecarConn.Write(ctx, msgType, data); writeErr != nil {
+			logger.WithFields("session_id", sessionID, "error", writeErr.Error()).
+				Warn("browser_stream: sidecar write failed for input event")
 			return
 		}
 	}

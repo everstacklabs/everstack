@@ -441,6 +441,7 @@ export function useSessionEvents(sessionId: string, sessionStatus?: number, pers
     const exposedURLs = entry?.exposedURLs ?? persistedExposedURLs
     const browserStreamActive = entry?.browserStreamActive ?? false
     const browserStreamSessionId = entry?.browserStreamSessionId ?? null
+    const browserScreenshotBase64 = entry?.browserScreenshotBase64 ?? null
 
     // Hydrate from IndexedDB, passing persisted turn numbers so stale data is filtered out.
     // Re-runs when persistedTurns changes (e.g. CQRS projection catches up after page load).
@@ -488,5 +489,5 @@ export function useSessionEvents(sessionId: string, sessionStatus?: number, pers
         useAgentSessionStore.getState().discardTurnEvents(sessionId, turnNumber)
     }, [sessionId])
 
-    return { events, isStreaming, startTurn, stopStream, clearEvents, discardTurnEvents, toolResultsCache, exposedURLs, browserStreamActive, browserStreamSessionId, hydrationDone }
+    return { events, isStreaming, startTurn, stopStream, clearEvents, discardTurnEvents, toolResultsCache, exposedURLs, browserStreamActive, browserStreamSessionId, browserScreenshotBase64, hydrationDone }
 }

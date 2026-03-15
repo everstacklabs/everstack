@@ -107,9 +107,10 @@ type streamer struct {
 	browser *rod.Browser
 	page    *rod.Page
 
-	mu        sync.RWMutex
-	clients   map[*websocket.Conn]context.CancelFunc
-	lastFrame []byte // most recent JPEG frame — sent to new clients on connect
+	mu             sync.RWMutex
+	clients        map[*websocket.Conn]context.CancelFunc
+	lastFrame      []byte // most recent JPEG frame — sent to new clients on connect
+	snapshotErrors int    // consecutive snapshot failures (for log throttling)
 }
 
 func newStreamer(cfg config) *streamer {
@@ -244,6 +245,28 @@ func (s *streamer) startScreencast(ctx context.Context) error {
 	// re-inject it and capture a snapshot. Runs every 2s — cheap check.
 	go s.maintainRepaintDriver(ctx)
 
+	// Guaranteed frame delivery: capture a screenshot every 33ms (~30fps).
+	// The screencast + repaint driver should also deliver ~30fps, but if the
+	// screencast listener fails silently (e.g., EachEvent breaks after page
+	// navigation), this ensures clients always see smooth frames.
+	go func() {
+		ticker := time.NewTicker(33 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.mu.RLock()
+				hasClients := len(s.clients) > 0
+				s.mu.RUnlock()
+				if hasClients {
+					s.captureSnapshot()
+				}
+			}
+		}
+	}()
+
 	return nil
 }
 
@@ -336,9 +359,14 @@ func (s *streamer) captureSnapshot() {
 		Quality: &quality,
 	})
 	if err != nil {
-		log.Printf("captureSnapshot: failed: %v", err)
+		// Don't log every failure at 10fps — only log occasionally
+		s.snapshotErrors++
+		if s.snapshotErrors == 1 || s.snapshotErrors%100 == 0 {
+			log.Printf("captureSnapshot: failed (count=%d): %v", s.snapshotErrors, err)
+		}
 		return
 	}
+	s.snapshotErrors = 0
 	// broadcastFrame stores the frame as lastFrame AND sends to all clients
 	s.broadcastFrame(data)
 }

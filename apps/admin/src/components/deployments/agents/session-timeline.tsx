@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
-import { ArrowUp, Paperclip, ImageIcon, ChevronDown, Sparkles, Box, Loader2, AlertTriangle, ExternalLink, MessageCircleQuestion, Clock, Square, Terminal, Globe, GitBranch, X } from 'lucide-react'
+import { ArrowUp, Paperclip, ImageIcon, ChevronDown, Sparkles, Box, Loader2, AlertTriangle, ExternalLink, MessageCircleQuestion, Clock, Square, Terminal, Globe, GitBranch, X, Zap, Search, BrainCircuit, Eye } from 'lucide-react'
 import { AgentMode, SessionStatus, type AgentDefinition, type AgentSession, type AgentSessionTurn } from '@/server/agents'
 import { TurnCard, parseAttachedFiles, AttachedFilesPreview } from './turn-card'
 import { ToolCallCard, SANDBOX_TOOLS, SANDBOX_TOOL_LABELS } from './tool-call-card'
@@ -43,6 +43,19 @@ function envFlag(value: unknown, defaultValue: boolean): boolean {
     if (['1', 'true', 'yes', 'on'].includes(normalized)) return true
     if (['0', 'false', 'no', 'off'].includes(normalized)) return false
     return defaultValue
+}
+
+const REASONING_ICONS = [Sparkles, Zap, Search, BrainCircuit, Eye] as const
+
+function CyclingReasoningIcon({ active }: { active: boolean }) {
+    const [idx, setIdx] = useState(0)
+    useEffect(() => {
+        if (!active) return
+        const id = setInterval(() => setIdx((i) => (i + 1) % REASONING_ICONS.length), 1800)
+        return () => clearInterval(id)
+    }, [active])
+    const Icon = REASONING_ICONS[active ? idx : 0]
+    return <Icon className={`w-3 h-3 transition-opacity duration-300 ${active ? 'animate-pulse' : ''}`} />
 }
 
 const TIMELINE_PHASE_SUMMARY = envFlag(import.meta.env.VITE_AGENT_TIMELINE_PHASE_SUMMARY, true)
@@ -332,7 +345,7 @@ export function SessionTimeline({ session, hideStatusBar }: SessionTimelineProps
     const [pendingMessage, setPendingMessage] = useState<string | null>(null)
     const [queuedMessage, setQueuedMessage] = useState<string | null>(null)
     const [feedbackByTurn, setFeedbackByTurn] = useState<Record<string, 'up' | 'down' | null>>({})
-    const { events, isStreaming, startTurn, stopStream, discardTurnEvents, toolResultsCache, exposedURLs, browserStreamActive, browserStreamSessionId, hydrationDone } = useSessionEvents(session.id, session.status, session.turns)
+    const { events, isStreaming, startTurn, stopStream, discardTurnEvents, toolResultsCache, exposedURLs, browserStreamActive, browserStreamSessionId, browserScreenshotBase64, hydrationDone } = useSessionEvents(session.id, session.status, session.turns)
     const [browserViewerDismissed, setBrowserViewerDismissed] = useState(false)
     const [browserPanelWidth, setBrowserPanelWidth] = useState(480)
     // Reset dismissed state when browser stream becomes active
@@ -982,9 +995,16 @@ export function SessionTimeline({ session, hideStatusBar }: SessionTimelineProps
     // (createEventBatcher) — chunks arrive at ~60fps instead of in bursts.
     const streamingText = useMemo(() => {
         let text = ''
+        let hasText = false
         for (const e of latestTurnEvents) {
+            if (e.type === 'llm.start' && !(e as any).spawnDepth && !(e as any).spawn_depth && hasText) {
+                // New LLM iteration in the tool loop — add spacing so sentences
+                // from separate responses don't run together.
+                text += '\n\n'
+            }
             if (e.type === 'llm.chunk' && !(e as any).spawnDepth && !(e as any).spawn_depth) {
                 text += e.textDelta
+                hasText = true
             }
         }
         return text
@@ -994,6 +1014,7 @@ export function SessionTimeline({ session, hideStatusBar }: SessionTimelineProps
     // This ensures HITL questions appear between the text that came before and after them.
     type TimelineSegment =
         | { kind: 'text'; content: string }
+        | { kind: 'narration'; content: string }
         | { kind: 'hitl-resolved'; inputId: string; question: string; response: string }
         | { kind: 'hitl-cancelled'; inputId: string; question: string; reason: string }
         | { kind: 'hitl-pending'; inputId: string; question: string; options: string[] }
@@ -1634,6 +1655,10 @@ export function SessionTimeline({ session, hideStatusBar }: SessionTimelineProps
         }
 
         for (const e of latestTurnEvents) {
+            if (e.type === 'llm.start' && !(e as any).spawnDepth && !(e as any).spawn_depth) {
+                // New LLM iteration — flush previous text as a separate segment
+                flushText()
+            }
             if (e.type === 'llm.chunk' && !(e as any).spawnDepth && !(e as any).spawn_depth) {
                 currentText += e.textDelta
             } else if (e.type === 'user_input.requested') {
@@ -1651,8 +1676,71 @@ export function SessionTimeline({ session, hideStatusBar }: SessionTimelineProps
         }
         flushText()
 
-        return segments
-    }, [latestTurnEvents, dedupeOptions])
+        // Decide which text segments are narration vs final response.
+        //
+        // During streaming in a tool loop, we can't know if the current text
+        // will be followed by more tool calls, so ALL text is treated as
+        // narration to avoid the jank of text appearing as an assistant
+        // message then jumping into the Reasoning dropdown.
+        //
+        // After streaming ends, the last text segment is promoted to a
+        // real response — unless tool calls came after it (turn ended
+        // mid-loop with no final text).
+        const textSegments = segments.filter((s) => s.kind === 'text')
+        const hasToolCalls = latestTurnEvents.some(
+            (e) => e.type === 'tool_call.start' && !(e as any).spawnDepth && !(e as any).spawn_depth,
+        )
+
+        let lastTextIdx = -1
+        for (let i = segments.length - 1; i >= 0; i--) {
+            if (segments[i].kind === 'text') { lastTextIdx = i; break }
+        }
+
+        // While streaming in a tool loop, all text is narration.
+        // After streaming ends, check if the last text had tool calls after it.
+        let allNarration: boolean
+        if (isStreaming && hasToolCalls) {
+            allNarration = true
+        } else if (textSegments.length === 0) {
+            allNarration = true
+        } else {
+            // Check if tool calls happened after the last text segment
+            const hasToolAfterLastText = lastTextIdx >= 0 && latestTurnEvents.some((e, _i, arr) => {
+                if (e.type !== 'tool_call.start' || (e as any).spawnDepth || (e as any).spawn_depth) return false
+                let llmStartCount = 0
+                for (const prev of arr) {
+                    if (prev === e) break
+                    if (prev.type === 'llm.start' && !(prev as any).spawnDepth && !(prev as any).spawn_depth) {
+                        llmStartCount++
+                    }
+                }
+                return llmStartCount >= textSegments.length
+            })
+            allNarration = !!hasToolAfterLastText
+        }
+
+        // Collect narration parts and build final segment list
+        const narrationParts: string[] = []
+        const result: TimelineSegment[] = []
+        for (let i = 0; i < segments.length; i++) {
+            const isNarration = segments[i].kind === 'text' && (allNarration || i !== lastTextIdx)
+            if (isNarration) {
+                narrationParts.push((segments[i] as { kind: 'text'; content: string }).content)
+            } else {
+                // Insert the grouped narration block right before the final text
+                if (i === lastTextIdx && !allNarration && narrationParts.length > 0) {
+                    result.push({ kind: 'narration', content: narrationParts.join('\n\n') })
+                }
+                result.push(segments[i])
+            }
+        }
+        // All text is narration (no final response yet) — append as single block
+        if (narrationParts.length > 0 && (allNarration || lastTextIdx === -1)) {
+            result.push({ kind: 'narration', content: narrationParts.join('\n\n') })
+        }
+
+        return result
+    }, [latestTurnEvents, dedupeOptions, isStreaming])
 
     const showBrowserPanel = browserStreamActive && !browserViewerDismissed
 
@@ -2103,6 +2191,24 @@ export function SessionTimeline({ session, hideStatusBar }: SessionTimelineProps
 
                                 {/* Chronological timeline segments: text + HITL interleaved in order */}
                                 {timelineSegments.map((seg, segIdx) => {
+                                    if (seg.kind === 'narration') {
+                                        // Intermediate LLM reasoning between tool calls — collapsed plain text
+                                        const isActiveReasoning = isStreaming && !timelineSegments.slice(segIdx + 1).some((s) => s.kind === 'text')
+                                        return (
+                                            <details key={`seg-narration-${segIdx}`} className="min-w-0 group/narration">
+                                                <summary className="flex cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-xs text-white/30 hover:text-white/40 transition-colors select-none list-none [&::-webkit-details-marker]:hidden">
+                                                    <CyclingReasoningIcon active={isActiveReasoning} />
+                                                    <span className={isActiveReasoning ? 'reasoning-shimmer' : ''}>
+                                                        {isActiveReasoning ? 'Reasoning...' : 'Reasoning'}
+                                                    </span>
+                                                    <ChevronDown className="w-3 h-3 ml-auto transition-transform group-open/narration:rotate-180" />
+                                                </summary>
+                                                <div className={`mt-1 px-3 text-xs whitespace-pre-wrap leading-relaxed ${isActiveReasoning ? 'text-white/40 reasoning-shimmer' : 'text-white/30'}`}>
+                                                    {seg.content}
+                                                </div>
+                                            </details>
+                                        )
+                                    }
                                     if (seg.kind === 'text') {
                                         // Determine if this is the last text segment (for streaming cursor)
                                         const isLastTextSegment = !timelineSegments.slice(segIdx + 1).some((s) => s.kind === 'text')
@@ -2845,7 +2951,7 @@ export function SessionTimeline({ session, hideStatusBar }: SessionTimelineProps
                         </button>
                     </div>
                     <div className="flex-1 min-h-0">
-                        <BrowserStreamViewer sessionId={browserStreamSessionId} />
+                        <BrowserStreamViewer sessionId={browserStreamSessionId} screenshotBase64={browserScreenshotBase64} />
                     </div>
                 </div>
               )}
