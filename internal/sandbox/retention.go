@@ -65,6 +65,9 @@ type TrooperLimitResolver interface {
 	// IsTrooperFeatureEnabled returns true if the tenant's license includes
 	// the persistent_troopers feature flag (cloud-only gate).
 	IsTrooperFeatureEnabled(tenantID string) bool
+	// IsBrowserHeadedEnabled returns true if the tenant's license includes
+	// the browser_headed feature flag (non-headless browser with live streaming).
+	IsBrowserHeadedEnabled(tenantID string) bool
 }
 
 // DefaultTrooperIdleMap maps plan tiers to the idle-to-sleep timeout for

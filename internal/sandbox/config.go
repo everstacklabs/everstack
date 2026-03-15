@@ -77,9 +77,9 @@ func ParseBrowserConfig(config map[string]interface{}) BrowserConfig {
 	if enabled, ok := browserRaw["enabled"].(bool); ok {
 		cfg.Enabled = enabled
 	}
-	// MVP1: headed mode (headless=false) is feature-flagged off.
-	// Browser streaming/VNC is deferred to MVP2. Force headless for now.
-	_ = browserRaw["headless"] // acknowledged but ignored
+	if headless, ok := browserRaw["headless"].(bool); ok {
+		cfg.Headless = headless
+	}
 	if cdpPort, ok := browserRaw["cdp_port"].(float64); ok && cdpPort > 0 && cdpPort <= 65535 {
 		cfg.CDPPort = int(cdpPort)
 	}

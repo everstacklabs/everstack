@@ -2456,6 +2456,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			// This must happen before sandboxCtx is built so the manager
 			// provisions the sidecar when the sandbox pod is created.
 			browserCfg := sandbox.ParseBrowserConfig(agentConfig)
+			// Gate headed mode behind browser_headed feature flag
+			if !browserCfg.Headless && !s.sandboxMgr.IsBrowserHeadedEnabled(tenantID) {
+				browserCfg.Headless = true
+			}
 			clampedConfig.BrowserSidecar = browserCfg.ToSidecarConfig()
 
 			sandboxCtx := &agenttools.SandboxSessionContext{
@@ -2487,14 +2491,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			}
 
 			// Register browser automation handlers (requires sandbox).
-			// The browser runs as a sidecar container — its config is
-			// already attached to sandboxCtx.Config.BrowserSidecar so
-			// the sandbox manager provisions the sidecar at creation time.
-			browserConfig := sandbox.ParseBrowserConfig(agentConfig)
-			if browserConfig.Enabled {
+			// Re-use browserCfg parsed above (already has headed mode gated).
+			if browserCfg.Enabled {
 				browserCtx := &agenttools.BrowserSessionContext{
 					SandboxCtx: sandboxCtx,
-					Config:     browserConfig,
+					Config:     browserCfg,
 				}
 				for _, h := range agenttools.NewBrowserHandlers(browserCtx) {
 					interceptor.RegisterHandler(h)

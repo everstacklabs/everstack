@@ -998,6 +998,9 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 		var agentConfig map[string]interface{}
 		if err := json.Unmarshal(rm.Config, &agentConfig); err == nil {
 			browserCfg := sandbox.ParseBrowserConfig(agentConfig)
+			// Headed mode is gated at session-level call sites via
+			// SandboxManager.IsBrowserHeadedEnabled. At provision time
+			// we respect the raw config — the sidecar image supports both modes.
 			browserSidecar = browserCfg.ToSidecarConfig()
 		}
 	}

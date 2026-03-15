@@ -383,6 +383,10 @@ func (s *Server) buildChannelSessionLoop(
 			s.injectPortExposureDomain(&clampedConfig)
 			// Attach browser sidecar if browser automation is enabled
 			browserCfg := sandbox.ParseBrowserConfig(agentConfig)
+			// Gate headed mode behind browser_headed feature flag
+			if !browserCfg.Headless && !s.sandboxMgr.IsBrowserHeadedEnabled(tenantID) {
+				browserCfg.Headless = true
+			}
 			clampedConfig.BrowserSidecar = browserCfg.ToSidecarConfig()
 			sandboxCtx := &agenttools.SandboxSessionContext{
 				Manager:                 s.sandboxMgr,
@@ -402,12 +406,12 @@ func (s *Server) buildChannelSessionLoop(
 				interceptor.RegisterHandler(h)
 			}
 
-			// Register browser automation handlers (requires sandbox)
-			browserConfig := sandbox.ParseBrowserConfig(agentConfig)
-			if browserConfig.Enabled {
+			// Register browser automation handlers (requires sandbox).
+			// Re-use browserCfg parsed above (already has headed mode gated).
+			if browserCfg.Enabled {
 				browserCtx := &agenttools.BrowserSessionContext{
 					SandboxCtx: sandboxCtx,
-					Config:     browserConfig,
+					Config:     browserCfg,
 				}
 				for _, h := range agenttools.NewBrowserHandlers(browserCtx) {
 					interceptor.RegisterHandler(h)

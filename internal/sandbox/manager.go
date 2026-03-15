@@ -286,6 +286,16 @@ func (m *SandboxManager) IsTrooperFeatureEnabled(tenantID string) bool {
 	return m.trooperLimitResolver.IsTrooperFeatureEnabled(tenantID)
 }
 
+// IsBrowserHeadedEnabled returns true if the tenant has the browser_headed
+// feature flag enabled. When no resolver is wired (dev mode), defaults to
+// false — headed mode requires explicit opt-in even in dev.
+func (m *SandboxManager) IsBrowserHeadedEnabled(tenantID string) bool {
+	if m.trooperLimitResolver == nil {
+		return false // dev mode: headed browser off by default
+	}
+	return m.trooperLimitResolver.IsBrowserHeadedEnabled(tenantID)
+}
+
 // GetOrCreateTrooper returns the persistent trooper for an agent, creating
 // or reviving it as needed. Multiple sessions share the same trooper.
 func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessionID, tenantID string, config SandboxConfig) (*Instance, error) {
