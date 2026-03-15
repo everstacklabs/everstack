@@ -131,7 +131,7 @@ export function ObservabilityControls({
                                 })
                             }
                         })}
-                        className="gap-2 rounded-sm"
+                        className="gap-2 rounded py-[5px]"
                     >
                         {isLiveMode ? (
                             <>
@@ -201,7 +201,7 @@ export function ObservabilityControls({
                                     className="w-[280px] h-8 text-xs border-brand-main-600 space-x-3"
                                 >
                                     <div className="flex items-center gap-2">
-                                        <div className="bg-brand-main-600 rounded px-2 py-0.5 text-xs text-white">
+                                        <div className="bg-brand-main-600 -ml-1 rounded px-2 py-0.5 text-xs text-white">
                                             custom
                                         </div>
                                         <SelectValue>
@@ -213,7 +213,7 @@ export function ObservabilityControls({
                         ) : (
                             <SelectTrigger className="w-[280px] h-8 text-xs border-brand-main-600 space-x-3">
                                 <div className="flex items-center gap-2">
-                                    <div className="bg-brand-main-600 rounded px-2 py-0.5 text-xs text-white">
+                                    <div className="bg-brand-main-600 rounded px-2 -ml-1 py-0.5 text-xs text-white">
                                         {Object.keys(TIME_RANGE_LABELS).find(key => key === timeRange)}
                                     </div>
                                     <SelectValue>
@@ -222,7 +222,7 @@ export function ObservabilityControls({
                                 </div>
                             </SelectTrigger>
                         )}
-                        <SelectContent>
+                        <SelectContent className='data-[side=bottom]:translate-x-1'>
                             {Object.keys(TIME_RANGE_LABELS).map((option) => (
                                 <SelectItem
                                     key={option}
@@ -247,9 +247,8 @@ export function ObservabilityControls({
                         <Tooltip content="Refresh">
                             <Button
                                 variant="outline"
-                                size="sm"
                                 onClick={onRefresh}
-                                className={cn("py-4 cursor-pointer flex items-center justify-center")}
+                                className={cn("py-1.5 cursor-pointer flex items-center justify-center")}
                             >
                                 <RefreshCcw className={cn("size-4", isLoading && "animate-spin")} />
                             </Button>
@@ -259,7 +258,7 @@ export function ObservabilityControls({
             </div>
 
             {/* Date Time Picker Popover Content */}
-            <PopoverContent className="w-auto p-0" align="end" side="bottom">
+            <PopoverContent className="data-[side=bottom]:translate-x-1 rounded w-auto p-0" align="end" side="bottom">
                 <DateTimePicker
                     dateRange={customDateRange || customDateRangeMemo}
                     onDateRangeChange={handleDateRangeChange}

@@ -1,5 +1,5 @@
 // Package aggregator provides background jobs that pre-aggregate trace data
-// from otel_traces into materialized summary tables (trace_sessions, trace_users).
+// from otel_traces into materialized summary tables (trace_sessions, trace_users, trace_metrics_hourly).
 package aggregator
 
 import (
@@ -79,6 +79,12 @@ func (a *Aggregator) runAll(ctx context.Context) {
 		logger.WithFields("error", err.Error()).Error("user aggregation failed")
 	}
 
+	// NOTE: RunMetricsBackfill is NOT called here. The materialized view
+	// (mv_trace_metrics) handles all new data automatically on INSERT.
+	// Calling the backfill repeatedly would cause SummingMergeTree to
+	// multiply values (it sums, it does NOT deduplicate).
+	// Use RunMetricsBackfill only as a one-time migration for historical data.
+
 	logger.WithFields("elapsed_ms", time.Since(start).Milliseconds()).Debug("aggregation cycle completed")
 }
 
@@ -118,6 +124,78 @@ func (a *Aggregator) RunSessionAggregation(ctx context.Context) error {
 
 	if err := a.conn.Exec(ctx, sqlQuery, lookback); err != nil {
 		return fmt.Errorf("session aggregation INSERT failed: %w", err)
+	}
+
+	return nil
+}
+
+// RunMetricsBackfill backfills trace_metrics_hourly from raw otel_traces for historical data
+// that was inserted before the materialized view was created. Uses the same logic as the MV:
+// root spans (gateway + agent turns) contribute request_count/error_count/latency,
+// provider spans contribute tokens/cost.
+// This is safe to re-run: SummingMergeTree will merge duplicates on the same key.
+func (a *Aggregator) RunMetricsBackfill(ctx context.Context) error {
+	lookback := time.Now().Add(-24 * time.Hour)
+
+	sqlQuery := `
+		INSERT INTO trace_metrics_hourly
+		SELECT
+			SpanAttributes['tenant.id'] as tenant_id,
+			toStartOfHour(Timestamp) as period,
+			coalesce(
+				nullIf(SpanAttributes['model.served'], ''),
+				nullIf(SpanAttributes['llm.response.model'], ''),
+				nullIf(SpanAttributes['model.requested'], ''),
+				nullIf(SpanAttributes['llm.request.model'], ''),
+				''
+			) as model,
+			if(SpanAttributes['provider'] != '' AND SpanAttributes['provider'] != 'unknown',
+			   SpanAttributes['provider'], '') as provider,
+			ResourceAttributes['deployment.environment'] as environment,
+
+			toUInt64(if(
+				SpanName IN ('gateway.chat.completion', 'gateway.embeddings')
+				OR SpanName LIKE 'agent.turn.%',
+				1, 0
+			)) as request_count,
+
+			toUInt64(if(
+				(SpanName IN ('gateway.chat.completion', 'gateway.embeddings')
+				 OR SpanName LIKE 'agent.turn.%')
+				AND StatusCode = 'STATUS_CODE_ERROR',
+				1, 0
+			)) as error_count,
+
+			toUInt64(if(SpanName LIKE 'provider.%',
+				toInt64OrZero(SpanAttributes['llm.tokens.input']), 0
+			)) as total_input_tokens,
+
+			toUInt64(if(SpanName LIKE 'provider.%',
+				toInt64OrZero(SpanAttributes['llm.tokens.output']), 0
+			)) as total_output_tokens,
+
+			if(SpanName LIKE 'provider.%',
+				greatest(
+					toFloat64OrZero(SpanAttributes['cost.estimated_usd']),
+					toFloat64OrZero(SpanAttributes['llm.cost.total'])
+				), 0
+			) as total_cost,
+
+			toUInt64(if(
+				SpanName IN ('gateway.chat.completion', 'gateway.embeddings')
+				OR SpanName LIKE 'agent.turn.%',
+				toInt64(Duration), 0
+			)) as sum_duration_ns
+
+		FROM otel_traces
+		WHERE Timestamp >= ?
+		  AND (SpanName IN ('gateway.chat.completion', 'gateway.embeddings')
+			   OR SpanName LIKE 'agent.turn.%'
+			   OR SpanName LIKE 'provider.%')
+	`
+
+	if err := a.conn.Exec(ctx, sqlQuery, lookback); err != nil {
+		return fmt.Errorf("metrics backfill INSERT failed: %w", err)
 	}
 
 	return nil

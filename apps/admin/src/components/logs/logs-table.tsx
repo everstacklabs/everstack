@@ -154,7 +154,7 @@ export const LogsTable = ({
             width: 140,
             minWidth: 120,
             render: (log: RequestLog) => (
-                <div className='inline-flex items-center gap-2 bg-brand-main-800/50 border border-brand-main-600/30 rounded-md px-2.5 py-1 w-fit'>
+                <div className='inline-flex items-center gap-2 bg-brand-main-800/50 border border-brand-main-600/30 rounded-md px-2.5 w-fit'>
                     <ProviderDisplay
                         providerName={log.provider || 'N/A'}
                         isActive={false}

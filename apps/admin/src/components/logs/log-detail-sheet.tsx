@@ -111,7 +111,7 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 
 	return (
 		<Sheet open={open} onOpenChange={onClose}>
-			<SheetContent side='right' className='min-w-1/2 max-h-[100vh] overflow-y-auto scrollbar-macos'>
+			<SheetContent side='right' className='min-w-1/2 max-h-screen pb-2 overflow-y-auto scrollbar-macos'>
 				<SheetHeader className='w-full'>
 					<div className='flex items-center justify-between w-full'>
 						<SheetTitle className='w-full'>
@@ -127,7 +127,7 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 													onNext={onNext}
 													previousLabel='Previous Log'
 													nextLabel='Next Log'
-													iconClassName='size-3'
+													iconClassName='h-4 w-4'
 												/>
 											</div>
 											{log.correlationId && (
@@ -137,7 +137,7 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 													</div>
 												}>
 													<div className='flex items-center gap-2'>
-														<Badge variant='secondary' className='text-xs rounded-sm py-1.5 cursor-pointer' onClick={() => handleCopy(log.correlationId)}>
+														<Badge variant='secondary' className='text-xs rounded py-1.5 cursor-pointer' onClick={() => handleCopy(log.correlationId)}>
 															<span className='text-white/90 text-xs'>{log.correlationId}</span>
 														</Badge>
 														{isCopied && (
@@ -155,9 +155,8 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 											{log.correlationId && (
 												<Button
 													variant='secondary'
-													size='sm'
 													onClick={handleViewTrace}
-													className='flex items-center gap-2 mr-2'
+													className='mr-1 p-2'
 												>
 													<ExternalLink className='size-3' />
 												</Button>
@@ -536,7 +535,7 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 
 							{/* Raw Payload */}
 							{log.payload && (
-								<div className='space-y-2 border-b border-dotted border-white/10 pb-4'>
+								<div className='space-y-2 border-b border-dotted border-white/10 -mt-4 py-2'>
 									<Collapsible>
 										<CollapsibleTrigger className='w-full'>
 											<div className='flex items-center justify-between cursor-pointer'>

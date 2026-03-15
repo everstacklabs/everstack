@@ -220,6 +220,35 @@ func (r *Recorder) GetScoresByTrace(ctx context.Context, traceID string) ([]*Sco
 	return scores, rows.Err()
 }
 
+// Delete removes a score by ID and TraceID
+func (r *Recorder) Delete(ctx context.Context, scoreID, traceID string) error {
+	if scoreID == "" {
+		return fmt.Errorf("score_id is required")
+	}
+	if traceID == "" {
+		return fmt.Errorf("trace_id is required")
+	}
+
+	query := `ALTER TABLE otel_trace_scores DELETE WHERE ScoreId = ? AND TraceId = ?`
+
+	_, err := r.db.ExecContext(ctx, query, scoreID, traceID)
+	if err != nil {
+		logger.WithFields(
+			"score_id", scoreID,
+			"trace_id", traceID,
+			"error", err.Error(),
+		).Error("failed to delete score")
+		return fmt.Errorf("failed to delete score: %w", err)
+	}
+
+	logger.WithFields(
+		"score_id", scoreID,
+		"trace_id", traceID,
+	).Debug("score deleted successfully")
+
+	return nil
+}
+
 // scanScore scans a database row into a Score struct
 func scanScore(scanner interface {
 	Scan(dest ...interface{}) error

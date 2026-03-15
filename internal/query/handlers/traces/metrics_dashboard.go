@@ -10,7 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 )
 
-// MetricsDashboardHandler queries aggregated dashboard KPIs from otel_traces
+// MetricsDashboardHandler queries aggregated dashboard KPIs from trace_metrics_hourly
 type MetricsDashboardHandler struct {
 	conn clickhouse.Conn
 }
@@ -31,80 +31,67 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 
 	tenantID := database.TenantSchemaFromContext(ctx)
 
-	// Base conditions (shared by root-span query and all-spans discovery query)
-	baseConditions := []string{"Timestamp >= ?", "Timestamp <= ?"}
-	baseArgs := []interface{}{dashQuery.StartTime, dashQuery.EndTime}
+	// Build WHERE conditions for the pre-aggregated metrics table
+	conditions := []string{"period >= toStartOfHour(?)", "period <= ?"}
+	args := []interface{}{dashQuery.StartTime, dashQuery.EndTime}
 
 	if tenantID != "" {
-		baseConditions = append(baseConditions, "SpanAttributes['tenant.id'] = ?")
-		baseArgs = append(baseArgs, tenantID)
+		conditions = append(conditions, "tenant_id = ?")
+		args = append(args, tenantID)
 	}
-
-	// Gateway-span conditions for request-level KPIs.
-	// Filter by SpanName to only match the gateway-level span (one per request).
-	// model.requested is also set on child spans (model resolution, agents) so
-	// filtering on that attribute alone would double-count requests.
-	rootConditions := make([]string, len(baseConditions))
-	copy(rootConditions, baseConditions)
-	rootConditions = append(rootConditions, "SpanName IN ('gateway.chat.completion', 'gateway.embeddings')")
-	rootArgs := make([]interface{}, len(baseArgs))
-	copy(rootArgs, baseArgs)
 
 	if len(dashQuery.Models) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Models))
-		rootConditions = append(rootConditions, fmt.Sprintf("(SpanAttributes['model.served'] IN (%s) OR SpanAttributes['llm.response.model'] IN (%s) OR SpanAttributes['model.requested'] IN (%s))", placeholders, placeholders, placeholders))
-		for range 3 {
-			for _, m := range dashQuery.Models {
-				rootArgs = append(rootArgs, m)
-			}
+		conditions = append(conditions, fmt.Sprintf("model IN (%s)", placeholders))
+		for _, m := range dashQuery.Models {
+			args = append(args, m)
 		}
 	}
 
 	if len(dashQuery.Providers) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Providers))
-		rootConditions = append(rootConditions, fmt.Sprintf("SpanAttributes['provider'] IN (%s)", placeholders))
+		conditions = append(conditions, fmt.Sprintf("provider IN (%s)", placeholders))
 		for _, p := range dashQuery.Providers {
-			rootArgs = append(rootArgs, p)
+			args = append(args, p)
 		}
 	}
 
 	if len(dashQuery.Environments) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Environments))
-		rootConditions = append(rootConditions, fmt.Sprintf("ResourceAttributes['deployment.environment'] IN (%s)", placeholders))
+		conditions = append(conditions, fmt.Sprintf("environment IN (%s)", placeholders))
 		for _, e := range dashQuery.Environments {
-			rootArgs = append(rootArgs, e)
+			args = append(args, e)
 		}
 	}
 
-	rootWhere := joinConditions(rootConditions)
+	where := joinConditions(conditions)
 
-	// Query 1: Main KPIs from root spans
+	// Query KPIs from the pre-aggregated table.
+	// SummingMergeTree may have unmerged parts, so we SUM explicitly.
+	// Use a subquery to avoid ClickHouse "nested aggregate" errors with type casts.
 	kpiSQL := fmt.Sprintf(`
 		SELECT
-			count() as total_requests,
-			avg(toInt64(Duration)) / 1e6 as avg_latency_ms,
-			sum(greatest(
-				toFloat64OrZero(SpanAttributes['cost.estimated_usd']),
-				toFloat64OrZero(SpanAttributes['llm.cost.total'])
-			)) as total_cost,
-			countIf(StatusCode = 'STATUS_CODE_ERROR') / greatest(count(), 1) as error_rate,
-			sum(greatest(
-				toInt64OrZero(SpanAttributes['llm.tokens.total']),
-				toInt64OrZero(SpanAttributes['response.total_tokens'])
-			)) as total_tokens,
-			sum(greatest(
-				toInt64OrZero(SpanAttributes['llm.tokens.input']),
-				toInt64OrZero(SpanAttributes['response.prompt_tokens'])
-			)) as total_input_tokens,
-			sum(greatest(
-				toInt64OrZero(SpanAttributes['llm.tokens.output']),
-				toInt64OrZero(SpanAttributes['response.completion_tokens'])
-			)) as total_output_tokens
-		FROM otel_traces
-		WHERE %s
-	`, rootWhere)
+			total_requests,
+			if(total_requests > 0, total_duration_ns / total_requests / 1e6, 0) as avg_latency_ms,
+			total_cost,
+			if(total_requests > 0, total_errors / total_requests, 0) as error_rate,
+			total_in_tokens + total_out_tokens as total_tokens,
+			total_in_tokens,
+			total_out_tokens
+		FROM (
+			SELECT
+				sum(request_count) as total_requests,
+				sum(error_count) as total_errors,
+				sum(sum_duration_ns) as total_duration_ns,
+				sum(total_cost) as total_cost,
+				sum(total_input_tokens) as total_in_tokens,
+				sum(total_output_tokens) as total_out_tokens
+			FROM trace_metrics_hourly
+			WHERE %s
+		)
+	`, where)
 
-	rows, err := h.conn.Query(ctx, kpiSQL, rootArgs...)
+	rows, err := h.conn.Query(ctx, kpiSQL, args...)
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("failed to query metrics dashboard KPIs")
 		return nil, fmt.Errorf("failed to query metrics dashboard: %w", err)
@@ -113,51 +100,37 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 
 	result := MetricsDashboardResult{}
 	if rows.Next() {
+		var totalTokens, totalInTokens, totalOutTokens uint64
 		if err := rows.Scan(
 			&result.TotalRequests,
 			&result.AvgLatencyMs,
 			&result.TotalCost,
 			&result.ErrorRate,
-			&result.TotalTokens,
-			&result.TotalInputTokens,
-			&result.TotalOutputTokens,
+			&totalTokens,
+			&totalInTokens,
+			&totalOutTokens,
 		); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan metrics dashboard KPI row")
 			return nil, fmt.Errorf("failed to scan metrics dashboard: %w", err)
 		}
+		result.TotalTokens = int64(totalTokens)
+		result.TotalInputTokens = int64(totalInTokens)
+		result.TotalOutputTokens = int64(totalOutTokens)
 	}
 	rows.Close()
 
-	// Query 2: Unique models and providers from ALL spans in matching traces.
-	// Child spans (provider middleware) have accurate provider and model attrs
-	// even when root spans had "unknown" provider due to mapper issues.
+	// Query unique models and providers from the metrics table
 	discoverySQL := fmt.Sprintf(`
 		SELECT
-			uniq(coalesce(
-				nullIf(SpanAttributes['model.served'], ''),
-				nullIf(SpanAttributes['llm.response.model'], ''),
-				nullIf(SpanAttributes['model.requested'], ''),
-				nullIf(SpanAttributes['llm.request.model'], '')
-			)) as unique_models,
-			uniqIf(
-				SpanAttributes['provider'],
-				SpanAttributes['provider'] != '' AND SpanAttributes['provider'] != 'unknown'
-			) as unique_providers
-		FROM otel_traces
-		WHERE Timestamp >= ? AND Timestamp <= ?
-		  AND TraceId IN (
-			SELECT TraceId FROM otel_traces WHERE %s
-		  )
-	`, rootWhere)
+			uniqIf(model, model != '') as unique_models,
+			uniqIf(provider, provider != '') as unique_providers
+		FROM trace_metrics_hourly
+		WHERE %s
+	`, where)
 
-	// Args: [startTime, endTime] for outer WHERE + rootArgs for inner subquery
-	discoveryArgs := []interface{}{dashQuery.StartTime, dashQuery.EndTime}
-	discoveryArgs = append(discoveryArgs, rootArgs...)
-
-	dRows, err := h.conn.Query(ctx, discoverySQL, discoveryArgs...)
+	dRows, err := h.conn.Query(ctx, discoverySQL, args...)
 	if err != nil {
-		logger.WithFields("error", err.Error()).Warn("failed to query metrics dashboard discovery, falling back")
-		// Non-fatal: leave models/providers at 0
+		logger.WithFields("error", err.Error()).Warn("failed to query metrics dashboard discovery")
 	} else {
 		defer dRows.Close()
 		if dRows.Next() {

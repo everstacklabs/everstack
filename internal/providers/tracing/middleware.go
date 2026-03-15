@@ -73,6 +73,11 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
 
+	// Propagate tenant.id to provider span for metrics aggregation
+	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
+		span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
+	}
+
 	// Add step number from trace context
 	traceCtx := telemetry.GetTraceContext(ctx)
 	if traceCtx != nil {
@@ -235,6 +240,11 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
 
+	// Propagate tenant.id to provider span for metrics aggregation
+	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
+		span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
+	}
+
 	// Add step number and node name
 	traceCtx := telemetry.GetTraceContext(ctx)
 	if traceCtx != nil {
@@ -262,6 +272,8 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	var firstChunkTime time.Time
 	var lastChunkTime time.Time
 	var chunkLatencies []int64
+	var streamUsage *gw.Usage // Capture usage from final chunk
+	var streamModel string
 
 	// Wrap callback to track chunks
 	wrappedCallback := func(chunk gw.ChatResponseChunk) error {
@@ -278,6 +290,11 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 		lastChunkTime = now
 		chunkCount++
 
+		// Capture model from chunk (providers send it in early chunks)
+		if chunk.Model != "" {
+			streamModel = chunk.Model
+		}
+
 		// Track content length and tokens
 		for _, choice := range chunk.Choices {
 			for _, part := range choice.Delta.Content {
@@ -285,6 +302,11 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 					totalContentLength += len(*part.Text)
 				}
 			}
+		}
+
+		// Capture usage from final chunk (most providers send usage in the last chunk)
+		if chunk.Usage != nil {
+			streamUsage = chunk.Usage
 		}
 
 		// Estimate tokens (rough: 1 token ~ 4 chars)
@@ -328,6 +350,31 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 		attrs.SetLLMStreamMetrics(span, chunkCount, firstChunkLatencyMs, totalLatencyMs, totalContentLength)
 		// Also set extended streaming attributes
 		attrs.SetStreamingMetrics(span, firstChunkLatencyMs, totalLatencyMs, chunkCount, totalTokensStreamed, totalContentLength, avgChunkLatencyMs)
+	}
+
+	// Record token usage and costs from the stream's accumulated usage.
+	// Most providers (OpenAI, Anthropic, etc.) send usage data in the final chunk.
+	if streamUsage != nil && (streamUsage.PromptTokens > 0 || streamUsage.CompletionTokens > 0) {
+		attrs.SetLLMTokens(span,
+			int64(streamUsage.PromptTokens),
+			int64(streamUsage.CompletionTokens),
+			int64(streamUsage.TotalTokens),
+		)
+
+		// Calculate costs if calculator is available
+		if m.costCalculator != nil {
+			model := streamModel
+			if model == "" {
+				model = req.Model
+			}
+			breakdown := m.costCalculator.Calculate(
+				m.provider.Name(),
+				model,
+				int64(streamUsage.PromptTokens),
+				int64(streamUsage.CompletionTokens),
+			)
+			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.TotalCost)
+		}
 	}
 
 	// Add stream complete event

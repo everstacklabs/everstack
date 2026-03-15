@@ -1072,10 +1072,25 @@ func (s *Server) DeleteScore(
 	ctx context.Context,
 	req *connect.Request[tracespb.DeleteScoreRequest],
 ) (*connect.Response[tracespb.DeleteScoreResponse], error) {
-	// Score deletion is not yet supported by the recorder
-	// For now, return unimplemented
-	logger.Warn("DeleteScore not yet fully implemented")
-	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("DeleteScore not yet implemented"))
+	if s.scoreRecorder == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("score recorder not configured"))
+	}
+
+	scoreID := req.Msg.GetScoreId()
+	traceID := req.Msg.GetTraceId()
+	if scoreID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("score_id is required"))
+	}
+	if traceID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("trace_id is required"))
+	}
+
+	if err := s.scoreRecorder.Delete(ctx, scoreID, traceID); err != nil {
+		logger.WithFields("score_id", scoreID, "trace_id", traceID, "error", err.Error()).Error("failed to delete score")
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete score: %w", err))
+	}
+
+	return connect.NewResponse(&tracespb.DeleteScoreResponse{}), nil
 }
 
 // toProtoScore converts a score to protobuf Score

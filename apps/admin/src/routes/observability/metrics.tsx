@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import {
   useMetricsDashboard,
@@ -18,6 +18,8 @@ import {
 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
+import { getProviderAsset } from '@/components/providers/provider-icon'
+import { Iconify } from '@everstack/ui'
 
 type ProtoTimestamp = {
   seconds?: bigint | number
@@ -83,8 +85,43 @@ function formatLatency(ms: number): string {
   return `${ms.toFixed(0)}ms`
 }
 
+const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  google: 'Google',
+  azure: 'Azure',
+  aws: 'AWS',
+  cohere: 'Cohere',
+  mistral: 'Mistral',
+  deepseek: 'DeepSeek',
+  ollama: 'Ollama',
+  openrouter: 'OpenRouter',
+  huggingface: 'Hugging Face',
+  qwen: 'Qwen',
+  minimax: 'MiniMax',
+  moonshot: 'Moonshot',
+}
+
+function formatProviderName(name: string): string {
+  return PROVIDER_DISPLAY_NAMES[name.toLowerCase()] ?? name.charAt(0).toUpperCase() + name.slice(1)
+}
+
+function ProviderOptionLabel({ name }: { name: string }) {
+  const asset = getProviderAsset(name)
+  return (
+    <span className="flex items-center gap-2">
+      {asset.type === 'image' ? (
+        <img src={asset.value} alt={name} className="size-4 object-contain" />
+      ) : (
+        <Iconify.Icon icon={asset.value} className="size-4" />
+      )}
+      {formatProviderName(name)}
+    </span>
+  )
+}
+
 function MetricsDashboardPage() {
-  const [timeRange, setTimeRange] = useState('15m')
+  const [timeRange, setTimeRange] = useState('24h')
   const [model, setModel] = useState<string>('all')
   const [provider, setProvider] = useState<string>('all')
   const [activeTab, setActiveTab] = useState('overview')
@@ -199,9 +236,23 @@ function MetricsDashboardPage() {
     return options.filter((opt) => opt && opt !== 'unknown').sort()
   }, [providerOptionsResp])
 
+  // Auto-reset stale selections when the available options change
+  // e.g. selecting a provider that doesn't serve the currently selected model
+  useEffect(() => {
+    if (model !== 'all' && modelOptions.length > 0 && !modelOptions.includes(model)) {
+      setModel('all')
+    }
+  }, [model, modelOptions])
+
+  useEffect(() => {
+    if (provider !== 'all' && providerOptions.length > 0 && !providerOptions.includes(provider)) {
+      setProvider('all')
+    }
+  }, [provider, providerOptions])
+
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
-      <div className="flex-shrink-0 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-1.5">
+      <div className="shrink-0 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-1.5">
         <div className="flex items-center justify-between gap-3">
           <Tabs
             value={activeTab}
@@ -238,7 +289,7 @@ function MetricsDashboardPage() {
 
           <div className="flex items-center gap-2">
             <Select value={provider} onValueChange={setProvider}>
-              <SelectTrigger className="w-[150px] h-8 bg-brand-main-800/50 border-brand-main-600 text-white text-sm">
+              <SelectTrigger className="min-w-[160px] w-auto h-8 bg-brand-main-800/50 border-brand-main-600 text-white text-sm">
                 <SelectValue placeholder="All Providers" />
               </SelectTrigger>
               <SelectContent className="bg-brand-main-900 border-brand-main-600">
@@ -254,16 +305,16 @@ function MetricsDashboardPage() {
                     value={opt}
                     className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
                   >
-                    {opt}
+                    <ProviderOptionLabel name={opt} />
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <Select value={model} onValueChange={setModel}>
-              <SelectTrigger className="w-[170px] h-8 bg-brand-main-800/50 border-brand-main-600 text-white text-sm">
+              <SelectTrigger className="min-w-[180px] w-auto h-8 bg-brand-main-800/50 border-brand-main-600 text-white text-sm">
                 <SelectValue placeholder="All Models" />
               </SelectTrigger>
-              <SelectContent className="bg-brand-main-900 border-brand-main-600">
+              <SelectContent className="w-auto bg-brand-main-900 border-brand-main-600">
                 <SelectItem
                   value="all"
                   className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
@@ -361,6 +412,26 @@ function OverviewTab({
   timeRange: string
   findSeries: (name: string) => Array<{ timestamp: number; value: number }>
 }) {
+  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(new Set())
+
+  const handleLegendClick = (entry: any) => {
+    const key = entry.dataKey as string
+    setHiddenSeries((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) {
+        next.delete(key)
+      } else {
+        next.add(key)
+      }
+      return next
+    })
+  }
+
+  const timeFmt =
+    timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
+      ? 'HH:mm'
+      : 'MMM D'
+
   return (
     <div className="p-3 space-y-3">
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2">
@@ -440,15 +511,7 @@ function OverviewTab({
                 fontSize={11}
                 tickLine={false}
                 axisLine={{ stroke: 'rgba(255,255,255,0.1)' }}
-                tickFormatter={(value) =>
-                  dayjs(value).format(
-                    timeRange === '15m' ||
-                      timeRange === '1h' ||
-                      timeRange === '24h'
-                      ? 'HH:mm'
-                      : 'MMM D',
-                  )
-                }
+                tickFormatter={(value) => dayjs(value).format(timeFmt)}
               />
               <YAxis
                 yAxisId="left"
@@ -467,13 +530,22 @@ function OverviewTab({
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
-                tickFormatter={(v) => `$${v.toFixed(0)}`}
+                tickFormatter={(v) => `$${v.toFixed(2)}`}
               />
               <Tooltip content={<CustomTooltip />} />
               <Legend
                 wrapperStyle={{ paddingTop: '10px' }}
-                formatter={(value) => (
-                  <span className="text-white/70 text-xs">{value}</span>
+                onClick={handleLegendClick}
+                formatter={(value, entry: any) => (
+                  <span
+                    className={`text-xs cursor-pointer select-none ${
+                      hiddenSeries.has(entry.dataKey)
+                        ? 'text-white/30 line-through'
+                        : 'text-white/70'
+                    }`}
+                  >
+                    {value}
+                  </span>
                 )}
               />
               <Area
@@ -484,6 +556,7 @@ function OverviewTab({
                 stroke="#3b82f6"
                 fill="url(#colorRequests)"
                 strokeWidth={2}
+                hide={hiddenSeries.has('requests')}
               />
               <Area
                 yAxisId="right"
@@ -493,6 +566,7 @@ function OverviewTab({
                 stroke="#10b981"
                 fill="url(#colorCost)"
                 strokeWidth={2}
+                hide={hiddenSeries.has('cost')}
               />
             </ComposedChart>
           </ResponsiveContainer>
@@ -500,27 +574,35 @@ function OverviewTab({
       </Card>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-        <MiniChartCard
+        <MetricChartCard
           title="Latency Trend"
           data={findSeries('avg_latency_ms')}
-          unit="ms"
           color="#f59e0b"
-          timeRange={timeRange}
+          timeFmt={timeFmt}
+          yFormatter={(v) => `${v.toFixed(0)}ms`}
+          tooltipFormatter={(v) => formatLatency(v)}
+          summary={formatLatency(dashboard?.avgLatencyMs ?? 0)}
+          summaryLabel="avg"
         />
-        <MiniChartCard
+        <MetricChartCard
           title="Token Usage"
           data={findSeries('total_tokens')}
-          unit=""
           color="#8b5cf6"
-          timeRange={timeRange}
+          timeFmt={timeFmt}
+          yFormatter={(v) => (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v))}
+          tooltipFormatter={(v) => formatNumber(v)}
+          summary={formatNumber(Number(dashboard?.totalTokens ?? 0))}
+          summaryLabel="total"
         />
-        <MiniChartCard
+        <MetricChartCard
           title="Error Rate"
           data={findSeries('error_rate')}
-          unit="%"
           color="#ef4444"
-          timeRange={timeRange}
-          percentage
+          timeFmt={timeFmt}
+          yFormatter={(v) => `${(v * 100).toFixed(1)}%`}
+          tooltipFormatter={(v) => `${(v * 100).toFixed(2)}%`}
+          summary={`${((dashboard?.errorRate ?? 0) * 100).toFixed(1)}%`}
+          summaryLabel="avg"
         />
       </div>
     </div>
@@ -914,78 +996,27 @@ function MetricCard({
   )
 }
 
-function MiniChartCard({
+function MetricChartCard({
   title,
   data,
-  unit,
   color,
-  percentage,
+  timeFmt,
+  yFormatter,
+  tooltipFormatter,
+  summary,
+  summaryLabel,
 }: {
   title: string
   data: Array<{ timestamp: number; value: number }>
-  unit: string
   color: string
-  timeRange: string
-  percentage?: boolean
+  timeFmt: string
+  yFormatter: (v: number) => string
+  tooltipFormatter: (v: number) => string
+  summary: string
+  summaryLabel: string
 }) {
-  const formatValue = (v: number) => {
-    if (percentage) return `${v.toFixed(2)}%`
-    if (unit === '$') return `$${v.toFixed(2)}`
-    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`
-    if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K`
-    return `${v.toFixed(0)}${unit}`
-  }
+  const gradientId = `gradient-${title.replace(/\s+/g, '-')}`
 
-  const total = data.reduce((sum, d) => sum + d.value, 0)
-
-  return (
-    <Card className="border-brand-main-600 bg-brand-main-900/50">
-      <CardHeader className="!py-2.5 !px-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-white text-xs font-medium">
-            {title}
-          </CardTitle>
-          <span className="text-xs text-white/50 font-mono">
-            {data.length > 0 ? formatValue(total) : formatValue(0)}
-          </span>
-        </div>
-      </CardHeader>
-      <CardContent className="!px-2 !pt-0 !pb-1">
-        <ResponsiveContainer width="100%" height={70}>
-          <AreaChart
-            className="focus:outline-none focus:ring-0 focus-within:ring-0"
-            data={data}
-            margin={{ top: 4, right: 2, left: -10, bottom: 0 }}
-          >
-            <defs>
-              <linearGradient
-                id={`miniGradient-${title}`}
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="1"
-              >
-                <stop offset="5%" stopColor={color} stopOpacity={0.3} />
-                <stop offset="95%" stopColor={color} stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <Area
-              type="monotone"
-              dataKey="value"
-              stroke={color}
-              fill={`url(#miniGradient-${title})`}
-              strokeWidth={1.5}
-            />
-          </AreaChart>
-        </ResponsiveContainer>
-        {data.length === 0 && (
-          <div className="text-center text-white/20 text-[10px] py-2">
-            No data
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  )
 }
 
 function CustomTooltip({ active, payload, label }: any) {

@@ -5,6 +5,7 @@ import {
     Star,
     Plus,
     Trash2,
+    Pencil,
     CheckCircle2,
     XCircle,
     Hash,
@@ -17,6 +18,17 @@ import { getTraceScores, createScore, deleteScore } from '@/server/traces'
 
 const { Badge, Button } = ui
 
+type ScoreParams = {
+    traceId: string
+    name: string
+    source: string
+    dataType: string
+    numericValue?: number
+    stringValue?: string
+    booleanValue?: boolean
+    comment?: string
+}
+
 interface ScoresPanelProps {
     traceId: string
 }
@@ -24,6 +36,7 @@ interface ScoresPanelProps {
 export function ScoresPanel({ traceId }: ScoresPanelProps) {
     const queryClient = useQueryClient()
     const [showAddForm, setShowAddForm] = useState(false)
+    const [editingScoreId, setEditingScoreId] = useState<string | null>(null)
 
     const { data: scores = [], isLoading } = useQuery({
         queryKey: ['trace-scores', traceId],
@@ -31,19 +44,13 @@ export function ScoresPanel({ traceId }: ScoresPanelProps) {
         enabled: !!traceId,
     })
 
+    const invalidateScores = () =>
+        queryClient.invalidateQueries({ queryKey: ['trace-scores', traceId] })
+
     const createMutation = useMutation({
-        mutationFn: (params: {
-            traceId: string
-            name: string
-            source: string
-            dataType: string
-            numericValue?: number
-            stringValue?: string
-            booleanValue?: boolean
-            comment?: string
-        }) => createScore(params),
+        mutationFn: (params: ScoreParams) => createScore(params),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['trace-scores', traceId] })
+            invalidateScores()
             setShowAddForm(false)
         },
     })
@@ -51,12 +58,21 @@ export function ScoresPanel({ traceId }: ScoresPanelProps) {
     const deleteMutation = useMutation({
         mutationFn: (params: { scoreId: string; traceId: string }) =>
             deleteScore(params.scoreId, params.traceId),
+        onSuccess: invalidateScores,
+    })
+
+    const editMutation = useMutation({
+        mutationFn: async (params: ScoreParams & { oldScoreId: string }) => {
+            const { oldScoreId, ...createParams } = params
+            await deleteScore(oldScoreId, params.traceId)
+            return createScore(createParams)
+        },
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['trace-scores', traceId] })
+            invalidateScores()
+            setEditingScoreId(null)
         },
     })
 
-    // Group scores by name
     const groupedScores = scores.reduce<Record<string, typeof scores>>((acc, score) => {
         const name = score.name || 'Unnamed'
         if (!acc[name]) acc[name] = []
@@ -66,34 +82,36 @@ export function ScoresPanel({ traceId }: ScoresPanelProps) {
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center h-32">
-                <Loader2 className="size-5 animate-spin text-zinc-400" />
+            <div className="flex items-center justify-center h-24">
+                <Loader2 className="size-4 animate-spin text-white/30" />
             </div>
         )
     }
 
     return (
-        <div className="space-y-3">
+        <div className="space-y-2">
             <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                    <Star className="h-4 w-4 text-brand-main-200" />
-                    <span className="font-medium text-sm text-zinc-200">
-                        Scores ({scores.length})
-                    </span>
+                <div className="flex items-center gap-1.5">
+                    <Star className="h-3.5 w-3.5 text-brand-main-200" />
+                    <span className="text-xs font-medium text-white/70">Scores</span>
+                    <Badge
+                        variant="outline"
+                        className="text-[9px] py-0 px-1 bg-brand-main-600/20 text-white/40 border-brand-main-500"
+                    >
+                        {scores.length}
+                    </Badge>
                 </div>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 text-xs gap-1 text-zinc-400 hover:text-zinc-200"
+                <button
+                    className="flex items-center gap-1 text-[10px] text-white/40 hover:text-white/70 transition-colors"
                     onClick={() => setShowAddForm(!showAddForm)}
                 >
                     <Plus className="h-3 w-3" />
-                    Add Score
-                </Button>
+                    Add
+                </button>
             </div>
 
             {showAddForm && (
-                <AddScoreForm
+                <ScoreForm
                     traceId={traceId}
                     onSubmit={(params) => createMutation.mutate(params)}
                     onCancel={() => setShowAddForm(false)}
@@ -102,41 +120,65 @@ export function ScoresPanel({ traceId }: ScoresPanelProps) {
             )}
 
             {scores.length === 0 && !showAddForm ? (
-                <div className="flex flex-col items-center justify-center h-24 text-zinc-500 gap-2">
-                    <Star className="size-6 opacity-20" />
-                    <span className="text-xs">No scores yet</span>
+                <div className="flex flex-col items-center justify-center h-20 text-white/20 gap-1.5">
+                    <Star className="size-5" />
+                    <span className="text-[10px]">No scores yet</span>
                 </div>
             ) : (
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                     {Object.entries(groupedScores).map(([name, nameScores]) => (
                         <div
                             key={name}
-                            className="bg-brand-main-600/10 rounded-md p-3 border border-brand-main-500"
+                            className="border border-brand-main-500 rounded-md overflow-hidden"
                         >
-                            <div className="flex items-center justify-between mb-2">
-                                <span className="text-sm font-medium text-zinc-200">
-                                    {name}
-                                </span>
-                                <Badge
-                                    variant="outline"
-                                    className="text-[10px] text-zinc-400 border-zinc-500/30"
-                                >
-                                    {nameScores.length}
-                                </Badge>
+                            <div className="flex items-center justify-between px-2.5 py-1.5 bg-brand-main-600/20">
+                                <span className="text-xs font-medium text-white/70">{name}</span>
+                                {nameScores.length > 1 && (
+                                    <Badge
+                                        variant="outline"
+                                        className="text-[9px] py-0 px-1 text-white/30 border-brand-main-500"
+                                    >
+                                        {nameScores.length}
+                                    </Badge>
+                                )}
                             </div>
-                            <div className="space-y-1.5">
-                                {nameScores.map((score) => (
-                                    <ScoreCard
-                                        key={score.id}
-                                        score={score}
-                                        onDelete={() =>
-                                            deleteMutation.mutate({
-                                                scoreId: score.id,
-                                                traceId,
-                                            })
-                                        }
-                                    />
-                                ))}
+                            <div className="bg-brand-main-600/10">
+                                {nameScores.map((score) =>
+                                    editingScoreId === score.id ? (
+                                        <div
+                                            key={score.id}
+                                            className="px-2.5 py-2 border-b border-brand-main-500/20 last:border-0"
+                                        >
+                                            <ScoreForm
+                                                traceId={traceId}
+                                                initialValues={{
+                                                    name: score.name,
+                                                    dataType: score.dataType as 'NUMERIC' | 'CATEGORICAL' | 'BOOLEAN',
+                                                    numericValue: score.numericValue,
+                                                    stringValue: score.stringValue,
+                                                    booleanValue: score.booleanValue,
+                                                    comment: score.comment,
+                                                    source: score.source,
+                                                }}
+                                                onSubmit={(params) =>
+                                                    editMutation.mutate({ ...params, oldScoreId: score.id })
+                                                }
+                                                onCancel={() => setEditingScoreId(null)}
+                                                isSubmitting={editMutation.isPending}
+                                                submitLabel="Update"
+                                            />
+                                        </div>
+                                    ) : (
+                                        <ScoreCard
+                                            key={score.id}
+                                            score={score}
+                                            onEdit={() => setEditingScoreId(score.id)}
+                                            onDelete={() =>
+                                                deleteMutation.mutate({ scoreId: score.id, traceId })
+                                            }
+                                        />
+                                    )
+                                )}
                             </div>
                         </div>
                     ))}
@@ -146,8 +188,21 @@ export function ScoresPanel({ traceId }: ScoresPanelProps) {
     )
 }
 
+const sourceColors: Record<string, string> = {
+    ANNOTATION: 'text-sky-400 border-sky-500/30 bg-sky-500/10',
+    API: 'text-violet-400 border-violet-500/30 bg-violet-500/10',
+    EVAL: 'text-amber-400 border-amber-500/30 bg-amber-500/10',
+}
+
+const typeColors: Record<string, string> = {
+    NUMERIC: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10',
+    CATEGORICAL: 'text-violet-400 border-violet-500/30 bg-violet-500/10',
+    BOOLEAN: 'text-sky-400 border-sky-500/30 bg-sky-500/10',
+}
+
 function ScoreCard({
     score,
+    onEdit,
     onDelete,
 }: {
     score: {
@@ -159,35 +214,20 @@ function ScoreCard({
         booleanValue?: boolean
         comment?: string
     }
+    onEdit: () => void
     onDelete: () => void
 }) {
-    const sourceColor: Record<string, string> = {
-        ANNOTATION: 'text-sky-400 border-sky-500/30 bg-sky-500/10',
-        API: 'text-violet-400 border-violet-500/30 bg-violet-500/10',
-        EVAL: 'text-amber-400 border-amber-500/30 bg-amber-500/10',
-    }
-
-    const typeColor: Record<string, string> = {
-        NUMERIC: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10',
-        CATEGORICAL: 'text-violet-400 border-violet-500/30 bg-violet-500/10',
-        BOOLEAN: 'text-sky-400 border-sky-500/30 bg-sky-500/10',
-    }
-
     return (
-        <div className="flex items-center justify-between gap-2 py-1.5 px-2 rounded bg-brand-main-700/30">
+        <div className="group/score flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-brand-main-500/20 last:border-0">
             <div className="flex items-center gap-2 flex-1 min-w-0">
-                {/* Value display */}
                 {score.dataType === 'NUMERIC' && score.numericValue !== undefined && (
                     <div className="flex items-center gap-1.5">
                         <Hash className="h-3 w-3 text-emerald-400" />
-                        <span className="text-sm font-mono text-emerald-300">
-                            {score.numericValue.toFixed(
-                                score.numericValue % 1 === 0 ? 0 : 2
-                            )}
+                        <span className="text-xs font-mono text-white/90">
+                            {score.numericValue.toFixed(score.numericValue % 1 === 0 ? 0 : 2)}
                         </span>
-                        {/* Color bar for 0-1 range */}
                         {score.numericValue >= 0 && score.numericValue <= 1 && (
-                            <div className="w-16 h-1.5 bg-brand-main-700 rounded-full overflow-hidden">
+                            <div className="w-14 h-1 bg-brand-main-700 rounded-full overflow-hidden">
                                 <div
                                     className={cn(
                                         'h-full rounded-full',
@@ -197,110 +237,101 @@ function ScoreCard({
                                               ? 'bg-amber-500'
                                               : 'bg-rose-500'
                                     )}
-                                    style={{
-                                        width: `${score.numericValue * 100}%`,
-                                    }}
+                                    style={{ width: `${score.numericValue * 100}%` }}
                                 />
                             </div>
                         )}
                     </div>
                 )}
                 {score.dataType === 'BOOLEAN' && score.booleanValue !== undefined && (
-                    <div className="flex items-center gap-1">
-                        {score.booleanValue ? (
-                            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                        ) : (
-                            <XCircle className="h-4 w-4 text-rose-400" />
-                        )}
-                    </div>
+                    score.booleanValue ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                        <XCircle className="h-3.5 w-3.5 text-rose-400" />
+                    )
                 )}
                 {score.dataType === 'CATEGORICAL' && score.stringValue && (
                     <div className="flex items-center gap-1">
                         <Tag className="h-3 w-3 text-violet-400" />
-                        <span className="text-xs font-mono text-violet-300">
-                            {score.stringValue}
-                        </span>
+                        <span className="text-[11px] font-mono text-white/80">{score.stringValue}</span>
                     </div>
                 )}
 
-                {/* Badges */}
-                <Badge
-                    variant="outline"
-                    className={cn(
-                        'text-[9px] px-1 py-0',
-                        typeColor[score.dataType] || ''
-                    )}
-                >
+                <Badge variant="outline" className={cn('text-[9px] py-0 px-1', typeColors[score.dataType] || '')}>
                     {score.dataType}
                 </Badge>
-                <Badge
-                    variant="outline"
-                    className={cn(
-                        'text-[9px] px-1 py-0',
-                        sourceColor[score.source] || ''
-                    )}
-                >
+                <Badge variant="outline" className={cn('text-[9px] py-0 px-1', sourceColors[score.source] || '')}>
                     {score.source}
                 </Badge>
 
                 {score.comment && (
-                    <span
-                        className="text-[10px] text-zinc-500 truncate"
-                        title={score.comment}
-                    >
-                        <MessageSquare className="h-2.5 w-2.5 inline mr-0.5" />
+                    <span className="text-[10px] text-white/30 truncate" title={score.comment}>
+                        <MessageSquare className="h-2.5 w-2.5 inline mr-0.5 relative -top-px" />
                         {score.comment}
                     </span>
                 )}
             </div>
 
-            <Button
-                variant="ghost"
-                size="icon"
-                className="h-5 w-5 text-zinc-500 hover:text-rose-400"
-                onClick={onDelete}
-            >
-                <Trash2 className="h-3 w-3" />
-            </Button>
+            <div className="flex items-center gap-px shrink-0 opacity-0 group-hover/score:opacity-100 transition-opacity">
+                <button
+                    onClick={onEdit}
+                    className="flex items-center justify-center w-5 h-5 rounded hover:bg-brand-main-500/20 transition-colors"
+                >
+                    <Pencil className="h-2.5 w-2.5 text-white/40" />
+                </button>
+                <button
+                    onClick={onDelete}
+                    className="flex items-center justify-center w-5 h-5 rounded hover:bg-red-500/15 transition-colors"
+                >
+                    <Trash2 className="h-2.5 w-2.5 text-white/40" />
+                </button>
+            </div>
         </div>
     )
 }
 
-function AddScoreForm({
+function ScoreForm({
     traceId,
+    initialValues,
     onSubmit,
     onCancel,
     isSubmitting,
+    submitLabel = 'Save',
 }: {
     traceId: string
-    onSubmit: (params: {
-        traceId: string
+    initialValues?: {
         name: string
-        source: string
-        dataType: string
+        dataType: 'NUMERIC' | 'CATEGORICAL' | 'BOOLEAN'
         numericValue?: number
         stringValue?: string
         booleanValue?: boolean
         comment?: string
-    }) => void
+        source?: string
+    }
+    onSubmit: (params: ScoreParams) => void
     onCancel: () => void
     isSubmitting: boolean
+    submitLabel?: string
 }) {
-    const [name, setName] = useState('')
-    const [dataType, setDataType] = useState<'NUMERIC' | 'CATEGORICAL' | 'BOOLEAN'>('NUMERIC')
-    const [numericValue, setNumericValue] = useState('')
-    const [stringValue, setStringValue] = useState('')
-    const [booleanValue, setBooleanValue] = useState(true)
-    const [comment, setComment] = useState('')
+    const [name, setName] = useState(initialValues?.name ?? '')
+    const [dataType, setDataType] = useState<'NUMERIC' | 'CATEGORICAL' | 'BOOLEAN'>(
+        initialValues?.dataType ?? 'NUMERIC'
+    )
+    const [numericValue, setNumericValue] = useState(
+        initialValues?.numericValue !== undefined ? String(initialValues.numericValue) : ''
+    )
+    const [stringValue, setStringValue] = useState(initialValues?.stringValue ?? '')
+    const [booleanValue, setBooleanValue] = useState(initialValues?.booleanValue ?? true)
+    const [comment, setComment] = useState(initialValues?.comment ?? '')
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault()
         if (!name.trim()) return
 
-        const params: Parameters<typeof onSubmit>[0] = {
+        const params: ScoreParams = {
             traceId,
             name: name.trim(),
-            source: 'ANNOTATION',
+            source: initialValues?.source ?? 'ANNOTATION',
             dataType,
         }
 
@@ -319,28 +350,28 @@ function AddScoreForm({
         onSubmit(params)
     }
 
+    const inputCls =
+        'w-full bg-brand-main-700/50 text-xs text-white/90 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none transition-colors placeholder:text-white/20'
+
     return (
-        <form
-            onSubmit={handleSubmit}
-            className="bg-brand-main-600/10 rounded-md p-3 border border-brand-main-500 space-y-3"
-        >
+        <form onSubmit={handleSubmit} className="space-y-2">
             <div className="grid grid-cols-2 gap-2">
-                <div>
-                    <label className="text-[10px] text-zinc-400 mb-1 block">Name</label>
+                <div className="space-y-1">
+                    <label className="text-[10px] text-white/30">Name</label>
                     <input
                         type="text"
                         value={name}
                         onChange={(e) => setName(e.target.value)}
-                        placeholder="e.g., quality, accuracy"
-                        className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        placeholder="e.g., quality"
+                        className={inputCls}
                     />
                 </div>
-                <div>
-                    <label className="text-[10px] text-zinc-400 mb-1 block">Type</label>
+                <div className="space-y-1">
+                    <label className="text-[10px] text-white/30">Type</label>
                     <select
                         value={dataType}
                         onChange={(e) => setDataType(e.target.value as typeof dataType)}
-                        className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        className={inputCls}
                     >
                         <option value="NUMERIC">Numeric</option>
                         <option value="CATEGORICAL">Categorical</option>
@@ -349,8 +380,8 @@ function AddScoreForm({
                 </div>
             </div>
 
-            <div>
-                <label className="text-[10px] text-zinc-400 mb-1 block">Value</label>
+            <div className="space-y-1">
+                <label className="text-[10px] text-white/30">Value</label>
                 {dataType === 'NUMERIC' && (
                     <input
                         type="number"
@@ -358,7 +389,7 @@ function AddScoreForm({
                         value={numericValue}
                         onChange={(e) => setNumericValue(e.target.value)}
                         placeholder="0.0"
-                        className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        className={inputCls}
                     />
                 )}
                 {dataType === 'CATEGORICAL' && (
@@ -367,19 +398,19 @@ function AddScoreForm({
                         value={stringValue}
                         onChange={(e) => setStringValue(e.target.value)}
                         placeholder="Category label"
-                        className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        className={inputCls}
                     />
                 )}
                 {dataType === 'BOOLEAN' && (
-                    <div className="flex gap-2">
+                    <div className="flex gap-1.5">
                         <button
                             type="button"
                             onClick={() => setBooleanValue(true)}
                             className={cn(
-                                'flex-1 py-1.5 rounded text-xs border',
+                                'flex-1 py-1.5 rounded text-xs border transition-colors',
                                 booleanValue
-                                    ? 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
-                                    : 'bg-brand-main-700 border-brand-main-500 text-zinc-400'
+                                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                                    : 'bg-brand-main-700/50 border-brand-main-500 text-white/40'
                             )}
                         >
                             True
@@ -388,10 +419,10 @@ function AddScoreForm({
                             type="button"
                             onClick={() => setBooleanValue(false)}
                             className={cn(
-                                'flex-1 py-1.5 rounded text-xs border',
+                                'flex-1 py-1.5 rounded text-xs border transition-colors',
                                 !booleanValue
-                                    ? 'bg-rose-500/20 border-rose-500/30 text-rose-300'
-                                    : 'bg-brand-main-700 border-brand-main-500 text-zinc-400'
+                                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+                                    : 'bg-brand-main-700/50 border-brand-main-500 text-white/40'
                             )}
                         >
                             False
@@ -400,38 +431,32 @@ function AddScoreForm({
                 )}
             </div>
 
-            <div>
-                <label className="text-[10px] text-zinc-400 mb-1 block">Comment (optional)</label>
+            <div className="space-y-1">
+                <label className="text-[10px] text-white/30">Comment</label>
                 <input
                     type="text"
                     value={comment}
                     onChange={(e) => setComment(e.target.value)}
-                    placeholder="Add a note..."
-                    className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                    placeholder="Optional note..."
+                    className={inputCls}
                 />
             </div>
 
-            <div className="flex justify-end gap-2">
-                <Button
+            <div className="flex justify-end gap-1.5">
+                <button
                     type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 text-xs"
+                    className="px-2 py-1 text-[11px] text-white/40 hover:text-white/70 rounded transition-colors"
                     onClick={onCancel}
                 >
                     Cancel
-                </Button>
+                </button>
                 <Button
                     type="submit"
                     size="sm"
-                    className="h-7 text-xs"
+                    className="h-6 text-[11px] px-2.5"
                     disabled={!name.trim() || isSubmitting}
                 >
-                    {isSubmitting ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                        'Save'
-                    )}
+                    {isSubmitting ? <Loader2 className="h-3 w-3 animate-spin" /> : submitLabel}
                 </Button>
             </div>
         </form>

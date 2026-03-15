@@ -83,38 +83,38 @@ const LogLine = memo(({ log, isSelected, onClick, rowRef, onHover, onHoverEnd }:
 		<div
 			ref={rowRef}
 			className={cn(
-				'text-sm px-4 py-1 pb-2 cursor-pointer hover:bg-brand-main-800/50 transition-colors border-b border-white/5 flex items-center w-full',
+				'text-sm px-4 py-2 mt-0.5 cursor-pointer hover:bg-brand-main-800/50 transition-colors border-b border-white/5 flex items-center w-full',
 				isSelected && 'bg-brand-secondary-500/20'
 			)}
 			onClick={onClick}
 			onMouseEnter={onHover}
 			onMouseLeave={onHoverEnd}
 		>
-			<span className='text-brand-main-100 text-xs flex-shrink-0'>{timestamp}</span>
-			<span className={cn(statusColor, 'ml-4 font-semibold text-xs flex-shrink-0')}>{status}</span>
-			<Badge variant='secondary' className='ml-4 text-[10px] px-1 py-[2px] flex-shrink-0'>
+			<span className='text-brand-main-100 text-xs shrink-0'>{timestamp}</span>
+			<span className={cn(statusColor, 'ml-4 font-semibold text-xs shrink-0')}>{status}</span>
+			<Badge variant='secondary' className='ml-4 text-[10px] px-1 py-[2px] shrink-0'>
 				{getCommandTypeLabel(commandType)}
 			</Badge>
-			{log.fallbackOccurred && <Badge variant='warning' className='ml-4 text-[10px] px-1 py-[2px] flex-shrink-0'>FALLBACK</Badge>}
-			<span className='ml-4 inline-flex items-center bg-brand-main-800/50 border border-brand-main-500 rounded px-1 py-[2px] gap-2 flex-shrink-0' style={{ minWidth: '65px' }}>
+			{log.fallbackOccurred && <Badge variant='warning' className='ml-4 text-[10px] px-1 py-[2px] shrink-0'>FALLBACK</Badge>}
+			<span className='ml-4 inline-flex items-center bg-brand-main-800/50 border border-brand-main-500 rounded px-1 py-[2px] gap-2 shrink-0' style={{ minWidth: '65px' }}>
 				<span className='size-4 flex items-center justify-center'>
 					<ProviderDisplay isActive={log.status === 'success'} providerName={log.provider || 'N/A'} />
 				</span>
 				<span className='text-brand-main-100 text-xs'>{provider}</span>
 			</span>
-			<span className='text-brand-main-100 ml-4 text-xs inline-block flex-shrink-0'>{model}</span>
-			<span className='text-brand-main-100 ml-4 inline-block text-right text-xs flex-shrink-0'>{latency}</span>
-			<span className='text-brand-main-100 ml-4 inline-block text-right text-xs flex-shrink-0'>{tokenBreakdown}</span>
-			<span className='text-brand-main-100 ml-4 inline-block text-right text-xs flex-shrink-0'>{cost}</span>
+			<span className='text-brand-main-100 ml-4 text-xs inline-block shrink-0'>{model}</span>
+			<span className='text-brand-main-100 ml-4 inline-block text-right text-xs shrink-0'>{latency}</span>
+			<span className='text-brand-main-100 ml-4 inline-block text-right text-xs shrink-0'>{tokenBreakdown}</span>
+			<span className='text-brand-main-100 ml-4 inline-block text-right text-xs shrink-0'>{cost}</span>
 			{/* Streaming performance indicators */}
 			{hasStreamingMetrics && (
 				<>
-					<span className='text-brand-main-100 ml-4 text-xs flex-shrink-0' title='Time to first token'>{ttft} TTFT</span>
-					<span className='text-brand-main-100 ml-2 text-xs flex-shrink-0' title='Tokens per second'>{tokensPerSec}</span>
+					<span className='text-brand-main-100 ml-4 text-xs shrink-0' title='Time to first token'>{ttft} TTFT</span>
+					<span className='text-brand-main-100 ml-2 text-xs shrink-0' title='Tokens per second'>{tokensPerSec}</span>
 				</>
 			)}
-			<span className='text-brand-main-100 ml-4 text-xs flex-shrink-0' style={{ minWidth: '65px' }}>{correlationId}</span>
-			{preview && <span className='text-brand-main-100 ml-4 italic text-xs flex-shrink-0'>"{preview}"</span>}
+			<span className='text-brand-main-100 ml-4 text-xs shrink-0' style={{ minWidth: '65px' }}>{correlationId}</span>
+			{preview && <span className='text-brand-main-100 ml-4 italic text-xs shrink-0'>"{preview}"</span>}
 		</div>
 	)
 })
@@ -278,7 +278,7 @@ export const LogsConsole = ({
 			{pageLogs.length === 0 ? (
 				<div className='flex-1 flex items-center justify-center'>
 					{hasInstanceData === false && pageLogs.length === 0 && !isLoading ? (
-						<div className='flex flex-col items-center justify-center h-full space-y-3 text-center px-4'>
+						<div className='flex flex-col items-center justify-center h-full space-y-2 text-center px-4'>
 							<Iconify.Icon icon="tabler:database-off" className='size-12 text-brand-main-100' />
 							<div className='space-y-1'>
 								<div className='text-brand-main-100 font-semibold'>Welcome to Everstack Logs</div>
@@ -324,26 +324,26 @@ export const LogsConsole = ({
 						>
 							<div className='bg-brand-main-600 border border-white/5 rounded shadow-lg p-1 text-xs space-y-1.5'>
 								<div className='flex gap-3 border-b border-white/10 pb-1'>
-									<span className='text-brand-main-100 w-20 flex-shrink-0'>Timestamp:</span>
-									<span className='text-brand-main-100 break-words font-mono'>{formatTimeHHMMSS(hoveredLog.timestamp)}</span>
+									<span className='text-brand-main-100 w-20 shrink-0'>Timestamp:</span>
+									<span className='text-brand-main-100 wrap-break-words font-mono'>{formatTimeHHMMSS(hoveredLog.timestamp)}</span>
 								</div>
 								<div className='flex items-center gap-3'>
-									<span className='text-brand-main-100 w-20 flex-shrink-0'>Provider:</span>
+									<span className='text-brand-main-100 w-20 shrink-0'>Provider:</span>
 									<div className='size-3.5 flex items-center justify-center -mr-2'>
 										<ProviderDisplay isActive={hoveredLog.status === 'success'} providerName={hoveredLog.provider || 'N/A'} />
 									</div>
-									<span className='text-brand-main-100 break-words'>{hoveredLog.provider?.toUpperCase() || 'N/A'}</span>
+									<span className='text-brand-main-100 wrap-break-words'>{hoveredLog.provider?.toUpperCase() || 'N/A'}</span>
 								</div>
 								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 flex-shrink-0'>Model:</span>
-									<span className='text-brand-main-100 break-words'>{hoveredLog.servedModel || hoveredLog.model || 'N/A'}</span>
+									<span className='text-brand-main-100 w-20 shrink-0'>Model:</span>
+									<span className='text-brand-main-100 wrap-break-words'>{hoveredLog.servedModel || hoveredLog.model || 'N/A'}</span>
 								</div>
 								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 flex-shrink-0'>Type:</span>
-									<span className='text-brand-main-100 break-words'>{hoveredLog.commandType || 'N/A'}</span>
+									<span className='text-brand-main-100 w-20 shrink-0'>Type:</span>
+									<span className='text-brand-main-100 wrap-break-words'>{hoveredLog.commandType || 'N/A'}</span>
 								</div>
 								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 flex-shrink-0'>Status:</span>
+									<span className='text-brand-main-100 w-20 shrink-0'>Status:</span>
 									<span className={cn(
 										hoveredLog.status === 'success' ? 'text-emerald-400' :
 											hoveredLog.status === 'error' ? 'text-rose-400' :
@@ -353,33 +353,33 @@ export const LogsConsole = ({
 									</span>
 								</div>
 								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 flex-shrink-0'>Latency:</span>
-									<span className='text-brand-main-100 break-words font-mono'>{formatLatencyCompact(hoveredLog.latencyMs)}</span>
+									<span className='text-brand-main-100 w-20 shrink-0'>Latency:</span>
+									<span className='text-brand-main-100 wrap-break-words font-mono'>{formatLatencyCompact(hoveredLog.latencyMs)}</span>
 								</div>
 								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 flex-shrink-0'>Tokens:</span>
-									<span className='text-brand-main-100 break-words font-mono'>
+									<span className='text-brand-main-100 w-20 shrink-0'>Tokens:</span>
+									<span className='text-brand-main-100 wrap-break-words font-mono'>
 										{formatTokens(hoveredLog.promptTokens)} in / {formatTokens(hoveredLog.completionTokens)} out
 									</span>
 								</div>
 								<div className='flex gap-3'>
-									<span className='text-brand-main-100 w-20 flex-shrink-0'>Cost:</span>
-									<span className='text-brand-main-100 break-words font-mono'>{formatCostCompact(hoveredLog.cost)}</span>
+									<span className='text-brand-main-100 w-20 shrink-0'>Cost:</span>
+									<span className='text-brand-main-100 wrap-break-words font-mono'>{formatCostCompact(hoveredLog.cost)}</span>
 								</div>
 								{hoveredLog.fallbackOccurred && (
 									<div className='flex gap-3'>
-										<span className='text-brand-main-100 w-20 flex-shrink-0'>Fallback:</span>
+										<span className='text-brand-main-100 w-20 shrink-0'>Fallback:</span>
 										<span className='text-yellow-400'>YES</span>
 									</div>
 								)}
 								<div className='flex gap-3 border-t border-white/10 pt-1.5'>
-									<span className='text-brand-main-100 w-20 flex-shrink-0'>ID:</span>
+									<span className='text-brand-main-100 w-20 shrink-0'>ID:</span>
 									<span className='text-brand-main-100 text-[10px] break-all font-mono'>{hoveredLog.correlationId}</span>
 								</div>
 								{(hoveredLog.requestText || hoveredLog.responseText) && (
 									<div className='flex gap-3 pt-1'>
-										<span className='text-brand-main-100 w-20 flex-shrink-0'>Preview:</span>
-										<span className='text-brand-main-100 italic break-words line-clamp-2'>"{truncateText(hoveredLog.requestText || hoveredLog.responseText || '', 35)}"</span>
+										<span className='text-brand-main-100 w-20 shrink-0'>Preview:</span>
+										<span className='text-brand-main-100 italic wrap-break-words line-clamp-2'>"{truncateText(hoveredLog.requestText || hoveredLog.responseText || '', 35)}"</span>
 									</div>
 								)}
 								<div className='text-brand-main-100 text-[10px] pt-2 border-t border-white/10 text-center'>
@@ -403,7 +403,6 @@ export const LogsConsole = ({
 									return (
 										<div
 											key={log.correlationId}
-											className='py-1'
 											style={{
 												position: 'absolute',
 												top: 0,

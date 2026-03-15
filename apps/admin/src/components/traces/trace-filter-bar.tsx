@@ -57,10 +57,9 @@ export function TraceFilterBar() {
 
     return (
         <div className="border-b border-brand-main-600 bg-brand-main-950">
-            <div className="flex items-center gap-2 px-4 py-1.5">
+            <div className="flex items-center gap-2 px-2.5 py-1.5">
                 <Button
                     variant="ghost"
-                    size="sm"
                     className={cn(
                         'h-7 text-xs gap-1.5',
                         expanded || activeFilters.length > 0

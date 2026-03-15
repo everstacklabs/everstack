@@ -20,7 +20,7 @@ export function NavigationButtons({
     onNext,
     previousLabel,
     nextLabel,
-    iconClassName = 'size-2',
+    iconClassName = 'size-3',
 }: NavigationButtonsProps) {
     return (
         <TooltipProvider>
@@ -33,10 +33,10 @@ export function NavigationButtons({
                 }>
                     <Button
                         variant='secondary'
-                        size='sm'
                         disabled={!canGoPrevious}
                         onClick={onPrevious}
                         tabIndex={-1}
+                        className='p-1.5'
                     >
                         <ArrowUp className={iconClassName} />
                     </Button>
@@ -49,10 +49,10 @@ export function NavigationButtons({
                 }>
                     <Button
                         variant='secondary'
-                        size='sm'
                         disabled={!canGoNext}
                         onClick={onNext}
                         tabIndex={-1}
+                        className='p-1.5'
                     >
                         <ArrowDown className={iconClassName} />
                     </Button>

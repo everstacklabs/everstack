@@ -30,19 +30,25 @@ func NewCostCalculator(catalogService *catalog.Service) *CostCalculator {
 	}
 }
 
-// CalculateCost calculates the cost for a request using the model catalog
-// Parameters:
-//   - provider: The provider name (e.g., "openai", "anthropic")
-//   - model: The model name
-//   - inputTokens: Number of input tokens
-//   - outputTokens: Number of output tokens
-//   - cachedTokens: Number of input tokens served from cache (optional, 0 if not applicable)
+// CalculateCost calculates the cost for a request using the model catalog.
+// The catalog is the single source of truth for pricing. If the model is not
+// found in the catalog, cost is returned as zero rather than using hardcoded
+// estimates — accurate data is better than wrong data.
 func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, outputTokens, cachedTokens int) CostDetails {
 	// Get model from catalog
 	modelDef, found := cc.catalogService.GetModels().GetModel(provider, model)
 	if !found {
-		// Fallback to default pricing
-		return fallbackCalculateCost(model, inputTokens, outputTokens, cachedTokens)
+		// Try prefix match for versioned models (e.g. "gpt-4o-2024-08-06" → "gpt-4o")
+		modelDef, found = cc.catalogService.GetModels().GetModelByPrefix(provider, model)
+	}
+	if !found {
+		// Model not in catalog — return zero cost. Do not use hardcoded pricing.
+		return CostDetails{
+			PricingModel: "unknown",
+			InputTokens:  inputTokens,
+			OutputTokens: outputTokens,
+			CachedTokens: cachedTokens,
+		}
 	}
 
 	// Calculate costs
@@ -177,73 +183,6 @@ func CalculateCacheEfficiency(cachedLatencyMs, normalLatencyMs float64) float64 
 	return efficiency
 }
 
-// fallbackCalculateCost provides hardcoded pricing if catalog lookup fails.
-// Prices per 1K tokens, updated to approximate current rates (2025).
-func fallbackCalculateCost(model string, inputTokens, outputTokens, cachedTokens int) CostDetails {
-	// Default pricing (mid-range model estimate)
-	inputPrice := 0.002  // $2 per 1M tokens = $0.002 per 1k
-	outputPrice := 0.006 // $6 per 1M tokens = $0.006 per 1k
-	cachedPrice := 0.001 // 50% discount
-
-	// Model-specific overrides
-	modelLower := strings.ToLower(model)
-	switch {
-	case strings.Contains(modelLower, "gpt-4o-mini"):
-		inputPrice = 0.00015
-		outputPrice = 0.0006
-		cachedPrice = 0.000075
-	case strings.Contains(modelLower, "gpt-4o"):
-		inputPrice = 0.0025
-		outputPrice = 0.01
-		cachedPrice = 0.00125
-	case strings.Contains(modelLower, "gpt-4-turbo"), strings.Contains(modelLower, "gpt-4"):
-		inputPrice = 0.01
-		outputPrice = 0.03
-		cachedPrice = 0.005
-	case strings.Contains(modelLower, "gpt-3.5"):
-		inputPrice = 0.0005
-		outputPrice = 0.0015
-		cachedPrice = 0.00025
-	case strings.Contains(modelLower, "claude-3-opus"), strings.Contains(modelLower, "claude-opus"):
-		inputPrice = 0.015
-		outputPrice = 0.075
-		cachedPrice = 0.0075
-	case strings.Contains(modelLower, "claude-3.5-sonnet"), strings.Contains(modelLower, "claude-sonnet"):
-		inputPrice = 0.003
-		outputPrice = 0.015
-		cachedPrice = 0.0015
-	case strings.Contains(modelLower, "claude-3-haiku"), strings.Contains(modelLower, "claude-haiku"):
-		inputPrice = 0.00025
-		outputPrice = 0.00125
-		cachedPrice = 0.000125
-	case strings.Contains(modelLower, "o1"), strings.Contains(modelLower, "o3"):
-		inputPrice = 0.015
-		outputPrice = 0.06
-		cachedPrice = 0.0075
-	}
-
-	nonCachedInputTokens := inputTokens - cachedTokens
-	if nonCachedInputTokens < 0 {
-		nonCachedInputTokens = 0
-	}
-
-	inputCost := (float64(nonCachedInputTokens) / 1000.0) * inputPrice
-	cachedCost := (float64(cachedTokens) / 1000.0) * cachedPrice
-	outputCost := (float64(outputTokens) / 1000.0) * outputPrice
-	totalCost := inputCost + cachedCost + outputCost
-
-	return CostDetails{
-		EstimatedUSD:     totalCost,
-		ActualUSD:        totalCost,
-		SavingsUSD:       0,
-		PricingModel:     "pay_per_token",
-		CarbonSavedGrams: 0,
-		InputTokens:      inputTokens,
-		OutputTokens:     outputTokens,
-		CachedTokens:     cachedTokens,
-	}
-}
-
 // Global calculator instance (will be initialized with catalog service)
 var globalCalculator *CostCalculator
 
@@ -252,26 +191,31 @@ func SetGlobalCalculator(calculator *CostCalculator) {
 	globalCalculator = calculator
 }
 
-// CalculateCost is a convenience function that uses the global calculator
-// Falls back to simple calculation if global calculator is not set
+// CalculateCost is a convenience function that uses the global calculator.
+// Returns zero cost if the global calculator is not set — the catalog is the
+// single source of truth and we never fall back to hardcoded pricing.
 func CalculateCost(provider, model string, inputTokens, outputTokens, cachedTokens int) CostDetails {
 	if globalCalculator != nil {
 		return globalCalculator.CalculateCost(provider, model, inputTokens, outputTokens, cachedTokens)
 	}
-	// Fallback if no catalog service is available
-	return fallbackCalculateCost(model, inputTokens, outputTokens, cachedTokens)
+	// No catalog available — return zero cost rather than wrong cost
+	return CostDetails{
+		PricingModel: "unknown",
+		InputTokens:  inputTokens,
+		OutputTokens: outputTokens,
+		CachedTokens: cachedTokens,
+	}
 }
 
-// CalculateCacheSavings is a convenience function that uses the global calculator
+// CalculateCacheSavings is a convenience function that uses the global calculator.
+// Returns zero savings if the global calculator is not set.
 func CalculateCacheSavings(provider, model string, inputTokens, outputTokens int) CostDetails {
 	if globalCalculator != nil {
 		return globalCalculator.CalculateCacheSavings(provider, model, inputTokens, outputTokens)
 	}
-	// Fallback
-	details := fallbackCalculateCost(model, inputTokens, outputTokens, 0)
-	details.ActualUSD = 0
-	details.SavingsUSD = details.EstimatedUSD
-	totalTokens := inputTokens + outputTokens
-	details.CarbonSavedGrams = (float64(totalTokens) / 1000) * 0.5
-	return details
+	return CostDetails{
+		PricingModel: "unknown",
+		InputTokens:  inputTokens,
+		OutputTokens: outputTokens,
+	}
 }

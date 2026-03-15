@@ -11,7 +11,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 )
 
-// MetricsTimeSeriesHandler queries time-bucketed metric data from otel_traces
+// MetricsTimeSeriesHandler queries time-bucketed metric data from trace_metrics_hourly
 type MetricsTimeSeriesHandler struct {
 	conn clickhouse.Conn
 }
@@ -32,36 +32,39 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 
 	tenantID := database.TenantSchemaFromContext(ctx)
 
-	// Determine time bucket function
+	// Determine time bucket function.
+	// trace_metrics_hourly stores hourly periods; for sub-hour granularity the
+	// period column is already at hour resolution so we just use it directly.
 	var timeBucket string
 	switch tsQuery.Granularity {
-	case "minute":
-		timeBucket = "toStartOfMinute(Timestamp)"
-	case "5minute":
-		timeBucket = "toStartOfFiveMinutes(Timestamp)"
+	case "minute", "5minute":
+		// Sub-hour granularity: the pre-aggregated table is hourly, so we
+		// return hourly buckets (the finest resolution available).
+		timeBucket = "period"
 	case "6hour":
-		timeBucket = "toStartOfInterval(Timestamp, INTERVAL 6 HOUR)"
+		timeBucket = "toStartOfInterval(period, INTERVAL 6 HOUR)"
 	case "day":
-		timeBucket = "toStartOfDay(Timestamp)"
+		timeBucket = "toStartOfDay(period)"
 	default:
-		timeBucket = "toStartOfHour(Timestamp)"
+		timeBucket = "period" // hourly (native resolution)
 	}
 
 	// Determine value expression based on metric.
-	var innerExpr string
+	// Multiply by 1.0 to coerce integer sums to Float64 for consistent scan types.
+	var valueExpr string
 	switch tsQuery.Metric {
 	case "request_count":
-		innerExpr = "count()"
+		valueExpr = "sum(request_count) * 1.0"
 	case "avg_latency_ms":
-		innerExpr = "avg(toInt64(Duration)) / 1e6"
+		valueExpr = "if(sum(request_count) > 0, sum(sum_duration_ns) * 1.0 / sum(request_count) / 1e6, 0.0)"
 	case "total_cost":
-		innerExpr = "sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total'])))"
+		valueExpr = "sum(total_cost)"
 	case "error_rate":
-		innerExpr = "countIf(StatusCode = 'STATUS_CODE_ERROR') / greatest(count(), 1)"
+		valueExpr = "if(sum(request_count) > 0, sum(error_count) * 1.0 / sum(request_count), 0.0)"
 	case "total_tokens", "tokens":
-		innerExpr = "sum(greatest(toInt64OrZero(SpanAttributes['llm.tokens.total']), toInt64OrZero(SpanAttributes['response.total_tokens'])))"
+		valueExpr = "(sum(total_input_tokens) + sum(total_output_tokens)) * 1.0"
 	default:
-		innerExpr = "count()"
+		valueExpr = "sum(request_count) * 1.0"
 	}
 
 	// Determine group-by label
@@ -69,141 +72,75 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 	var hasLabel bool
 	switch tsQuery.GroupBy {
 	case "model":
-		labelExpr = "coalesce(nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['llm.response.model'], ''), nullIf(SpanAttributes['model.requested'], ''), nullIf(SpanAttributes['llm.request.model'], ''))"
+		labelExpr = "model"
 		hasLabel = true
 	case "provider":
-		labelExpr = "if(SpanAttributes['provider'] != '' AND SpanAttributes['provider'] != 'unknown', SpanAttributes['provider'], 'unknown')"
+		labelExpr = "provider"
 		hasLabel = true
 	default:
-		labelExpr = "''"
 		hasLabel = false
 	}
 
-	valueExpr := fmt.Sprintf("CAST(%s AS Float64)", innerExpr)
+	// Build WHERE conditions
+	conditions := []string{"period >= toStartOfHour(?)", "period <= ?"}
+	args := []interface{}{tsQuery.StartTime, tsQuery.EndTime}
+
+	if tenantID != "" {
+		conditions = append(conditions, "tenant_id = ?")
+		args = append(args, tenantID)
+	}
+
+	if len(tsQuery.Models) > 0 {
+		placeholders := buildPlaceholders(len(tsQuery.Models))
+		conditions = append(conditions, fmt.Sprintf("model IN (%s)", placeholders))
+		for _, m := range tsQuery.Models {
+			args = append(args, m)
+		}
+	}
+
+	if len(tsQuery.Providers) > 0 {
+		placeholders := buildPlaceholders(len(tsQuery.Providers))
+		conditions = append(conditions, fmt.Sprintf("provider IN (%s)", placeholders))
+		for _, p := range tsQuery.Providers {
+			args = append(args, p)
+		}
+	}
+
+	if len(tsQuery.Environments) > 0 {
+		placeholders := buildPlaceholders(len(tsQuery.Environments))
+		conditions = append(conditions, fmt.Sprintf("environment IN (%s)", placeholders))
+		for _, e := range tsQuery.Environments {
+			args = append(args, e)
+		}
+	}
+
+	where := joinConditions(conditions)
 
 	var sqlQuery string
-	var args []interface{}
-
 	if hasLabel {
-		// When grouping by model/provider, search ALL spans in matching traces.
-		// Child spans (provider middleware) have accurate provider/model attributes
-		// even when root spans had "unknown" provider.
-
-		// Build gateway-span conditions for TraceId scoping (tenant isolation)
-		rootConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "SpanName IN ('gateway.chat.completion', 'gateway.embeddings')"}
-		rootArgs := []interface{}{tsQuery.StartTime, tsQuery.EndTime}
-		if tenantID != "" {
-			rootConditions = append(rootConditions, "SpanAttributes['tenant.id'] = ?")
-			rootArgs = append(rootArgs, tenantID)
-		}
-		rootWhere := joinConditions(rootConditions)
-
-		// Main WHERE: time range + TraceId scoped to tenant's traces
-		whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?"}
-		args = []interface{}{tsQuery.StartTime, tsQuery.EndTime}
-
-		// Scope to traces belonging to this tenant
-		whereConditions = append(whereConditions, fmt.Sprintf(
-			"TraceId IN (SELECT TraceId FROM otel_traces WHERE %s)", rootWhere))
-		args = append(args, rootArgs...)
-
-		// Filter out unknown/empty labels for cleaner results
-		if tsQuery.GroupBy == "provider" {
-			whereConditions = append(whereConditions,
-				"SpanAttributes['provider'] != ''",
-				"SpanAttributes['provider'] != 'unknown'")
-		} else if tsQuery.GroupBy == "model" {
-			whereConditions = append(whereConditions,
-				"coalesce(nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['llm.response.model'], ''), nullIf(SpanAttributes['model.requested'], ''), nullIf(SpanAttributes['llm.request.model'], '')) != ''")
-		}
-
-		if len(tsQuery.Models) > 0 {
-			placeholders := buildPlaceholders(len(tsQuery.Models))
-			whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['model.served'] IN (%s) OR SpanAttributes['llm.response.model'] IN (%s) OR SpanAttributes['model.requested'] IN (%s))", placeholders, placeholders, placeholders))
-			for range 3 {
-				for _, m := range tsQuery.Models {
-					args = append(args, m)
-				}
-			}
-		}
-
-		if len(tsQuery.Providers) > 0 {
-			placeholders := buildPlaceholders(len(tsQuery.Providers))
-			whereConditions = append(whereConditions, fmt.Sprintf("SpanAttributes['provider'] IN (%s)", placeholders))
-			for _, p := range tsQuery.Providers {
-				args = append(args, p)
-			}
-		}
-
-		if len(tsQuery.Environments) > 0 {
-			placeholders := buildPlaceholders(len(tsQuery.Environments))
-			whereConditions = append(whereConditions, fmt.Sprintf("ResourceAttributes['deployment.environment'] IN (%s)", placeholders))
-			for _, e := range tsQuery.Environments {
-				args = append(args, e)
-			}
-		}
-
-		// For request_count with group-by, count gateway spans only to avoid inflation
-		if tsQuery.Metric == "request_count" {
-			valueExpr = "CAST(countIf(SpanName IN ('gateway.chat.completion', 'gateway.embeddings')) AS Float64)"
-		}
+		// Filter out empty labels for cleaner results
+		labelFilter := fmt.Sprintf("%s != ''", labelExpr)
 
 		sqlQuery = fmt.Sprintf(`
 			SELECT
-				%s as period,
+				%s as ts,
 				%s as value,
 				%s as label
-			FROM otel_traces
-			WHERE %s
-			GROUP BY period, label
-			HAVING label != ''
-			ORDER BY period ASC, label ASC
-		`, timeBucket, valueExpr, labelExpr, joinConditions(whereConditions))
+			FROM trace_metrics_hourly
+			WHERE %s AND %s
+			GROUP BY ts, label
+			ORDER BY ts ASC, label ASC
+		`, timeBucket, valueExpr, labelExpr, where, labelFilter)
 	} else {
-		// No group-by: query gateway spans for accurate request-level metrics
-		whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "SpanName IN ('gateway.chat.completion', 'gateway.embeddings')"}
-		args = []interface{}{tsQuery.StartTime, tsQuery.EndTime}
-
-		if tenantID != "" {
-			whereConditions = append(whereConditions, "SpanAttributes['tenant.id'] = ?")
-			args = append(args, tenantID)
-		}
-
-		if len(tsQuery.Models) > 0 {
-			placeholders := buildPlaceholders(len(tsQuery.Models))
-			whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['model.served'] IN (%s) OR SpanAttributes['llm.response.model'] IN (%s) OR SpanAttributes['model.requested'] IN (%s))", placeholders, placeholders, placeholders))
-			for range 3 {
-				for _, m := range tsQuery.Models {
-					args = append(args, m)
-				}
-			}
-		}
-
-		if len(tsQuery.Providers) > 0 {
-			placeholders := buildPlaceholders(len(tsQuery.Providers))
-			whereConditions = append(whereConditions, fmt.Sprintf("SpanAttributes['provider'] IN (%s)", placeholders))
-			for _, p := range tsQuery.Providers {
-				args = append(args, p)
-			}
-		}
-
-		if len(tsQuery.Environments) > 0 {
-			placeholders := buildPlaceholders(len(tsQuery.Environments))
-			whereConditions = append(whereConditions, fmt.Sprintf("ResourceAttributes['deployment.environment'] IN (%s)", placeholders))
-			for _, e := range tsQuery.Environments {
-				args = append(args, e)
-			}
-		}
-
 		sqlQuery = fmt.Sprintf(`
 			SELECT
-				%s as period,
+				%s as ts,
 				%s as value
-			FROM otel_traces
+			FROM trace_metrics_hourly
 			WHERE %s
-			GROUP BY period
-			ORDER BY period ASC
-		`, timeBucket, valueExpr, joinConditions(whereConditions))
+			GROUP BY ts
+			ORDER BY ts ASC
+		`, timeBucket, valueExpr, where)
 	}
 
 	rows, err := h.conn.Query(ctx, sqlQuery, args...)
