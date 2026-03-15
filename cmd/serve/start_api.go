@@ -89,6 +89,7 @@ import (
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	"github.com/everstacklabs/everstack/internal/telemetry/aggregator"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/everstacklabs/everstack/internal/trooper"
@@ -503,6 +504,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// This builds a fast lookup cache for model->provider mapping
 	providerMapper := telemetry.NewProviderMapper(catalogSvc)
 	telemetry.SetGlobalProviderMapper(providerMapper)
+
+	// Initialize global cost calculator with catalog — this is the single source of truth
+	// for all cost calculations across gateway, agents, and metrics.
+	metrics.SetGlobalCalculator(metrics.NewCostCalculator(catalogSvc))
 
 	catalogSvc.StartBackgroundSync(ctx, "24h", remoteSyncSvc)
 

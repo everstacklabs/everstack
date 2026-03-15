@@ -139,21 +139,27 @@ func (e *Evaluator) queryMetric(ctx context.Context, rule *AlertRuleRecord) (flo
 		return e.queryScoreMetric(ctx, rule)
 	}
 
-	return e.queryTraceMetric(ctx, rule)
+	// Try pre-aggregated table first; fall back to raw traces for metrics
+	// not available in the hourly table (percentiles, cache, carbon, etc.)
+	val, err := e.queryTraceMetric(ctx, rule)
+	if err != nil && strings.Contains(err.Error(), "unsupported metric for hourly table") {
+		return e.queryTraceMetricRaw(ctx, rule)
+	}
+	return val, err
 }
 
-// queryTraceMetric queries gateway-level metrics from the otel_traces table.
+// queryTraceMetric queries metrics from trace_metrics_hourly (pre-aggregated).
 func (e *Evaluator) queryTraceMetric(ctx context.Context, rule *AlertRuleRecord) (float64, error) {
 	window := time.Duration(rule.DurationSeconds) * time.Second
 	now := time.Now()
 	start := now.Add(-window)
 
-	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "SpanName IN ('gateway.chat.completion', 'gateway.embeddings')"}
+	whereConditions := []string{"period >= toStartOfHour(?)", "period <= ?"}
 	args := []interface{}{start, now}
 
 	// Add tenant filter
 	if rule.TenantID != "" {
-		whereConditions = append(whereConditions, "SpanAttributes['tenant.id'] = ?")
+		whereConditions = append(whereConditions, "tenant_id = ?")
 		args = append(args, rule.TenantID)
 	}
 
@@ -162,29 +168,21 @@ func (e *Evaluator) queryTraceMetric(ctx context.Context, rule *AlertRuleRecord)
 		var filters map[string]interface{}
 		if json.Unmarshal(rule.Filters, &filters) == nil {
 			if v, ok := filters["model"].(string); ok && v != "" {
-				whereConditions = append(whereConditions, "SpanAttributes['llm.request.model'] = ?")
+				whereConditions = append(whereConditions, "model = ?")
 				args = append(args, v)
 			}
 			if v, ok := filters["provider"].(string); ok && v != "" {
-				whereConditions = append(whereConditions, "SpanAttributes['provider'] = ?")
+				whereConditions = append(whereConditions, "provider = ?")
 				args = append(args, v)
 			}
 			if v, ok := filters["environment"].(string); ok && v != "" {
-				whereConditions = append(whereConditions, "SpanAttributes['deployment.environment'] = ?")
-				args = append(args, v)
-			}
-			if v, ok := filters["user_id"].(string); ok && v != "" {
-				whereConditions = append(whereConditions, "SpanAttributes['trace.user_id'] = ?")
-				args = append(args, v)
-			}
-			if v, ok := filters["session_id"].(string); ok && v != "" {
-				whereConditions = append(whereConditions, "SpanAttributes['trace.session_id'] = ?")
+				whereConditions = append(whereConditions, "environment = ?")
 				args = append(args, v)
 			}
 		}
 	}
 
-	selectExpr, err := metricSelectExpr(rule.Metric)
+	selectExpr, err := metricsHourlySelectExpr(rule.Metric)
 	if err != nil {
 		return 0, err
 	}
@@ -197,7 +195,7 @@ func (e *Evaluator) queryTraceMetric(ctx context.Context, rule *AlertRuleRecord)
 		where += cond
 	}
 
-	sqlQuery := fmt.Sprintf("SELECT %s FROM otel_traces WHERE %s", selectExpr, where)
+	sqlQuery := fmt.Sprintf("SELECT %s FROM trace_metrics_hourly WHERE %s", selectExpr, where)
 
 	rows, err := e.chConn.Query(ctx, sqlQuery, args...)
 	if err != nil {
@@ -213,6 +211,35 @@ func (e *Evaluator) queryTraceMetric(ctx context.Context, rule *AlertRuleRecord)
 	}
 
 	return value, nil
+}
+
+// metricsHourlySelectExpr returns the ClickHouse SELECT expression for a given
+// metric key when querying from trace_metrics_hourly.
+func metricsHourlySelectExpr(metric string) (string, error) {
+	switch metric {
+	case "error_rate":
+		return "if(sum(request_count) > 0, sum(error_count) / sum(request_count), 0)", nil
+	case "error_count":
+		return "toFloat64(sum(error_count))", nil
+	case "avg_latency_ms":
+		return "if(sum(request_count) > 0, sum(sum_duration_ns) / sum(request_count) / 1e6, 0)", nil
+	case "request_count":
+		return "toFloat64(sum(request_count))", nil
+	case "requests_per_minute":
+		return "toFloat64(sum(request_count))", nil // approximate: total count in window
+	case "total_cost", "hourly_cost":
+		return "sum(total_cost)", nil
+	case "avg_cost_per_request":
+		return "if(sum(request_count) > 0, sum(total_cost) / sum(request_count), 0)", nil
+	case "total_tokens", "token_count":
+		return "toFloat64(sum(total_input_tokens) + sum(total_output_tokens))", nil
+	case "input_tokens":
+		return "toFloat64(sum(total_input_tokens))", nil
+	case "output_tokens":
+		return "toFloat64(sum(total_output_tokens))", nil
+	default:
+		return "", fmt.Errorf("unsupported metric for hourly table: %s", metric)
+	}
 }
 
 // queryScoreMetric queries outcome metrics from the otel_trace_scores table.
@@ -313,8 +340,75 @@ func scoreMetricSelectExpr(metric string) (selectExpr string, scoreName string, 
 	return selectExpr, scoreName, nil
 }
 
-// metricSelectExpr returns the ClickHouse SELECT expression for a given metric key.
-func metricSelectExpr(metric string) (string, error) {
+// queryTraceMetricRaw queries metrics directly from otel_traces for metrics not
+// available in the pre-aggregated hourly table (percentiles, cache, carbon, etc.).
+func (e *Evaluator) queryTraceMetricRaw(ctx context.Context, rule *AlertRuleRecord) (float64, error) {
+	window := time.Duration(rule.DurationSeconds) * time.Second
+	now := time.Now()
+	start := now.Add(-window)
+
+	whereConditions := []string{
+		"Timestamp >= ?", "Timestamp <= ?",
+		"(SpanName IN ('gateway.chat.completion', 'gateway.embeddings') OR SpanName LIKE 'agent.turn.%')",
+	}
+	args := []interface{}{start, now}
+
+	if rule.TenantID != "" {
+		whereConditions = append(whereConditions, "SpanAttributes['tenant.id'] = ?")
+		args = append(args, rule.TenantID)
+	}
+
+	if len(rule.Filters) > 0 {
+		var filters map[string]interface{}
+		if json.Unmarshal(rule.Filters, &filters) == nil {
+			if v, ok := filters["model"].(string); ok && v != "" {
+				whereConditions = append(whereConditions, "SpanAttributes['llm.request.model'] = ?")
+				args = append(args, v)
+			}
+			if v, ok := filters["provider"].(string); ok && v != "" {
+				whereConditions = append(whereConditions, "SpanAttributes['provider'] = ?")
+				args = append(args, v)
+			}
+			if v, ok := filters["environment"].(string); ok && v != "" {
+				whereConditions = append(whereConditions, "ResourceAttributes['deployment.environment'] = ?")
+				args = append(args, v)
+			}
+		}
+	}
+
+	selectExpr, err := metricSelectExprRaw(rule.Metric)
+	if err != nil {
+		return 0, err
+	}
+
+	where := ""
+	for i, cond := range whereConditions {
+		if i > 0 {
+			where += " AND "
+		}
+		where += cond
+	}
+
+	sqlQuery := fmt.Sprintf("SELECT %s FROM otel_traces WHERE %s", selectExpr, where)
+
+	rows, err := e.chConn.Query(ctx, sqlQuery, args...)
+	if err != nil {
+		return 0, fmt.Errorf("clickhouse query: %w", err)
+	}
+	defer rows.Close()
+
+	var value float64
+	if rows.Next() {
+		if err := rows.Scan(&value); err != nil {
+			return 0, fmt.Errorf("scan metric: %w", err)
+		}
+	}
+	return value, nil
+}
+
+// metricSelectExprRaw returns the ClickHouse SELECT expression for metrics
+// that require raw otel_traces data (percentiles, cache, carbon, etc.).
+func metricSelectExprRaw(metric string) (string, error) {
 	switch metric {
 	// ─── Error metrics ───────────────────────────────────────────────
 	case "error_rate":

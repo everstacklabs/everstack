@@ -170,6 +170,39 @@ func (c *Cache) Refresh(modelsYAML, providersYAML []byte) error {
 	return c.Load(modelsYAML, providersYAML)
 }
 
+// GetModelByPrefix tries to match a versioned model name to a catalog entry.
+// e.g., "gpt-4o-2024-08-06" matches "gpt-4o" if the remaining suffix starts with "-".
+func (c *Cache) GetModelByPrefix(provider, model string) (*ModelDefinition, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	providerKey := strings.ToLower(provider)
+	modelLower := strings.ToLower(model)
+
+	modelMap, ok := c.models[providerKey]
+	if !ok {
+		return nil, false
+	}
+
+	var bestMatch *ModelDefinition
+	bestLen := 0
+
+	for name, def := range modelMap {
+		if len(modelLower) > len(name) && strings.HasPrefix(modelLower, name) {
+			remaining := modelLower[len(name):]
+			if len(remaining) > 0 && remaining[0] == '-' && len(name) > bestLen {
+				bestMatch = def
+				bestLen = len(name)
+			}
+		}
+	}
+
+	if bestMatch != nil {
+		return bestMatch, true
+	}
+	return nil, false
+}
+
 // GetModelWhitelist returns a map of provider -> allowed models (for bootstrap validation)
 func (c *Cache) GetModelWhitelist() map[string]map[string]struct{} {
 	c.mu.RLock()
