@@ -203,6 +203,8 @@ interface SessionEntry {
   browserStreamActive: boolean
   /** Sandbox session ID for the browser stream (e.g. "trp-{trooperId}") — differs from the agent session ID. */
   browserStreamSessionId: string | null
+  /** Last screenshot base64 from browser.screenshot event — used as fallback when stream isn't working. */
+  browserScreenshotBase64: string | null
   // Audio controls state
   ttsEnabled: boolean
   sttRecording: boolean
@@ -222,6 +224,12 @@ function eventDedupeKey(e: AgentStreamEvent): string | null {
   if (e.type === 'llm.chunk') {
     // Never dedup chunks — each one is a unique text fragment.
     // Returning null tells appendEvent to skip the dedup check.
+    return null
+  }
+  if (e.type === 'llm.start' || e.type === 'llm.end') {
+    // Never dedup — multiple llm.start/end events occur per turn in the
+    // tool loop (one per iteration). They share the same turnNumber so the
+    // generic key would collapse them, breaking narration boundary detection.
     return null
   }
   if (e.type === 'tool_call.start' || e.type === 'tool_call.end') {
@@ -304,6 +312,7 @@ function createDefaultEntry(): SessionEntry {
     lastTurnNumber: 0,
     browserStreamActive: false,
     browserStreamSessionId: null,
+    browserScreenshotBase64: null,
     ttsEnabled: false,
     sttRecording: false,
     selectedVoiceProfileId: null,
@@ -393,6 +402,7 @@ function flushEventBatch(
     let maxTurn = entry.lastTurnNumber
     let browserStreamActive = entry.browserStreamActive
     let browserStreamSessionId = entry.browserStreamSessionId
+    let browserScreenshotBase64 = entry.browserScreenshotBase64
     for (const evt of batch) {
       const updated = appendEvent(sessionId, entry, evt)
       if (updated !== entry) {
@@ -412,15 +422,20 @@ function flushEventBatch(
         // Track browser stream availability from live events only — cached/hydrated
         // events should not activate the browser panel since the sandbox may be stopped.
         if (isLive) {
-          if (evt.type === 'browser.ready') {
+          if (evt.type === 'browser.ready' && !evt.data?.headless) {
+            // Only activate the browser stream panel for headed mode.
+            // Headless browsers have no streamer sidecar — the panel would
+            // just show a perpetual "Connecting..." spinner.
             browserStreamActive = true
-            // The event's sessionId is the sandbox session ID (e.g. "trp-{trooperId}"),
-            // which differs from the agent session ID used as the store key.
             browserStreamSessionId = evt.sessionId
           }
           if (evt.type === 'browser.close') {
             browserStreamActive = false
             browserStreamSessionId = null
+          }
+          // Capture screenshot base64 for fallback display in browser panel
+          if (evt.type === 'browser.screenshot' && evt.data?.image_base64) {
+            browserScreenshotBase64 = evt.data.image_base64 as string
           }
         }
       }
@@ -435,6 +450,7 @@ function flushEventBatch(
       exposedURLs,
       browserStreamActive,
       browserStreamSessionId,
+      browserScreenshotBase64,
       lastActiveAt: Date.now(),
       lastTurnNumber: maxTurn,
     }
@@ -658,6 +674,7 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                         // Clear transient browser state — sandbox may be stopped
                         browserStreamActive: false,
                         browserStreamSessionId: null,
+                        browserScreenshotBase64: null,
                         // Keep controller reference but track retries
                         subscribeAbort: controller,
                         subscribeRetries: retryCount + 1,
