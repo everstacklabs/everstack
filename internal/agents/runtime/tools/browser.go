@@ -2,8 +2,10 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
@@ -33,6 +36,12 @@ type BrowserSessionContext struct {
 	page    *rod.Page
 	pages   map[string]*rod.Page // tabID -> page
 	started bool
+
+	// elementMap holds the most recent mapping from sequential index to CSS
+	// selector, built by browser_observe (and auto-called after navigation).
+	// Tools like browser_click and browser_type can reference elements by
+	// index instead of requiring the LLM to guess CSS selectors.
+	elementMap map[int]string // index → unique CSS selector
 }
 
 // ensureBrowser lazily connects to the Chromium sidecar. The sidecar starts
@@ -191,6 +200,190 @@ func (b *BrowserSessionContext) Close(_ context.Context) {
 	}
 }
 
+// observePage runs a JS snippet that scans the DOM for interactive elements,
+// assigns each a sequential index via data-mf-idx, and returns a structured
+// representation the LLM can use to reference elements by number.
+// Returns (observeOutput, error).
+func (b *BrowserSessionContext) observePage(page *rod.Page) (string, error) {
+	start := time.Now()
+	// Timeout the JS eval — page.Eval can hang on JS-heavy sites where the
+	// runtime is busy (e.g., Qatar Airways, heavy SPA frameworks).
+	result, err := page.Timeout(10 * time.Second).Eval(observePageJS)
+	evalDur := time.Since(start)
+	if err != nil {
+		logger.WithFields("error", err.Error(), "eval_ms", evalDur.Milliseconds()).
+			Warn("browser_observe: page.Eval failed")
+		return "", fmt.Errorf("observe page failed: %w", err)
+	}
+	logger.WithFields("eval_ms", evalDur.Milliseconds()).
+		Info("browser_observe: JS eval completed")
+
+	// Rod's gson.JSON has a gotcha: calling .Str() or .Val() parses the raw
+	// bytes, after which .Unmarshal() fails ("value has been parsed"). We must
+	// choose ONE parse path.
+	var obs observeResult
+	var parseErr error
+	var parsePath string
+
+	// Path 1: Unmarshal directly on raw bytes
+	parseErr = result.Value.Unmarshal(&obs)
+	if parseErr == nil {
+		parsePath = "direct_unmarshal"
+	}
+
+	// Path 1b: raw bytes might be a JSON string — unwrap first
+	if parseErr != nil {
+		var jsonStr string
+		if strErr := result.Value.Unmarshal(&jsonStr); strErr == nil && jsonStr != "" {
+			parseErr = json.Unmarshal([]byte(jsonStr), &obs)
+			if parseErr == nil {
+				parsePath = "string_unwrap"
+			}
+		}
+	}
+
+	// Path 2: Re-marshal the parsed Go value back to JSON, then unmarshal
+	if parseErr != nil {
+		if jsonBytes, marshalErr := result.Value.MarshalJSON(); marshalErr == nil {
+			var s string
+			if json.Unmarshal(jsonBytes, &s) == nil && s != "" {
+				parseErr = json.Unmarshal([]byte(s), &obs)
+				if parseErr == nil {
+					parsePath = "remarshal_string_unwrap"
+				}
+			} else {
+				parseErr = json.Unmarshal(jsonBytes, &obs)
+				if parseErr == nil {
+					parsePath = "remarshal_direct"
+				}
+			}
+		}
+	}
+
+	if parseErr != nil {
+		logger.WithFields("error", parseErr.Error()).
+			Warn("browser_observe: all parse paths failed")
+		b.mu.Lock()
+		b.elementMap = make(map[int]string)
+		b.mu.Unlock()
+		info, _ := page.Info()
+		prefix := ""
+		if info != nil {
+			prefix = fmt.Sprintf("URL: %s\nTitle: %s\n", info.URL, info.Title)
+		}
+		raw := result.Value.Str()
+		if len(raw) > browserMaxTextLen {
+			raw = raw[:browserMaxTextLen] + "\n...(truncated)"
+		}
+		return fmt.Sprintf("%s(observe parse error: %s)\n%s", prefix, parseErr, raw), nil
+	}
+
+	logger.WithFields(
+		"parse_path", parsePath,
+		"elements_found", len(obs.Elements),
+		"text_len", len(obs.Text),
+		"total_ms", time.Since(start).Milliseconds(),
+	).Info("browser_observe: parsed successfully")
+
+	// Populate the element index map
+	newMap := make(map[int]string, len(obs.Elements))
+	for _, el := range obs.Elements {
+		newMap[el.Idx] = el.Selector
+	}
+	b.mu.Lock()
+	b.elementMap = newMap
+	b.mu.Unlock()
+
+	// Build COMPACT output — every token here accumulates in the LLM context
+	// across iterations and causes rate limit hits (50K tokens/min on Haiku).
+	// Target: <1500 chars total.
+	var sb strings.Builder
+	info, _ := page.Info()
+	if info != nil {
+		sb.WriteString(fmt.Sprintf("URL: %s\nTitle: %s\n", info.URL, info.Title))
+	}
+
+	// Show max 25 elements — the full index map is still stored for lookups.
+	// Prioritize form elements (inputs, buttons, selects) over links.
+	maxShown := 25
+	sb.WriteString(fmt.Sprintf("Elements (%d total, showing %d):\n", len(obs.Elements), min(len(obs.Elements), maxShown)))
+	shown := 0
+	for _, el := range obs.Elements {
+		if shown >= maxShown {
+			break
+		}
+		// Truncate long descriptions
+		desc := el.Description
+		if len(desc) > 60 {
+			desc = desc[:60] + "…"
+		}
+		sb.WriteString(fmt.Sprintf("[%d] %s\n", el.Idx, desc))
+		shown++
+	}
+	if len(obs.Elements) > maxShown {
+		sb.WriteString(fmt.Sprintf("…+%d more\n", len(obs.Elements)-maxShown))
+	}
+	return sb.String(), nil
+}
+
+type observeResult struct {
+	Elements []observeElement `json:"elements"`
+	Text     string           `json:"text"`
+}
+type observeElement struct {
+	Idx         int    `json:"idx"`
+	Selector    string `json:"selector"`
+	Description string `json:"desc"`
+}
+
+// resolveElement returns a Rod element either by index (from the last observe)
+// or by CSS selector. Index takes priority.
+//
+// For index-based lookups, if the stored selector is stale (element not found
+// within 3s), we automatically re-observe the page to get fresh selectors and
+// retry once. This handles SPA re-renders that invalidate structural CSS paths.
+func (b *BrowserSessionContext) resolveElement(page *rod.Page, index float64, selector string) (*rod.Element, error) {
+	if index > 0 {
+		idx := int(index)
+		b.mu.Lock()
+		sel, ok := b.elementMap[idx]
+		b.mu.Unlock()
+		if !ok {
+			return nil, fmt.Errorf("element index %d not found — call browser_observe first to index page elements", idx)
+		}
+		// First attempt with short timeout
+		el, err := page.Timeout(browserElementTimeout).Element(sel)
+		if err == nil {
+			return el, nil
+		}
+		// Selector is stale — auto-re-observe and retry once
+		logger.WithFields("index", idx, "stale_selector", sel).
+			Info("browser: selector stale, auto-re-observing page")
+		b.observePage(page)
+		b.mu.Lock()
+		newSel, ok := b.elementMap[idx]
+		b.mu.Unlock()
+		if !ok {
+			return nil, fmt.Errorf("element [%d] no longer exists after re-observing page — the page layout changed", idx)
+		}
+		el, err = page.Timeout(browserElementTimeout).Element(newSel)
+		if err != nil {
+			return nil, fmt.Errorf("element [%d] not found even after re-observe (selector: %s)", idx, newSel)
+		}
+		logger.WithFields("index", idx, "old_selector", sel, "new_selector", newSel).
+			Info("browser: resolved element after re-observe")
+		return el, nil
+	}
+	if selector == "" {
+		return nil, fmt.Errorf("either index or selector is required")
+	}
+	el, err := page.Timeout(browserElementTimeout).Element(selector)
+	if err != nil {
+		return nil, fmt.Errorf("element not found for selector '%s' (waited %s): %s", selector, browserElementTimeout, err.Error())
+	}
+	return el, nil
+}
+
 func (b *BrowserSessionContext) emitError(msg string) {
 	if b.Emitter != nil {
 		b.Emitter.Emit(agentrt.Event{
@@ -207,10 +400,10 @@ func BrowserToolNames() []string { return browserToolNames }
 
 var browserToolNames = []string{
 	"browser_navigate",
+	"browser_observe",
 	"browser_click",
 	"browser_type",
 	"browser_screenshot",
-	"browser_read_page",
 	"browser_evaluate",
 	"browser_wait",
 	"browser_scroll",
@@ -222,10 +415,10 @@ var browserToolNames = []string{
 func NewBrowserHandlers(bctx *BrowserSessionContext) []SyntheticToolHandler {
 	return []SyntheticToolHandler{
 		&browserNavigateHandler{bctx: bctx},
+		&browserObserveHandler{bctx: bctx},
 		&browserClickHandler{bctx: bctx},
 		&browserTypeHandler{bctx: bctx},
 		&browserScreenshotHandler{bctx: bctx},
-		&browserReadPageHandler{bctx: bctx},
 		&browserEvaluateHandler{bctx: bctx},
 		&browserWaitHandler{bctx: bctx},
 		&browserScrollHandler{bctx: bctx},
@@ -303,3 +496,123 @@ func waitForCDP(ctx context.Context, baseURL string, timeout time.Duration) erro
 
 	return fmt.Errorf("CDP endpoint %s did not respond within %s", versionURL, timeout)
 }
+
+// observePageJS is injected into the page to extract interactive elements.
+// It assigns each a sequential index via data-mf-idx and returns a JSON
+// object with element descriptions and condensed page text.
+const observePageJS = `() => {
+	// Remove stale markers from previous observations
+	document.querySelectorAll('[data-mf-idx]').forEach(el => el.removeAttribute('data-mf-idx'));
+
+	const interactiveSels = [
+		'a[href]', 'button', 'input', 'textarea', 'select',
+		'[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
+		'[role="checkbox"]', '[role="radio"]', '[role="switch"]',
+		'[role="combobox"]', '[role="listbox"]', '[role="option"]',
+		'[onclick]', '[contenteditable="true"]',
+		'details > summary',
+	];
+	const allInteractive = document.querySelectorAll(interactiveSels.join(','));
+
+	function isVisible(el) {
+		try {
+			const s = getComputedStyle(el);
+			if (s.display === 'none' || s.visibility === 'hidden') return false;
+			// Check bounding rect — more reliable than offsetParent which returns
+			// null inside fixed/sticky ancestors and in various edge cases.
+			const r = el.getBoundingClientRect();
+			if (r.width <= 0 || r.height <= 0) return false;
+			// Allow elements anywhere on the page (not just viewport) — they may
+			// become visible after scrolling. Only filter truly hidden elements.
+			return true;
+		} catch (e) {
+			return false;
+		}
+	}
+
+	// Build a unique CSS selector for an element.
+	// IMPORTANT: Never use data-mf-idx as the selector — SPA frameworks (React,
+	// Angular, Vue) re-render the DOM and strip unknown attributes, making
+	// data-mf-idx selectors stale. Always use structural selectors that survive
+	// framework re-renders.
+	function uniqueSelector(el) {
+		// 1. Stable id — best case
+		if (el.id) return '#' + CSS.escape(el.id);
+		// 2. Stable data-* or aria-* attributes (set by the site, not us)
+		for (const attr of ['data-testid', 'data-test', 'data-cy', 'data-automation-id', 'name']) {
+			const v = el.getAttribute(attr);
+			if (v) return el.tagName.toLowerCase() + '[' + attr + '="' + CSS.escape(v) + '"]';
+		}
+		// 3. Unique aria-label on the element
+		const ariaLabel = el.getAttribute('aria-label');
+		if (ariaLabel && document.querySelectorAll(el.tagName.toLowerCase() + '[aria-label="' + CSS.escape(ariaLabel) + '"]').length === 1) {
+			return el.tagName.toLowerCase() + '[aria-label="' + CSS.escape(ariaLabel) + '"]';
+		}
+		// 4. Structural path-based selector (survives framework re-renders)
+		const parts = [];
+		let cur = el;
+		while (cur && cur !== document.body && parts.length < 6) {
+			let sel = cur.tagName.toLowerCase();
+			if (cur.id) { parts.unshift('#' + CSS.escape(cur.id)); break; }
+			const parent = cur.parentElement;
+			if (parent) {
+				const siblings = Array.from(parent.children).filter(c => c.tagName === cur.tagName);
+				if (siblings.length > 1) {
+					sel += ':nth-of-type(' + (siblings.indexOf(cur) + 1) + ')';
+				}
+			}
+			parts.unshift(sel);
+			cur = parent;
+		}
+		return parts.join(' > ');
+	}
+
+	function describeElement(el) {
+		const tag = el.tagName.toLowerCase();
+		const role = el.getAttribute('role') || '';
+		const type = el.getAttribute('type') || '';
+		const label = (el.getAttribute('aria-label') || el.getAttribute('title') || '').slice(0, 30);
+		const placeholder = (el.getAttribute('placeholder') || '').slice(0, 25);
+		let text = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+
+		if (tag === 'a') return '<a> "' + (text || label || '') + '"';
+		if (tag === 'button' || role === 'button') return '<button> "' + (text || label || '') + '"';
+		if (tag === 'input') {
+			let d = '<input';
+			if (type && type !== 'text') d += ' type=' + type;
+			d += '>';
+			if (placeholder) d += ' "' + placeholder + '"';
+			else if (label) d += ' "' + label + '"';
+			const val = el.value || '';
+			if (val) d += ' val="' + val.slice(0, 20) + '"';
+			return d;
+		}
+		if (tag === 'textarea') return '<textarea>' + (placeholder ? ' "'+placeholder+'"' : label ? ' "'+label+'"' : '');
+		if (tag === 'select') {
+			const sel = el.options[el.selectedIndex];
+			return '<select>' + (label ? ' "'+label+'"' : '') + (sel ? ' ="'+sel.text.slice(0,20)+'"' : '');
+		}
+		return '<' + tag + (role ? ' role='+role : '') + '> "' + (text || label || '') + '"';
+	}
+
+	const elements = [];
+	let idx = 1;
+	for (const el of allInteractive) {
+		if (!isVisible(el)) continue;
+		// Skip tiny or hidden elements
+		const r = el.getBoundingClientRect();
+		if (r.width < 5 || r.height < 5) continue;
+
+		el.setAttribute('data-mf-idx', String(idx));
+		const selector = uniqueSelector(el);
+		elements.push({
+			idx: idx,
+			selector: selector,
+			desc: describeElement(el),
+		});
+		idx++;
+		if (idx > 200) break; // cap to prevent token explosion
+	}
+
+	return JSON.stringify({ elements: elements, text: '' });
+}`

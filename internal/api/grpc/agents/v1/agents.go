@@ -1503,7 +1503,7 @@ func trimTurnsToHistoryBudget(
 }
 
 func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunTurnRequest]) (*connect.Response[agentspb.RunTurnResponse], error) {
-	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.run_turn")
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.turn")
 	ctx = spanCtx
 	defer span.End()
 	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
@@ -1922,7 +1922,7 @@ func (s *Server) RunTurnStream(ctx context.Context, req *connect.Request[agentsp
 
 // runTurnStreamInternal is the shared implementation for both Connect and classic gRPC.
 func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request[agentspb.RunTurnStreamRequest], stream agentEventSender) error {
-	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.run_turn_stream")
+	spanCtx, span := telemetry.StartGatewaySpan(ctx, "agents.turn.stream")
 	ctx = spanCtx
 	defer span.End()
 	telemetry.AddSpanEvent(span, attrs.EventRequestReceived)
@@ -3504,7 +3504,13 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
 		capabilities = append(capabilities, "- **Sub-agents**: You can spawn specialized sub-agents for parallel tasks.")
 	}
 	if hasBrowser {
-		capabilities = append(capabilities, "- **Browser automation**: You can control a Chromium browser to navigate pages, click elements, fill forms, take screenshots, and extract content. Use your browser tools (browser_navigate, browser_click, browser_type, browser_screenshot, browser_read_page, browser_evaluate, browser_wait, browser_scroll, browser_select, browser_tabs) for web scraping, testing, and any task requiring browser interaction.")
+		capabilities = append(capabilities, `- **Browser automation**: You can control a Chromium browser. Workflow:
+  1. Call browser_navigate to go to a URL — it automatically returns numbered interactive elements.
+  2. Use element index numbers with browser_click(index=N), browser_type(index=N, text="..."), browser_select(index=N, values=["..."]).
+  3. After any action that changes the page, call browser_observe to re-index elements.
+  4. Use browser_scroll to see more content, browser_evaluate for custom JS, browser_screenshot for visual capture.
+  IMPORTANT: Always use element indices from browser_observe/browser_navigate output. Do NOT guess CSS selectors.
+  RESILIENCE: If a browser tool fails, DO NOT give up. Retry the operation. If an element click fails, call browser_observe to refresh elements and try again. If the sandbox is starting up, wait and retry browser_navigate. Complex websites (SPAs, booking sites) require patience — use browser_wait for dynamic content, browser_scroll to find hidden elements, and browser_observe after every page change. NEVER suggest the user visit a URL themselves — you MUST complete the task using your browser tools.`)
 	}
 
 	if len(capabilities) == 0 {
@@ -3513,7 +3519,7 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
 
 	capBlock := "<capabilities>\nYou have access to the following capabilities:\n" +
 		strings.Join(capabilities, "\n") +
-		"\n\nCRITICAL INSTRUCTION: You MUST use your tools to perform tasks directly. NEVER give the user instructions, code snippets, or commands to copy-paste. NEVER say \"run this command\" or \"create a file with this content\" — instead, call the appropriate tool yourself. If you have sandbox tools, every command must be executed via sandbox_execute or sandbox_shell, every file must be created via sandbox_write_file. You are an autonomous agent, not an assistant that gives instructions.\n</capabilities>"
+		"\n\nCRITICAL INSTRUCTION: You MUST use your tools to perform tasks directly. NEVER give the user instructions, code snippets, commands to copy-paste, or links to visit. NEVER say \"run this command\", \"create a file with this content\", or \"visit this URL\" — instead, call the appropriate tool yourself. If you have sandbox tools, every command must be executed via sandbox_execute or sandbox_shell, every file must be created via sandbox_write_file. If a tool fails, RETRY — do not apologize and give up. You are an autonomous agent that persists through errors, not an assistant that gives instructions.\n</capabilities>"
 
 	if strings.TrimSpace(base) == "" {
 		return capBlock
