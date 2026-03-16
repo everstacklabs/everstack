@@ -96,7 +96,7 @@ func TestMetricSelectExpr(t *testing.T) {
 
 	for _, m := range gatewayMetrics {
 		t.Run(m, func(t *testing.T) {
-			expr, err := metricSelectExpr(m)
+			expr, err := metricSelectExprRaw(m)
 			if err != nil {
 				t.Fatalf("unexpected error for metric %q: %v", m, err)
 			}
@@ -107,7 +107,7 @@ func TestMetricSelectExpr(t *testing.T) {
 	}
 
 	// Unsupported metric
-	_, err := metricSelectExpr("nonexistent_metric")
+	_, err := metricSelectExprRaw("nonexistent_metric")
 	if err == nil {
 		t.Fatal("expected error for unsupported metric")
 	}
@@ -142,10 +142,10 @@ func TestIsBreached(t *testing.T) {
 func TestAllBuiltinRules(t *testing.T) {
 	rules := AllBuiltinRules()
 
-	// Should include both gateway and outcome rules
-	if len(rules) != len(builtinGatewayAlerts)+len(builtinOutcomeAlerts) {
-		t.Errorf("AllBuiltinRules() returned %d rules, want %d",
-			len(rules), len(builtinGatewayAlerts)+len(builtinOutcomeAlerts))
+	// Should include gateway, outcome, and regression rules
+	want := len(builtinGatewayAlerts) + len(builtinOutcomeAlerts) + len(builtinRegressionAlerts)
+	if len(rules) != want {
+		t.Errorf("AllBuiltinRules() returned %d rules, want %d", len(rules), want)
 	}
 
 	// Verify all keys are unique
