@@ -1,4 +1,3 @@
-
 export interface SandboxPricingConfig {
   enabled: boolean
   currency: string
@@ -34,7 +33,6 @@ function parseTierMultipliers(value: unknown): Record<string, number> {
   }
   return parsed
 }
-
 
 const DEFAULT_SANDBOX_PRICING: SandboxPricingConfig = {
   enabled: true,
