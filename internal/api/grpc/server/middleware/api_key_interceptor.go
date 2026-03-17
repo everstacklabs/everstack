@@ -25,6 +25,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
+	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
 const (
@@ -196,6 +197,13 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 
 // validateAPIKey performs the complete API key validation flow
 func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.Header, proc string, correlationID string) error {
+	// Managed/shared tenant requests are authenticated by tenant middleware.
+	if tenant.ConfigFromContext(ctx) != nil {
+		return nil
+	}
+	if contextkeys.IsTenantAuthenticated(ctx) {
+		return nil
+	}
 
 	// Check policy-based bypass (configured in services/config/config.yaml)
 	if i.policy != nil && i.policy.ShouldBypassProcedure(proc) {
@@ -286,15 +294,18 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 		// Call next handler
 		resp, err := next(ctx, req)
 
-		// Add correlation ID to response
+		// Add correlation ID to response.
+		// IMPORTANT: never mutate an existing connect.Error's Meta() — it may
+		// be a shared/singleton error from a downstream handler, and concurrent
+		// requests writing to the same map cause "concurrent map writes" panics.
+		// Always create a fresh error with its own metadata.
 		if err != nil {
 			var connectErr *connect.Error
+			code := connect.CodeUnknown
 			if errors.As(err, &connectErr) {
-				// Preserve the original error code; just attach the correlation header
-				connectErr.Meta().Set(correlation.CorrelationIDHeader, correlationID)
-				return nil, connectErr
+				code = connectErr.Code()
 			}
-			wrapped := connect.NewError(connect.CodeUnknown, err)
+			wrapped := connect.NewError(code, err)
 			wrapped.Meta().Set(correlation.CorrelationIDHeader, correlationID)
 			return nil, wrapped
 		}

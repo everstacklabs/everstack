@@ -145,7 +145,8 @@ func TestAllBuiltinRules(t *testing.T) {
 	// Should include gateway, outcome, and regression rules
 	want := len(builtinGatewayAlerts) + len(builtinOutcomeAlerts) + len(builtinRegressionAlerts)
 	if len(rules) != want {
-		t.Errorf("AllBuiltinRules() returned %d rules, want %d", len(rules), want)
+		t.Errorf("AllBuiltinRules() returned %d rules, want %d",
+			len(rules), want)
 	}
 
 	// Verify all keys are unique

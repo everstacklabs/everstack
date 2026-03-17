@@ -1,5 +1,11 @@
 package contextkeys
 
+import (
+	"context"
+
+	"github.com/everstacklabs/everstack/pkg/ctxkeys"
+)
+
 // key is an unexported type to avoid collisions with other context keys.
 // Use the exported constants below to store and retrieve values from context.
 type key int
@@ -49,8 +55,20 @@ const (
 	// SharedGatewayMode marks the gateway as running in shared (multi-tenant) mode.
 	// When true, handlers should treat the instance as managed/cloud.
 	SharedGatewayMode
-	// TenantAuthenticated marks a request as already authenticated by the
-	// tenant middleware (cloud session validated). The API key interceptor
-	// should skip its own auth check when this is set.
+	// TenantAuthenticated is kept for backward compatibility.
+	// New code should use WithTenantAuthenticated/IsTenantAuthenticated
+	// which delegate to pkg/ctxkeys for cross-module compatibility.
 	TenantAuthenticated
 )
+
+// WithTenantAuthenticated marks a request as already authenticated by the
+// tenant middleware. Delegates to pkg/ctxkeys for cross-module compatibility.
+func WithTenantAuthenticated(ctx context.Context) context.Context {
+	return ctxkeys.WithTenantAuthenticated(ctx)
+}
+
+// IsTenantAuthenticated returns true if the request was already authenticated
+// by the tenant middleware. Delegates to pkg/ctxkeys for cross-module compatibility.
+func IsTenantAuthenticated(ctx context.Context) bool {
+	return ctxkeys.IsTenantAuthenticated(ctx)
+}

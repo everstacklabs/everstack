@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
+	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -117,8 +118,9 @@ func WithAPIKeyHash(ctx context.Context, hash string) context.Context {
 }
 
 // WithTenantID returns a new context with the tenant ID stored.
+// Delegates to pkg/ctxkeys for cross-module compatibility.
 func WithTenantID(ctx context.Context, tenantID string) context.Context {
-	return context.WithValue(ctx, TenantIDKey, tenantID)
+	return ctxkeys.WithTenantID(ctx, tenantID)
 }
 
 // GetUserID retrieves the user ID from context.
@@ -138,11 +140,9 @@ func GetAPIKeyHash(ctx context.Context) string {
 }
 
 // GetTenantID retrieves the tenant ID from context.
+// Delegates to pkg/ctxkeys for cross-module compatibility.
 func GetTenantID(ctx context.Context) string {
-	if tenantID, ok := ctx.Value(TenantIDKey).(string); ok {
-		return tenantID
-	}
-	return ""
+	return ctxkeys.TenantIDFromContext(ctx)
 }
 
 // hashString creates a SHA256 hash of the input string.
@@ -175,14 +175,15 @@ func WithRequestContext(ctx context.Context, userID, apiKeyHash, tenantID string
 }
 
 // WithAPIKeyHashSecret stores a per-tenant HMAC secret in the context.
+// Delegates to pkg/ctxkeys for cross-module compatibility.
 func WithAPIKeyHashSecret(ctx context.Context, secret string) context.Context {
-	return context.WithValue(ctx, APIKeyHashSecretKey, secret)
+	return ctxkeys.WithAPIKeyHashSecret(ctx, secret)
 }
 
 // APIKeyHashSecretFromContext retrieves the per-tenant HMAC secret, or "".
+// Delegates to pkg/ctxkeys for cross-module compatibility.
 func APIKeyHashSecretFromContext(ctx context.Context) string {
-	s, _ := ctx.Value(APIKeyHashSecretKey).(string)
-	return s
+	return ctxkeys.APIKeyHashSecretFromContext(ctx)
 }
 
 // WithInternalCall marks a context as an internal call.

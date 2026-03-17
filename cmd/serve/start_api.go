@@ -51,6 +51,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
 	slackpkg "github.com/everstacklabs/everstack/internal/channels/slack"
@@ -1851,8 +1852,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	switch authMode {
 	case "builtin":
-		// Built-in email/password + magic link authentication
-		if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		// Check if an external auth provider was injected (cloud control plane)
+		if embeddedDefaults != nil && embeddedDefaults.AuthProvider != nil {
+			provider := embeddedDefaults.AuthProvider
+			if err := apis.RegisterService(ctx, provider); err != nil {
+				logger.WithError(err).Warn("auth: failed to register injected auth provider")
+			} else {
+				logger.Info("auth: external auth provider enabled (cloud mode)")
+				provider.RegisterHTTPRoutes(router)
+			}
+		} else if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+			// Built-in email/password + magic link authentication (self-hosted)
 			builtinCfg := config.Auth.Builtin
 			sessionMaxAge := builtinCfg.SessionMaxAge
 			if sessionMaxAge <= 0 {
@@ -1867,7 +1877,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if sessionSameSite == "" {
 				sessionSameSite = "lax"
 			}
-			authConfig := &authsvc.Config{
+			authConfig := &selfhostedauth.Config{
 				SessionSecret:     builtinCfg.SessionSecret,
 				SessionCookieName: "everstack_session",
 				SessionMaxAge:     sessionMaxAge,
@@ -1876,7 +1886,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				SessionSameSite:   sessionSameSite,
 			}
 			seatLimit := builtinCfg.SeatLimit
-			authServer, err := authsvc.CreateServer(initRes.Primary.RW, authConfig, seatLimit)
+			authServer, err := selfhostedauth.CreateServer(initRes.Primary.RW, authConfig, seatLimit)
 			if err != nil {
 				logger.WithError(err).Warn("auth: failed to initialize builtin auth service, skipping")
 			} else if authServer != nil {

@@ -1,0 +1,208 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
+	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// AuthHandler implements the base AuthService ConnectRPC interface.
+// In the self-hosted extraction, cloud-only methods return Unimplemented.
+type AuthHandler struct {
+	svc *service.AuthService
+	cfg *domain.InternalConfig
+}
+
+// NewAuthHandler creates a new ConnectRPC auth handler for self-hosted mode.
+func NewAuthHandler(cfg *domain.InternalConfig, svc *service.AuthService) *AuthHandler {
+	return &AuthHandler{
+		svc: svc,
+		cfg: cfg,
+	}
+}
+
+// getSessionToken extracts session token from cookie header
+func (h *AuthHandler) getSessionToken(header http.Header) string {
+	cookies := header.Get("Cookie")
+	if cookies == "" {
+		return ""
+	}
+
+	// Parse cookies manually to find session cookie
+	cookieName := h.cfg.Session.CookieName
+	req := &http.Request{Header: http.Header{"Cookie": []string{cookies}}}
+	cookie, err := req.Cookie(cookieName)
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+func (h *AuthHandler) buildSessionCookie(session *domain.Session) string {
+	cookie := &http.Cookie{
+		Name: h.cfg.Session.CookieName,
+		Path: "/",
+	}
+}
+
+// ============================================
+// Cloud-mode stub methods (not available in self-hosted mode)
+// ============================================
+
+var errNotAvailableInSelfHostedMode = connect.NewError(
+	connect.CodeUnimplemented,
+	errors.New("this endpoint is not available in self-hosted mode"),
+)
+
+// GetAuthURL is not available in self-hosted mode
+func (h *AuthHandler) GetAuthURL(ctx context.Context, req *connect.Request[authv1.GetAuthURLRequest]) (*connect.Response[authv1.GetAuthURLResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// Authenticate is not available in self-hosted mode
+func (h *AuthHandler) Authenticate(ctx context.Context, req *connect.Request[authv1.AuthenticateRequest]) (*connect.Response[authv1.AuthenticateResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// RefreshSession is not available in self-hosted mode
+func (h *AuthHandler) RefreshSession(ctx context.Context, req *connect.Request[authv1.RefreshSessionRequest]) (*connect.Response[authv1.RefreshSessionResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// SignOut invalidates the current session
+func (h *AuthHandler) SignOut(ctx context.Context, req *connect.Request[authv1.SignOutRequest]) (*connect.Response[authv1.SignOutResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// GetSession returns the current user session if authenticated
+func (h *AuthHandler) GetSession(ctx context.Context, req *connect.Request[authv1.GetSessionRequest]) (*connect.Response[authv1.GetSessionResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// GetAuthMode returns the authentication mode
+func (h *AuthHandler) GetAuthMode(ctx context.Context, req *connect.Request[authv1.GetAuthModeRequest]) (*connect.Response[authv1.GetAuthModeResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// Register is not available via the base handler
+func (h *AuthHandler) Register(ctx context.Context, req *connect.Request[authv1.RegisterRequest]) (*connect.Response[authv1.RegisterResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// Login is not available via the base handler
+func (h *AuthHandler) Login(ctx context.Context, req *connect.Request[authv1.LoginRequest]) (*connect.Response[authv1.LoginResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// RequestMagicLink is not available via the base handler
+func (h *AuthHandler) RequestMagicLink(ctx context.Context, req *connect.Request[authv1.RequestMagicLinkRequest]) (*connect.Response[authv1.RequestMagicLinkResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// VerifyMagicLink is not available via the base handler
+func (h *AuthHandler) VerifyMagicLink(ctx context.Context, req *connect.Request[authv1.VerifyMagicLinkRequest]) (*connect.Response[authv1.VerifyMagicLinkResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// InviteTeamMember is not available via the base handler
+func (h *AuthHandler) InviteTeamMember(ctx context.Context, req *connect.Request[authv1.InviteTeamMemberRequest]) (*connect.Response[authv1.InviteTeamMemberResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// AcceptInvitation is not available via the base handler
+func (h *AuthHandler) AcceptInvitation(ctx context.Context, req *connect.Request[authv1.AcceptInvitationRequest]) (*connect.Response[authv1.AcceptInvitationResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// ListTeamMembers is not available via the base handler
+func (h *AuthHandler) ListTeamMembers(ctx context.Context, req *connect.Request[authv1.ListTeamMembersRequest]) (*connect.Response[authv1.ListTeamMembersResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// RemoveTeamMember is not available via the base handler
+func (h *AuthHandler) RemoveTeamMember(ctx context.Context, req *connect.Request[authv1.RemoveTeamMemberRequest]) (*connect.Response[authv1.RemoveTeamMemberResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// RevokeInvitation is not available via the base handler
+func (h *AuthHandler) RevokeInvitation(ctx context.Context, req *connect.Request[authv1.RevokeInvitationRequest]) (*connect.Response[authv1.RevokeInvitationResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// ============================================
+// Shared helper functions
+// ============================================
+
+func userToProto(user *domain.User, orgs []domain.OrganizationMembership) *authv1.UserWithOrganizations {
+	protoUser := &authv1.UserWithOrganizations{
+		User: &authv1.User{
+			Id:        user.ID.String(),
+			Email:     user.Email,
+			Name:      user.Name,
+			AvatarUrl: user.AvatarURL,
+			CreatedAt: timestamppb.New(user.CreatedAt),
+			UpdatedAt: timestamppb.New(user.UpdatedAt),
+		},
+		Organizations: make([]*authv1.Organization, 0, len(orgs)),
+	}
+
+	for _, org := range orgs {
+		protoUser.Organizations = append(protoUser.Organizations, &authv1.Organization{
+			Id:   org.ID.String(),
+			Slug: org.Slug,
+			Name: org.Name,
+			Role: mapRoleToProto(org.Role),
+		})
+	}
+
+	return protoUser
+}
+
+func mapProtoToRole(role authv1.OrganizationRole) string {
+	switch role {
+	case authv1.OrganizationRole_ORGANIZATION_ROLE_OWNER:
+		return "owner"
+	case authv1.OrganizationRole_ORGANIZATION_ROLE_ADMIN:
+		return "admin"
+	case authv1.OrganizationRole_ORGANIZATION_ROLE_MEMBER:
+		return "member"
+	case authv1.OrganizationRole_ORGANIZATION_ROLE_VIEWER:
+		return "viewer"
+	default:
+		return "member"
+	}
+}
+
+func mapRoleToProto(role string) authv1.OrganizationRole {
+	switch role {
+	case "owner":
+		return authv1.OrganizationRole_ORGANIZATION_ROLE_OWNER
+	case "admin":
+		return authv1.OrganizationRole_ORGANIZATION_ROLE_ADMIN
+	case "member":
+		return authv1.OrganizationRole_ORGANIZATION_ROLE_MEMBER
+	case "viewer":
+		return authv1.OrganizationRole_ORGANIZATION_ROLE_VIEWER
+	default:
+		return authv1.OrganizationRole_ORGANIZATION_ROLE_UNSPECIFIED
+	}
+}
+
+func getClientIP(header http.Header) string {
+	if ips := header.Get("X-Forwarded-For"); ips != "" {
+		return ips
+	}
+	if ip := header.Get("X-Real-Ip"); ip != "" {
+		return ip
+	}
+	return ""
+}
+
+func corsMiddleware(next http.Handler) http.Handler {
+}

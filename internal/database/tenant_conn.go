@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 
+	pkgdb "github.com/everstacklabs/everstack/pkg/database"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -24,19 +25,17 @@ func TenantConnFromContext(ctx context.Context) *sqlx.Conn {
 	return conn
 }
 
-// tenantSchemaCtxKey is the context key for the tenant schema name.
-type tenantSchemaCtxKey struct{}
-
 // WithTenantSchema stores a tenant schema name in the context.
 // The pgxpool BeforeAcquire hook reads this to SET search_path per-query.
+// Delegates to pkg/database so the key type is shared across modules.
 func WithTenantSchema(ctx context.Context, schema string) context.Context {
-	return context.WithValue(ctx, tenantSchemaCtxKey{}, schema)
+	return pkgdb.WithTenantSchema(ctx, schema)
 }
 
 // TenantSchemaFromContext retrieves the tenant schema name from context, or "".
+// Delegates to pkg/database so the key type is shared across modules.
 func TenantSchemaFromContext(ctx context.Context) string {
-	s, _ := ctx.Value(tenantSchemaCtxKey{}).(string)
-	return s
+	return pkgdb.TenantSchemaFromContext(ctx)
 }
 
 // ClickHouse: shared single-database mode with tenant_id column filtering.

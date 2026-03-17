@@ -1,0 +1,320 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
+)
+
+// AuthService handles authentication logic (self-hosted only)
+type AuthService struct {
+	config      *domain.InternalConfig
+	userRepo    *repository.UserRepository
+	sessionRepo *repository.SessionRepository
+}
+
+// NewAuthService creates a new auth service
+func NewAuthService(cfg *domain.InternalConfig, userRepo *repository.UserRepository, sessionRepo *repository.SessionRepository) *AuthService {
+	return &AuthService{
+		config:      cfg,
+		userRepo:    userRepo,
+		sessionRepo: sessionRepo,
+	}
+}
+
+// CreateSession creates a new session for a user
+func (s *AuthService) CreateSession(ctx context.Context, userID uuid.UUID, ipAddress, userAgent *string) (*domain.Session, error) {
+	session, err := s.sessionRepo.Create(ctx, userID, s.config.Session.MaxAge, ipAddress, userAgent)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create session: %w", err)
+	}
+	return session, nil
+}
+
+// GetSessionByID retrieves a session by its ID
+func (s *AuthService) GetSessionByID(ctx context.Context, sessionID uuid.UUID) (*domain.Session, error) {
+	session, err := s.sessionRepo.GetByID(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get session by ID: %w", err)
+	}
+	return session, nil
+}
+
+// GetConfig returns the auth service configuration
+func (s *AuthService) GetConfig() *domain.InternalConfig {
+	return s.config
+}
+
+// ValidateSession validates a session token and returns the session if valid
+func (s *AuthService) ValidateSession(ctx context.Context, token string) (*domain.Session, error) {
+	tokenPrefix := token
+
+	session, err := s.sessionRepo.GetByToken(ctx, token)
+	if err != nil {
+		logger.WithError(err).Debug("auth: ValidateSession - GetByToken error")
+		return nil, fmt.Errorf("failed to get session: %w", err)
+	}
+	if session == nil {
+		logger.Debug("auth: ValidateSession - session not found in database")
+		return nil, nil
+	}
+	logger.Debugf("auth: ValidateSession - found session ID=%s, UserID=%s, IsValid=%v",
+		session.ID, session.UserID, session.IsValid())
+	if !session.IsValid() {
+		logger.Debug("auth: ValidateSession - session is expired, deleting")
+		_ = s.sessionRepo.DeleteByToken(ctx, token)
+		return nil, nil
+	}
+	return session, nil
+}
+
+// GetSessionUser gets the user and their organizations for a session
+func (s *AuthService) GetSessionUser(ctx context.Context, token string) (*domain.UserWithOrganizations, error) {
+	session, err := s.ValidateSession(ctx, token)
+	if err != nil {
+		logger.WithError(err).Debug("auth: GetSessionUser - ValidateSession error")
+		return nil, err
+	}
+	if session == nil {
+		logger.Debug("auth: GetSessionUser - session is nil (not found or expired)")
+		return nil, nil
+	}
+
+	user, err := s.userRepo.GetWithOrganizations(ctx, session.UserID)
+	if err != nil {
+		logger.WithError(err).Debug("auth: GetSessionUser - GetWithOrganizations error")
+		return nil, fmt.Errorf("failed to get user: %w", err)
+	}
+	return user, nil
+}
+
+// SignOut invalidates a session
+func (s *AuthService) SignOut(ctx context.Context, token string) error {
+	return s.sessionRepo.DeleteByToken(ctx, token)
+}
+
+// SignOutAll invalidates all sessions for a user
+func (s *AuthService) SignOutAll(ctx context.Context, userID uuid.UUID) error {
+	return s.sessionRepo.DeleteByUserID(ctx, userID)
+}
+
+// CleanupExpiredSessions removes all expired sessions
+func (s *AuthService) CleanupExpiredSessions(ctx context.Context) (int64, error) {
+	return s.sessionRepo.DeleteExpired(ctx)
+}
+
+// GetOrCreateUser gets or creates a user from external profile
+func (s *AuthService) GetOrCreateUser(ctx context.Context, externalID, email string, name, avatarURL *string) (*domain.User, bool, error) {
+	user, err := s.userRepo.GetByExternalID(ctx, externalID)
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to check existing user: %w", err)
+	}
+
+	if user != nil {
+		needsUpdate := false
+		if name != nil && (user.Name == nil || *user.Name != *name) {
+			user.Name = name
+			needsUpdate = true
+		}
+		if avatarURL != nil && (user.AvatarURL == nil || *user.AvatarURL != *avatarURL) {
+			user.AvatarURL = avatarURL
+			needsUpdate = true
+		}
+		if needsUpdate {
+			if err := s.userRepo.Update(ctx, user); err != nil {
+				return nil, false, fmt.Errorf("failed to update user: %w", err)
+			}
+		}
+		return user, false, nil
+	}
+
+	user = &domain.User{
+		ID:         uuid.New(),
+		ExternalID: externalID,
+		Email:      email,
+		Name:       name,
+		AvatarURL:  avatarURL,
+		CreatedAt:  time.Now(),
+		UpdatedAt:  time.Now(),
+	}
+
+	if err := s.userRepo.Create(ctx, user); err != nil {
+		return nil, false, fmt.Errorf("failed to create user: %w", err)
+	}
+
+	return user, true, nil
+}
+
+// SetSessionCookie sets the session cookie on the response
+func (s *AuthService) SetSessionCookie(w http.ResponseWriter, session *domain.Session) {
+	s.setSessionCookie(w, nil, session)
+}
+
+// SetSessionCookieForRequest sets the session cookie, adjusting secure policy based on request transport.
+func (s *AuthService) SetSessionCookieForRequest(w http.ResponseWriter, r *http.Request, session *domain.Session) {
+	s.setSessionCookie(w, r, session)
+}
+
+func (s *AuthService) setSessionCookie(w http.ResponseWriter, r *http.Request, session *domain.Session) {
+	secure := s.config.Session.Secure
+	sameSite := parseSameSite(s.config.Session.SameSite)
+	if shouldRelaxSecureCookie(r) {
+		secure = false
+		if sameSite == http.SameSiteNoneMode {
+			sameSite = http.SameSiteLaxMode
+		}
+	}
+
+	cookie := &http.Cookie{
+		Name:     s.config.Session.CookieName,
+		Path:     "/",
+		HttpOnly: s.config.Session.HTTPOnly,
+		Secure:   secure,
+		SameSite: sameSite,
+	}
+	logger.Debugf("auth: Setting session cookie: Name=%s, Domain=%s, Secure=%v, HttpOnly=%v, SameSite=%d, Path=%s, Expires=%v",
+		cookie.Name, cookie.Domain, cookie.Secure, cookie.HttpOnly, cookie.SameSite, cookie.Path, cookie.Expires)
+	http.SetCookie(w, cookie)
+}
+
+// ClearSessionCookie clears the session cookie
+func (s *AuthService) ClearSessionCookie(w http.ResponseWriter) {
+	s.clearSessionCookie(w, nil)
+}
+
+// ClearSessionCookieForRequest clears the session cookie with request-aware security policy.
+func (s *AuthService) ClearSessionCookieForRequest(w http.ResponseWriter, r *http.Request) {
+	s.clearSessionCookie(w, r)
+}
+
+func (s *AuthService) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	secure := s.config.Session.Secure
+	sameSite := parseSameSite(s.config.Session.SameSite)
+	if shouldRelaxSecureCookie(r) {
+		secure = false
+		if sameSite == http.SameSiteNoneMode {
+			sameSite = http.SameSiteLaxMode
+		}
+	}
+
+	cookie := &http.Cookie{
+		Name:     s.config.Session.CookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: s.config.Session.HTTPOnly,
+		Secure:   secure,
+		SameSite: sameSite,
+	}
+	http.SetCookie(w, cookie)
+}
+
+// GetSessionFromRequest extracts session token from request cookie
+func (s *AuthService) GetSessionFromRequest(r *http.Request) string {
+	cookie, err := r.Cookie(s.config.Session.CookieName)
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+func parseSameSite(s string) http.SameSite {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "strict":
+		return http.SameSiteStrictMode
+	case "lax":
+		return http.SameSiteLaxMode
+	case "none":
+		return http.SameSiteNoneMode
+	default:
+		return http.SameSiteLaxMode
+	}
+}
+
+func shouldRelaxSecureCookie(r *http.Request) bool {
+	if r == nil || requestIsSecure(r) {
+		return false
+	}
+
+	host := requestHost(r)
+	if host == "" {
+		return false
+	}
+
+	if isLocalHostname(host) {
+		return true
+	}
+
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+
+	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || isCarrierGradeNAT(addr)
+}
+
+func requestIsSecure(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if r.TLS != nil {
+		return true
+	}
+
+	xfp := r.Header.Get("X-Forwarded-Proto")
+	if xfp != "" {
+		parts := strings.Split(xfp, ",")
+		if len(parts) > 0 && strings.EqualFold(strings.TrimSpace(parts[0]), "https") {
+			return true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Ssl")), "on") {
+		return true
+	}
+	if strings.Contains(strings.ToLower(r.Header.Get("Forwarded")), "proto=https") {
+		return true
+	}
+
+	return false
+}
+
+func requestHost(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+
+	host := strings.TrimSpace(r.Host)
+	if host == "" && r.URL != nil {
+		host = strings.TrimSpace(r.URL.Hostname())
+	}
+	if host == "" {
+		return ""
+	}
+
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		return strings.Trim(parsedHost, "[]")
+	}
+	return strings.Trim(host, "[]")
+}
+
+func isLocalHostname(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+}
+
+func isCarrierGradeNAT(addr netip.Addr) bool {
+	ipv4 := addr.Unmap()
+	if !ipv4.Is4() {
+		return false
+	}
+	b := ipv4.As4()
+	return b[0] == 100 && b[1] >= 64 && b[1] <= 127
+}

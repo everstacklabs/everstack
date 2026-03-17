@@ -1,12 +1,12 @@
 package middleware
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
 func TestWithAPIKeyValidation_BypassesForTenantContext(t *testing.T) {
@@ -16,6 +16,11 @@ func TestWithAPIKeyValidation_BypassesForTenantContext(t *testing.T) {
 	}))
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/some-endpoint", nil)
+	req = req.WithContext(tenant.WithConfig(req.Context(), &tenant.Config{
+		InstanceID:     "inst-test",
+		OrganizationID: "org-test",
+		SchemaName:     "inst_test_schema",
+	}))
 	rr := httptest.NewRecorder()
 
 	handler.ServeHTTP(rr, req)
@@ -31,7 +36,7 @@ func TestWithAPIKeyValidation_BypassesForTenantAuthenticatedFlag(t *testing.T) {
 	}))
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/some-endpoint", nil)
-	req = req.WithContext(context.WithValue(req.Context(), contextkeys.TenantAuthenticated, true))
+	req = req.WithContext(contextkeys.WithTenantAuthenticated(req.Context()))
 	rr := httptest.NewRecorder()
 
 	handler.ServeHTTP(rr, req)

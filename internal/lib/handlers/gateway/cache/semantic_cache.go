@@ -69,7 +69,7 @@ type SemanticCache struct {
 	cfg     SemanticCacheConfig
 	hasher  *MinHasher
 	lsh     *LSHIndex
-	entries []SemanticCacheEntry
+	entries []*SemanticCacheEntry
 
 	// entryMap maps entry indices to their positions (for efficient removal)
 	entryMap map[int]int // index in entries slice
@@ -101,7 +101,7 @@ func NewSemanticCache(cfg SemanticCacheConfig) *SemanticCache {
 		cfg:      cfg,
 		hasher:   NewMinHasher(cfg.MinHash),
 		lsh:      NewLSHIndex(cfg.MinHash.NumHashes, cfg.NumLSHBands),
-		entries:  make([]SemanticCacheEntry, 0, cfg.MaxEntries),
+		entries:  make([]*SemanticCacheEntry, 0, cfg.MaxEntries),
 		entryMap: make(map[int]int),
 	}
 }
@@ -145,7 +145,7 @@ func (c *SemanticCache) Get(query string) (*CachedResponse, bool) {
 			continue
 		}
 
-		entry := &c.entries[pos]
+		entry := c.entries[pos]
 
 		// Check TTL
 		if now.Sub(entry.CreatedAt) > c.cfg.TTL {
@@ -217,7 +217,7 @@ func (c *SemanticCache) Put(query string, response *CachedResponse) {
 
 	// Add to entries
 	pos := len(c.entries)
-	c.entries = append(c.entries, entry)
+	c.entries = append(c.entries, &entry)
 	c.entryMap[c.nextIdx] = pos
 
 	// Add to LSH index
@@ -263,7 +263,7 @@ func (c *SemanticCache) evictOldest() {
 	// Evict oldest entries
 	for i := 0; i < numToEvict && i < len(candidates); i++ {
 		cand := candidates[i]
-		entry := &c.entries[cand.pos]
+		entry := c.entries[cand.pos]
 
 		// Remove from LSH
 		c.lsh.Remove(entry.Signature, cand.idx)
@@ -275,7 +275,7 @@ func (c *SemanticCache) evictOldest() {
 	}
 
 	// Compact the entries slice (rebuild without evicted entries)
-	newEntries := make([]SemanticCacheEntry, 0, len(c.entries)-numToEvict)
+	newEntries := make([]*SemanticCacheEntry, 0, len(c.entries)-numToEvict)
 	newEntryMap := make(map[int]int)
 
 	for idx, pos := range c.entryMap {
@@ -307,7 +307,7 @@ func (c *SemanticCache) Cleanup() int {
 	// Remove expired entries
 	for _, idx := range expiredIndices {
 		pos := c.entryMap[idx]
-		entry := &c.entries[pos]
+		entry := c.entries[pos]
 
 		// Remove from LSH
 		c.lsh.Remove(entry.Signature, idx)
@@ -320,7 +320,7 @@ func (c *SemanticCache) Cleanup() int {
 
 	// Compact if we removed entries
 	if removed > 0 {
-		newEntries := make([]SemanticCacheEntry, 0, len(c.entries)-removed)
+		newEntries := make([]*SemanticCacheEntry, 0, len(c.entries)-removed)
 		newEntryMap := make(map[int]int)
 
 		for idx, pos := range c.entryMap {
@@ -374,7 +374,7 @@ func (c *SemanticCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.entries = make([]SemanticCacheEntry, 0, c.cfg.MaxEntries)
+	c.entries = make([]*SemanticCacheEntry, 0, c.cfg.MaxEntries)
 	c.entryMap = make(map[int]int)
 	c.lsh.Clear()
 	c.nextIdx = 0

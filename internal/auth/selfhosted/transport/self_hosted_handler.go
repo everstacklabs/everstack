@@ -1,0 +1,425 @@
+package transport
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
+	"github.com/google/uuid"
+	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// SelfHostedAuthHandler implements the self-hosted auth endpoints
+type SelfHostedAuthHandler struct {
+	*AuthHandler
+	selfHostedSvc *service.SelfHostedAuthService
+	cfg           *domain.InternalConfig
+	seatLimit     int // From license, 0 = unlimited
+}
+
+func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int) *SelfHostedAuthHandler {
+}
+
+// GetSession returns the current user session if authenticated (overrides base handler for self-hosted)
+func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Request[authv1.GetSessionRequest]) (*connect.Response[authv1.GetSessionResponse], error) {
+	token := h.getSessionToken(req.Header())
+
+	if token == "" {
+		return connect.NewResponse(&authv1.GetSessionResponse{
+			Authenticated: false,
+		}), nil
+	}
+
+	if err != nil {
+		logger.WithError(err).Info("auth: session check failed")
+		return connect.NewResponse(&authv1.GetSessionResponse{
+			Authenticated: false,
+		}), nil
+	}
+	if user == nil {
+		return connect.NewResponse(&authv1.GetSessionResponse{
+			Authenticated: false,
+		}), nil
+	}
+
+	if len(user.Organizations) == 0 {
+	}
+
+	protoUser := userToProto(&user.User, user.Organizations)
+
+	return connect.NewResponse(&authv1.GetSessionResponse{
+		Authenticated: true,
+		User:          protoUser,
+	}), nil
+}
+
+// GetAuthMode returns the authentication mode (cloud vs self-hosted)
+func (h *SelfHostedAuthHandler) GetAuthMode(ctx context.Context, req *connect.Request[authv1.GetAuthModeRequest]) (*connect.Response[authv1.GetAuthModeResponse], error) {
+	mode, hasUsers, err := h.selfHostedSvc.GetAuthMode(ctx)
+	if err != nil {
+		logger.WithError(err).Error("auth: failed to get auth mode")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	var protoMode authv1.AuthMode
+	switch mode {
+	case service.AuthModeCloud:
+		protoMode = authv1.AuthMode_AUTH_MODE_CLOUD
+	case service.AuthModeSelfHosted:
+		protoMode = authv1.AuthMode_AUTH_MODE_SELF_HOSTED
+	default:
+		protoMode = authv1.AuthMode_AUTH_MODE_UNSPECIFIED
+	}
+
+	return connect.NewResponse(&authv1.GetAuthModeResponse{
+		Mode:     protoMode,
+		HasUsers: hasUsers,
+	}), nil
+}
+
+// Register creates the first admin user (becomes instance owner)
+func (h *SelfHostedAuthHandler) Register(ctx context.Context, req *connect.Request[authv1.RegisterRequest]) (*connect.Response[authv1.RegisterResponse], error) {
+	email := req.Msg.Email
+	password := req.Msg.Password
+	name := req.Msg.Name
+
+	if email == "" || password == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("email and password are required"))
+	}
+
+	ipAddress := getClientIP(req.Header())
+	userAgent := req.Header().Get("User-Agent")
+
+	userWithOrgs, session, err := h.selfHostedSvc.Register(ctx, email, password, name, &ipAddress, &userAgent)
+	if err != nil {
+		if errors.Is(err, service.ErrInstanceHasOwner) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, err)
+		}
+		if errors.Is(err, service.ErrSelfHostedOnly) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		logger.WithError(err).Error("auth: registration failed")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	protoUser := userToProto(&userWithOrgs.User, userWithOrgs.Organizations)
+
+	resp := connect.NewResponse(&authv1.RegisterResponse{
+		Success: true,
+		User:    protoUser,
+	})
+
+	resp.Header().Add("Set-Cookie", cookie)
+
+	return resp, nil
+}
+
+// Login authenticates with email and password
+func (h *SelfHostedAuthHandler) Login(ctx context.Context, req *connect.Request[authv1.LoginRequest]) (*connect.Response[authv1.LoginResponse], error) {
+	email := req.Msg.Email
+	password := req.Msg.Password
+
+	if email == "" || password == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("email and password are required"))
+	}
+
+	ipAddress := getClientIP(req.Header())
+	userAgent := req.Header().Get("User-Agent")
+
+	userWithOrgs, session, err := h.selfHostedSvc.Login(ctx, email, password, &ipAddress, &userAgent)
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidCredentials) {
+			return nil, connect.NewError(connect.CodeUnauthenticated, err)
+		}
+		logger.WithError(err).Error("auth: login failed")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	protoUser := userToProto(&userWithOrgs.User, userWithOrgs.Organizations)
+
+	resp := connect.NewResponse(&authv1.LoginResponse{
+		Success: true,
+		User:    protoUser,
+	})
+
+	resp.Header().Add("Set-Cookie", cookie)
+
+	return resp, nil
+}
+
+// RequestMagicLink sends a magic link email for passwordless login
+func (h *SelfHostedAuthHandler) RequestMagicLink(ctx context.Context, req *connect.Request[authv1.RequestMagicLinkRequest]) (*connect.Response[authv1.RequestMagicLinkResponse], error) {
+	email := req.Msg.Email
+	if email == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("email is required"))
+	}
+
+	message, err := h.selfHostedSvc.RequestMagicLink(ctx, email)
+	if err != nil {
+		logger.WithError(err).Error("auth: magic link request failed")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	return connect.NewResponse(&authv1.RequestMagicLinkResponse{
+		Success: true,
+		Message: message,
+	}), nil
+}
+
+// VerifyMagicLink verifies a magic link token and creates a session
+func (h *SelfHostedAuthHandler) VerifyMagicLink(ctx context.Context, req *connect.Request[authv1.VerifyMagicLinkRequest]) (*connect.Response[authv1.VerifyMagicLinkResponse], error) {
+	token := req.Msg.Token
+	if token == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("token is required"))
+	}
+
+	ipAddress := getClientIP(req.Header())
+	userAgent := req.Header().Get("User-Agent")
+
+	userWithOrgs, session, err := h.selfHostedSvc.VerifyMagicLink(ctx, token, &ipAddress, &userAgent)
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidToken) {
+			return nil, connect.NewError(connect.CodeUnauthenticated, err)
+		}
+		logger.WithError(err).Error("auth: magic link verification failed")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	protoUser := userToProto(&userWithOrgs.User, userWithOrgs.Organizations)
+
+}
+
+// InviteTeamMember sends an invitation to join the team
+func (h *SelfHostedAuthHandler) InviteTeamMember(ctx context.Context, req *connect.Request[authv1.InviteTeamMemberRequest]) (*connect.Response[authv1.InviteTeamMemberResponse], error) {
+	// Get current user from session
+	token := h.getSessionToken(req.Header())
+	if token == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
+	}
+
+	sessionUser, err := h.selfHostedSvc.GetSessionUser(ctx, token)
+	if err != nil || sessionUser == nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	}
+
+	email := req.Msg.Email
+	role := mapProtoToRole(req.Msg.Role)
+
+	if email == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("email is required"))
+	}
+
+	if err != nil {
+		if errors.Is(err, service.ErrUserAlreadyExists) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, err)
+		}
+		if errors.Is(err, service.ErrEmailAlreadyInvited) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, err)
+		}
+		logger.WithError(err).Error("auth: invite failed")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	resp := &authv1.InviteTeamMemberResponse{
+		Success: result.Invitation != nil,
+	}
+
+	if result.UpgradeMessage != "" {
+		resp.UpgradeMessage = &result.UpgradeMessage
+	}
+
+	if result.Invitation != nil {
+		resp.Invitation = &authv1.Invitation{
+			Id:        result.Invitation.ID.String(),
+			Email:     result.Invitation.Email,
+			Role:      mapRoleToProto(result.Invitation.Role),
+			ExpiresAt: timestamppb.New(result.Invitation.ExpiresAt),
+			CreatedAt: timestamppb.New(result.Invitation.CreatedAt),
+			Accepted:  false,
+		}
+	}
+
+	return connect.NewResponse(resp), nil
+}
+
+// AcceptInvitation accepts a team invitation and sets up the user account
+func (h *SelfHostedAuthHandler) AcceptInvitation(ctx context.Context, req *connect.Request[authv1.AcceptInvitationRequest]) (*connect.Response[authv1.AcceptInvitationResponse], error) {
+	token := req.Msg.Token
+	password := req.Msg.Password
+	name := req.Msg.Name
+
+	if token == "" || password == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("token and password are required"))
+	}
+
+	ipAddress := getClientIP(req.Header())
+	userAgent := req.Header().Get("User-Agent")
+
+	if err != nil {
+		if errors.Is(err, service.ErrInvitationNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
+		if errors.Is(err, service.ErrInvitationExpired) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		if errors.Is(err, service.ErrInvitationUsed) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, err)
+		}
+		logger.WithError(err).Error("auth: accept invitation failed")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	protoUser := userToProto(&userWithOrgs.User, userWithOrgs.Organizations)
+
+	return connect.NewResponse(&authv1.AcceptInvitationResponse{
+		Success: true,
+		User:    protoUser,
+	}), nil
+}
+
+// ListTeamMembers returns all team members and pending invitations
+func (h *SelfHostedAuthHandler) ListTeamMembers(ctx context.Context, req *connect.Request[authv1.ListTeamMembersRequest]) (*connect.Response[authv1.ListTeamMembersResponse], error) {
+	// Get current user from session
+	token := h.getSessionToken(req.Header())
+	if token == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
+	}
+
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	}
+
+	if err != nil {
+		logger.WithError(err).Error("auth: list team members failed")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	protoMembers := make([]*authv1.TeamMember, 0, len(members))
+	for _, m := range members {
+		protoMembers = append(protoMembers, &authv1.TeamMember{
+			User:     userToProto(m.User, nil).User,
+			Role:     mapRoleToProto(m.Role),
+			JoinedAt: timestamppb.New(m.JoinedAt),
+		})
+	}
+
+	protoInvitations := make([]*authv1.Invitation, 0, len(pending))
+	for _, inv := range pending {
+		invitedByEmail := ""
+		if inv.InvitedByEmail != nil {
+			invitedByEmail = *inv.InvitedByEmail
+		}
+		protoInvitations = append(protoInvitations, &authv1.Invitation{
+			Id:             inv.ID.String(),
+			Email:          inv.Email,
+			Role:           mapRoleToProto(inv.Role),
+			InvitedByEmail: invitedByEmail,
+			ExpiresAt:      timestamppb.New(inv.ExpiresAt),
+			CreatedAt:      timestamppb.New(inv.CreatedAt),
+			Accepted:       inv.AcceptedAt != nil,
+		})
+	}
+
+	return connect.NewResponse(&authv1.ListTeamMembersResponse{
+		Members:            protoMembers,
+		PendingInvitations: protoInvitations,
+		SeatLimit:          int32(h.seatLimit),
+		SeatsUsed:          int32(len(members)),
+	}), nil
+}
+
+// RemoveTeamMember removes a user from the team
+func (h *SelfHostedAuthHandler) RemoveTeamMember(ctx context.Context, req *connect.Request[authv1.RemoveTeamMemberRequest]) (*connect.Response[authv1.RemoveTeamMemberResponse], error) {
+	// Get current user from session
+	token := h.getSessionToken(req.Header())
+	if token == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
+	}
+
+	sessionUser, err := h.selfHostedSvc.GetSessionUser(ctx, token)
+	if err != nil || sessionUser == nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	}
+
+	userIDStr := req.Msg.UserId
+	if userIDStr == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("user_id is required"))
+	}
+
+	userID, err := uuid.Parse(userIDStr)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid user_id"))
+	}
+
+	if err != nil {
+		if errors.Is(err, service.ErrCannotRemoveOwner) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		if errors.Is(err, service.ErrCannotRemoveSelf) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		logger.WithError(err).Error("auth: remove team member failed")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	return connect.NewResponse(&authv1.RemoveTeamMemberResponse{
+		Success: true,
+	}), nil
+}
+
+// RevokeInvitation revokes a pending invitation
+func (h *SelfHostedAuthHandler) RevokeInvitation(ctx context.Context, req *connect.Request[authv1.RevokeInvitationRequest]) (*connect.Response[authv1.RevokeInvitationResponse], error) {
+	// Get current user from session
+	token := h.getSessionToken(req.Header())
+	if token == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
+	}
+
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
+	}
+
+	invitationIDStr := req.Msg.InvitationId
+	if invitationIDStr == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invitation_id is required"))
+	}
+
+	invitationID, err := uuid.Parse(invitationIDStr)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid invitation_id"))
+	}
+
+	if err != nil {
+		if errors.Is(err, service.ErrInvitationNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
+		logger.WithError(err).Error("auth: revoke invitation failed")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	return connect.NewResponse(&authv1.RevokeInvitationResponse{
+		Success: true,
+	}), nil
+}
+
+// NewSelfHostedConnectHandler creates an http.Handler for the self-hosted auth service
+func NewSelfHostedConnectHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int) (string, http.Handler) {
+	h := NewSelfHostedAuthHandler(cfg, svc, seatLimit)
+}
+
+// RegisterHTTPRoutes registers the HTTP endpoints for login/register on the given router
+// This is used to integrate with the main gateway router
+func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
+
+}
+
+// Ensure SelfHostedAuthHandler implements authconnect.AuthServiceHandler at compile time.
+var _ authconnect.AuthServiceHandler = (*SelfHostedAuthHandler)(nil)

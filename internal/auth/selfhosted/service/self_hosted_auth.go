@@ -1,0 +1,354 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
+)
+
+// AuthMode represents the authentication mode
+type AuthMode string
+
+const (
+	AuthModeCloud      AuthMode = "cloud"
+	AuthModeSelfHosted AuthMode = "self_hosted"
+)
+
+// Magic link expiry duration
+const MagicLinkExpiry = 24 * time.Hour
+
+// Invitation expiry duration
+const InvitationExpiry = 7 * 24 * time.Hour
+
+var (
+	ErrUserAlreadyExists   = errors.New("user already exists")
+	ErrInstanceHasOwner    = errors.New("instance already has an owner")
+	ErrInvalidCredentials  = errors.New("invalid email or password")
+	ErrUserNotFound        = errors.New("user not found")
+	ErrInvalidToken        = errors.New("invalid or expired token")
+	ErrInvitationNotFound  = errors.New("invitation not found")
+	ErrInvitationExpired   = errors.New("invitation has expired")
+	ErrInvitationUsed      = errors.New("invitation has already been used")
+	ErrSeatLimitReached    = errors.New("seat limit reached")
+	ErrSelfHostedOnly      = errors.New("this endpoint is only available in self-hosted mode")
+	ErrEmailAlreadyInvited = errors.New("email has already been invited")
+	ErrCannotRemoveOwner   = errors.New("cannot remove the instance owner")
+	ErrCannotRemoveSelf    = errors.New("cannot remove yourself")
+)
+
+// SelfHostedAuthService handles self-hosted authentication
+type SelfHostedAuthService struct {
+	*AuthService
+	credentialsRepo *repository.CredentialsRepository
+	invitationRepo  *repository.InvitationRepository
+	magicLinkRepo   *repository.MagicLinkRepository
+	orgRepo         *repository.OrganizationRepository
+}
+
+// NewSelfHostedAuthService creates a new self-hosted auth service
+func NewSelfHostedAuthService(
+	cfg *domain.InternalConfig,
+	userRepo *repository.UserRepository,
+	sessionRepo *repository.SessionRepository,
+	credentialsRepo *repository.CredentialsRepository,
+	invitationRepo *repository.InvitationRepository,
+	magicLinkRepo *repository.MagicLinkRepository,
+	orgRepo *repository.OrganizationRepository,
+) *SelfHostedAuthService {
+	return &SelfHostedAuthService{
+		AuthService:     NewAuthService(cfg, userRepo, sessionRepo),
+		credentialsRepo: credentialsRepo,
+		invitationRepo:  invitationRepo,
+		magicLinkRepo:   magicLinkRepo,
+		orgRepo:         orgRepo,
+	}
+}
+
+// GetAuthMode returns the current authentication mode
+func (s *SelfHostedAuthService) GetAuthMode(ctx context.Context) (AuthMode, bool, error) {
+	// Self-hosted mode - check if any users exist
+	hasUsers, err := s.HasUsers(ctx)
+	if err != nil {
+		return AuthModeSelfHosted, false, err
+	}
+
+	return AuthModeSelfHosted, hasUsers, nil
+}
+
+// HasUsers checks if any users exist in the system
+func (s *SelfHostedAuthService) HasUsers(ctx context.Context) (bool, error) {
+	members, err := s.CountAllUsers(ctx)
+	if err != nil {
+		return false, err
+	}
+	return members > 0, nil
+}
+
+// CountAllUsers counts all users in the system
+func (s *SelfHostedAuthService) CountAllUsers(ctx context.Context) (int, error) {
+	return s.userRepo.Count(ctx)
+}
+
+// Register creates the first admin user (instance owner)
+func (s *SelfHostedAuthService) Register(ctx context.Context, email, password string, name *string, ipAddress, userAgent *string) (*domain.UserWithOrganizations, *domain.Session, error) {
+	// Check if self-hosted mode
+	_, hasUsers, err := s.GetAuthMode(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// Only allow registration if no users exist
+	if hasUsers {
+		return nil, nil, ErrInstanceHasOwner
+	}
+
+	// Validate password
+	if err := ValidatePasswordStrength(password); err != nil {
+		return nil, nil, err
+	}
+
+	// Check if email is already taken
+	existing, err := s.userRepo.GetByEmail(ctx, email)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to check existing user: %w", err)
+	}
+	if existing != nil {
+		return nil, nil, ErrUserAlreadyExists
+	}
+
+	// Hash password
+	passwordHash, err := HashPassword(password)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to hash password: %w", err)
+	}
+
+	// Create user
+	user := &domain.User{
+		ID:        uuid.New(),
+		Email:     email,
+		Name:      name,
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+	}
+
+	if err := s.userRepo.Create(ctx, user); err != nil {
+	}
+
+	if err := s.credentialsRepo.Create(ctx, user.ID, passwordHash); err != nil {
+	}
+
+	if err != nil {
+	} else {
+	}
+
+	// Create session
+	session, err := s.CreateSession(ctx, user.ID, ipAddress, userAgent)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create session: %w", err)
+	}
+
+	logger.Infof("auth: registered first user %s as instance owner", email)
+	return &domain.UserWithOrganizations{
+		User:          *user,
+		Organizations: orgs,
+	}, session, nil
+}
+
+// Login authenticates with email and password
+func (s *SelfHostedAuthService) Login(ctx context.Context, email, password string, ipAddress, userAgent *string) (*domain.UserWithOrganizations, *domain.Session, error) {
+	// Get user by email
+	user, err := s.userRepo.GetByEmail(ctx, email)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get user: %w", err)
+	}
+	if user == nil {
+		return nil, nil, ErrInvalidCredentials
+	}
+
+	// Get credentials
+	creds, err := s.credentialsRepo.GetByUserID(ctx, user.ID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get credentials: %w", err)
+	}
+	if creds == nil {
+		// User exists but no password set (might be SSO user)
+		return nil, nil, ErrInvalidCredentials
+	}
+
+	// Verify password
+	valid, err := VerifyPassword(password, creds.PasswordHash)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to verify password: %w", err)
+	}
+	if !valid {
+		return nil, nil, ErrInvalidCredentials
+	}
+
+	// Create session
+	session, err := s.CreateSession(ctx, user.ID, ipAddress, userAgent)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create session: %w", err)
+	}
+
+	// Get user with organizations
+	userWithOrgs, err := s.userRepo.GetWithOrganizations(ctx, user.ID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get user organizations: %w", err)
+	}
+
+	logger.Infof("auth: user %s logged in", email)
+	return userWithOrgs, session, nil
+}
+
+// RequestMagicLink creates and "sends" a magic link for passwordless login
+func (s *SelfHostedAuthService) RequestMagicLink(ctx context.Context, email string) (string, error) {
+	// Check if user exists
+	user, err := s.userRepo.GetByEmail(ctx, email)
+	if err != nil {
+		return "", fmt.Errorf("failed to get user: %w", err)
+	}
+	if user == nil {
+		// Don't reveal if user exists or not
+		logger.Debugf("auth: magic link requested for non-existent email %s", email)
+		return "If an account exists with this email, a magic link has been sent.", nil
+	}
+
+	// Delete any existing magic links for this email
+	if err := s.magicLinkRepo.DeleteByEmail(ctx, email); err != nil {
+		logger.WithError(err).Warn("auth: failed to delete existing magic links")
+	}
+
+	// Create magic link token
+	magicLink, err := s.magicLinkRepo.Create(ctx, email, MagicLinkExpiry)
+	if err != nil {
+		return "", fmt.Errorf("failed to create magic link: %w", err)
+	}
+
+	return "If an account exists with this email, a magic link has been sent.", nil
+}
+
+// VerifyMagicLink verifies a magic link token and creates a session
+func (s *SelfHostedAuthService) VerifyMagicLink(ctx context.Context, token string, ipAddress, userAgent *string) (*domain.UserWithOrganizations, *domain.Session, error) {
+	if err != nil {
+	}
+	if magicLink == nil {
+		return nil, nil, ErrInvalidToken
+	}
+
+	// Get user
+	user, err := s.userRepo.GetByEmail(ctx, magicLink.Email)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get user: %w", err)
+	}
+	if user == nil {
+		return nil, nil, ErrUserNotFound
+	}
+
+	// Create session
+	session, err := s.CreateSession(ctx, user.ID, ipAddress, userAgent)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create session: %w", err)
+	}
+
+	// Get user with organizations
+	userWithOrgs, err := s.userRepo.GetWithOrganizations(ctx, user.ID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get user organizations: %w", err)
+	}
+
+	logger.Infof("auth: user %s logged in via magic link", magicLink.Email)
+	return userWithOrgs, session, nil
+}
+
+// InviteResult contains the result of an invitation attempt
+type InviteResult struct {
+	Invitation     *repository.Invitation
+	UpgradeMessage string
+}
+
+// AcceptInvitation accepts an invitation and creates the user account
+func (s *SelfHostedAuthService) AcceptInvitation(ctx context.Context, token, password string, name *string, ipAddress, userAgent *string) (*domain.UserWithOrganizations, *domain.Session, error) {
+	// Get invitation
+	invitation, err := s.invitationRepo.GetByToken(ctx, token)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get invitation: %w", err)
+	}
+	if invitation == nil {
+		return nil, nil, ErrInvitationNotFound
+	}
+
+	// Check if expired
+	if time.Now().After(invitation.ExpiresAt) {
+		return nil, nil, ErrInvitationExpired
+	}
+
+	// Check if already used
+	if invitation.AcceptedAt != nil {
+		return nil, nil, ErrInvitationUsed
+	}
+
+	// Validate password
+	if err := ValidatePasswordStrength(password); err != nil {
+		return nil, nil, err
+	}
+
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to check existing user: %w", err)
+	}
+	if existing != nil {
+		return nil, nil, ErrUserAlreadyExists
+	}
+
+	// Hash password
+	passwordHash, err := HashPassword(password)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to hash password: %w", err)
+	}
+
+	// Create user
+	user := &domain.User{
+		ID:        uuid.New(),
+		Name:      name,
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+	}
+
+	if err := s.userRepo.Create(ctx, user); err != nil {
+	}
+
+	if err := s.credentialsRepo.Create(ctx, user.ID, passwordHash); err != nil {
+	}
+
+	// Mark invitation as accepted
+	if err := s.invitationRepo.MarkAccepted(ctx, invitation.ID); err != nil {
+		logger.WithError(err).Warn("auth: failed to mark invitation as accepted")
+	}
+
+	// Create session
+	session, err := s.CreateSession(ctx, user.ID, ipAddress, userAgent)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create session: %w", err)
+	}
+
+	// Get user with organizations
+	userWithOrgs, err := s.userRepo.GetWithOrganizations(ctx, user.ID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get user organizations: %w", err)
+	}
+
+	logger.Infof("auth: user %s accepted invitation and joined", invitation.Email)
+	return userWithOrgs, session, nil
+}
+
+// TeamMemberInfo contains team member info
+type TeamMemberInfo struct {
+	User     *domain.User
+	Role     string
+	JoinedAt time.Time
+}

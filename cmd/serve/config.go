@@ -3,13 +3,16 @@ package serve
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/common-nighthawk/go-figure"
 	"github.com/fatih/color"
 	"github.com/fsnotify/fsnotify"
+	"github.com/gorilla/mux"
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -18,6 +21,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/mitchellh/mapstructure"
 	"github.com/spf13/viper"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 const (
@@ -52,6 +56,21 @@ type EmbeddedDefaults struct {
 	// When set alongside SharedDB, startAPI uses hybrid mode with per-tenant
 	// ClickHouse database switching via USE {database}.
 	SharedAnalytics *sqlx.DB
+
+	// AuthProvider overrides the builtin self-hosted auth server.
+	// Used by the cloud control plane to inject WorkOS-based authentication.
+	// When nil, the builtin self-hosted auth (email/password + magic link) is used.
+	AuthProvider AuthProvider
+}
+
+// AuthProvider is an optional interface for injecting an external auth server.
+// The cloud control plane implements this to provide WorkOS-based authentication.
+type AuthProvider interface {
+	RegisterConnectServer(interceptors ...connect.Interceptor) (string, http.Handler)
+	RegisterHTTPRoutes(router *mux.Router)
+	FileDescriptor() protoreflect.FileDescriptor
+	AppName() string
+	MethodPrefix() string
 }
 
 // resolveConfigPath determines the config source using the following resolution order:

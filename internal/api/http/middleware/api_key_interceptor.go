@@ -24,6 +24,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikey "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
+	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
 const (
@@ -84,6 +85,16 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 
 		// Skip API key validation for Vite dev server assets (HMR, client, etc.)
 		if isViteDevServerPath(path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Managed/shared tenant requests are authenticated by tenant middleware.
+		if tenant.ConfigFromContext(r.Context()) != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if contextkeys.IsTenantAuthenticated(r.Context()) {
 			next.ServeHTTP(w, r)
 			return
 		}
