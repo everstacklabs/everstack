@@ -19,7 +19,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"golang.org/x/net/http2"
 )
@@ -184,11 +184,8 @@ func newH2CReverseProxy(name, upstream, apiKey string) *httputil.ReverseProxy {
 
 // protectedProxyHandler wraps reverse proxy with startup context, API key validation, and license enforcement.
 func protectedProxyHandler(ctx context.Context, name, upstream string, rp *httputil.ReverseProxy, policy *apilic.Policy) http.Handler {
-	if lic == nil {
-		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil {
-			lic.Start(ctx.Done())
-		}
-	}
+	// Use shared LicenseEnforcer from context (no-op in CE builds).
+	lic := enterprise.LicenseEnforcerFromContext(ctx)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// attach startup ctx so middleware can access CQRS

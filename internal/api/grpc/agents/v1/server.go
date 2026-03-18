@@ -13,11 +13,10 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
-	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
@@ -814,10 +813,22 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 
 	totalTokens := inputTokens + outputTokens
 
-	if monitorAny == nil {
-		return nil
+	// Record tokens to trial manager if in trial mode
+	le := enterprise.LicenseEnforcerFromContext(s.ctx)
+	if le.IsInTrialMode() {
+		if err := le.RecordTrialTokens(context.Background(), totalTokens); err != nil {
+			logger.Warnf("agents: trial: failed to record tokens: %v", err)
+		}
 	}
 
+	// Record to license monitor (no-op in CE builds)
+	monitor := enterprise.LicenseMonitorFromContext(s.ctx)
+	if err := monitor.RecordRequestWithMetrics(metrics); err != nil {
+		if licensemonitor.IsSpendLimitExceeded(err) {
+			logger.Warn("agents: spend limit exceeded")
+			return err
+		}
+	}
 	return nil
 }
 

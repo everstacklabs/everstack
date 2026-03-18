@@ -28,6 +28,7 @@ import (
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -137,6 +138,26 @@ func NewAPI(
 			handler = interceptor.WithAPIKeyValidation(handler)
 		} else {
 			handler = httpmw.WithAPIKeyValidation(handler, false) // false = require API key
+		}
+		// Apply license enforcement for REST gateway routes (no-op in CE builds).
+		handler = enterprise.LicenseEnforcerFromContext(ctx).WithLicenseEnforcement(handler)
+
+		// Apply spend limit enforcement for metered paths (AI gateway endpoints).
+		// Uses local cached state for zero-latency checks — no network calls.
+		{
+			monitor := enterprise.LicenseMonitorFromContext(ctx)
+			policy := apilic.NewDefaultPolicy()
+			base := handler
+			handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if policy.ShouldMeterRequest(r.URL.Path) {
+					if blocked, reason := monitor.IsSpendBlocked(); blocked {
+						logger.Warnf("api: request blocked - spend limit exceeded: %s", reason)
+						writeSpendLimitError(w, reason)
+						return
+					}
+				}
+				base.ServeHTTP(w, r)
+			})
 		}
 
 		// Inject fast-path engine from startup ctx into each HTTP request context

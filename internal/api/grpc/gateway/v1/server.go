@@ -14,13 +14,13 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/common"
-	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/docker"
 	firecrackeriso "github.com/everstacklabs/everstack/internal/functions/isolation/firecracker"
@@ -1127,10 +1127,22 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 
 	totalTokens := inputTokens + outputTokens
 
-	if monitorAny == nil {
-		return nil
+	// Record tokens to trial manager if in trial mode
+	le := enterprise.LicenseEnforcerFromContext(s.ctx)
+	if le.IsInTrialMode() {
+		if err := le.RecordTrialTokens(context.Background(), totalTokens); err != nil {
+			logger.Warnf("trial: failed to record tokens: %v", err)
+		}
 	}
 
+	// Record to license monitor (no-op in CE builds)
+	monitor := enterprise.LicenseMonitorFromContext(s.ctx)
+	if err := monitor.RecordRequestWithMetrics(metrics); err != nil {
+		if licensemonitor.IsSpendLimitExceeded(err) {
+			logger.Warn("gateway: spend limit exceeded - request should be terminated")
+			return err
+		}
+	}
 	return nil
 }
 
@@ -1156,10 +1168,9 @@ func (s *Server) GetOrganizationID() string {
 		return DefaultSelfHostedTenantID
 	}
 
-	if monitorAny != nil {
-
+	if orgID := enterprise.LicenseMonitorFromContext(s.ctx).GetOrganizationID(); orgID != "" {
+		return orgID
 	}
-
 	return DefaultSelfHostedTenantID
 }
 

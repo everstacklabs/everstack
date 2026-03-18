@@ -64,6 +64,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	internalevents "github.com/everstacklabs/everstack/internal/events"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
@@ -432,12 +433,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	}
 
-	var instanceMgr *instance.Manager
 	if !sharedMode && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
-		actCfg := instance.Config{}
 		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
 		}
-		instanceMgr = instance.NewManager(initRes.Primary.RW, actCfg)
 		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil && sys.CommandBus != nil {
 		}
 
@@ -446,6 +444,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if err != nil {
 			}
 
+			{
+				if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+				}
+
+			}
 		}
 
 		go func() {

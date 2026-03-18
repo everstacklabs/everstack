@@ -202,6 +202,8 @@ message GatewayStatus {
   repeated FeatureStatus features = 3;
   bool spend_blocked = 4;
   string spend_blocked_reason = 5;
+  // Build edition: "ce" (Community Edition) or "ee" (Enterprise Edition).
+  string edition = 6;
 }
 
 message FeatureStatus {
