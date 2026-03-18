@@ -272,6 +272,8 @@ message PlanPricing {
   string monthly = 1;
   string yearly = 2;
   PerSeatPricing per_seat = 3; // Per additional seat pricing
+  string discounted = 4;       // Discounted yearly price
+  string suggested = 5;        // Marketing text for suggested option
 }
 
 // Per-seat pricing for additional users beyond included seats
