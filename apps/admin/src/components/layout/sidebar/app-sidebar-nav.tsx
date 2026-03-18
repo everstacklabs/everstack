@@ -8,6 +8,7 @@ import {
 } from './sidebar-nav'
 import { GatewayLockedBanner } from './gateway-locked-banner'
 import { SpendBlockedBanner } from './spend-blocked-banner'
+import { CommunityEditionBanner } from './community-edition-banner'
 import { UserMenu } from './user-menu'
 import { useFeatureSet, type FeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
@@ -437,6 +438,7 @@ export const AppSidebarNav = ({
     const { pathname } = useLocation()
     const queryClient = useQueryClient()
     const featureSet = useFeatureSet()
+    const isCE = useIsCommunityEdition()
 
     // the original tab picks up the plan change when the user switches back.
     useEffect(() => {

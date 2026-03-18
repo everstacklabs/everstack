@@ -163,10 +163,13 @@ export function useLicenseInfo() {
 
 
 
+    const isCommunityEdition = data?.gateway?.edition === 'ce'
+
     return {
         data,
         ...query,
         // Computed properties
+        isCommunityEdition,
         isLocked,
         isSpendBlocked,
         isExpiringSoon,
@@ -175,6 +178,14 @@ export function useLicenseInfo() {
         isApproachingLimit,
         isOverLimit,
     }
+}
+
+/**
+ * Simple hook to check if running Community Edition
+ */
+export function useIsCommunityEdition(): boolean {
+    const { data } = useLicenseStatus()
+    return data?.gateway?.edition === 'ce'
 }
 
 /**

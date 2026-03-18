@@ -5,17 +5,20 @@ set -euo pipefail
 # Auto-detect OS/ARCH, fetch the right binary (local dist/ or remote), and install it.
 #
 # Usage examples:
-#   ./build/install.sh                                         # defaults to latest; from GitHub Releases
+#   ./build/install.sh                                         # defaults to latest CE; from GitHub Releases
+#   ./build/install.sh --edition ee --version v0.1.0           # install EE edition
 #   ./build/install.sh --version v0.1.0                        # from local dist/ if present, else GitHub Releases
 #   ./build/install.sh --version v0.1.0 --download-base https://github.com/everstacklabs/everstack/releases
 #   sudo ./build/install.sh --version v0.1.0 --bin-dir /usr/local/bin
 #
 # Env/flags:
+#   --edition <ce|ee>            Edition to install (default: ce)
 #   --version <vX.Y.Z|latest>    Release/version tag (default: latest)
 #   --bin-dir <path>             Install dir (default: /usr/local/bin)
 #   --download-base <url>        Base URL to download from (default empty; uses local dist/ if available)
 #   --name <everstack|mf>        Install name (default: everstack)
 
+EDITION="ce"
 VERSION=""
 BIN_DIR="/usr/local/bin"
 # Default to GitHub Releases; supports both explicit version and "latest"
@@ -25,6 +28,8 @@ VERIFY=1
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --edition)
+      EDITION="${2:-}"; shift 2 ;;
     --version)
       VERSION="${2:-}"; shift 2 ;;
     --bin-dir)
@@ -36,10 +41,23 @@ while [[ $# -gt 0 ]]; do
     --no-verify)
       VERIFY=0; shift 1 ;;
     -h|--help)
-      echo "Usage: $0 [--version vX.Y.Z|latest] [--bin-dir /usr/local/bin] [--download-base URL] [--name everstack] [--no-verify]"; exit 0 ;;
+      echo "Usage: $0 [--edition ce|ee] [--version vX.Y.Z|latest] [--bin-dir /usr/local/bin] [--download-base URL] [--name everstack] [--no-verify]"; exit 0 ;;
     *) echo "Unknown flag: $1" >&2; exit 1 ;;
   esac
 done
+
+# Validate edition
+case "$EDITION" in
+  ce|ee) ;;
+  *) echo "ERROR: --edition must be 'ce' or 'ee', got: $EDITION" >&2; exit 1 ;;
+esac
+
+# Set binary name prefix based on edition
+if [[ "$EDITION" == "ee" ]]; then
+  BINARY_PREFIX="everstack-ee"
+else
+  BINARY_PREFIX="everstack"
+fi
 
 # Default to latest if no version provided
 if [[ -z "$VERSION" ]]; then
@@ -63,14 +81,14 @@ case "$uname_m" in
   *) echo "ERROR: unsupported ARCH: $uname_m" >&2; exit 1;;
 esac
 
-TARBALL="everstack-${OS}-${ARCH}.tgz"
+TARBALL="${BINARY_PREFIX}-${OS}-${ARCH}.tgz"
 LOCAL_TARBALL="dist/${TARBALL}"
 
 workdir=$(mktemp -d)
 cleanup() { rm -rf "$workdir"; }
 trap cleanup EXIT
 
-echo "Installing ${INSTALL_NAME} ${VERSION} for ${OS}/${ARCH} → ${BIN_DIR}"
+echo "Installing ${INSTALL_NAME} ${VERSION} (${EDITION}) for ${OS}/${ARCH} → ${BIN_DIR}"
 
 # Acquire tarball: prefer local dist/, else download from GitHub Releases
 if [[ -f "$LOCAL_TARBALL" ]]; then
@@ -119,9 +137,9 @@ fi
 tar -xzf "$workdir/${TARBALL}" -C "$workdir"
 
 # Determine extracted binary name
-BIN_SRC="${workdir}/everstack-${OS}-${ARCH}"
+BIN_SRC="${workdir}/${BINARY_PREFIX}-${OS}-${ARCH}"
 if [[ "$OS" == "windows" ]]; then
-  BIN_SRC="${workdir}/everstack-windows-amd64.exe"
+  BIN_SRC="${workdir}/${BINARY_PREFIX}-windows-amd64.exe"
 fi
 
 if [[ ! -f "$BIN_SRC" ]]; then
