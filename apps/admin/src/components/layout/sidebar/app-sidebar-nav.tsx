@@ -260,7 +260,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         }
     },
 
-    observability: ({ showNews, isDevMode }) => ({
+    observability: ({ showNews, featureSet, isDevMode }) => ({
         title: 'Observability',
         showNews,
         direction: 'left',
