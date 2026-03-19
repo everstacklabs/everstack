@@ -59,6 +59,8 @@ export interface NormalizedLicenseStatus {
         }>
         spend_blocked: boolean
         spend_blocked_reason: string
+        /** Build edition: "dev" (development), "ce" (Community), or "ee" (Enterprise) */
+        edition: 'dev' | 'ce' | 'ee'
     }
     // Available features from license service (tier-evaluated)
     availableFeatures: AvailableFeatures

@@ -299,7 +299,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                     },
                     ...(isDevMode ? [{
                         name: 'Outcomes',
-                        href: '/observability/reports' as const,
+                        href: '/observability/outcomes' as const,
                         icon: 'lucide:target',
                     }] : []),
                     {
@@ -471,6 +471,7 @@ export const AppSidebarNav = ({
     const isDevMode = import.meta.env.VITE_EVS_DEV_MODE === 'true'
 
     const tierBadge = (featureKey: string, requiredTier: string) => {
+        if (isDev) return undefined // dev mode: no badges
         if (isCE || !featureSet?.has(featureKey as any)) return requiredTier
     }
 
