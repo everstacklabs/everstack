@@ -3,6 +3,8 @@ import { useCreateDataset } from '@/hooks/evaluations/use-datasets'
 import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 
 const {
     Input,
@@ -15,11 +17,14 @@ const {
 } = ui
 
 function NewDatasetButton() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
     const createMutation = useCreateDataset()
 
     const [dialogOpen, setDialogOpen] = useState(false)
     const [name, setName] = useState('')
     const [description, setDescription] = useState('')
+
+    if (gate.isBlocked) return null
 
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault()

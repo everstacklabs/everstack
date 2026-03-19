@@ -21,7 +21,8 @@ var _ interface {
 } = (*Server)(nil)
 
 type Server struct {
-	ctx context.Context // Context containing CQRS system
+	ctx                 context.Context // Context containing CQRS system
+	serviceInterceptors []connect.Interceptor
 }
 
 type GrpcServer struct {
@@ -43,6 +44,13 @@ func CreateClassicServer() annotationspb.AnnotationServiceServer {
 
 func CreateClassicServerWithContext(ctx context.Context) annotationspb.AnnotationServiceServer {
 	return &GrpcServer{base: CreateServerWithContext(ctx)}
+}
+
+// WithInterceptors adds service-specific interceptors that run before the
+// global interceptor chain (e.g. feature gate).
+func (s *Server) WithInterceptors(interceptors ...connect.Interceptor) *Server {
+	s.serviceInterceptors = append(s.serviceInterceptors, interceptors...)
+	return s
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {

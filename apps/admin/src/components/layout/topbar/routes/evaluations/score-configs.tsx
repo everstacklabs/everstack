@@ -5,6 +5,8 @@ import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { Sparkles } from 'lucide-react'
 import { type ActionGroup } from '@/components/layout/topbar/types'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 
 const {
     Input,
@@ -23,6 +25,7 @@ const {
 } = ui
 
 function BuiltinMetricButton() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
     const { data: builtinMetrics } = useBuiltinMetrics()
     const createMutation = useCreateScoreConfig()
 
@@ -34,6 +37,8 @@ function BuiltinMetricButton() {
     const [maxValue, setMaxValue] = useState('')
     const [evalPrompt, setEvalPrompt] = useState('')
     const [evalModel, setEvalModel] = useState('')
+
+    if (gate.isBlocked) return null
 
     const handleSelectMetric = (metric: BuiltinMetric) => {
         setName(metric.name)
@@ -192,6 +197,7 @@ function BuiltinMetricButton() {
 }
 
 function NewScoreConfigButton() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
     const createMutation = useCreateScoreConfig()
 
     const [dialogOpen, setDialogOpen] = useState(false)
@@ -204,6 +210,8 @@ function NewScoreConfigButton() {
     const [scorerCode, setScorerCode] = useState('')
     const [scorerLanguage, setScorerLanguage] = useState('python')
     const [useSandbox, setUseSandbox] = useState(false)
+
+    if (gate.isBlocked) return null
 
     const resetForm = () => {
         setName('')

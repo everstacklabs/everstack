@@ -26,11 +26,14 @@ const {
     Switch,
 } = ui
 
+const CE_MAX_CHANNEL_BINDINGS = 1
+
 export function ChannelList() {
     const { data: channels } = useChannels()
     const { data: statuses } = useChannelStatuses()
     const { data: agents } = useAgents()
     const deleteMutation = useDeleteChannel()
+    const isCE = useIsCommunityEdition()
 
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
     const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
@@ -200,47 +203,4 @@ export function ChannelList() {
         },
     ]
 
-    return (
-        <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
-            <ResponsiveTable
-                columns={columns}
-                data={filteredChannels}
-                enableResizing={true}
-                minTableWidth="100%"
-                emptyMessage={sourceChannels.length === 0 ? 'No channels configured. Add a channel to connect an agent to a messaging platform.' : 'No channels match your search.'}
-                rowKey={(channel) => channel.id}
-            />
-
-            {/* Delete Confirmation */}
-            <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
-                <DialogContent className="w-[500px]">
-                    <DialogTitle>Delete Channel</DialogTitle>
-                    <DialogDescription className="text-brand-main-100">
-                        Are you sure you want to delete <strong className="text-brand-main-100">{deleteConfirmName}</strong>? This will disconnect the bot and terminate active sessions.
-                    </DialogDescription>
-                    <div className="flex justify-end gap-3 mt-4">
-                        <Button variant="outline" onClick={() => setDeleteConfirmId(null)} disabled={deleteMutation.isPending}>
-                            Cancel
-                        </Button>
-                        <Button
-                            variant="destructive"
-                            className="bg-destructive/60 text-brand-main-100 hover:bg-destructive/90"
-                            onClick={() => deleteConfirmId && handleDelete(deleteConfirmId)}
-                            disabled={deleteMutation.isPending}
-                        >
-                            {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
-                        </Button>
-                    </div>
-                </DialogContent>
-            </Dialog>
-
-            {/* Edit Sheet */}
-            <ChannelConfigSheet
-                open={editChannelId !== null}
-                onOpenChange={(open) => { if (!open) setEditChannelId(null) }}
-                mode="edit"
-                channelId={editChannelId ?? undefined}
-            />
-        </div>
-    )
 }

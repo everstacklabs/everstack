@@ -1,5 +1,8 @@
 import { useMemo } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useAnnotationQueue, useQueueItems, useQueueStats } from '@/hooks/evaluations/use-annotations'
 import { ui } from '@everstack/ui'
 import { Loader } from '@everstack/ui/components'
@@ -73,6 +76,24 @@ function itemStatusBadge(status: string | number) {
 }
 
 function AnnotationQueueDetailPage() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
+
+    if (gate.isBlocked) {
+        return (
+            <FeatureGateBanner
+                featureName="Annotation Queues"
+                description="Human review queues for data labeling and quality assurance."
+                requiredTier="Pro"
+                upgradeUrl={gate.upgradeUrl}
+                isCE={gate.isCE}
+            />
+        )
+    }
+
+    return <AnnotationQueueDetailPageContent />
+}
+
+function AnnotationQueueDetailPageContent() {
     const { queueId } = Route.useParams()
     const { data: queue, isLoading: queueLoading } = useAnnotationQueue(queueId)
     const { data: items, isLoading: itemsLoading } = useQueueItems(queueId)

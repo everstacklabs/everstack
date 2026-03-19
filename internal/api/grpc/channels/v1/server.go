@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/channels"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	channelspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/channels/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/channels/v1/channelsconnect"

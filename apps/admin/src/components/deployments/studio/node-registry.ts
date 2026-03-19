@@ -372,6 +372,8 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     category: 'ai',
     color: '#14b8a6', // teal-500
     icon: 'lucide:volume-2',
+    requiredTier: 'Pro',
+    featureKey: 'voice',
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -384,6 +386,8 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     category: 'ai',
     color: '#f97316', // orange-500
     icon: 'lucide:mic',
+    requiredTier: 'Pro',
+    featureKey: 'voice',
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -396,6 +400,8 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     category: 'ai',
     color: '#a855f7', // purple-500
     icon: 'lucide:copy',
+    requiredTier: 'Pro',
+    featureKey: 'voice',
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },

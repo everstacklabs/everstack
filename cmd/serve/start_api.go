@@ -44,6 +44,7 @@ import (
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
 	observability "github.com/everstacklabs/everstack/internal/api/grpc/observability/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
+	grpcmw "github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
 	traces "github.com/everstacklabs/everstack/internal/api/grpc/traces/v1"
 	voicesvc "github.com/everstacklabs/everstack/internal/api/grpc/voice/v1"
@@ -1762,6 +1763,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}()
 
 		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
+		alertsServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+			enterprise.LicenseMonitorFromContext(ctx),
+			"alerts",
+			"Alerts",
+			enterprise.Edition(),
+		))
 		if err := apis.RegisterService(ctx, alertsServer); err != nil {
 			logger.WithError(err).Warn("alerts: failed to register alerts service")
 		}
@@ -1786,18 +1793,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		workflowsServer.SetVoiceCloneRepo(voiceRepo)
 		workflowsServer.SetStorageServer(storageServer)
 
-		// Only expose the voice CRUD gRPC API when the feature is enabled
-		if config.Features != nil && config.Features.EnableVoice {
-			voiceServer := voicesvc.CreateServer(ctx, voiceRepo)
-			voiceServer.SetRegistry(gwServer.GetRegistry())
-			voiceServer.SetStorageServer(storageServer)
-			if err := apis.RegisterService(ctx, voiceServer); err != nil {
-				logger.WithError(err).Warn("voice: failed to register voice service")
-			}
-			logger.Info("voice: voice clone service initialized")
-		} else {
-			logger.Info("voice: repo injected (feature gated, CRUD API not registered)")
+		// Register voice CRUD gRPC API — gated by voice feature interceptor
+		voiceServer := voicesvc.CreateServer(ctx, voiceRepo)
+		voiceServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+			enterprise.LicenseMonitorFromContext(ctx),
+			"voice",
+			"Voice",
+			enterprise.Edition(),
+		))
+		voiceServer.SetRegistry(gwServer.GetRegistry())
+		voiceServer.SetStorageServer(storageServer)
+		if err := apis.RegisterService(ctx, voiceServer); err != nil {
+			logger.WithError(err).Warn("voice: failed to register voice service")
 		}
+		logger.Info("voice: voice clone service initialized")
 	}
 
 	// Register graceful shutdown for agent sessions, sandboxes, channels, and cron scheduler
@@ -1840,8 +1849,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		logger.Info("mcp: service registered")
 	}
 
-	// Register Events gRPC service (Connect)
+	// Register Events gRPC service (Connect) — gated by audit_logs feature
 	eventsServer := events.CreateServerWithContext(ctx)
+	eventsServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+		enterprise.LicenseMonitorFromContext(ctx),
+		"audit_logs",
+		"Audit Logs",
+		enterprise.Edition(),
+	))
 	if err := apis.RegisterService(ctx, eventsServer); err != nil {
 		return nil, err
 	}
@@ -1964,18 +1979,36 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// HTTP upload proxy — bypasses presigned URLs to avoid browser CORS issues with R2/S3
 	apis.HandleFunc("/api/v1/storage/upload", storageServer.UploadProxyHandler())
 
-	// Register Datasets gRPC service (Connect) - datasets and evaluations
+	// Register Datasets gRPC service (Connect) - gated by evaluations feature
 	datasetServer := datasets.CreateDatasetServerWithContext(ctx)
+	datasetServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+		enterprise.LicenseMonitorFromContext(ctx),
+		"evaluations",
+		"Evaluations",
+		enterprise.Edition(),
+	))
 	if err := apis.RegisterService(ctx, datasetServer); err != nil {
 		return nil, err
 	}
 	evalServer := datasets.CreateEvalServerWithContext(ctx)
+	evalServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+		enterprise.LicenseMonitorFromContext(ctx),
+		"evaluations",
+		"Evaluations",
+		enterprise.Edition(),
+	))
 	if err := apis.RegisterService(ctx, evalServer); err != nil {
 		return nil, err
 	}
 
-	// Register Annotations gRPC service (Connect) - annotation queues
+	// Register Annotations gRPC service (Connect) - gated by evaluations feature
 	annotationsServer := annotations.CreateServerWithContext(ctx)
+	annotationsServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+		enterprise.LicenseMonitorFromContext(ctx),
+		"evaluations",
+		"Evaluations",
+		enterprise.Edition(),
+	))
 	if err := apis.RegisterService(ctx, annotationsServer); err != nil {
 		return nil, err
 	}
@@ -2038,12 +2071,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		logger.Info("catalog_refresh: provider catalog will auto-refresh when catalog sync updates")
 	}
 
-	// Register Model Discovery gRPC service (Connect) - for meta-provider model search
+	// Register Model Discovery gRPC service (Connect) — gated by custom_models feature
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		modelDiscoveryServer, err := model_discovery.CreateServerWithContext(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize model discovery service: %w", err)
 		}
+		modelDiscoveryServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+			enterprise.LicenseMonitorFromContext(ctx),
+			"custom_models",
+			"Custom Models",
+			enterprise.Edition(),
+		))
 		if err := apis.RegisterService(ctx, modelDiscoveryServer); err != nil {
 			return nil, err
 		}

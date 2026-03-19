@@ -3,6 +3,9 @@ import type { NodeTypeMeta } from '../types'
 import { useCallback, useContext } from 'react'
 import { useStudioStore } from '@/stores/studio-store'
 import { ReactFlowInstanceContext } from '../canvas/studio-canvas'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import type { FeatureKeyType } from '@/config/features'
+import { toast } from '@everstack/ui/components'
 
 interface PaletteItemProps {
     meta: NodeTypeMeta
@@ -13,8 +16,15 @@ export function PaletteItem({ meta }: PaletteItemProps) {
     const insertNodeOnEdge = useStudioStore((s) => s.insertNodeOnEdge)
     const pendingEdgeInsertId = useStudioStore((s) => s.pendingEdgeInsertId)
     const reactFlowInstanceRef = useContext(ReactFlowInstanceContext)
+    const gate = useFeatureGate(meta.featureKey as FeatureKeyType ?? '')
+    const isGated = meta.requiredTier && gate.isBlocked
 
     const handleClick = useCallback(() => {
+        if (isGated) {
+            toast.error(`${meta.label} requires ${meta.requiredTier} plan`)
+            return
+        }
+
         // If there's a pending edge insert, insert on that edge instead
         if (pendingEdgeInsertId) {
             insertNodeOnEdge(pendingEdgeInsertId, meta.type)
@@ -37,19 +47,23 @@ export function PaletteItem({ meta }: PaletteItemProps) {
             // Fallback: add at default position if instance not available
             addNode(meta.type, { x: 250, y: 250 })
         }
-    }, [meta.type, addNode, insertNodeOnEdge, pendingEdgeInsertId, reactFlowInstanceRef])
+    }, [meta.type, meta.label, meta.requiredTier, isGated, addNode, insertNodeOnEdge, pendingEdgeInsertId, reactFlowInstanceRef])
 
     const handleDragStart = useCallback((event: React.DragEvent) => {
+        if (isGated) {
+            event.preventDefault()
+            return
+        }
         event.dataTransfer.setData('application/studio-node-type', meta.type)
         event.dataTransfer.effectAllowed = 'move'
-    }, [meta.type])
+    }, [meta.type, isGated])
 
     return (
         <div
-            draggable
+            draggable={!isGated}
             onDragStart={handleDragStart}
             onClick={handleClick}
-            className="flex items-center gap-2 px-4 py-1.5 cursor-pointer hover:bg-brand-main-800 transition-colors"
+            className={`flex items-center gap-2 px-4 py-1.5 transition-colors ${isGated ? 'cursor-not-allowed opacity-60 hover:bg-brand-main-900' : 'cursor-pointer hover:bg-brand-main-800'}`}
         >
             <div
                 className="flex h-5 w-5 items-center justify-center rounded shrink-0"
@@ -57,7 +71,12 @@ export function PaletteItem({ meta }: PaletteItemProps) {
             >
                 <Icon icon={meta.icon} className="h-3.5 w-3.5" />
             </div>
-            <span className="text-sm text-brand-main-200 truncate">{meta.label}</span>
+            <span className="text-sm text-brand-main-200 truncate flex-1">{meta.label}</span>
+            {meta.requiredTier && isGated && (
+                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                    {meta.requiredTier}
+                </span>
+            )}
         </div>
     )
 }

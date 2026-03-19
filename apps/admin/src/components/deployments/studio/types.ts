@@ -275,6 +275,10 @@ export interface NodeTypeMeta {
   handles: HandleDef[]
   defaultConfig: NodeConfig
   maxInstances?: number
+  /** If set, this node requires a paid tier (shown as a badge in the palette) */
+  requiredTier?: 'Basic' | 'Pro' | 'Enterprise'
+  /** Feature key used to gate this node */
+  featureKey?: string
 }
 
 // Workflow data model (matches backend proto)

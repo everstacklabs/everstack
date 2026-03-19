@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useDataset, useDatasetItems, useDeleteDatasetItem } from '@/hooks/evaluations/use-datasets'
 import { ui } from '@everstack/ui'
 import { Button, Loader } from '@everstack/ui/components'
@@ -51,6 +54,24 @@ function MetricCard({
 }
 
 function DatasetDetailPage() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
+
+    if (gate.isBlocked) {
+        return (
+            <FeatureGateBanner
+                featureName="Datasets"
+                description="Create and manage evaluation datasets with input/expected output pairs."
+                requiredTier="Pro"
+                upgradeUrl={gate.upgradeUrl}
+                isCE={gate.isCE}
+            />
+        )
+    }
+
+    return <DatasetDetailPageContent />
+}
+
+function DatasetDetailPageContent() {
     const { datasetId } = Route.useParams()
     const { data: dataset, isLoading: datasetLoading } = useDataset(datasetId)
     const { data: items, isLoading: itemsLoading } = useDatasetItems(datasetId)

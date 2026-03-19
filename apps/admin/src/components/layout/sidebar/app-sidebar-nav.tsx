@@ -24,6 +24,13 @@ type SidebarNavData = {
     showConversionGuides?: boolean
     featureSet?: FeatureSet
     isDevMode?: boolean
+    auditLogsBadge?: ReactNode
+    voiceBadge?: ReactNode
+    evaluationsBadge?: ReactNode
+    alertsBadge?: ReactNode
+    teamBadge?: ReactNode
+    metricsBadge?: ReactNode
+    sshKeysBadge?: ReactNode
 }
 
 const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
@@ -132,7 +139,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         ],
     }),
 
-    evaluations: ({ showNews, featureSet }) => ({
+    evaluations: ({ showNews, featureSet, evaluationsBadge }) => ({
         title: 'Evaluations',
         showNews,
         direction: 'left',
@@ -144,21 +151,25 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         name: 'Datasets',
                         href: '/evaluations/datasets',
                         icon: 'lucide:database',
+                        badge: evaluationsBadge,
                     },
                     {
                         name: 'Runs',
                         href: '/evaluations/runs',
                         icon: 'lucide:play-circle',
+                        badge: evaluationsBadge,
                     },
                     {
                         name: 'Annotation Queues',
                         href: '/evaluations/annotation-queues',
                         icon: 'hugeicons:queue-02',
+                        badge: evaluationsBadge,
                     },
                     {
                         name: 'Score Configs',
                         href: '/evaluations/score-configs',
                         icon: 'mynaui:hash-hexagon',
+                        badge: evaluationsBadge,
                     },
                 ]
             },
@@ -208,7 +219,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         ],
     }),
 
-    deployments: ({ showNews, featureSet }) => {
+    deployments: ({ showNews, voiceBadge }) => {
         const items = [
             {
                 name: 'Studio',
@@ -240,16 +251,12 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                 href: '/deployments/channels' as const,
                 icon: 'lucide:message-square',
             },
-            ...(featureSet?.has(FeatureKey.VOICE) ? [{
+            {
                 name: 'Voice',
                 href: '/deployments/voice' as const,
                 icon: 'lucide:mic',
-            }] : []),
-            ...((featureSet?.has(FeatureKey.MODEL_MANAGEMENT)) ? [{
-                name: 'Models',
-                href: '/deployments/models' as const,
-                icon: 'lucide:rocket',
-            }] : []),
+                badge: voiceBadge,
+            },
         ]
 
         return {
@@ -260,7 +267,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         }
     },
 
-    observability: ({ showNews, isDevMode }) => ({
+    observability: ({ showNews, isDevMode, alertsBadge, metricsBadge }) => ({
         title: 'Observability',
         showNews,
         direction: 'left',
@@ -288,6 +295,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         name: 'Metrics',
                         href: '/observability/metrics',
                         icon: 'solar:chart-square-broken',
+                        badge: metricsBadge,
                     },
                     ...(isDevMode ? [{
                         name: 'Outcomes',
@@ -298,6 +306,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         name: 'Alerts',
                         href: '/observability/alerts',
                         icon: 'solar:bell-linear',
+                        badge: alertsBadge,
                     }
                 ]
             },
@@ -356,7 +365,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         ],
     }),
 
-    settings: ({ showNews, featureSet }) => {
+    settings: ({ showNews, featureSet, auditLogsBadge, teamBadge, sshKeysBadge }) => {
         const trooperItems = [
             {
                 name: 'General',
@@ -367,6 +376,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                 name: 'SSH Keys',
                 href: '/settings/ssh-keys' as const,
                 icon: 'heroicons:key',
+                badge: sshKeysBadge,
             },
             {
             },
@@ -379,6 +389,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                 name: 'Members',
                 href: '/settings/members' as const,
                 icon: 'ph:users-bold',
+                badge: teamBadge,
             },
             {
                 name: 'Integrations',
@@ -414,6 +425,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         name: 'Events',
                         href: '/settings/events' as const,
                         icon: 'solar:list-outline',
+                        badge: auditLogsBadge,
                     },
                 ],
             },
@@ -458,11 +470,30 @@ export const AppSidebarNav = ({
 
     const isDevMode = import.meta.env.VITE_EVS_DEV_MODE === 'true'
 
+    const tierBadge = (featureKey: string, requiredTier: string) => {
+        if (isCE || !featureSet?.has(featureKey as any)) return requiredTier
+    }
+
+    const auditLogsBadge = useMemo(() => tierBadge(FeatureKey.AUDIT_LOGS, 'Pro'), [isCE, featureSet, tier])
+    const voiceBadge = useMemo(() => tierBadge(FeatureKey.VOICE, 'Pro'), [isCE, featureSet, tier])
+    const evaluationsBadge = useMemo(() => tierBadge(FeatureKey.EVALUATIONS, 'Pro'), [isCE, featureSet, tier])
+    const alertsBadge = useMemo(() => tierBadge(FeatureKey.ALERTS, 'Pro'), [isCE, featureSet, tier])
+    const teamBadge = useMemo(() => tierBadge(FeatureKey.TEAM_MANAGEMENT, 'Basic'), [isCE, featureSet, tier])
+    const metricsBadge = useMemo(() => tierBadge(FeatureKey.ADVANCED_ANALYTICS, 'Pro'), [isCE, featureSet, tier])
+    const sshKeysBadge = useMemo(() => tierBadge(FeatureKey.SANDBOX_SSH, 'Pro'), [isCE, featureSet, tier])
+
     const data = {
         pathname,
         queryString: '',
         featureSet,
         isDevMode,
+        auditLogsBadge,
+        voiceBadge,
+        evaluationsBadge,
+        alertsBadge,
+        teamBadge,
+        metricsBadge,
+        sshKeysBadge,
     }
 
     const currentArea = useMemo(() => {

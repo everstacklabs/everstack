@@ -4,6 +4,8 @@ import { Button } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { useDataset, useCreateDatasetItem, useCreateDatasetItemBatch } from '@/hooks/evaluations/use-datasets'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { Icon } from '@iconify/react'
 import { streamTraces, getTrace, getTraceByID } from '@/server/traces'
 import { create } from '@everstack/client'
@@ -64,6 +66,7 @@ function DatasetBreadcrumb() {
 // ─── Add Item Button ────────────────────────────────────────────────
 
 function AddItemButton() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
     const { pathname } = useLocation()
     const datasetId = pathname.split('/').filter(Boolean).pop() ?? ''
     const createItemMutation = useCreateDatasetItem()
@@ -75,6 +78,8 @@ function AddItemButton() {
     const [fileItems, setFileItems] = useState<Array<{ input: any; expectedOutput?: any }>>([])
     const [fileError, setFileError] = useState<string | null>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
+
+    if (gate.isBlocked) return null
 
     const handleSubmitManual = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -274,6 +279,7 @@ function getInputPreview(traceInput: string): string {
 }
 
 function ImportFromTracesButton() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
     const { pathname } = useLocation()
     const datasetId = pathname.split('/').filter(Boolean).pop() ?? ''
     const batchMutation = useCreateDatasetItemBatch()
@@ -283,6 +289,8 @@ function ImportFromTracesButton() {
     const [searchLoaded, setSearchLoaded] = useState(false)
     const [limit, setLimit] = useState('50')
     const [previewTrace, setPreviewTrace] = useState<Trace | null>(null)
+
+    if (gate.isBlocked) return null
 
     const handleSearch = async () => {
         setLoading(true)

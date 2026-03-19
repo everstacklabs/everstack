@@ -6,6 +6,8 @@ import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 
 const {
     Input,
@@ -25,6 +27,7 @@ const {
 } = ui
 
 function NewEvalRunButton() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
     const { data: datasets } = useDatasets()
     const { data: scoreConfigs } = useScoreConfigs()
     const { data: gatewayModels } = useGatewayModels()
@@ -37,6 +40,8 @@ function NewEvalRunButton() {
     const [targetType, setTargetType] = useState('model')
     const [modelId, setModelId] = useState('')
     const [selectedScorers, setSelectedScorers] = useState<string[]>([])
+
+    if (gate.isBlocked) return null
 
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault()

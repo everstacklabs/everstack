@@ -22,14 +22,22 @@ import (
 
 // Server implements the AlertsService gRPC server.
 type Server struct {
-	ctx       context.Context
-	store     alerts.AlertStore
-	evaluator *alerts.Evaluator
+	ctx                 context.Context
+	store               alerts.AlertStore
+	evaluator           *alerts.Evaluator
+	serviceInterceptors []connect.Interceptor
 }
 
 // CreateServer creates a new alerts Server.
 func CreateServer(ctx context.Context, store alerts.AlertStore, evaluator *alerts.Evaluator) *Server {
 	return &Server{ctx: ctx, store: store, evaluator: evaluator}
+}
+
+// WithInterceptors adds service-specific interceptors that run before the
+// global interceptor chain (e.g. feature gate).
+func (s *Server) WithInterceptors(interceptors ...connect.Interceptor) *Server {
+	s.serviceInterceptors = append(s.serviceInterceptors, interceptors...)
+	return s
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {

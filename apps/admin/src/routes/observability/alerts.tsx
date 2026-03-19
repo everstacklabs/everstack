@@ -1,5 +1,8 @@
 import { useState, useMemo } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { ui, Trash2 } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader, toast } from '@everstack/ui/components'
@@ -152,6 +155,24 @@ function statusStr(s: number): string {
 // ─── Main Page ───────────────────────────────────────────────────────
 
 function AlertsPage() {
+    const gate = useFeatureGate(FeatureKey.ALERTS)
+
+    if (gate.isBlocked) {
+        return (
+            <FeatureGateBanner
+                featureName="Alerts"
+                description="Alert evaluation and routing for production monitoring."
+                requiredTier="Pro"
+                upgradeUrl={gate.upgradeUrl}
+                isCE={gate.isCE}
+            />
+        )
+    }
+
+    return <AlertsPageContent />
+}
+
+function AlertsPageContent() {
     const { tab } = Route.useSearch()
     const navigate = Route.useNavigate()
     const { data: summary } = useAlertsSummary()

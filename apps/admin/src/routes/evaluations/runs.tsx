@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useEvalRuns, useCreateEvalRun, useDeleteEvalRun } from '@/hooks/evaluations/use-evals'
 import { useDatasets } from '@/hooks/evaluations/use-datasets'
 import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
@@ -52,6 +55,24 @@ function StatusIcon({ status }: { status?: string }) {
 }
 
 function EvalRunsPage() {
+  const gate = useFeatureGate(FeatureKey.EVALUATIONS)
+
+  if (gate.isBlocked) {
+    return (
+      <FeatureGateBanner
+        featureName="Evaluation Runs"
+        description="Run evaluations with scheduled runs, regression detection, and scoring."
+        requiredTier="Pro"
+        upgradeUrl={gate.upgradeUrl}
+        isCE={gate.isCE}
+      />
+    )
+  }
+
+  return <EvalRunsPageContent />
+}
+
+function EvalRunsPageContent() {
   const navigate = useNavigate()
   const { data: runs, isLoading } = useEvalRuns()
   const { data: datasets } = useDatasets()

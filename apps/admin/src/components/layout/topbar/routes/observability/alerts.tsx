@@ -3,6 +3,8 @@ import { useSearch } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import {
     useCreateAlertRule,
     useUpdateAlertRule,
@@ -821,11 +823,14 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
 // ─── Topbar Action Button (switches based on active tab) ─────────────
 
 function AlertsActionButton() {
+    const gate = useFeatureGate(FeatureKey.ALERTS)
     const search = useSearch({ strict: false }) as { tab?: string }
     const activeTab = search.tab ?? 'rules'
 
     const [ruleSheetOpen, setRuleSheetOpen] = useState(false)
     const [targetSheetOpen, setTargetSheetOpen] = useState(false)
+
+    if (gate.isBlocked) return null
 
     if (activeTab === 'targets') {
         return (

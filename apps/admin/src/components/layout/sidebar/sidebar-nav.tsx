@@ -238,7 +238,7 @@ function NavItem({ item }: { item: NavItemType | NavSubItemType }) {
                                         color="currentColor"
                                         className={cn(
                                             'size-4',
-                                            !items && 'group-data-[active=true]:text-blue-600',
+                                            !items && 'group-data-[active=true]:text-brand-secondary-600',
                                         )}
                                         data-hovered={hovered}
                                     />
@@ -255,7 +255,7 @@ function NavItem({ item }: { item: NavItemType | NavSubItemType }) {
                                         className: cn(
                                             'size-4',
                                             currentClass,
-                                            !items && 'group-data-[active=true]:text-blue-600',
+                                            !items && 'group-data-[active=true]:text-brand-secondary-600',
                                         ),
                                     } as any,
                                 )
@@ -266,7 +266,7 @@ function NavItem({ item }: { item: NavItemType | NavSubItemType }) {
                                 <Comp
                                     className={cn(
                                         'size-4',
-                                        !items && 'group-data-[active=true]:text-blue-600',
+                                        !items && 'group-data-[active=true]:text-brand-secondary-600',
                                     )}
                                 />
                             )
@@ -280,8 +280,8 @@ function NavItem({ item }: { item: NavItemType | NavSubItemType }) {
                             className={cn(
                                 'flex items-center justify-center rounded px-1.5 py-0.5 text-xs font-semibold',
                                 isActive && !items
-                                    ? 'bg-blue-600 text-brand-main-700'
-                                    : 'bg-blue-100 text-blue-600',
+                                    ? 'bg-brand-secondary-800 text-brand-secondary-200'
+                                    : 'bg-brand-secondary-500/15 text-brand-secondary-400',
                             )}
                         >
                             {item.badge}

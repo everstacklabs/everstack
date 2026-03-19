@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import {
     useDatasets,
     useCreateDataset,
@@ -29,6 +32,24 @@ export const Route = createFileRoute('/evaluations/datasets')({
 })
 
 function DatasetsPage() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
+
+    if (gate.isBlocked) {
+        return (
+            <FeatureGateBanner
+                featureName="Datasets"
+                description="Create and manage evaluation datasets with input/expected output pairs."
+                requiredTier="Pro"
+                upgradeUrl={gate.upgradeUrl}
+                isCE={gate.isCE}
+            />
+        )
+    }
+
+    return <DatasetsPageContent />
+}
+
+function DatasetsPageContent() {
     const navigate = useNavigate()
     const { data: datasets, isLoading } = useDatasets()
     const createMutation = useCreateDataset()

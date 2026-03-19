@@ -6,6 +6,8 @@ import { type ActionGroup } from '@/components/layout/topbar/types'
 import { useAnnotationQueue, usePopulateFromTraces, usePopulateFromDataset } from '@/hooks/evaluations/use-annotations'
 import { useDatasets } from '@/hooks/evaluations/use-datasets'
 import { useMetricsDimensionOptions } from '@/hooks/observability/use-metrics'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 
 const {
     Sheet,
@@ -61,10 +63,12 @@ function QueueBreadcrumb() {
 }
 
 function StartAnnotatingButton() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
     const navigate = useNavigate()
     const { pathname } = useLocation()
     const queueId = useQueueIdFromPath()
 
+    if (gate.isBlocked) return null
     if (pathname.includes('/annotate')) return null
 
     return (
@@ -78,6 +82,7 @@ function StartAnnotatingButton() {
 }
 
 function PopulateButton() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
     const [open, setOpen] = useState(false)
     const [tab, setTab] = useState<string>('traces')
 
@@ -111,6 +116,7 @@ function PopulateButton() {
         return options.filter((opt) => opt && opt !== 'unknown').sort()
     }, [providerOptionsResp])
 
+    if (gate.isBlocked) return null
     if (pathname.includes('/annotate')) return null
 
     const isPending = populateTraces.isPending || populateDataset.isPending

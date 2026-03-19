@@ -1,5 +1,8 @@
 import { useMemo } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import {
   useTeamMembers,
   useRemoveTeamMember,
@@ -37,6 +40,24 @@ function roleBadgeClass(role: string | number) {
 }
 
 export function TeamSettingsPage() {
+  const gate = useFeatureGate(FeatureKey.TEAM_MANAGEMENT)
+
+  if (gate.isBlocked) {
+    return (
+      <FeatureGateBanner
+        featureName="Team Management"
+        description="Invite and manage team members with role-based access control."
+        requiredTier="Basic"
+        upgradeUrl={gate.upgradeUrl}
+        isCE={gate.isCE}
+      />
+    )
+  }
+
+  return <TeamSettingsPageContent />
+}
+
+function TeamSettingsPageContent() {
   const { data: team, isLoading } = useTeamMembers()
   const { data: session } = useSession()
   const removeMutation = useRemoveTeamMember()

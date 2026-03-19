@@ -3,10 +3,12 @@ package v1
 import (
 	context "context"
 	"net/http"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	queryevents "github.com/everstacklabs/everstack/internal/query/handlers/events"
 	eventspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/events/v1"
 	eventsconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/events/v1/eventsconnect"
@@ -14,7 +16,8 @@ import (
 )
 
 type Server struct {
-	ctx context.Context
+	ctx                 context.Context
+	serviceInterceptors []connect.Interceptor
 }
 
 type GrpcServer struct {
@@ -22,6 +25,14 @@ type GrpcServer struct {
 }
 
 func CreateServerWithContext(ctx context.Context) *Server { return &Server{ctx: ctx} }
+
+// WithInterceptors adds service-specific interceptors that run before the
+// global interceptor chain (e.g. feature gate).
+func (s *Server) WithInterceptors(interceptors ...connect.Interceptor) *Server {
+	s.serviceInterceptors = append(s.serviceInterceptors, interceptors...)
+	return s
+}
+
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return eventspb.File_everstack_events_v1_events_service_proto
 }
@@ -37,6 +48,16 @@ func (s *Server) ListEvents(ctx context.Context, req *connect.Request[eventspb.L
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err)
 	}
+
+	// Tier-based retention clamping: Pro tier is limited to last 24 hours.
+	monitor := enterprise.LicenseMonitorFromContext(s.ctx)
+	if ls := monitor.GetLicenseState(); ls != nil && strings.EqualFold(ls.Tier, "pro") {
+		floor := time.Now().Add(-24 * time.Hour).UTC().Format(time.RFC3339)
+		if req.Msg.GetFrom() == "" || req.Msg.GetFrom() < floor {
+			req.Msg.From = floor
+		}
+	}
+
 	// Initial backfill: send one batch according to the request, then tail.
 	// This provides historical events immediately, then live updates.
 	lastFrom := req.Msg.GetFrom()

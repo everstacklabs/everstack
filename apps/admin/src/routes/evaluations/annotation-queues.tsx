@@ -1,5 +1,8 @@
 import { useState, useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import {
   useAnnotationQueues,
   useCreateQueue,
@@ -30,6 +33,24 @@ export const Route = createFileRoute('/evaluations/annotation-queues')({
 })
 
 function AnnotationQueuesPage() {
+  const gate = useFeatureGate(FeatureKey.EVALUATIONS)
+
+  if (gate.isBlocked) {
+    return (
+      <FeatureGateBanner
+        featureName="Annotation Queues"
+        description="Human review queues for data labeling and quality assurance."
+        requiredTier="Pro"
+        upgradeUrl={gate.upgradeUrl}
+        isCE={gate.isCE}
+      />
+    )
+  }
+
+  return <AnnotationQueuesPageContent />
+}
+
+function AnnotationQueuesPageContent() {
   const navigate = useNavigate()
   const { data: queues, isLoading } = useAnnotationQueues()
   const { data: scoreConfigs } = useScoreConfigs()

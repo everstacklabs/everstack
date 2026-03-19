@@ -22,15 +22,23 @@ import (
 
 // Server implements the VoiceService gRPC server.
 type Server struct {
-	ctx           context.Context
-	repo          voice_clone.Repository
-	registry      *gw.Registry
-	storageServer *storagesvc.Server
+	ctx                 context.Context
+	repo                voice_clone.Repository
+	registry            *gw.Registry
+	storageServer       *storagesvc.Server
+	serviceInterceptors []connect.Interceptor
 }
 
 // CreateServer creates a new voice Server.
 func CreateServer(ctx context.Context, repo voice_clone.Repository) *Server {
 	return &Server{ctx: ctx, repo: repo}
+}
+
+// WithInterceptors adds service-specific interceptors that run before the
+// global interceptor chain (e.g. feature gate).
+func (s *Server) WithInterceptors(interceptors ...connect.Interceptor) *Server {
+	s.serviceInterceptors = append(s.serviceInterceptors, interceptors...)
+	return s
 }
 
 // SetRegistry sets the provider registry for voice enrollment via DashScope.

@@ -8,6 +8,9 @@ import { EventsControls } from '@/components/events/events-controls'
 import { TIME_RANGE_LABELS, calculateTimeRange } from '@/lib/time-ranges'
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner, FeatureGateInfoBanner } from '@/components/ee/feature-gate-banner'
 
 // URL search params schema
 const eventsSearchSchema = z.object({
@@ -23,9 +26,46 @@ export const Route = createFileRoute('/settings/events')({
 })
 
 function Events() {
+    const gate = useFeatureGate(FeatureKey.AUDIT_LOGS)
+
+    // CE or cloud free/basic: show full-page upgrade prompt
+    if (gate.isBlocked) {
+        return (
+            <div className="flex flex-col h-screen w-full overflow-hidden">
+                <FeatureGateBanner
+                    featureName="Audit Logs"
+                    description="Track all system events and actions across your organization. Monitor API calls, configuration changes, and security events in real time."
+                    requiredTier="Pro"
+                    upgradeUrl={gate.upgradeUrl}
+                    isCE={gate.isCE}
+                />
+            </div>
+        )
+    }
+
+    // Pro tier: limited to 24h, Enterprise: full access
+    const maxRange = gate.tier === 'pro' ? '24h' : undefined
+
+    return <EventsContent maxRange={maxRange} gate={gate} />
+}
+
+function EventsContent({ maxRange, gate }: { maxRange?: string; gate: ReturnType<typeof useFeatureGate> }) {
     const qc = useQueryClient()
     const search = Route.useSearch()
-    const timeRange = (search.range || '24h') as TimeRangePreset
+
+    // For Pro tier, force max 24h range
+    const effectiveRange = useMemo(() => {
+        const raw = (search.range || '24h') as TimeRangePreset
+        if (!maxRange) return raw
+        // If user selected a range larger than 24h, clamp to 24h
+        const rangeOrder: TimeRangePreset[] = ['15m', '1h', '24h', '3d', '7d', '14d', '30d', '90d']
+        const maxIdx = rangeOrder.indexOf(maxRange as TimeRangePreset)
+        const curIdx = rangeOrder.indexOf(raw)
+        if (curIdx > maxIdx && raw !== 'custom') return maxRange as TimeRangePreset
+        return raw
+    }, [search.range, maxRange])
+
+    const timeRange = effectiveRange
 
     const customRange = useMemo(() => {
         if (search.from && search.to) {
@@ -94,18 +134,4 @@ function Events() {
 
     const showLoading = events.length === 0 && !error
 
-    return (
-        <div className="flex flex-col h-screen w-full overflow-hidden">
-            <EventsControls isLoading={showLoading} onRefresh={() => {
-                refetch({ cancelRefetch: false })
-            }} />
-            <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-                <EventsTable
-                    pageEvents={sortedEvents}
-                    isLoading={showLoading}
-                    error={error}
-                />
-            </div>
-        </div>
-    )
 }

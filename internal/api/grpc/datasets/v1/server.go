@@ -28,12 +28,14 @@ var _ interface {
 
 // DatasetServer handles Dataset + DatasetItem + ScoreConfig RPCs (Connect)
 type DatasetServer struct {
-	ctx context.Context
+	ctx                 context.Context
+	serviceInterceptors []connect.Interceptor
 }
 
 // EvalServer handles EvalRun RPCs (Connect)
 type EvalServer struct {
-	ctx context.Context
+	ctx                 context.Context
+	serviceInterceptors []connect.Interceptor
 }
 
 // DatasetGrpcServer wraps DatasetServer for classic gRPC
@@ -82,10 +84,27 @@ func CreateClassicEvalServerWithContext(ctx context.Context) datasetspb.EvalServ
 	return &EvalGrpcServer{base: CreateEvalServerWithContext(ctx)}
 }
 
+// WithInterceptors adds service-specific interceptors that run before the
+// global interceptor chain (e.g. feature gate).
+func (s *DatasetServer) WithInterceptors(interceptors ...connect.Interceptor) *DatasetServer {
+	s.serviceInterceptors = append(s.serviceInterceptors, interceptors...)
+	return s
+}
+
+// WithInterceptors adds service-specific interceptors that run before the
+// global interceptor chain (e.g. feature gate).
+func (s *EvalServer) WithInterceptors(interceptors ...connect.Interceptor) *EvalServer {
+	s.serviceInterceptors = append(s.serviceInterceptors, interceptors...)
+	return s
+}
+
 // --- DatasetServer Connect plumbing ---
 
 func (s *DatasetServer) RegisterConnectServer(interceptors ...connect.Interceptor) (string, http.Handler) {
-	return datasetsconnect.NewDatasetServiceHandler(s, connect.WithInterceptors(interceptors...))
+	all := make([]connect.Interceptor, 0, len(s.serviceInterceptors)+len(interceptors))
+	all = append(all, s.serviceInterceptors...)
+	all = append(all, interceptors...)
+	return datasetsconnect.NewDatasetServiceHandler(s, connect.WithInterceptors(all...))
 }
 
 func (s *DatasetServer) FileDescriptor() protoreflect.FileDescriptor {
@@ -107,7 +126,10 @@ func (s *DatasetServer) RegisterGateway(ctx context.Context, mux *runtime.ServeM
 // --- EvalServer Connect plumbing ---
 
 func (s *EvalServer) RegisterConnectServer(interceptors ...connect.Interceptor) (string, http.Handler) {
-	return datasetsconnect.NewEvalServiceHandler(s, connect.WithInterceptors(interceptors...))
+	all := make([]connect.Interceptor, 0, len(s.serviceInterceptors)+len(interceptors))
+	all = append(all, s.serviceInterceptors...)
+	all = append(all, interceptors...)
+	return datasetsconnect.NewEvalServiceHandler(s, connect.WithInterceptors(all...))
 }
 
 func (s *EvalServer) FileDescriptor() protoreflect.FileDescriptor {

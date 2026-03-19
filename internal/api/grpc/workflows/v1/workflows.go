@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/google/uuid"
 	workflowscmd "github.com/everstacklabs/everstack/internal/commands/handlers/workflows"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -21,6 +21,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
 	"github.com/everstacklabs/everstack/internal/workflows/engine/executors"
 	workflowspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -855,24 +856,24 @@ func (s *Server) ListWorkflowExecutions(ctx context.Context, req *connect.Reques
 	args = append(args, pageSize, offset)
 
 	type execRow struct {
-		ID               string         `db:"id"`
-		WorkflowID       string         `db:"workflow_id"`
-		TenantID         string         `db:"tenant_id"`
-		CorrelationID    string         `db:"correlation_id"`
-		TriggerType      string         `db:"trigger_type"`
-		Status           string         `db:"status"`
-		InputMessages    []byte         `db:"input_messages"`
-		OutputContent    string         `db:"output_content"`
-		RequestMetadata  []byte         `db:"request_metadata"`
-		ResolvedModel    string         `db:"resolved_model"`
-		ResolvedProvider string         `db:"resolved_provider"`
-		PromptTokens     int32          `db:"prompt_tokens"`
-		CompletionTokens int32          `db:"completion_tokens"`
-		TotalTokens      int32          `db:"total_tokens"`
-		ErrorMessage     string         `db:"error_message"`
-		StartedAt        time.Time      `db:"started_at"`
-		CompletedAt      sql.NullTime   `db:"completed_at"`
-		DurationMs       int32          `db:"duration_ms"`
+		ID               string       `db:"id"`
+		WorkflowID       string       `db:"workflow_id"`
+		TenantID         string       `db:"tenant_id"`
+		CorrelationID    string       `db:"correlation_id"`
+		TriggerType      string       `db:"trigger_type"`
+		Status           string       `db:"status"`
+		InputMessages    []byte       `db:"input_messages"`
+		OutputContent    string       `db:"output_content"`
+		RequestMetadata  []byte       `db:"request_metadata"`
+		ResolvedModel    string       `db:"resolved_model"`
+		ResolvedProvider string       `db:"resolved_provider"`
+		PromptTokens     int32        `db:"prompt_tokens"`
+		CompletionTokens int32        `db:"completion_tokens"`
+		TotalTokens      int32        `db:"total_tokens"`
+		ErrorMessage     string       `db:"error_message"`
+		StartedAt        time.Time    `db:"started_at"`
+		CompletedAt      sql.NullTime `db:"completed_at"`
+		DurationMs       int32        `db:"duration_ms"`
 	}
 
 	var rows []execRow
@@ -988,16 +989,16 @@ func (s *Server) GetWorkflowExecution(ctx context.Context, req *connect.Request[
 	}
 
 	exec := &workflowspb.WorkflowExecution{
-		Id:            row.ID,
-		WorkflowId:    row.WorkflowID,
-		TenantId:      row.TenantID,
-		CorrelationId: row.CorrelationID,
-		TriggerType:   row.TriggerType,
-		Status:        row.Status,
-		PromptTokens:  row.PromptTokens,
+		Id:               row.ID,
+		WorkflowId:       row.WorkflowID,
+		TenantId:         row.TenantID,
+		CorrelationId:    row.CorrelationID,
+		TriggerType:      row.TriggerType,
+		Status:           row.Status,
+		PromptTokens:     row.PromptTokens,
 		CompletionTokens: row.CompletionTokens,
-		TotalTokens:   row.TotalTokens,
-		StartedAt:     row.StartedAt.UnixMilli(),
+		TotalTokens:      row.TotalTokens,
+		StartedAt:        row.StartedAt.UnixMilli(),
 	}
 
 	if row.OutputContent.Valid {
@@ -1127,11 +1128,11 @@ func (s *Server) replayWorkflowExecutionInternal(ctx context.Context, req *conne
 
 func readModelToProto(rm *workflowsquery.WorkflowReadModel) *workflowspb.Workflow {
 	wf := &workflowspb.Workflow{
-		Id:       rm.ID,
-		TenantId: rm.TenantID,
-		Name:     rm.Name,
-		Enabled:  rm.Enabled,
-		Version:  rm.Version,
+		Id:        rm.ID,
+		TenantId:  rm.TenantID,
+		Name:      rm.Name,
+		Enabled:   rm.Enabled,
+		Version:   rm.Version,
 		CreatedAt: utils.ParseTimestamp(rm.CreatedAt),
 		UpdatedAt: utils.ParseTimestamp(rm.UpdatedAt),
 	}
@@ -1278,13 +1279,13 @@ func (s *Server) GetWorkflowVersionHistory(ctx context.Context, req *connect.Req
 	// If DB is available, query workflow_versions table (new publish-only versions)
 	if s.db != nil {
 		type versionRow struct {
-			Version     int32  `db:"version"`
-			Name        string `db:"name"`
+			Version     int32   `db:"version"`
+			Name        string  `db:"name"`
 			Description *string `db:"description"`
-			Nodes       []byte `db:"nodes"`
-			Edges       []byte `db:"edges"`
-			Viewport    []byte `db:"viewport"`
-			PublishedAt string `db:"published_at"`
+			Nodes       []byte  `db:"nodes"`
+			Edges       []byte  `db:"edges"`
+			Viewport    []byte  `db:"viewport"`
+			PublishedAt string  `db:"published_at"`
 		}
 
 		var rows []versionRow

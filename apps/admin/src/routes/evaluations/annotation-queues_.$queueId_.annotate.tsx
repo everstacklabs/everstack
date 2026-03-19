@@ -1,5 +1,8 @@
 import { useState, useCallback } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useAnnotationQueue, useQueueStats, useSubmitAnnotation } from '@/hooks/evaluations/use-annotations'
 import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
 import { getNextItem, skipItem } from '@/server/annotations'
@@ -55,6 +58,24 @@ function MetricCard({
 }
 
 function AnnotateTrooperPage() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
+
+    if (gate.isBlocked) {
+        return (
+            <FeatureGateBanner
+                featureName="Annotation Queues"
+                description="Human review queues for data labeling and quality assurance."
+                requiredTier="Pro"
+                upgradeUrl={gate.upgradeUrl}
+                isCE={gate.isCE}
+            />
+        )
+    }
+
+    return <AnnotateTrooperPageContent />
+}
+
+function AnnotateTrooperPageContent() {
     const { queueId } = Route.useParams()
     const navigate = useNavigate()
     const { data: session } = useSession()

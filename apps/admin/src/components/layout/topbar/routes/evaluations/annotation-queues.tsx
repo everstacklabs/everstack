@@ -4,6 +4,8 @@ import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
 import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 
 const {
     Input,
@@ -17,6 +19,7 @@ const {
 } = ui
 
 function NewQueueButton() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
     const createMutation = useCreateQueue()
     const { data: scoreConfigs } = useScoreConfigs()
 
@@ -24,6 +27,8 @@ function NewQueueButton() {
     const [name, setName] = useState('')
     const [description, setDescription] = useState('')
     const [selectedScoreConfigIds, setSelectedScoreConfigIds] = useState<string[]>([])
+
+    if (gate.isBlocked) return null
 
     const toggleScoreConfig = (id: string) => {
         setSelectedScoreConfigIds(prev =>

@@ -1,5 +1,8 @@
 import { useCallback, useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useEvalRun, useEvalRunItems, useEvalRunSummary, useSetBaseline } from '@/hooks/evaluations/use-evals'
 import { ui } from '@everstack/ui'
 import { Button, Loader, toast } from '@everstack/ui/components'
@@ -68,6 +71,24 @@ function MetricCard({
 }
 
 function EvalRunDetailPage() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
+
+    if (gate.isBlocked) {
+        return (
+            <FeatureGateBanner
+                featureName="Evaluation Runs"
+                description="Run evaluations with scheduled runs, regression detection, and scoring."
+                requiredTier="Pro"
+                upgradeUrl={gate.upgradeUrl}
+                isCE={gate.isCE}
+            />
+        )
+    }
+
+    return <EvalRunDetailPageContent />
+}
+
+function EvalRunDetailPageContent() {
     const { runId } = Route.useParams()
     const { data: run, isLoading: runLoading } = useEvalRun(runId)
     const runStatus = (run as any)?.status?.toLowerCase()

@@ -4,6 +4,8 @@ import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { useEvalRun, useCancelEvalRun, useRetryEvalRun } from '@/hooks/evaluations/use-evals'
 import { ChevronDown } from 'lucide-react'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 
 const {
     DropdownMenu,
@@ -41,10 +43,13 @@ function RunBreadcrumb() {
 }
 
 function CancelRunButton() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
     const { pathname } = useLocation()
     const runId = pathname.split('/').filter(Boolean).pop() ?? ''
     const { data: run } = useEvalRun(runId)
     const cancelMutation = useCancelEvalRun()
+
+    if (gate.isBlocked) return null
 
     const status = (run as any)?.status?.toLowerCase()
     const canCancel = status === 'running' || status === 'pending'
@@ -69,9 +74,12 @@ function CancelRunButton() {
 }
 
 function RetryRunDropdown() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
     const { pathname } = useLocation()
     const runId = pathname.split('/').filter(Boolean).pop() ?? ''
     const retryMutation = useRetryEvalRun()
+
+    if (gate.isBlocked) return null
 
     const handleRetry = async (retryAll: boolean) => {
         await retryMutation.mutateAsync({ id: runId, retryAll })

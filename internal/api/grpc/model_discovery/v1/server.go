@@ -20,10 +20,18 @@ import (
 // Server implements the ModelDiscoveryService gRPC server
 type Server struct {
 	providerspb.UnimplementedModelDiscoveryServiceServer
-	discoveryService *model_discovery.Service
-	customModelsRepo *custom_models.Repository
-	providerRepo     *provider_config.Repository
-	apiKeyRepo       provider_api_keys.Repository
+	discoveryService    *model_discovery.Service
+	customModelsRepo    *custom_models.Repository
+	providerRepo        *provider_config.Repository
+	apiKeyRepo          provider_api_keys.Repository
+	serviceInterceptors []connect.Interceptor
+}
+
+// WithInterceptors adds service-specific interceptors that run before the
+// global interceptor chain (e.g. feature gate).
+func (s *Server) WithInterceptors(interceptors ...connect.Interceptor) *Server {
+	s.serviceInterceptors = append(s.serviceInterceptors, interceptors...)
+	return s
 }
 
 // NewServer creates a new model discovery gRPC server

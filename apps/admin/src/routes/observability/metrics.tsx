@@ -1,5 +1,8 @@
 import { useState, useMemo, useEffect } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import {
   useMetricsDashboard,
   useMetricsTimeSeries,
@@ -121,6 +124,24 @@ function ProviderOptionLabel({ name }: { name: string }) {
 }
 
 function MetricsDashboardPage() {
+  const gate = useFeatureGate(FeatureKey.ADVANCED_ANALYTICS)
+
+  if (gate.isBlocked) {
+    return (
+      <FeatureGateBanner
+        featureName="Advanced Analytics"
+        description="Enhanced usage analytics and deep insights for your AI gateway."
+        requiredTier="Pro"
+        upgradeUrl={gate.upgradeUrl}
+        isCE={gate.isCE}
+      />
+    )
+  }
+
+  return <MetricsDashboardPageContent />
+}
+
+function MetricsDashboardPageContent() {
   const [timeRange, setTimeRange] = useState('24h')
   const [model, setModel] = useState<string>('all')
   const [provider, setProvider] = useState<string>('all')
