@@ -38,8 +38,8 @@ const {
   SelectValue,
   Tabs,
   TabsList,
-  Tooltip,
   TabsTrigger,
+  Tooltip: UiTooltip,
   TooltipProvider,
 } = ui
 
@@ -49,8 +49,8 @@ const {
   XAxis,
   YAxis,
   CartesianGrid,
-  Tooltip: RechartsTooltip,
   ResponsiveContainer,
+  Tooltip: RechartsTooltip,
 } = recharts
 
 // Brand-consistent chart color — matches brand-secondary
@@ -538,11 +538,11 @@ function MetricCard({
               </div>
               {description && (
                 <TooltipProvider>
-                  <Tooltip content={
+                  <UiTooltip content={
                     <div className="max-w-[220px] text-xs text-white/90">{description}</div>
                   }>
                     <Info className="h-3 w-3 text-white/25 shrink-0 cursor-help" />
-                  </Tooltip>
+                  </UiTooltip>
                 </TooltipProvider>
               )}
             </div>

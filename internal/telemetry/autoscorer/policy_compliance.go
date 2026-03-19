@@ -68,7 +68,6 @@ func (s *PolicyComplianceScorer) Score(_ context.Context, tc *TurnContext) []*sc
 		}
 	}
 	s1 := scores.BooleanScore(tc.TraceID, "policy.blocked_pattern", patternViolation, scores.ScoreSourceEval)
-	s1.ObservationID = tc.SessionID
 	s1.Metadata = map[string]interface{}{
 		"turn_number": tc.TurnNumber,
 	}
@@ -93,7 +92,6 @@ func (s *PolicyComplianceScorer) Score(_ context.Context, tc *TurnContext) []*sc
 			compliant = false
 		}
 		s3 := scores.BooleanScore(tc.TraceID, "policy.output_length", tooLong, scores.ScoreSourceEval)
-		s3.ObservationID = tc.SessionID
 		s3.Metadata = map[string]interface{}{
 			"turn_number":    tc.TurnNumber,
 			"output_length":  len(tc.AssistantText),
@@ -104,7 +102,6 @@ func (s *PolicyComplianceScorer) Score(_ context.Context, tc *TurnContext) []*sc
 
 	// 4. Overall compliance (aggregate)
 	s4 := scores.BooleanScore(tc.TraceID, "policy.compliant", compliant, scores.ScoreSourceEval)
-	s4.ObservationID = tc.SessionID
 	s4.Metadata = map[string]interface{}{
 		"turn_number": tc.TurnNumber,
 	}

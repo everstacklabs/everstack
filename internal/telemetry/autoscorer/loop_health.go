@@ -23,7 +23,6 @@ func (s *LoopHealthScorer) Score(_ context.Context, tc *TurnContext) []*scores.S
 	// 1. Looping: detected by the loop's own stall detector
 	looping := tc.FinishReason == "tool_loop_stalled"
 	s1 := scores.BooleanScore(tc.TraceID, "loop_health.looping", looping, scores.ScoreSourceEval)
-	s1.ObservationID = tc.SessionID
 	s1.Metadata = map[string]interface{}{
 		"turn_number":   tc.TurnNumber,
 		"finish_reason": tc.FinishReason,
@@ -35,7 +34,6 @@ func (s *LoopHealthScorer) Score(_ context.Context, tc *TurnContext) []*scores.S
 		tc.FinishReason == "max_iterations" ||
 		tc.FinishReason == "timeout"
 	s2 := scores.BooleanScore(tc.TraceID, "loop_health.stalled", stalled, scores.ScoreSourceEval)
-	s2.ObservationID = tc.SessionID
 	s2.Metadata = map[string]interface{}{
 		"turn_number":   tc.TurnNumber,
 		"finish_reason": tc.FinishReason,
@@ -46,7 +44,6 @@ func (s *LoopHealthScorer) Score(_ context.Context, tc *TurnContext) []*scores.S
 	if tc.IterationCount > 0 {
 		density := float64(tc.ToolCalls) / float64(tc.IterationCount)
 		s3 := scores.NumericScore(tc.TraceID, "loop_health.tool_density", density, scores.ScoreSourceEval)
-		s3.ObservationID = tc.SessionID
 		s3.Metadata = map[string]interface{}{
 			"turn_number":    tc.TurnNumber,
 			"tool_calls":     tc.ToolCalls,
@@ -92,7 +89,6 @@ func (s *SandboxHygieneScorer) Score(_ context.Context, tc *TurnContext) []*scor
 
 	exitCodeRate := float64(sandboxSuccess) / float64(tc.SandboxToolCalls)
 	s1 := scores.NumericScore(tc.TraceID, "sandbox_hygiene.exit_code_rate", exitCodeRate, scores.ScoreSourceEval)
-	s1.ObservationID = tc.SessionID
 	s1.Metadata = map[string]interface{}{
 		"turn_number":        tc.TurnNumber,
 		"sandbox_calls":      tc.SandboxToolCalls,
@@ -102,7 +98,6 @@ func (s *SandboxHygieneScorer) Score(_ context.Context, tc *TurnContext) []*scor
 
 	// 2. Excessive stderr
 	s2 := scores.BooleanScore(tc.TraceID, "sandbox_hygiene.stderr_volume", stderrHeavy, scores.ScoreSourceEval)
-	s2.ObservationID = tc.SessionID
 	s2.Metadata = map[string]interface{}{
 		"turn_number": tc.TurnNumber,
 	}

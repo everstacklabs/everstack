@@ -34,7 +34,6 @@ func (s *ToolQualityScorer) Score(_ context.Context, tc *TurnContext) []*scores.
 	}
 	successRate := float64(successCount) / float64(tc.ToolCalls)
 	s1 := scores.NumericScore(tc.TraceID, "tool_quality.success_rate", successRate, scores.ScoreSourceEval)
-	s1.ObservationID = tc.SessionID
 	s1.Metadata = map[string]interface{}{
 		"turn_number":   tc.TurnNumber,
 		"total_calls":   tc.ToolCalls,
@@ -56,7 +55,6 @@ func (s *ToolQualityScorer) Score(_ context.Context, tc *TurnContext) []*scores.
 		}
 	}
 	s2 := scores.BooleanScore(tc.TraceID, "tool_quality.args_valid", allValid, scores.ScoreSourceEval)
-	s2.ObservationID = tc.SessionID
 	s2.Metadata = map[string]interface{}{
 		"turn_number": tc.TurnNumber,
 	}
@@ -81,7 +79,6 @@ func (s *ToolQualityScorer) Score(_ context.Context, tc *TurnContext) []*scores.
 		if total > 0 {
 			utilRate := float64(referenced) / float64(total)
 			s3 := scores.NumericScore(tc.TraceID, "tool_quality.result_used", utilRate, scores.ScoreSourceEval)
-			s3.ObservationID = tc.SessionID
 			s3.Metadata = map[string]interface{}{
 				"turn_number": tc.TurnNumber,
 				"referenced":  referenced,

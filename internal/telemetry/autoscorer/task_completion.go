@@ -23,7 +23,6 @@ func (s *TaskCompletionScorer) Score(_ context.Context, tc *TurnContext) []*scor
 	// 1. Finished: did the turn end with a natural stop?
 	normalFinish := tc.FinishReason == "stop" || tc.FinishReason == ""
 	s1 := scores.BooleanScore(tc.TraceID, "task_completion.finished", normalFinish, scores.ScoreSourceEval)
-	s1.ObservationID = tc.SessionID
 	s1.Metadata = map[string]interface{}{
 		"turn_number":   tc.TurnNumber,
 		"finish_reason": tc.FinishReason,
@@ -34,7 +33,6 @@ func (s *TaskCompletionScorer) Score(_ context.Context, tc *TurnContext) []*scor
 	if tc.UserInput != "" && tc.AssistantText != "" {
 		responsive := isResponsive(tc.UserInput, tc.AssistantText)
 		s2 := scores.BooleanScore(tc.TraceID, "task_completion.responsive", responsive, scores.ScoreSourceEval)
-		s2.ObservationID = tc.SessionID
 		s2.Metadata = map[string]interface{}{
 			"turn_number": tc.TurnNumber,
 		}
@@ -59,7 +57,6 @@ func (s *TaskCompletionScorer) Score(_ context.Context, tc *TurnContext) []*scor
 		}
 
 		s3 := scores.NumericScore(tc.TraceID, "task_completion.efficiency", efficiency, scores.ScoreSourceEval)
-		s3.ObservationID = tc.SessionID
 		s3.Metadata = map[string]interface{}{
 			"turn_number":       tc.TurnNumber,
 			"iteration_count":   tc.IterationCount,
