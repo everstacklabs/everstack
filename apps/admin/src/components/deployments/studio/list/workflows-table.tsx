@@ -3,6 +3,7 @@ import { useDeleteWorkflow } from '@/hooks/deployments/use-workflows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { useMemo, useState } from 'react'
 import type { Workflow } from '@/server/workflows'
@@ -133,7 +134,20 @@ export function WorkflowsTable({ workflows }: WorkflowsTableProps) {
                 data={sortedWorkflows}
                 enableResizing={true}
                 minTableWidth="100%"
-                emptyMessage="No workflows found."
+                emptyMessage={
+                    <div className="flex flex-col items-center justify-center py-12">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon icon="heroicons:rectangle-group" className="size-8 text-brand-secondary-400" />
+                            </div>
+                        </div>
+                        <h3 className="text-base font-medium text-white mb-2">No workflows found</h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                            Create a workflow to get started.
+                        </p>
+                    </div>
+                }
                 onRowClick={handleRowClick}
             />
 

@@ -103,8 +103,8 @@ export function MemoryAnalyticsChart({ buckets }: MemoryAnalyticsChartProps) {
 
     if (chartData.length === 0) {
         return (
-            <div className="flex items-center justify-center h-[150px] text-white/40 text-sm">
-                No analytics data for this time range.
+            <div className="flex flex-col items-center justify-center h-[150px]">
+                <p className="text-sm text-white/40">No analytics data for this time range.</p>
             </div>
         )
     }

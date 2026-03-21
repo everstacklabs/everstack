@@ -332,10 +332,17 @@ export function InstancesTab() {
                 enableResizing={true}
                 minTableWidth="100%"
                 emptyMessage={
-                    <div className="flex flex-col items-center gap-2 text-white/50">
-                        <Iconify.Icon icon="heroicons:cube-transparent" className="size-10 text-white/30" />
-                        <p>No sandbox instances</p>
-                        <p className="text-sm text-white/30">Instances are created when agents with sandbox enabled run</p>
+                    <div className="flex flex-col items-center justify-center py-12">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon icon="heroicons:cube-transparent" className="size-8 text-brand-secondary-400" />
+                            </div>
+                        </div>
+                        <h3 className="text-base font-medium text-white mb-2">No sandbox instances</h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                            Instances are created when agents with sandbox enabled run.
+                        </p>
                     </div>
                 }
                 rowKey={(inst) => inst.id}

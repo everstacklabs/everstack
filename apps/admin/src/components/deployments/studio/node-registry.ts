@@ -473,5 +473,7 @@ export function getDefaultConfig(type: StudioNodeType) {
     stt: defaultSTTConfig,
     voiceClone: defaultVoiceCloneConfig,
   }
-  return fns[type]()
+  const fn = fns[type]
+  if (!fn) return {}
+  return fn()
 }

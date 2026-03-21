@@ -1,0 +1,11 @@
+chat:
+  - meta-llama/Llama-3.3-70B-Instruct-Turbo
+  - meta-llama/Llama-3.1-8B-Instruct-Turbo
+  - deepseek-ai/DeepSeek-V3
+  - Qwen/Qwen2.5-72B-Instruct-Turbo
+
+embeddings:
+  - togethercomputer/m2-bert-80M-8k-retrieval
+
+vision:
+  - meta-llama/Llama-3.2-11B-Vision-Instruct-Turbo

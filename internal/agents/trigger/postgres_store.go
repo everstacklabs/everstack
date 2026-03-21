@@ -27,13 +27,15 @@ func (s *PostgresStore) CreateTrigger(ctx context.Context, t *Trigger) error {
 			cron_expression, cron_timezone,
 			webhook_secret_hash, webhook_path,
 			event_source_agent_id, event_type, event_filter,
-			input_template, max_retries, retry_delay_seconds, timeout_seconds, max_concurrent
+			input_template, max_retries, retry_delay_seconds, timeout_seconds, max_concurrent,
+			workflow_id
 		) VALUES (
 			$1, $2, $3, $4, $5,
 			NULLIF($6, ''), NULLIF($7, ''),
 			NULLIF($8, ''), NULLIF($9, ''),
 			NULLIF($10, '')::UUID, NULLIF($11, ''), $12,
-			$13, $14, $15, $16, $17
+			$13, $14, $15, $16, $17,
+			NULLIF($18, '')::UUID
 		) RETURNING id, created_at, updated_at`
 
 	return s.db.QueryRowxContext(ctx, q,
@@ -42,6 +44,7 @@ func (s *PostgresStore) CreateTrigger(ctx context.Context, t *Trigger) error {
 		t.WebhookSecretHash, t.WebhookPath,
 		t.EventSourceAgentID, t.EventType, t.EventFilter,
 		t.InputTemplate, t.MaxRetries, t.RetryDelaySeconds, t.TimeoutSeconds, t.MaxConcurrent,
+		t.WorkflowID,
 	).Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt)
 }
 

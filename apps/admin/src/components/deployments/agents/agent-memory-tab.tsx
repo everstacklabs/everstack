@@ -256,13 +256,18 @@ function sortByAccess(memories: AgentMemoryEntry[]): AgentMemoryEntry[] {
 
 function EmptyState({ memoryEnabled }: { memoryEnabled?: boolean }) {
     return (
-        <div className="text-center py-12 text-zinc-500 space-y-2">
-            <Brain className="w-8 h-8 mx-auto opacity-40" />
-            <p className="text-sm">No memories yet</p>
-            <p className="text-xs text-zinc-600 max-w-xs mx-auto">
+        <div className="flex flex-col items-center justify-center py-12">
+            <div className="relative mb-6">
+                <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                    <Brain className="size-8 text-brand-secondary-400" />
+                </div>
+            </div>
+            <h3 className="text-base font-medium text-white mb-2">No memories yet</h3>
+            <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
                 Memories are automatically extracted from agent conversations.
                 {memoryEnabled === false && (
-                    <> Auto-extract is currently disabled — enable it in the agent's Memory config to start building memories.</>
+                    <> Auto-extract is currently disabled — enable it in the agent's Memory config.</>
                 )}
                 {memoryEnabled === true && (
                     <> Run a session to start building your agent's memory.</>

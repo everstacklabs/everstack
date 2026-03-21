@@ -65,8 +65,9 @@ export function VersionPreviewDialog({ open, onOpenChange, version, onRestore }:
     const handleRestore = useCallback(() => {
         if (!workflow) return
 
-        const studioNodes = convertProtoNodesToStudio(workflow.nodes || [])
-        const studioEdges = convertProtoEdgesToStudio(workflow.edges || [])
+        const rawNodes = workflow.nodes || []
+        const studioNodes = convertProtoNodesToStudio(rawNodes)
+        const studioEdges = convertProtoEdgesToStudio(workflow.edges || [], rawNodes)
 
         useStudioStore.getState().setWorkflowData({
             id: useStudioStore.getState().workflowId!,
@@ -115,8 +116,8 @@ export function VersionPreviewDialog({ open, onOpenChange, version, onRestore }:
 
     const edges: StudioEdge[] = useMemo(() => {
         if (!workflow?.edges) return []
-        return convertProtoEdgesToStudio(workflow.edges)
-    }, [workflow?.edges])
+        return convertProtoEdgesToStudio(workflow.edges, workflow.nodes)
+    }, [workflow?.edges, workflow?.nodes])
 
     const hasCanvasChanges = changedNodeIds.size > 0 || changedEdgeIds.size > 0
 

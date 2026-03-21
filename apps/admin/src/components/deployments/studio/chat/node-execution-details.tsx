@@ -216,10 +216,15 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
 
     if (completedNodes.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center py-12 text-brand-main-400">
-                <Icon icon="lucide:layers" className="h-10 w-10 mb-3 opacity-40" />
-                <p className="text-sm">No node execution data yet</p>
-                <p className="text-xs mt-1 opacity-60">Execute a workflow to see per-node details</p>
+            <div className="flex flex-col items-center justify-center py-12">
+                <div className="relative mb-5">
+                    <div className="absolute inset-0 bg-brand-secondary-500/15 rounded-full blur-lg" />
+                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
+                        <Icon icon="lucide:layers" className="size-6 text-brand-secondary-400" />
+                    </div>
+                </div>
+                <h3 className="text-sm font-medium text-white mb-1">No node execution data yet</h3>
+                <p className="text-xs text-white/40">Execute a workflow to see per-node details</p>
             </div>
         )
     }

@@ -1,0 +1,21 @@
+name: gemini-2.0-flash
+display_name: Gemini 2.0 Flash
+family: gemini
+status: stable
+
+cost:
+  input_per_1k: 0.0003
+  output_per_1k: 0.0009
+
+limits:
+  max_tokens: 1048576
+  max_completion_tokens: 32768
+
+capabilities:
+  - chat
+  - vision
+  - function_calling
+
+modalities:
+  input: [text, image, audio, video]
+  output: [text]

@@ -69,7 +69,7 @@ func (h *WorkflowsCommandHandler) handleCreate(ctx context.Context, cmd *CreateW
 	}
 
 	payload := map[string]interface{}{
-		"id":             uuid.New().String(),
+		"id":             cmd.ID,
 		"tenant_id":      tenantID,
 		"name":           cmd.Name,
 		"description":    cmd.Description,

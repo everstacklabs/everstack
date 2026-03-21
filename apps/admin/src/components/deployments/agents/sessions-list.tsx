@@ -4,6 +4,7 @@ import type { AgentSession } from '@/server/agents'
 import { SessionStatus } from '@/server/agents'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { toast } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { useNavigate } from '@tanstack/react-router'
 import { PlatformSourceBadge } from '@/components/deployments/channels/channel-status-badge'
@@ -162,7 +163,20 @@ export function SessionsList({ sessions }: SessionsListProps) {
                 data={sortedSessions}
                 enableResizing={true}
                 minTableWidth="100%"
-                emptyMessage="No sessions found."
+                emptyMessage={
+                    <div className="flex flex-col items-center justify-center py-12">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon icon="heroicons:chat-bubble-left-right" className="size-8 text-brand-secondary-400" />
+                            </div>
+                        </div>
+                        <h3 className="text-base font-medium text-white mb-2">No sessions found</h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                            Sessions will appear here when agents are run.
+                        </p>
+                    </div>
+                }
                 onRowClick={(session) => navigate({ to: '/deployments/agents/sessions/$sessionId', params: { sessionId: session.id } })}
                 rowKey={(session) => session.id}
             />

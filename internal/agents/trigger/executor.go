@@ -17,13 +17,21 @@ import (
 	"github.com/google/uuid"
 )
 
+// WorkflowRunner executes a workflow by ID with a rendered input message.
+// Implemented by the workflows gRPC server to decouple the trigger package
+// from the full workflow execution pipeline.
+type WorkflowRunner interface {
+	RunWorkflow(ctx context.Context, workflowID, tenantID, input string) error
+}
+
 // Executor runs agent sessions in response to trigger activations.
 type Executor struct {
-	store      Store
-	sessionMgr *agentrt.SessionManager
-	commandBus commands.CommandBus
-	queryBus   query.QueryBus
-	cb         *CircuitBreaker
+	store          Store
+	sessionMgr     *agentrt.SessionManager
+	commandBus     commands.CommandBus
+	queryBus       query.QueryBus
+	cb             *CircuitBreaker
+	workflowRunner WorkflowRunner // optional — set via SetWorkflowRunner
 }
 
 // NewExecutor creates a new trigger executor.
@@ -35,6 +43,11 @@ func NewExecutor(store Store, sessionMgr *agentrt.SessionManager, commandBus com
 		queryBus:   queryBus,
 		cb:         NewCircuitBreaker(store),
 	}
+}
+
+// SetWorkflowRunner configures the optional workflow executor for workflow-targeted triggers.
+func (e *Executor) SetWorkflowRunner(runner WorkflowRunner) {
+	e.workflowRunner = runner
 }
 
 // Execute fires a trigger, creating an agent session with the rendered input.
@@ -72,6 +85,12 @@ func (e *Executor) Execute(ctx context.Context, t *Trigger, payload json.RawMess
 	if err != nil {
 		logger.WithFields("trigger_id", t.ID, "error", err.Error()).Warn("trigger: failed to render input template")
 		input = string(payload) // fallback to raw payload
+	}
+
+	// Branch: workflow-targeted trigger vs agent session trigger
+	if t.WorkflowID != "" {
+		e.executeWorkflowTrigger(ctx, t, input, payload)
+		return
 	}
 
 	// Execute with retries
@@ -298,6 +317,52 @@ type agentConfig struct {
 	SystemPrompt string   `json:"system_prompt"`
 	Tools        []string `json:"tools"`
 	MaxTurns     int      `json:"max_turns"`
+}
+
+// executeWorkflowTrigger runs a workflow instead of an agent session.
+func (e *Executor) executeWorkflowTrigger(ctx context.Context, t *Trigger, input string, payload json.RawMessage) {
+	if e.workflowRunner == nil {
+		logger.WithFields("trigger_id", t.ID, "workflow_id", t.WorkflowID).
+			Warn("trigger: workflow runner not configured, cannot execute workflow trigger")
+		e.cb.RecordFailure(ctx, t)
+		return
+	}
+
+	start := time.Now()
+
+	exec := &Execution{
+		TenantID:       t.TenantID,
+		TriggerID:      t.ID,
+		Status:         StatusRunning,
+		TriggerPayload: payload,
+		InputRendered:  input,
+		Attempt:        1,
+	}
+	if err := e.store.RecordExecution(ctx, exec); err != nil {
+		logger.WithFields("trigger_id", t.ID, "error", err.Error()).Warn("trigger: failed to record workflow execution")
+		return
+	}
+
+	timeout := time.Duration(t.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	err := e.workflowRunner.RunWorkflow(runCtx, t.WorkflowID, t.TenantID, input)
+	durationMs := int(time.Since(start).Milliseconds())
+
+	if err != nil {
+		logger.WithFields("trigger_id", t.ID, "workflow_id", t.WorkflowID, "error", err.Error()).
+			Warn("trigger: workflow execution failed")
+		e.completeExecution(ctx, exec.ID, StatusFailed, "", err.Error(), durationMs)
+		e.cb.RecordFailure(ctx, t)
+		return
+	}
+
+	e.completeExecution(ctx, exec.ID, StatusCompleted, "Workflow executed successfully", "", durationMs)
+	e.cb.RecordSuccess(ctx, t)
 }
 
 func (e *Executor) loadAgentConfig(ctx context.Context, agentID, tenantID string) (*agentConfig, error) {

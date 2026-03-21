@@ -19,9 +19,14 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
 
     if (nodeEvents.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center py-8 text-brand-main-400 text-sm">
-                <Icon icon="lucide:activity" className="h-8 w-8 mb-2 opacity-50" />
-                <span>No execution events yet</span>
+            <div className="flex flex-col items-center justify-center py-10">
+                <div className="relative mb-5">
+                    <div className="absolute inset-0 bg-brand-secondary-500/15 rounded-full blur-lg" />
+                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
+                        <Icon icon="lucide:activity" className="size-6 text-brand-secondary-400" />
+                    </div>
+                </div>
+                <p className="text-sm text-white/50">No execution events yet</p>
             </div>
         )
     }

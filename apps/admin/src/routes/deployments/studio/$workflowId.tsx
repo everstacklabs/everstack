@@ -30,8 +30,9 @@ function EditWorkflowPage() {
 
     useEffect(() => {
         if (workflow && workflow.id !== storeWorkflowId) {
-            const nodes = convertProtoNodesToStudio(workflow.nodes ?? [])
-            const edges = convertProtoEdgesToStudio(workflow.edges ?? [])
+            const rawNodes = workflow.nodes ?? []
+            const nodes = convertProtoNodesToStudio(rawNodes)
+            const edges = convertProtoEdgesToStudio(workflow.edges ?? [], rawNodes)
             setWorkflowData({
                 id: workflow.id,
                 tenantId: workflow.tenantId,

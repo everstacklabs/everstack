@@ -43,7 +43,7 @@ export function useMetricsDashboard(
   })
 }
 
-const ALL_METRICS = ['request_count', 'avg_latency_ms', 'total_cost', 'total_tokens', 'error_rate'] as const
+const ALL_METRICS = ['request_count', 'avg_latency_ms', 'total_cost', 'total_tokens', 'error_rate', 'input_tokens', 'output_tokens'] as const
 
 export function useMetricsTimeSeries(
   filters: MetricsFilterOptions = {},
@@ -53,15 +53,37 @@ export function useMetricsTimeSeries(
     queryFn: async () => {
       const filter = toFilter(filters)
       const granularity = filters.interval ?? 'hour'
-      const results = await Promise.all(
+      const results = await Promise.allSettled(
         ALL_METRICS.map((metric) =>
           getMetricsTimeSeries({ filter, granularity, metric }),
         ),
       )
-      // Merge all series into a single response
-      const series = results.flatMap((r) => r.series ?? [])
+      // Merge all fulfilled series into a single response (skip failed metrics)
+      const series = results
+        .filter((r): r is PromiseFulfilledResult<GetMetricsTimeSeriesResponse> => r.status === 'fulfilled')
+        .flatMap((r) => r.value.series ?? [])
       return { series } as GetMetricsTimeSeriesResponse
     },
+    refetchOnWindowFocus: false,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  })
+}
+
+export function useMetricsGroupedTimeSeries(
+  filters: MetricsFilterOptions = {},
+  metric: string,
+  groupBy: 'model' | 'provider',
+): UseQueryResult<GetMetricsTimeSeriesResponse, Error> {
+  return useQuery({
+    queryKey: [...METRICS_TIMESERIES_KEY, 'grouped', metric, groupBy, filters],
+    queryFn: () =>
+      getMetricsTimeSeries({
+        filter: toFilter(filters),
+        granularity: filters.interval ?? 'hour',
+        metric,
+        groupBy,
+      }),
     refetchOnWindowFocus: false,
     staleTime: 30_000,
     refetchInterval: 60_000,

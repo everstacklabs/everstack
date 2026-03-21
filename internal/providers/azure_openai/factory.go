@@ -1,0 +1,84 @@
+package azure_openai
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/providers/factory"
+	"github.com/everstacklabs/everstack/internal/providers/logging"
+	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	"github.com/everstacklabs/everstack/internal/providers/tracing"
+	"github.com/everstacklabs/everstack/internal/services/api_key_selector"
+)
+
+func init() {
+	factory.Default.Register("azure-openai", func(in factory.AggregatedInput) (gw.Provider, error) {
+		var apiKey string
+
+		if len(in.APIKeys) > 0 {
+			domainKeys := make([]*provider_api_keys.ProviderAPIKey, len(in.APIKeys))
+			for i, k := range in.APIKeys {
+				domainKeys[i] = &provider_api_keys.ProviderAPIKey{
+					ID:           k.ID,
+					KeyName:      k.KeyName,
+					KeyEncrypted: k.KeyEncrypted,
+					Weight:       k.Weight,
+					IsActive:     k.IsActive,
+				}
+			}
+
+			selector := api_key_selector.New(ratelimit.GlobalMonitor)
+			selectedKey, err := selector.SelectAPIKey(
+				context.Background(),
+				domainKeys,
+				in.StickyKey,
+				"azure-openai",
+			)
+			if err != nil {
+				return nil, fmt.Errorf("no available Azure OpenAI API keys: %w", err)
+			}
+			apiKey = selectedKey.KeyEncrypted
+		} else {
+			apiKey = in.APIKey
+		}
+
+		if strings.TrimSpace(apiKey) == "" {
+			return nil, fmt.Errorf("azure-openai api key not provided")
+		}
+
+		baseURL := strings.TrimSpace(in.BaseURL)
+		if baseURL == "" {
+			baseURL = DefaultSpec().BaseURL
+		}
+
+		baseProvider := NewProvider(Config{
+			APIKey:          apiKey,
+			BaseURL:         baseURL,
+			APIVersion:      DefaultSpec().APIVersion,
+			SupportedModels: normalizeModels(in.Models),
+		})
+
+		var tracedProvider gw.Provider
+		if in.CatalogCache != nil {
+			tracedProvider = tracing.NewMiddlewareWithCatalog(baseProvider, in.CatalogCache)
+		} else {
+			tracedProvider = tracing.NewMiddleware(baseProvider)
+		}
+
+		return logging.NewMiddleware(
+			tracedProvider,
+			logging.SelectExtractor(baseProvider.Name()),
+		), nil
+	})
+}
+
+func normalizeModels(ms []string) []string {
+	out := make([]string, 0, len(ms))
+	for _, m := range ms {
+		out = append(out, strings.ToLower(m))
+	}
+	return out
+}

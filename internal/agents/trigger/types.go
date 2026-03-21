@@ -57,6 +57,9 @@ type Trigger struct {
 	EventType          string          `db:"event_type" json:"event_type,omitempty"`
 	EventFilter        json.RawMessage `db:"event_filter" json:"event_filter,omitempty"`
 
+	// Workflow targeting (optional — when set, fires a workflow execution instead of an agent session)
+	WorkflowID string `db:"workflow_id" json:"workflow_id,omitempty"`
+
 	// Execution config
 	InputTemplate     string `db:"input_template" json:"input_template,omitempty"`
 	MaxRetries        int    `db:"max_retries" json:"max_retries"`

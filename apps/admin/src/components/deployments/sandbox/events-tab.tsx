@@ -602,23 +602,43 @@ export function EventsTab() {
                         Loading events...
                     </div>
                 ) : !sandboxId ? (
-                    <div className="flex flex-col items-center justify-center h-full text-white/30 gap-2">
-                        <Iconify.Icon icon="heroicons:clock" className="size-10 text-white/20" />
-                        <p>Select a sandbox to view events</p>
+                    <div className="flex flex-col items-center justify-center h-full pb-16">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
+                            </div>
+                        </div>
+                        <h3 className="text-base font-medium text-white mb-2">No sandbox selected</h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                            Select a sandbox to view events.
+                        </p>
                     </div>
                 ) : allEvents.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full text-white/30 gap-2">
-                        <Iconify.Icon icon="heroicons:clock" className="size-10 text-white/20" />
-                        <p>No events recorded yet</p>
-                        <p className="text-sm text-white/20">Events will appear as the sandbox runs</p>
+                    <div className="flex flex-col items-center justify-center h-full pb-16">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
+                            </div>
+                        </div>
+                        <h3 className="text-base font-medium text-white mb-2">No events recorded yet</h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                            Events will appear as the sandbox runs.
+                        </p>
                     </div>
                 ) : filteredEvents.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full text-white/30 gap-2">
-                        <Iconify.Icon icon="heroicons:funnel" className="size-10 text-white/20" />
-                        <p>No events match the selected filters</p>
+                    <div className="flex flex-col items-center justify-center h-full pb-16">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/15 rounded-full blur-lg" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3.5">
+                                <Iconify.Icon icon="heroicons:funnel" className="size-7 text-brand-secondary-400/70" />
+                            </div>
+                        </div>
+                        <h3 className="text-sm font-medium text-white mb-1">No events match filters</h3>
                         <button
                             onClick={resetFilters}
-                            className="text-sm text-brand-secondary-400 hover:text-brand-secondary-300"
+                            className="text-sm text-brand-secondary-400 hover:text-brand-secondary-300 mt-2"
                         >
                             Reset filters
                         </button>

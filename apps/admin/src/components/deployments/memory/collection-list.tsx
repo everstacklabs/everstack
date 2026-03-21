@@ -28,15 +28,18 @@ export function CollectionList({ onCreateClick }: Props) {
 
     if (!collections || collections.length === 0) {
         return (
-            <div className="flex-1 flex flex-col items-center justify-center gap-4 text-white/60">
-                <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
-                    <Iconify.Icon icon="lucide:brain" className="size-10 text-brand-secondary-700" />
-                </span>
-                <div className="text-center">
-                    <p className="text-lg font-medium text-white/80">No memory collections</p>
-                    <p className="text-sm text-white/50 mt-1">Create a collection to start storing vector memories.</p>
+            <div className="flex-1 flex flex-col items-center justify-center pb-24">
+                <div className="relative mb-6">
+                    <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                        <Iconify.Icon icon="lucide:brain" className="size-8 text-brand-secondary-400" />
+                    </div>
                 </div>
-                <Button variant="default" onClick={onCreateClick} className="mt-2">
+                <h3 className="text-base font-medium text-white mb-2">No memory collections</h3>
+                <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed mb-4">
+                    Create a collection to start storing vector memories.
+                </p>
+                <Button variant="default" onClick={onCreateClick}>
                     Create Collection
                 </Button>
             </div>

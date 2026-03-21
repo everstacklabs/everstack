@@ -1,14 +1,17 @@
 import type { StudioNode, StudioEdge, StudioNodeType, NodeConfig } from '../types'
-import { getDefaultConfig } from '../node-registry'
+import { getDefaultConfig, NODE_REGISTRY } from '../node-registry'
 import type { WorkflowNode, WorkflowEdge } from '@/server/workflows'
 
 /**
  * Maps a proto node type string to a StudioNodeType.
- * Handles backward compatibility: 'trigger' → 'start'.
+ * Handles backward compatibility and invalid types gracefully.
  */
 function mapNodeType(type: string): StudioNodeType {
     if (type === 'trigger') return 'start'
-    return type as StudioNodeType
+    // If the type exists in the registry, use it directly
+    if (type in NODE_REGISTRY) return type as StudioNodeType
+    // Fallback: treat unknown types (e.g. "studioNode") as "start"
+    return 'start'
 }
 
 /**
@@ -38,14 +41,50 @@ export function convertProtoNodesToStudio(protoNodes: WorkflowNode[]): StudioNod
 /**
  * Converts proto WorkflowEdge[] to StudioEdge[].
  * Sets edge type to 'studioEdge' for custom rendering.
+ * Resolves missing/null handle IDs to defaults from the node registry.
  */
-export function convertProtoEdgesToStudio(protoEdges: WorkflowEdge[]): StudioEdge[] {
-    return protoEdges.map((e) => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        sourceHandle: e.sourceHandle || undefined,
-        targetHandle: e.targetHandle || undefined,
-        type: 'studioEdge',
-    }))
+export function convertProtoEdgesToStudio(protoEdges: WorkflowEdge[], protoNodes?: WorkflowNode[]): StudioEdge[] {
+    // Build a lookup: nodeId → nodeType for resolving default handles
+    const nodeTypeMap = new Map<string, StudioNodeType>()
+    if (protoNodes) {
+        for (const n of protoNodes) {
+            nodeTypeMap.set(n.id, mapNodeType(n.type))
+        }
+    }
+
+    return protoEdges.map((e) => {
+        let sourceHandle = e.sourceHandle
+        let targetHandle = e.targetHandle
+
+        // Resolve null/empty/invalid handle IDs to the first handle of the correct type
+        if (!sourceHandle || sourceHandle === 'null') {
+            const sourceType = nodeTypeMap.get(e.source)
+            if (sourceType) {
+                const meta = NODE_REGISTRY[sourceType]
+                const firstSource = meta?.handles.find((h) => h.type === 'source')
+                sourceHandle = firstSource?.id ?? 'out'
+            } else {
+                sourceHandle = 'out'
+            }
+        }
+        if (!targetHandle || targetHandle === 'null') {
+            const targetType = nodeTypeMap.get(e.target)
+            if (targetType) {
+                const meta = NODE_REGISTRY[targetType]
+                const firstTarget = meta?.handles.find((h) => h.type === 'target')
+                targetHandle = firstTarget?.id ?? 'in'
+            } else {
+                targetHandle = 'in'
+            }
+        }
+
+        return {
+            id: e.id,
+            source: e.source,
+            target: e.target,
+            sourceHandle,
+            targetHandle,
+            type: 'studioEdge',
+        }
+    })
 }

@@ -3,6 +3,7 @@ import { recharts } from '@everstack/ui'
 import { useSandboxStatsStream, useSandboxExecutions } from '@/hooks/deployments/use-sandbox'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { Loader } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 
 const { AreaChart, Area, XAxis, YAxis, CartesianGrid, ResponsiveContainer, Tooltip } = recharts
 
@@ -72,8 +73,17 @@ export function MetricsTab() {
             </div>
 
             {!sessionId ? (
-                <div className="flex-1 flex items-center justify-center text-white/50">
-                    Select a running sandbox session to view metrics
+                <div className="flex-1 flex flex-col items-center justify-center pb-16">
+                    <div className="relative mb-6">
+                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                            <Iconify.Icon icon="heroicons:chart-bar" className="size-8 text-brand-secondary-400" />
+                        </div>
+                    </div>
+                    <h3 className="text-base font-medium text-white mb-2">No session selected</h3>
+                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        Select a running sandbox session to view metrics.
+                    </p>
                 </div>
             ) : !latestStats ? (
                 <div className="flex-1">

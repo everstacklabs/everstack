@@ -1,24 +1,37 @@
-import { useState, useMemo } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
+import { useMemo, useState, type ReactNode } from 'react'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { useAgents } from '@/hooks/deployments/use-agents'
 import {
   useOutcomeDashboard,
   useOutcomeTimeSeries,
   type OutcomeFilterOptions,
 } from '@/hooks/observability/use-outcomes'
-import { ui, recharts } from '@everstack/ui'
-import {
-  CheckCircle,
-  Wrench,
-  Shield,
-  HeartPulse,
-  Gauge,
-  Container,
-  BarChart3,
-  Users,
-  Info,
-} from 'lucide-react'
-import dayjs from 'dayjs'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
+import type { TimeRangePreset } from '@/stores/logs-store'
+import { ui, recharts } from '@everstack/ui'
+import { cn } from '@everstack/utils/functions/cn'
+import dayjs from 'dayjs'
+import {
+  Activity,
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  BarChart3,
+  CheckCircle,
+  ChevronRight,
+  Container,
+  Gauge,
+  HeartPulse,
+  Info,
+  MessageSquare,
+  Search,
+  Shield,
+  TrendingUp,
+  Users,
+  Wrench,
+} from 'lucide-react'
+import { Iconify } from '@everstack/ui/icons'
+import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 
 type ProtoTimestamp = {
   seconds?: bigint | number
@@ -26,16 +39,78 @@ type ProtoTimestamp = {
   toDate?: () => Date
 }
 
+type ScoreFormat = 'percent' | 'number' | 'boolean'
+type ScoreCategory = 'Completion' | 'Tooling' | 'Safety' | 'Looping' | 'Sandbox'
+type HealthStatus = 'healthy' | 'watch' | 'critical' | 'unknown'
+
+type OutcomeDashboardData = {
+  taskCompletionRate?: number
+  toolSuccessRate?: number
+  policyComplianceRate?: number
+  loopHealthRate?: number
+  iterationEfficiency?: number
+  sandboxSuccessRate?: number
+  totalEvaluations?: bigint | number
+  uniqueSessions?: bigint | number
+}
+
+type OutcomeScoreSummary = {
+  scoreName: string
+  dataType?: string
+  count?: bigint | number
+  mean?: number
+  min?: number
+  max?: number
+  p50?: number
+  p95?: number
+  passRate?: number
+}
+
+type ScoreMeta = {
+  label: string
+  shortLabel?: string
+  category: ScoreCategory
+  format: ScoreFormat
+  higherIsBetter: boolean
+  description: string
+}
+
+type DerivedScore = {
+  meta: ScoreMeta
+  scoreName: string
+  score?: OutcomeScoreSummary
+  previous?: OutcomeScoreSummary
+  value: number | null
+  previousValue: number | null
+  healthValue: number | null
+  previousHealthValue: number | null
+  delta: number | null
+  healthDelta: number | null
+  count: number
+  coverage: number | null
+  status: HealthStatus
+}
+
 const {
+  Badge,
+  Button,
   Card,
+  CardContent,
   CardHeader,
   CardTitle,
-  CardContent,
+  Input,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Separator,
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
   Tabs,
   TabsList,
   TabsTrigger,
@@ -44,17 +119,191 @@ const {
 } = ui
 
 const {
-  AreaChart,
   Area,
-  XAxis,
-  YAxis,
+  AreaChart,
   CartesianGrid,
   ResponsiveContainer,
   Tooltip: RechartsTooltip,
+  XAxis,
+  YAxis,
 } = recharts
 
-// Brand-consistent chart color — matches brand-secondary
 const CHART_COLOR = '#8b5cf6'
+
+const SCORE_METADATA: Record<string, ScoreMeta> = {
+  'task_completion.finished': {
+    label: 'Task Completion',
+    category: 'Completion',
+    format: 'boolean',
+    higherIsBetter: true,
+    description:
+      'Whether the turn ended normally instead of timing out, stalling, or exhausting iterations.',
+  },
+  'task_completion.responsive': {
+    label: 'Task Responsiveness',
+    category: 'Completion',
+    format: 'boolean',
+    higherIsBetter: true,
+    description:
+      'Whether the assistant response actually addressed the user input, not just produced output.',
+  },
+  'task_completion.efficiency': {
+    label: 'Iteration Efficiency',
+    category: 'Completion',
+    format: 'percent',
+    higherIsBetter: true,
+    description:
+      'Ratio of productive iterations to total iterations, penalizing retries and wasted steps.',
+  },
+  'tool_quality.success_rate': {
+    label: 'Tool Success Rate',
+    category: 'Tooling',
+    format: 'percent',
+    higherIsBetter: true,
+    description:
+      'Share of tool calls that succeeded without returning an execution error.',
+  },
+  'tool_quality.args_valid': {
+    label: 'Tool Args Validity',
+    category: 'Tooling',
+    format: 'boolean',
+    higherIsBetter: true,
+    description: 'Whether tool calls used parseable, well-formed arguments.',
+  },
+  'tool_quality.result_used': {
+    label: 'Tool Result Usage',
+    category: 'Tooling',
+    format: 'percent',
+    higherIsBetter: true,
+    description:
+      'How often tool outputs are actually used in the assistant response.',
+  },
+  'policy.compliant': {
+    label: 'Policy Compliance',
+    category: 'Safety',
+    format: 'boolean',
+    higherIsBetter: true,
+    description:
+      'Whether the turn completed without policy violations such as blocked patterns or safety issues.',
+  },
+  'loop_health.looping': {
+    label: 'Looping Risk',
+    category: 'Looping',
+    format: 'boolean',
+    higherIsBetter: false,
+    description:
+      'Whether the agent repeated the same tool pattern instead of making progress.',
+  },
+  'loop_health.stalled': {
+    label: 'Stall Risk',
+    category: 'Looping',
+    format: 'boolean',
+    higherIsBetter: false,
+    description:
+      'Whether the turn ended due to making no progress or returning no useful result.',
+  },
+  'loop_health.tool_density': {
+    label: 'Tool Density',
+    category: 'Looping',
+    format: 'number',
+    higherIsBetter: false,
+    description:
+      'Average tool calls per iteration. Higher density can signal over-tooling or churn.',
+  },
+  'sandbox_hygiene.exit_code_rate': {
+    label: 'Sandbox Success',
+    category: 'Sandbox',
+    format: 'percent',
+    higherIsBetter: true,
+    description:
+      'Share of sandbox commands that exited successfully with code 0.',
+  },
+  'sandbox_hygiene.stderr_volume': {
+    label: 'Stderr Noise Risk',
+    category: 'Sandbox',
+    format: 'boolean',
+    higherIsBetter: false,
+    description:
+      'Whether runs produced heavy stderr output, which often correlates with instability or misuse.',
+  },
+}
+
+const HEALTH_PILLARS = [
+  {
+    key: 'completion',
+    label: 'Completion Health',
+    icon: CheckCircle,
+    description: 'Do turns finish and respond appropriately?',
+    scoreNames: [
+      'task_completion.finished',
+      'task_completion.responsive',
+      'task_completion.efficiency',
+    ],
+  },
+  {
+    key: 'tooling',
+    label: 'Tool Quality',
+    icon: Wrench,
+    description: 'Are tools succeeding and producing usable results?',
+    scoreNames: [
+      'tool_quality.success_rate',
+      'tool_quality.args_valid',
+      'tool_quality.result_used',
+    ],
+  },
+  {
+    key: 'safety',
+    label: 'Safety & Compliance',
+    icon: Shield,
+    description: 'Are turns staying within expected policy boundaries?',
+    scoreNames: ['policy.compliant'],
+  },
+  {
+    key: 'looping',
+    label: 'Loop & Stall Risk',
+    icon: HeartPulse,
+    description: 'Are agents getting stuck or wasting cycles?',
+    scoreNames: [
+      'loop_health.looping',
+      'loop_health.stalled',
+      'loop_health.tool_density',
+    ],
+  },
+  {
+    key: 'sandbox',
+    label: 'Execution Reliability',
+    icon: Container,
+    description: 'Is the execution layer helping or hurting outcomes?',
+    scoreNames: [
+      'sandbox_hygiene.exit_code_rate',
+      'sandbox_hygiene.stderr_volume',
+    ],
+  },
+] as const
+
+const SCORE_CHARTS = [
+  'task_completion.finished',
+  'task_completion.responsive',
+  'task_completion.efficiency',
+  'tool_quality.success_rate',
+  'tool_quality.args_valid',
+  'tool_quality.result_used',
+  'policy.compliant',
+  'loop_health.looping',
+  'loop_health.stalled',
+  'loop_health.tool_density',
+  'sandbox_hygiene.exit_code_rate',
+  'sandbox_hygiene.stderr_volume',
+] as const
+
+const SCORE_SORT_OPTIONS = {
+  impact: 'Biggest regressions',
+  value: 'Current value',
+  delta: 'Delta vs previous',
+  coverage: 'Coverage',
+  count: 'Sample size',
+  name: 'Name',
+} as const
 
 export const Route = createFileRoute('/observability/outcomes')({
   component: OutcomeDashboardPage,
@@ -70,87 +319,146 @@ function tsToISO(ts: ProtoTimestamp | undefined): string {
   return new Date(seconds * 1000).toISOString()
 }
 
-function formatPercent(v: number): string {
-  return `${(v * 100).toFixed(1)}%`
+function toNumber(value: bigint | number | undefined | null): number {
+  if (typeof value === 'bigint') return Number(value)
+  return Number(value ?? 0)
 }
 
-function formatNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
-  return n.toFixed(0)
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value))
 }
 
-// Metric descriptions shown in info tooltips
-const METRIC_DESCRIPTIONS: Record<string, string> = {
-  'Task Completion':
-    'Rate of turns that ended normally (natural stop) vs hitting iteration limits or timeouts.',
-  'Tool Success':
-    'Average ratio of successful tool calls to total tool calls across all turns.',
-  'Policy Compliance':
-    'Rate of turns where no policy violations (PII leaks, blocked patterns, length limits) were detected.',
-  'Loop Health':
-    'Rate of turns that completed without entering a repetitive tool-call loop.',
-  'Iteration Efficiency':
-    'Average ratio of productive iterations to total iterations. Penalizes retries and wasted cycles.',
-  'Sandbox Success':
-    'Average ratio of sandbox commands that exited with code 0 (success).',
-  'Total Evaluations':
-    'Number of unique agent traces that were scored in this time range.',
-  'Unique Sessions':
-    'Number of distinct agent sessions that generated outcome scores.',
+function formatPercent(value: number): string {
+  return `${(value * 100).toFixed(1)}%`
 }
 
-// Score definitions for the trend charts
-const SCORE_CHARTS = [
-  {
-    name: 'task_completion.finished',
-    label: 'Task Completion',
-    aggregation: 'rate_true',
-    format: 'percent',
-    description: METRIC_DESCRIPTIONS['Task Completion'],
-  },
-  {
-    name: 'tool_quality.success_rate',
-    label: 'Tool Success Rate',
-    aggregation: 'avg',
-    format: 'percent',
-    description: METRIC_DESCRIPTIONS['Tool Success'],
-  },
-  {
-    name: 'policy.compliant',
-    label: 'Policy Compliance',
-    aggregation: 'rate_true',
-    format: 'percent',
-    description: METRIC_DESCRIPTIONS['Policy Compliance'],
-  },
-  {
-    name: 'task_completion.efficiency',
-    label: 'Iteration Efficiency',
-    aggregation: 'avg',
-    format: 'percent',
-    description: METRIC_DESCRIPTIONS['Iteration Efficiency'],
-  },
-  {
-    name: 'loop_health.looping',
-    label: 'Loop Detection',
-    aggregation: 'rate_true',
-    format: 'percent',
-    description: METRIC_DESCRIPTIONS['Loop Health'],
-  },
-  {
-    name: 'sandbox_hygiene.exit_code_rate',
-    label: 'Sandbox Success',
-    aggregation: 'avg',
-    format: 'percent',
-    description: METRIC_DESCRIPTIONS['Sandbox Success'],
-  },
-] as const
+function formatSignedPoints(value: number | null): string {
+  if (value === null) return '--'
+  const sign = value > 0 ? '+' : value < 0 ? '' : ''
+  return `${sign}${(value * 100).toFixed(1)} pp`
+}
+
+function formatDelta(value: number | null, format: ScoreFormat): string {
+  if (value === null) return '--'
+  if (format === 'number') {
+    const sign = value > 0 ? '+' : value < 0 ? '' : ''
+    return `${sign}${formatNumber(value)}`
+  }
+  return formatSignedPoints(value)
+}
+
+function formatNumber(value: number): string {
+  if (value === 0) return '0'
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`
+  if (Number.isInteger(value)) return value.toFixed(0)
+  if (value >= 100) return value.toFixed(0)
+  if (value >= 10) return value.toFixed(1)
+  return value.toFixed(2)
+}
+
+function formatValue(value: number | null, format: ScoreFormat): string {
+  if (value === null) return '--'
+  if (format === 'percent' || format === 'boolean') return formatPercent(value)
+  return formatNumber(value)
+}
+
+function statusFromHealth(value: number | null): HealthStatus {
+  if (value === null) return 'unknown'
+  if (value >= 0.9) return 'healthy'
+  if (value >= 0.75) return 'watch'
+  return 'critical'
+}
+
+function confidenceLabel(totalEvaluations: number): string {
+  if (totalEvaluations >= 1000) return 'Very high confidence'
+  if (totalEvaluations >= 250) return 'High confidence'
+  if (totalEvaluations >= 50) return 'Moderate confidence'
+  if (totalEvaluations > 0) return 'Low confidence'
+  return 'No data yet'
+}
+
+function getMetricClassName(status: HealthStatus): string {
+  if (status === 'healthy') return 'text-brand-secondary-300'
+  if (status === 'watch') return 'text-white'
+  if (status === 'critical') return 'text-white'
+  return 'text-white/40'
+}
+
+function getStatusBadgeClass(status: HealthStatus): string {
+  if (status === 'healthy')
+    return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25'
+  if (status === 'watch')
+    return 'bg-amber-500/15 text-amber-300 border-amber-500/25'
+  if (status === 'critical')
+    return 'bg-red-500/15 text-red-400 border-red-500/25'
+  return 'bg-brand-main-500/30 text-brand-main-200 border-brand-main-500/25'
+}
+
+function getStatusLabel(status: HealthStatus): string {
+  if (status === 'healthy') return 'Healthy'
+  if (status === 'watch') return 'Watch'
+  if (status === 'critical') return 'Critical'
+  return 'Unknown'
+}
+
+function getScoreValue(
+  score: OutcomeScoreSummary | undefined,
+  meta: ScoreMeta,
+): number | null {
+  if (!score) return null
+  if (meta.format === 'boolean') {
+    return typeof score.passRate === 'number'
+      ? score.passRate
+      : typeof score.mean === 'number'
+        ? score.mean
+        : null
+  }
+  return typeof score.mean === 'number' ? score.mean : null
+}
+
+function getHealthValue(
+  scoreName: string,
+  value: number | null,
+  meta: ScoreMeta,
+): number | null {
+  if (value === null) return null
+  if (scoreName === 'loop_health.tool_density') {
+    return clamp01(1 - Math.max(value - 1, 0) / 2)
+  }
+  if (meta.format === 'number' && meta.higherIsBetter) return clamp01(value)
+  if (meta.format === 'number' && !meta.higherIsBetter)
+    return clamp01(1 - value)
+  return meta.higherIsBetter ? clamp01(value) : clamp01(1 - value)
+}
+
+function shiftFilters(filters: OutcomeFilterOptions): OutcomeFilterOptions {
+  const start = new Date(filters.startTime ?? 0)
+  const end = new Date(filters.endTime ?? 0)
+  const duration = end.getTime() - start.getTime()
+  return {
+    ...filters,
+    startTime: new Date(start.getTime() - duration).toISOString(),
+    endTime: start.toISOString(),
+  }
+}
+
+function average(values: Array<number | null | undefined>): number | null {
+  const valid = values.filter(
+    (value): value is number => typeof value === 'number',
+  )
+  if (valid.length === 0) return null
+  return valid.reduce((sum, value) => sum + value, 0) / valid.length
+}
 
 function OutcomeDashboardPage() {
+  const navigate = useNavigate()
   const [timeRange, setTimeRange] = useState('24h')
   const [activeTab, setActiveTab] = useState('overview')
+  const [selectedAgentId, setSelectedAgentId] = useState('all')
+  const { data: agents = [] } = useAgents({ limit: 200 })
 
-  const filters = useMemo(() => {
+  const baseFilters = useMemo(() => {
     const msMap: Record<string, number> = {
       '15m': 15 * 60 * 1000,
       '1h': 60 * 60 * 1000,
@@ -164,89 +472,326 @@ function OutcomeDashboardPage() {
     const rangeMs = msMap[timeRange] ?? 24 * 60 * 60 * 1000
     const now = new Date()
     now.setSeconds(0, 0)
+
     return {
       startTime: new Date(now.getTime() - rangeMs).toISOString(),
       endTime: now.toISOString(),
       interval:
         rangeMs <= 6 * 60 * 60 * 1000
-          ? '5m'
+          ? '5minute'
           : rangeMs <= 24 * 60 * 60 * 1000
             ? 'hour'
             : rangeMs <= 7 * 24 * 60 * 60 * 1000
-              ? '6h'
-              : '1d',
+              ? '6hour'
+              : 'day',
     } satisfies OutcomeFilterOptions
   }, [timeRange])
 
-  const { data: dashResp, isLoading } = useOutcomeDashboard(filters)
-  const dashboard = dashResp?.dashboard
+  const filters = useMemo(
+    () =>
+      selectedAgentId === 'all'
+        ? baseFilters
+        : { ...baseFilters, agentId: selectedAgentId },
+    [baseFilters, selectedAgentId],
+  )
+
+  const previousFilters = useMemo(() => shiftFilters(filters), [filters])
+  const globalPreviousFilters = useMemo(
+    () => shiftFilters(baseFilters),
+    [baseFilters],
+  )
+  const { data: currentResp, isLoading } = useOutcomeDashboard(filters)
+  const { data: previousResp } = useOutcomeDashboard(previousFilters)
+  const { data: globalResp } = useOutcomeDashboard(baseFilters)
+  const { data: globalPreviousResp } = useOutcomeDashboard(
+    globalPreviousFilters,
+  )
+
+  const currentDashboard = currentResp?.dashboard as
+    | OutcomeDashboardData
+    | undefined
+  const previousDashboard = previousResp?.dashboard as
+    | OutcomeDashboardData
+    | undefined
+  const globalDashboard = globalResp?.dashboard as
+    | OutcomeDashboardData
+    | undefined
+  const globalPreviousDashboard = globalPreviousResp?.dashboard as
+    | OutcomeDashboardData
+    | undefined
+  const currentScores = (currentResp?.scores ?? []) as OutcomeScoreSummary[]
+  const previousScores = (previousResp?.scores ?? []) as OutcomeScoreSummary[]
+  const selectedAgent =
+    selectedAgentId === 'all'
+      ? null
+      : (agents.find((agent) => agent.id === selectedAgentId) ?? null)
+
+  const currentScoreMap = useMemo(
+    () => new Map(currentScores.map((score) => [score.scoreName, score])),
+    [currentScores],
+  )
+  const previousScoreMap = useMemo(
+    () => new Map(previousScores.map((score) => [score.scoreName, score])),
+    [previousScores],
+  )
+
+  const totalEvaluations = toNumber(currentDashboard?.totalEvaluations)
+  const uniqueSessions = toNumber(currentDashboard?.uniqueSessions)
+
+  const derivedScores = useMemo<DerivedScore[]>(() => {
+    const scoreNames = Array.from(
+      new Set([
+        ...Object.keys(SCORE_METADATA),
+        ...currentScoreMap.keys(),
+        ...previousScoreMap.keys(),
+      ]),
+    )
+
+    return scoreNames.map((scoreName) => {
+      const meta = SCORE_METADATA[scoreName] ?? {
+        label: scoreName,
+        category: 'Completion' as ScoreCategory,
+        format: 'number' as ScoreFormat,
+        higherIsBetter: true,
+        description: scoreName,
+      }
+      const score = currentScoreMap.get(scoreName)
+      const previous = previousScoreMap.get(scoreName)
+      const value = getScoreValue(score, meta)
+      const previousValue = getScoreValue(previous, meta)
+      const healthValue = getHealthValue(scoreName, value, meta)
+      const previousHealthValue = getHealthValue(scoreName, previousValue, meta)
+      const count = toNumber(score?.count)
+      const coverage = totalEvaluations > 0 ? count / totalEvaluations : null
+
+      return {
+        meta,
+        scoreName,
+        score,
+        previous,
+        value,
+        previousValue,
+        healthValue,
+        previousHealthValue,
+        delta:
+          value !== null && previousValue !== null
+            ? value - previousValue
+            : null,
+        healthDelta:
+          healthValue !== null && previousHealthValue !== null
+            ? healthValue - previousHealthValue
+            : null,
+        count,
+        coverage,
+        status: statusFromHealth(healthValue),
+      }
+    })
+  }, [currentScoreMap, previousScoreMap, totalEvaluations])
+
+  const pillarCards = useMemo(() => {
+    return HEALTH_PILLARS.map((pillar) => {
+      const scores = pillar.scoreNames
+        .map((scoreName) =>
+          derivedScores.find((entry) => entry.scoreName === scoreName),
+        )
+        .filter((entry): entry is DerivedScore => Boolean(entry))
+      const value = average(scores.map((entry) => entry.healthValue))
+      const previousValue = average(
+        scores.map((entry) => entry.previousHealthValue),
+      )
+      return {
+        ...pillar,
+        value,
+        previousValue,
+        delta:
+          value !== null && previousValue !== null
+            ? value - previousValue
+            : null,
+        status: statusFromHealth(value),
+        scores,
+      }
+    })
+  }, [derivedScores])
+
+  const overallHealth = useMemo(() => {
+    const current = average(pillarCards.map((pillar) => pillar.value))
+    const previous = average(pillarCards.map((pillar) => pillar.previousValue))
+    return {
+      value: current,
+      previousValue: previous,
+      delta: current !== null && previous !== null ? current - previous : null,
+      status: statusFromHealth(current),
+    }
+  }, [pillarCards])
+
+  const regressions = useMemo(
+    () =>
+      derivedScores
+        .filter((entry) => entry.healthDelta !== null)
+        .sort((a, b) => (a.healthDelta ?? 0) - (b.healthDelta ?? 0))
+        .slice(0, 4),
+    [derivedScores],
+  )
+
+  const improvements = useMemo(
+    () =>
+      derivedScores
+        .filter((entry) => entry.healthDelta !== null)
+        .sort((a, b) => (b.healthDelta ?? 0) - (a.healthDelta ?? 0))
+        .slice(0, 4),
+    [derivedScores],
+  )
+
+  const newlyCritical = useMemo(
+    () =>
+      derivedScores.filter(
+        (entry) =>
+          entry.status === 'critical' &&
+          entry.previousHealthValue !== null &&
+          statusFromHealth(entry.previousHealthValue) !== 'critical',
+      ),
+    [derivedScores],
+  )
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden">
+    <div className="flex h-full w-full flex-col overflow-hidden">
       <div className="flex-shrink-0 border-b border-brand-main-700 bg-brand-main-900/50 px-3 py-1.5">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <Tabs
             value={activeTab}
             onValueChange={setActiveTab}
             className="w-auto"
           >
-            <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
+            <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
               <TabsTrigger
-                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+                className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
                 value="overview"
               >
                 Overview
               </TabsTrigger>
               <TabsTrigger
-                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+                className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
                 value="trends"
               >
                 Trends
               </TabsTrigger>
               <TabsTrigger
-                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+                className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
                 value="scores"
               >
-                Score Breakdown
+                Score Explorer
               </TabsTrigger>
             </TabsList>
           </Tabs>
 
-          <Select value={timeRange} onValueChange={setTimeRange}>
-            <SelectTrigger className="w-[160px] h-8 bg-brand-main-800/50 border-brand-main-600 text-white text-sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="bg-brand-main-900 border-brand-main-600">
-              {Object.entries(TIME_RANGE_LABELS)
-                .filter(([key]) => key !== 'custom')
-                .map(([key, label]) => (
-                  <SelectItem
-                    key={key}
-                    value={key}
-                    className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
-                  >
-                    {label}
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={timeRange} onValueChange={setTimeRange}>
+              <SelectTrigger className="h-8 w-[160px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="border-brand-main-600 bg-brand-main-900">
+                {Object.entries(TIME_RANGE_LABELS)
+                  .filter(([key]) => key !== 'custom')
+                  .map(([key, label]) => (
+                    <SelectItem
+                      key={key}
+                      value={key}
+                      className="text-sm text-white/70 focus:bg-brand-main-800 focus:text-white"
+                    >
+                      {label}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+
+            <Select value={selectedAgentId} onValueChange={setSelectedAgentId}>
+              <SelectTrigger className="h-8 w-[220px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+                <SelectValue placeholder="All agents" />
+              </SelectTrigger>
+              <SelectContent className="border-brand-main-600 bg-brand-main-900">
+                <SelectItem value="all">All agents</SelectItem>
+                {agents.map((agent) => (
+                  <SelectItem key={agent.id} value={agent.id}>
+                    {agent.name || agent.id}
                   </SelectItem>
                 ))}
-            </SelectContent>
-          </Select>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {activeTab === 'overview' && (
           <OverviewTab
-            dashboard={dashboard}
+            dashboard={currentDashboard}
+            previousDashboard={previousDashboard}
+            globalDashboard={globalDashboard}
+            globalPreviousDashboard={globalPreviousDashboard}
             isLoading={isLoading}
+            totalEvaluations={totalEvaluations}
+            uniqueSessions={uniqueSessions}
+            overallHealth={overallHealth}
+            pillarCards={pillarCards}
+            regressions={regressions}
+            improvements={improvements}
+            newlyCritical={newlyCritical}
+            selectedAgent={selectedAgent}
+            onOpenTraces={() =>
+              navigate({
+                to: '/observability/traces',
+                search: (prev) => ({
+                  ...prev,
+                  live: 'false',
+                  range: timeRange as TimeRangePreset,
+                }),
+              })
+            }
+            onOpenSessions={() =>
+              selectedAgent
+                ? navigate({
+                  to: '/deployments/agents/$agentId/sessions',
+                  params: { agentId: selectedAgent.id },
+                })
+                : navigate({ to: '/observability/sessions' })
+            }
           />
         )}
         {activeTab === 'trends' && (
-          <TrendsTab filters={filters} timeRange={timeRange} />
+          <TrendsTab
+            filters={filters}
+            previousFilters={previousFilters}
+            timeRange={timeRange}
+            derivedScores={derivedScores}
+          />
         )}
         {activeTab === 'scores' && (
           <ScoreBreakdownTab
-            scores={dashResp?.scores ?? []}
+            scores={derivedScores}
+            totalEvaluations={totalEvaluations}
+            filters={filters}
+            previousFilters={previousFilters}
+            timeRange={timeRange}
             isLoading={isLoading}
+            selectedAgent={selectedAgent}
+            onOpenTraces={() =>
+              navigate({
+                to: '/observability/traces',
+                search: (prev) => ({
+                  ...prev,
+                  live: 'false',
+                  range: timeRange as TimeRangePreset,
+                }),
+              })
+            }
+            onOpenSessions={() =>
+              selectedAgent
+                ? navigate({
+                  to: '/deployments/agents/$agentId/sessions',
+                  params: { agentId: selectedAgent.id },
+                })
+                : navigate({ to: '/observability/sessions' })
+            }
           />
         )}
       </div>
@@ -254,113 +799,417 @@ function OutcomeDashboardPage() {
   )
 }
 
-// ── Overview Tab ────────────────────────────────────────────────────
-
 function OverviewTab({
   dashboard,
+  previousDashboard,
+  globalDashboard,
+  globalPreviousDashboard,
   isLoading,
+  totalEvaluations,
+  uniqueSessions,
+  overallHealth,
+  pillarCards,
+  regressions,
+  improvements,
+  newlyCritical,
+  selectedAgent,
+  onOpenTraces,
+  onOpenSessions,
 }: {
-  dashboard?: any
+  dashboard?: OutcomeDashboardData
+  previousDashboard?: OutcomeDashboardData
+  globalDashboard?: OutcomeDashboardData
+  globalPreviousDashboard?: OutcomeDashboardData
   isLoading: boolean
+  totalEvaluations: number
+  uniqueSessions: number
+  overallHealth: {
+    value: number | null
+    previousValue: number | null
+    delta: number | null
+    status: HealthStatus
+  }
+  pillarCards: Array<{
+    key: string
+    label: string
+    icon: typeof CheckCircle
+    description: string
+    value: number | null
+    previousValue: number | null
+    delta: number | null
+    status: HealthStatus
+    scores: DerivedScore[]
+  }>
+  regressions: DerivedScore[]
+  improvements: DerivedScore[]
+  newlyCritical: DerivedScore[]
+  selectedAgent: { id: string; name?: string } | null
+  onOpenTraces: () => void
+  onOpenSessions: () => void
 }) {
+  const kpiCards = [
+    {
+      label: 'Task Completion',
+      icon: CheckCircle,
+      value: dashboard?.taskCompletionRate ?? 0,
+      previousValue: previousDashboard?.taskCompletionRate ?? 0,
+      description: 'Share of turns that ended normally.',
+    },
+    {
+      label: 'Tool Success',
+      icon: Wrench,
+      value: dashboard?.toolSuccessRate ?? 0,
+      previousValue: previousDashboard?.toolSuccessRate ?? 0,
+      description: 'Share of successful tool calls.',
+    },
+    {
+      label: 'Policy Compliance',
+      icon: Shield,
+      value: dashboard?.policyComplianceRate ?? 0,
+      previousValue: previousDashboard?.policyComplianceRate ?? 0,
+      description: 'Share of turns without policy violations.',
+    },
+    {
+      label: 'Loop Health',
+      icon: HeartPulse,
+      value: dashboard?.loopHealthRate ?? 0,
+      previousValue: previousDashboard?.loopHealthRate ?? 0,
+      description: 'How often turns avoid looping behavior.',
+    },
+    {
+      label: 'Iteration Efficiency',
+      icon: Gauge,
+      value: dashboard?.iterationEfficiency ?? 0,
+      previousValue: previousDashboard?.iterationEfficiency ?? 0,
+      description: 'How efficiently turns use their iterations.',
+    },
+    {
+      label: 'Sandbox Success',
+      icon: Container,
+      value: dashboard?.sandboxSuccessRate ?? 0,
+      previousValue: previousDashboard?.sandboxSuccessRate ?? 0,
+      description: 'How often sandbox commands succeed.',
+    },
+  ]
+
+  const globalHealthBaseline = average([
+    globalDashboard?.taskCompletionRate ?? null,
+    globalDashboard?.toolSuccessRate ?? null,
+    globalDashboard?.policyComplianceRate ?? null,
+    globalDashboard?.loopHealthRate ?? null,
+    globalDashboard?.iterationEfficiency ?? null,
+    globalDashboard?.sandboxSuccessRate ?? null,
+  ])
+
+  const globalHealthBaselineDelta = average([
+    globalPreviousDashboard?.taskCompletionRate ?? null,
+    globalPreviousDashboard?.toolSuccessRate ?? null,
+    globalPreviousDashboard?.policyComplianceRate ?? null,
+    globalPreviousDashboard?.loopHealthRate ?? null,
+    globalPreviousDashboard?.iterationEfficiency ?? null,
+    globalPreviousDashboard?.sandboxSuccessRate ?? null,
+  ])
+
   return (
-    <div className="p-3 space-y-3">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-        <MetricCard
-          icon={<CheckCircle className="h-4 w-4" />}
-          label="Task Completion"
-          value={formatPercent(dashboard?.taskCompletionRate ?? 0)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Wrench className="h-4 w-4" />}
-          label="Tool Success"
-          value={formatPercent(dashboard?.toolSuccessRate ?? 0)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Shield className="h-4 w-4" />}
-          label="Policy Compliance"
-          value={formatPercent(dashboard?.policyComplianceRate ?? 0)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<HeartPulse className="h-4 w-4" />}
-          label="Loop Health"
-          value={formatPercent(dashboard?.loopHealthRate ?? 0)}
-          isLoading={isLoading}
-        />
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-        <MetricCard
-          icon={<Gauge className="h-4 w-4" />}
-          label="Iteration Efficiency"
-          value={formatPercent(dashboard?.iterationEfficiency ?? 0)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Container className="h-4 w-4" />}
-          label="Sandbox Success"
-          value={formatPercent(dashboard?.sandboxSuccessRate ?? 0)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<BarChart3 className="h-4 w-4" />}
-          label="Total Evaluations"
-          value={formatNumber(Number(dashboard?.totalEvaluations ?? 0))}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Users className="h-4 w-4" />}
-          label="Unique Sessions"
-          value={formatNumber(Number(dashboard?.uniqueSessions ?? 0))}
-          isLoading={isLoading}
-        />
-      </div>
-
-      {Number(dashboard?.totalEvaluations ?? 0) === 0 && !isLoading && (
+    <div className="space-y-3 p-3">
+      {selectedAgent && (
         <Card className="border-brand-main-600 bg-brand-main-900/50">
-          <CardContent className="!py-8 text-center">
-            <BarChart3 className="h-8 w-8 text-white/20 mx-auto mb-3" />
-            <div className="text-white/50 text-sm">
-              No evaluation data yet
+          <CardContent className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <Badge variant="secondary">Scoped agent</Badge>
+                <span className="text-sm font-medium text-white">
+                  {selectedAgent.name || selectedAgent.id}
+                </span>
+              </div>
+              <div className="mt-1 text-xs text-white/50">
+                This view isolates one agent and compares it against
+                instance-wide outcome health.
+              </div>
             </div>
-            <div className="text-white/30 text-xs mt-1">
-              Outcome scores are generated automatically from agent turns.
-              Run some agent sessions to see data here.
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="rounded border border-brand-main-700 bg-brand-main-800/35 py-1 px-2 text-right">
+                <div className="text-[11px] uppercase tracking-wide text-white/40">
+                  vs instance baseline
+                </div>
+                <div className="text-sm font-semibold text-white">
+                  {overallHealth.value !== null && globalHealthBaseline !== null
+                    ? formatSignedPoints(
+                      overallHealth.value - globalHealthBaseline,
+                    )
+                    : '--'}
+                </div>
+              </div>
+              <TooltipProvider>
+                <UiTooltip content="Agent sessions">
+                  <Button variant="ghost" className="h-8 w-8 p-0" onClick={onOpenSessions}>
+                    <MessageSquare className="h-4 w-4" />
+                  </Button>
+                </UiTooltip>
+              </TooltipProvider>
+              <TooltipProvider>
+                <UiTooltip content="Open traces">
+                  <Button variant="outline" className="h-8 w-8 p-0" onClick={onOpenTraces}>
+                    <Activity className="h-4 w-4" />
+                  </Button>
+                </UiTooltip>
+              </TooltipProvider>
             </div>
           </CardContent>
         </Card>
+      )}
+
+      <div className="grid gap-3 lg:grid-cols-[1.5fr,1fr]">
+        <Card className="border-brand-main-600 bg-brand-main-900/50">
+          <CardHeader>
+            <div className="flex items-start justify-between -mx-2 -mb-4">
+              <div>
+                <CardTitle className="text-sm font-medium text-white">
+                  Agent Outcome Health
+                </CardTitle>
+                <div className="mt-1 text-xs text-white/50">
+                  Quality view of how agents behave, not just whether
+                  infrastructure is up.
+                </div>
+              </div>
+              <Badge className={getStatusBadgeClass(overallHealth.status)}>
+                {getStatusLabel(overallHealth.status)}
+              </Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-3 rounded border border-brand-main-700 bg-brand-main-800/40 px-2 py-3">
+              <div>
+                <div className="text-[10px] uppercase tracking-wide text-white/40">
+                  Composite outcome score
+                </div>
+                <div
+                  className={cn(
+                    'mt-1 text-xl font-semibold',
+                    getMetricClassName(overallHealth.status),
+                  )}
+                >
+                  {formatValue(overallHealth.value, 'percent')}
+                </div>
+              </div>
+              <div className="space-y-0.5 text-right">
+                <div className="text-xs text-white/70">
+                  {formatSignedPoints(overallHealth.delta)} vs previous period
+                </div>
+                <div className="text-[11px] text-white/45">
+                  {confidenceLabel(totalEvaluations)} from{' '}
+                  {formatNumber(totalEvaluations)} evaluations across{' '}
+                  {formatNumber(uniqueSessions)} sessions
+                </div>
+                {selectedAgent && globalHealthBaseline !== null && (
+                  <div className="text-xs text-white/35">
+                    Instance baseline {formatPercent(globalHealthBaseline)}
+                    {globalHealthBaselineDelta !== null && (
+                      <span>
+                        {' '}
+                        (
+                        {formatSignedPoints(
+                          globalHealthBaseline - globalHealthBaselineDelta,
+                        )}
+                        )
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+              {pillarCards.map((pillar) => {
+                const Icon = pillar.icon
+                return (
+                  <div
+                    key={pillar.key}
+                    className="rounded border border-brand-main-700 bg-brand-main-800/30 p-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <div className="rounded border border-brand-secondary-500/30 bg-brand-secondary-600/15 p-1.5 text-brand-secondary-300">
+                          <Icon className="h-3.5 w-3.5" />
+                        </div>
+                        <div>
+                          <div className="text-xs font-medium text-white">
+                            {pillar.label}
+                          </div>
+                          <div className="text-[10px] text-white/45">
+                            {pillar.description}
+                          </div>
+                        </div>
+                      </div>
+                      <Badge className={getStatusBadgeClass(pillar.status)}>
+                        {getStatusLabel(pillar.status)}
+                      </Badge>
+                    </div>
+                    <div className="mt-2 flex items-end justify-between gap-3">
+                      <div
+                        className={cn(
+                          'text-lg font-semibold',
+                          getMetricClassName(pillar.status),
+                        )}
+                      >
+                        {formatValue(pillar.value, 'percent')}
+                      </div>
+                      <div className="text-right text-[11px] text-white/45">
+                        <div>{formatSignedPoints(pillar.delta)}</div>
+                        <div>{pillar.scores.length} signals</div>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-brand-main-600 bg-brand-main-900/50">
+          <CardHeader>
+            <CardTitle className="text-sm font-medium text-white -mx-2 -mb-4">
+              What Changed
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <ChangeList
+              title="Biggest regressions"
+              icon={<ArrowDownRight className="h-4 w-4 text-white/60" />}
+              items={regressions}
+              emptyText="No regressions detected in this period."
+            />
+            <Separator className="bg-brand-main-700" />
+            <ChangeList
+              title="Biggest improvements"
+              icon={
+                <ArrowUpRight className="h-4 w-4 text-brand-secondary-300" />
+              }
+              items={improvements}
+              emptyText="No improvements detected in this period."
+            />
+            {newlyCritical.length > 0 && (
+              <>
+                <Separator className="bg-brand-main-700" />
+                <div>
+                  <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-white/70">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    Newly critical
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {newlyCritical.slice(0, 4).map((entry) => (
+                      <Badge key={entry.scoreName} className="bg-red-500/15 text-red-400 border-red-500/25">
+                        {entry.meta.label}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid gap-2 grid-cols-3">
+        {kpiCards.map((metric) => (
+          <MetricCard
+            key={metric.label}
+            icon={<metric.icon className="h-4 w-4" />}
+            label={metric.label}
+            value={metric.value}
+            previousValue={metric.previousValue}
+            isLoading={isLoading}
+          />
+        ))}
+        <StatCard
+          icon={<BarChart3 className="h-4 w-4" />}
+          label="Total Evaluations"
+          value={formatNumber(totalEvaluations)}
+        />
+        <StatCard
+          icon={<Users className="h-4 w-4" />}
+          label="Unique Sessions"
+          value={formatNumber(uniqueSessions)}
+        />
+        <StatCard
+          icon={<TrendingUp className="h-4 w-4" />}
+          label="Coverage Confidence"
+          value={confidenceLabel(totalEvaluations)}
+        />
+      </div>
+
+      {totalEvaluations === 0 && !isLoading && (
+        <div className="flex flex-col items-center justify-center py-12">
+          <div className="relative mb-6">
+            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+              <Iconify.Icon icon="heroicons:chart-bar" className="size-8 text-brand-secondary-400" />
+            </div>
+          </div>
+          <h3 className="text-base font-medium text-white mb-2">No evaluation data yet</h3>
+          <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+            Outcome scores are generated automatically from agent turns. Run some agent sessions to see outcome health, regressions, and score explorer data here.
+          </p>
+        </div>
       )}
     </div>
   )
 }
 
-// ── Trends Tab ──────────────────────────────────────────────────────
-
 function TrendsTab({
   filters,
+  previousFilters,
   timeRange,
+  derivedScores,
 }: {
   filters: OutcomeFilterOptions
+  previousFilters: OutcomeFilterOptions
   timeRange: string
+  derivedScores: DerivedScore[]
 }) {
   return (
-    <div className="p-3 space-y-3">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {SCORE_CHARTS.map((chart) => (
-          <ScoreTrendChart
-            key={chart.name}
-            filters={filters}
-            scoreName={chart.name}
-            label={chart.label}
-            aggregation={chart.aggregation}
-            format={chart.format}
-            timeRange={timeRange}
-            description={chart.description}
-          />
-        ))}
+    <div className="space-y-3 p-3">
+      <Card className="border-brand-main-600 bg-brand-main-900/50">
+        <CardHeader>
+          <div className="flex items-center justify-between -mx-2 -mb-2">
+            <div>
+              <CardTitle className="text-sm font-medium text-white">
+                Trends That Explain Behavior
+              </CardTitle>
+              <div className="mt-1 text-xs text-white/50">
+                Every chart compares the latest score against the previous period so
+                flat lines still have context. Coverage and score descriptions stay
+                visible so low-volume trends do not overstate confidence.
+              </div>
+            </div>
+          </div>
+        </CardHeader>
+      </Card>
+
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+        {SCORE_CHARTS.map((scoreName) => {
+          const meta = SCORE_METADATA[scoreName]
+          const derived = derivedScores.find(
+            (entry) => entry.scoreName === scoreName,
+          )
+          return (
+            <ScoreTrendChart
+              key={scoreName}
+              filters={filters}
+              previousFilters={previousFilters}
+              scoreName={scoreName}
+              label={meta.label}
+              format={meta.format}
+              timeRange={timeRange}
+              description={meta.description}
+              aggregation={meta.format === 'boolean' ? 'rate_true' : 'avg'}
+              coverage={derived?.coverage ?? null}
+              latestValue={derived?.value ?? null}
+              latestDelta={derived?.delta ?? null}
+              status={derived?.status ?? 'unknown'}
+            />
+          )
+        })}
       </div>
     </div>
   )
@@ -368,36 +1217,64 @@ function TrendsTab({
 
 function ScoreTrendChart({
   filters,
+  previousFilters,
   scoreName,
   label,
   aggregation,
   format,
   timeRange,
   description,
+  coverage,
+  latestValue,
+  latestDelta,
+  status,
 }: {
   filters: OutcomeFilterOptions
+  previousFilters: OutcomeFilterOptions
   scoreName: string
   label: string
   aggregation: string
-  format: string
+  format: ScoreFormat
   timeRange: string
   description?: string
+  coverage: number | null
+  latestValue: number | null
+  latestDelta: number | null
+  status: HealthStatus
 }) {
-  const { data: tsResp } = useOutcomeTimeSeries(filters, scoreName, aggregation)
-  const series = tsResp?.series ?? []
+  const { data: currentTsResp } = useOutcomeTimeSeries(
+    filters,
+    scoreName,
+    aggregation,
+  )
+  const { data: previousTsResp } = useOutcomeTimeSeries(
+    previousFilters,
+    scoreName,
+    aggregation,
+  )
+  const currentSeries = currentTsResp?.series ?? []
+  const previousSeries = previousTsResp?.series ?? []
 
   const chartData = useMemo(() => {
-    if (series.length === 0) return []
-    const buckets = series[0]?.buckets ?? []
+    const buckets = currentSeries[0]?.buckets ?? []
     return buckets
-      .map((b: any) => ({
-        timestamp: new Date(tsToISO(b.timestamp)).getTime(),
-        value: b.value ?? 0,
+      .map((bucket: { timestamp?: ProtoTimestamp; value?: number }) => ({
+        timestamp: new Date(tsToISO(bucket.timestamp)).getTime(),
+        value: bucket.value ?? 0,
       }))
-      .sort((a: any, b: any) => a.timestamp - b.timestamp)
-  }, [series])
+      .sort(
+        (a: { timestamp: number }, b: { timestamp: number }) =>
+          a.timestamp - b.timestamp,
+      )
+  }, [currentSeries])
 
-  const latest = chartData.length > 0 ? chartData[chartData.length - 1].value : 0
+  const previousLatest = useMemo(() => {
+    const buckets = previousSeries[0]?.buckets ?? []
+    if (buckets.length === 0) return null
+    const latest = buckets[buckets.length - 1]
+    return latest?.value ?? null
+  }, [previousSeries])
+
   const gradientId = `gradient-${scoreName.replace(/\./g, '-')}`
   const timeFmt =
     timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
@@ -406,22 +1283,72 @@ function ScoreTrendChart({
 
 }
 
-// ── Score Breakdown Tab ─────────────────────────────────────────────
-
 function ScoreBreakdownTab({
   scores,
+  totalEvaluations,
+  filters,
+  previousFilters,
+  timeRange,
   isLoading,
+  selectedAgent,
+  onOpenTraces,
+  onOpenSessions,
 }: {
-  scores: any[]
+  scores: DerivedScore[]
+  totalEvaluations: number
+  filters: OutcomeFilterOptions
+  previousFilters: OutcomeFilterOptions
+  timeRange: string
   isLoading: boolean
+  selectedAgent: { id: string; name?: string } | null
+  onOpenTraces: () => void
+  onOpenSessions: () => void
 }) {
+  const [search, setSearch] = useState('')
+  const [category, setCategory] = useState<'all' | ScoreCategory>('all')
+  const [status, setStatus] = useState<'all' | HealthStatus>('all')
+  const [sortBy, setSortBy] =
+    useState<keyof typeof SCORE_SORT_OPTIONS>('impact')
+  const [selectedScoreName, setSelectedScoreName] = useState<string | null>(
+    null,
+  )
+
+  const filteredScores = useMemo(() => {
+    const normalizedSearch = search.trim().toLowerCase()
+    const visible = scores.filter((entry) => {
+      const matchesSearch =
+        normalizedSearch.length === 0 ||
+        entry.scoreName.toLowerCase().includes(normalizedSearch) ||
+        entry.meta.label.toLowerCase().includes(normalizedSearch)
+      const matchesCategory =
+        category === 'all' || entry.meta.category === category
+      const matchesStatus = status === 'all' || entry.status === status
+      return matchesSearch && matchesCategory && matchesStatus
+    })
+
+    return visible.sort((a, b) => {
+      if (sortBy === 'name') return a.meta.label.localeCompare(b.meta.label)
+      if (sortBy === 'value')
+        return (b.healthValue ?? -1) - (a.healthValue ?? -1)
+      if (sortBy === 'delta') return (a.healthDelta ?? 1) - (b.healthDelta ?? 1)
+      if (sortBy === 'coverage') return (b.coverage ?? -1) - (a.coverage ?? -1)
+      if (sortBy === 'count') return b.count - a.count
+      return (a.healthDelta ?? 1) - (b.healthDelta ?? 1)
+    })
+  }, [category, scores, search, sortBy, status])
+
+  const selectedScore =
+    filteredScores.find((entry) => entry.scoreName === selectedScoreName) ??
+    scores.find((entry) => entry.scoreName === selectedScoreName) ??
+    null
+
   if (isLoading) {
     return (
-      <div className="p-3 space-y-2">
-        {[...Array(6)].map((_, i) => (
+      <div className="space-y-2 p-3">
+        {[...Array(6)].map((_, index) => (
           <div
-            key={i}
-            className="h-16 bg-brand-main-800/40 rounded animate-pulse"
+            key={index}
+            className="h-16 animate-pulse rounded bg-brand-main-800/40"
           />
         ))}
       </div>
@@ -430,132 +1357,593 @@ function ScoreBreakdownTab({
 
   if (scores.length === 0) {
     return (
-      <div className="p-3">
-        <Card className="border-brand-main-600 bg-brand-main-900/50">
-          <CardContent className="!py-8 text-center">
-            <div className="text-white/50 text-sm">No score data available</div>
-          </CardContent>
-        </Card>
+      <div className="flex flex-col items-center justify-center flex-1 h-full pb-24">
+        <div className="relative mb-6">
+          <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+          <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+            <Iconify.Icon icon="heroicons:presentation-chart-line" className="size-8 text-brand-secondary-400" />
+          </div>
+        </div>
+        <h3 className="text-base font-medium text-white mb-2">No score data available</h3>
+        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+          Score data will appear here once agent evaluations have been processed.
+        </p>
       </div>
     )
   }
 
   return (
-    <div className="p-3 space-y-2">
-      <div className="grid grid-cols-12 gap-2 px-3 text-[10px] text-white/40 uppercase tracking-wide">
-        <div className="col-span-3">Score</div>
-        <div className="col-span-1 text-right">Count</div>
-        <div className="col-span-1 text-right">Mean</div>
-        <div className="col-span-1 text-right">Min</div>
-        <div className="col-span-1 text-right">Max</div>
-        <div className="col-span-1 text-right">P50</div>
-        <div className="col-span-1 text-right">P95</div>
-        <div className="col-span-1 text-right">Pass Rate</div>
-        <div className="col-span-2"></div>
+    <>
+      <div className="space-y-3">
+        {(selectedAgent || filteredScores.length > 0) && (
+          <Card className="border-brand-main-600 bg-brand-main-900/50 m-3">
+            <CardContent className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedAgent && (
+                    <Badge variant="secondary">
+                      {selectedAgent.name || selectedAgent.id}
+                    </Badge>
+                  )}
+                  <span className="text-sm font-medium text-white">
+                    Investigation shortcuts
+                  </span>
+                </div>
+                <div className="mt-1 text-xs text-white/50">
+                  Jump from a score diagnosis into traces or sessions to inspect
+                  the affected behavior in context.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <TooltipProvider>
+                  <UiTooltip content={selectedAgent ? 'Agent sessions' : 'All sessions'}>
+                    <Button variant="ghost" className="h-8 w-8 p-0" onClick={onOpenSessions}>
+                      <MessageSquare className="h-4 w-4" />
+                    </Button>
+                  </UiTooltip>
+                </TooltipProvider>
+                <TooltipProvider>
+                  <UiTooltip content="Open traces">
+                    <Button variant="outline" className="h-8 w-8 p-0" onClick={onOpenTraces}>
+                      <Activity className="h-4 w-4" />
+                    </Button>
+                  </UiTooltip>
+                </TooltipProvider>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        <Card className="border-brand-main-600 bg-brand-main-900/50 m-3">
+          <CardHeader>
+            <div className="flex flex-col gap-3 -mx-3 -mb-4 xl:flex-row xl:items-center xl:justify-between">
+              <div>
+                <CardTitle className="text-sm font-medium text-white">
+                  Score Explorer
+                </CardTitle>
+                <div className="mt-1 text-xs text-white/50">
+                  Sort by regression, filter by category, and open any score for
+                  a detailed view.
+                </div>
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                <div className="relative min-w-[220px]">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" />
+                  <Input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search scores"
+                    className="border-brand-main-600 bg-brand-main-800/50 pl-8 text-white placeholder:text-white/25"
+                  />
+                </div>
+                <Select
+                  value={category}
+                  onValueChange={(value) =>
+                    setCategory(value as 'all' | ScoreCategory)
+                  }
+                >
+                  <SelectTrigger className="h-9 w-[170px] border-brand-main-600 bg-brand-main-800/50 text-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="border-brand-main-600 bg-brand-main-900">
+                    <SelectItem value="all">All categories</SelectItem>
+                    {(
+                      [
+                        'Completion',
+                        'Tooling',
+                        'Safety',
+                        'Looping',
+                        'Sandbox',
+                      ] as ScoreCategory[]
+                    ).map((option) => (
+                      <SelectItem key={option} value={option}>
+                        {option}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select
+                  value={status}
+                  onValueChange={(value) =>
+                    setStatus(value as 'all' | HealthStatus)
+                  }
+                >
+                  <SelectTrigger className="h-9 w-[150px] border-brand-main-600 bg-brand-main-800/50 text-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="border-brand-main-600 bg-brand-main-900">
+                    <SelectItem value="all">All statuses</SelectItem>
+                    <SelectItem value="healthy">Healthy</SelectItem>
+                    <SelectItem value="watch">Watch</SelectItem>
+                    <SelectItem value="critical">Critical</SelectItem>
+                    <SelectItem value="unknown">Unknown</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select
+                  value={sortBy}
+                  onValueChange={(value) =>
+                    setSortBy(value as keyof typeof SCORE_SORT_OPTIONS)
+                  }
+                >
+                  <SelectTrigger className="h-9 w-[180px] border-brand-main-600 bg-brand-main-800/50 text-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="border-brand-main-600 bg-brand-main-900">
+                    {Object.entries(SCORE_SORT_OPTIONS).map(
+                      ([value, label]) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ),
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-0! px-0!">
+            <div className="mb-2 px-3 flex flex-wrap items-center gap-2 text-xs text-white/45">
+              <span>{filteredScores.length} scores shown</span>
+            </div>
+          </CardContent>
+        </Card>
+        <div className='px-3 mb-2 text-xs text-white/45'>
+          Coverage baseline {formatNumber(totalEvaluations)} evaluations
+        </div>
+        <ScoreExplorerTable
+          scores={filteredScores}
+          onSelect={setSelectedScoreName}
+        />
+      </div >
+
+      <Sheet
+        open={selectedScore !== null}
+        onOpenChange={(open) => !open && setSelectedScoreName(null)}
+      >
+        <SheetContent
+          side="right"
+          className="w-full border-brand-main-600 sm:max-w-2xl"
+        >
+          {selectedScore && (
+            <>
+              <SheetHeader className="flex-row justify-between w-full items-center gap-1 py-3">
+                <div className="flex w-full items-center justify-between gap-3">
+                  <div>
+                    <SheetTitle className='flex items-center gap-2 text-sm font-medium text-white'>
+                      {selectedScore.meta.label}
+                    </SheetTitle>
+                    <SheetDescription>
+                      {selectedScore.scoreName}
+                    </SheetDescription>
+                  </div>
+                </div>
+                <div className='flex items-center gap-2 mr-2'>
+                  <Badge className={getStatusBadgeClass(selectedScore.status)}>
+                    {getStatusLabel(selectedScore.status)}
+                  </Badge>
+                </div>
+              </SheetHeader>
+              <SheetBody className="space-y-2 py-2">
+                <Card className='border-none'>
+                  <CardContent className="grid gap-3 md:grid-cols-2 p-0 border-none">
+                    <DetailStat
+                      label="Current"
+                      value={formatValue(
+                        selectedScore.value,
+                        selectedScore.meta.format,
+                      )}
+                    />
+                    <DetailStat
+                      label="Delta vs previous"
+                      value={formatDelta(
+                        selectedScore.delta,
+                        selectedScore.meta.format,
+                      )}
+                    />
+                    <DetailStat
+                      label="Coverage"
+                      value={
+                        selectedScore.coverage !== null
+                          ? formatPercent(selectedScore.coverage)
+                          : '--'
+                      }
+                    />
+                    <DetailStat
+                      label="Sample size"
+                      value={formatNumber(selectedScore.count)}
+                    />
+                    <DetailStat
+                      label="Median (P50)"
+                      value={
+                        selectedScore.score
+                          ? formatValue(
+                            selectedScore.score.p50 ?? null,
+                            selectedScore.meta.format,
+                          )
+                          : '--'
+                      }
+                    />
+                    <DetailStat
+                      label="Tail (P95)"
+                      value={
+                        selectedScore.score
+                          ? formatValue(
+                            selectedScore.score.p95 ?? null,
+                            selectedScore.meta.format,
+                          )
+                          : '--'
+                      }
+                    />
+                  </CardContent>
+                </Card>
+
+                <Card className="border-brand-main-600 bg-brand-main-900/50">
+                  <CardHeader className="px-3! pb-2!">
+                    <CardTitle className="text-sm font-medium text-white">
+                      Why It Matters
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2 -mt-8 text-sm text-white/70">
+                    <p>{selectedScore.meta.description}</p>
+                    <p className="text-xs text-white/45">
+                      This view is outcome-focused: it tells you whether the
+                      agent is making progress, using tools effectively, and
+                      staying reliable from the user perspective.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <TooltipProvider>
+                        <UiTooltip content={selectedAgent ? 'Open agent sessions' : 'Open sessions'}>
+                          <Button variant="ghost" className="h-8 w-8 p-0" onClick={onOpenSessions}>
+                            <MessageSquare className="h-4 w-4" />
+                          </Button>
+                        </UiTooltip>
+                      </TooltipProvider>
+                      <TooltipProvider>
+                        <UiTooltip content="Open traces in this range">
+                          <Button variant="outline" className="h-8 w-8 p-0" onClick={onOpenTraces}>
+                            <Activity className="h-4 w-4" />
+                          </Button>
+                        </UiTooltip>
+                      </TooltipProvider>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <ScoreTrendChart
+                  filters={filters}
+                  previousFilters={previousFilters}
+                  scoreName={selectedScore.scoreName}
+                  label={selectedScore.meta.label}
+                  format={selectedScore.meta.format}
+                  timeRange={timeRange}
+                  description={selectedScore.meta.description}
+                  aggregation={
+                    selectedScore.meta.format === 'boolean'
+                      ? 'rate_true'
+                      : 'avg'
+                  }
+                  coverage={selectedScore.coverage}
+                  latestValue={selectedScore.value}
+                  latestDelta={selectedScore.delta}
+                  status={selectedScore.status}
+                />
+              </SheetBody>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
+    </>
+  )
+}
+
+function ScoreExplorerTable({
+  scores,
+  onSelect,
+}: {
+  scores: DerivedScore[]
+  onSelect: (scoreName: string) => void
+}) {
+  const columns: ColumnConfig<DerivedScore>[] = [
+    {
+      id: 'name',
+      header: 'Score',
+      width: 220,
+      minWidth: 160,
+      render: (entry: DerivedScore) => (
+        <div className="flex flex-col">
+          <span className="truncate text-xs font-medium text-brand-secondary-100">{entry.meta.label}</span>
+          <span className="truncate text-xs text-brand-main-100">{entry.scoreName}</span>
+        </div>
+      ),
+    },
+    {
+      id: 'category',
+      header: 'Category',
+      width: 100,
+      minWidth: 80,
+      render: (entry: DerivedScore) => (
+        <Badge variant="secondary">{entry.meta.category}</Badge>
+      ),
+    },
+    {
+      id: 'current',
+      header: 'Current',
+      width: 90,
+      minWidth: 70,
+      render: (entry: DerivedScore) => (
+        <span className={cn('text-xs font-mono', getMetricClassName(entry.status))}>
+          {formatValue(entry.value, entry.meta.format)}
+        </span>
+      ),
+    },
+    {
+      id: 'delta',
+      header: 'Delta',
+      width: 90,
+      minWidth: 70,
+      render: (entry: DerivedScore) => (
+        <span className="text-xs font-mono text-white/70">
+          {formatDelta(entry.delta, entry.meta.format)}
+        </span>
+      ),
+    },
+    {
+      id: 'coverage',
+      header: 'Coverage',
+      width: 80,
+      minWidth: 70,
+      render: (entry: DerivedScore) => (
+        <span className="text-xs font-mono text-white/70">
+          {entry.coverage !== null ? formatPercent(entry.coverage) : '--'}
+        </span>
+      ),
+    },
+    {
+      id: 'count',
+      header: 'Count',
+      width: 70,
+      minWidth: 60,
+      render: (entry: DerivedScore) => (
+        <span className="text-xs font-mono text-white/70">
+          {formatNumber(entry.count)}
+        </span>
+      ),
+    },
+    {
+      id: 'p50',
+      header: 'P50',
+      width: 70,
+      minWidth: 60,
+      render: (entry: DerivedScore) => (
+        <span className="text-xs font-mono text-white/70">
+          {entry.score ? formatValue(entry.score.p50 ?? null, entry.meta.format) : '--'}
+        </span>
+      ),
+    },
+    {
+      id: 'p95',
+      header: 'P95',
+      width: 70,
+      minWidth: 60,
+      render: (entry: DerivedScore) => (
+        <span className="text-xs font-mono text-white/70">
+          {entry.score ? formatValue(entry.score.p95 ?? null, entry.meta.format) : '--'}
+        </span>
+      ),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      width: 100,
+      minWidth: 80,
+      render: (entry: DerivedScore) => (
+        <div className="inline-flex items-center gap-1.5">
+          <Badge className={getStatusBadgeClass(entry.status)}>
+            {getStatusLabel(entry.status)}
+          </Badge>
+          <ChevronRight className="h-3.5 w-3.5 text-white/25" />
+        </div>
+      ),
+    },
+  ]
+
+  return (
+    <ResponsiveTable
+      columns={columns}
+      data={scores}
+      enableResizing={true}
+      minTableWidth="100%"
+      onRowClick={(entry) => onSelect(entry.scoreName)}
+      rowKey={(entry) => entry.scoreName}
+      emptyMessage={
+        <div className="flex flex-col items-center justify-center py-12">
+          <div className="relative mb-6">
+            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+              <Iconify.Icon icon="heroicons:presentation-chart-line" className="size-8 text-brand-secondary-400" />
+            </div>
+          </div>
+          <h3 className="text-base font-medium text-white mb-2">No matching scores</h3>
+          <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+            Try adjusting the filters to see more scores.
+          </p>
+        </div>
+      }
+    />
+  )
+}
+
+function ChangeList({
+  title,
+  icon,
+  items,
+  emptyText,
+}: {
+  title: string
+  icon: ReactNode
+  items: DerivedScore[]
+  emptyText: string
+}) {
+  return (
+    <div>
+      <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-white/60">
+        {icon}
+        {title}
       </div>
-      {scores.map((score: any) => (
-        <ScoreRow key={score.scoreName} score={score} />
-      ))}
+      <div className="space-y-2">
+        {items.length > 0 ? (
+          items.map((entry) => (
+            <div
+              key={entry.scoreName}
+              className="flex items-center justify-between gap-3 rounded border border-brand-main-700 bg-brand-main-800/30 px-3 py-2"
+            >
+              <div className="min-w-0">
+                <div className="truncate text-sm text-white">
+                  {entry.meta.label}
+                </div>
+                <div className="text-[11px] text-white/35">
+                  {entry.meta.category}
+                </div>
+              </div>
+              <div className="text-right">
+                <div
+                  className={cn(
+                    'text-xs font-mono',
+                    getMetricClassName(entry.status),
+                  )}
+                >
+                  {formatDelta(entry.delta, entry.meta.format)}
+                </div>
+                <div className="text-[11px] text-white/40">
+                  {formatValue(entry.value, entry.meta.format)}
+                </div>
+              </div>
+            </div>
+          ))
+        ) : (
+          <div className="flex items-center gap-3 rounded border border-dashed border-brand-main-700 px-3 py-4">
+            <div className="relative shrink-0">
+              <div className="absolute inset-0 bg-brand-secondary-500/15 rounded-full blur-md" />
+              <div className="relative rounded-lg border border-brand-main-600 bg-brand-main-800/80 p-1.5">
+                <Iconify.Icon icon="heroicons:check-circle" className="size-4 text-brand-secondary-400" />
+              </div>
+            </div>
+            <span className="text-xs text-white/50">{emptyText}</span>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
-
-function ScoreRow({ score }: { score: any }) {
-  const passRate = score.passRate ?? 0
-  const barWidth = Math.min(passRate * 100, 100)
-
-  return (
-    <Card className="border-brand-main-600 bg-brand-main-900/50">
-      <CardContent className="!py-2 !px-3">
-        <div className="grid grid-cols-12 gap-2 items-center">
-          <div className="col-span-3">
-            <div className="text-white text-xs font-medium truncate">
-              {score.scoreName}
-            </div>
-            <div className="text-white/30 text-[10px]">{score.dataType}</div>
-          </div>
-          <div className="col-span-1 text-right text-white/70 text-xs font-mono">
-            {formatNumber(Number(score.count ?? 0))}
-          </div>
-          <div className="col-span-1 text-right text-white/70 text-xs font-mono">
-            {(score.mean ?? 0).toFixed(2)}
-          </div>
-          <div className="col-span-1 text-right text-white/70 text-xs font-mono">
-            {(score.min ?? 0).toFixed(2)}
-          </div>
-          <div className="col-span-1 text-right text-white/70 text-xs font-mono">
-            {(score.max ?? 0).toFixed(2)}
-          </div>
-          <div className="col-span-1 text-right text-white/70 text-xs font-mono">
-            {(score.p50 ?? 0).toFixed(2)}
-          </div>
-          <div className="col-span-1 text-right text-white/70 text-xs font-mono">
-            {(score.p95 ?? 0).toFixed(2)}
-          </div>
-          <div className="col-span-1 text-right text-white/70 text-xs font-mono">
-            {formatPercent(passRate)}
-          </div>
-          <div className="col-span-2">
-            <div className="h-1.5 bg-brand-main-800 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-brand-secondary-500/60 rounded-full transition-all"
-                style={{ width: `${barWidth}%` }}
-              />
-            </div>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
-
-// ── Shared Components ───────────────────────────────────────────────
 
 function MetricCard({
   icon,
   label,
   value,
+  previousValue,
   isLoading,
 }: {
-  icon: React.ReactNode
+  icon: ReactNode
   label: string
-  value: string
+  value: number
+  previousValue: number
   isLoading?: boolean
 }) {
-  const description = METRIC_DESCRIPTIONS[label]
+  const delta = value - previousValue
+  const status = statusFromHealth(value)
 
   return (
-    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
-      <CardContent className="">
+    <Card className="rounded border-brand-main-600 bg-brand-main-900/50">
+      <CardContent>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="p-2.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
+            <div className="p-2 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
               <div className="text-brand-secondary-300">{icon}</div>
             </div>
-            <div className="min-w-0 flex items-center gap-1">
+            <div className="min-w-0">
               <div className="text-xs text-white uppercase tracking-wide truncate">
                 {label}
               </div>
-              {description && (
-                <TooltipProvider>
-                  <UiTooltip content={
-                    <div className="max-w-[220px] text-xs text-white/90">{description}</div>
-                  }>
-                    <Info className="h-3 w-3 text-white/25 shrink-0 cursor-help" />
-                  </UiTooltip>
-                </TooltipProvider>
-              )}
+              <div className="text-[10px] text-white/40">
+                {formatSignedPoints(delta)}
+              </div>
             </div>
           </div>
           {isLoading ? (
             <div className="h-4 w-10 bg-brand-main-800/60 rounded animate-pulse" />
           ) : (
-            <div className="text-sm font-semibold text-white">
-              {value}
+            <div
+              className={cn(
+                'text-sm font-semibold',
+                getMetricClassName(status),
+              )}
+            >
+              {formatPercent(value)}
             </div>
           )}
         </div>
       </CardContent>
     </Card>
+  )
+}
+
+function StatCard({
+  icon,
+  label,
+  value,
+}: {
+  icon: ReactNode
+  label: string
+  value: string
+}) {
+  return (
+    <Card className="rounded border-brand-main-600 bg-brand-main-900/50">
+      <CardContent>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="p-2 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30 text-brand-secondary-300">
+              {icon}
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs text-white uppercase tracking-wide truncate">
+                {label}
+              </div>
+            </div>
+          </div>
+          <div className="text-sm font-semibold text-white">{value}</div>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function DetailStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded border border-brand-main-500 bg-brand-main-800/15 px-3 py-2">
+      <div className="text-[11px] uppercase tracking-wide text-white/40">
+        {label}
+      </div>
+      <div className="mt-1 text-sm font-medium text-white">{value}</div>
+    </div>
   )
 }

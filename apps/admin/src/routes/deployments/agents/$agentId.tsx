@@ -10,7 +10,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
 import { getSandboxInstance } from '@/server/sandbox'
 import { useSession } from '@/hooks/auth/use-auth'
-import { AlertTriangle, Moon, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Moon, RefreshCw, Workflow } from 'lucide-react'
+import { useSidePanelStore } from '@/stores/side-panel-store'
 
 export const Route = createFileRoute('/deployments/agents/$agentId')({
     component: AgentDetailLayout,
@@ -310,6 +311,11 @@ function ChatStatusBar({ agentId, primarySessionId }: { agentId: string; primary
     const storeEntry = useAgentSessionStore((s) => sessionId ? s.sessions[sessionId] : undefined)
     const storeStreaming = storeEntry?.isStreaming ?? false
 
+    // Side panel state
+    const hasWorkflowPanel = useSidePanelStore((s) => sessionId ? !!s.workflowPanels[sessionId] : false)
+    const workflowPanelVisible = useSidePanelStore((s) => s.workflowPanelVisible)
+    const toggleWorkflowPanel = useSidePanelStore((s) => s.toggleWorkflowPanel)
+
     const effectiveStatus = session?.status ?? (storeStreaming || isStreaming ? SessionStatus.RUNNING : undefined)
     const statusStyle = effectiveStatus != null
         ? (STATUS_STYLES[effectiveStatus] ?? { label: 'Unknown', className: 'bg-gray-500/20 text-gray-400' })
@@ -348,6 +354,20 @@ function ChatStatusBar({ agentId, primarySessionId }: { agentId: string; primary
                     </button>
                 )
             }
+            {hasWorkflowPanel && (
+                <button
+                    type="button"
+                    onClick={toggleWorkflowPanel}
+                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
+                        workflowPanelVisible
+                            ? 'text-violet-300 border-violet-500/30 bg-violet-500/10'
+                            : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50'
+                    }`}
+                    title="Toggle Studio preview"
+                >
+                    <Workflow className="w-3 h-3" />
+                </button>
+            )}
             <ChatSessionSwitcher
                 agentId={agentId}
                 currentSessionId={sessionId}

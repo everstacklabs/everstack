@@ -240,10 +240,17 @@ function TroopersPage() {
                 onRowClick={(ws) => navigate({ to: '/deployments/troopers/$trooperId', params: { trooperId: ws.id } })}
                 emptyMessage={
                     allTroopers.length === 0 ? (
-                        <div className="flex flex-col items-center gap-2 text-white/50">
-                            <Iconify.Icon icon="lucide:hard-drive" className="size-10 text-white/30" />
-                            <p>No troopers yet</p>
-                            <p className="text-sm text-white/30">Create a trooper to get started</p>
+                        <div className="flex flex-col items-center justify-center py-12">
+                            <div className="relative mb-6">
+                                <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                                <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                    <Iconify.Icon icon="lucide:hard-drive" className="size-8 text-brand-secondary-400" />
+                                </div>
+                            </div>
+                            <h3 className="text-base font-medium text-white mb-2">No troopers yet</h3>
+                            <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                                Create a trooper to get started.
+                            </p>
                         </div>
                     ) : (
                         'No troopers match your filter.'

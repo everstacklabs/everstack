@@ -71,6 +71,10 @@ func (h *TriggerCreateHandler) Definition() gw.ToolDefinition {
 						"type":        "integer",
 						"description": "Number of retry attempts on failure. Defaults to 0.",
 					},
+					"workflow_id": map[string]interface{}{
+						"type":        "string",
+						"description": "Optional workflow ID. If set, the trigger executes this workflow instead of starting an agent session.",
+					},
 				},
 				"required": []string{"name", "trigger_type"},
 			},
@@ -133,6 +137,11 @@ func (h *TriggerCreateHandler) Execute(ctx context.Context, args map[string]inte
 		}
 		t.EventSourceAgentID = sourceAgent
 		t.EventType = eventType
+	}
+
+	// Optional workflow targeting
+	if wfID, ok := args["workflow_id"].(string); ok && wfID != "" {
+		t.WorkflowID = wfID
 	}
 
 	// Optional shared fields

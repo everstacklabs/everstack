@@ -65,8 +65,8 @@ export function useWorkflow(id: string): UseQueryResult<Workflow | undefined, Er
         refetchOnWindowFocus: true,
         refetchOnMount: true,
         staleTime: 0,
-        retry: 3,
-        retryDelay: (attempt) => Math.min(500 * 2 ** attempt, 3000),
+        retry: 5,
+        retryDelay: (attempt) => Math.min(300 * 2 ** attempt, 3000),
     })
 }
 

@@ -197,17 +197,20 @@ function ConfigurationsTab() {
 
     if (configCount === 0) {
         return (
-            <div className="flex flex-col items-center justify-center text-white/70 gap-4 py-16">
-                <div className="text-center flex flex-col justify-center items-center space-y-2">
-                    <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
-                        <Iconify.Icon icon="heroicons:cloud-arrow-up" className="size-10 text-brand-secondary-700" />
-                    </span>
-                    <h3 className="text-lg font-medium text-white">No storage configurations yet</h3>
-                    <p className="text-sm w-2/3 mb-4 text-center text-white/60">
-                        Configure object storage backends (S3, GCS, R2, MinIO) for datasets, uploads, and artifacts.
-                        Use the <strong className="text-white/80">Add Storage Config</strong> button in the topbar to get started.
-                    </p>
+            <div className="flex flex-col items-center justify-center flex-1 h-full px-4 pb-24">
+                <div className="relative mb-6">
+                    <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                        <Iconify.Icon icon="heroicons:cloud-arrow-up" className="size-8 text-brand-secondary-400" />
+                    </div>
                 </div>
+                <h3 className="text-base font-medium text-white mb-2">No storage configurations</h3>
+                <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                    Configure object storage backends (S3, GCS, R2, MinIO) for datasets, uploads, and artifacts.
+                </p>
+                <p className="text-xs text-white/30 mt-3">
+                    Use the <strong className="text-white/50">Add Storage Config</strong> button in the topbar to get started.
+                </p>
             </div>
         )
     }
@@ -711,18 +714,32 @@ function ObjectsTab() {
             </div>
 
             {objectCount === 0 ? (
-                <div className="rounded-md border border-brand-main-600 bg-brand-main-800/50 mx-4 py-8 text-center">
-                    <Iconify.Icon icon="heroicons:archive-box" className="h-10 w-10 mx-auto mb-3 text-white/20" />
-                    <p className="text-sm text-brand-main-200">
+                <div className="flex flex-col items-center justify-center py-16 px-4">
+                    <div className="relative mb-6">
+                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                            <Iconify.Icon icon="heroicons:archive-box" className="size-8 text-brand-secondary-400" />
+                        </div>
+                    </div>
+                    <h3 className="text-base font-medium text-white mb-2">
+                        {purposeFilter !== 'all' ? 'No matching objects' : 'No objects yet'}
+                    </h3>
+                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
                         {purposeFilter !== 'all'
                             ? `No objects with purpose "${PURPOSE_LABELS[Number(purposeFilter)] ?? purposeFilter}" found.`
-                            : 'No objects found. Objects appear here when uploaded through the presigned upload API.'}
+                            : 'Objects appear here when uploaded through datasets, evaluations, or the presigned upload API.'}
                     </p>
                 </div>
             ) : entries.length === 0 ? (
-                <div className="rounded-md border border-brand-main-600 mx-4 bg-brand-main-800/50 py-8 text-center">
-                    <Iconify.Icon icon="heroicons:folder-open" className="h-10 w-10 mx-auto mb-3 text-white/20" />
-                    <p className="text-sm text-brand-main-200">This folder is empty.</p>
+                <div className="flex flex-col items-center justify-center py-12 px-4">
+                    <div className="relative mb-5">
+                        <div className="absolute inset-0 bg-brand-secondary-500/15 rounded-full blur-lg" />
+                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3.5">
+                            <Iconify.Icon icon="heroicons:folder-open" className="size-7 text-brand-secondary-400/70" />
+                        </div>
+                    </div>
+                    <h3 className="text-sm font-medium text-white mb-1">Empty folder</h3>
+                    <p className="text-xs text-white/40">This folder has no files or subfolders.</p>
                 </div>
             ) : (
                 <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
@@ -828,9 +845,17 @@ function UsageTab() {
             )}
 
             {!usage && (
-                <div className="rounded-md border border-brand-main-600 bg-brand-main-800/50 py-8 text-center px-4">
-                    <Iconify.Icon icon="lucide:hard-drive" className="h-10 w-10 mx-auto mb-3 text-white/20" />
-                    <p className="text-sm text-brand-main-200">No usage data available. Configure a storage backend to get started.</p>
+                <div className="flex flex-col items-center justify-center py-16 px-4">
+                    <div className="relative mb-6">
+                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                            <Iconify.Icon icon="lucide:hard-drive" className="size-8 text-brand-secondary-400" />
+                        </div>
+                    </div>
+                    <h3 className="text-base font-medium text-white mb-2">No usage data</h3>
+                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        Configure a storage backend to start tracking usage and quota consumption.
+                    </p>
                 </div>
             )}
         </>

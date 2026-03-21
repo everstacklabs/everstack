@@ -1,0 +1,11 @@
+chat:
+  - accounts/fireworks/models/llama-v3p3-70b-instruct
+  - accounts/fireworks/models/llama-v3p1-8b-instruct
+  - accounts/fireworks/models/deepseek-v3
+  - accounts/fireworks/models/qwen2p5-72b-instruct
+
+embeddings:
+  - accounts/fireworks/models/nomic-embed-text-v1.5
+
+vision:
+  - accounts/fireworks/models/llama-v3p2-90b-vision-instruct

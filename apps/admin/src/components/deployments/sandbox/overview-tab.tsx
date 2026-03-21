@@ -89,10 +89,17 @@ export function OverviewTab() {
 
     if (!overview) {
         return (
-            <div className="flex-1 flex flex-col items-center justify-center text-white/50 gap-2">
-                <Iconify.Icon icon="heroicons:cube-transparent" className="size-12 text-white/30" />
-                <p>Sandbox feature is not available</p>
-                <p className="text-sm text-white/30">Docker or Firecracker backend is required</p>
+            <div className="flex-1 flex flex-col items-center justify-center pb-24">
+                <div className="relative mb-6">
+                    <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                        <Iconify.Icon icon="heroicons:cube-transparent" className="size-8 text-brand-secondary-400" />
+                    </div>
+                </div>
+                <h3 className="text-base font-medium text-white mb-2">Sandbox not available</h3>
+                <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                    Docker or Firecracker backend is required to use sandboxes.
+                </p>
             </div>
         )
     }

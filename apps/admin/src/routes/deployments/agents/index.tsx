@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useSessions } from '@/hooks/deployments/use-agents'
 import { AgentList, AgentFormDialog, SessionsList, HitlReviewQueue } from '@/components/deployments/agents'
 import { Loader } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import type { AgentDefinition } from '@/server/agents'
 import { z } from 'zod'
@@ -99,8 +100,17 @@ function SessionsTab() {
 
     if (sessions.length === 0) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/50">
-                No sessions yet. Sessions are created when agents are run via the API or chat.
+            <div className="flex-1 flex flex-col items-center justify-center pb-24">
+                <div className="relative mb-6">
+                    <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                        <Iconify.Icon icon="heroicons:chat-bubble-left-right" className="size-8 text-brand-secondary-400" />
+                    </div>
+                </div>
+                <h3 className="text-base font-medium text-white mb-2">No sessions yet</h3>
+                <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                    Sessions are created when agents are run via the API or chat.
+                </p>
             </div>
         )
     }

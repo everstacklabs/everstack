@@ -223,9 +223,17 @@ export function PortsTab() {
             {/* Content */}
             <div className="flex-1 overflow-y-auto">
                 {!sessionId ? (
-                    <div className="flex flex-col items-center justify-center h-full text-white/30 gap-2">
-                        <Iconify.Icon icon="heroicons:globe-alt" className="size-10 text-white/20" />
-                        <p>Select a running session to manage ports</p>
+                    <div className="flex flex-col items-center justify-center h-full pb-16">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon icon="heroicons:globe-alt" className="size-8 text-brand-secondary-400" />
+                            </div>
+                        </div>
+                        <h3 className="text-base font-medium text-white mb-2">No session selected</h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                            Select a running session to manage ports.
+                        </p>
                     </div>
                 ) : isLoading ? (
                     <div className="flex-1 flex items-center justify-center h-full">
@@ -272,10 +280,17 @@ export function PortsTab() {
                         {/* Exposed Ports Table */}
                         {!ports || ports.length === 0 ? (
                             unexposedDetected.length === 0 && (
-                                <div className="flex flex-col items-center justify-center py-16 text-white/30 gap-2">
-                                    <Iconify.Icon icon="heroicons:globe-alt" className="size-10 text-white/20" />
-                                    <p>No exposed ports</p>
-                                    <p className="text-sm text-white/20">Click &quot;Expose Port&quot; to make a port publicly accessible</p>
+                                <div className="flex flex-col items-center justify-center py-12">
+                                    <div className="relative mb-6">
+                                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                            <Iconify.Icon icon="heroicons:globe-alt" className="size-8 text-brand-secondary-400" />
+                                        </div>
+                                    </div>
+                                    <h3 className="text-base font-medium text-white mb-2">No exposed ports</h3>
+                                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                                        Click &quot;Expose Port&quot; to make a port publicly accessible.
+                                    </p>
                                 </div>
                             )
                         ) : (

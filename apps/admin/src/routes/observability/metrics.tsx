@@ -6,6 +6,7 @@ import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import {
   useMetricsDashboard,
   useMetricsTimeSeries,
+  useMetricsGroupedTimeSeries,
   useMetricsDimensionOptions,
   type MetricsFilterOptions,
 } from '@/hooks/observability/use-metrics'
@@ -18,6 +19,10 @@ import {
   Hash,
   Box,
   Cloud,
+  Gauge,
+  TrendingUp,
+  Zap,
+  Coins,
 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
@@ -49,6 +54,7 @@ const {
   AreaChart,
   Area,
   Bar,
+  BarChart,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -93,7 +99,10 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   anthropic: 'Anthropic',
   google: 'Google',
   azure: 'Azure',
+  'azure-openai': 'Azure OpenAI',
   aws: 'AWS',
+  'aws-bedrock': 'AWS Bedrock',
+  'vertex-ai': 'Vertex AI',
   cohere: 'Cohere',
   mistral: 'Mistral',
   deepseek: 'DeepSeek',
@@ -103,10 +112,16 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   qwen: 'Qwen',
   minimax: 'MiniMax',
   moonshot: 'Moonshot',
+  groq: 'Groq',
+  together: 'Together AI',
+  fireworks: 'Fireworks AI',
 }
 
 function formatProviderName(name: string): string {
-  return PROVIDER_DISPLAY_NAMES[name.toLowerCase()] ?? name.charAt(0).toUpperCase() + name.slice(1)
+  return (
+    PROVIDER_DISPLAY_NAMES[name.toLowerCase()] ??
+    name.charAt(0).toUpperCase() + name.slice(1)
+  )
 }
 
 function ProviderOptionLabel({ name }: { name: string }) {
@@ -120,6 +135,304 @@ function ProviderOptionLabel({ name }: { name: string }) {
       )}
       {formatProviderName(name)}
     </span>
+  )
+}
+
+// ─── Color palette for grouped/multi-series charts ──────────────────────────
+const SERIES_COLORS = [
+  '#8b5cf6', // brand-secondary-500
+  '#06b6d4', // cyan-500
+  '#3b82f6', // blue-500
+  '#10b981', // emerald-500
+  '#f59e0b', // amber-500
+  '#a78bfa', // brand-secondary-400
+  '#7c3aed', // brand-secondary-600
+  '#c4b5fd', // brand-secondary-300
+]
+
+type GroupedSeriesBucket = { timestamp: number } & Record<string, number>
+
+function groupedSeriesToChartData(
+  series: Array<{
+    metricName?: string
+    buckets?: Array<{ timestamp?: ProtoTimestamp; value?: number }>
+  }>,
+): { data: GroupedSeriesBucket[]; keys: string[] } {
+  const keys: string[] = []
+  const timeMap = new Map<number, Record<string, number>>()
+
+  for (const s of series) {
+    const key = s.metricName || 'unknown'
+    keys.push(key)
+    for (const b of s.buckets ?? []) {
+      const ts = new Date(tsToISO(b.timestamp)).getTime()
+      const entry = timeMap.get(ts) ?? {}
+      entry[key] = b.value ?? 0
+      timeMap.set(ts, entry)
+    }
+  }
+
+  const data = Array.from(timeMap.entries())
+    .map(([timestamp, vals]) => ({ timestamp, ...vals }) as GroupedSeriesBucket)
+    .sort((a, b) => a.timestamp - b.timestamp)
+
+  return { data, keys: keys.sort() }
+}
+
+/** Derive input/output token time series from total_tokens using the dashboard ratio as fallback */
+function deriveTokenSplit(
+  findSeries: (name: string) => Array<{ timestamp: number; value: number }>,
+  dashboard: any,
+): {
+  inputTokens: Array<{ timestamp: number; value: number }>
+  outputTokens: Array<{ timestamp: number; value: number }>
+} {
+  const directInput = findSeries('input_tokens')
+  const directOutput = findSeries('output_tokens')
+
+  // If the backend returns dedicated input/output series, use them
+  if (directInput.length > 0 || directOutput.length > 0) {
+    return { inputTokens: directInput, outputTokens: directOutput }
+  }
+
+  // Fallback: split total_tokens using the dashboard's input/output ratio
+  const totalTokensSeries = findSeries('total_tokens')
+  const totalInput = Number(dashboard?.totalInputTokens ?? 0)
+  const totalOutput = Number(dashboard?.totalOutputTokens ?? 0)
+  const total = totalInput + totalOutput
+
+  if (total === 0 || totalTokensSeries.length === 0) {
+    return { inputTokens: [], outputTokens: [] }
+  }
+
+  const inputRatio = totalInput / total
+  const outputRatio = totalOutput / total
+
+  return {
+    inputTokens: totalTokensSeries.map((d) => ({
+      timestamp: d.timestamp,
+      value: d.value * inputRatio,
+    })),
+    outputTokens: totalTokensSeries.map((d) => ({
+      timestamp: d.timestamp,
+      value: d.value * outputRatio,
+    })),
+  }
+}
+
+function deriveDivisionSeries(
+  numerator: Array<{ timestamp: number; value: number }>,
+  denominator: Array<{ timestamp: number; value: number }>,
+): Array<{ timestamp: number; value: number }> {
+  const denomMap = new Map(denominator.map((d) => [d.timestamp, d.value]))
+  return numerator
+    .map((n) => {
+      const d = denomMap.get(n.timestamp) ?? 0
+      return { timestamp: n.timestamp, value: d > 0 ? n.value / d : 0 }
+    })
+    .sort((a, b) => a.timestamp - b.timestamp)
+}
+
+function GroupedChart({
+  title,
+  series,
+  timeFmt,
+  variant = 'stacked-bar',
+  height = 240,
+  yFormatter,
+  tooltipFormatter,
+}: {
+  title: string
+  series: Array<{
+    metricName?: string
+    buckets?: Array<{ timestamp?: ProtoTimestamp; value?: number }>
+  }>
+  timeFmt: string
+  variant?: 'stacked-bar' | 'stacked-area' | 'multi-line'
+  height?: number
+  yFormatter?: (v: number) => string
+  tooltipFormatter?: (v: number) => string
+}) {
+  const { data, keys } = useMemo(
+    () => groupedSeriesToChartData(series),
+    [series],
+  )
+  const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(new Set())
+
+  const handleLegendClick = (entry: any) => {
+    const key = (entry.dataKey ?? entry.value) as string
+    setHiddenKeys((prev) => {
+      const next = new Set(prev)
+      next.has(key) ? next.delete(key) : next.add(key)
+      return next
+    })
+  }
+
+  const fmtY =
+    yFormatter ??
+    ((v: number) =>
+      v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(Math.round(v)))
+  const fmtTip = tooltipFormatter ?? ((v: number) => formatNumber(v))
+
+  if (data.length === 0) {
+    return (
+      <Card className="border-brand-main-600 bg-brand-main-900/50">
+        <CardHeader className="!pb-2">
+          <CardTitle className="text-white text-sm font-medium">
+            {title}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="!pt-0 !pb-2">
+          <div
+            className="flex items-center justify-center text-white/20 text-xs"
+            style={{ height }}
+          >
+            No data
+          </div>
+        </CardContent>
+      </Card>
+    )
+  }
+
+  const renderSeries = () =>
+    keys.map((key, i) => {
+      const color = SERIES_COLORS[i % SERIES_COLORS.length]
+      const hidden = hiddenKeys.has(key)
+      if (variant === 'stacked-bar') {
+        return (
+          <Bar
+            key={key}
+            dataKey={key}
+            stackId="a"
+            fill={color}
+            hide={hidden}
+            name={key}
+          />
+        )
+      }
+      if (variant === 'stacked-area') {
+        return (
+          <Area
+            key={key}
+            type="monotone"
+            dataKey={key}
+            stackId="a"
+            stroke={color}
+            fill={color}
+            fillOpacity={0.3}
+            strokeWidth={1.5}
+            hide={hidden}
+            name={key}
+          />
+        )
+      }
+      // multi-line
+      return (
+        <Line
+          key={key}
+          type="monotone"
+          dataKey={key}
+          stroke={color}
+          strokeWidth={2}
+          dot={false}
+          hide={hidden}
+          name={key}
+        />
+      )
+    })
+
+  const ChartComponent =
+    variant === 'stacked-bar'
+      ? BarChart
+      : variant === 'stacked-area'
+        ? AreaChart
+        : ComposedChart
+
+  return (
+    <Card className="border-brand-main-600 bg-brand-main-900/50">
+      <CardHeader className="!pb-2">
+        <CardTitle className="text-white text-sm font-medium">
+          {title}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="!pt-0 !pb-2">
+        <ResponsiveContainer width="100%" height={height}>
+          <ChartComponent
+            data={data}
+            margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+          >
+            <CartesianGrid
+              strokeDasharray="3 3"
+              stroke="rgba(255,255,255,0.06)"
+            />
+            <XAxis
+              dataKey="timestamp"
+              stroke="rgba(255,255,255,0.4)"
+              fontSize={11}
+              tickLine={false}
+              axisLine={{ stroke: 'rgba(255,255,255,0.1)' }}
+              tickFormatter={(value) => dayjs(value).format(timeFmt)}
+            />
+            <YAxis
+              stroke="rgba(255,255,255,0.4)"
+              fontSize={11}
+              tickLine={false}
+              axisLine={false}
+              tickFormatter={fmtY}
+            />
+            <Tooltip
+              content={({ active, payload, label }) => {
+                if (!active || !payload?.length) return null
+                return (
+                  <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/95 backdrop-blur-sm p-3 shadow-lg">
+                    <div className="font-medium text-white text-xs mb-2">
+                      {dayjs(label).format('MMM D, YYYY HH:mm')}
+                    </div>
+                    <div className="space-y-1">
+                      {payload
+                        .filter((p: any) => !hiddenKeys.has(p.dataKey))
+                        .map((item: any, idx: number) => (
+                          <div
+                            key={idx}
+                            className="flex items-center justify-between gap-4"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <div
+                                className="h-2 w-2 rounded-full"
+                                style={{
+                                  backgroundColor: item.color || item.stroke,
+                                }}
+                              />
+                              <span className="text-white/60 text-xs">
+                                {item.name}
+                              </span>
+                            </div>
+                            <span className="text-white text-xs font-mono">
+                              {fmtTip(item.value as number)}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )
+              }}
+            />
+            <Legend
+              wrapperStyle={{ paddingTop: '8px' }}
+              onClick={handleLegendClick}
+              formatter={(value, entry: any) => (
+                <span
+                  className={`text-xs cursor-pointer select-none ${hiddenKeys.has(entry.dataKey) ? 'text-white/30 line-through' : 'text-white/70'}`}
+                >
+                  {value}
+                </span>
+              )}
+            />
+            {renderSeries()}
+          </ChartComponent>
+        </ResponsiveContainer>
+      </CardContent>
+    </Card>
   )
 }
 
@@ -171,12 +484,12 @@ function MetricsDashboardPageContent() {
       provider: provider !== 'all' ? provider : undefined,
       interval:
         rangeMs <= 6 * 60 * 60 * 1000
-          ? '5m'
+          ? 'hour'
           : rangeMs <= 24 * 60 * 60 * 1000
-            ? '1h'
+            ? 'hour'
             : rangeMs <= 7 * 24 * 60 * 60 * 1000
-              ? '6h'
-              : '1d',
+              ? '6hour'
+              : 'day',
     } satisfies MetricsFilterOptions
   }, [timeRange, model, provider])
 
@@ -260,13 +573,21 @@ function MetricsDashboardPageContent() {
   // Auto-reset stale selections when the available options change
   // e.g. selecting a provider that doesn't serve the currently selected model
   useEffect(() => {
-    if (model !== 'all' && modelOptions.length > 0 && !modelOptions.includes(model)) {
+    if (
+      model !== 'all' &&
+      modelOptions.length > 0 &&
+      !modelOptions.includes(model)
+    ) {
       setModel('all')
     }
   }, [model, modelOptions])
 
   useEffect(() => {
-    if (provider !== 'all' && providerOptions.length > 0 && !providerOptions.includes(provider)) {
+    if (
+      provider !== 'all' &&
+      providerOptions.length > 0 &&
+      !providerOptions.includes(provider)
+    ) {
       setProvider('all')
     }
   }, [provider, providerOptions])
@@ -391,6 +712,7 @@ function MetricsDashboardPageContent() {
             timeRange={timeRange}
             findSeries={findSeries}
             dashboard={dashboard}
+            filters={filters}
           />
         )}
         {activeTab === 'performance' && (
@@ -399,6 +721,7 @@ function MetricsDashboardPageContent() {
             timeRange={timeRange}
             findSeries={findSeries}
             dashboard={dashboard}
+            filters={filters}
           />
         )}
         {activeTab === 'costs' && (
@@ -407,6 +730,7 @@ function MetricsDashboardPageContent() {
             timeRange={timeRange}
             findSeries={findSeries}
             dashboard={dashboard}
+            filters={filters}
           />
         )}
       </div>
@@ -455,7 +779,7 @@ function OverviewTab({
 
   return (
     <div className="p-3 space-y-3">
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2">
+      <div className="grid grid-cols-3 lg:grid-cols-5 gap-2">
         <MetricCard
           icon={<Activity className="h-4 w-4" />}
           label="Requests"
@@ -484,6 +808,18 @@ function OverviewTab({
           icon={<Hash className="h-4 w-4" />}
           label="Tokens"
           value={formatNumber(Number(dashboard?.totalTokens ?? 0))}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Hash className="h-4 w-4" />}
+          label="Input Tokens"
+          value={formatNumber(Number(dashboard?.totalInputTokens ?? 0))}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Hash className="h-4 w-4" />}
+          label="Output Tokens"
+          value={formatNumber(Number(dashboard?.totalOutputTokens ?? 0))}
           isLoading={isLoading}
         />
         <MetricCard
@@ -610,7 +946,9 @@ function OverviewTab({
           data={findSeries('total_tokens')}
           color="#8b5cf6"
           timeFmt={timeFmt}
-          yFormatter={(v) => (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v))}
+          yFormatter={(v) =>
+            v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
+          }
           tooltipFormatter={(v) => formatNumber(v)}
           summary={formatNumber(Number(dashboard?.totalTokens ?? 0))}
           summaryLabel="total"
@@ -626,6 +964,46 @@ function OverviewTab({
           summaryLabel="avg"
         />
       </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+        <MetricChartCard
+          title="Cost per Request"
+          data={deriveDivisionSeries(
+            findSeries('total_cost'),
+            findSeries('request_count'),
+          )}
+          color="#10b981"
+          timeFmt={timeFmt}
+          yFormatter={(v) => `$${v.toFixed(3)}`}
+          tooltipFormatter={(v) => `$${v.toFixed(4)}`}
+          summary={`$${(Number(dashboard?.totalRequests ?? 0) > 0 ? (dashboard?.totalCost ?? 0) / Number(dashboard?.totalRequests ?? 1) : 0).toFixed(4)}`}
+          summaryLabel="avg"
+        />
+        <MetricChartCard
+          title="Input Tokens"
+          data={deriveTokenSplit(findSeries, dashboard).inputTokens}
+          color="#7c3aed"
+          timeFmt={timeFmt}
+          yFormatter={(v) =>
+            v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
+          }
+          tooltipFormatter={(v) => formatNumber(v)}
+          summary={formatNumber(Number(dashboard?.totalInputTokens ?? 0))}
+          summaryLabel="total"
+        />
+        <MetricChartCard
+          title="Output Tokens"
+          data={deriveTokenSplit(findSeries, dashboard).outputTokens}
+          color="#a78bfa"
+          timeFmt={timeFmt}
+          yFormatter={(v) =>
+            v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
+          }
+          tooltipFormatter={(v) => formatNumber(v)}
+          summary={formatNumber(Number(dashboard?.totalOutputTokens ?? 0))}
+          summaryLabel="total"
+        />
+      </div>
     </div>
   )
 }
@@ -635,11 +1013,13 @@ function RequestsTab({
   timeRange,
   findSeries,
   dashboard,
+  filters,
 }: {
   isLoading: boolean
   timeRange: string
   findSeries: (name: string) => Array<{ timestamp: number; value: number }>
   dashboard?: any
+  filters: MetricsFilterOptions
 }) {
   const requestData = findSeries('request_count')
   const rangeMinutesMap: Record<string, number> = {
@@ -654,27 +1034,39 @@ function RequestsTab({
   }
   const rangeMinutes = rangeMinutesMap[timeRange] ?? 1440
 
+  const { data: requestsByProvider } = useMetricsGroupedTimeSeries(
+    filters,
+    'request_count',
+    'provider',
+  )
+  const errorRateData = findSeries('error_rate')
+
+  const timeFmt =
+    timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
+      ? 'HH:mm'
+      : 'MMM D'
+
   return (
     <div className="p-3 space-y-3">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-        <StatCard
+        <MetricCard
+          icon={<Activity className="h-4 w-4" />}
           label="Total Requests"
           value={formatNumber(Number(dashboard?.totalRequests ?? 0))}
-          subtext="All time in selected range"
           isLoading={isLoading}
         />
-        <StatCard
+        <MetricCard
+          icon={<Gauge className="h-4 w-4" />}
           label="Requests/min"
           value={formatNumber(
             Number(dashboard?.totalRequests ?? 0) / rangeMinutes,
           )}
-          subtext="Average rate"
           isLoading={isLoading}
         />
-        <StatCard
+        <MetricCard
+          icon={<TrendingUp className="h-4 w-4" />}
           label="Peak Requests"
           value={formatNumber(Math.max(...requestData.map((d) => d.value), 0))}
-          subtext="Highest in selected range"
           isLoading={isLoading}
         />
       </div>
@@ -685,7 +1077,7 @@ function RequestsTab({
             Request Volume
           </CardTitle>
         </CardHeader>
-        <CardContent className="!pt-0">
+        <CardContent className="!pt-0 !pb-2">
           <ResponsiveContainer width="100%" height={240}>
             <AreaChart
               data={requestData}
@@ -699,8 +1091,8 @@ function RequestsTab({
                   x2="0"
                   y2="1"
                 >
-                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
-                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                  <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid
@@ -712,15 +1104,7 @@ function RequestsTab({
                 stroke="rgba(255,255,255,0.4)"
                 fontSize={11}
                 tickLine={false}
-                tickFormatter={(value) =>
-                  dayjs(value).format(
-                    timeRange === '15m' ||
-                      timeRange === '1h' ||
-                      timeRange === '24h'
-                      ? 'HH:mm'
-                      : 'MMM D',
-                  )
-                }
+                tickFormatter={(value) => dayjs(value).format(timeFmt)}
               />
               <YAxis
                 stroke="rgba(255,255,255,0.4)"
@@ -735,7 +1119,7 @@ function RequestsTab({
               <Area
                 type="monotone"
                 dataKey="value"
-                stroke="#3b82f6"
+                stroke="#8b5cf6"
                 fill="url(#colorRequestVolume)"
                 strokeWidth={2}
                 name="Requests"
@@ -744,6 +1128,27 @@ function RequestsTab({
           </ResponsiveContainer>
         </CardContent>
       </Card>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        <GroupedChart
+          title="Request Volume by Provider"
+          series={requestsByProvider?.series ?? []}
+          timeFmt={timeFmt}
+          variant="stacked-bar"
+          height={240}
+        />
+        <MetricChartCard
+          title="Error Rate Over Time"
+          data={errorRateData}
+          color="#ef4444"
+          timeFmt={timeFmt}
+          yFormatter={(v) => `${(v * 100).toFixed(1)}%`}
+          tooltipFormatter={(v) => `${(v * 100).toFixed(2)}%`}
+          summary={`${((dashboard?.errorRate ?? 0) * 100).toFixed(1)}%`}
+          summaryLabel="avg"
+          height={240}
+        />
+      </div>
     </div>
   )
 }
@@ -753,33 +1158,55 @@ function PerformanceTab({
   timeRange,
   findSeries,
   dashboard,
+  filters,
 }: {
   isLoading: boolean
   timeRange: string
   findSeries: (name: string) => Array<{ timestamp: number; value: number }>
   dashboard?: any
+  filters: MetricsFilterOptions
 }) {
   const latencyData = findSeries('avg_latency_ms')
+  const minLatency =
+    latencyData.length > 0 ? Math.min(...latencyData.map((d) => d.value)) : 0
+  const maxLatency =
+    latencyData.length > 0 ? Math.max(...latencyData.map((d) => d.value)) : 0
+
+  const { data: latencyByProvider } = useMetricsGroupedTimeSeries(
+    filters,
+    'avg_latency_ms',
+    'provider',
+  )
+  const { data: latencyByModel } = useMetricsGroupedTimeSeries(
+    filters,
+    'avg_latency_ms',
+    'model',
+  )
+
+  const timeFmt =
+    timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
+      ? 'HH:mm'
+      : 'MMM D'
 
   return (
     <div className="p-3 space-y-3">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-        <StatCard
-          label="Average Latency"
+        <MetricCard
+          icon={<Clock className="h-4 w-4" />}
+          label="Avg Latency"
           value={formatLatency(dashboard?.avgLatencyMs ?? 0)}
-          subtext="Mean response time"
           isLoading={isLoading}
         />
-        <StatCard
-          label="P95 Latency"
-          value={formatLatency((dashboard?.avgLatencyMs ?? 0) * 1.5)}
-          subtext="95th percentile"
+        <MetricCard
+          icon={<Zap className="h-4 w-4" />}
+          label="Min Latency"
+          value={formatLatency(minLatency)}
           isLoading={isLoading}
         />
-        <StatCard
-          label="P99 Latency"
-          value={formatLatency((dashboard?.avgLatencyMs ?? 0) * 2)}
-          subtext="99th percentile (est.)"
+        <MetricCard
+          icon={<AlertTriangle className="h-4 w-4" />}
+          label="Max Latency"
+          value={formatLatency(maxLatency)}
           isLoading={isLoading}
         />
       </div>
@@ -790,7 +1217,7 @@ function PerformanceTab({
             Latency Over Time
           </CardTitle>
         </CardHeader>
-        <CardContent className="!pt-0">
+        <CardContent className="!pt-0 !pb-2">
           <ResponsiveContainer width="100%" height={240}>
             <ComposedChart
               data={latencyData}
@@ -805,15 +1232,7 @@ function PerformanceTab({
                 stroke="rgba(255,255,255,0.4)"
                 fontSize={11}
                 tickLine={false}
-                tickFormatter={(value) =>
-                  dayjs(value).format(
-                    timeRange === '15m' ||
-                      timeRange === '1h' ||
-                      timeRange === '24h'
-                      ? 'HH:mm'
-                      : 'MMM D',
-                  )
-                }
+                tickFormatter={(value) => dayjs(value).format(timeFmt)}
               />
               <YAxis
                 stroke="rgba(255,255,255,0.4)"
@@ -825,14 +1244,14 @@ function PerformanceTab({
               <Tooltip content={<CustomTooltip />} />
               <Bar
                 dataKey="value"
-                fill="#f59e0b"
+                fill="#a78bfa"
                 radius={[2, 2, 0, 0]}
                 name="Latency"
               />
               <Line
                 type="monotone"
                 dataKey="value"
-                stroke="#f59e0b"
+                stroke="#8b5cf6"
                 strokeWidth={2}
                 dot={false}
                 name="Trend"
@@ -841,6 +1260,27 @@ function PerformanceTab({
           </ResponsiveContainer>
         </CardContent>
       </Card>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        <GroupedChart
+          title="Latency by Provider"
+          series={latencyByProvider?.series ?? []}
+          timeFmt={timeFmt}
+          variant="multi-line"
+          height={240}
+          yFormatter={(v) => `${v.toFixed(0)}ms`}
+          tooltipFormatter={(v) => formatLatency(v)}
+        />
+        <GroupedChart
+          title="Latency by Model"
+          series={latencyByModel?.series ?? []}
+          timeFmt={timeFmt}
+          variant="multi-line"
+          height={240}
+          yFormatter={(v) => `${v.toFixed(0)}ms`}
+          tooltipFormatter={(v) => formatLatency(v)}
+        />
+      </div>
     </div>
   )
 }
@@ -850,34 +1290,98 @@ function CostsTab({
   timeRange,
   findSeries,
   dashboard,
+  filters,
 }: {
   isLoading: boolean
   timeRange: string
   findSeries: (name: string) => Array<{ timestamp: number; value: number }>
   dashboard?: any
+  filters: MetricsFilterOptions
 }) {
   const costData = findSeries('total_cost')
+  const totalRequests = Number(dashboard?.totalRequests ?? 0)
+  const costPerRequest =
+    totalRequests > 0 ? (dashboard?.totalCost ?? 0) / totalRequests : 0
+
+  const { data: costByProvider } = useMetricsGroupedTimeSeries(
+    filters,
+    'total_cost',
+    'provider',
+  )
+
+  const { inputTokens: inputTokenData, outputTokens: outputTokenData } =
+    deriveTokenSplit(findSeries, dashboard)
+  const tokenSplitData = useMemo(() => {
+    const timeMap = new Map<
+      number,
+      { timestamp: number; input_tokens: number; output_tokens: number }
+    >()
+    for (const d of inputTokenData) {
+      timeMap.set(d.timestamp, {
+        timestamp: d.timestamp,
+        input_tokens: d.value,
+        output_tokens: 0,
+      })
+    }
+    for (const d of outputTokenData) {
+      const entry = timeMap.get(d.timestamp)
+      if (entry) {
+        entry.output_tokens = d.value
+      } else {
+        timeMap.set(d.timestamp, {
+          timestamp: d.timestamp,
+          input_tokens: 0,
+          output_tokens: d.value,
+        })
+      }
+    }
+    return Array.from(timeMap.values()).sort(
+      (a, b) => a.timestamp - b.timestamp,
+    )
+  }, [inputTokenData, outputTokenData])
+
+  const timeFmt =
+    timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
+      ? 'HH:mm'
+      : 'MMM D'
 
   return (
     <div className="p-3 space-y-3">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-        <StatCard
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
+        <MetricCard
+          icon={<DollarSign className="h-4 w-4" />}
           label="Total Cost"
           value={formatCost(dashboard?.totalCost ?? 0)}
-          subtext="All time in selected range"
           isLoading={isLoading}
-          highlight
         />
-        <StatCard
+        <MetricCard
+          icon={<Hash className="h-4 w-4" />}
           label="Total Tokens"
           value={formatNumber(Number(dashboard?.totalTokens ?? 0))}
-          subtext="Input + Output tokens"
           isLoading={isLoading}
         />
-        <StatCard
-          label="Cost per 1K Tokens"
-          value={`$${((dashboard?.totalCost ?? 0) / (Number(dashboard?.totalTokens ?? 1) / 1000)).toFixed(2)}`}
-          subtext="Average cost efficiency"
+        <MetricCard
+          icon={<Coins className="h-4 w-4" />}
+          label="Cost/1K Tokens"
+          value={`$${(Number(dashboard?.totalTokens ?? 0) > 0 ? (dashboard?.totalCost ?? 0) / (Number(dashboard?.totalTokens) / 1000) : 0).toFixed(2)}`}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Hash className="h-4 w-4" />}
+          label="Input Tokens"
+          value={formatNumber(Number(dashboard?.totalInputTokens ?? 0))}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Hash className="h-4 w-4" />}
+          label="Output Tokens"
+          value={formatNumber(Number(dashboard?.totalOutputTokens ?? 0))}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Coins className="h-4 w-4" />}
+          label="Cost/Request"
+          value={`$${costPerRequest.toFixed(4)}`}
           isLoading={isLoading}
         />
       </div>
@@ -888,16 +1392,16 @@ function CostsTab({
             Cost Over Time
           </CardTitle>
         </CardHeader>
-        <CardContent className="pt-0">
-          <ResponsiveContainer width="100%" height={340}>
+        <CardContent className="!pt-0 !pb-2">
+          <ResponsiveContainer width="100%" height={240}>
             <AreaChart
               data={costData}
               margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
             >
               <defs>
                 <linearGradient id="colorCostArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
-                  <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                  <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid
@@ -909,15 +1413,7 @@ function CostsTab({
                 stroke="rgba(255,255,255,0.4)"
                 fontSize={11}
                 tickLine={false}
-                tickFormatter={(value) =>
-                  dayjs(value).format(
-                    timeRange === '15m' ||
-                      timeRange === '1h' ||
-                      timeRange === '24h'
-                      ? 'HH:mm'
-                      : 'MMM D',
-                  )
-                }
+                tickFormatter={(value) => dayjs(value).format(timeFmt)}
               />
               <YAxis
                 stroke="rgba(255,255,255,0.4)"
@@ -930,7 +1426,7 @@ function CostsTab({
               <Area
                 type="monotone"
                 dataKey="value"
-                stroke="#10b981"
+                stroke="#8b5cf6"
                 fill="url(#colorCostArea)"
                 strokeWidth={2}
                 name="Cost"
@@ -939,43 +1435,108 @@ function CostsTab({
           </ResponsiveContainer>
         </CardContent>
       </Card>
-    </div>
-  )
-}
 
-function StatCard({
-  label,
-  value,
-  subtext,
-  isLoading,
-  highlight,
-}: {
-  label: string
-  value: string
-  subtext: string
-  isLoading?: boolean
-  highlight?: boolean
-}) {
-  return (
-    <Card
-      className={`border-brand-main-600 bg-brand-main-900/50 ${highlight ? 'ring-1 ring-emerald-500/30' : ''}`}
-    >
-      <CardContent className="!py-2.5 !px-3">
-        <div className="text-[10px] text-white/45 uppercase tracking-wide">
-          {label}
-        </div>
-        {isLoading ? (
-          <div className="h-6 w-20 bg-brand-main-800/60 rounded animate-pulse mt-1" />
-        ) : (
-          <div
-            className={`text-lg font-semibold mt-0.5 ${highlight ? 'text-emerald-400' : 'text-white'}`}
-          >
-            {value}
-          </div>
-        )}
-        <div className="text-[10px] text-white/40 mt-0.5">{subtext}</div>
-      </CardContent>
-    </Card>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        <GroupedChart
+          title="Cost by Provider"
+          series={costByProvider?.series ?? []}
+          timeFmt={timeFmt}
+          variant="stacked-area"
+          height={240}
+          yFormatter={(v) => `$${v.toFixed(2)}`}
+          tooltipFormatter={(v) => formatCost(v)}
+        />
+        <Card className="border-brand-main-600 bg-brand-main-900/50">
+          <CardHeader className="!pb-2">
+            <CardTitle className="text-white text-sm font-medium">
+              Token Usage Over Time
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="!pt-0 !pb-2">
+            {tokenSplitData.length === 0 ? (
+              <div className="flex items-center justify-center h-[240px] text-white/20 text-xs">
+                No data
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={240}>
+                <AreaChart
+                  data={tokenSplitData}
+                  margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient
+                      id="colorInputTokens"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop offset="5%" stopColor="#7c3aed" stopOpacity={0.4} />
+                      <stop offset="95%" stopColor="#7c3aed" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient
+                      id="colorOutputTokens"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop offset="5%" stopColor="#a78bfa" stopOpacity={0.4} />
+                      <stop offset="95%" stopColor="#a78bfa" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="rgba(255,255,255,0.06)"
+                  />
+                  <XAxis
+                    dataKey="timestamp"
+                    stroke="rgba(255,255,255,0.4)"
+                    fontSize={11}
+                    tickLine={false}
+                    tickFormatter={(value) => dayjs(value).format(timeFmt)}
+                  />
+                  <YAxis
+                    stroke="rgba(255,255,255,0.4)"
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(v) =>
+                      v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
+                    }
+                  />
+                  <Tooltip content={<CustomTooltip />} />
+                  <Legend
+                    wrapperStyle={{ paddingTop: '8px' }}
+                    formatter={(value) => (
+                      <span className="text-xs text-white/70">{value}</span>
+                    )}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="input_tokens"
+                    stackId="tokens"
+                    stroke="#7c3aed"
+                    fill="url(#colorInputTokens)"
+                    strokeWidth={1.5}
+                    name="Input Tokens"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="output_tokens"
+                    stackId="tokens"
+                    stroke="#a78bfa"
+                    fill="url(#colorOutputTokens)"
+                    strokeWidth={1.5}
+                    name="Output Tokens"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </div>
   )
 }
 
@@ -1007,9 +1568,7 @@ function MetricCard({
           {isLoading ? (
             <div className="h-4 w-10 bg-brand-main-800/60 rounded animate-pulse" />
           ) : (
-            <div className="text-sm font-semibold text-white">
-              {value}
-            </div>
+            <div className="text-sm font-semibold text-white">{value}</div>
           )}
         </div>
       </CardContent>
@@ -1026,6 +1585,7 @@ function MetricChartCard({
   tooltipFormatter,
   summary,
   summaryLabel,
+  height = 140,
 }: {
   title: string
   data: Array<{ timestamp: number; value: number }>
@@ -1035,6 +1595,7 @@ function MetricChartCard({
   tooltipFormatter: (v: number) => string
   summary: string
   summaryLabel: string
+  height?: number
 }) {
   const gradientId = `gradient-${title.replace(/\s+/g, '-')}`
 

@@ -2381,8 +2381,8 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		"enable_web_search_toggle", enableWebSearch,
 	).Debug("agents: synthetic tool config")
 
-	// Create interceptor if spawn, sandbox, memory, web search, or triggers are available
-	if spawnConfig.Enabled || forkConfig.Enabled || (sandboxConfig.Enabled && s.sandboxMgr != nil) || hasMemory || enableWebSearch || s.triggerStore != nil {
+	// Always create interceptor — at minimum, create_workflow is always registered.
+	{
 		interceptor := agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
 
 		// Register spawn handler
@@ -2545,6 +2545,13 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				Store: s.triggerStore, TenantID: tenantID, AgentID: agent.ID,
 			})
 		}
+
+		// Register workflow creation tool (always available — every agent can create workflows)
+		interceptor.RegisterAlwaysInclude(&agenttools.CreateWorkflowHandler{
+			TenantID:  tenantID,
+			AgentID:   agent.ID,
+			ServerCtx: s.ctx,
+		})
 
 		// Register storage artifact tools (available when tenant has storage configured)
 		if storageCtx := s.resolveStorageContext(ctx, tenantID, swt.Session.ID); storageCtx != nil {
@@ -3515,9 +3522,8 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
   RESILIENCE: If a browser tool fails, DO NOT give up. Retry the operation. If an element click fails, call browser_observe to refresh elements and try again. If the sandbox is starting up, wait and retry browser_navigate. Complex websites (SPAs, booking sites) require patience — use browser_wait for dynamic content, browser_scroll to find hidden elements, and browser_observe after every page change. NEVER suggest the user visit a URL themselves — you MUST complete the task using your browser tools.`)
 	}
 
-	if len(capabilities) == 0 {
-		return base
-	}
+	// Workflow creation is always available (registered via AlwaysInclude)
+	capabilities = append(capabilities, "- **Workflow creation**: You can create Studio workflows using create_workflow. Compose nodes (start, provider, agent, cache, ifElse, response, etc.) and edges to build automation pipelines. Created workflows appear in Studio for further editing and execution.")
 
 	capBlock := "<capabilities>\nYou have access to the following capabilities:\n" +
 		strings.Join(capabilities, "\n") +

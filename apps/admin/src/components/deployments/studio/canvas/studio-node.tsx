@@ -54,7 +54,7 @@ function ClickableHandle({ nodeId, handleDef, style, children }: {
 
 function StudioNodeComponent({ id, data, selected }: NodeProps<StudioNode>) {
     const nodeData = data as StudioNodeData
-    const meta = NODE_REGISTRY[nodeData.nodeType]
+    const meta = NODE_REGISTRY[nodeData.nodeType] ?? NODE_REGISTRY.start
     const selectNode = useStudioStore((s) => s.selectNode)
 
     // Execution state

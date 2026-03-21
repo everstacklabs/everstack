@@ -1,9 +1,13 @@
-import { useState, useMemo } from 'react'
-import { Terminal, Database, ChevronRight, ChevronDown, Box, ExternalLink, GitBranch, Globe } from 'lucide-react'
+import { useState, useMemo, lazy, Suspense } from 'react'
+import { Terminal, Database, ChevronRight, ChevronDown, Box, ExternalLink, GitBranch, Globe, Workflow } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 
 import { AgentMarkdown } from './agent-markdown'
+
+const WorkflowResultCard = lazy(() =>
+    import('./workflow-result-card').then((m) => ({ default: m.WorkflowResultCard }))
+)
 
 const { Collapsible, CollapsibleContent, CollapsibleTrigger } = ui
 
@@ -30,6 +34,7 @@ export const SANDBOX_TOOL_LABELS: Record<string, string> = {
 const SPAWN_TOOLS = new Set(['spawn_agent'])
 const MEMORY_TOOLS = new Set(['memory_store', 'memory_query', 'memory_search'])
 const WEB_TOOLS = new Set(['web_search', 'web_fetch'])
+const WORKFLOW_TOOLS = new Set(['create_workflow'])
 
 const TOOL_LABELS: Record<string, string> = {
     ...{
@@ -46,6 +51,7 @@ const TOOL_LABELS: Record<string, string> = {
     },
     web_search: 'Web Search',
     web_fetch: 'Web Fetch',
+    create_workflow: 'Create Workflow',
 }
 
 interface ToolCallCardProps {
@@ -667,6 +673,36 @@ function WebFetchResult({ result }: { result: string }) {
     )
 }
 
+/** Render create_workflow arguments: show name and node count */
+function WorkflowArgs({ args }: { args: string }) {
+    const parsed = tryParseJson(args)
+    if (!parsed) return <GenericJson text={args} />
+
+    const name = parsed.name
+    const description = parsed.description
+    const nodeCount = Array.isArray(parsed.nodes) ? parsed.nodes.length : 0
+    const edgeCount = Array.isArray(parsed.edges) ? parsed.edges.length : 0
+
+    return (
+        <div className="space-y-2">
+            {name && (
+                <div className="flex items-start gap-2 rounded bg-violet-500/8 border border-violet-500/15 px-3 py-2">
+                    <Workflow className="w-3.5 h-3.5 text-violet-400/70 shrink-0 mt-0.5" />
+                    <div>
+                        <span className="text-[11px] text-violet-300/90 font-medium">{name}</span>
+                        {description && (
+                            <p className="text-[10px] text-white/35 mt-0.5">{description}</p>
+                        )}
+                    </div>
+                    <span className="ml-auto text-[10px] text-white/30 shrink-0">
+                        {nodeCount} node{nodeCount !== 1 ? 's' : ''}, {edgeCount} edge{edgeCount !== 1 ? 's' : ''}
+                    </span>
+                </div>
+            )}
+        </div>
+    )
+}
+
 /** Generic JSON block used as fallback */
 function GenericJson({ text, label = 'Arguments' }: { text: string; label?: string }) {
     return (
@@ -699,6 +735,7 @@ export function ToolCallCard({
     const isSpawn = SPAWN_TOOLS.has(toolName)
     const isMemory = MEMORY_TOOLS.has(toolName)
     const isWeb = WEB_TOOLS.has(toolName)
+    const isWorkflow = WORKFLOW_TOOLS.has(toolName)
 
     const statusIndicator =
         status === 'running' ? (
@@ -717,7 +754,17 @@ export function ToolCallCard({
         <Database className="w-3 h-3 text-white/25" />
     ) : isWeb ? (
         <Globe className="w-3 h-3 text-blue-400/50" />
+    ) : isWorkflow ? (
+        <Workflow className="w-3 h-3 text-violet-400/50" />
     ) : null
+
+    // Parse workflow result for inline link
+    const workflowMeta = useMemo(() => {
+        if (!isWorkflow || !toolResult) return null
+        const parsed = tryParseJson(toolResult)
+        if (!parsed?.workflow_id) return null
+        return { id: parsed.workflow_id as string, name: (parsed.name ?? 'Workflow') as string }
+    }, [isWorkflow, toolResult])
 
     const formattedArgs = useMemo(() => {
         if (!toolArgs) return null
@@ -760,6 +807,19 @@ export function ToolCallCard({
             {!open && isSandbox && toolResult && (
                 <SandboxPreview result={toolResult} />
             )}
+            {workflowMeta && (
+                <div className="flex items-center gap-2 px-3 py-1.5 bg-violet-500/8 border-t border-violet-500/10 text-[10px]">
+                    <Workflow className="w-3 h-3 text-violet-400/70 shrink-0" />
+                    <span className="text-white/40">{workflowMeta.name}</span>
+                    <Link
+                        to="/deployments/studio/$workflowId"
+                        params={{ workflowId: workflowMeta.id }}
+                        className="ml-auto flex items-center gap-1 text-violet-400/70 hover:text-violet-300 transition-colors"
+                    >
+                        Open in Studio <ExternalLink className="w-2.5 h-2.5" />
+                    </Link>
+                </div>
+            )}
             {isSandbox && sandboxId && (
                 <SandboxBanner
                     sandboxId={sandboxId}
@@ -779,7 +839,8 @@ export function ToolCallCard({
                                 isSpawn ? <SpawnArgs args={toolArgs} /> :
                                     isMemory ? <MemoryArgs args={toolArgs} /> :
                                         isWeb ? (toolName === 'web_search' ? <WebSearchArgs args={toolArgs} /> : <WebFetchArgs args={toolArgs} />) :
-                                            <GenericJson text={formattedArgs!} />
+                                            isWorkflow ? <WorkflowArgs args={toolArgs} /> :
+                                                <GenericJson text={formattedArgs!} />
                     )}
 
                     {/* Result */}
@@ -789,7 +850,12 @@ export function ToolCallCard({
                                 isSpawn ? <SpawnResult result={toolResult} /> :
                                     isMemory ? <MemoryResult result={toolResult} /> :
                                         isWeb ? (toolName === 'web_search' ? <WebSearchResult result={toolResult} /> : <WebFetchResult result={toolResult} />) :
-                                            <GenericJson text={formattedResult!} label="Result" />
+                                            isWorkflow ? (
+                                                <Suspense fallback={<div className="text-[11px] text-white/30">Loading workflow preview...</div>}>
+                                                    <WorkflowResultCard resultJson={toolResult} />
+                                                </Suspense>
+                                            ) :
+                                                <GenericJson text={formattedResult!} label="Result" />
                     )}
                 </div>
             </CollapsibleContent>

@@ -26,22 +26,23 @@ function Vault() {
                         Error loading API keys: {error.message}
                     </div>
                 ) : apiKeys.length === 0 ? (
-                    <div className='flex-1 flex flex-col h-full items-center justify-center text-white/70 gap-4'>
-                        <div className='text-center flex flex-col justify-center items-center space-y-2'>
-                            <span className='bg-brand-secondary-200 rounded-md p-2 inline-block mb-4'>
-                                <Iconify.Icon icon="heroicons:key" className='size-10 text-brand-secondary-700' />
-                            </span>
-                            <h3 className='text-lg font-medium text-white'>No API keys yet</h3>
-                            <p className='text-sm w-2/3 mb-4 text-center text-white/60'>
-                                Use the "Create API Key" button in the top navigation or below to get started
-                            </p>
-                            <Button variant='default' onClick={() => setCreateApiKeyDialogOpen(true)}>
-                                <div className='flex items-center gap-2'>
-                                    <Iconify.Icon icon="heroicons:plus" className='size-4' />
-                                    Create API Key
-                                </div>
-                            </Button>
+                    <div className='flex-1 flex flex-col h-full items-center justify-center pb-24'>
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon icon="heroicons:key" className="size-8 text-brand-secondary-400" />
+                            </div>
                         </div>
+                        <h3 className="text-base font-medium text-white mb-2">No API keys yet</h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed mb-4">
+                            Create API keys to authenticate requests to your agents and services.
+                        </p>
+                        <Button variant='default' onClick={() => setCreateApiKeyDialogOpen(true)}>
+                            <div className='flex items-center gap-2'>
+                                <Iconify.Icon icon="heroicons:plus" className='size-4' />
+                                Create API Key
+                            </div>
+                        </Button>
                     </div>
                 ) : (
                     <ApiKeysTable apiKeys={apiKeys} />
