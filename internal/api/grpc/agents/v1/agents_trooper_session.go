@@ -752,6 +752,7 @@ func (s *Server) buildTrooperLoopInput(
 	}
 
 	// Sandbox handlers — use the trooper's persistent sandbox (session ID = "trp-" + trooperID)
+	var sandboxCtx *agenttools.SandboxSessionContext
 	if s.sandboxMgr != nil {
 		clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
 		s.injectPortExposureDomain(&clampedConfig)
@@ -762,7 +763,7 @@ func (s *Server) buildTrooperLoopInput(
 			browserCfg.Headless = true
 		}
 		clampedConfig.BrowserSidecar = browserCfg.ToSidecarConfig()
-		sandboxCtx := &agenttools.SandboxSessionContext{
+		sandboxCtx = &agenttools.SandboxSessionContext{
 			Manager:                 s.sandboxMgr,
 			SessionID:               "trp-" + ws.ID, // reuse provisioned sandbox
 			TenantID:                tenantID,
@@ -851,13 +852,39 @@ func (s *Server) buildTrooperLoopInput(
 		)
 	}
 
-	// Wire skills
-	if skillDefs := agentskills.ParseSkillsConfig(agentConfig); len(skillDefs) > 0 {
-		for _, sd := range skillDefs {
+	// Wire skills: user-installed + built-in defaults for enabled tools
+	{
+		installedNames := make(map[string]struct{})
+		if skillDefs := agentskills.ParseSkillsConfig(agentConfig); len(skillDefs) > 0 {
+			for _, sd := range skillDefs {
+				loopInput.Skills = append(loopInput.Skills, agentrt.SkillEntry{
+					Name:        sd.Name,
+					Description: sd.Description,
+					Content:     sd.Content,
+				})
+				installedNames[sd.Name] = struct{}{}
+			}
+		}
+		// Add built-in skills for enabled tools (skip duplicates)
+		for _, bs := range agentskills.ResolveBuiltinSkills(loopInput.Tools) {
+			if _, exists := installedNames[bs.Name]; exists {
+				continue
+			}
 			loopInput.Skills = append(loopInput.Skills, agentrt.SkillEntry{
-				Name:    sd.Name,
-				Content: sd.Content,
+				Name:        bs.Name,
+				Description: bs.Description,
+				Content:     bs.Content,
 			})
+		}
+		// Register use_skill synthetic tool and provision skills to sandbox
+		if len(loopInput.Skills) > 0 && sandboxCtx != nil {
+			sandboxCtx.SkillEntries = loopInput.Skills
+			interceptor.RegisterAlwaysInclude(&agenttools.UseSkillHandler{
+				SandboxCtx:      sandboxCtx,
+				SessionID:       sessionID,
+				AvailableSkills: loopInput.Skills,
+			})
+			loopInput.Tools = appendUnique(loopInput.Tools, "use_skill")
 		}
 	}
 

@@ -10,19 +10,19 @@ import (
 	"time"
 
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
+	agentpolicy "github.com/everstacklabs/everstack/internal/agents/policy"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	agentskills "github.com/everstacklabs/everstack/internal/agents/skills"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
-	agentpolicy "github.com/everstacklabs/everstack/internal/agents/policy"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
-	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
 )
 
 // Verify Server implements channels.SessionCreator at compile time.
@@ -347,8 +347,9 @@ func (s *Server) buildChannelSessionLoop(
 	}
 
 	// Build interceptor
+	var interceptor *agenttools.ToolInterceptor
 	if spawnConfig.Enabled || (sandboxConfig.Enabled && s.sandboxMgr != nil) || hasMemory || hasAskUser || enableWebSearch {
-		interceptor := agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
+		interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
 
 		if spawnConfig.Enabled {
 			spawnTracker := agenttools.NewSpawnTracker(sessionID, spawnConfig)
@@ -378,6 +379,7 @@ func (s *Server) buildChannelSessionLoop(
 			}
 		}
 
+		var sandboxCtx *agenttools.SandboxSessionContext
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
 			clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
 			s.injectPortExposureDomain(&clampedConfig)
@@ -388,7 +390,7 @@ func (s *Server) buildChannelSessionLoop(
 				browserCfg.Headless = true
 			}
 			clampedConfig.BrowserSidecar = browserCfg.ToSidecarConfig()
-			sandboxCtx := &agenttools.SandboxSessionContext{
+			sandboxCtx = &agenttools.SandboxSessionContext{
 				Manager:                 s.sandboxMgr,
 				SessionID:               sessionID,
 				TenantID:                tenantID,
@@ -446,6 +448,42 @@ func (s *Server) buildChannelSessionLoop(
 			})
 		}
 
+		// Wire skills: user-installed + built-in defaults for enabled tools
+		{
+			installedNames := make(map[string]struct{})
+			if skillDefs := agentskills.ParseSkillsConfig(agentConfig); len(skillDefs) > 0 {
+				for _, sd := range skillDefs {
+					loopInput.Skills = append(loopInput.Skills, agentrt.SkillEntry{
+						Name:        sd.Name,
+						Description: sd.Description,
+						Content:     sd.Content,
+					})
+					installedNames[sd.Name] = struct{}{}
+				}
+			}
+			// Add built-in skills for enabled tools (skip duplicates)
+			for _, bs := range agentskills.ResolveBuiltinSkills(loopInput.Tools) {
+				if _, exists := installedNames[bs.Name]; exists {
+					continue
+				}
+				loopInput.Skills = append(loopInput.Skills, agentrt.SkillEntry{
+					Name:        bs.Name,
+					Description: bs.Description,
+					Content:     bs.Content,
+				})
+			}
+			// Register use_skill synthetic tool and provision skills to sandbox
+			if len(loopInput.Skills) > 0 && sandboxCtx != nil {
+				sandboxCtx.SkillEntries = loopInput.Skills
+				interceptor.RegisterAlwaysInclude(&agenttools.UseSkillHandler{
+					SandboxCtx:      sandboxCtx,
+					SessionID:       sessionID,
+					AvailableSkills: loopInput.Skills,
+				})
+				loopInput.Tools = appendUnique(loopInput.Tools, "use_skill")
+			}
+		}
+
 		loopInput.Interceptor = interceptor
 	}
 
@@ -477,16 +515,6 @@ func (s *Server) buildChannelSessionLoop(
 			s.agentMemStore, s.memoryStore, s.memoryEmbedder,
 			s.engine.GetRouter(), extractionModel, *memoryConfig,
 		)
-	}
-
-	// Wire installed skills for system prompt injection
-	if skillDefs := agentskills.ParseSkillsConfig(agentConfig); len(skillDefs) > 0 {
-		for _, sd := range skillDefs {
-			loopInput.Skills = append(loopInput.Skills, agentrt.SkillEntry{
-				Name:    sd.Name,
-				Content: sd.Content,
-			})
-		}
 	}
 
 	// Wire auto-scoring pipeline
@@ -627,12 +655,13 @@ func (s *Server) prepareAndLaunchChannelSession(
 			// Register ask_user handler for channel sessions — questions are
 			// sent to the messaging platform and replies come back as messages.
 			if result.hasAskUser {
-				interceptor.RegisterHandler(&agenttools.AskUserHandler{
+				interceptor.RegisterAlwaysInclude(&agenttools.AskUserHandler{
 					Emitter:    emitter,
 					SessionID:  sessionID,
 					RequestCh:  result.loopInput.UserInputReqCh,
 					ResponseCh: result.loopInput.UserInputRespCh,
 				})
+				result.loopInput.Tools = appendUnique(result.loopInput.Tools, "ask_user")
 			}
 		}
 	}

@@ -71,6 +71,10 @@ const mappings: Record<string, string> = {
   'provider.together.chat': 'Together API Call',
   'provider.deepseek.chat': 'DeepSeek API Call',
   'provider.fireworks.chat': 'Fireworks API Call',
+  'provider.xai.chat': 'xAI API Call',
+  'provider.perplexity.chat': 'Perplexity API Call',
+  'provider.cerebras.chat': 'Cerebras API Call',
+  'provider.nvidia-nim.chat': 'NVIDIA NIM API Call',
 
   // Function execution
   'function.execution': 'Function Execution',

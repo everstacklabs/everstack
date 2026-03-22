@@ -1,114 +1,141 @@
 ---
 title: Sandbox
-description: Sandbox API endpoints
+description: Sandbox APIs for isolated runtimes, lifecycle, networking, automation, and observability.
 ---
 
 # Sandbox API
 
-Programmatic REST endpoints for sandbox lifecycle management, command execution, code execution, filesystem operations, and more.
+Programmatic endpoints for treating sandboxes as isolated runtimes you can create, inspect, automate, expose, and destroy.
+
+Sandboxes are not only for agents. The same API can be used to:
+
+- run isolated code execution
+- host temporary preview apps and expose them at the edge
+- create scheduled workers with crons
+- create HTTP-triggered workers with webhooks
+- inspect logs, metrics, events, and execution history
+- manage shell, files, ports, SSH access, and lifecycle
+
+## Common workflows
+
+### Create an isolated runtime
+
+Start with [`/v1/sandbox`](./sandbox/sandbox-management) to create a sandbox from a template or image, then use shell, files, commands, or code execution APIs inside it.
+
+### Host a temporary service
+
+Create a sandbox, start a web process, detect or expose a listening port, and use the generated URL for previews, demos, or QA.
+
+### Run recurring or event-driven jobs
+
+Use cron and webhook endpoints to turn a sandbox into a scheduled or HTTP-triggered worker.
+
+### Observe and debug
+
+Use stats, events, and execution history to understand what happened inside the runtime.
 
 ## Lifecycle
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | [`/v1/sandbox`](./sandbox/sandbox-management) | Create Sandbox |
-| `GET` | [`/v1/sandbox/instances`](./sandbox/list-sandbox-instances) | List Instances |
-| `GET` | [`/v1/sandbox/instances/{sandboxId}`](./sandbox/get-sandbox-instance) | Get Instance |
-| `GET` | [`/v1/sandbox/overview`](./sandbox/get-sandbox-overview) | Overview |
-| `POST` | [`/v1/sandbox/recreate`](./sandbox/recreate-sandbox) | Recreate |
-| `POST` | [`/v1/sandbox/{sandboxId}/stop`](./sandbox/stop-sandbox) | Stop |
-| `POST` | [`/v1/sandbox/{sandboxId}/revive`](./sandbox/revive-sandbox) | Revive |
-| `POST` | [`/v1/sandbox/{sandboxId}/terminate`](./sandbox/terminate-sandbox) | Terminate |
-| `DELETE` | [`/v1/sandbox/{sessionId}`](./sandbox/destroy-sandbox) | Destroy |
-| `POST` | [`/v1/sandbox/{sandboxId}/renew-expiration`](./sandbox/sandbox-renew-expiration) | Renew Expiration |
+| Method   | Endpoint                                                                         | Description      |
+| -------- | -------------------------------------------------------------------------------- | ---------------- |
+| `POST`   | [`/v1/sandbox`](./sandbox/sandbox-management)                                    | Create Sandbox   |
+| `GET`    | [`/v1/sandbox/instances`](./sandbox/list-sandbox-instances)                      | List Instances   |
+| `GET`    | [`/v1/sandbox/instances/{sandboxId}`](./sandbox/get-sandbox-instance)            | Get Instance     |
+| `GET`    | [`/v1/sandbox/overview`](./sandbox/get-sandbox-overview)                         | Overview         |
+| `POST`   | [`/v1/sandbox/recreate`](./sandbox/recreate-sandbox)                             | Recreate         |
+| `POST`   | [`/v1/sandbox/{sandboxId}/stop`](./sandbox/stop-sandbox)                         | Stop             |
+| `POST`   | [`/v1/sandbox/{sandboxId}/revive`](./sandbox/revive-sandbox)                     | Revive           |
+| `POST`   | [`/v1/sandbox/{sandboxId}/terminate`](./sandbox/terminate-sandbox)               | Terminate        |
+| `DELETE` | [`/v1/sandbox/{sessionId}`](./sandbox/destroy-sandbox)                           | Destroy          |
+| `POST`   | [`/v1/sandbox/{sandboxId}/renew-expiration`](./sandbox/sandbox-renew-expiration) | Renew Expiration |
 
 ## Templates
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | [`/v1/sandbox/templates`](./sandbox/sandbox-templates-read-only-catalog) | List Templates |
-| `GET` | [`/v1/sandbox/templates/{templateId}`](./sandbox/get-sandbox-template) | Get Template |
+| Method | Endpoint                                                                 | Description    |
+| ------ | ------------------------------------------------------------------------ | -------------- |
+| `GET`  | [`/v1/sandbox/templates`](./sandbox/sandbox-templates-read-only-catalog) | List Templates |
+| `GET`  | [`/v1/sandbox/templates/{templateId}`](./sandbox/get-sandbox-template)   | Get Template   |
 
 ## Command Execution
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | [`/v1/sandbox/{sandboxId}/ping`](./sandbox/sandbox-ping) | Ping |
-| `POST` | [`/v1/sandbox/{sandboxId}/command`](./sandbox/sandbox-command) | Execute Command (SSE) |
-| `DELETE` | [`/v1/sandbox/{sandboxId}/command`](./sandbox/sandbox-command-interrupt) | Interrupt Command |
-| `GET` | [`/v1/sandbox/{sandboxId}/command/status/{cmdId}`](./sandbox/sandbox-command-status) | Command Status |
-| `GET` | [`/v1/sandbox/{sandboxId}/command/{cmdId}/logs`](./sandbox/sandbox-command-logs) | Command Logs |
+| Method   | Endpoint                                                                             | Description           |
+| -------- | ------------------------------------------------------------------------------------ | --------------------- |
+| `GET`    | [`/v1/sandbox/{sandboxId}/ping`](./sandbox/sandbox-ping)                             | Ping                  |
+| `POST`   | [`/v1/sandbox/{sandboxId}/command`](./sandbox/sandbox-command)                       | Execute Command (SSE) |
+| `DELETE` | [`/v1/sandbox/{sandboxId}/command`](./sandbox/sandbox-command-interrupt)             | Interrupt Command     |
+| `GET`    | [`/v1/sandbox/{sandboxId}/command/status/{cmdId}`](./sandbox/sandbox-command-status) | Command Status        |
+| `GET`    | [`/v1/sandbox/{sandboxId}/command/{cmdId}/logs`](./sandbox/sandbox-command-logs)     | Command Logs          |
 
 ## Code Execution
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | [`/v1/sandbox/{sandboxId}/code/context`](./sandbox/sandbox-create-code-context) | Create Code Context |
-| `GET` | [`/v1/sandbox/{sandboxId}/code/contexts`](./sandbox/sandbox-list-code-contexts) | List Code Contexts |
-| `GET` | [`/v1/sandbox/{sandboxId}/code/contexts/{contextId}`](./sandbox/sandbox-get-code-context) | Get Code Context |
-| `DELETE` | [`/v1/sandbox/{sandboxId}/code/contexts/{contextId}`](./sandbox/sandbox-delete-code-context) | Delete Code Context |
-| `DELETE` | [`/v1/sandbox/{sandboxId}/code/contexts`](./sandbox/sandbox-delete-code-contexts-by-language) | Delete by Language |
-| `POST` | [`/v1/sandbox/{sandboxId}/code`](./sandbox/sandbox-execute-code) | Execute Code (SSE) |
-| `DELETE` | [`/v1/sandbox/{sandboxId}/code`](./sandbox/sandbox-interrupt-code) | Interrupt Code |
+| Method   | Endpoint                                                                                      | Description         |
+| -------- | --------------------------------------------------------------------------------------------- | ------------------- |
+| `POST`   | [`/v1/sandbox/{sandboxId}/code/context`](./sandbox/sandbox-create-code-context)               | Create Code Context |
+| `GET`    | [`/v1/sandbox/{sandboxId}/code/contexts`](./sandbox/sandbox-list-code-contexts)               | List Code Contexts  |
+| `GET`    | [`/v1/sandbox/{sandboxId}/code/contexts/{contextId}`](./sandbox/sandbox-get-code-context)     | Get Code Context    |
+| `DELETE` | [`/v1/sandbox/{sandboxId}/code/contexts/{contextId}`](./sandbox/sandbox-delete-code-context)  | Delete Code Context |
+| `DELETE` | [`/v1/sandbox/{sandboxId}/code/contexts`](./sandbox/sandbox-delete-code-contexts-by-language) | Delete by Language  |
+| `POST`   | [`/v1/sandbox/{sandboxId}/code`](./sandbox/sandbox-execute-code)                              | Execute Code (SSE)  |
+| `DELETE` | [`/v1/sandbox/{sandboxId}/code`](./sandbox/sandbox-interrupt-code)                            | Interrupt Code      |
 
 ## Filesystem
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | [`/v1/sandbox/{sandboxId}/files/info`](./sandbox/sandbox-file-info) | File Info |
-| `DELETE` | [`/v1/sandbox/{sandboxId}/files`](./sandbox/sandbox-delete-files) | Delete Files |
-| `POST` | [`/v1/sandbox/{sandboxId}/files/permissions`](./sandbox/sandbox-file-permissions) | File Permissions |
-| `POST` | [`/v1/sandbox/{sandboxId}/files/mv`](./sandbox/sandbox-move-files) | Move Files |
-| `POST` | [`/v1/sandbox/{sandboxId}/files/replace`](./sandbox/sandbox-replace-file-content) | Replace in File |
-| `POST` | [`/v1/sandbox/{sandboxId}/files/upload`](./sandbox/sandbox-upload-file) | Upload File |
-| `GET` | [`/v1/sandbox/{sandboxId}/files/download`](./sandbox/sandbox-download-file) | Download File |
-| `POST` | [`/v1/sandbox/{sandboxId}/directories`](./sandbox/sandbox-create-directories) | Create Directories |
-| `DELETE` | [`/v1/sandbox/{sandboxId}/directories`](./sandbox/sandbox-delete-directories) | Delete Directories |
+| Method   | Endpoint                                                                          | Description        |
+| -------- | --------------------------------------------------------------------------------- | ------------------ |
+| `GET`    | [`/v1/sandbox/{sandboxId}/files/info`](./sandbox/sandbox-file-info)               | File Info          |
+| `DELETE` | [`/v1/sandbox/{sandboxId}/files`](./sandbox/sandbox-delete-files)                 | Delete Files       |
+| `POST`   | [`/v1/sandbox/{sandboxId}/files/permissions`](./sandbox/sandbox-file-permissions) | File Permissions   |
+| `POST`   | [`/v1/sandbox/{sandboxId}/files/mv`](./sandbox/sandbox-move-files)                | Move Files         |
+| `POST`   | [`/v1/sandbox/{sandboxId}/files/replace`](./sandbox/sandbox-replace-file-content) | Replace in File    |
+| `POST`   | [`/v1/sandbox/{sandboxId}/files/upload`](./sandbox/sandbox-upload-file)           | Upload File        |
+| `GET`    | [`/v1/sandbox/{sandboxId}/files/download`](./sandbox/sandbox-download-file)       | Download File      |
+| `POST`   | [`/v1/sandbox/{sandboxId}/directories`](./sandbox/sandbox-create-directories)     | Create Directories |
+| `DELETE` | [`/v1/sandbox/{sandboxId}/directories`](./sandbox/sandbox-delete-directories)     | Delete Directories |
 
 ## Metrics & Events
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | [`/v1/sandbox/{sessionId}/stats`](./sandbox/get-sandbox-stats) | Stats |
-| `GET` | [`/v1/sandbox/{sandboxId}/events`](./sandbox/sandbox-events) | Events |
-| `GET` | [`/v1/sandbox/{sandboxId}/executions`](./sandbox/list-sandbox-executions) | Executions |
+| Method | Endpoint                                                                  | Description |
+| ------ | ------------------------------------------------------------------------- | ----------- |
+| `GET`  | [`/v1/sandbox/{sessionId}/stats`](./sandbox/get-sandbox-stats)            | Stats       |
+| `GET`  | [`/v1/sandbox/{sandboxId}/events`](./sandbox/sandbox-events)              | Events      |
+| `GET`  | [`/v1/sandbox/{sandboxId}/executions`](./sandbox/list-sandbox-executions) | Executions  |
 
 ## Ports
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | [`/v1/sandbox/{sessionId}/ports`](./sandbox/list-exposed-ports) | List Exposed Ports |
-| `POST` | [`/v1/sandbox/{sessionId}/ports`](./sandbox/port-exposure) | Expose Port |
-| `GET` | [`/v1/sandbox/{sessionId}/ports/detect`](./sandbox/detect-listening-ports) | Detect Listening Ports |
-| `DELETE` | [`/v1/sandbox/{sessionId}/ports/{port}`](./sandbox/unexpose-port) | Unexpose Port |
+| Method   | Endpoint                                                                   | Description            |
+| -------- | -------------------------------------------------------------------------- | ---------------------- |
+| `GET`    | [`/v1/sandbox/{sessionId}/ports`](./sandbox/list-exposed-ports)            | List Exposed Ports     |
+| `POST`   | [`/v1/sandbox/{sessionId}/ports`](./sandbox/port-exposure)                 | Expose Port            |
+| `GET`    | [`/v1/sandbox/{sessionId}/ports/detect`](./sandbox/detect-listening-ports) | Detect Listening Ports |
+| `DELETE` | [`/v1/sandbox/{sessionId}/ports/{port}`](./sandbox/unexpose-port)          | Unexpose Port          |
 
 ## SSH
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | [`/v1/sandbox/{sandboxId}/ssh/access`](./sandbox/grant-sandbox-sshaccess) | Grant SSH Access |
+| Method   | Endpoint                                                                            | Description       |
+| -------- | ----------------------------------------------------------------------------------- | ----------------- |
+| `POST`   | [`/v1/sandbox/{sandboxId}/ssh/access`](./sandbox/grant-sandbox-sshaccess)           | Grant SSH Access  |
 | `DELETE` | [`/v1/sandbox/{sandboxId}/ssh/access/{userId}`](./sandbox/revoke-sandbox-sshaccess) | Revoke SSH Access |
-| `GET` | [`/v1/sandbox/{sandboxId}/ssh/info`](./sandbox/get-sandbox-sshinfo) | SSH Info |
+| `GET`    | [`/v1/sandbox/{sandboxId}/ssh/info`](./sandbox/get-sandbox-sshinfo)                 | SSH Info          |
 
 ## Crons
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | [`/v1/sandbox/crons`](./sandbox/list-crons) | List Crons |
-| `POST` | [`/v1/sandbox/crons`](./sandbox/crons) | Create Cron |
-| `PATCH` | [`/v1/sandbox/crons/{id}`](./sandbox/update-cron) | Update Cron |
+| Method   | Endpoint                                          | Description |
+| -------- | ------------------------------------------------- | ----------- |
+| `GET`    | [`/v1/sandbox/crons`](./sandbox/list-crons)       | List Crons  |
+| `POST`   | [`/v1/sandbox/crons`](./sandbox/crons)            | Create Cron |
+| `PATCH`  | [`/v1/sandbox/crons/{id}`](./sandbox/update-cron) | Update Cron |
 | `DELETE` | [`/v1/sandbox/crons/{id}`](./sandbox/delete-cron) | Delete Cron |
 
 ## Webhooks
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | [`/v1/sandbox/webhooks`](./sandbox/list-webhooks) | List Webhooks |
-| `POST` | [`/v1/sandbox/webhooks`](./sandbox/webhooks) | Create Webhook |
+| Method   | Endpoint                                                | Description    |
+| -------- | ------------------------------------------------------- | -------------- |
+| `GET`    | [`/v1/sandbox/webhooks`](./sandbox/list-webhooks)       | List Webhooks  |
+| `POST`   | [`/v1/sandbox/webhooks`](./sandbox/webhooks)            | Create Webhook |
 | `DELETE` | [`/v1/sandbox/webhooks/{id}`](./sandbox/delete-webhook) | Delete Webhook |
 
 ## Triggers
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | [`/v1/sandbox/triggers`](./sandbox/triggers-shared-history) | Shared History |
+| Method | Endpoint                                                    | Description    |
+| ------ | ----------------------------------------------------------- | -------------- |
+| `GET`  | [`/v1/sandbox/triggers`](./sandbox/triggers-shared-history) | Shared History |

@@ -98,9 +98,22 @@ export function AgentMemoryTab({ agentId, memoryEnabled }: AgentMemoryTabProps) 
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center py-12 text-zinc-400">
+            <div className="flex-1 flex items-center justify-center text-zinc-400">
                 <Brain className="w-5 h-5 animate-pulse mr-2" />
                 Loading memories...
+            </div>
+        )
+    }
+
+    if (memories.length === 0) {
+        return (
+            <div className="flex-1 flex flex-col">
+                <EmptyState memoryEnabled={memoryEnabled} />
+                <CreateMemoryDialog
+                    agentId={agentId}
+                    open={showCreateDialog}
+                    onOpenChange={setShowCreateDialog}
+                />
             </div>
         )
     }
@@ -195,9 +208,7 @@ export function AgentMemoryTab({ agentId, memoryEnabled }: AgentMemoryTabProps) 
                     </div>
                 </div>
 
-                {memories.length === 0 ? (
-                    <EmptyState memoryEnabled={memoryEnabled} />
-                ) : viewMode === 'graph' ? (
+                {viewMode === 'graph' ? (
                     <MemoryGraph memories={memories} />
                 ) : (
                     <div className="space-y-3">
@@ -256,7 +267,7 @@ function sortByAccess(memories: AgentMemoryEntry[]): AgentMemoryEntry[] {
 
 function EmptyState({ memoryEnabled }: { memoryEnabled?: boolean }) {
     return (
-        <div className="flex flex-col items-center justify-center py-12">
+        <div className="flex-1 flex flex-col items-center justify-center py-12">
             <div className="relative mb-6">
                 <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
                 <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">

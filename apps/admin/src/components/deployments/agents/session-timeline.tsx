@@ -32,11 +32,7 @@ import {
   type AgentSessionTurn,
 } from '@/server/agents'
 import { TurnCard, parseAttachedFiles, AttachedFilesPreview } from './turn-card'
-import {
-  ToolCallCard,
-  SANDBOX_TOOLS,
-  SANDBOX_TOOL_LABELS,
-} from './tool-call-card'
+import { ToolCallCard, SANDBOX_TOOLS } from './tool-call-card'
 import { SpawnCard } from './spawn-card'
 import {
   useSessionEvents,
@@ -78,11 +74,17 @@ import {
   useGitHubRepoTree,
 } from '@/hooks/integrations/use-github'
 import { useNavigate } from '@tanstack/react-router'
-import { useFileUpload } from '@/hooks/storage/use-file-upload'
+import {
+  useFileUpload,
+  getReadableUploadErrorMessage,
+} from '@/hooks/storage/use-file-upload'
 import { ObjectPurpose } from '@/server/storage'
 import { useLicenseStatus } from '@/hooks/license/use-license-status'
 import { BrowserStreamViewer } from './browser-stream-viewer'
-import { WorkflowPreviewPanel, type WorkflowPreviewData } from './workflow-preview-panel'
+import {
+  WorkflowPreviewPanel,
+  type WorkflowPreviewData,
+} from './workflow-preview-panel'
 import { useSidePanelStore } from '@/stores/side-panel-store'
 import {
   useConfigureProvider,
@@ -91,6 +93,7 @@ import {
 } from '@/hooks/vault/use-providers'
 
 const {
+  Checkbox,
   Sheet,
   SheetContent,
   SheetHeader,
@@ -108,6 +111,126 @@ const {
   Input,
   Label,
 } = ui
+
+type UserInputOption = {
+  label: string
+  value: string
+  description?: string
+}
+
+type PendingUserInputRequest = {
+  inputId: string
+  question: string
+  inputType: 'text' | 'single_select' | 'multi_select'
+  options: UserInputOption[]
+  allowCustomResponse: boolean
+  placeholder: string
+  minSelections: number
+  maxSelections: number
+}
+
+function parseUserInputOptions(raw: unknown): UserInputOption[] {
+  if (!Array.isArray(raw)) return []
+
+  const seen = new Set<string>()
+  const options: UserInputOption[] = []
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const label = item.trim()
+      if (!label || seen.has(label.toLowerCase())) continue
+      seen.add(label.toLowerCase())
+      options.push({ label, value: label })
+      continue
+    }
+
+    if (item && typeof item === 'object') {
+      const maybeOption = item as Record<string, unknown>
+      const label =
+        typeof maybeOption.label === 'string' ? maybeOption.label.trim() : ''
+      if (!label) continue
+      const value =
+        typeof maybeOption.value === 'string' && maybeOption.value.trim()
+          ? maybeOption.value.trim()
+          : label
+      const key = value.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      options.push({
+        label,
+        value,
+        description:
+          typeof maybeOption.description === 'string'
+            ? maybeOption.description.trim()
+            : undefined,
+      })
+    }
+  }
+
+  return options
+}
+
+function clampSelection(next: string[], maxSelections: number): string[] {
+  if (maxSelections > 0 && next.length > maxSelections) {
+    return next.slice(0, maxSelections)
+  }
+  return next
+}
+
+function buildUserInputSubmission(
+  pendingUserInput: PendingUserInputRequest,
+  selectedValues: string[],
+  customResponse: string,
+): string {
+  const selectedLabels = pendingUserInput.options
+    .filter((option) => selectedValues.includes(option.value))
+    .map((option) => option.label)
+  const custom = customResponse.trim()
+
+  if (pendingUserInput.inputType === 'multi_select') {
+    const parts: string[] = []
+    if (selectedLabels.length > 0) {
+      parts.push(selectedLabels.join(', '))
+    }
+    if (custom) {
+      parts.push(custom)
+    }
+    return parts.join('\n')
+  }
+
+  if (pendingUserInput.inputType === 'single_select') {
+    if (selectedLabels.length > 0) return selectedLabels[0]
+    return custom
+  }
+
+  return custom
+}
+
+function parseAutomationToast(
+  toolName: string,
+  toolResult?: string,
+): { title: string; detail?: string } | null {
+  if (!toolResult) return null
+
+  if (toolName === 'create_trigger') {
+    const nameMatch = toolResult.match(/Name:\s*(.+)/)
+    const cronMatch = toolResult.match(/Cron:\s*(.+)/)
+    return {
+      title: nameMatch?.[1]?.trim() || 'Automation created',
+      detail: cronMatch?.[1]?.trim(),
+    }
+  }
+
+  if (toolName === 'schedule_cron') {
+    const nameMatch = toolResult.match(/Created cron job \d+:\s*(.+)/i)
+    const nextRunMatch = toolResult.match(/Next run:\s*(.+)/i)
+    return {
+      title: nameMatch?.[1]?.trim() || 'Sandbox schedule created',
+      detail: nextRunMatch?.[1]?.trim(),
+    }
+  }
+
+  return null
+}
 
 const SESSION_STATUS_STYLES: Record<
   number,
@@ -182,10 +305,6 @@ const TIMELINE_PHASE_SUMMARY = envFlag(
 const TIMELINE_SHOW_FAILED_ONLY = envFlag(
   import.meta.env.VITE_AGENT_TIMELINE_SHOW_FAILED_TOOLS_ONLY,
   true,
-)
-const TIMELINE_DEBUG_TRACE_PANEL = envFlag(
-  import.meta.env.VITE_AGENT_TIMELINE_DEBUG_TRACE_PANEL,
-  false,
 )
 
 // ToolResultCacheEntry is re-exported from the hook for consumers that imported from here
@@ -262,23 +381,6 @@ function groupSpawnEvents(events: AgentStreamEvent[]) {
   }
 
   return Array.from(spawns.entries()).map(([key, data]) => ({ key, ...data }))
-}
-
-function formatToolBreakdown(toolNames: string[]): string {
-  if (toolNames.length === 0) return ''
-  const counts = new Map<string, number>()
-  for (const name of toolNames) {
-    const normalizedName =
-      typeof name === 'string' ? name : String(name ?? 'unknown')
-    counts.set(normalizedName, (counts.get(normalizedName) ?? 0) + 1)
-  }
-  const entries = Array.from(counts.entries()).sort((a, b) => {
-    if (b[1] !== a[1]) return b[1] - a[1]
-    return String(a[0] ?? '').localeCompare(String(b[0] ?? ''))
-  })
-  const top = entries.slice(0, 3).map(([name, count]) => `${name} x${count}`)
-  const extra = entries.length - top.length
-  return extra > 0 ? `${top.join(', ')} +${extra} more` : top.join(', ')
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -506,6 +608,12 @@ export function SessionTimeline({
   session,
   hideStatusBar,
 }: SessionTimelineProps) {
+  const orderedTurns = useMemo(() => {
+    return [...(session.turns ?? [])].sort((a, b) => {
+      if (a.turnNumber !== b.turnNumber) return a.turnNumber - b.turnNumber
+      return String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
+    })
+  }, [session.turns])
   const [userInput, setUserInput] = useState('')
   const [pendingMessage, setPendingMessage] = useState<string | null>(null)
   const [queuedMessage, setQueuedMessage] = useState<string | null>(null)
@@ -524,13 +632,17 @@ export function SessionTimeline({
     browserStreamSessionId,
     browserScreenshotBase64,
     hydrationDone,
-  } = useSessionEvents(session.id, session.status, session.turns)
+  } = useSessionEvents(session.id, session.status, orderedTurns)
   const [browserViewerDismissed, setBrowserViewerDismissed] = useState(false)
   const [browserPanelWidth, setBrowserPanelWidth] = useState(480)
-  const workflowPanelData = useSidePanelStore((s) => s.workflowPanels[session.id] ?? null)
+  const workflowPanelData = useSidePanelStore(
+    (s) => s.workflowPanels[session.id] ?? null,
+  )
   const workflowPanelVisible = useSidePanelStore((s) => s.workflowPanelVisible)
   const workflowPanelWidth = useSidePanelStore((s) => s.workflowPanelWidth)
-  const setWorkflowPanelWidth = useSidePanelStore((s) => s.setWorkflowPanelWidth)
+  const setWorkflowPanelWidth = useSidePanelStore(
+    (s) => s.setWorkflowPanelWidth,
+  )
   // Reset dismissed state when browser stream becomes active
   const prevBrowserActiveRef = useRef(false)
   useEffect(() => {
@@ -549,7 +661,10 @@ export function SessionTimeline({
 
   // Reset tracking ref when session changes
   useEffect(() => {
-    if (lastWorkflowSessionRef.current && lastWorkflowSessionRef.current !== session.id) {
+    if (
+      lastWorkflowSessionRef.current &&
+      lastWorkflowSessionRef.current !== session.id
+    ) {
       lastWorkflowIdRef.current = null
     }
     lastWorkflowSessionRef.current = session.id
@@ -558,19 +673,28 @@ export function SessionTimeline({
   useEffect(() => {
     // 1. Check live stream events
     for (const e of events) {
-      if (e.type === 'tool_call.end' && e.toolName === 'create_workflow' && e.toolResult) {
+      if (
+        e.type === 'tool_call.end' &&
+        e.toolName === 'create_workflow' &&
+        e.toolResult
+      ) {
         try {
           const parsed = JSON.parse(e.toolResult)
-          if (parsed?.workflow_id && parsed.workflow_id !== lastWorkflowIdRef.current) {
+          if (
+            parsed?.workflow_id &&
+            parsed.workflow_id !== lastWorkflowIdRef.current
+          ) {
             lastWorkflowIdRef.current = parsed.workflow_id
             setWorkflowPanel(session.id, parsed as WorkflowPreviewData)
           }
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       }
     }
     // 2. Check persisted turn history (for page reloads / navigation back)
     if (!lastWorkflowIdRef.current && session.turns) {
-      for (const turn of session.turns) {
+      for (const turn of orderedTurns) {
         if (!turn.toolCalls) continue
         try {
           const tcs = JSON.parse(turn.toolCalls) as Array<{
@@ -585,13 +709,17 @@ export function SessionTimeline({
                   lastWorkflowIdRef.current = parsed.workflow_id
                   setWorkflowPanel(session.id, parsed as WorkflowPreviewData)
                 }
-              } catch { /* ignore */ }
+              } catch {
+                /* ignore */
+              }
             }
           }
-        } catch { /* ignore parse errors */ }
+        } catch {
+          /* ignore parse errors */
+        }
       }
     }
-  }, [events, session.turns, session.id, setWorkflowPanel])
+  }, [events, orderedTurns, session.id, setWorkflowPanel])
 
   const completeMutation = useCompleteSession()
   const steerSessionMutation = useSteerSession()
@@ -627,10 +755,6 @@ export function SessionTimeline({
   const sandboxAutoScroll = useRef(true)
   const prevSandboxCountRef = useRef(0)
   const [urlDropdownOpen, setUrlDropdownOpen] = useState(false)
-  const [liveToolDetailsOverride, setLiveToolDetailsOverride] = useState<
-    'auto' | 'open' | 'closed'
-  >(TIMELINE_DEBUG_TRACE_PANEL ? 'open' : 'auto')
-
   // Web search toggle (sticky per-session)
   const [webSearchEnabled, setWebSearchEnabled] = useState(false)
   const { data: capabilities } = useAgentCapabilities()
@@ -705,7 +829,10 @@ export function SessionTimeline({
   )
   const gitHubRepos = gitHubReposData?.repositories ?? []
 
-  const statusStyle = SESSION_STATUS_STYLES[session.status] ?? {
+  const effectiveSessionStatus = isStreaming
+    ? SessionStatus.RUNNING
+    : session.status
+  const statusStyle = SESSION_STATUS_STYLES[effectiveSessionStatus] ?? {
     label: 'Unknown',
     className: 'bg-gray-500/20 text-gray-400',
   }
@@ -986,10 +1113,10 @@ export function SessionTimeline({
   // currentTurnPersisted gate so TurnCard can render the full user+assistant
   // pair before live content is removed. Does NOT depend on `events`.
   useEffect(() => {
-    if (!session.turns?.length) return
+    if (!orderedTurns?.length) return
 
     let didDiscardNew = false
-    for (const turn of session.turns) {
+    for (const turn of orderedTurns) {
       if (
         turn.assistantOutput &&
         turn.userInput &&
@@ -1012,7 +1139,7 @@ export function SessionTimeline({
       setSubmittedUserInput(null)
       stickyUserMessageRef.current = null
     }
-  }, [session.turns, discardTurnEvents])
+  }, [orderedTurns, discardTurnEvents])
 
   // Process queued message when streaming ends naturally
   const prevStreamingRef = useRef(isStreaming)
@@ -1063,7 +1190,7 @@ export function SessionTimeline({
     if (autoScroll && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight
     }
-  }, [events.length, autoScroll, session.turns?.length])
+  }, [events.length, autoScroll, orderedTurns?.length])
 
   const handleScroll = useCallback(() => {
     if (!scrollRef.current) return
@@ -1109,9 +1236,11 @@ export function SessionTimeline({
                 : f,
             ),
           )
-        } catch {
+        } catch (err) {
           setAttachedFiles((prev) => prev.filter((f) => f.file !== file))
-          toast.error(`Failed to upload ${file.name}`)
+          toast.error(
+            `Failed to upload ${file.name}: ${getReadableUploadErrorMessage(err)}`,
+          )
         }
       }
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -1438,31 +1567,31 @@ export function SessionTimeline({
     return [...sessionLevelEvents, ...events.slice(lastTurnStartIdx)]
   }, [events])
 
-  // Detect whether the latest turn's events are from a turn that's already been
-  // fully persisted by the backend (both userInput AND assistantOutput).
-  // When true, the TurnCard is the source of truth — the live block is suppressed.
-  //
-  // OpenCode-inspired approach: we also track whether the user message is already
-  // rendered by a persisted TurnCard, to prevent the duplicate user bubble that
-  // appears during the CQRS handoff window.
-  const currentTurnPersisted = useMemo(() => {
-    if (isStreaming) return false // never suppress live content while streaming
+  const seenAutomationToastIdsRef = useRef<Set<string>>(new Set())
 
-    // Primary check: match by turn number from events
-    for (let i = latestTurnEvents.length - 1; i >= 0; i--) {
-      const tn = latestTurnEvents[i]?.turnNumber
-      if (tn && tn > 0) {
-        return session.turns.some(
-          (t) => t.turnNumber === tn && !!t.assistantOutput && !!t.userInput,
-        )
+  useEffect(() => {
+    for (const event of latestTurnEvents) {
+      if (event.type !== 'tool_call.end' || event.toolSuccess === false)
+        continue
+      if (
+        event.toolName !== 'create_trigger' &&
+        event.toolName !== 'schedule_cron'
+      ) {
+        continue
       }
-    }
 
-    // No turn-level events found (all were discarded or none exist).
-    // If we're not streaming and there are persisted turns, there's no
-    // active turn — treat as persisted to avoid showing a stale live block.
-    return !isStreaming && (session.turns?.length ?? 0) > 0
-  }, [latestTurnEvents, session.turns, isStreaming])
+      const toastKey = `${event.toolName}:${event.toolCallId}`
+      if (seenAutomationToastIdsRef.current.has(toastKey)) continue
+
+      const parsed = parseAutomationToast(event.toolName, event.toolResult)
+      if (!parsed) continue
+
+      seenAutomationToastIdsRef.current.add(toastKey)
+      toast.success(
+        parsed.detail ? `${parsed.title} - ${parsed.detail}` : parsed.title,
+      )
+    }
+  }, [latestTurnEvents])
 
   // Build live streaming text from chunk events.
   // Smoothing is handled upstream by the RAF-based drip queue in the store
@@ -1499,6 +1628,20 @@ export function SessionTimeline({
     | { kind: 'text'; content: string }
     | { kind: 'narration'; content: string }
     | {
+        kind: 'tool-call'
+        toolCallId: string
+        toolName: string
+        toolArgs?: string
+        toolResult?: string
+        toolSuccess?: boolean
+        toolDurationMs?: number
+        status: 'running' | 'done' | 'failed'
+        sandboxId?: string
+        sandboxExitCode?: number
+        sandboxDurationMs?: number
+        sandboxParentDurationMs?: number
+      }
+    | {
         kind: 'hitl-resolved'
         inputId: string
         question: string
@@ -1514,11 +1657,10 @@ export function SessionTimeline({
         kind: 'hitl-pending'
         inputId: string
         question: string
-        options: string[]
+        inputType: PendingUserInputRequest['inputType']
+        options: UserInputOption[]
+        allowCustomResponse: boolean
       }
-
-  // timelineSegments is computed below (after dedupeOptions is declared)
-  // to avoid the "used before declaration" error. See timelineSegments memo.
 
   const toolCallStarts = useMemo(() => {
     const starts = latestTurnEvents.filter(
@@ -1556,54 +1698,6 @@ export function SessionTimeline({
     }
     return byKey
   }, [latestTurnEvents])
-  const nonSandboxToolCalls = useMemo(() => {
-    return toolCallStarts
-      .filter(
-        (tc) => !SANDBOX_TOOLS.has(tc.toolName) && tc.toolName !== 'ask_user',
-      )
-      .map((tc) => {
-        const key = tc.toolCallId
-          ? `id:${tc.toolCallId}`
-          : `sig:${tc.toolName ?? ''}:${tc.toolArgs ?? ''}`
-        const ended = toolCallEndByKey.get(key)
-        return {
-          ...tc,
-          ended,
-          status: ended
-            ? ended.toolSuccess
-              ? ('done' as const)
-              : ('failed' as const)
-            : ('running' as const),
-        }
-      })
-  }, [toolCallEndByKey, toolCallStarts])
-  const failedNonSandboxToolCalls = useMemo(
-    () => nonSandboxToolCalls.filter((tc) => tc.status === 'failed'),
-    [nonSandboxToolCalls],
-  )
-  const liveToolBreakdown = useMemo(
-    () => formatToolBreakdown(nonSandboxToolCalls.map((tc) => tc.toolName)),
-    [nonSandboxToolCalls],
-  )
-  const liveToolAutoExpand = failedNonSandboxToolCalls.length > 0
-  const showLiveToolDetails =
-    !TIMELINE_PHASE_SUMMARY ||
-    liveToolDetailsOverride === 'open' ||
-    (liveToolDetailsOverride === 'auto' && liveToolAutoExpand)
-  const liveDetailedToolCalls = useMemo(() => {
-    if (!TIMELINE_PHASE_SUMMARY) return nonSandboxToolCalls
-    if (!showLiveToolDetails) return []
-    if (TIMELINE_SHOW_FAILED_ONLY && liveToolDetailsOverride !== 'open') {
-      return failedNonSandboxToolCalls
-    }
-    return nonSandboxToolCalls
-  }, [
-    failedNonSandboxToolCalls,
-    liveToolDetailsOverride,
-    nonSandboxToolCalls,
-    showLiveToolDetails,
-  ])
-
   const spawnGroups = useMemo(
     () => groupSpawnEvents(latestTurnEvents),
     [latestTurnEvents],
@@ -1629,7 +1723,7 @@ export function SessionTimeline({
     const seenIds = new Set<string>()
 
     // 1. From persisted turns
-    for (const turn of session.turns) {
+    for (const turn of orderedTurns) {
       if (!turn.toolCalls) continue
       let tcs: Array<{
         id: string
@@ -1774,9 +1868,53 @@ export function SessionTimeline({
       spawnFailed: spawns.filter((i) => i.status === 'failed').length,
       hasActivity: items.length > 0,
     }
-  }, [session.turns, toolCallStarts, toolCallEndByKey, spawnGroups])
+  }, [orderedTurns, toolCallStarts, toolCallEndByKey, spawnGroups])
 
-  const [activityBarExpanded, setActivityBarExpanded] = useState(false)
+  const runningActivityCount =
+    activitySummary.tools.filter((item) => item.status === 'running').length +
+    activitySummary.sandbox.filter((item) => item.status === 'running').length +
+    activitySummary.spawns.filter((item) => item.status === 'running').length
+
+  const openActivityPanel = () => {
+    if (activitySummary.tools.length > 0) setActivityPanelTab('tools')
+    else if (activitySummary.sandbox.length > 0) setActivityPanelTab('sandbox')
+    else setActivityPanelTab('spawns')
+    setActivitySheetOpen(true)
+  }
+
+  useEffect(() => {
+    const openActivity = () => openActivityPanel()
+    const openSandbox = () => setSandboxSheetOpen(true)
+
+    window.addEventListener(
+      `session-timeline:open-activity:${session.id}`,
+      openActivity,
+    )
+    window.addEventListener(
+      `session-timeline:open-sandbox:${session.id}`,
+      openSandbox,
+    )
+    return () => {
+      window.removeEventListener(
+        `session-timeline:open-activity:${session.id}`,
+        openActivity,
+      )
+      window.removeEventListener(
+        `session-timeline:open-sandbox:${session.id}`,
+        openSandbox,
+      )
+    }
+  }, [
+    session.id,
+    activitySummary.tools.length,
+    activitySummary.sandbox.length,
+    activitySummary.spawns.length,
+  ])
+
+  const [activitySheetOpen, setActivitySheetOpen] = useState(false)
+  const [activityPanelTab, setActivityPanelTab] = useState<
+    'tools' | 'sandbox' | 'spawns'
+  >('tools')
   const [expandedActivityRows, setExpandedActivityRows] = useState<Set<string>>(
     new Set(),
   )
@@ -1801,6 +1939,40 @@ export function SessionTimeline({
     return stickyUserMessageRef.current
   }, [latestTurnEvents, pendingMessage])
 
+  // Detect whether the latest turn's events are from a turn that's already been
+  // fully persisted by the backend (both userInput AND assistantOutput).
+  // When true, the TurnCard is the source of truth - the live block is suppressed.
+  const currentTurnPersisted = useMemo(() => {
+    const lastPersistedTurn =
+      orderedTurns.length > 0 ? orderedTurns[orderedTurns.length - 1] : null
+
+    // During CQRS handoff, the persisted turn can arrive before the streaming
+    // flags/events are fully cleared. If the latest persisted turn already
+    // matches the current user message and has assistant output, prefer the
+    // persisted card so duplicate tool/HITL blocks do not linger at the bottom.
+    if (
+      lastPersistedTurn?.assistantOutput &&
+      lastPersistedTurn.userInput &&
+      currentTurnUserMessage &&
+      lastPersistedTurn.userInput === currentTurnUserMessage
+    ) {
+      return true
+    }
+
+    if (isStreaming) return false
+
+    for (let i = latestTurnEvents.length - 1; i >= 0; i--) {
+      const tn = latestTurnEvents[i]?.turnNumber
+      if (tn && tn > 0) {
+        return orderedTurns.some(
+          (t) => t.turnNumber === tn && !!t.assistantOutput && !!t.userInput,
+        )
+      }
+    }
+
+    return !isStreaming && (orderedTurns?.length ?? 0) > 0
+  }, [currentTurnUserMessage, isStreaming, latestTurnEvents, orderedTurns])
+
   // Keep the sticky ref in sync: capture non-null messages.
   // Clear it when the turn is fully persisted so the live block doesn't
   // show a stale user message from the sticky ref.
@@ -1821,14 +1993,14 @@ export function SessionTimeline({
     if (!currentTurnUserMessage) return false
     if (isStreaming) return false // during streaming, live block owns the message
     const lastTurn =
-      session.turns.length > 0 ? session.turns[session.turns.length - 1] : null
+      orderedTurns.length > 0 ? orderedTurns[orderedTurns.length - 1] : null
     if (!lastTurn) return false
     return (
       !!lastTurn.userInput &&
       !!lastTurn.assistantOutput &&
       lastTurn.userInput === currentTurnUserMessage
     )
-  }, [currentTurnUserMessage, session.turns, isStreaming])
+  }, [currentTurnUserMessage, orderedTurns, isStreaming])
 
   // Derive the current thinking/processing phase from latest turn events
   const thinkingPhase = useMemo(() => {
@@ -1926,7 +2098,7 @@ export function SessionTimeline({
     }> = []
 
     // 1. Persisted turns
-    for (const turn of session.turns) {
+    for (const turn of orderedTurns) {
       if (!turn.toolCalls) continue
       let tcs: Array<{
         id: string
@@ -1992,7 +2164,7 @@ export function SessionTimeline({
 
     return calls
   }, [
-    session.turns,
+    orderedTurns,
     session.id,
     toolCallStarts,
     toolCallEndByKey,
@@ -2178,29 +2350,16 @@ export function SessionTimeline({
 
   // User input (ask_user) state
   const [userInputSubmitting, setUserInputSubmitting] = useState(false)
-  const [submittedUserInput, setSubmittedUserInput] = useState<string | null>(
-    null,
-  )
-
-  const dedupeOptions = useCallback((values: string[]) => {
-    const seen = new Set<string>()
-    const out: string[] = []
-    for (const value of values) {
-      const trimmed = value.trim()
-      if (!trimmed || seen.has(trimmed)) continue
-      seen.add(trimmed)
-      out.push(trimmed)
-    }
-    return out
-  }, [])
+  const [submittedUserInput, setSubmittedUserInput] = useState<{
+    inputId: string
+    text: string
+  } | null>(null)
+  const [structuredSelections, setStructuredSelections] = useState<string[]>([])
+  const [structuredCustomResponse, setStructuredCustomResponse] = useState('')
 
   const pendingUserInput = useMemo(() => {
     // Find the latest user_input.requested event that hasn't been resolved
-    let latestRequest: {
-      inputId: string
-      question: string
-      options: string[]
-    } | null = null
+    let latestRequest: PendingUserInputRequest | null = null
     const resolvedIds = new Set<string>()
 
     for (const e of latestTurnEvents) {
@@ -2216,19 +2375,44 @@ export function SessionTimeline({
       if (e.type === 'user_input.requested') {
         const inputId = e.userInputId || (e.data?.input_id as string) || ''
         if (!resolvedIds.has(inputId)) {
+          const inputTypeRaw = (e.data?.input_type as string) || 'text'
+          const inputType =
+            inputTypeRaw === 'multi_select' || inputTypeRaw === 'single_select'
+              ? inputTypeRaw
+              : 'text'
           latestRequest = {
             inputId,
             question: (e.data?.question as string) || '',
-            options: dedupeOptions((e.data?.options as string[]) || []),
+            inputType,
+            options: parseUserInputOptions(e.data?.options),
+            allowCustomResponse: !!e.data?.allow_custom_response,
+            placeholder: (e.data?.placeholder as string) || '',
+            minSelections: Number(e.data?.min_selections || 0),
+            maxSelections: Number(e.data?.max_selections || 0),
           }
         }
       }
     }
 
     return latestRequest
-  }, [latestTurnEvents, dedupeOptions])
+  }, [latestTurnEvents])
 
   const isHitlMode = !!pendingUserInput && !submittedUserInput
+
+  useEffect(() => {
+    setStructuredSelections([])
+    setStructuredCustomResponse('')
+  }, [pendingUserInput?.inputId])
+
+  useEffect(() => {
+    if (!submittedUserInput) return
+    if (
+      !pendingUserInput ||
+      pendingUserInput.inputId !== submittedUserInput.inputId
+    ) {
+      setSubmittedUserInput(null)
+    }
+  }, [pendingUserInput, submittedUserInput])
 
   // Auto-focus composer and scroll to bottom when HITL question arrives
   useEffect(() => {
@@ -2244,6 +2428,8 @@ export function SessionTimeline({
   const handleUserInputSubmit = useCallback(
     async (text: string) => {
       if (!pendingUserInput || userInputSubmitting) return
+      const normalizedText = text.trim()
+      if (!normalizedText) return
       setUserInputSubmitting(true)
       try {
         const inputId = pendingUserInput.inputId
@@ -2254,13 +2440,13 @@ export function SessionTimeline({
           )
           return
         }
-        setSubmittedUserInput(text)
+        setSubmittedUserInput({ inputId, text: normalizedText })
         const res = await fetch(
           `/v1/agents/sessions/${session.id}/user-input`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ input_id: inputId, text }),
+            body: JSON.stringify({ input_id: inputId, text: normalizedText }),
           },
         )
         if (!res.ok) {
@@ -2275,24 +2461,79 @@ export function SessionTimeline({
     [pendingUserInput, userInputSubmitting, session.id],
   )
 
+  const handleStructuredOptionToggle = useCallback(
+    (value: string, checked: boolean) => {
+      setStructuredSelections((current) => {
+        if (!pendingUserInput) return current
+        const next = checked
+          ? clampSelection(
+              [...current.filter((item) => item !== value), value],
+              pendingUserInput.maxSelections,
+            )
+          : current.filter((item) => item !== value)
+        return next
+      })
+    },
+    [pendingUserInput],
+  )
+
+  const handleStructuredUserInputSubmit = useCallback(async () => {
+    if (!pendingUserInput) return
+    const submission = buildUserInputSubmission(
+      pendingUserInput,
+      structuredSelections,
+      structuredCustomResponse,
+    )
+    if (!submission.trim()) return
+    if (
+      pendingUserInput.inputType === 'multi_select' &&
+      pendingUserInput.minSelections > 0 &&
+      structuredSelections.length < pendingUserInput.minSelections
+    ) {
+      toast.error(
+        `Select at least ${pendingUserInput.minSelections} option${pendingUserInput.minSelections === 1 ? '' : 's'}`,
+      )
+      return
+    }
+    await handleUserInputSubmit(submission)
+  }, [
+    handleUserInputSubmit,
+    pendingUserInput,
+    structuredCustomResponse,
+    structuredSelections,
+  ])
+
   // Build chronological timeline segments that interleave text with HITL exchanges.
   // This ensures HITL questions appear between the text that came before and after them,
   // maintaining proper chronological order in the chat.
   const timelineSegments = useMemo((): TimelineSegment[] => {
     const segments: TimelineSegment[] = []
     let currentText = ''
+    const seenToolSegmentKeys = new Set<string>()
 
     // Build question lookup
     const questionMap = new Map<string, string>()
-    const optionsMap = new Map<string, string[]>()
+    const requestMap = new Map<string, PendingUserInputRequest>()
     for (const e of latestTurnEvents) {
       if (e.type === 'user_input.requested') {
         const inputId = e.userInputId || (e.data?.input_id as string) || ''
-        questionMap.set(inputId, (e.data?.question as string) || '')
-        optionsMap.set(
+        const inputTypeRaw = (e.data?.input_type as string) || 'text'
+        const inputType =
+          inputTypeRaw === 'multi_select' || inputTypeRaw === 'single_select'
+            ? inputTypeRaw
+            : 'text'
+        const request: PendingUserInputRequest = {
           inputId,
-          dedupeOptions((e.data?.options as string[]) || []),
-        )
+          question: (e.data?.question as string) || '',
+          inputType,
+          options: parseUserInputOptions(e.data?.options),
+          allowCustomResponse: !!e.data?.allow_custom_response,
+          placeholder: (e.data?.placeholder as string) || '',
+          minSelections: Number(e.data?.min_selections || 0),
+          maxSelections: Number(e.data?.max_selections || 0),
+        }
+        questionMap.set(inputId, request.question)
+        requestMap.set(inputId, request)
       }
     }
 
@@ -2335,6 +2576,33 @@ export function SessionTimeline({
         !(e as any).spawn_depth
       ) {
         currentText += e.textDelta
+      } else if (
+        e.type === 'tool_call.start' &&
+        !(e as any).spawnDepth &&
+        !(e as any).spawn_depth &&
+        e.toolName !== 'ask_user'
+      ) {
+        flushText()
+        const key = e.toolCallId
+          ? `id:${e.toolCallId}`
+          : `sig:${e.toolName ?? ''}:${e.toolArgs ?? ''}`
+        if (seenToolSegmentKeys.has(key)) continue
+        seenToolSegmentKeys.add(key)
+        const ended = toolCallEndByKey.get(key)
+        segments.push({
+          kind: 'tool-call',
+          toolCallId: e.toolCallId || key,
+          toolName: e.toolName,
+          toolArgs: e.toolArgs,
+          toolResult: ended?.toolResult,
+          toolSuccess: ended?.toolSuccess,
+          toolDurationMs: ended?.toolDurationMs,
+          sandboxId: ended?.sandboxId || sandboxState.sandboxId,
+          sandboxExitCode: ended?.sandboxExitCode,
+          sandboxDurationMs: ended?.sandboxDurationMs,
+          sandboxParentDurationMs: ended?.sandboxParentDurationMs,
+          status: ended ? (ended.toolSuccess ? 'done' : 'failed') : 'running',
+        })
       } else if (e.type === 'user_input.requested') {
         flushText()
         const inputId = e.userInputId || (e.data?.input_id as string) || ''
@@ -2354,11 +2622,14 @@ export function SessionTimeline({
             reason: cancelledMap.get(inputId)!,
           })
         } else {
+          const request = requestMap.get(inputId)
           segments.push({
             kind: 'hitl-pending',
             inputId,
             question,
-            options: optionsMap.get(inputId) || [],
+            inputType: request?.inputType || 'text',
+            options: request?.options || [],
+            allowCustomResponse: request?.allowCustomResponse || false,
           })
         }
       }
@@ -2452,7 +2723,7 @@ export function SessionTimeline({
     }
 
     return result
-  }, [latestTurnEvents, dedupeOptions, isStreaming])
+  }, [latestTurnEvents, isStreaming, toolCallEndByKey, sandboxState.sandboxId])
 
   const showBrowserPanel = browserStreamActive && !browserViewerDismissed
   const showWorkflowPanel = workflowPanelData !== null && workflowPanelVisible
@@ -2631,6 +2902,32 @@ export function SessionTimeline({
                       : 'Provisioning...'}
                   </span>
                 )}
+                {activitySummary.hasActivity && (
+                  <button
+                    type="button"
+                    onClick={openActivityPanel}
+                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[10px] transition-colors ${
+                      runningActivityCount > 0
+                        ? 'border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-200'
+                        : 'border-brand-main-700/40 bg-brand-main-900/50 text-white/55 hover:border-brand-secondary-500/30 hover:text-white/75'
+                    }`}
+                  >
+                    {runningActivityCount > 0 ? (
+                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-brand-secondary-300 animate-pulse" />
+                    ) : (
+                      <Terminal className="w-3 h-3 text-brand-secondary-400/75" />
+                    )}
+                    {runningActivityCount > 0 ? 'Active tools' : 'Activity'}
+                    <span className="rounded bg-brand-main-800/80 px-1.5 py-0.5 text-[10px] font-medium text-white/45">
+                      {activitySummary.items.length}
+                    </span>
+                    {runningActivityCount > 0 && (
+                      <span className="text-[10px] text-brand-secondary-300/80">
+                        {runningActivityCount} live
+                      </span>
+                    )}
+                  </button>
+                )}
                 {(sandboxState.isReady || sandboxToolCalls.length > 0) && (
                   <button
                     type="button"
@@ -2644,7 +2941,7 @@ export function SessionTimeline({
                     )}
                     Sandbox active
                     {sandboxToolCalls.length > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-brand-secondary-500/15 text-brand-secondary-300 font-medium">
+                      <span className="px-1.5 py-0.5 rounded bg-brand-secondary-500/15 text-brand-secondary-300 font-medium">
                         {sandboxToolCalls.length}
                       </span>
                     )}
@@ -2711,14 +3008,19 @@ export function SessionTimeline({
                         : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50'
                     }`}
                   >
-                    <Iconify.Icon icon="simple-icons:googlechrome" className="w-3 h-3" />
+                    <Iconify.Icon
+                      icon="simple-icons:googlechrome"
+                      className="w-3 h-3"
+                    />
                     Browser
                   </button>
                 )}
                 {workflowPanelData && (
                   <button
                     type="button"
-                    onClick={() => useSidePanelStore.getState().toggleWorkflowPanel()}
+                    onClick={() =>
+                      useSidePanelStore.getState().toggleWorkflowPanel()
+                    }
                     className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
                       showWorkflowPanel
                         ? 'text-violet-300 border-violet-500/30 bg-violet-500/10'
@@ -2746,255 +3048,6 @@ export function SessionTimeline({
             </div>
           )}
 
-          {/* ── Activity bar ── persistent summary of tool/spawn/sandbox activity */}
-          {activitySummary.hasActivity && (
-            <div className="shrink-0 border-b border-brand-main-700/30 bg-brand-main-900/60">
-              <div className="max-w-3xl mx-auto px-6">
-                <button
-                  type="button"
-                  onClick={() => setActivityBarExpanded((v) => !v)}
-                  className="flex items-center gap-3 w-full py-2 text-left"
-                >
-                  <div className="flex items-center gap-2 flex-1 min-w-0">
-                    {activitySummary.totalTools > 0 && (
-                      <span className="flex items-center gap-1.5 text-[11px] text-white/40">
-                        <Terminal className="w-3 h-3 text-white/25" />
-                        <span>
-                          {activitySummary.totalTools} tool
-                          {activitySummary.totalTools === 1 ? '' : 's'}
-                        </span>
-                        {activitySummary.failedTools > 0 && (
-                          <span className="text-red-400/70">
-                            ({activitySummary.failedTools} failed)
-                          </span>
-                        )}
-                      </span>
-                    )}
-                    {activitySummary.sandboxOps > 0 && (
-                      <span className="flex items-center gap-1.5 text-[11px] text-white/40">
-                        <span className="text-white/15">|</span>
-                        <Box className="w-3 h-3 text-brand-secondary-400/50" />
-                        <span>
-                          {activitySummary.sandboxOps} sandbox op
-                          {activitySummary.sandboxOps === 1 ? '' : 's'}
-                        </span>
-                      </span>
-                    )}
-                    {activitySummary.spawnCount > 0 && (
-                      <span className="flex items-center gap-1.5 text-[11px] text-white/40">
-                        <span className="text-white/15">|</span>
-                        <GitBranch className="w-3 h-3 text-white/25" />
-                        <span>
-                          {activitySummary.spawnCount} sub-agent
-                          {activitySummary.spawnCount === 1 ? '' : 's'}
-                        </span>
-                        {activitySummary.spawnRunning > 0 && (
-                          <span className="flex items-center gap-1">
-                            <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
-                            <span className="text-blue-400/70">
-                              {activitySummary.spawnRunning} active
-                            </span>
-                          </span>
-                        )}
-                        {activitySummary.spawnFailed > 0 && (
-                          <span className="text-red-400/70">
-                            ({activitySummary.spawnFailed} failed)
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </div>
-                  <ChevronDown
-                    className={`w-3 h-3 text-white/20 transition-transform ${activityBarExpanded ? 'rotate-180' : ''}`}
-                  />
-                </button>
-
-                {activityBarExpanded && (
-                  <div className="pb-3 max-h-56 overflow-y-auto scrollbar-none space-y-0.5">
-                    {/* Sub-agents — shown individually with task descriptions */}
-                    {activitySummary.spawns.map((spawn) => (
-                      <div
-                        key={spawn.id}
-                        className="flex items-center gap-2 py-1 px-1.5 rounded hover:bg-white/[0.03] transition-colors"
-                      >
-                        {spawn.status === 'running' ? (
-                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0" />
-                        ) : spawn.status === 'failed' ? (
-                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                        ) : (
-                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-green-400/60 shrink-0" />
-                        )}
-                        <GitBranch className="w-3 h-3 text-white/20 shrink-0" />
-                        <span className="text-[11px] text-white/40 truncate flex-1">
-                          {spawn.task ?? 'Sub-agent'}
-                        </span>
-                        {spawn.durationMs != null && spawn.durationMs > 0 && (
-                          <span className="text-[10px] text-white/15 tabular-nums shrink-0">
-                            {spawn.durationMs > 1000
-                              ? `${(spawn.durationMs / 1000).toFixed(1)}s`
-                              : `${spawn.durationMs}ms`}
-                          </span>
-                        )}
-                      </div>
-                    ))}
-
-                    {/* Tools — aggregated by name, expandable on click */}
-                    {(() => {
-                      const toolGroups = new Map<
-                        string,
-                        {
-                          items: typeof activitySummary.tools
-                          running: number
-                          failed: number
-                        }
-                      >()
-                      for (const t of activitySummary.tools) {
-                        const entry = toolGroups.get(t.name) ?? {
-                          items: [],
-                          running: 0,
-                          failed: 0,
-                        }
-                        entry.items.push(t)
-                        if (t.status === 'running') entry.running++
-                        if (t.status === 'failed') entry.failed++
-                        toolGroups.set(t.name, entry)
-                      }
-                      return Array.from(toolGroups.entries())
-                        .sort((a, b) => b[1].items.length - a[1].items.length)
-                        .map(([name, group]) => {
-                          const rowKey = `tool-${name}`
-                          const isExpanded = expandedActivityRows.has(rowKey)
-                          return (
-                            <div key={rowKey}>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedActivityRows((prev) => {
-                                    const next = new Set(prev)
-                                    if (next.has(rowKey)) next.delete(rowKey)
-                                    else next.add(rowKey)
-                                    return next
-                                  })
-                                }
-                                className="flex items-center gap-2 w-full py-1 px-1.5 rounded hover:bg-white/[0.03] transition-colors text-left"
-                              >
-                                {group.running > 0 ? (
-                                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0" />
-                                ) : group.failed > 0 ? (
-                                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                                ) : (
-                                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-green-400/60 shrink-0" />
-                                )}
-                                <Terminal className="w-3 h-3 text-white/20 shrink-0" />
-                                <span className="text-[11px] text-white/40 font-mono">
-                                  {name}
-                                </span>
-                                <span className="text-[10px] text-white/20 tabular-nums">
-                                  x{group.items.length}
-                                </span>
-                                {group.failed > 0 && (
-                                  <span className="text-[10px] text-red-400/60">
-                                    {group.failed} failed
-                                  </span>
-                                )}
-                                <ChevronDown
-                                  className={`w-2.5 h-2.5 text-white/15 ml-auto transition-transform ${isExpanded ? 'rotate-180' : ''}`}
-                                />
-                              </button>
-                              {isExpanded && (
-                                <div className="ml-6 border-l border-white/[0.06] pl-2 space-y-0.5 py-0.5">
-                                  {group.items.map((t, i) => (
-                                    <div
-                                      key={t.id}
-                                      className="flex items-center gap-2 py-0.5 text-[10px]"
-                                    >
-                                      {t.status === 'running' ? (
-                                        <span className="inline-block w-1 h-1 rounded-full bg-blue-400 animate-pulse shrink-0" />
-                                      ) : t.status === 'failed' ? (
-                                        <span className="inline-block w-1 h-1 rounded-full bg-red-400 shrink-0" />
-                                      ) : (
-                                        <span className="inline-block w-1 h-1 rounded-full bg-green-400/60 shrink-0" />
-                                      )}
-                                      <span className="text-white/25">
-                                        #{i + 1}
-                                      </span>
-                                      {t.turnNumber != null && (
-                                        <span className="text-white/15">
-                                          T{t.turnNumber}
-                                        </span>
-                                      )}
-                                      {t.durationMs != null &&
-                                        t.durationMs > 0 && (
-                                          <span className="text-white/15 tabular-nums ml-auto">
-                                            {t.durationMs > 1000
-                                              ? `${(t.durationMs / 1000).toFixed(1)}s`
-                                              : `${t.durationMs}ms`}
-                                          </span>
-                                        )}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          )
-                        })
-                    })()}
-
-                    {/* Sandbox — aggregated by name, click opens sandbox sheet */}
-                    {(() => {
-                      const sbCounts = new Map<
-                        string,
-                        { count: number; running: number; failed: number }
-                      >()
-                      for (const op of activitySummary.sandbox) {
-                        const entry = sbCounts.get(op.name) ?? {
-                          count: 0,
-                          running: 0,
-                          failed: 0,
-                        }
-                        entry.count++
-                        if (op.status === 'running') entry.running++
-                        if (op.status === 'failed') entry.failed++
-                        sbCounts.set(op.name, entry)
-                      }
-                      return Array.from(sbCounts.entries())
-                        .sort((a, b) => b[1].count - a[1].count)
-                        .map(([name, stats]) => (
-                          <button
-                            key={`sb-${name}`}
-                            type="button"
-                            onClick={() => setSandboxSheetOpen(true)}
-                            className="flex items-center gap-2 w-full py-1 px-1.5 rounded hover:bg-white/[0.03] transition-colors text-left"
-                          >
-                            {stats.running > 0 ? (
-                              <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0" />
-                            ) : stats.failed > 0 ? (
-                              <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                            ) : (
-                              <span className="inline-block w-1.5 h-1.5 rounded-full bg-green-400/60 shrink-0" />
-                            )}
-                            <Box className="w-3 h-3 text-brand-secondary-400/40 shrink-0" />
-                            <span className="text-[11px] text-white/40">
-                              {SANDBOX_TOOL_LABELS[name] ?? name}
-                            </span>
-                            <span className="text-[10px] text-white/20 tabular-nums">
-                              x{stats.count}
-                            </span>
-                            {stats.failed > 0 && (
-                              <span className="text-[10px] text-red-400/60">
-                                {stats.failed} failed
-                              </span>
-                            )}
-                            <ExternalLink className="w-2.5 h-2.5 text-white/10 ml-auto" />
-                          </button>
-                        ))
-                    })()}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* Chat area */}
           <div
             ref={scrollRef}
@@ -3004,7 +3057,7 @@ export function SessionTimeline({
             <div className="max-w-3xl mx-auto pl-6 pr-3 py-6 space-y-6">
               {/* Empty state — only show when hydration is complete */}
               {hydrationDone &&
-                session.turns.length === 0 &&
+                orderedTurns.length === 0 &&
                 !currentTurnUserMessage &&
                 events.length === 0 && (
                   <div className="flex flex-col items-center justify-center pt-44 text-brand-main-300">
@@ -3019,13 +3072,14 @@ export function SessionTimeline({
                              Only render turns that are FULLY persisted: both userInput AND
                              assistantOutput present. Partially-persisted turns are handled
                              by the live turn block below to avoid duplicate/missing content. */}
-              {session.turns.map((turn) => {
+              {orderedTurns.map((turn) => {
                 // Skip the latest turn if it's not fully persisted — the live block handles it
                 if (!turn.userInput || !turn.assistantOutput) return null
                 return (
                   <TurnCard
                     key={turn.id}
                     turn={turn}
+                    agentId={session.agentId}
                     sessionId={session.id}
                     toolResultsCache={toolResultsCache}
                     hideSandboxTools
@@ -3159,7 +3213,7 @@ export function SessionTimeline({
                                   : 'Session Error'}
                               </p>
                               <p
-                                className={`text-sm mt-1 wrap-break-words ${isMaxTurns ? 'text-amber-400/90' : 'text-red-400/90'}`}
+                                className={`text-sm mt-1 break-all ${isMaxTurns ? 'text-amber-400/90' : 'text-red-400/90'}`}
                               >
                                 {isMaxTurns
                                   ? 'This session has reached its maximum number of turns. Please start a new session to continue.'
@@ -3287,6 +3341,37 @@ export function SessionTimeline({
                           </div>
                         )
                       }
+                      if (seg.kind === 'tool-call') {
+                        const isSandboxTool = SANDBOX_TOOLS.has(seg.toolName)
+                        return (
+                          <ToolCallCard
+                            key={`seg-tool-${seg.toolCallId}-${segIdx}`}
+                            toolCallId={seg.toolCallId}
+                            toolName={seg.toolName}
+                            agentId={session.agentId}
+                            toolArgs={seg.toolArgs}
+                            toolResult={seg.toolResult}
+                            toolSuccess={seg.toolSuccess}
+                            toolDurationMs={seg.toolDurationMs}
+                            status={seg.status}
+                            sandboxId={
+                              isSandboxTool ? seg.sandboxId : undefined
+                            }
+                            sandboxExitCode={
+                              isSandboxTool ? seg.sandboxExitCode : undefined
+                            }
+                            sandboxDurationMs={
+                              isSandboxTool ? seg.sandboxDurationMs : undefined
+                            }
+                            sandboxParentDurationMs={
+                              isSandboxTool
+                                ? seg.sandboxParentDurationMs
+                                : undefined
+                            }
+                            sessionId={isSandboxTool ? session.id : undefined}
+                          />
+                        )
+                      }
                       if (seg.kind === 'hitl-resolved') {
                         return (
                           <div
@@ -3328,7 +3413,7 @@ export function SessionTimeline({
                         )
                       }
                       if (seg.kind === 'hitl-pending') {
-                        if (submittedUserInput) {
+                        if (submittedUserInput?.inputId === seg.inputId) {
                           // Show as resolved with the locally submitted response
                           return (
                             <div
@@ -3344,7 +3429,7 @@ export function SessionTimeline({
                               <div className="flex justify-end">
                                 <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
                                   <MentionText className="text-sm text-white/90 whitespace-pre-wrap">
-                                    {submittedUserInput}
+                                    {submittedUserInput.text}
                                   </MentionText>
                                 </div>
                               </div>
@@ -3369,7 +3454,7 @@ export function SessionTimeline({
                                 </div>
                                 <div className="flex items-center gap-1.5 mt-1.5 text-[10px] text-brand-secondary-400/50">
                                   <ChevronDown className="w-3 h-3" />
-                                  Respond in the composer below
+                                  Answer using the question card below
                                 </div>
                               </div>
                             </div>
@@ -3378,111 +3463,6 @@ export function SessionTimeline({
                       }
                       return null
                     })}
-
-                    {/* Live tool calls (sandbox tools shown in sheet instead) */}
-                    {nonSandboxToolCalls.length > 0 &&
-                      TIMELINE_PHASE_SUMMARY && (
-                        <div className="flex items-center gap-2 rounded px-3 py-2 border border-brand-main-700/40 bg-brand-main-900/40">
-                          <Terminal className="w-3.5 h-3.5 text-brand-main-300" />
-                          <span className="text-xs text-white/70">
-                            Used {nonSandboxToolCalls.length} tool
-                            {nonSandboxToolCalls.length === 1 ? '' : 's'}
-                            {liveToolBreakdown && (
-                              <span className="text-white/45">
-                                {' '}
-                                ({liveToolBreakdown})
-                              </span>
-                            )}
-                            {failedNonSandboxToolCalls.length > 0 && (
-                              <span className="text-red-400">
-                                {' '}
-                                ({failedNonSandboxToolCalls.length} failed)
-                              </span>
-                            )}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setLiveToolDetailsOverride(
-                                showLiveToolDetails ? 'closed' : 'open',
-                              )
-                            }
-                            className="ml-auto text-[11px] text-brand-secondary-300 hover:text-brand-secondary-200 transition-colors"
-                          >
-                            {showLiveToolDetails
-                              ? 'Hide details'
-                              : 'Debug details'}
-                          </button>
-                        </div>
-                      )}
-                    {liveDetailedToolCalls.map((tc, i) => (
-                      <ToolCallCard
-                        key={`${tc.toolCallId}-${i}`}
-                        toolCallId={tc.toolCallId}
-                        toolName={tc.toolName}
-                        toolArgs={tc.toolArgs}
-                        toolResult={tc.ended?.toolResult}
-                        toolSuccess={tc.ended?.toolSuccess}
-                        toolDurationMs={tc.ended?.toolDurationMs}
-                        status={tc.status}
-                      />
-                    ))}
-
-                    {/* Inline sandbox indicator */}
-                    {sandboxToolCalls.length > 0 &&
-                      (() => {
-                        const runningSandbox = sandboxToolCalls.filter(
-                          (tc) => tc.status === 'running',
-                        )
-                        const completedCount = sandboxToolCalls.filter(
-                          (tc) => tc.status === 'done',
-                        ).length
-                        const failedCount = sandboxToolCalls.filter(
-                          (tc) => tc.status === 'failed',
-                        ).length
-                        const isRunning = runningSandbox.length > 0
-                        const current = isRunning
-                          ? runningSandbox[runningSandbox.length - 1]
-                          : sandboxToolCalls[sandboxToolCalls.length - 1]
-                        const label =
-                          SANDBOX_TOOL_LABELS[current.toolName] ??
-                          current.toolName
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => setSandboxSheetOpen(true)}
-                            className="flex items-center gap-2 w-full rounded px-3 py-2 border border-brand-secondary-500/15 bg-brand-secondary-500/5 hover:bg-brand-secondary-500/10 transition-colors text-left"
-                          >
-                            {isRunning ? (
-                              <Loader2 className="w-3.5 h-3.5 text-brand-secondary-400 animate-spin shrink-0" />
-                            ) : (
-                              <Box className="w-3.5 h-3.5 text-brand-secondary-400/70 shrink-0" />
-                            )}
-                            <span className="text-xs text-brand-secondary-300">
-                              {isRunning ? (
-                                <>
-                                  Running in sandbox:{' '}
-                                  <span className="font-medium">{label}</span>
-                                </>
-                              ) : (
-                                <>
-                                  Sandbox: {completedCount} completed
-                                  {failedCount > 0 && (
-                                    <span className="text-red-400">
-                                      , {failedCount} failed
-                                    </span>
-                                  )}
-                                </>
-                              )}
-                            </span>
-                            {sandboxToolCalls.length > 1 && (
-                              <span className="ml-auto px-1.5 py-0.5 rounded-full bg-brand-secondary-500/15 text-brand-secondary-300 text-[10px] font-medium">
-                                {sandboxToolCalls.length} ops
-                              </span>
-                            )}
-                          </button>
-                        )
-                      })()}
 
                     {/* Spawn cards */}
                     {spawnGroups.map((spawn) => (
@@ -3624,33 +3604,148 @@ export function SessionTimeline({
 
                 {/* HITL question banner in composer */}
                 {pendingUserInput && !submittedUserInput && (
-                  <div className="mb-2 rounded-lg border border-brand-secondary-500/30 bg-brand-secondary-500/5 p-3 space-y-2.5">
+                  <div className="mb-2 rounded-lg border border-brand-secondary-500/30 bg-brand-secondary-500/5 p-2.5 space-y-2">
                     <div className="flex items-start gap-2">
-                      <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
+                      <MessageCircleQuestion className="mt-0.5 h-4 w-4 shrink-0 text-brand-secondary-400" />
                       <div className="flex-1 min-w-0">
-                        <div className="text-[10px] font-medium uppercase tracking-wider text-brand-secondary-400/70 mb-1">
+                        <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-brand-secondary-400/70">
                           Agent needs your input
                         </div>
-                        <div className="text-sm text-white/85">
+                        <div className="text-sm leading-5 text-white/85">
                           {pendingUserInput.question}
                         </div>
                       </div>
                     </div>
-                    {pendingUserInput.options.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pl-6">
-                        {pendingUserInput.options.map((opt, i) => (
-                          <button
-                            key={i}
-                            type="button"
-                            onClick={() => handleUserInputSubmit(opt)}
-                            disabled={userInputSubmitting}
-                            className="px-3 py-1.5 rounded-full border border-brand-secondary-500/30 bg-brand-secondary-500/10 hover:bg-brand-secondary-500/20 hover:border-brand-secondary-500/50 transition-colors text-xs text-white/80 disabled:opacity-50"
-                          >
-                            {opt}
-                          </button>
-                        ))}
+                    <div className="max-h-56 space-y-2 overflow-y-auto pl-6 pr-1">
+                      {pendingUserInput.inputType === 'single_select' &&
+                        pendingUserInput.options.length > 0 && (
+                          <div className="grid gap-1.5 sm:grid-cols-2">
+                            {pendingUserInput.options.map((opt) => {
+                              const selected = structuredSelections.includes(
+                                opt.value,
+                              )
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() =>
+                                    setStructuredSelections([opt.value])
+                                  }
+                                  disabled={userInputSubmitting}
+                                  className={`w-full rounded-md border px-2.5 py-2 text-left transition-colors ${
+                                    selected
+                                      ? 'border-brand-secondary-400/60 bg-brand-secondary-500/15 text-white'
+                                      : 'border-brand-secondary-500/20 bg-brand-main-950/60 text-white/80 hover:border-brand-secondary-500/50 hover:bg-brand-secondary-500/10'
+                                  } disabled:opacity-50`}
+                                >
+                                  <div className="text-xs font-medium leading-4">
+                                    {opt.label}
+                                  </div>
+                                  {opt.description && (
+                                    <div className="mt-0.5 text-[11px] leading-4 text-white/45">
+                                      {opt.description}
+                                    </div>
+                                  )}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
+
+                      {pendingUserInput.inputType === 'multi_select' &&
+                        pendingUserInput.options.length > 0 && (
+                          <div className="space-y-1.5 rounded-md border border-brand-main-700/40 bg-brand-main-950/50 p-2.5">
+                            {pendingUserInput.options.map((opt) => (
+                              <label
+                                key={opt.value}
+                                className="flex items-start gap-2 text-sm text-white/85"
+                              >
+                                <Checkbox
+                                  checked={structuredSelections.includes(
+                                    opt.value,
+                                  )}
+                                  onCheckedChange={(checked) =>
+                                    handleStructuredOptionToggle(
+                                      opt.value,
+                                      checked === true,
+                                    )
+                                  }
+                                  disabled={
+                                    userInputSubmitting ||
+                                    (pendingUserInput.maxSelections > 0 &&
+                                      !structuredSelections.includes(
+                                        opt.value,
+                                      ) &&
+                                      structuredSelections.length >=
+                                        pendingUserInput.maxSelections)
+                                  }
+                                  className="mt-0.5 border-brand-secondary-500/40 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:text-brand-main-950"
+                                />
+                                <span className="min-w-0">
+                                  <span className="block text-xs font-medium leading-4">
+                                    {opt.label}
+                                  </span>
+                                  {opt.description && (
+                                    <span className="mt-0.5 block text-[11px] leading-4 text-white/45">
+                                      {opt.description}
+                                    </span>
+                                  )}
+                                </span>
+                              </label>
+                            ))}
+                            {(pendingUserInput.minSelections > 0 ||
+                              pendingUserInput.maxSelections > 0) && (
+                              <div className="pt-0.5 text-[11px] text-white/40">
+                                {pendingUserInput.minSelections > 0
+                                  ? `Choose at least ${pendingUserInput.minSelections}. `
+                                  : ''}
+                                {pendingUserInput.maxSelections > 0
+                                  ? `Up to ${pendingUserInput.maxSelections} selections.`
+                                  : ''}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                      {(pendingUserInput.inputType === 'text' ||
+                        pendingUserInput.allowCustomResponse) && (
+                        <Input
+                          value={structuredCustomResponse}
+                          onChange={(event) =>
+                            setStructuredCustomResponse(event.target.value)
+                          }
+                          placeholder={
+                            pendingUserInput.placeholder ||
+                            'Type your response...'
+                          }
+                          disabled={userInputSubmitting}
+                          className="h-9 border-brand-main-700 bg-brand-main-950/70 text-sm text-white placeholder:text-white/30"
+                        />
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <div className="text-[11px] text-white/35">
+                          {pendingUserInput.inputType === 'multi_select'
+                            ? 'Select options and submit'
+                            : pendingUserInput.inputType === 'single_select'
+                              ? 'Pick one option or type a custom answer'
+                              : 'Submit your answer to continue'}
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => void handleStructuredUserInputSubmit()}
+                          disabled={
+                            userInputSubmitting ||
+                            (!structuredCustomResponse.trim() &&
+                              structuredSelections.length === 0)
+                          }
+                          className="h-8 px-3 text-xs"
+                        >
+                          Submit answer
+                        </Button>
                       </div>
-                    )}
+                    </div>
                   </div>
                 )}
                 {!shouldReplaceSessionErrorWithProviderSetup &&
@@ -3723,7 +3818,8 @@ export function SessionTimeline({
                     onKeyDown={handleKeyDown}
                     placeholder={
                       pendingUserInput && !submittedUserInput
-                        ? 'Type your response...'
+                        ? pendingUserInput.placeholder ||
+                          'Type your response...'
                         : isStreaming
                           ? 'Type a message to queue for after this turn...'
                           : sessionDormant
@@ -4132,6 +4228,284 @@ export function SessionTimeline({
             </div>
           )}
 
+          <Sheet open={activitySheetOpen} onOpenChange={setActivitySheetOpen}>
+            <SheetContent
+              side="right"
+              className="sm:max-w-md"
+              overlayClassName="bg-transparent"
+            >
+              <SheetHeader>
+                <SheetTitle className="flex items-center gap-2 text-base">
+                  <Terminal className="w-4 h-4 text-brand-secondary-400" />
+                  Session Activity
+                  <span className="px-1.5 py-0.5 rounded bg-brand-main-800/70 text-white/50 text-xs font-medium">
+                    {activitySummary.items.length}
+                  </span>
+                </SheetTitle>
+              </SheetHeader>
+              <SheetBody className="py-4">
+                <div className="space-y-4">
+                  <div className="flex flex-wrap gap-2">
+                    {activitySummary.totalTools > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded border border-brand-main-600/40 bg-brand-main-800/40 px-2.5 py-1 text-[11px] text-white/55">
+                        <Terminal className="w-3 h-3 text-brand-secondary-400/70" />
+                        {activitySummary.totalTools} tools
+                      </span>
+                    )}
+                    {activitySummary.sandboxOps > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivitySheetOpen(false)
+                          setSandboxSheetOpen(true)
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded border border-brand-secondary-500/20 bg-brand-secondary-500/5 px-2.5 py-1 text-[11px] text-brand-secondary-300/75"
+                      >
+                        <Box className="w-3 h-3" />
+                        {activitySummary.sandboxOps} sandbox ops
+                      </button>
+                    )}
+                    {activitySummary.spawnCount > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded border border-violet-500/20 bg-violet-500/5 px-2.5 py-1 text-[11px] text-violet-300/70">
+                        <GitBranch className="w-3 h-3" />
+                        {activitySummary.spawnCount} sub-agents
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="w-fit rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
+                    {[
+                      {
+                        key: 'tools' as const,
+                        label: 'Tools',
+                        count: activitySummary.tools.length,
+                      },
+                      {
+                        key: 'sandbox' as const,
+                        label: 'Sandbox',
+                        count: activitySummary.sandbox.length,
+                      },
+                      {
+                        key: 'spawns' as const,
+                        label: 'Sub-agents',
+                        count: activitySummary.spawns.length,
+                      },
+                    ].map((tab) => (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setActivityPanelTab(tab.key)}
+                        className={`relative inline-flex items-center gap-2 rounded px-3 py-1 text-[11px] transition-colors ${
+                          activityPanelTab === tab.key
+                            ? 'border border-brand-secondary-500/30 bg-brand-secondary-600/20 text-brand-secondary-300'
+                            : 'text-brand-secondary-100 hover:text-white'
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span className="rounded bg-black/20 px-1.5 py-0.5 text-[10px] text-white/35">
+                          {tab.count}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {activityPanelTab === 'spawns' &&
+                    activitySummary.spawns.length > 0 && (
+                      <div>
+                        <div className="px-1 pb-1 text-[10px] font-medium uppercase tracking-wider text-violet-400/40">
+                          Sub-agents
+                        </div>
+                        <div className="space-y-1">
+                          {activitySummary.spawns.map((spawn) => (
+                            <div
+                              key={spawn.id}
+                              className="flex items-center gap-2.5 rounded-md border border-brand-main-800/30 bg-brand-main-900/35 px-3 py-2"
+                            >
+                              <span
+                                className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  spawn.status === 'running'
+                                    ? 'bg-blue-400 animate-pulse'
+                                    : spawn.status === 'failed'
+                                      ? 'bg-red-400'
+                                      : 'bg-emerald-400/60'
+                                }`}
+                              />
+                              <span className="flex-1 truncate text-[11px] text-white/55">
+                                {spawn.task ?? 'Sub-agent'}
+                              </span>
+                              {spawn.durationMs != null &&
+                                spawn.durationMs > 0 && (
+                                  <span className="text-[10px] tabular-nums text-white/25">
+                                    {spawn.durationMs > 1000
+                                      ? `${(spawn.durationMs / 1000).toFixed(1)}s`
+                                      : `${spawn.durationMs}ms`}
+                                  </span>
+                                )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                  {activityPanelTab === 'tools' &&
+                    activitySummary.tools.length > 0 && (
+                      <div>
+                        <div className="px-1 pb-1 text-[10px] font-medium uppercase tracking-wider text-brand-secondary-400/40">
+                          Tools
+                        </div>
+                        <div className="space-y-1">
+                          {(() => {
+                            const toolGroups = new Map<
+                              string,
+                              {
+                                items: typeof activitySummary.tools
+                                running: number
+                                failed: number
+                              }
+                            >()
+                            for (const t of activitySummary.tools) {
+                              const entry = toolGroups.get(t.name) ?? {
+                                items: [],
+                                running: 0,
+                                failed: 0,
+                              }
+                              entry.items.push(t)
+                              if (t.status === 'running') entry.running++
+                              if (t.status === 'failed') entry.failed++
+                              toolGroups.set(t.name, entry)
+                            }
+                            return Array.from(toolGroups.entries())
+                              .sort(
+                                (a, b) => b[1].items.length - a[1].items.length,
+                              )
+                              .map(([name, group]) => {
+                                const rowKey = `tool-${name}`
+                                const isExpanded =
+                                  expandedActivityRows.has(rowKey)
+                                return (
+                                  <div key={rowKey}>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedActivityRows((prev) => {
+                                          const next = new Set(prev)
+                                          if (next.has(rowKey))
+                                            next.delete(rowKey)
+                                          else next.add(rowKey)
+                                          return next
+                                        })
+                                      }
+                                      className="flex w-full items-center gap-2.5 rounded-md border border-brand-main-800/30 bg-brand-main-900/35 px-3 py-2 text-left"
+                                    >
+                                      <span
+                                        className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+                                          group.running > 0
+                                            ? 'bg-blue-400 animate-pulse'
+                                            : group.failed > 0
+                                              ? 'bg-red-400'
+                                              : 'bg-emerald-400/60'
+                                        }`}
+                                      />
+                                      <span className="flex-1 truncate font-mono text-[11px] text-white/55">
+                                        {name}
+                                      </span>
+                                      <span className="rounded bg-white/[0.03] px-1.5 py-0.5 text-[10px] tabular-nums text-white/25">
+                                        {group.items.length}
+                                      </span>
+                                      <ChevronDown
+                                        className={`w-2.5 h-2.5 text-white/15 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                                      />
+                                    </button>
+                                    {isExpanded && (
+                                      <div className="ml-5 space-y-1 border-l border-white/[0.04] pl-3 py-1">
+                                        {group.items.map((t, i) => (
+                                          <div
+                                            key={t.id}
+                                            className="flex items-center gap-2 text-[10px] text-white/28"
+                                          >
+                                            <span
+                                              className={`inline-block w-1 h-1 rounded-full shrink-0 ${
+                                                t.status === 'running'
+                                                  ? 'bg-blue-400 animate-pulse'
+                                                  : t.status === 'failed'
+                                                    ? 'bg-red-400'
+                                                    : 'bg-emerald-400/50'
+                                              }`}
+                                            />
+                                            <span>#{i + 1}</span>
+                                            {t.turnNumber != null && (
+                                              <span className="text-white/15">
+                                                T{t.turnNumber}
+                                              </span>
+                                            )}
+                                            {t.durationMs != null &&
+                                              t.durationMs > 0 && (
+                                                <span className="ml-auto tabular-nums text-white/15">
+                                                  {t.durationMs > 1000
+                                                    ? `${(t.durationMs / 1000).toFixed(1)}s`
+                                                    : `${t.durationMs}ms`}
+                                                </span>
+                                              )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                )
+                              })
+                          })()}
+                        </div>
+                      </div>
+                    )}
+
+                  {activityPanelTab === 'sandbox' &&
+                    activitySummary.sandbox.length > 0 && (
+                      <div>
+                        <div className="px-1 pb-1 text-[10px] font-medium uppercase tracking-wider text-brand-secondary-400/40">
+                          Sandbox
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivitySheetOpen(false)
+                            setSandboxSheetOpen(true)
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-md border border-brand-secondary-500/15 bg-brand-secondary-500/5 px-3 py-2 text-left text-[11px] text-brand-secondary-300/75"
+                        >
+                          <Box className="w-3 h-3" />
+                          <span className="flex-1">
+                            Open sandbox operations
+                          </span>
+                          <span className="rounded bg-brand-secondary-500/10 px-1.5 py-0.5 text-[10px] font-medium">
+                            {activitySummary.sandbox.length}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
+                  {activityPanelTab === 'tools' &&
+                    activitySummary.tools.length === 0 && (
+                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30">
+                        No tool calls yet
+                      </div>
+                    )}
+                  {activityPanelTab === 'sandbox' &&
+                    activitySummary.sandbox.length === 0 && (
+                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30">
+                        No sandbox operations yet
+                      </div>
+                    )}
+                  {activityPanelTab === 'spawns' &&
+                    activitySummary.spawns.length === 0 && (
+                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30">
+                        No sub-agent activity yet
+                      </div>
+                    )}
+                </div>
+              </SheetBody>
+            </SheetContent>
+          </Sheet>
+
           {/* Sandbox operations side sheet */}
           <Sheet open={sandboxSheetOpen} onOpenChange={setSandboxSheetOpen}>
             <SheetContent
@@ -4173,6 +4547,7 @@ export function SessionTimeline({
                           <ToolCallCard
                             toolCallId={tc.toolCallId}
                             toolName={tc.toolName}
+                            agentId={session.agentId}
                             toolArgs={tc.toolArgs}
                             toolResult={tc.toolResult}
                             toolSuccess={tc.toolSuccess}

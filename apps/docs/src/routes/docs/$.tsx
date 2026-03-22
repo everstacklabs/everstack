@@ -39,6 +39,29 @@ function isActive(href: string, pathname: string): boolean {
   return norm(href) === norm(pathname);
 }
 
+function normalizeDocsUrl(url: string): string {
+  if (url === "/docs/index") return "/docs";
+
+  return url;
+}
+
+const ROOT_DOC_CANDIDATE_SLUGS = [["index"], []] as const;
+
+function resolvePage(slugs: string[]) {
+  const candidates =
+    slugs.length === 0
+      ? ROOT_DOC_CANDIDATE_SLUGS
+      : [
+          slugs,
+          ...ROOT_DOC_CANDIDATE_SLUGS.filter(
+            (candidate) => candidate.join("/") !== slugs.join("/"),
+          ),
+        ];
+
+
+  return null;
+}
+
 const MethodMapContext = createContext<Record<string, string>>({});
 
 const ITEM_CLASS = [
@@ -50,11 +73,12 @@ const ITEM_CLASS = [
 function SidebarItemWithMethod({ item }: { item: PageTreeItem }) {
   const apiMethodByUrl = use(MethodMapContext);
   const pathname = usePathname();
-  const method = apiMethodByUrl[item.url];
-  const active = isActive(item.url, pathname);
+  const url = normalizeDocsUrl(item.url);
+  const method = apiMethodByUrl[url] ?? apiMethodByUrl[item.url];
+  const active = isActive(url, pathname);
   return (
     <SidebarItem
-      href={item.url}
+      href={url}
       external={item.external}
       active={active}
       icon={item.icon}
@@ -80,7 +104,7 @@ export const Route = createFileRoute("/docs/$")({
   component: Page,
   loader: async ({ params }) => {
     const requestedSlugs = params._splat?.split("/") ?? [];
-    const slugs = requestedSlugs.length === 0 ? ["documentation"] : requestedSlugs;
+    const slugs = requestedSlugs.length === 0 ? ["index"] : requestedSlugs;
     const data = await serverLoader({ data: slugs });
     await clientLoader.preload(data.path);
     return data;
@@ -92,7 +116,7 @@ export const serverLoader = createServerFn({
 })
   .inputValidator((slugs: string[]) => slugs)
   .handler(async ({ data: slugs }) => {
-    const page = source.getPage(slugs);
+    const page = resolvePage(slugs);
     if (!page) throw notFound();
 
     const apiMethodByUrl: Record<string, string> = {};
@@ -146,7 +170,8 @@ export const clientLoader = browserCollections.docs.createClientLoader({
     // For these pages, hide the root breadcrumb. For all other pages, show it
     // so we get "Documentation > Quickstart", "SDKs > TypeScript", etc.
     const rootIndexUrls = [
-      "/docs/documentation",
+      "/docs",
+      "/docs/index",
       "/docs/sdks",
       "/docs/deployment",
       "/docs/api-reference",
@@ -166,7 +191,9 @@ export const clientLoader = browserCollections.docs.createClientLoader({
             })}
       >
         {!isFull && <DocsTitle>{frontmatter.title}</DocsTitle>}
-        {!isFull && <DocsDescription>{frontmatter.description}</DocsDescription>}
+        {!isFull && (
+          <DocsDescription>{frontmatter.description}</DocsDescription>
+        )}
         <DocsBody>
           <MDX
             components={{
@@ -208,9 +235,12 @@ export function DocsRouteContent({ data }: { data: any }) {
         sidebar={{
           tabs: {
             transform(option) {
-              const url = option.url === "/docs/documentation" ? "/docs" : option.url;
+              const url = normalizeDocsUrl(option.url);
               const icons: Record<string, React.ReactNode> = {
                 "/docs": (
+                  <BookOpen className="w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5" />
+                ),
+                "/docs/documentation": (
                   <BookOpen className="w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5" />
                 ),
                 "/docs/sdks": (

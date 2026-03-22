@@ -87,6 +87,11 @@ const (
 	EventDigestRefreshed EventType = "digest.refreshed"
 	EventDigestFailed    EventType = "digest.failed"
 
+	// Skill lifecycle events
+	EventSkillStart EventType = "skill.start"
+	EventSkillEnd   EventType = "skill.end"
+	EventSkillError EventType = "skill.error"
+
 	// Browser automation lifecycle events
 	EventBrowserStart      EventType = "browser.start"
 	EventBrowserReady      EventType = "browser.ready"

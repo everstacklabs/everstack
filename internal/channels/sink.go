@@ -182,8 +182,18 @@ func (s *ChannelSink) OnEvent(event agentrt.Event) error {
 		if opts, ok := event.Data["options"].([]interface{}); ok && len(opts) > 0 {
 			msgText += "\n\nOptions:"
 			for i, o := range opts {
-				if s, ok := o.(string); ok {
-					msgText += fmt.Sprintf("\n%d. %s", i+1, s)
+				switch v := o.(type) {
+				case string:
+					msgText += fmt.Sprintf("\n%d. %s", i+1, v)
+				case map[string]interface{}:
+					label, _ := v["label"].(string)
+					description, _ := v["description"].(string)
+					if label != "" {
+						msgText += fmt.Sprintf("\n%d. %s", i+1, label)
+						if description != "" {
+							msgText += fmt.Sprintf(" - %s", description)
+						}
+					}
 				}
 			}
 		}

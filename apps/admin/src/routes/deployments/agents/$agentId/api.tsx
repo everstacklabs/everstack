@@ -11,7 +11,7 @@ function ApiRoute() {
     const { data: agent } = useAgent(agentId)
 
     return (
-        <div className="h-full overflow-y-auto p-4">
+        <div className="h-full overflow-y-auto p-4 flex flex-col">
             <AgentDeploymentsTab agentId={agentId} agentName={agent?.name ?? ''} />
         </div>
     )

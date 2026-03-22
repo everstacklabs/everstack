@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"reflect"
@@ -34,6 +35,108 @@ func defaultStr(s, fallback string) string {
 		return s
 	}
 	return fallback
+}
+
+const (
+	reconcilePendingGracePeriod = 10 * time.Minute
+	provisionAttemptTimeout     = 4 * time.Minute
+	stalePendingReprovisionAge  = 5 * time.Minute
+)
+
+func persistentSandboxID(agentID string) string {
+	return fmt.Sprintf("wks_%s", agentID)
+}
+
+func (s *Server) agentSandboxStillProvisioning(ctx context.Context, agentID string) bool {
+	if s.sandboxMgr == nil {
+		return false
+	}
+	statusCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	inst, err := s.sandboxMgr.BackendStatus(statusCtx, persistentSandboxID(agentID))
+	if err != nil || inst == nil {
+		return false
+	}
+	status := strings.ToLower(string(inst.Status))
+	return status == "pending" || status == "running"
+}
+
+func (s *Server) ensurePrimarySession(ctx context.Context, tenantID, agentID, currentPrimarySessionID string) string {
+	if currentPrimarySessionID != "" {
+		return currentPrimarySessionID
+	}
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return ""
+	}
+	primaryCmd := agentscmd.NewCreateSessionCommand(tenantID, agentID, map[string]interface{}{
+		"source": "system",
+		"type":   "primary",
+	}, "system", "")
+	if dispatchErr := sys.CommandBus.Dispatch(ctx, primaryCmd); dispatchErr != nil {
+		logger.WithFields("agent_id", agentID, "error", dispatchErr.Error()).
+			Warn("agents: failed to create primary session")
+		return ""
+	}
+	primarySessionID := primaryCmd.AggregateID()
+	if s.db != nil {
+		waitCtx, waitCancel := context.WithTimeout(ctx, 5*time.Second)
+		defer waitCancel()
+		for {
+			var exists bool
+			_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id = $1)`, primarySessionID)
+			if exists || waitCtx.Err() != nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	return primarySessionID
+}
+
+func (s *Server) finalizeRecoveredPersistentAgent(ctx context.Context, tenantID, agentID, sandboxID, primarySessionID string) {
+	primarySessionID = s.ensurePrimarySession(ctx, tenantID, agentID, primarySessionID)
+	if s.db == nil {
+		return
+	}
+	bgCtx := context.Background()
+	if primarySessionID != "" {
+		if _, err := s.db.ExecContext(bgCtx, `
+			UPDATE agent_definitions
+			SET sandbox_id = $2, primary_session_id = $3, lifecycle_status = 'idle', updated_at = NOW()
+			WHERE id = $1
+		`, agentID, sandboxID, primarySessionID); err != nil {
+			logger.WithFields("agent_id", agentID, "sandbox_id", sandboxID, "error", err.Error()).
+				Warn("agents: failed to finalize recovered persistent agent")
+		}
+		return
+	}
+	if _, err := s.db.ExecContext(bgCtx, `
+		UPDATE agent_definitions
+		SET sandbox_id = $2, lifecycle_status = 'idle', updated_at = NOW()
+		WHERE id = $1
+	`, agentID, sandboxID); err != nil {
+		logger.WithFields("agent_id", agentID, "sandbox_id", sandboxID, "error", err.Error()).
+			Warn("agents: failed to finalize recovered persistent agent without primary session")
+	}
+}
+
+func agentReadModelFromQueryResult(data interface{}) (*agentsquery.AgentDefinitionReadModel, error) {
+	switch v := data.(type) {
+	case *agentsquery.AgentDefinitionReadModel:
+		if v == nil {
+			return nil, errors.New("agent read model is nil")
+		}
+		return v, nil
+	case agentsquery.AgentDefinitionReadModel:
+		copy := v
+		return &copy, nil
+	default:
+		return nil, fmt.Errorf("unexpected agent query data type %T", data)
+	}
 }
 
 // ─── Agent Lifecycle ──────────────────────────────────────────────────────
@@ -72,28 +175,50 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
+	// Retry query to handle eventual consistency — the projection may still
+	// be writing the row when auto-provision calls this immediately after create.
 	q := agentsquery.NewGetAgentByIDQuery(req.Msg.GetAgentId(), tenantID)
-	res, err := sys.QueryBus.Execute(ctx, q)
-	if err != nil {
-		telemetry.RecordError(span, err)
-		return nil, connect.NewError(connect.CodeInternal, err)
+	var rm *agentsquery.AgentDefinitionReadModel
+	for attempt := 0; attempt < 120; attempt++ {
+		queryCtx, queryCancel := context.WithTimeout(ctx, 3*time.Second)
+		res, qErr := sys.QueryBus.Execute(queryCtx, q)
+		queryCancel()
+		if qErr != nil {
+			telemetry.RecordError(span, qErr)
+			return nil, connect.NewError(connect.CodeInternal, qErr)
+		}
+
+		var data interface{} = res
+		if resp, ok := res.(*query.Response); ok {
+			data = resp.Data
+		}
+		if data != nil {
+			rm, err = agentReadModelFromQueryResult(data)
+			if err == nil {
+				break
+			}
+		}
+		// Agent projection not ready yet — wait and retry.
+		select {
+		case <-ctx.Done():
+			err = fmt.Errorf("agent %s not found after %d attempts: context cancelled", req.Msg.GetAgentId(), attempt+1)
+			telemetry.RecordError(span, err)
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
-	if res == nil {
-		err = errors.New("agent not found")
+	if rm == nil && s.db != nil {
+		dbCtx, dbCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer dbCancel()
+		var direct agentsquery.AgentDefinitionReadModel
+		if dbErr := s.db.GetContext(dbCtx, &direct, `SELECT * FROM agent_definitions WHERE id = $1 AND deleted_at IS NULL`, req.Msg.GetAgentId()); dbErr == nil {
+			rm = &direct
+		}
+	}
+	if rm == nil {
+		err = fmt.Errorf("agent %s not found after retries (projection may not have completed in time)", req.Msg.GetAgentId())
 		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeNotFound, err)
-	}
-
-	var data interface{} = res
-	if resp, ok := res.(*query.Response); ok {
-		data = resp.Data
-	}
-
-	rm, ok := data.(*agentsquery.AgentDefinitionReadModel)
-	if !ok {
-		err = errors.New("unexpected data type")
-		telemetry.RecordError(span, err)
-		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	// Verify lifecycle_mode == "persistent"
@@ -103,11 +228,18 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 	}
 
-	// Dispatch ProvisionAgentCommand (sets lifecycle_status to "provisioning")
-	cmd := agentscmd.NewProvisionAgentCommand(rm.ID, tenantID, userID, "")
-	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		telemetry.RecordError(span, err)
-		return nil, connect.NewError(connect.CodeInternal, err)
+	// Set lifecycle_status to "provisioning" via direct DB update.
+	// Do NOT use CQRS command dispatch here — the async event projection
+	// can race with the direct DB update that sets "idle" after sandbox
+	// creation completes, overwriting "idle" back to "provisioning".
+	if s.db != nil {
+		if _, dbErr := s.db.ExecContext(ctx,
+			`UPDATE agent_definitions SET lifecycle_status = 'provisioning', updated_at = NOW() WHERE id = $1`,
+			rm.ID,
+		); dbErr != nil {
+			telemetry.RecordError(span, dbErr)
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to set provisioning status: %w", dbErr))
+		}
 	}
 
 	// Check if the agent config specifies a linked sandbox (skip provisioning a new one)
@@ -200,10 +332,15 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 	if err != nil {
 		telemetry.RecordError(span, err)
 		// Rollback lifecycle_status so agent doesn't stay stuck in "provisioning".
-		// Use context.Background() — the request context may have timed out
-		// which would cause this DB update to fail silently.
+		// If the sandbox is still pending/running at the backend level, keep the
+		// agent in provisioning so reconciliation doesn't tear down an in-flight
+		// sandbox that simply needs more time to come up.
 		if s.db != nil {
-			s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'created', updated_at = NOW() WHERE id = $1`, rm.ID)
+			targetStatus := "created"
+			if s.agentSandboxStillProvisioning(context.Background(), rm.ID) {
+				targetStatus = "provisioning"
+			}
+			s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = $2, updated_at = NOW() WHERE id = $1`, rm.ID, targetStatus)
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -321,9 +458,8 @@ func (s *Server) SleepAgent(ctx context.Context, req *connect.Request[agentspb.S
 		data = resp.Data
 	}
 
-	rm, ok := data.(*agentsquery.AgentDefinitionReadModel)
-	if !ok {
-		err = errors.New("unexpected data type")
+	rm, err := agentReadModelFromQueryResult(data)
+	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -354,7 +490,6 @@ func (s *Server) SleepAgent(ctx context.Context, req *connect.Request[agentspb.S
 				Warn("failed to update agent lifecycle_status to sleeping")
 		}
 	}
-
 
 	return connect.NewResponse(&agentspb.SleepAgentResponse{
 		Success: true,
@@ -398,9 +533,8 @@ func (s *Server) WakeAgent(ctx context.Context, req *connect.Request[agentspb.Wa
 		data = resp.Data
 	}
 
-	rm, ok := data.(*agentsquery.AgentDefinitionReadModel)
-	if !ok {
-		err = errors.New("unexpected data type")
+	rm, err := agentReadModelFromQueryResult(data)
+	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -430,7 +564,6 @@ func (s *Server) WakeAgent(ctx context.Context, req *connect.Request[agentspb.Wa
 				Warn("failed to update agent lifecycle_status to idle")
 		}
 	}
-
 
 	// Return the updated agent
 	agent := agentReadModelToProto(rm)
@@ -480,7 +613,6 @@ func (s *Server) CreateAgentLink(ctx context.Context, req *connect.Request[agent
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
-
 	return connect.NewResponse(&agentspb.CreateAgentLinkResponse{
 		Link: &agentspb.AgentLink{
 			Id:            cmd.ID,
@@ -529,7 +661,6 @@ func (s *Server) ListAgentLinks(ctx context.Context, req *connect.Request[agents
 		protos = append(protos, agentLinkReadModelToProto(&l))
 	}
 
-
 	return connect.NewResponse(&agentspb.ListAgentLinksResponse{
 		Links: protos,
 		Total: int32(len(protos)),
@@ -556,7 +687,6 @@ func (s *Server) DeleteAgentLink(ctx context.Context, req *connect.Request[agent
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-
 
 	return connect.NewResponse(&agentspb.DeleteAgentLinkResponse{
 		Success: true,
@@ -590,7 +720,6 @@ func (s *Server) BindAgentChannel(ctx context.Context, req *connect.Request[agen
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-
 
 	return connect.NewResponse(&agentspb.BindAgentChannelResponse{
 		Binding: &agentspb.AgentChannelBinding{
@@ -626,7 +755,6 @@ func (s *Server) UnbindAgentChannel(ctx context.Context, req *connect.Request[ag
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-
 
 	return connect.NewResponse(&agentspb.UnbindAgentChannelResponse{
 		Success: true,
@@ -676,7 +804,6 @@ func (s *Server) ListAgentChannelBindings(ctx context.Context, req *connect.Requ
 		})
 	}
 
-
 	return connect.NewResponse(&agentspb.ListAgentChannelBindingsResponse{
 		Bindings: protos,
 		Total:    int32(len(protos)),
@@ -710,18 +837,50 @@ func agentLinkReadModelToProto(rm *agentsquery.AgentLinkReadModel) *agentspb.Age
 	return link
 }
 
-// ─── Startup Reconciliation ───────────────────────────────────────────────
+// ─── Periodic Reconciliation ──────────────────────────────────────────────
 
-// ReconcilePersistentAgents checks all persistent agents whose lifecycle_status
-// indicates they should have a running sandbox (idle, running, sleeping) and
-// re-provisions any whose sandbox is actually missing. This is called once at
-// server startup to recover from restarts that lose in-memory sandbox state.
+const reconcileInterval = 2 * time.Minute
+
+// ReconcilePersistentAgents runs a periodic reconciliation loop that checks all
+// persistent agents and re-provisions any whose sandbox is missing. On the first
+// call it runs immediately (startup recovery), then repeats every reconcileInterval.
+// If the sandbox backend is unhealthy (e.g. minikube stopped), the tick is skipped
+// to avoid burning retries against a dead backend.
 func (s *Server) ReconcilePersistentAgents(ctx context.Context) {
 	if s.db == nil || s.trooperMgr == nil || s.sandboxMgr == nil {
 		return
 	}
 
-	logger.Info("agents: reconciling persistent agent sandboxes after startup")
+	// Run immediately on startup
+	s.reconcilePersistentAgentsTick(ctx)
+
+	ticker := time.NewTicker(reconcileInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			logger.Info("agents: reconciliation loop stopped")
+			return
+		case <-ticker.C:
+			s.reconcilePersistentAgentsTick(ctx)
+		}
+	}
+}
+
+func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
+	// Pre-flight: check if the sandbox backend is reachable.
+	// If K8s/Docker is down there's no point attempting provisioning —
+	// it would just burn through retries and leave agents in "created".
+	healthCtx, healthCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer healthCancel()
+	if err := s.sandboxMgr.Healthy(healthCtx); err != nil {
+		logger.WithFields("error", err.Error()).
+			Warn("agents: sandbox backend unhealthy, skipping reconciliation tick")
+		return
+	}
+
+	logger.Info("agents: reconciling persistent agent sandboxes")
 
 	type orphanedAgent struct {
 		ID               string         `db:"id"`
@@ -729,73 +888,144 @@ func (s *Server) ReconcilePersistentAgents(ctx context.Context) {
 		SandboxID        sql.NullString `db:"sandbox_id"`
 		LifecycleStatus  string         `db:"lifecycle_status"`
 		PrimarySessionID sql.NullString `db:"primary_session_id"`
+		UpdatedAt        time.Time      `db:"updated_at"`
 	}
 
 	var agents []orphanedAgent
 	err := s.db.SelectContext(ctx, &agents, `
-		SELECT id, tenant_id, sandbox_id, lifecycle_status, primary_session_id
+		SELECT id, tenant_id, sandbox_id, lifecycle_status, primary_session_id, updated_at
 		FROM agent_definitions
 		WHERE lifecycle_mode = 'persistent'
-		  AND lifecycle_status IN ('idle', 'running', 'sleeping', 'provisioning')
+		  AND lifecycle_status IN ('created', 'idle', 'running', 'sleeping', 'provisioning')
 		  AND deleted_at IS NULL
+		  -- Skip agents currently being provisioned (updated within the last 4 min).
+		  -- This prevents concurrent reprovision attempts from the periodic loop.
+		  AND NOT (lifecycle_status = 'provisioning' AND updated_at > NOW() - INTERVAL '4 minutes')
 	`)
 	if err != nil {
 		logger.WithError(err).Error("agents: failed to query persistent agents for reconciliation")
 		return
 	}
 
+	// Clean up stale pending sandbox instances older than 5 minutes.
+	// These are leftovers from failed provisioning attempts that got persisted
+	// to the DB before backend.Create completed.
+	s.db.ExecContext(ctx, `
+		UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW()
+		WHERE lifecycle_state = 'pending'
+		  AND created_at < NOW() - INTERVAL '5 minutes'
+		  AND agent_id IS NOT NULL AND agent_id != ''
+	`)
+
 	if len(agents) == 0 {
-		logger.Info("agents: no persistent agents to reconcile")
+		logger.Debug("agents: no persistent agents to reconcile")
 		return
 	}
 
-	logger.WithFields("count", len(agents)).Info("agents: checking persistent agents for sandbox health")
+	logger.WithFields("count", len(agents)).Info("agents: reconciling persistent agents (health check + reprovision)")
 
+	// Run health checks and reprovisioning concurrently for all agents.
+	// BackendStatus can take 10+ seconds to timeout for dead sandboxes,
+	// so doing this sequentially would be far too slow on restart.
+	var wg sync.WaitGroup
 	for _, ag := range agents {
-		agentID := ag.ID
-		sandboxID := ag.SandboxID.String
+		wg.Add(1)
+		go func(ag orphanedAgent) {
+			defer wg.Done()
+			agentID := ag.ID
+			sandboxID := ag.SandboxID.String
+			canonicalSandboxID := persistentSandboxID(agentID)
+			if sandboxID == "" {
+				sandboxID = canonicalSandboxID
+			}
 
-		// Check if the sandbox is actually alive and running
-		sandboxUsable := false
-		if sandboxID != "" {
-			if inst, err := s.sandboxMgr.BackendStatus(ctx, sandboxID); err == nil && inst != nil {
-				// Only consider it usable if the container is actually running
-				if inst.Status == "running" {
-					sandboxUsable = true
-				} else {
-					logger.WithFields(
-						"agent_id", agentID,
-						"sandbox_id", sandboxID,
-						"sandbox_status", string(inst.Status),
-					).Warn("agents: persistent agent sandbox exists but not running")
+			// Check if the sandbox is actually alive and running
+			sandboxUsable := false
+			if sandboxID != "" {
+				if inst, err := s.sandboxMgr.BackendStatus(ctx, sandboxID); err == nil && inst != nil {
+					if inst.Status == "running" {
+						sandboxUsable = true
+					} else if strings.EqualFold(string(inst.Status), "pending") {
+						pendingReason := s.sandboxMgr.DescribePending(ctx, sandboxID)
+						if pendingReason != "" {
+							logger.WithFields(
+								"agent_id", agentID,
+								"sandbox_id", sandboxID,
+								"sandbox_status", string(inst.Status),
+								"reason", pendingReason,
+							).Warn("agents: persistent agent sandbox pending diagnostics")
+						}
+						if time.Since(ag.UpdatedAt) < reconcilePendingGracePeriod {
+							logger.WithFields(
+								"agent_id", agentID,
+								"sandbox_id", sandboxID,
+								"sandbox_status", string(inst.Status),
+							).Info("agents: persistent agent sandbox still provisioning, skipping reprovision")
+							if ag.LifecycleStatus != "provisioning" {
+								s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'provisioning', updated_at = NOW() WHERE id = $1`, agentID)
+							}
+							if !ag.SandboxID.Valid || ag.SandboxID.String == "" {
+								s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET sandbox_id = $2, updated_at = NOW() WHERE id = $1 AND (sandbox_id IS NULL OR sandbox_id = '')`, agentID, sandboxID)
+							}
+							return
+						}
+						if time.Since(ag.UpdatedAt) >= stalePendingReprovisionAge {
+							logger.WithFields(
+								"agent_id", agentID,
+								"sandbox_id", sandboxID,
+								"sandbox_status", string(inst.Status),
+								"pending_for", time.Since(ag.UpdatedAt).String(),
+							).Warn("agents: persistent agent sandbox pending too long, forcing reprovision")
+						} else {
+							logger.WithFields(
+								"agent_id", agentID,
+								"sandbox_id", sandboxID,
+								"sandbox_status", string(inst.Status),
+							).Warn("agents: persistent agent sandbox pending beyond grace period, reprovisioning")
+						}
+					} else {
+						logger.WithFields(
+							"agent_id", agentID,
+							"sandbox_id", sandboxID,
+							"sandbox_status", string(inst.Status),
+						).Warn("agents: persistent agent sandbox exists but not running")
+					}
 				}
 			}
-		}
 
-		if sandboxUsable {
-			logger.WithFields("agent_id", agentID, "sandbox_id", sandboxID).
-				Info("agents: persistent agent sandbox is healthy, skipping")
-			continue
-		}
+			if sandboxUsable {
+				if ag.LifecycleStatus == "provisioning" || !ag.PrimarySessionID.Valid || ag.PrimarySessionID.String == "" {
+					logger.WithFields("agent_id", agentID, "sandbox_id", sandboxID).
+						Info("agents: adopting recovered persistent sandbox and finalizing provisioning")
+					s.finalizeRecoveredPersistentAgent(context.Background(), ag.TenantID, agentID, sandboxID, ag.PrimarySessionID.String)
+				}
+				if !ag.SandboxID.Valid || ag.SandboxID.String == "" {
+					s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET sandbox_id = $2, updated_at = NOW() WHERE id = $1 AND (sandbox_id IS NULL OR sandbox_id = '')`, agentID, sandboxID)
+				}
+				logger.WithFields("agent_id", agentID, "sandbox_id", sandboxID).
+					Debug("agents: persistent agent sandbox is healthy, skipping")
+				return
+			}
 
-		// Sandbox is gone or not running — re-provision in background
-		logger.WithFields(
-			"agent_id", agentID,
-			"old_sandbox_id", sandboxID,
-			"lifecycle_status", ag.LifecycleStatus,
-		).Warn("agents: persistent agent sandbox unavailable, auto-reprovisioning")
+			logger.WithFields(
+				"agent_id", agentID,
+				"old_sandbox_id", sandboxID,
+				"lifecycle_status", ag.LifecycleStatus,
+			).Warn("agents: persistent agent sandbox unavailable, auto-reprovisioning")
 
-		// Use background context — the parent ctx may be cancelled after startup
-		go s.reprovisionOrphanedAgent(context.Background(), agentID, ag.TenantID)
+			s.reprovisionOrphanedAgent(context.Background(), agentID, ag.TenantID)
+		}(ag)
 	}
+
+	wg.Wait()
+	logger.Info("agents: persistent agent reconciliation complete")
 }
 
 // reprovisionOrphanedAgent re-provisions a persistent agent whose sandbox
 // was lost (e.g. after server restart). It loads the full agent read model,
 // builds a provision config, and creates a new sandbox.
 func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID string) {
-	// Use a generous timeout — K8s pod cleanup + image pull can take minutes.
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
 
 	// resetStatus is a helper that always uses a fresh context so the DB
@@ -837,27 +1067,46 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 		return
 	}
 
-	// Destroy the old sandbox (stopped/orphaned) before creating a new one.
+	// Destroy old sandboxes (stopped/orphaned) before creating a new one.
 	// This prevents the K8s backend from hanging on waitForPodDeletion.
+	//
+	// We need to clean up BOTH naming conventions:
+	//   - wks_<agentID>  — current trooper sandbox ID (from GetOrCreateTrooper)
+	//   - sbx_trp-<agentID> — legacy session-based ID (from GetOrCreate via warm-on-boot)
+	// The legacy path was removed but old pods may still be stuck in the cluster.
+	legacySandboxID := fmt.Sprintf("sbx_trp-%s", agentID)
+	sandboxIDs := []string{legacySandboxID}
 	if rm.SandboxID.Valid && rm.SandboxID.String != "" {
-		logger.WithFields("agent_id", agentID, "old_sandbox_id", rm.SandboxID.String).
-			Info("agents: destroying old sandbox before reprovision")
-		if err := s.sandboxMgr.BackendDestroy(ctx, rm.SandboxID.String); err != nil {
-			logger.WithFields("agent_id", agentID, "old_sandbox_id", rm.SandboxID.String, "error", err.Error()).
-				Warn("agents: failed to destroy old sandbox, proceeding with reprovision anyway")
-		}
-		// Brief wait for the backend to fully release the resource
-		time.Sleep(2 * time.Second)
+		sandboxIDs = append(sandboxIDs, rm.SandboxID.String)
 	}
+
+	for _, oldID := range sandboxIDs {
+		logger.WithFields("agent_id", agentID, "old_sandbox_id", oldID).
+			Info("agents: destroying old sandbox before reprovision")
+		if err := s.sandboxMgr.BackendDestroy(ctx, oldID); err != nil {
+			logger.WithFields("agent_id", agentID, "old_sandbox_id", oldID, "error", err.Error()).
+				Debug("agents: old sandbox destroy result (may already be gone)")
+		}
+	}
+
+	// Mark old sandbox_instances rows as terminated so they don't pile up.
+	s.db.ExecContext(context.Background(), `
+		UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW()
+		WHERE agent_id = $1 AND lifecycle_state NOT IN ('terminated')
+	`, agentID)
+	// Brief wait for the backend to fully release resources
+	time.Sleep(2 * time.Second)
 
 	cfg := buildProvisionConfigFromReadModel(rm, tenantID)
 
-	// Retry provisioning up to 3 times — the K8s creation semaphore or
-	// lingering pod cleanup can cause transient failures.
+	// Retry provisioning up to 3 times. Each attempt gets a fresh timeout so a
+	// slow image pull or deletion wait on one attempt does not starve later ones.
 	var newSandboxID string
 	var provisionErr error
 	for attempt := 1; attempt <= 3; attempt++ {
-		newSandboxID, provisionErr = s.trooperMgr.Provision(ctx, cfg)
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, provisionAttemptTimeout)
+		newSandboxID, provisionErr = s.trooperMgr.Provision(attemptCtx, cfg)
+		attemptCancel()
 		if provisionErr == nil {
 			break
 		}
@@ -872,6 +1121,12 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 		}
 	}
 	if provisionErr != nil {
+		if s.agentSandboxStillProvisioning(context.Background(), agentID) {
+			logger.WithFields("agent_id", agentID).
+				Warn("agents: reprovision timed out but sandbox is still provisioning; leaving agent in provisioning state")
+			resetStatus("provisioning")
+			return
+		}
 		logger.WithFields("agent_id", agentID, "error", provisionErr.Error()).
 			Error("agents: auto-reprovision failed after retries")
 		resetStatus("created")
@@ -1238,8 +1493,8 @@ func (s *Server) reloadAgentReadModel(ctx context.Context, agentID, tenantID str
 	if resp, ok := res.(*query.Response); ok {
 		data = resp.Data
 	}
-	rm, ok := data.(*agentsquery.AgentDefinitionReadModel)
-	if !ok {
+	rm, err := agentReadModelFromQueryResult(data)
+	if err != nil {
 		return nil
 	}
 	return rm

@@ -1301,6 +1301,34 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if mgr := agentsServer.GetSessionManager(); mgr != nil {
 			mgr.SetSandboxCleanup(sandboxMgr.Destroy)
 		}
+		// Delay startup recovery until the server and sandbox backend have had a
+		// chance to finish booting. On restart, this prevents reconciliation from
+		// acting on stale persisted state before the reaper and backend are ready.
+		go func() {
+			const startupRecoveryDelay = 20 * time.Second
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(startupRecoveryDelay):
+			}
+
+			for {
+				if err := sandboxMgr.Healthy(ctx); err == nil {
+					break
+				}
+				logger.Warn("agents: waiting for sandbox backend before startup recovery")
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(5 * time.Second):
+				}
+			}
+
+			logger.Info("agents: running startup sandbox recovery sweep")
+			sandboxMgr.TriggerRecoverySweep()
+			logger.Info("agents: starting persistent agent reconciliation loop")
+			agentsServer.ReconcilePersistentAgents(ctx)
+		}()
 
 		// Wire sandbox HTTP handlers (pre-registered on router before /v1 middleware chain)
 		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)

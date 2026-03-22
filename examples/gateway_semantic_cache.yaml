@@ -13,7 +13,7 @@ server:
             - "http://localhost:4321"
             - "http://localhost:5173"
             - "http://localhost:8089"
-            - "http://100.64.0.1:8089"
+            - "http://localhost:8089"
         allowed_methods:
             - "GET"
             - "POST"
@@ -40,7 +40,7 @@ server:
         otel:
             enabled: true
             mode: embedded # Use embedded mode with local collector sidecar
-            collector_url: "100.64.0.1:4317" # OTEL collector endpoint
+            collector_url: "localhost:4317" # OTEL collector endpoint
             service_name: "everstack-gateway"
             tenant_type: "self_hosted"
             instance_owner: "user"
@@ -59,7 +59,9 @@ server:
 database:
     mode: hybrid
     postgres:
+        dsn: "postgres://postgres:postgres@localhost:5432/everstack?sslmode=disable"
     clickhouse:
+        dsn: "clickhouse://clickhouse:clickhouse@localhost:9000/everstack"
 # Authentication Configuration
 auth:
     mode: "builtin" # EVS_AUTH_MODE (none, builtin, oidc)
@@ -76,7 +78,7 @@ cache:
         max_size: 50000
         ttl: 10m
     redis:
-        address: "100.64.0.1:6380" # Redis Stack server (port 6380 to avoid conflict with OrbStack Redis)
+        address: "localhost:6380" # Redis Stack server (port 6380 to avoid conflict with OrbStack Redis)
         password: "mysecretpassword" # Redis password (if required)
         db: 0
         ttl: 10m
@@ -253,7 +255,7 @@ features:
             warmup_on_start: false
         ssh:
             listen_addr: ":2223" # Default :2222, change to avoid OrbStack conflict
-            host: "100.64.0.1" # Tailscale IP of the server machine
+            host: "localhost" # Tailscale IP of the server machine
         default_image: "everstack/sandbox:base"
         max_cpu: 4.0
         max_memory_mb: 4096

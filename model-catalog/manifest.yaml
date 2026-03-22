@@ -60,6 +60,17 @@ providers:
       - providers/azure-openai/models/text-embedding-3-large.yaml
       - providers/azure-openai/models/text-embedding-3-small.yaml
 
+  - name: cerebras
+    files:
+      - providers/cerebras/provider.yaml
+      - providers/cerebras/categories.yaml
+      - providers/cerebras/templates.yaml
+    models:
+      - providers/cerebras/models/deepseek-r1-distill-llama-70b.yaml
+      - providers/cerebras/models/llama-3.3-70b.yaml
+      - providers/cerebras/models/llama-4-scout-17b-16e-instruct.yaml
+      - providers/cerebras/models/qwen-3-32b.yaml
+
   - name: cohere
     files:
       - providers/cohere/provider.yaml
@@ -186,6 +197,17 @@ providers:
       - providers/moonshot/models/moonshot-v1-128k.yaml
       - providers/moonshot/models/moonshot-v1-32k.yaml
       - providers/moonshot/models/moonshot-v1-8k.yaml
+
+  - name: nvidia-nim
+    files:
+      - providers/nvidia-nim/provider.yaml
+      - providers/nvidia-nim/categories.yaml
+      - providers/nvidia-nim/templates.yaml
+    models:
+      - providers/nvidia-nim/models/meta__llama-3.1-405b-instruct.yaml
+      - providers/nvidia-nim/models/meta__llama-3.1-70b-instruct.yaml
+      - providers/nvidia-nim/models/nvidia__llama-3.1-nemotron-70b-instruct.yaml
+      - providers/nvidia-nim/models/nvidia__nv-embedqa-e5-v5.yaml
 
   - name: ollama
     files:
@@ -323,6 +345,17 @@ providers:
       - providers/openrouter/models/openai-text-embedding-ada-002.yaml
       - providers/openrouter/models/x-ai-grok-3-beta.yaml
 
+  - name: perplexity
+    files:
+      - providers/perplexity/provider.yaml
+      - providers/perplexity/categories.yaml
+      - providers/perplexity/templates.yaml
+    models:
+      - providers/perplexity/models/sonar-deep-research.yaml
+      - providers/perplexity/models/sonar-pro.yaml
+      - providers/perplexity/models/sonar-reasoning.yaml
+      - providers/perplexity/models/sonar.yaml
+
   - name: qwen
     files:
       - providers/qwen/provider.yaml
@@ -371,9 +404,19 @@ providers:
       - providers/vertex-ai/models/llama-3.1-70b-instruct-maas.yaml
       - providers/vertex-ai/models/mistral-large-2411.yaml
 
+  - name: xai
+    files:
+      - providers/xai/provider.yaml
+      - providers/xai/categories.yaml
+      - providers/xai/templates.yaml
+    models:
+      - providers/xai/models/grok-3-beta.yaml
+      - providers/xai/models/grok-3-fast-beta.yaml
+      - providers/xai/models/grok-3-mini-beta.yaml
+
 # Statistics
 stats:
-  total_providers: 18
-  total_models: 237
-  static_providers: 12
-  meta_providers: 6
+  total_providers: 22
+  total_models: 252
+  static_providers: 15
+  meta_providers: 7

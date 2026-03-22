@@ -115,6 +115,10 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   groq: 'Groq',
   together: 'Together AI',
   fireworks: 'Fireworks AI',
+  xai: 'xAI',
+  perplexity: 'Perplexity',
+  cerebras: 'Cerebras',
+  'nvidia-nim': 'NVIDIA NIM',
 }
 
 function formatProviderName(name: string): string {

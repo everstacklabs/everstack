@@ -9,17 +9,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
+	"github.com/everstacklabs/everstack/internal/agents/policy"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cacheexec"
 	fpmetrics "github.com/everstacklabs/everstack/internal/lib/handlers/gateway/metrics"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/retrypolicy"
-	"github.com/everstacklabs/everstack/internal/agents/policy"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -80,7 +80,7 @@ type SteerMessage struct {
 type LoopInput struct {
 	TenantID           string
 	AgentID            string
-	TrooperID        string // Deprecated: kept for backward compat; Phase 6 will remove.
+	TrooperID          string // Deprecated: kept for backward compat; Phase 6 will remove.
 	SessionID          string
 	Model              string
 	SystemPrompt       string
@@ -126,13 +126,13 @@ type LoopInput struct {
 	MemoryProvider AgentMemoryProvider
 
 	// Task planner (nil = disabled). Set when planning_mode is "on".
-	Planner        *TaskPlanner
-	PlannerConfig  PlannerConfig
+	Planner         *TaskPlanner
+	PlannerConfig   PlannerConfig
 	AvailableAgents []AgentCatalogEntry // Agent definitions available for planning
-	ToolNames      []string            // Tool names available for planning
-	SpawnPlan      *SpawnPlan          // Set after planner runs (before loop)
-	PlanContext    string              // Injected into system prompt when plan exists
-	SpawnConfig    *SpawnConfig        // Mutable spawn config adjusted by planner
+	ToolNames       []string            // Tool names available for planning
+	SpawnPlan       *SpawnPlan          // Set after planner runs (before loop)
+	PlanContext     string              // Injected into system prompt when plan exists
+	SpawnConfig     *SpawnConfig        // Mutable spawn config adjusted by planner
 
 	// Phase 1: Async Job Queue — completed job results injected between iterations
 	JobResultCh <-chan JobResult
@@ -173,10 +173,11 @@ type PeerMessage struct {
 	SentAt        time.Time `json:"sent_at"`
 }
 
-// SkillEntry holds a resolved skill's name and content for system prompt injection.
+// SkillEntry holds a resolved skill's metadata for manifest injection and sandbox provisioning.
 type SkillEntry struct {
-	Name    string
-	Content string
+	Name        string
+	Description string
+	Content     string
 }
 
 // AgentMemoryProvider is the interface for persistent agent memory.
@@ -275,13 +276,23 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			systemPrompt = systemPrompt + "\n\n## Agent Knowledge Bulletin\n" + input.DigestBulletin
 		}
 
-		// Inject installed skills into system prompt
+		// Inject skills manifest into system prompt (skills content is loaded
+		// dynamically via the use_skill tool from the sandbox filesystem).
 		if len(input.Skills) > 0 {
-			var blocks []string
+			var sb strings.Builder
+			sb.WriteString("\n\n## Available Skills\n\n")
+			sb.WriteString("You have skills installed in the `/skills/` directory. When a user request matches a skill, call the `use_skill` tool to load its detailed instructions before proceeding.\n\n")
+			sb.WriteString("| Skill | Description | Path |\n")
+			sb.WriteString("|-------|-------------|------|\n")
 			for _, s := range input.Skills {
-				blocks = append(blocks, fmt.Sprintf("## Skill: %s\n%s", s.Name, s.Content))
+				desc := s.Description
+				if desc == "" {
+					desc = s.Name
+				}
+				sb.WriteString(fmt.Sprintf("| %s | %s | /skills/%s/SKILL.md |\n", s.Name, desc, s.Name))
 			}
-			systemPrompt += "\n\n" + strings.Join(blocks, "\n\n")
+			sb.WriteString("\nAlways use the `use_skill` tool to load a skill's instructions — do NOT try to read skill files directly with other tools.")
+			systemPrompt += sb.String()
 		}
 
 		// Auto-retrieve persistent memories and append to system prompt
@@ -319,6 +330,15 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 	// Append current user input (skip for auto-continue turns where the
 	// continuation prompt is injected as a system message instead)
 	if input.UserInput != "" {
+		if hasPriorUserTurn(state.Messages) {
+			state.Messages = append(state.Messages, gw.Message{
+				Role: gw.RoleSystem,
+				Content: []gw.ContentPart{{
+					Type: "text",
+					Text: strPtr("Treat the most recent user message as the active objective. Do not continue unrelated earlier requests unless the user explicitly asks you to return to them. If you already completed the latest request, report that result clearly instead of summarizing older unfinished tasks."),
+				}},
+			})
+		}
 		state.Messages = append(state.Messages, gw.Message{
 			Role:    gw.RoleUser,
 			Content: []gw.ContentPart{{Type: "text", Text: strPtr(input.UserInput)}},
@@ -339,6 +359,11 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 	turnToolErrors := 0
 	emptyResponseRetries := 0
 	const maxEmptyResponseRetries = 3
+	askUserBackstopRetries := 0
+	const maxAskUserBackstopRetries = 2
+	awaitingPostAskUserAction := false
+	askUserContinuationRetries := 0
+	const maxAskUserContinuationRetries = 2
 	lengthRetries := 0
 	const maxLengthRetries = 3
 
@@ -760,6 +785,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		if !shouldLoop {
 			// Extract final assistant text
 			hasText := false
+			state.LastAssistantText = ""
 			if len(resp.Choices) > 0 {
 				state.FinishReason = resp.Choices[0].FinishReason
 				for _, part := range resp.Choices[0].Message.Content {
@@ -785,6 +811,60 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 					state.Messages = append(state.Messages, gw.Message{
 						Role:    gw.RoleUser,
 						Content: []gw.ContentPart{{Type: "text", Text: strPtr("Your previous response was empty. Please continue working on the task. Use your available tools to make progress, or provide a status update if you're done.")}},
+					})
+					continue
+				}
+
+				if hasText && len(resp.Choices[0].Message.ToolCalls) == 0 && askUserBackstopRetries < maxAskUserBackstopRetries && shouldBackstopAskUser(input, state.LastAssistantText) {
+					askUserBackstopRetries++
+					retryMsg := "You asked the user a blocking question in plain assistant text. Do not ask clarifying questions directly in assistant output. Re-issue the question as an ask_user tool call instead. When there are a few clear choices, include them in the options array."
+					logger.WithFields(
+						"session_id", input.SessionID,
+						"iteration", state.IterationCount,
+						"ask_user_backstop_retry", askUserBackstopRetries,
+					).Warn("loop: assistant asked for user input in plain text, retrying with ask_user backstop")
+
+					state.Messages = append(state.Messages, gw.Message{
+						Role:    gw.RoleSystem,
+						Content: []gw.ContentPart{{Type: "text", Text: strPtr(retryMsg)}},
+					})
+					l.emitter.Emit(Event{
+						Type:       EventSteerReceived,
+						SessionID:  input.SessionID,
+						TurnNumber: state.TurnNumber,
+						Timestamp:  time.Now(),
+						Data: map[string]interface{}{
+							"role":    "system",
+							"content": retryMsg,
+						},
+					})
+					continue
+				}
+
+				if len(resp.Choices[0].Message.ToolCalls) == 0 && awaitingPostAskUserAction && askUserContinuationRetries < maxAskUserContinuationRetries {
+					askUserContinuationRetries++
+					retryMsg := "You now have the user's answer. Continue the task by taking the next concrete action immediately. If a scheduling or automation tool is available, use it now (for example create_trigger, schedule_cron, or a workflow-related tool). Do not stop after collecting user input unless you are truly blocked and must explain the blocker."
+					logger.WithFields(
+						"session_id", input.SessionID,
+						"iteration", state.IterationCount,
+						"ask_user_continuation_retry", askUserContinuationRetries,
+						"finish_reason", state.FinishReason,
+					).Warn("loop: model stopped after ask_user response, nudging to continue with next action")
+
+					state.Messages = append(state.Messages, gw.Message{
+						Role:    gw.RoleSystem,
+						Content: []gw.ContentPart{{Type: "text", Text: strPtr(retryMsg)}},
+					})
+					l.emitter.Emit(Event{
+						Type:       EventSteerReceived,
+						SessionID:  input.SessionID,
+						TurnNumber: state.TurnNumber,
+						Timestamp:  time.Now(),
+						Data: map[string]interface{}{
+							"role":    "system",
+							"content": retryMsg,
+							"source":  "ask_user_continuation_backstop",
+						},
 					})
 					continue
 				}
@@ -1153,6 +1233,16 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 					result, synthErr := input.Interceptor.ExecuteSyntheticTool(turnCtx, tc.Function.Name, tc.Function.Arguments)
 					synthDuration := time.Since(synthStart).Milliseconds()
 					success := synthErr == nil
+					if tc.Function.Name == "ask_user" {
+						if success {
+							awaitingPostAskUserAction = true
+							askUserContinuationRetries = 0
+						} else {
+							awaitingPostAskUserAction = false
+						}
+					} else if success {
+						awaitingPostAskUserAction = false
+					}
 					if synthErr != nil {
 						iterationHadToolFailure = true
 						turnToolErrors++
@@ -1198,6 +1288,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 						Content:    []gw.ContentPart{{Type: "text", Text: strPtr(result)}},
 					})
 				} else {
+					awaitingPostAskUserAction = false
 					regularToolCalls = append(regularToolCalls, tc)
 				}
 			}
@@ -1771,6 +1862,83 @@ func messageText(msg gw.Message) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+func hasPriorUserTurn(messages []gw.Message) bool {
+	for _, msg := range messages {
+		if msg.Role == gw.RoleUser {
+			return true
+		}
+	}
+	return false
+}
+
+func shouldBackstopAskUser(input *LoopInput, assistantText string) bool {
+	if strings.TrimSpace(assistantText) == "" {
+		return false
+	}
+	if !toolNameAllowed(input.Tools, "ask_user") {
+		return false
+	}
+	return looksLikeBlockingUserQuestion(assistantText)
+}
+
+func toolNameAllowed(names []string, target string) bool {
+	for _, name := range names {
+		if name == target {
+			return true
+		}
+	}
+	return false
+}
+
+func looksLikeBlockingUserQuestion(text string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(text))
+	if normalized == "" {
+		return false
+	}
+
+	blockingPhrases := []string{
+		"reply yes",
+		"do you approve",
+		"would you like me to proceed",
+		"let me know your",
+		"tell me which",
+		"tell me your preferred",
+		"just reply with",
+		"pick your",
+		"choose as many as you like",
+		"which topics do you want",
+		"what time would you like",
+		"what timezone are you in",
+	}
+	for _, phrase := range blockingPhrases {
+		if strings.Contains(normalized, phrase) {
+			return true
+		}
+	}
+
+	if !strings.Contains(normalized, "?") {
+		return false
+	}
+
+	questionPrefixes := []string{
+		"what ",
+		"which ",
+		"when ",
+		"where ",
+		"do you ",
+		"would you ",
+		"could you ",
+		"can you ",
+	}
+	for _, prefix := range questionPrefixes {
+		if strings.HasPrefix(normalized, prefix) || strings.Contains(normalized, "\n"+prefix) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // callWithFallback attempts the primary LLM call and, on retriable failure,

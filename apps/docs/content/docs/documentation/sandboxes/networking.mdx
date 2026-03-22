@@ -1,0 +1,87 @@
+---
+title: Networking
+description: Port exposure, edge access, and outbound network controls for sandboxes.
+icon: Wifi
+---
+
+Sandbox networking has two sides:
+
+- inbound access, where you deliberately expose a service running inside the sandbox
+- outbound access, where you control which hosts the sandbox can reach
+
+Together, those capabilities let you run edge-style workloads safely.
+
+## Exposing a service at the edge
+
+If your sandbox runs a web server, API, dashboard, or preview app, you can expose a listening port and get a public URL.
+
+Typical flow:
+
+1. Start a process inside the sandbox, such as `npm run dev`, `python app.py`, or `uvicorn main:app --port 8080`.
+2. Detect or manually expose the listening port.
+3. Open the generated URL to test, demo, or share the service.
+
+This works well for:
+
+- preview environments
+- QA and product review links
+- internal tools and temporary dashboards
+- customer-specific demos
+- isolated callback handlers
+
+## Port exposure
+
+The `Ports` tab in the admin UI is the runtime control surface for edge exposure.
+
+You can:
+
+- see detected listening ports
+- expose a port over TCP or UDP
+- copy the generated public URL
+- open the URL directly in a browser
+- close the port again when you are done
+
+Only expose the ports you actually need. Everything else remains private inside the sandbox.
+
+## Outbound network policy
+
+Every sandbox can have an egress policy:
+
+- `allow` lets outbound traffic through
+- `whitelist` only allows explicitly approved hosts
+- `deny` blocks outbound traffic
+
+Use `whitelist` when you want a practical middle ground for production workflows. For example, you might allow only:
+
+
+## Observing egress
+
+The `Network` tab gives you visibility into DNS egress activity so you can see:
+
+- which domains the sandbox tried to reach
+- whether the request was allowed or blocked
+- the query type and timestamp
+
+This is especially useful for debugging webhook handlers, scheduled jobs, agents, and customer-specific integrations.
+
+## Edge examples
+
+### Temporary frontend preview
+
+Run a React or Next.js app inside a sandbox, expose port `3000`, and share the generated URL with design or QA.
+
+### Isolated API callback handler
+
+Run a small API service inside the sandbox, expose a single port, and let a third-party system call it while keeping the rest of the environment private.
+
+### Secure integration worker
+
+Use `whitelist` mode and allow only the domains your worker needs. This is a strong default for scheduled syncs and webhook-driven jobs.
+
+## Recommendations
+
+- Prefer `whitelist` mode for real workloads.
+- Expose the smallest number of ports possible.
+- Terminate preview sandboxes after use.
+- Check egress events when debugging blocked outbound calls.
+- Use webhooks for inbound triggers and ports for long-lived interactive services.

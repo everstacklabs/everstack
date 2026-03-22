@@ -1,0 +1,19 @@
+name: "sonar-deep-research"
+display_name: "Sonar Deep Research"
+family: "sonar"
+status: "preview"
+
+cost:
+  input_per_1k: 0.004
+  output_per_1k: 0.02
+
+limits:
+  max_tokens: 127000
+  max_completion_tokens: 16384
+
+capabilities:
+  - chat
+
+modalities:
+  input: ["text"]
+  output: ["text"]

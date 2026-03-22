@@ -1,7 +1,19 @@
 ---
 title: sandbox
-description: Manage sandbox environments from the command line.
+description: Manage sandbox runtimes, lifecycle, and remote access from the command line.
 icon: Container
 ---
 
-The `sandbox` command reference is coming soon. This page will document sandbox management commands including creation, lifecycle, and SSH access.
+The `sandbox` CLI surface manages isolated runtimes used for code execution, preview apps, scheduled jobs, and agent work.
+
+Use the CLI when you want a terminal-first workflow for:
+
+- creating a sandbox from a template or custom image
+- listing running, stopped, and terminated sandboxes
+- stopping, reviving, terminating, or destroying a sandbox
+- checking SSH connection details for a running sandbox
+- automating sandbox operations from scripts and CI
+
+For the full programmable surface, use the [Sandbox API](/docs/api-reference/sandbox).
+
+For the product model and use cases, start with [Sandboxes Overview](/docs/documentation/sandboxes/overview).

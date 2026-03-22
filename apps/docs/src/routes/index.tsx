@@ -15,7 +15,7 @@ function Home() {
           The unified AI infrastructure platform. Build, deploy, and manage AI agents, LLM gateways, workflows, and more.
         </p>
         <Link
-          to="/docs/$"
+          to="/docs/documentation/$"
           className="px-5 py-2.5 rounded-lg bg-fd-primary text-fd-primary-foreground font-medium text-sm mx-auto hover:opacity-90 transition-opacity"
         >
           Get Started

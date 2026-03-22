@@ -32,6 +32,10 @@ export const VaultLlmProvidersActions: ActionGroup[] = [
           { value: 'groq', label: 'Groq' },
           { value: 'together', label: 'Together AI' },
           { value: 'fireworks', label: 'Fireworks AI' },
+          { value: 'xai', label: 'xAI' },
+          { value: 'perplexity', label: 'Perplexity' },
+          { value: 'cerebras', label: 'Cerebras' },
+          { value: 'nvidia-nim', label: 'NVIDIA NIM' },
         ],
       },
       {

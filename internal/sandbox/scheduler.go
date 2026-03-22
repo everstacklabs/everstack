@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -149,23 +150,18 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 	if err != nil {
 		execErr = err.Error()
 	} else {
-		// Execute command
-		cmd := strings.Fields(c.Command)
-		if len(cmd) == 0 {
-			cmd = []string{"sh", "-c", c.Command}
-		}
-		result, execError := s.manager.Exec(ctx, c.SessionID, ExecRequest{
-			Command: cmd,
-			WorkDir: c.WorkDir,
-			Timeout: time.Duration(c.TimeoutSeconds) * time.Second,
-		})
+		result, execError := s.execCronCommand(ctx, c)
 		durationMs = time.Since(start).Milliseconds()
 		if execError != nil {
 			execErr = execError.Error()
+		} else if result == nil {
+			execErr = "cron execution returned no result"
 		} else if result.ExitCode != 0 {
-			execErr = fmt.Sprintf("exit code %d", result.ExitCode)
+			execErr = formatCronExitError(result)
 		}
-		execOutput = strings.TrimSpace(result.Stdout)
+		if result != nil {
+			execOutput = strings.TrimSpace(strings.TrimSpace(result.Stdout) + "\n" + strings.TrimSpace(result.Stderr))
+		}
 	}
 
 	// Send channel notification if configured
@@ -225,6 +221,83 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 	db.ExecContext(ctx, updateQ, nextRun, execErr, c.ID)
 }
 
+func (s *CronScheduler) execCronCommand(ctx context.Context, c SandboxCron) (*ExecResult, error) {
+	baseReq := ExecRequest{
+		Command: cronCommandArgs(c.Command),
+		WorkDir: c.WorkDir,
+		Timeout: time.Duration(c.TimeoutSeconds) * time.Second,
+	}
+	result, err := s.manager.Exec(ctx, c.SessionID, baseReq)
+	if err != nil {
+		return result, err
+	}
+	if result.ExitCode != 126 {
+		return result, nil
+	}
+
+	fallbackCmd := cronInterpreterFallback(c.Command)
+	if len(fallbackCmd) == 0 {
+		return result, nil
+	}
+
+	logger.WithFields("cron_name", c.Name, "command", c.Command, "fallback", strings.Join(fallbackCmd, " ")).
+		Info("cron_scheduler: retrying cron with interpreter fallback")
+
+	fallbackReq := ExecRequest{
+		Command: fallbackCmd,
+		WorkDir: c.WorkDir,
+		Timeout: time.Duration(c.TimeoutSeconds) * time.Second,
+	}
+	return s.manager.Exec(ctx, c.SessionID, fallbackReq)
+}
+
+func cronCommandArgs(command string) []string {
+	trimmed := strings.TrimSpace(command)
+	if trimmed == "" {
+		return []string{"sh", "-c", command}
+	}
+	// Always wrap cron commands in a shell — they are inherently shell
+	// commands and may contain env var prefixes (TZ=...), pipes, redirects,
+	// or other constructs that require shell interpretation.
+	return []string{"sh", "-c", trimmed}
+}
+
+func cronInterpreterFallback(command string) []string {
+	parts := strings.Fields(strings.TrimSpace(command))
+	if len(parts) != 1 {
+		return nil
+	}
+
+	script := parts[0]
+	switch strings.ToLower(filepath.Ext(script)) {
+	case ".py":
+		return []string{"python3", script}
+	case ".sh":
+		return []string{"sh", script}
+	case ".js":
+		return []string{"node", script}
+	case ".ts":
+		return []string{"bun", script}
+	default:
+		return nil
+	}
+}
+
+func formatCronExitError(result *ExecResult) string {
+	if result == nil {
+		return "execution failed"
+	}
+	stderr := strings.TrimSpace(result.Stderr)
+	stdout := strings.TrimSpace(result.Stdout)
+	if stderr != "" {
+		return fmt.Sprintf("exit code %d: %s", result.ExitCode, stderr)
+	}
+	if stdout != "" {
+		return fmt.Sprintf("exit code %d: %s", result.ExitCode, stdout)
+	}
+	return fmt.Sprintf("exit code %d", result.ExitCode)
+}
+
 func (s *CronScheduler) calculateNextRun(schedule string) *time.Time {
 	sched, err := s.parser.Parse(schedule)
 	if err != nil {
@@ -232,6 +305,25 @@ func (s *CronScheduler) calculateNextRun(schedule string) *time.Time {
 	}
 	next := sched.Next(time.Now())
 	return &next
+}
+
+// RunCronNow executes a persisted cron immediately.
+func (m *SandboxManager) RunCronNow(ctx context.Context, cronID int64) error {
+	if m == nil || m.DB() == nil {
+		return fmt.Errorf("database not available")
+	}
+
+	var c SandboxCron
+	if err := m.DB().GetContext(ctx, &c, `SELECT * FROM sandbox_crons WHERE id = $1`, cronID); err != nil {
+		return fmt.Errorf("load cron %d: %w", cronID, err)
+	}
+
+	scheduler := &CronScheduler{
+		manager: m,
+		parser:  cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
+	}
+	scheduler.executeCron(ctx, c)
+	return nil
 }
 
 // SetNotifier sets the channel notifier for cron notifications.

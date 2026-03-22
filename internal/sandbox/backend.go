@@ -52,6 +52,9 @@ type Backend interface {
 	Destroy(ctx context.Context, id string) error
 	// Status returns the current sandbox state.
 	Status(ctx context.Context, id string) (*Instance, error)
+	// DescribePending returns a backend-specific diagnostic string for a sandbox
+	// that exists but is still pending startup. Returns empty when unavailable.
+	DescribePending(ctx context.Context, id string) string
 	// Healthy checks if the backend is operational.
 	Healthy(ctx context.Context) error
 	// Logs returns a stream of container/VM logs.
@@ -121,10 +124,10 @@ type Instance struct {
 	Name              string         `json:"name"`
 
 	// Lifecycle state (Phase 3)
-	LifecycleState       string    `json:"lifecycle_state"`
+	LifecycleState     string    `json:"lifecycle_state"`
 	TrooperSnapshotRef string    `json:"trooper_snapshot_ref,omitempty"`
-	RevivableUntil       time.Time `json:"revivable_until,omitempty"`
-	StoppedAt            time.Time `json:"stopped_at,omitempty"`
+	RevivableUntil     time.Time `json:"revivable_until,omitempty"`
+	StoppedAt          time.Time `json:"stopped_at,omitempty"`
 
 	// Git source info
 	GitRepoURL   string `json:"git_repo_url,omitempty"`

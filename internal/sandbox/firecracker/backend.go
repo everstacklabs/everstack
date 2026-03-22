@@ -378,6 +378,10 @@ func (b *FirecrackerBackend) Status(ctx context.Context, id string) (*sandbox.In
 	}, nil
 }
 
+func (b *FirecrackerBackend) DescribePending(ctx context.Context, id string) string {
+	return ""
+}
+
 // Healthy checks if the Firecracker binary is accessible and KVM is available.
 func (b *FirecrackerBackend) Healthy(ctx context.Context) error {
 	if err := validateBinaryExists(b.config.BinaryPath); err != nil {

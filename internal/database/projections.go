@@ -1501,12 +1501,30 @@ func (pm *ProjectionManager) handleAgentDeleted(ctx context.Context, event Event
 		return nil
 	}
 
+	agentID, _ := payload["id"].(string)
+	deletedAt := payload["deleted_at"]
+
 	_, err := pm.db.ExecContext(ctx, `
 		UPDATE agent_definitions
 		SET deleted_at = $2::timestamptz, enabled = FALSE, updated_at = $2::timestamptz
 		WHERE id = $1 AND deleted_at IS NULL
-	`, payload["id"], payload["deleted_at"])
-	return err
+	`, agentID, deletedAt)
+	if err != nil {
+		return err
+	}
+
+	// Clean up crons and webhooks scoped to this agent's sessions.
+	// Disable rather than delete so history is preserved.
+	pm.db.ExecContext(ctx, `
+		UPDATE sandbox_crons SET enabled = FALSE, updated_at = NOW()
+		WHERE session_id IN (SELECT id FROM agent_sessions WHERE agent_id = $1)
+	`, agentID)
+	pm.db.ExecContext(ctx, `
+		UPDATE sandbox_webhooks SET enabled = FALSE, updated_at = NOW()
+		WHERE session_id IN (SELECT id FROM agent_sessions WHERE agent_id = $1)
+	`, agentID)
+
+	return nil
 }
 
 func (pm *ProjectionManager) handleAgentLinkCreated(ctx context.Context, event Event) error {

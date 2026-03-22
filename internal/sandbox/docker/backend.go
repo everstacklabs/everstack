@@ -44,7 +44,7 @@ type DockerBackend struct {
 	logs        map[string]*logbuffer.Buffer // sandbox ID → log buffer
 	proxyMu     sync.Mutex
 	portProxies map[string]map[int]*portProxy // sandbox ID → port → proxy
-	egress      egress.Controller              // optional egress sidecar controller
+	egress      egress.Controller             // optional egress sidecar controller
 }
 
 // DockerConfig holds configuration for the Docker sandbox backend.
@@ -711,6 +711,10 @@ func (b *DockerBackend) Status(ctx context.Context, id string) (*sandbox.Instanc
 		Status:      status,
 		Backend:     "docker",
 	}, nil
+}
+
+func (b *DockerBackend) DescribePending(ctx context.Context, id string) string {
+	return ""
 }
 
 // Healthy checks if the Docker daemon is reachable.

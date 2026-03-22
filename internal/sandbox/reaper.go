@@ -48,12 +48,26 @@ func (r *Reaper) run(ctx context.Context) {
 }
 
 func (r *Reaper) sweep() {
+	logger.Info("sandbox_reaper: sweep started")
+	defer logger.Info("sandbox_reaper: sweep completed")
+
 	// Flush in-memory LastUsedAt timestamps to the database before checking
 	// for expired instances. This runs at most once per sweep interval (60s).
 	r.manager.flushLastUsedTimestamps()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+
+	// When the sandbox backend is unhealthy (for example, Kubernetes API is
+	// unavailable or the cluster is in a bad state), skip destructive reaper
+	// actions for this sweep. Otherwise we can incorrectly transition healthy
+	// persistent sandboxes into stopped/failed states simply because the backend
+	// cannot answer lifecycle calls right now.
+	if err := r.manager.Healthy(ctx); err != nil {
+		logger.WithFields("backend", r.manager.BackendName(), "error", err.Error()).
+			Warn("sandbox_reaper: backend unhealthy, skipping sweep")
+		return
+	}
 
 	// Pass 1: Idle running → stop (existing idle retention logic)
 	expired := r.manager.GetExpiredInstances()
@@ -164,11 +178,11 @@ func (r *Reaper) sweep() {
 			  AND updated_at < NOW() - INTERVAL '10 minutes'
 			LIMIT 50`)
 		if err == nil && len(stuckIDs) > 0 {
-				logger.WithFields("count", len(stuckIDs)).Info("sandbox_reaper: force-failing stuck intermediate sandboxes")
-				for _, sbxID := range stuckIDs {
-					r.manager.compensateLifecycle(ctx, sbxID, LifecycleFailed, LifecycleStopping, LifecycleReviving)
-				}
+			logger.WithFields("count", len(stuckIDs)).Info("sandbox_reaper: force-failing stuck intermediate sandboxes")
+			for _, sbxID := range stuckIDs {
+				r.manager.compensateLifecycle(ctx, sbxID, LifecycleFailed, LifecycleStopping, LifecycleReviving)
 			}
+		}
 
 		// Retry stuck terminating
 		var stuckTerminating []string

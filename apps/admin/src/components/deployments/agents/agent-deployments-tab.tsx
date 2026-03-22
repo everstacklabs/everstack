@@ -22,17 +22,20 @@ export function AgentDeploymentsTab({ agentId, agentName }: AgentDeploymentsTabP
             {isLoading ? (
                 <div className="flex-1 flex items-center justify-center text-sm text-brand-main-200">Loading deployments...</div>
             ) : deployments.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center">
-                    <div className="text-center">
-                        <Iconify.Icon icon="arcticons:icon-pack-studio-exporter" className='w-12 h-12 mx-auto' />
-                        <div className="text-sm text-brand-main-100 mb-2">No API deployments</div>
-                        <div className="text-xs text-brand-main-200 mb-4">
-                            Deploy this agent as an API endpoint to allow external clients to invoke it with their own auth and rate limits.
+                <div className="flex-1 flex flex-col items-center justify-center">
+                    <div className="relative mb-6">
+                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                            <Iconify.Icon icon="heroicons:rocket-launch" className="size-8 text-brand-secondary-400" />
                         </div>
-                        <Button onClick={() => setShowDeploySheet(true)}>
-                            Create First Deployment
-                        </Button>
                     </div>
+                    <h3 className="text-base font-medium text-white mb-2">No API deployments</h3>
+                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed mb-4">
+                        Deploy this agent as an API endpoint to allow external clients to invoke it with their own auth and rate limits.
+                    </p>
+                    <Button onClick={() => setShowDeploySheet(true)}>
+                        Create First Deployment
+                    </Button>
                 </div>
             ) : (
                 <>

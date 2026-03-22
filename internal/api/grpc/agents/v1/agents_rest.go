@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/agents/skills"
 	"github.com/everstacklabs/everstack/internal/cqrs"
@@ -24,6 +22,8 @@ import (
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/google/uuid"
+	"github.com/gorilla/mux"
 	"github.com/lib/pq"
 	"google.golang.org/protobuf/encoding/protojson"
 )
@@ -85,7 +85,7 @@ func (s *Server) handleRunTurnStreamGateway(w http.ResponseWriter, r *http.Reque
 	var body struct {
 		TenantID        string `json:"tenant_id"`
 		UserInput       string `json:"user_input"`
-		EnableStreaming  bool   `json:"enable_streaming"`
+		EnableStreaming bool   `json:"enable_streaming"`
 		EnableWebSearch bool   `json:"enable_web_search"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -103,7 +103,7 @@ func (s *Server) handleRunTurnStreamGateway(w http.ResponseWriter, r *http.Reque
 		TenantId:        body.TenantID,
 		SessionId:       sessionID,
 		UserInput:       body.UserInput,
-		EnableStreaming:  body.EnableStreaming,
+		EnableStreaming: body.EnableStreaming,
 		EnableWebSearch: body.EnableWebSearch,
 	}
 	connectReq := &connect.Request[agentspb.RunTurnStreamRequest]{Msg: protoReq}
@@ -140,6 +140,36 @@ func (s *Server) handleRunTurnStreamGateway(w http.ResponseWriter, r *http.Reque
 	} else {
 		logger.WithFields("session_id", sessionID).Info("handleRunTurnStreamGateway: stream completed successfully")
 	}
+}
+
+// handleRunCronNow handles POST /v1/agents/crons/{cron_id}/run.
+func (s *Server) handleRunCronNow(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+	cronIDStr := pathParams["cron_id"]
+	cronID, err := strconv.ParseInt(cronIDStr, 10, 64)
+	if err != nil || cronID <= 0 {
+		http.Error(w, `{"error":{"code":"invalid_argument","message":"invalid cron id"}}`, http.StatusBadRequest)
+		return
+	}
+	if s.sandboxMgr == nil {
+		http.Error(w, `{"error":{"code":"failed_precondition","message":"sandbox manager unavailable"}}`, http.StatusFailedDependency)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+
+	if err := s.sandboxMgr.RunCronNow(ctx, cronID); err != nil {
+		logger.WithFields("cron_id", cronID, "error", err.Error()).Error("handleRunCronNow: failed to run cron")
+		http.Error(w, fmt.Sprintf(`{"error":{"code":"internal","message":%q}}`, err.Error()), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"success": true,
+		"message": "Cron executed",
+		"cronId":  cronID,
+	})
 }
 
 // handleSubscribeSessionEvents streams events from an already-running session

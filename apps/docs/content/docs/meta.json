@@ -1,3 +1,10 @@
 {
-  "pages": ["documentation", "sdks", "deployment", "api-reference", "cli"]
+  "pages": [
+    "index",
+    "documentation",
+    "sdks",
+    "deployment",
+    "api-reference",
+    "cli"
+  ]
 }

@@ -96,9 +96,15 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 	m.hydrateRestoredInstanceMetadataFromDB()
 
 	// Persist any instances that were restored from Docker labels before DB was set.
+	// Skip pending placeholders — they are in-flight creation attempts that
+	// haven't completed yet. Persisting them leaves stale "pending" rows in
+	// the DB if the creation later fails.
 	m.mu.RLock()
 	instances := make([]*Instance, 0, len(m.instances))
 	for _, inst := range m.instances {
+		if inst.Status == StatusPending {
+			continue
+		}
 		instances = append(instances, inst)
 	}
 	m.mu.RUnlock()
@@ -107,10 +113,9 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 		m.persistInstance(inst)
 	}
 
-	// Close all "active" port mappings from previous process — no in-memory
-	// TCP proxies exist for them after a restart. They'll be re-created when
-	// the agent calls sandbox_expose_port again.
-	m.closeStalePortMappings()
+	// Restore in-memory TCP proxies for port mappings whose sandboxes survived
+	// the restart. Close any that belong to sandboxes that are gone.
+	m.restoreOrCloseStalePortMappings()
 
 	// Warm-on-boot: proactively recreate keep-warm sandboxes in the background.
 	go m.warmKeepAliveSandboxes()
@@ -139,6 +144,7 @@ func (m *SandboxManager) warmKeepAliveSandboxes() {
 		SELECT DISTINCT si.id, si.session_id, si.tenant_id, si.config
 		FROM sandbox_instances si
 		WHERE si.lifecycle_state IN ('running', 'stopped')
+		  AND (si.agent_id IS NULL OR si.agent_id = '')
 		  AND (
 			EXISTS (SELECT 1 FROM sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.enabled AND w.auto_recreate)
 			OR EXISTS (SELECT 1 FROM sandbox_crons c WHERE c.sandbox_id = si.id AND c.enabled AND c.auto_recreate)
@@ -1632,6 +1638,23 @@ func (m *SandboxManager) BackendStatus(ctx context.Context, sandboxID string) (*
 	return m.backend.Status(ctx, sandboxID)
 }
 
+func (m *SandboxManager) DescribePending(ctx context.Context, sandboxID string) string {
+	if m == nil || m.backend == nil {
+		return ""
+	}
+	return m.backend.DescribePending(ctx, sandboxID)
+}
+
+// TriggerRecoverySweep runs an immediate reaper sweep after startup/bootstrap.
+// This is useful on server restarts so stale persisted sandbox state is cleaned
+// up only after the manager has been fully wired with DB and backend health.
+func (m *SandboxManager) TriggerRecoverySweep() {
+	if m == nil || m.reaper == nil {
+		return
+	}
+	m.reaper.sweep()
+}
+
 // BackendDestroy destroys a sandbox directly at the backend level (pod/container),
 // bypassing in-memory instance tracking. Used during startup reconciliation to
 // clean up stopped/orphaned sandboxes before re-provisioning.
@@ -2337,7 +2360,7 @@ func (m *SandboxManager) persistPortMapping(mapping *PortMapping) {
 		mapping.HostPort, mapping.BackendTarget, mapping.Status,
 	); err != nil {
 		logger.WithFields("sandbox_id", mapping.SandboxID, "port", mapping.Port, "error", err.Error()).
-			Debug("sandbox_manager: failed to persist port mapping")
+			Warn("sandbox_manager: failed to persist port mapping")
 	}
 }
 
@@ -2376,14 +2399,91 @@ func (m *SandboxManager) closeAllPortMappings(sandboxID string) {
 	}
 }
 
-// closeStalePortMappings marks all "active" port mappings as closed on startup.
-// After a server restart no in-memory TCP proxies exist, so any mapping still
-// marked active in the DB is stale and would cause proxy errors.
-func (m *SandboxManager) closeStalePortMappings() {
+// restoreOrCloseStalePortMappings restores in-memory TCP proxies for port
+// mappings whose sandboxes survived the server restart (persistent agents).
+// Mappings for sandboxes that are no longer running are closed as stale.
+func (m *SandboxManager) restoreOrCloseStalePortMappings() {
 	if m.db == nil {
 		return
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// 1. Query all active mappings from the DB.
+	var mappings []PortMapping
+	const q = `SELECT * FROM sandbox_ports WHERE status = 'active'`
+	if err := m.db.SelectContext(ctx, &mappings, q); err != nil {
+		logger.WithFields("error", err.Error()).
+			Warn("sandbox_manager: failed to query active port mappings, closing all as stale")
+		m.closeAllStalePortMappings()
+		return
+	}
+	if len(mappings) == 0 {
+		return
+	}
+
+	// 2. Snapshot which sandboxes are alive under the read lock.
+	m.mu.RLock()
+	liveSandboxes := make(map[string]*Instance, len(m.instancesBySandbox))
+	for id, inst := range m.instancesBySandbox {
+		liveSandboxes[id] = inst
+	}
+	m.mu.RUnlock()
+
+	exposer, hasExposer := m.backend.(PortExposer)
+	var restored, closed int
+
+	for _, pm := range mappings {
+		inst, alive := liveSandboxes[pm.SandboxID]
+		if !alive || inst.Status != StatusRunning || !hasExposer {
+			m.closePortMapping(pm.SandboxID, pm.Port)
+			closed++
+			continue
+		}
+
+		// 3. Re-create the in-memory TCP proxy for this mapping.
+		hostPort, err := exposer.ExposePort(ctx, pm.SandboxID, pm.Port, pm.Protocol)
+		if err != nil {
+			logger.WithFields("sandbox_id", pm.SandboxID, "port", pm.Port, "error", err.Error()).
+				Warn("sandbox_manager: failed to restore port proxy, closing mapping")
+			m.closePortMapping(pm.SandboxID, pm.Port)
+			closed++
+			continue
+		}
+
+		// 4. Compute new backend target.
+		backendTarget := fmt.Sprintf("localhost:%d", hostPort)
+		if targeter, ok := m.backend.(BackendTargeter); ok {
+			if target, err := targeter.BackendTarget(ctx, pm.SandboxID, pm.Port); err == nil {
+				backendTarget = target
+			}
+		}
+
+		// 5. Update DB record with new host_port and backend_target.
+		pm.HostPort = hostPort
+		pm.BackendTarget = backendTarget
+		pm.Status = "active"
+		m.persistPortMapping(&pm)
+		restored++
+
+		logger.WithFields(
+			"sandbox_id", pm.SandboxID,
+			"port", pm.Port,
+			"host_port", hostPort,
+			"subdomain", pm.Subdomain,
+		).Info("sandbox_manager: restored port mapping from previous process")
+	}
+
+	if restored > 0 || closed > 0 {
+		logger.WithFields("restored", restored, "closed", closed).
+			Info("sandbox_manager: port mapping restore complete")
+	}
+}
+
+// closeAllStalePortMappings is the fallback that closes all active port
+// mappings when we can't query them individually (e.g., DB query failure).
+func (m *SandboxManager) closeAllStalePortMappings() {
 	const q = `UPDATE sandbox_ports SET status = 'closed', closed_at = NOW() WHERE status = 'active'`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -2483,6 +2583,9 @@ func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string
 
 // LookupPortMappingByPort resolves a sandbox ID + port number to an active port mapping.
 // Used by the gateway for header-based and path-based routing.
+// If no active mapping exists in the DB but the sandbox is alive and running,
+// the port is auto-exposed on-demand so that users don't need to manually call
+// sandbox_expose_port for every service.
 func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID string, port int) (*PortMapping, error) {
 	if m.db == nil {
 		return nil, fmt.Errorf("database not available")
@@ -2490,10 +2593,31 @@ func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID 
 
 	var mapping PortMapping
 	const q = `SELECT * FROM sandbox_ports WHERE sandbox_id = $1 AND port = $2 AND status = 'active'`
-	if err := m.db.GetContext(ctx, &mapping, q, sandboxID, port); err != nil {
-		return nil, fmt.Errorf("port mapping not found for sandbox %s port %d: %w", sandboxID, port, err)
+	if err := m.db.GetContext(ctx, &mapping, q, sandboxID, port); err == nil {
+		return &mapping, nil
 	}
-	return &mapping, nil
+
+	// No active mapping — try auto-exposing if the sandbox is alive.
+	m.mu.RLock()
+	inst, alive := m.instancesBySandbox[sandboxID]
+	m.mu.RUnlock()
+	if !alive || inst.Status != StatusRunning {
+		return nil, fmt.Errorf("port mapping not found for sandbox %s port %d", sandboxID, port)
+	}
+
+	sessionID := inst.Config.SessionID
+	if sessionID == "" {
+		return nil, fmt.Errorf("port mapping not found for sandbox %s port %d (no session)", sandboxID, port)
+	}
+
+	logger.WithFields("sandbox_id", sandboxID, "port", port).
+		Info("sandbox_manager: auto-exposing port on gateway lookup miss")
+
+	autoMapping, err := m.ExposePort(ctx, sessionID, port, "tcp")
+	if err != nil {
+		return nil, fmt.Errorf("port mapping not found for sandbox %s port %d (auto-expose failed: %w)", sandboxID, port, err)
+	}
+	return autoMapping, nil
 }
 
 // ============================================================================
@@ -2541,6 +2665,8 @@ func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID 
 		GitBranch:         cfg.GitBranch,
 		GitInstallationID: cfg.GitInstallationID,
 		KeepWarm:          true, // auto-recreate sandboxes are always keep-warm
+		Persistent:        cfg.AgentID != "",
+		AgentID:           cfg.AgentID,
 	}
 
 	return m.GetOrCreate(ctx, sessionID, tenantID, sandboxCfg)

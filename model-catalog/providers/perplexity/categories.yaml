@@ -1,0 +1,9 @@
+chat:
+  - sonar
+  - sonar-pro
+  - sonar-reasoning
+  - sonar-deep-research
+
+reasoning:
+  - sonar-reasoning
+  - sonar-deep-research

@@ -419,6 +419,10 @@ export function getProviderAbbrev(provider: string | null | undefined): string {
     mistral: 'MST',
     together: 'TGD',
     fireworks: 'FWK',
+    xai: 'XAI',
+    perplexity: 'PPX',
+    cerebras: 'CRB',
+    'nvidia-nim': 'NIM',
   }
 
   return (

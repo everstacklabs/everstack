@@ -35,6 +35,10 @@ export function getProviderAsset(providerName: string): {
     groq: { type: 'icon', value: 'simple-icons:groq' },
     together: { type: 'icon', value: 'simple-icons:togetherai' },
     fireworks: { type: 'icon', value: 'material-icon-theme:fireworks' },
+    xai: { type: 'icon', value: 'simple-icons:xai' },
+    perplexity: { type: 'icon', value: 'simple-icons:perplexity' },
+    cerebras: { type: 'icon', value: 'simple-icons:cerebras' },
+    'nvidia-nim': { type: 'icon', value: 'simple-icons:nvidia' },
   }
 
   return (

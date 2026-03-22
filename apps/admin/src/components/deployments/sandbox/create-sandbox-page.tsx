@@ -12,7 +12,10 @@ import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import type { CreateSandboxParams, SandboxTemplate } from '@/server/sandbox'
 import { ObjectPurpose } from '@/server/storage'
 import { EnvironmentCard } from './environment-card'
-import { useFileUpload } from '@/hooks/storage/use-file-upload'
+import {
+  useFileUpload,
+  getReadableUploadErrorMessage,
+} from '@/hooks/storage/use-file-upload'
 
 const {
   Button,
@@ -221,7 +224,7 @@ export function CreateSandboxPage() {
           )
         } catch (err) {
           setUploadedFiles((prev) => prev.filter((f) => f !== entry))
-          const msg = err instanceof Error ? err.message : String(err)
+          const msg = getReadableUploadErrorMessage(err)
           toast.error(`Failed to upload ${file.name}: ${msg}`)
           console.error('Sandbox file upload error:', err)
         }

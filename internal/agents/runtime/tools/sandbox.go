@@ -43,6 +43,10 @@ type SandboxSessionContext struct {
 	// instead of creating a new one. The sandbox is identified by its session ID.
 	LinkedSessionID string
 
+	// Installed skills to be written to the sandbox filesystem.
+	// Populated from agent config at session build time.
+	SkillEntries []agentrt.SkillEntry
+
 	// Channel context — set when the session originates from a messaging
 	// platform. Used by the cron handler to configure channel notifications.
 	ChannelConfigID string
@@ -54,6 +58,10 @@ type SandboxSessionContext struct {
 	// read by the loop to announce "Available service URL(s)".
 	portURLsMu sync.Mutex
 	portURLs   map[string]struct{}
+
+	// skillsWritten tracks whether skills have been written to the sandbox.
+	skillsWrittenMu sync.Mutex
+	skillsWritten   bool
 
 	readyMetricMu      sync.Mutex
 	readyMetricEmitted bool
@@ -268,7 +276,43 @@ func ensureSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.I
 		})
 	}
 
+	// Write skills to sandbox filesystem on first provision
+	sctx.skillsWrittenMu.Lock()
+	needsSkillWrite := !sctx.skillsWritten && len(sctx.SkillEntries) > 0
+	if needsSkillWrite {
+		sctx.skillsWritten = true
+	}
+	sctx.skillsWrittenMu.Unlock()
+	if needsSkillWrite {
+		WriteSkillsToSandbox(ctx, sctx)
+	}
+
 	return inst, nil
+}
+
+// WriteSkillsToSandbox writes all installed skills to /skills/{name}/SKILL.md
+// inside the sandbox. Called once after sandbox creation/provisioning.
+// Errors are logged but not fatal — the use_skill handler falls back to
+// in-memory content if the file read fails.
+func WriteSkillsToSandbox(ctx context.Context, sctx *SandboxSessionContext) {
+	if len(sctx.SkillEntries) == 0 || sctx.Manager == nil {
+		return
+	}
+
+	for _, skill := range sctx.SkillEntries {
+		if skill.Content == "" {
+			continue
+		}
+		skillPath := fmt.Sprintf("/skills/%s/SKILL.md", skill.Name)
+		if err := sctx.Manager.WriteFile(ctx, sctx.SessionID, skillPath, []byte(skill.Content)); err != nil {
+			logger.WithFields(
+				"skill_name", skill.Name,
+				"path", skillPath,
+				"session_id", sctx.SessionID,
+				"error", err.Error(),
+			).Warn("sandbox_tools: failed to write skill to sandbox")
+		}
+	}
 }
 
 func ensureRepoReadyIfNeeded(ctx context.Context, sctx *SandboxSessionContext, inst *sandbox.Instance, needed bool) (*sandbox.Instance, error) {

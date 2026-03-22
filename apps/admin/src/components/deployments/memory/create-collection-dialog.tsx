@@ -1,10 +1,14 @@
 import { useState } from 'react'
-import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-    DialogFooter,
+import { ui } from '@everstack/ui'
+import { toast } from '@everstack/ui/components'
+import { useCreateCollection } from '@/hooks/deployments/use-memory'
+
+const {
+    Sheet,
+    SheetContent,
+    SheetHeader,
+    SheetTitle,
+    SheetBody,
     Button,
     Input,
     Label,
@@ -14,9 +18,7 @@ import {
     SelectItem,
     SelectTrigger,
     SelectValue,
-    toast,
-} from '@everstack/ui/components'
-import { useCreateCollection } from '@/hooks/deployments/use-memory'
+} = ui
 
 interface Props {
     open: boolean
@@ -62,83 +64,105 @@ export function CreateCollectionDialog({ open, onOpenChange }: Props) {
     }
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="bg-brand-main-800 border-brand-main-600 text-white max-w-md">
-                <DialogHeader>
-                    <DialogTitle>Create Memory Collection</DialogTitle>
-                </DialogHeader>
+        <Sheet open={open} onOpenChange={onOpenChange}>
+            <SheetContent
+                side="right"
+                className="flex h-[100vh] w-full flex-col overflow-hidden sm:max-w-[620px]"
+            >
+                <SheetHeader>
+                    <SheetTitle>Create Memory Collection</SheetTitle>
+                </SheetHeader>
 
-                <div className="space-y-4 py-2">
-                    <div className="space-y-1.5">
-                        <Label className="text-sm text-brand-main-200">Name *</Label>
-                        <Input
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
-                            placeholder="e.g. knowledge-base"
-                        />
+                <SheetBody className="flex-1 overflow-y-auto py-4 scrollbar-macos">
+                    <div className="space-y-4">
+                        <div className="space-y-2">
+                            <Label htmlFor="collection-name">Name *</Label>
+                            <Input
+                                id="collection-name"
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                className="bg-brand-main-800 border-brand-main-600"
+                                placeholder="e.g. knowledge-base"
+                            />
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label htmlFor="collection-description">Description</Label>
+                            <Textarea
+                                id="collection-description"
+                                value={description}
+                                onChange={(e) => setDescription(e.target.value)}
+                                className="bg-brand-main-800 border-brand-main-600 min-h-[80px]"
+                                placeholder="Optional description..."
+                            />
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label htmlFor="distance-metric">Distance Metric</Label>
+                            <Select value={distanceMetric} onValueChange={setDistanceMetric}>
+                                <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent className="bg-brand-main-800 border-brand-main-600 text-white">
+                                    <SelectItem value="cosine">Cosine</SelectItem>
+                                    <SelectItem value="euclidean">Euclidean</SelectItem>
+                                    <SelectItem value="dot_product">Dot Product</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label htmlFor="embedding-model">Embedding Model</Label>
+                            <Input
+                                id="embedding-model"
+                                value={embeddingModel}
+                                onChange={(e) => setEmbeddingModel(e.target.value)}
+                                className="bg-brand-main-800 border-brand-main-600"
+                                placeholder="Leave blank for system default"
+                            />
+                            <p className="text-xs text-white/40">
+                                The model used to generate vector embeddings for this collection.
+                            </p>
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label htmlFor="embedding-dimension">Embedding Dimension</Label>
+                            <Input
+                                id="embedding-dimension"
+                                type="number"
+                                value={embeddingDimension || ''}
+                                onChange={(e) => setEmbeddingDimension(Number(e.target.value))}
+                                className="bg-brand-main-800 border-brand-main-600"
+                                placeholder="0 = system default"
+                            />
+                            <p className="text-xs text-white/40">
+                                Vector dimension size. Leave at 0 to use the model's default.
+                            </p>
+                        </div>
                     </div>
+                </SheetBody>
 
-                    <div className="space-y-1.5">
-                        <Label className="text-sm text-brand-main-200">Description</Label>
-                        <Textarea
-                            value={description}
-                            onChange={(e) => setDescription(e.target.value)}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
-                            placeholder="Optional description..."
-                            rows={2}
-                        />
-                    </div>
-
-                    <div className="space-y-1.5 w-full">
-                        <Label className="text-sm text-brand-main-200">Distance Metric</Label>
-                        <Select value={distanceMetric} onValueChange={setDistanceMetric}>
-                            <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="cosine">Cosine</SelectItem>
-                                <SelectItem value="euclidean">Euclidean</SelectItem>
-                                <SelectItem value="dot_product">Dot Product</SelectItem>
-                            </SelectContent>
-                        </Select>
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <Label className="text-sm text-brand-main-200">Embedding Model</Label>
-                        <Input
-                            value={embeddingModel}
-                            onChange={(e) => setEmbeddingModel(e.target.value)}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
-                            placeholder="Leave blank for system default"
-                        />
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <Label className="text-sm text-brand-main-200">Embedding Dimension</Label>
-                        <Input
-                            type="number"
-                            value={embeddingDimension || ''}
-                            onChange={(e) => setEmbeddingDimension(Number(e.target.value))}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
-                            placeholder="0 = system default"
-                        />
-                    </div>
-                </div>
-
-                <DialogFooter>
-                    <Button variant="ghost" onClick={() => onOpenChange(false)}>
+                {/* Footer */}
+                <div className="flex gap-3 px-6 py-4 border-t border-brand-main-700/60 shrink-0 w-full">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        className="w-1/2"
+                        onClick={() => onOpenChange(false)}
+                        disabled={createMutation.isPending}
+                    >
                         Cancel
                     </Button>
                     <Button
-                        variant="default"
+                        type="button"
+                        className="w-1/2"
                         onClick={handleSubmit}
                         disabled={createMutation.isPending}
                     >
                         {createMutation.isPending ? 'Creating...' : 'Create'}
                     </Button>
-                </DialogFooter>
-            </DialogContent>
-        </Dialog>
+                </div>
+            </SheetContent>
+        </Sheet>
     )
 }

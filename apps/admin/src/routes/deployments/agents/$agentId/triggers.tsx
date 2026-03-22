@@ -1,16 +1,17 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { AgentTriggersTab } from '@/components/deployments/agents/agent-triggers-tab'
+import { Navigate, createFileRoute } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/deployments/agents/$agentId/triggers')({
-    component: TriggersRoute,
+  component: TriggersRoute,
 })
 
 function TriggersRoute() {
-    const { agentId } = Route.useParams()
+  const { agentId } = Route.useParams()
 
-    return (
-        <div className="h-full overflow-y-auto p-4">
-            <AgentTriggersTab agentId={agentId} />
-        </div>
-    )
+  return (
+    <Navigate
+      to="/deployments/agents/$agentId/automations"
+      params={{ agentId }}
+      replace
+    />
+  )
 }

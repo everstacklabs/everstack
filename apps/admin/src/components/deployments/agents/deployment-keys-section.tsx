@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ui } from '@everstack/ui'
 import { useDeploymentKeys, useCreateDeploymentKey, useRevokeDeploymentKey } from '@/hooks/deployments/use-agent-deployments'
 import { formatTimestamp } from '@everstack/utils/functions/index'
+import { Iconify } from '@everstack/ui/icons'
 
 const { Button, Input, Label, Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody } = ui
 
@@ -59,7 +60,18 @@ export function DeploymentKeysSection({ deploymentId }: DeploymentKeysSectionPro
             </div>
 
             {keys.length === 0 ? (
-                <div className="text-sm text-brand-main-100 py-2 text-center">No API keys created yet</div>
+                <div className="flex flex-col items-center justify-center py-8">
+                    <div className="relative mb-4">
+                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
+                            <Iconify.Icon icon="heroicons:key" className="size-6 text-brand-secondary-400" />
+                        </div>
+                    </div>
+                    <h3 className="text-sm font-medium text-white mb-1">No API keys created yet</h3>
+                    <p className="text-xs text-white/50 max-w-xs text-center leading-relaxed">
+                        Create an API key to authenticate external clients.
+                    </p>
+                </div>
             ) : (
                 <div className="space-y-2">
                     {keys.map((key) => (

@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { useMemo, type ReactNode } from 'react'
+import { createFileRoute } from '@tanstack/react-router'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import {
   useOutcomeDashboard,
@@ -32,6 +32,7 @@ import {
 } from 'lucide-react'
 import { Iconify } from '@everstack/ui/icons'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import { z } from 'zod'
 
 type ProtoTimestamp = {
   seconds?: bigint | number
@@ -305,8 +306,38 @@ const SCORE_SORT_OPTIONS = {
   name: 'Name',
 } as const
 
+const outcomesSearchSchema = z.object({
+  tab: z.enum(['overview', 'trends', 'scores']).optional().default('overview'),
+  range: z
+    .enum(
+      Object.keys(TIME_RANGE_LABELS).filter((k) => k !== 'custom') as [
+        string,
+        ...string[],
+      ],
+    )
+    .optional()
+    .default('24h'),
+  agent: z.string().optional().default('all'),
+  // Score explorer filters
+  q: z.string().optional(),
+  category: z
+    .enum(['all', 'Completion', 'Tooling', 'Safety', 'Looping', 'Sandbox'])
+    .optional()
+    .default('all'),
+  status: z
+    .enum(['all', 'healthy', 'watch', 'critical', 'unknown'])
+    .optional()
+    .default('all'),
+  sort: z
+    .enum(['impact', 'value', 'delta', 'coverage', 'count', 'name'])
+    .optional()
+    .default('impact'),
+  score: z.string().optional(),
+})
+
 export const Route = createFileRoute('/observability/outcomes')({
   component: OutcomeDashboardPage,
+  validateSearch: outcomesSearchSchema,
 })
 
 function tsToISO(ts: ProtoTimestamp | undefined): string {
@@ -452,10 +483,11 @@ function average(values: Array<number | null | undefined>): number | null {
 }
 
 function OutcomeDashboardPage() {
-  const navigate = useNavigate()
-  const [timeRange, setTimeRange] = useState('24h')
-  const [activeTab, setActiveTab] = useState('overview')
-  const [selectedAgentId, setSelectedAgentId] = useState('all')
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const timeRange = search.range || '24h'
+  const activeTab = search.tab || 'overview'
+  const selectedAgentId = search.agent || 'all'
   const { data: agents = [] } = useAgents({ limit: 200 })
 
   const baseFilters = useMemo(() => {
@@ -659,7 +691,12 @@ function OutcomeDashboardPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Tabs
             value={activeTab}
-            onValueChange={setActiveTab}
+            onValueChange={(value) =>
+              navigate({
+                search: (prev) => ({ ...prev, tab: value as 'overview' | 'trends' | 'scores' }),
+                replace: true,
+              })
+            }
             className="w-auto"
           >
             <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
@@ -685,7 +722,15 @@ function OutcomeDashboardPage() {
           </Tabs>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Select value={timeRange} onValueChange={setTimeRange}>
+            <Select
+              value={timeRange}
+              onValueChange={(value) =>
+                navigate({
+                  search: (prev) => ({ ...prev, range: value }),
+                  replace: true,
+                })
+              }
+            >
               <SelectTrigger className="h-8 w-[160px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
                 <SelectValue />
               </SelectTrigger>
@@ -704,7 +749,15 @@ function OutcomeDashboardPage() {
               </SelectContent>
             </Select>
 
-            <Select value={selectedAgentId} onValueChange={setSelectedAgentId}>
+            <Select
+              value={selectedAgentId}
+              onValueChange={(value) =>
+                navigate({
+                  search: (prev) => ({ ...prev, agent: value }),
+                  replace: true,
+                })
+              }
+            >
               <SelectTrigger className="h-8 w-[220px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
                 <SelectValue placeholder="All agents" />
               </SelectTrigger>
@@ -774,6 +827,41 @@ function OutcomeDashboardPage() {
             timeRange={timeRange}
             isLoading={isLoading}
             selectedAgent={selectedAgent}
+            searchQuery={search.q ?? ''}
+            categoryFilter={(search.category ?? 'all') as 'all' | ScoreCategory}
+            statusFilter={(search.status ?? 'all') as 'all' | HealthStatus}
+            sortBy={(search.sort ?? 'impact') as keyof typeof SCORE_SORT_OPTIONS}
+            selectedScoreName={search.score ?? null}
+            onSearchChange={(value) =>
+              navigate({
+                search: (prev) => ({ ...prev, q: value || undefined }),
+                replace: true,
+              })
+            }
+            onCategoryChange={(value) =>
+              navigate({
+                search: (prev) => ({ ...prev, category: value as 'all' | ScoreCategory }),
+                replace: true,
+              })
+            }
+            onStatusChange={(value) =>
+              navigate({
+                search: (prev) => ({ ...prev, status: value as 'all' | HealthStatus }),
+                replace: true,
+              })
+            }
+            onSortChange={(value) =>
+              navigate({
+                search: (prev) => ({ ...prev, sort: value as keyof typeof SCORE_SORT_OPTIONS }),
+                replace: true,
+              })
+            }
+            onScoreSelect={(scoreName) =>
+              navigate({
+                search: (prev) => ({ ...prev, score: scoreName ?? undefined }),
+                replace: true,
+              })
+            }
             onOpenTraces={() =>
               navigate({
                 to: '/observability/traces',
@@ -1291,6 +1379,16 @@ function ScoreBreakdownTab({
   timeRange,
   isLoading,
   selectedAgent,
+  searchQuery,
+  categoryFilter,
+  statusFilter,
+  sortBy,
+  selectedScoreName,
+  onSearchChange,
+  onCategoryChange,
+  onStatusChange,
+  onSortChange,
+  onScoreSelect,
   onOpenTraces,
   onOpenSessions,
 }: {
@@ -1301,17 +1399,22 @@ function ScoreBreakdownTab({
   timeRange: string
   isLoading: boolean
   selectedAgent: { id: string; name?: string } | null
+  searchQuery: string
+  categoryFilter: 'all' | ScoreCategory
+  statusFilter: 'all' | HealthStatus
+  sortBy: keyof typeof SCORE_SORT_OPTIONS
+  selectedScoreName: string | null
+  onSearchChange: (value: string) => void
+  onCategoryChange: (value: string) => void
+  onStatusChange: (value: string) => void
+  onSortChange: (value: string) => void
+  onScoreSelect: (scoreName: string | null) => void
   onOpenTraces: () => void
   onOpenSessions: () => void
 }) {
-  const [search, setSearch] = useState('')
-  const [category, setCategory] = useState<'all' | ScoreCategory>('all')
-  const [status, setStatus] = useState<'all' | HealthStatus>('all')
-  const [sortBy, setSortBy] =
-    useState<keyof typeof SCORE_SORT_OPTIONS>('impact')
-  const [selectedScoreName, setSelectedScoreName] = useState<string | null>(
-    null,
-  )
+  const search = searchQuery
+  const category = categoryFilter
+  const status = statusFilter
 
   const filteredScores = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase()
@@ -1431,16 +1534,14 @@ function ScoreBreakdownTab({
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" />
                   <Input
                     value={search}
-                    onChange={(event) => setSearch(event.target.value)}
+                    onChange={(event) => onSearchChange(event.target.value)}
                     placeholder="Search scores"
                     className="border-brand-main-600 bg-brand-main-800/50 pl-8 text-white placeholder:text-white/25"
                   />
                 </div>
                 <Select
                   value={category}
-                  onValueChange={(value) =>
-                    setCategory(value as 'all' | ScoreCategory)
-                  }
+                  onValueChange={onCategoryChange}
                 >
                   <SelectTrigger className="h-9 w-[170px] border-brand-main-600 bg-brand-main-800/50 text-white">
                     <SelectValue />
@@ -1464,9 +1565,7 @@ function ScoreBreakdownTab({
                 </Select>
                 <Select
                   value={status}
-                  onValueChange={(value) =>
-                    setStatus(value as 'all' | HealthStatus)
-                  }
+                  onValueChange={onStatusChange}
                 >
                   <SelectTrigger className="h-9 w-[150px] border-brand-main-600 bg-brand-main-800/50 text-white">
                     <SelectValue />
@@ -1481,9 +1580,7 @@ function ScoreBreakdownTab({
                 </Select>
                 <Select
                   value={sortBy}
-                  onValueChange={(value) =>
-                    setSortBy(value as keyof typeof SCORE_SORT_OPTIONS)
-                  }
+                  onValueChange={onSortChange}
                 >
                   <SelectTrigger className="h-9 w-[180px] border-brand-main-600 bg-brand-main-800/50 text-white">
                     <SelectValue />
@@ -1512,13 +1609,13 @@ function ScoreBreakdownTab({
         </div>
         <ScoreExplorerTable
           scores={filteredScores}
-          onSelect={setSelectedScoreName}
+          onSelect={onScoreSelect}
         />
       </div >
 
       <Sheet
         open={selectedScore !== null}
-        onOpenChange={(open) => !open && setSelectedScoreName(null)}
+        onOpenChange={(open) => { if (!open) onScoreSelect(null) }}
       >
         <SheetContent
           side="right"

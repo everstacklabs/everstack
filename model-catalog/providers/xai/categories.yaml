@@ -1,0 +1,12 @@
+chat:
+  - grok-3-beta
+  - grok-3-fast-beta
+  - grok-3-mini-beta
+
+vision:
+  - grok-3-beta
+
+function_calling:
+  - grok-3-beta
+  - grok-3-fast-beta
+  - grok-3-mini-beta

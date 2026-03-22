@@ -315,6 +315,9 @@ func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ s
 	if err := mux.HandlePath("GET", "/v1/agents/sessions/{session_id}/events/subscribe", s.handleSubscribeSessionEvents); err != nil {
 		return err
 	}
+	if err := mux.HandlePath("POST", "/v1/agents/crons/{cron_id}/run", s.handleRunCronNow); err != nil {
+		return err
+	}
 	// Stop only the active turn, keeping the session open for future turns.
 	if err := mux.HandlePath("POST", "/v1/agents/sessions/{session_id}/turns/stop", s.handleStopSessionTurn); err != nil {
 		return err

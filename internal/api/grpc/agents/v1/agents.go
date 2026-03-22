@@ -475,13 +475,14 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	if req.Msg.GetAutoProvision() && protoAgentLifecycleModeToString(req.Msg.GetLifecycleMode()) == "persistent" {
 		logger.WithFields("agent_id", cmd.ID).Info("agents: starting auto-provision goroutine")
 		go func() {
-			provCtx := context.Background()
+			provCtx, provCancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer provCancel()
 			// Wait for agent projection to persist the row before ProvisionAgent
 			// tries to load it via query bus. The projection handler runs
 			// asynchronously (goroutine) with a 10s timeout, so we allow up
 			// to 15s here to account for DB pool contention.
 			if s.db != nil {
-				waitCtx, waitCancel := context.WithTimeout(provCtx, 15*time.Second)
+				waitCtx, waitCancel := context.WithTimeout(provCtx, 60*time.Second)
 				defer waitCancel()
 				for {
 					var exists bool
@@ -694,7 +695,7 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 	if req.Msg.SystemPrompt != nil {
 		cmd.SystemPrompt = req.Msg.SystemPrompt
 	}
-	if len(req.Msg.GetTools()) > 0 {
+	if req.Msg.Tools != nil {
 		cmd.Tools = req.Msg.GetTools()
 	}
 	if req.Msg.GetConfig() != nil {
@@ -905,15 +906,23 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 			"rm_sandbox_image", rm.SandboxImage.String,
 		).Info("agents: update reprovision check")
 
-		// Verify the sandbox actually exists in the sandbox manager. If it was
-		// deleted externally the DB reference is orphaned and we should re-provision.
-		sandboxActuallyExists := hasSandbox && s.sandboxMgr.SandboxExistsByID(rm.SandboxID.String)
+		// Verify the sandbox actually exists and is usable at the backend. Merely
+		// having an in-memory placeholder is not enough; pending sandboxes should
+		// remain provisioning instead of being flipped to idle.
+		sandboxActuallyExists := false
+		sandboxActuallyRunning := false
+		if hasSandbox {
+			if inst, err := s.sandboxMgr.BackendStatus(ctx, rm.SandboxID.String); err == nil && inst != nil {
+				sandboxActuallyExists = true
+				sandboxActuallyRunning = strings.EqualFold(string(inst.Status), "running")
+			}
+		}
 
 		if isPersistent && hasSandbox && sandboxActuallyExists {
 			// Recovery: if lifecycle_status is stuck at "provisioning" or "created"
-			// but sandbox already exists, reset to "idle".
+			// and the sandbox is actually running, reset to "idle".
 			lcStatus := strings.ToLower(rm.LifecycleStatus)
-			if (lcStatus == "provisioning" || lcStatus == "created") && s.db != nil {
+			if (lcStatus == "provisioning" || lcStatus == "created") && sandboxActuallyRunning && s.db != nil {
 				logger.WithFields("agent_id", rm.ID, "sandbox_id", rm.SandboxID.String).
 					Info("agents: recovering stuck lifecycle_status to idle (sandbox exists)")
 				s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1`, rm.ID)
@@ -2299,6 +2308,18 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	monitorConfig := agentrt.ParseMonitorConfig(agentConfig)
 	digestConfig := agentrt.ParseDigestConfig(agentConfig)
 	peerConfig := sandbox.ParsePeerConfig(agentConfig)
+	disabledRuntimeTools := make(map[string]struct{})
+	if raw, ok := agentConfig["disabled_runtime_tools"].([]interface{}); ok {
+		for _, item := range raw {
+			if name, ok := item.(string); ok && strings.TrimSpace(name) != "" {
+				disabledRuntimeTools[strings.TrimSpace(name)] = struct{}{}
+			}
+		}
+	}
+	isRuntimeToolEnabled := func(name string) bool {
+		_, disabled := disabledRuntimeTools[name]
+		return !disabled
+	}
 
 	// Phase holders — created early, emitters wired post-PrepareSession
 	var jobQueue *agentrt.LocalJobQueue
@@ -2360,7 +2381,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	// tools allowlist so they pass the interceptor filter.
 	if enableWebSearch {
 		webTools := []string{"web_search", "web_fetch"}
-		loopInput.Tools = appendUnique(loopInput.Tools, webTools...)
+		for _, toolName := range webTools {
+			if isRuntimeToolEnabled(toolName) {
+				loopInput.Tools = appendUnique(loopInput.Tools, toolName)
+			}
+		}
 	}
 
 	logger.WithFields(
@@ -2382,8 +2407,9 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	).Debug("agents: synthetic tool config")
 
 	// Always create interceptor — at minimum, create_workflow is always registered.
+	var interceptor *agenttools.ToolInterceptor
 	{
-		interceptor := agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
+		interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
 
 		// Register spawn handler
 		if spawnConfig.Enabled {
@@ -2400,27 +2426,35 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				ParentMode:         agentMode,
 				BranchStore:        s.branchStore,
 			}
-			interceptor.RegisterHandler(spawnHandler)
+			if isRuntimeToolEnabled("spawn_agent") {
+				interceptor.RegisterHandler(spawnHandler)
+				loopInput.Tools = appendUnique(loopInput.Tools, "spawn_agent")
+			}
 
 			// Register parallel_tasks handler (opt-in via agent's tools allowlist)
-			interceptor.RegisterHandler(&agenttools.ParallelTasksHandler{
-				ServerCtx:   s.ctx,
-				Registry:    s.engine.GetRegistry(),
-				Router:      s.engine.GetRouter(),
-				ToolLoop:    s.sessionMgr.GetToolLoop(),
-				Tracker:     spawnTracker,
-				Interceptor: interceptor,
-				ParentInput: loopInput,
-				BranchStore: s.branchStore,
-			})
+			if isRuntimeToolEnabled("parallel_tasks") {
+				interceptor.RegisterHandler(&agenttools.ParallelTasksHandler{
+					ServerCtx:   s.ctx,
+					Registry:    s.engine.GetRegistry(),
+					Router:      s.engine.GetRouter(),
+					ToolLoop:    s.sessionMgr.GetToolLoop(),
+					Tracker:     spawnTracker,
+					Interceptor: interceptor,
+					ParentInput: loopInput,
+					BranchStore: s.branchStore,
+				})
+				loopInput.Tools = appendUnique(loopInput.Tools, "parallel_tasks")
+			}
 
 			// Phase 1 (Job): wire async job queue if spawn.async is enabled
 			if spawnConfig.Async {
 				jobQueue = s.sessionMgr.GetOrCreateJobQueue(swt.Session.ID, spawnConfig.MaxConcurrentJobs)
 				spawnHandler.JobQueue = jobQueue
 				loopInput.JobResultCh = jobQueue.ResultCh()
-				interceptor.RegisterHandler(&agenttools.CheckJobHandler{JobQueue: jobQueue})
-				loopInput.Tools = appendUnique(loopInput.Tools, "check_job")
+				if isRuntimeToolEnabled("check_job") {
+					interceptor.RegisterHandler(&agenttools.CheckJobHandler{JobQueue: jobQueue})
+					loopInput.Tools = appendUnique(loopInput.Tools, "check_job")
+				}
 			}
 		}
 
@@ -2433,10 +2467,14 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				ForkManager: forkManager,
 				ParentInput: loopInput,
 			}
-			interceptor.RegisterHandler(forkHandler)
+			if isRuntimeToolEnabled("fork") {
+				interceptor.RegisterHandler(forkHandler)
+				loopInput.Tools = appendUnique(loopInput.Tools, "fork")
+			}
 		}
 
 		// Register sandbox handlers
+		var sandboxCtx *agenttools.SandboxSessionContext
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
 			clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
 			s.injectPortExposureDomain(&clampedConfig)
@@ -2463,7 +2501,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			}
 			clampedConfig.BrowserSidecar = browserCfg.ToSidecarConfig()
 
-			sandboxCtx := &agenttools.SandboxSessionContext{
+			sandboxCtx = &agenttools.SandboxSessionContext{
 				Manager:                 s.sandboxMgr,
 				SessionID:               sandboxSessionID,
 				TenantID:                tenantID,
@@ -2484,10 +2522,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				"handler_count", len(handlers),
 			).Info("agents: registering sandbox handlers")
 			for _, h := range handlers {
+				if !isRuntimeToolEnabled(h.Name()) {
+					continue
+				}
 				interceptor.RegisterHandler(h)
-			}
-			// Ensure sandbox tool names are in the tools list so the LLM sees them
-			for _, h := range handlers {
 				loopInput.Tools = appendUnique(loopInput.Tools, h.Name())
 			}
 
@@ -2499,9 +2537,12 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 					Config:     browserCfg,
 				}
 				for _, h := range agenttools.NewBrowserHandlers(browserCtx) {
+					if !isRuntimeToolEnabled(h.Name()) {
+						continue
+					}
 					interceptor.RegisterHandler(h)
+					loopInput.Tools = appendUnique(loopInput.Tools, h.Name())
 				}
-				loopInput.Tools = appendUnique(loopInput.Tools, agenttools.BrowserToolNames()...)
 			}
 		}
 
@@ -2519,18 +2560,24 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 		// Register memory handlers (always-on when backend is configured)
 		if hasMemory {
-			interceptor.RegisterHandler(&agenttools.MemoryStoreHandler{
-				Store:                     s.memoryStore,
-				Embedder:                  s.memoryEmbedder,
-				TenantID:                  tenantID,
-				DefaultEmbeddingModel:     s.memoryEmbeddingModel,
-				DefaultEmbeddingDimension: s.memoryEmbeddingDimension,
-			})
-			interceptor.RegisterHandler(&agenttools.MemoryQueryHandler{
-				Store:    s.memoryStore,
-				Embedder: s.memoryEmbedder,
-				TenantID: tenantID,
-			})
+			if isRuntimeToolEnabled("memory_store") {
+				interceptor.RegisterHandler(&agenttools.MemoryStoreHandler{
+					Store:                     s.memoryStore,
+					Embedder:                  s.memoryEmbedder,
+					TenantID:                  tenantID,
+					DefaultEmbeddingModel:     s.memoryEmbeddingModel,
+					DefaultEmbeddingDimension: s.memoryEmbeddingDimension,
+				})
+				loopInput.Tools = appendUnique(loopInput.Tools, "memory_store")
+			}
+			if isRuntimeToolEnabled("memory_query") {
+				interceptor.RegisterHandler(&agenttools.MemoryQueryHandler{
+					Store:    s.memoryStore,
+					Embedder: s.memoryEmbedder,
+					TenantID: tenantID,
+				})
+				loopInput.Tools = appendUnique(loopInput.Tools, "memory_query")
+			}
 		}
 
 		// Register trigger self-management tools (opt-in via agent tools allowlist)
@@ -2547,11 +2594,14 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 
 		// Register workflow creation tool (always available — every agent can create workflows)
-		interceptor.RegisterAlwaysInclude(&agenttools.CreateWorkflowHandler{
-			TenantID:  tenantID,
-			AgentID:   agent.ID,
-			ServerCtx: s.ctx,
-		})
+		if isRuntimeToolEnabled("create_workflow") {
+			interceptor.RegisterAlwaysInclude(&agenttools.CreateWorkflowHandler{
+				TenantID:  tenantID,
+				AgentID:   agent.ID,
+				ServerCtx: s.ctx,
+			})
+			loopInput.Tools = appendUnique(loopInput.Tools, "create_workflow")
+		}
 
 		// Register storage artifact tools (available when tenant has storage configured)
 		if storageCtx := s.resolveStorageContext(ctx, tenantID, swt.Session.ID); storageCtx != nil {
@@ -2563,7 +2613,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		// Register repo browsing tools (available when agent has a GitHub repo attached)
 		if repoCtx := s.resolveRepoContext(sandboxConfig); repoCtx != nil {
 			for _, h := range agenttools.NewRepoHandlers(repoCtx) {
+				if !isRuntimeToolEnabled(h.Name()) {
+					continue
+				}
 				interceptor.RegisterHandler(h)
+				loopInput.Tools = appendUnique(loopInput.Tools, h.Name())
 			}
 		}
 
@@ -2590,6 +2644,44 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				DB:            s.db,
 				ServerCtx:     s.ctx,
 			})
+		}
+
+		// Wire skills: user-installed + built-in defaults for enabled tools
+		{
+			installedNames := make(map[string]struct{})
+			if skillDefs := agentskills.ParseSkillsConfig(agentConfig); len(skillDefs) > 0 {
+				for _, sd := range skillDefs {
+					loopInput.Skills = append(loopInput.Skills, agentrt.SkillEntry{
+						Name:        sd.Name,
+						Description: sd.Description,
+						Content:     sd.Content,
+					})
+					installedNames[sd.Name] = struct{}{}
+				}
+			}
+			// Add built-in skills for enabled tools (skip duplicates)
+			for _, bs := range agentskills.ResolveBuiltinSkills(loopInput.Tools) {
+				if _, exists := installedNames[bs.Name]; exists {
+					continue
+				}
+				loopInput.Skills = append(loopInput.Skills, agentrt.SkillEntry{
+					Name:        bs.Name,
+					Description: bs.Description,
+					Content:     bs.Content,
+				})
+			}
+			// Register use_skill synthetic tool and provision skills to sandbox
+			if len(loopInput.Skills) > 0 && sandboxCtx != nil {
+				sandboxCtx.SkillEntries = loopInput.Skills
+				if isRuntimeToolEnabled("use_skill") {
+					interceptor.RegisterAlwaysInclude(&agenttools.UseSkillHandler{
+						SandboxCtx:      sandboxCtx,
+						SessionID:       swt.Session.ID,
+						AvailableSkills: loopInput.Skills,
+					})
+					loopInput.Tools = appendUnique(loopInput.Tools, "use_skill")
+				}
+			}
 		}
 
 		loopInput.Interceptor = interceptor
@@ -2649,16 +2741,6 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			"auto_extract", memoryConfig.AutoExtract,
 			"scope", memoryConfig.Scope,
 		).Info("agents: persistent memory enabled")
-	}
-
-	// Wire installed skills for system prompt injection
-	if skillDefs := agentskills.ParseSkillsConfig(agentConfig); len(skillDefs) > 0 {
-		for _, sd := range skillDefs {
-			loopInput.Skills = append(loopInput.Skills, agentrt.SkillEntry{
-				Name:    sd.Name,
-				Content: sd.Content,
-			})
-		}
 	}
 
 	// Wire auto-scoring pipeline if score recorder is available
@@ -2788,6 +2870,8 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	}
 
 	// Prepare session first (creates runner but does NOT start goroutine)
+	loopInput.SystemPrompt += "\n\n<ask_user_policy>\nIf you need information from the user before you can continue, you MUST call the ask_user tool instead of asking in plain assistant text. Use ask_user only for true blockers or missing secrets/credentials, not for permission-seeking. When you can present a small set of concrete choices, include them in the tool call's options array so the UI can render selectable answers.\n</ask_user_policy>"
+
 	logger.WithFields("session_id", swt.Session.ID, "user_input", req.Msg.GetUserInput()).
 		Info("agents: preparing session for new turn")
 	emitter, err := s.sessionMgr.PrepareSession(ctx, swt.Session.ID, agent.ID, tenantID, loopInput, config)
@@ -2852,12 +2936,15 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 
 		// Register ask_user handler — channels are now wired by PrepareSession
-		interceptor.RegisterHandler(&agenttools.AskUserHandler{
-			Emitter:    emitter,
-			SessionID:  swt.Session.ID,
-			RequestCh:  loopInput.UserInputReqCh,
-			ResponseCh: loopInput.UserInputRespCh,
-		})
+		if isRuntimeToolEnabled("ask_user") {
+			interceptor.RegisterAlwaysInclude(&agenttools.AskUserHandler{
+				Emitter:    emitter,
+				SessionID:  swt.Session.ID,
+				RequestCh:  loopInput.UserInputReqCh,
+				ResponseCh: loopInput.UserInputRespCh,
+			})
+			loopInput.Tools = appendUnique(loopInput.Tools, "ask_user")
+		}
 	}
 
 	// Phase 3: wire monitor emitter (outside interceptor block — monitor is not a tool handler)

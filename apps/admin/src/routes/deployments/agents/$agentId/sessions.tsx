@@ -16,7 +16,7 @@ function SessionsRoute() {
             {sessions.length > 0 ? (
                 <SessionsList sessions={sessions} />
             ) : (
-                <div className="flex flex-col items-center justify-center flex-1 h-full pb-24">
+                <div className="flex flex-col items-center justify-center flex-1">
                     <div className="relative mb-6">
                         <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
                         <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">

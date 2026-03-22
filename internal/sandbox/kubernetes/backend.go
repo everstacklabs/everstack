@@ -28,6 +28,55 @@ import (
 	metricsv "k8s.io/metrics/pkg/client/clientset/versioned"
 )
 
+func pendingPodReason(pod *corev1.Pod) string {
+	if pod == nil {
+		return ""
+	}
+	parts := make([]string, 0, 4)
+	for _, cond := range pod.Status.Conditions {
+		if cond.Status == corev1.ConditionFalse && cond.Reason != "" {
+			parts = append(parts, fmt.Sprintf("%s=%s", cond.Type, cond.Reason))
+		}
+	}
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.State.Waiting != nil {
+			reason := cs.State.Waiting.Reason
+			msg := strings.TrimSpace(cs.State.Waiting.Message)
+			if msg != "" {
+				parts = append(parts, fmt.Sprintf("container %s waiting: %s (%s)", cs.Name, reason, msg))
+			} else if reason != "" {
+				parts = append(parts, fmt.Sprintf("container %s waiting: %s", cs.Name, reason))
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return "pod pending without explicit condition reason yet"
+	}
+	return strings.Join(parts, "; ")
+}
+
+func (b *KubernetesBackend) recentPodWarningEvents(ctx context.Context, name string) string {
+	list, err := b.clientset.CoreV1().Events(b.config.Namespace).List(ctx, metav1.ListOptions{
+		FieldSelector: "involvedObject.name=" + name,
+	})
+	if err != nil || len(list.Items) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, 3)
+	for i := len(list.Items) - 1; i >= 0 && len(parts) < 3; i-- {
+		ev := list.Items[i]
+		if ev.Type != corev1.EventTypeWarning {
+			continue
+		}
+		msg := strings.TrimSpace(ev.Message)
+		if msg == "" {
+			msg = ev.Reason
+		}
+		parts = append(parts, fmt.Sprintf("%s: %s", ev.Reason, msg))
+	}
+	return strings.Join(parts, " | ")
+}
+
 // portForwardEntry tracks a single active port-forward to a K8s service/pod.
 type portForwardEntry struct {
 	localPort int
@@ -52,6 +101,26 @@ type KubernetesBackend struct {
 var _ sandbox.Backend = (*KubernetesBackend)(nil)
 
 func (b *KubernetesBackend) Name() string { return "kubernetes" }
+
+func (b *KubernetesBackend) DescribePending(ctx context.Context, id string) string {
+	name := podName(id)
+	pod, err := b.clientset.CoreV1().Pods(b.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil || pod == nil {
+		return ""
+	}
+	if pod.Status.Phase != corev1.PodPending {
+		return ""
+	}
+	reason := pendingPodReason(pod)
+	events := b.recentPodWarningEvents(ctx, name)
+	if reason == "" {
+		return events
+	}
+	if events == "" {
+		return reason
+	}
+	return reason + " | events: " + events
+}
 
 // getOrCreateLogs returns the log buffer for a sandbox, creating one if needed.
 func (b *KubernetesBackend) getOrCreateLogs(id string) *logbuffer.Buffer {
@@ -93,8 +162,15 @@ func (b *KubernetesBackend) Create(ctx context.Context, id string, config sandbo
 		_ = b.clientset.CoreV1().Pods(b.config.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{
 			GracePeriodSeconds: &zero,
 		})
-		// Brief wait for the force-delete to take effect.
-		time.Sleep(2 * time.Second)
+		// Wait for the force-delete to actually take effect.
+		// A 2s sleep is often not enough for stuck pods — poll until gone.
+		if waitErr := b.waitForPodDeletion(ctx, pod.Name, 15*time.Second); waitErr != nil {
+			logger.WithFields("pod", pod.Name, "error", waitErr.Error()).
+				Warn("k8s_sandbox: pod still exists after force-delete, removing finalizers")
+			// Remove finalizers that may be blocking deletion
+			b.removeFinalizersIfStuck(ctx, pod.Name)
+			time.Sleep(3 * time.Second)
+		}
 	}
 
 	var created *corev1.Pod
@@ -126,8 +202,8 @@ func (b *KubernetesBackend) Create(ctx context.Context, id string, config sandbo
 	}
 
 	// Wait for the pod to reach Running phase.
-	// 120s allows time for image pulls on first use.
-	if err := b.waitForPodRunning(ctx, pod.Name, 120*time.Second); err != nil {
+	// 4 minutes allows for cold image pulls and slower cluster scheduling.
+	if err := b.waitForPodRunning(ctx, pod.Name, 4*time.Minute); err != nil {
 		// Clean up the pending pod
 		_ = b.clientset.CoreV1().Pods(b.config.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{})
 		return nil, fmt.Errorf("pod did not reach Running phase: %w", err)
@@ -172,6 +248,7 @@ func (b *KubernetesBackend) Create(ctx context.Context, id string, config sandbo
 func (b *KubernetesBackend) waitForPodRunning(ctx context.Context, name string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	lastPendingLog := time.Time{}
 
 	watcher, err := b.clientset.CoreV1().Pods(b.config.Namespace).Watch(ctx, metav1.ListOptions{
 		FieldSelector: "metadata.name=" + name,
@@ -196,7 +273,19 @@ func (b *KubernetesBackend) waitForPodRunning(ctx context.Context, name string, 
 			if !ok {
 				continue
 			}
-			if pod.Status.Phase == corev1.PodRunning {
+			if pod.Status.Phase == corev1.PodPending {
+				if lastPendingLog.IsZero() || time.Since(lastPendingLog) >= 15*time.Second {
+					lastPendingLog = time.Now()
+					reason := pendingPodReason(pod)
+					events := b.recentPodWarningEvents(ctx, name)
+					fields := map[string]interface{}{"pod": name, "reason": reason}
+					if events != "" {
+						fields["events"] = events
+					}
+					logger.WithFields(fields).Warn("k8s_sandbox: pod still pending")
+				}
+			}
+			if pod.Status.Phase == corev1.PodRunning && allContainersReady(pod) {
 				return nil
 			}
 			if pod.Status.Phase == corev1.PodFailed {
@@ -206,6 +295,21 @@ func (b *KubernetesBackend) waitForPodRunning(ctx context.Context, name string, 
 	}
 }
 
+// allContainersReady returns true when every container in the pod reports Ready.
+// Pod phase=Running only means the pod was scheduled, not that containers are
+// accepting exec connections.
+func allContainersReady(pod *corev1.Pod) bool {
+	if len(pod.Status.ContainerStatuses) == 0 {
+		return false
+	}
+	for _, cs := range pod.Status.ContainerStatuses {
+		if !cs.Ready {
+			return false
+		}
+	}
+	return true
+}
+
 // waitForPodDeletion polls until the named pod no longer exists. This is used
 // before creating a pod to ensure a previous pod with the same name has fully
 // terminated. Returns nil immediately if the pod does not exist.
@@ -213,33 +317,57 @@ func (b *KubernetesBackend) waitForPodDeletion(ctx context.Context, name string,
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	// Quick check — if the pod doesn't exist, we're done.
 	_, err := b.clientset.CoreV1().Pods(b.config.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return nil // pod not found or error — either way, safe to create
+		if k8serrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to check pod %s before deletion wait: %w", name, err)
 	}
 
-	// Pod exists (likely Terminating). Watch for deletion.
-	watcher, err := b.clientset.CoreV1().Pods(b.config.Namespace).Watch(ctx, metav1.ListOptions{
-		FieldSelector: "metadata.name=" + name,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to watch pod for deletion: %w", err)
-	}
-	defer watcher.Stop()
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("timed out waiting for pod %s to be deleted", name)
-		case event, ok := <-watcher.ResultChan():
-			if !ok {
-				return fmt.Errorf("watch channel closed while waiting for pod %s deletion", name)
+		case <-ticker.C:
+			pod, getErr := b.clientset.CoreV1().Pods(b.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+			if getErr != nil {
+				if k8serrors.IsNotFound(getErr) {
+					return nil
+				}
+				return fmt.Errorf("failed while polling pod %s deletion: %w", name, getErr)
 			}
-			if event.Type == watch.Deleted {
-				return nil
+			fields := map[string]interface{}{"pod": name, "phase": pod.Status.Phase}
+			if pod.DeletionTimestamp != nil {
+				fields["deletion_timestamp"] = pod.DeletionTimestamp.Time.Format(time.RFC3339)
+				logger.WithFields(fields).Debug("k8s_sandbox: waiting for pod deletion")
+			} else {
+				logger.WithFields(fields).Debug("k8s_sandbox: pod still exists and is not deleting")
 			}
 		}
+	}
+}
+
+// removeFinalizersIfStuck patches the pod to remove all finalizers, unblocking
+// deletion when a pod is stuck in Terminating due to a finalizer hold.
+func (b *KubernetesBackend) removeFinalizersIfStuck(ctx context.Context, name string) {
+	pod, err := b.clientset.CoreV1().Pods(b.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return // pod already gone
+	}
+	if len(pod.Finalizers) == 0 {
+		return
+	}
+	pod.Finalizers = nil
+	_, err = b.clientset.CoreV1().Pods(b.config.Namespace).Update(ctx, pod, metav1.UpdateOptions{})
+	if err != nil {
+		logger.WithFields("pod", name, "error", err.Error()).
+			Warn("k8s_sandbox: failed to remove finalizers from stuck pod")
+	} else {
+		logger.WithFields("pod", name).Info("k8s_sandbox: removed finalizers from stuck pod")
 	}
 }
 
@@ -465,8 +593,8 @@ func (b *KubernetesBackend) snapshotStream(ctx context.Context, id string, srcPa
 			// archive. Including "." causes chmod warnings on restore when
 			// the mount-point is read-only or capabilities are dropped.
 			Command: []string{"sh", "-c", fmt.Sprintf("cd '%s' && find . -mindepth 1 -print0 | tar czf - --null -T -", srcPath)},
-			Stdout:    true,
-			Stderr:    true,
+			Stdout:  true,
+			Stderr:  true,
 		}, scheme.ParameterCodec)
 
 	executor, err := remotecommand.NewSPDYExecutor(b.restConfig, "POST", execReq.URL())

@@ -11,7 +11,7 @@ function MemoryRoute() {
     const { data: agent } = useAgent(agentId)
 
     return (
-        <div className="h-full overflow-y-auto p-4">
+        <div className="h-full overflow-y-auto p-4 flex flex-col">
             <AgentMemoryTab agentId={agentId} memoryEnabled={(agent?.config as any)?.memory?.enabled === true} />
         </div>
     )
