@@ -692,17 +692,29 @@ func transformToRichObservation(span *query.SpanReadModel) *tracespb.RichObserva
 	}
 
 	// Extract token usage
-	if inputTokens, ok := span.SpanAttributes["llm.tokens.input"]; ok {
+	inputTokens, ok := span.SpanAttributes["llm.tokens.input"]
+	if !ok {
+		inputTokens, ok = span.SpanAttributes["agent.tokens.input"]
+	}
+	if ok {
 		if val, err := parseInt64(inputTokens); err == nil {
 			obs.InputTokens = &val
 		}
 	}
-	if outputTokens, ok := span.SpanAttributes["llm.tokens.output"]; ok {
+	outputTokens, ok := span.SpanAttributes["llm.tokens.output"]
+	if !ok {
+		outputTokens, ok = span.SpanAttributes["agent.tokens.output"]
+	}
+	if ok {
 		if val, err := parseInt64(outputTokens); err == nil {
 			obs.OutputTokens = &val
 		}
 	}
-	if totalTokens, ok := span.SpanAttributes["llm.tokens.total"]; ok {
+	totalTokens, ok := span.SpanAttributes["llm.tokens.total"]
+	if !ok {
+		totalTokens, ok = span.SpanAttributes["agent.tokens.total"]
+	}
+	if ok {
 		if val, err := parseInt64(totalTokens); err == nil {
 			obs.TotalTokens = &val
 		}

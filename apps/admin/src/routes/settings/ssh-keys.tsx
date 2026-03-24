@@ -24,7 +24,7 @@ function RouteComponent() {
     }
 
     return (
-        <div className="space-y-4 p-8 px-60 mx-auto w-full overflow-y-auto">
+        <div className="flex flex-col h-full space-y-4 p-8 px-60 mx-auto w-full overflow-y-auto">
             <SSHKeysSection />
         </div>
     )

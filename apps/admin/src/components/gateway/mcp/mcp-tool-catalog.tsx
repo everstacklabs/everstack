@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useFederatedTools, useMcpServers } from '@/hooks/gateway/use-mcp'
 import type { McpTool } from '@/server/mcp'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import { Iconify } from '@everstack/ui/icons'
 import { useSearch } from '@tanstack/react-router'
 
 export function McpToolCatalog() {
@@ -87,7 +88,25 @@ export function McpToolCatalog() {
                 data={filteredTools}
                 enableResizing={true}
                 minTableWidth="100%"
-                emptyMessage={sourceTools.length === 0 ? 'No tools discovered yet.' : 'No tools match your search.'}
+                emptyMessage={sourceTools.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon
+                                    icon="octicon:mcp-16"
+                                    className="size-8 text-brand-secondary-400"
+                                />
+                            </div>
+                        </div>
+                        <h3 className="text-base font-medium text-white mb-2">
+                            No tools discovered yet
+                        </h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                            Tools are discovered automatically when MCP servers are registered and connected.
+                        </p>
+                    </div>
+                ) : 'No tools match your search.'}
                 rowKey={(tool) => `${tool.serverId}-${tool.name}`}
             />
         </div>

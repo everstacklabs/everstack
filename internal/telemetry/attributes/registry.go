@@ -84,9 +84,12 @@ const (
 	LLMResponseCreatedAt     = "llm.response.created_at"
 
 	// LLM token usage attributes
-	LLMTokensInput  = "llm.tokens.input"
-	LLMTokensOutput = "llm.tokens.output"
-	LLMTokensTotal  = "llm.tokens.total"
+	LLMTokensInput    = "llm.tokens.input"
+	LLMTokensOutput   = "llm.tokens.output"
+	LLMTokensTotal    = "llm.tokens.total"
+	AgentTokensInput  = "agent.tokens.input"
+	AgentTokensOutput = "agent.tokens.output"
+	AgentTokensTotal  = "agent.tokens.total"
 
 	// LLM token breakdown attributes (detailed per-type breakdown)
 	LLMTokensCached            = "llm.tokens.cached"             // Prompt tokens served from cache (OpenAI/Anthropic)
@@ -564,7 +567,7 @@ const (
 	McpHealthStatus    = "mcp.server.health_status"
 
 	// MCP span event names
-	EventMcpToolCall       = "mcp.tool.call"
+	EventMcpToolCall        = "mcp.tool.call"
 	EventMcpServerDiscovery = "mcp.server.discovery"
-	EventMcpHealthCheck    = "mcp.server.health_check"
+	EventMcpHealthCheck     = "mcp.server.health_check"
 )

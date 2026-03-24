@@ -105,16 +105,17 @@ function UsersPage() {
                     <Loader loaderText="Loading users..." />
                 </div>
             ) : users.length === 0 ? (
-                <div className="flex flex-col flex-1 items-center justify-center text-white/70 gap-4">
-                    <div className="text-center flex flex-col justify-center items-center space-y-2">
-                        <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
-                            <Iconify.Icon icon="heroicons:users" className="size-10 text-brand-secondary-700" />
-                        </span>
-                        <h3 className="text-lg font-medium text-white">No users found</h3>
-                        <p className="text-sm w-2/3 mb-4 text-center text-white/60">
-                            Users are created automatically when traces include a user_id. Start sending traces with user IDs to track per-user usage.
-                        </p>
+                <div className="flex-1 flex flex-col items-center justify-center">
+                    <div className="relative mb-6">
+                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                            <Iconify.Icon icon="lucide:user-plus" className="size-8 text-brand-secondary-400" />
+                        </div>
                     </div>
+                    <h3 className="text-base font-medium text-white mb-2">No users found</h3>
+                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        Users are created automatically when traces include a user_id. Start sending traces with user IDs to track per-user usage.
+                    </p>
                 </div>
             ) : (
                 <ResponsiveTable

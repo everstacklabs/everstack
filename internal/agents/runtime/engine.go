@@ -353,9 +353,9 @@ func (e *Engine) ExecuteTurnWithToolLoop(ctx context.Context, input *TurnInput) 
 
 	result.AssistantOutput = finalState.LastAssistantText
 	result.FinishReason = finalState.FinishReason
-	result.PromptTokens = int32(finalState.CumulativeUsage.PromptTokens)
-	result.CompletionTokens = int32(finalState.CumulativeUsage.CompletionTokens)
-	result.TotalTokens = int32(finalState.CumulativeUsage.TotalTokens)
+	result.PromptTokens = int32(finalState.TurnUsage.PromptTokens)
+	result.CompletionTokens = int32(finalState.TurnUsage.CompletionTokens)
+	result.TotalTokens = int32(finalState.TurnUsage.TotalTokens)
 
 	// Extract tool calls from the final state
 	if len(finalState.Messages) > 0 {

@@ -423,7 +423,20 @@ function RulesTab() {
                 data={filteredRules}
                 enableResizing={true}
                 minTableWidth="100%"
-                emptyMessage={!rules?.length ? 'No alert rules found. Click "Seed Built-in Rules" to get started.' : 'No rules match this category.'}
+                emptyMessage={!rules?.length ? (
+                    <div className="flex flex-col items-center justify-center">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon icon="solar:bell-linear" className="size-8 text-brand-secondary-400" />
+                            </div>
+                        </div>
+                        <h3 className="text-base font-medium text-white mb-2">No alert rules found</h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                            Click "Seed Built-in Rules" to get started with pre-configured alert rules.
+                        </p>
+                    </div>
+                ) : 'No rules match this category.'}
                 rowKey={(rule) => rule.id}
             />
 
@@ -869,7 +882,20 @@ function TargetsTab() {
                 data={targets ?? []}
                 enableResizing={true}
                 minTableWidth="100%"
-                emptyMessage="No notification targets configured. Create a target to receive alert notifications via your existing channels."
+                emptyMessage={
+                    <div className="flex flex-col items-center justify-center">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon icon="solar:bell-linear" className="size-8 text-brand-secondary-400" />
+                            </div>
+                        </div>
+                        <h3 className="text-base font-medium text-white mb-2">No notification targets</h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                            Create a target to receive alert notifications via your existing channels.
+                        </p>
+                    </div>
+                }
                 rowKey={(target) => target.id}
             />
 

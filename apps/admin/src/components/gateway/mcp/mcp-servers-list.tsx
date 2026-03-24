@@ -4,6 +4,7 @@ import type { McpServer } from '@/server/mcp'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, Pencil, RefreshCw, ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import { useSearch } from '@tanstack/react-router'
 import { EditMcpServerDialog } from './edit-mcp-server-dialog'
 
@@ -229,7 +230,25 @@ export function McpServersList() {
                 data={filteredServers}
                 enableResizing={true}
                 minTableWidth="100%"
-                emptyMessage={sourceServers.length === 0 ? 'No MCP servers registered.' : 'No servers match your search.'}
+                emptyMessage={sourceServers.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon
+                                    icon="octicon:mcp-16"
+                                    className="size-8 text-brand-secondary-400"
+                                />
+                            </div>
+                        </div>
+                        <h3 className="text-base font-medium text-white mb-2">
+                            No MCP servers registered
+                        </h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                            Register an MCP server to expose its tools through the gateway.
+                        </p>
+                    </div>
+                ) : 'No servers match your search.'}
                 rowKey={(server) => server.id}
             />
 

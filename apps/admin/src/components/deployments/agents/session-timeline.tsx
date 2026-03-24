@@ -176,6 +176,47 @@ function clampSelection(next: string[], maxSelections: number): string[] {
   return next
 }
 
+function normalizeTurnTokenUsage(
+  turns: AgentSessionTurn[],
+  sessionTotalTokens: number,
+): AgentSessionTurn[] {
+  if (turns.length < 2) return turns
+
+  const lastTotal = Number(turns[turns.length - 1]?.totalTokens ?? 0)
+  const summedTotals = turns.reduce(
+    (sum, turn) => sum + Number(turn.totalTokens ?? 0),
+    0,
+  )
+  const likelyCumulative =
+    sessionTotalTokens > 0 &&
+    lastTotal === sessionTotalTokens &&
+    summedTotals > sessionTotalTokens
+
+  if (!likelyCumulative) return turns
+
+  let prevPrompt = 0
+  let prevCompletion = 0
+  let prevTotal = 0
+
+  return turns.map((turn) => {
+    const promptTokens = Number(turn.promptTokens ?? 0)
+    const completionTokens = Number(turn.completionTokens ?? 0)
+    const totalTokens = Number(turn.totalTokens ?? 0)
+
+    const normalizedTurn = {
+      ...turn,
+      promptTokens: Math.max(promptTokens - prevPrompt, 0),
+      completionTokens: Math.max(completionTokens - prevCompletion, 0),
+      totalTokens: Math.max(totalTokens - prevTotal, 0),
+    }
+
+    prevPrompt = promptTokens
+    prevCompletion = completionTokens
+    prevTotal = totalTokens
+    return normalizedTurn
+  })
+}
+
 function buildUserInputSubmission(
   pendingUserInput: PendingUserInputRequest,
   selectedValues: string[],
@@ -609,11 +650,23 @@ export function SessionTimeline({
   hideStatusBar,
 }: SessionTimelineProps) {
   const orderedTurns = useMemo(() => {
-    return [...(session.turns ?? [])].sort((a, b) => {
+    const sortedTurns = [...(session.turns ?? [])].sort((a, b) => {
       if (a.turnNumber !== b.turnNumber) return a.turnNumber - b.turnNumber
       return String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
     })
-  }, [session.turns])
+    return normalizeTurnTokenUsage(
+      sortedTurns,
+      Number(session.totalTokens ?? 0),
+    )
+  }, [session.totalTokens, session.turns])
+  const persistedSessionTokens = useMemo(
+    () =>
+      orderedTurns.reduce(
+        (sum, turn) => sum + Number(turn.totalTokens ?? 0),
+        0,
+      ),
+    [orderedTurns],
+  )
   const [userInput, setUserInput] = useState('')
   const [pendingMessage, setPendingMessage] = useState<string | null>(null)
   const [queuedMessage, setQueuedMessage] = useState<string | null>(null)
@@ -2884,7 +2937,7 @@ export function SessionTimeline({
                   {session.turnCount} turn{session.turnCount !== 1 ? 's' : ''}
                 </span>
                 <LiveTokenCounter
-                  persistedTokens={session.totalTokens}
+                  persistedTokens={persistedSessionTokens}
                   events={events}
                   isStreaming={isStreaming}
                 />

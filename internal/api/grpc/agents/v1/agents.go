@@ -1780,8 +1780,11 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	if result.Error != "" {
 		turnStatus = agentspb.TurnStatus_TURN_STATUS_FAILED
 	}
-	attrs.SetAgentTurnMetrics(span, 1, toolCallCount, int64(result.PromptTokens), int64(result.CompletionTokens), int64(result.TotalTokens), result.LatencyMs)
+	attrs.SetAgentTokens(span, int64(result.PromptTokens), int64(result.CompletionTokens), int64(result.TotalTokens))
 	span.SetAttributes(
+		attribute.Int(attrs.AgentIteration, 1),
+		attribute.Int(attrs.AgentToolsCount, toolCallCount),
+		attribute.Int64(attrs.LatencyMs, result.LatencyMs),
 		attribute.String(attrs.AgentFinishReason, result.FinishReason),
 		attribute.Int(attrs.AgentTotalTokens, int(result.TotalTokens)),
 		attribute.Int(attrs.AgentTurnNumber, int(nextTurnNumber)),
@@ -3002,11 +3005,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	var totalPromptTokens, totalCompletionTokens, totalTurnTokens int64
 	var lastAssistantText string
 	enrichSpanUsage := func(reason string) {
-		span.SetAttributes(
-			attribute.Int64("llm.tokens.input", totalPromptTokens),
-			attribute.Int64("llm.tokens.output", totalCompletionTokens),
-			attribute.Int64("llm.tokens.total", totalTurnTokens),
-		)
+		attrs.SetAgentTokens(span, totalPromptTokens, totalCompletionTokens, totalTurnTokens)
 		if lastAssistantText != "" {
 			// Truncate for trace list preview
 			output := lastAssistantText
@@ -3041,8 +3040,9 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				return nil
 			}
 			eventCount++
-			// Accumulate LLM usage from events
-			if event.Usage != nil {
+			// Accumulate only per-call LLM deltas. Turn/session end events carry
+			// cumulative usage and would double count if included here.
+			if event.Type == agentrt.EventLLMEnd && event.Usage != nil {
 				totalPromptTokens += int64(event.Usage.PromptTokens)
 				totalCompletionTokens += int64(event.Usage.CompletionTokens)
 				totalTurnTokens += int64(event.Usage.TotalTokens)
@@ -3088,14 +3088,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 					attribute.Int("stream.events_sent", eventCount),
 				)
 				if event.Usage != nil {
-					attrs.SetAgentTurnMetrics(
+					attrs.SetAgentTokens(
 						span,
-						0,
-						0,
 						int64(event.Usage.PromptTokens),
 						int64(event.Usage.CompletionTokens),
 						int64(event.Usage.TotalTokens),
-						0,
 					)
 				}
 				return nil

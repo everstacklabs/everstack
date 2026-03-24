@@ -1231,7 +1231,7 @@ function OverviewTab({
           <div className="relative mb-6">
             <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
             <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-              <Iconify.Icon icon="heroicons:chart-bar" className="size-8 text-brand-secondary-400" />
+              <Iconify.Icon icon="lucide:target" className="size-8 text-brand-secondary-400" />
             </div>
           </div>
           <h3 className="text-base font-medium text-white mb-2">No evaluation data yet</h3>

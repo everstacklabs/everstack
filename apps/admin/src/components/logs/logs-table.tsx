@@ -242,14 +242,17 @@ export const LogsTable = ({
                 emptyMessage={
                     <div className='flex text-sm items-center justify-center h-full'>
                         {hasInstanceData === false && pageLogs.length === 0 && !isLoading ? (
-                            <div className='flex flex-col items-center justify-center h-full space-y-3 text-center px-4'>
-                                <Iconify.Icon icon="tabler:database-off" className='size-12 text-white/30' />
-                                <div className='space-y-1'>
-                                    <div className='text-white/90 font-semibold'>Welcome to Everstack Logs</div>
-                                    <div className='text-white/50 text-xs max-w-md'>
-                                        Start sending requests through your gateway to see logs appear here in real-time.
+                            <div className='flex flex-col items-center justify-center'>
+                                <div className='relative mb-6'>
+                                    <div className='absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl' />
+                                    <div className='relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4'>
+                                        <Iconify.Icon icon='tabler:logs' className='size-8 text-brand-secondary-400' />
                                     </div>
                                 </div>
+                                <h3 className='text-base font-medium text-white mb-2'>Welcome to Everstack Logs</h3>
+                                <p className='text-sm text-white/50 max-w-sm text-center leading-relaxed'>
+                                    Start sending requests through your gateway to see logs appear here in real-time.
+                                </p>
                             </div>
                         ) : pageLogs.length === 0 ? (
                             isLiveMode ? (

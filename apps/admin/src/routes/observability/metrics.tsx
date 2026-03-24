@@ -224,6 +224,38 @@ function deriveTokenSplit(
   }
 }
 
+function deriveTokenTotals(
+  findSeries: (name: string) => Array<{ timestamp: number; value: number }>,
+  dashboard: any,
+): { inputTokens: number; outputTokens: number; totalTokens: number } {
+  const directInput = findSeries('input_tokens')
+  const directOutput = findSeries('output_tokens')
+
+  if (directInput.length > 0 || directOutput.length > 0) {
+    const inputTokens = directInput.reduce((sum, point) => sum + point.value, 0)
+    const outputTokens = directOutput.reduce(
+      (sum, point) => sum + point.value,
+      0,
+    )
+    return {
+      inputTokens,
+      outputTokens,
+      totalTokens: inputTokens + outputTokens,
+    }
+  }
+
+  const dashboardInput = Number(dashboard?.totalInputTokens ?? 0)
+  const dashboardOutput = Number(dashboard?.totalOutputTokens ?? 0)
+  const dashboardTotal = Number(dashboard?.totalTokens ?? 0)
+
+  return {
+    inputTokens: dashboardInput,
+    outputTokens: dashboardOutput,
+    totalTokens:
+      dashboardTotal > 0 ? dashboardTotal : dashboardInput + dashboardOutput,
+  }
+}
+
 function deriveDivisionSeries(
   numerator: Array<{ timestamp: number; value: number }>,
   denominator: Array<{ timestamp: number; value: number }>,
@@ -762,6 +794,10 @@ function OverviewTab({
   findSeries: (name: string) => Array<{ timestamp: number; value: number }>
 }) {
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(new Set())
+  const tokenTotals = useMemo(
+    () => deriveTokenTotals(findSeries, dashboard),
+    [dashboard, findSeries],
+  )
 
   const handleLegendClick = (entry: any) => {
     const key = entry.dataKey as string
@@ -811,19 +847,19 @@ function OverviewTab({
         <MetricCard
           icon={<Hash className="h-4 w-4" />}
           label="Tokens"
-          value={formatNumber(Number(dashboard?.totalTokens ?? 0))}
+          value={formatNumber(tokenTotals.totalTokens)}
           isLoading={isLoading}
         />
         <MetricCard
           icon={<Hash className="h-4 w-4" />}
           label="Input Tokens"
-          value={formatNumber(Number(dashboard?.totalInputTokens ?? 0))}
+          value={formatNumber(tokenTotals.inputTokens)}
           isLoading={isLoading}
         />
         <MetricCard
           icon={<Hash className="h-4 w-4" />}
           label="Output Tokens"
-          value={formatNumber(Number(dashboard?.totalOutputTokens ?? 0))}
+          value={formatNumber(tokenTotals.outputTokens)}
           isLoading={isLoading}
         />
         <MetricCard
@@ -954,7 +990,7 @@ function OverviewTab({
             v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
           }
           tooltipFormatter={(v) => formatNumber(v)}
-          summary={formatNumber(Number(dashboard?.totalTokens ?? 0))}
+          summary={formatNumber(tokenTotals.totalTokens)}
           summaryLabel="total"
         />
         <MetricChartCard
@@ -992,7 +1028,7 @@ function OverviewTab({
             v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
           }
           tooltipFormatter={(v) => formatNumber(v)}
-          summary={formatNumber(Number(dashboard?.totalInputTokens ?? 0))}
+          summary={formatNumber(tokenTotals.inputTokens)}
           summaryLabel="total"
         />
         <MetricChartCard
@@ -1004,7 +1040,7 @@ function OverviewTab({
             v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
           }
           tooltipFormatter={(v) => formatNumber(v)}
-          summary={formatNumber(Number(dashboard?.totalOutputTokens ?? 0))}
+          summary={formatNumber(tokenTotals.outputTokens)}
           summaryLabel="total"
         />
       </div>
@@ -1303,6 +1339,10 @@ function CostsTab({
   filters: MetricsFilterOptions
 }) {
   const costData = findSeries('total_cost')
+  const tokenTotals = useMemo(
+    () => deriveTokenTotals(findSeries, dashboard),
+    [dashboard, findSeries],
+  )
   const totalRequests = Number(dashboard?.totalRequests ?? 0)
   const costPerRequest =
     totalRequests > 0 ? (dashboard?.totalCost ?? 0) / totalRequests : 0
@@ -1361,25 +1401,25 @@ function CostsTab({
         <MetricCard
           icon={<Hash className="h-4 w-4" />}
           label="Total Tokens"
-          value={formatNumber(Number(dashboard?.totalTokens ?? 0))}
+          value={formatNumber(tokenTotals.totalTokens)}
           isLoading={isLoading}
         />
         <MetricCard
           icon={<Coins className="h-4 w-4" />}
           label="Cost/1K Tokens"
-          value={`$${(Number(dashboard?.totalTokens ?? 0) > 0 ? (dashboard?.totalCost ?? 0) / (Number(dashboard?.totalTokens) / 1000) : 0).toFixed(2)}`}
+          value={`$${(tokenTotals.totalTokens > 0 ? (dashboard?.totalCost ?? 0) / (tokenTotals.totalTokens / 1000) : 0).toFixed(2)}`}
           isLoading={isLoading}
         />
         <MetricCard
           icon={<Hash className="h-4 w-4" />}
           label="Input Tokens"
-          value={formatNumber(Number(dashboard?.totalInputTokens ?? 0))}
+          value={formatNumber(tokenTotals.inputTokens)}
           isLoading={isLoading}
         />
         <MetricCard
           icon={<Hash className="h-4 w-4" />}
           label="Output Tokens"
-          value={formatNumber(Number(dashboard?.totalOutputTokens ?? 0))}
+          value={formatNumber(tokenTotals.outputTokens)}
           isLoading={isLoading}
         />
         <MetricCard

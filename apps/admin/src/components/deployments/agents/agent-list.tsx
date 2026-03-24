@@ -4,6 +4,7 @@ import { AgentMode, AgentLifecycleMode, AgentLifecycleStatus, type AgentDefiniti
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, Pencil, ui } from '@everstack/ui'
 import { Loader, toast } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { useSearch, useNavigate } from '@tanstack/react-router'
 import { Bot, EyeOff } from 'lucide-react'
@@ -252,7 +253,25 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
                 data={filteredAgents}
                 enableResizing={true}
                 minTableWidth="100%"
-                emptyMessage={sourceAgents.length === 0 ? 'No agents found.' : 'No agents match your search.'}
+                emptyMessage={sourceAgents.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center">
+                        <div className="relative mb-6">
+                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                                <Iconify.Icon
+                                    icon="ri:apps-ai-line"
+                                    className="size-8 text-brand-secondary-400"
+                                />
+                            </div>
+                        </div>
+                        <h3 className="text-base font-medium text-white mb-2">
+                            No agents yet
+                        </h3>
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                            Create your first agent to get started. Agents can be configured with tools, skills, and custom behavior.
+                        </p>
+                    </div>
+                ) : 'No agents match your search.'}
                 onRowClick={(agent) => navigate({ to: '/deployments/agents/$agentId', params: { agentId: agent.id } })}
                 rowKey={(agent) => agent.id}
             />

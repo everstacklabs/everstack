@@ -21,21 +21,22 @@ export function SSHKeysSection() {
     }
 
     return (
-        <div className="space-y-4">
-            <div>
-                <p className="text-sm text-white/50">
-                    Manage SSH keys for sandbox access. Keys are scoped to your user within this organization.
-                </p>
-            </div>
-
+        <div className="flex flex-col h-full space-y-4">
             {/* Keys List */}
             {isLoading ? (
                 <Loader loaderText="Loading SSH keys..." />
             ) : keys.length === 0 ? (
-                <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-6 text-center">
-                    <Iconify.Icon icon="heroicons:key" className="size-8 text-white/20 mx-auto mb-2" />
-                    <p className="text-sm text-white/40">No SSH keys configured</p>
-                    <p className="text-xs text-white/25 mt-1">Add a public key to enable SSH access to sandboxes</p>
+                <div className="flex-1 flex flex-col items-center justify-center">
+                    <div className="relative mb-6">
+                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
+                            <Iconify.Icon icon="heroicons:key" className="size-8 text-brand-secondary-400" />
+                        </div>
+                    </div>
+                    <h3 className="text-base font-medium text-white mb-2">No SSH keys configured</h3>
+                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        Manage SSH keys for sandbox access. Keys are scoped to your user within this organization.
+                    </p>
                 </div>
             ) : (
                 <div className="space-y-2">

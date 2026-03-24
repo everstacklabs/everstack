@@ -123,14 +123,17 @@ export const EventsTable = ({
                                 <span className='text-brand-main-100 font-normal'>Loading events...</span>
                             </div>
                         ) : (
-                            <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
-                                <Iconify.Icon icon="tabler:search-off" className='size-10 text-white/30' />
-                                <div className='space-y-1'>
-                                    <div className='text-white/90 font-semibold'>No events found</div>
-                                    <div className='text-white/50 text-xs max-w-md'>
-                                        No events found for the selected time range. Try adjusting your time range.
+                            <div className='flex flex-col items-center justify-center'>
+                                <div className='relative mb-6'>
+                                    <div className='absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl' />
+                                    <div className='relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4'>
+                                        <Iconify.Icon icon='solar:list-outline' className='size-8 text-brand-secondary-400' />
                                     </div>
                                 </div>
+                                <h3 className='text-base font-medium text-white mb-2'>No events found</h3>
+                                <p className='text-sm text-white/50 max-w-sm text-center leading-relaxed'>
+                                    No events found for the selected time range. Try adjusting your time range.
+                                </p>
                             </div>
                         )}
                     </div>

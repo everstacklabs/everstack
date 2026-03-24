@@ -62,6 +62,7 @@ type LoopState struct {
 	TurnNumber         int32
 	IterationCount     int32 // Iterations within current turn
 	TotalToolCalls     int32
+	TurnUsage          UsageDelta
 	CumulativeUsage    UsageDelta
 	PriorSessionTokens int // Total tokens from all prior turns in this session
 	FinishReason       string
@@ -266,39 +267,43 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		}
 	}
 	hasTools := len(toolDefs) > 0
+	baseSystemPrompt := input.SystemPrompt
+	digestPrompt := ""
+	skillsManifest := ""
+	memoryBlock := ""
 
 	// Append system prompt if not already present
 	if input.SystemPrompt != "" && len(state.Messages) == 0 {
-		systemPrompt := input.SystemPrompt
+		systemPrompt := baseSystemPrompt
 
 		// Phase 4: Inject digest bulletin into system prompt
 		if input.DigestBulletin != "" {
-			systemPrompt = systemPrompt + "\n\n## Agent Knowledge Bulletin\n" + input.DigestBulletin
+			digestPrompt = "## Agent Knowledge Bulletin\n" + input.DigestBulletin
+			systemPrompt = systemPrompt + "\n\n" + digestPrompt
 		}
 
 		// Inject skills manifest into system prompt (skills content is loaded
 		// dynamically via the use_skill tool from the sandbox filesystem).
 		if len(input.Skills) > 0 {
 			var sb strings.Builder
-			sb.WriteString("\n\n## Available Skills\n\n")
-			sb.WriteString("You have skills installed in the `/skills/` directory. When a user request matches a skill, call the `use_skill` tool to load its detailed instructions before proceeding.\n\n")
-			sb.WriteString("| Skill | Description | Path |\n")
-			sb.WriteString("|-------|-------------|------|\n")
+			sb.WriteString("## Available Skills\n")
+			sb.WriteString("When a request matches one of these skills, call `use_skill` to load its full instructions before proceeding.\n")
 			for _, s := range input.Skills {
 				desc := s.Description
 				if desc == "" {
 					desc = s.Name
 				}
-				sb.WriteString(fmt.Sprintf("| %s | %s | /skills/%s/SKILL.md |\n", s.Name, desc, s.Name))
+				sb.WriteString(fmt.Sprintf("- %s: %s\n", s.Name, desc))
 			}
-			sb.WriteString("\nAlways use the `use_skill` tool to load a skill's instructions — do NOT try to read skill files directly with other tools.")
-			systemPrompt += sb.String()
+			sb.WriteString("Use `use_skill` instead of reading skill files directly with other tools.")
+			skillsManifest = sb.String()
+			systemPrompt += "\n\n" + skillsManifest
 		}
 
 		// Auto-retrieve persistent memories and append to system prompt
 		if input.MemoryProvider != nil {
 			memCtx, memCancel := context.WithTimeout(ctx, 5*time.Second)
-			memoryBlock, memoryIDs, memErr := input.MemoryProvider.RetrieveContext(
+			retrievedMemoryBlock, memoryIDs, memErr := input.MemoryProvider.RetrieveContext(
 				memCtx, input.AgentID, input.TenantID, input.UserInput, input.UserID,
 			)
 			memCancel()
@@ -308,7 +313,8 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 					"session_id", input.SessionID,
 					"error", memErr.Error(),
 				).Warn("agent loop: memory retrieval failed, continuing without memory")
-			} else if memoryBlock != "" {
+			} else if retrievedMemoryBlock != "" {
+				memoryBlock = retrievedMemoryBlock
 				systemPrompt = systemPrompt + "\n" + memoryBlock
 				// Track access in background
 				if len(memoryIDs) > 0 {
@@ -348,6 +354,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 	state.TurnNumber++
 	state.IterationCount = 0
 	state.ToolResults = nil // Reset per turn; populated during tool execution
+	state.TurnUsage = UsageDelta{}
 	lastToolSignature := ""
 	repeatedToolSignatureCount := 0
 	var sandboxParentStart time.Time
@@ -382,9 +389,9 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		attrs.SetAgentTurnMetrics(turnSpan,
 			int(state.IterationCount),
 			int(state.TotalToolCalls),
-			int64(state.CumulativeUsage.PromptTokens),
-			int64(state.CumulativeUsage.CompletionTokens),
-			int64(state.CumulativeUsage.TotalTokens),
+			int64(state.TurnUsage.PromptTokens),
+			int64(state.TurnUsage.CompletionTokens),
+			int64(state.TurnUsage.TotalTokens),
 			0,
 		)
 		attrs.SetAgentTurnToolSummary(
@@ -601,16 +608,25 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			}
 		}
 
+		promptBreakdown := buildPromptTokenBreakdown(messagesToSend, input.UserInput, baseSystemPrompt, digestPrompt, skillsManifest, memoryBlock)
+
 		l.emitter.Emit(Event{
 			Type:       EventLLMStart,
 			SessionID:  input.SessionID,
 			TurnNumber: state.TurnNumber,
 			Timestamp:  time.Now(),
 			Data: map[string]interface{}{
-				"iteration":     state.IterationCount,
-				"message_count": len(state.Messages),
+				"iteration":               state.IterationCount,
+				"message_count":           len(state.Messages),
+				"estimated_prompt_tokens": promptBreakdown["estimated_total_tokens"],
+				"prompt_breakdown":        promptBreakdown,
 			},
 		})
+		logger.WithFields(
+			"session_id", input.SessionID,
+			"iteration", state.IterationCount,
+			"prompt_breakdown", promptBreakdown,
+		).Debug("agent loop: prompt token breakdown")
 
 		// Execute LLM call (with optional fallback)
 		llmStart := time.Now()
@@ -696,6 +712,9 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		}
 
 		// Accumulate usage
+		state.TurnUsage.PromptTokens += resp.Usage.PromptTokens
+		state.TurnUsage.CompletionTokens += resp.Usage.CompletionTokens
+		state.TurnUsage.TotalTokens += resp.Usage.TotalTokens
 		state.CumulativeUsage.PromptTokens += resp.Usage.PromptTokens
 		state.CumulativeUsage.CompletionTokens += resp.Usage.CompletionTokens
 		state.CumulativeUsage.TotalTokens += resp.Usage.TotalTokens
@@ -1748,9 +1767,9 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		Timestamp:  time.Now(),
 		Reason:     state.FinishReason,
 		Usage: &UsageDelta{
-			PromptTokens:     state.CumulativeUsage.PromptTokens,
-			CompletionTokens: state.CumulativeUsage.CompletionTokens,
-			TotalTokens:      state.CumulativeUsage.TotalTokens,
+			PromptTokens:     state.TurnUsage.PromptTokens,
+			CompletionTokens: state.TurnUsage.CompletionTokens,
+			TotalTokens:      state.TurnUsage.TotalTokens,
 		},
 		Data: map[string]interface{}{
 			"model":                   input.Model,
@@ -1812,9 +1831,9 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			SandboxToolCalls: turnSandboxToolCalls,
 			ToolErrors:       turnToolErrors,
 			IterationCount:   state.IterationCount,
-			PromptTokens:     state.CumulativeUsage.PromptTokens,
-			CompletionTokens: state.CumulativeUsage.CompletionTokens,
-			TotalTokens:      state.CumulativeUsage.TotalTokens,
+			PromptTokens:     state.TurnUsage.PromptTokens,
+			CompletionTokens: state.TurnUsage.CompletionTokens,
+			TotalTokens:      state.TurnUsage.TotalTokens,
 			ToolResults:      toolDetails,
 		})
 	}
@@ -2130,6 +2149,7 @@ func (l *Loop) executeLLMCall(
 // This runs at the top of each iteration, effectively compacting the output of
 // the previous iteration's tool calls before they're sent in the next prompt.
 const toolResultCompactThreshold = 300 // chars — results shorter than this are kept in full
+const skillResultSummaryLength = 280
 
 func compactToolResults(messages []gw.Message, keepRecent int) {
 	if len(messages) <= keepRecent {
@@ -2149,11 +2169,74 @@ func compactToolResults(messages []gw.Message, keepRecent int) {
 			if len(text) <= toolResultCompactThreshold {
 				continue
 			}
-			// Keep the first 200 chars as context + a truncation note
-			truncated := text[:200] + "\n...[truncated — " + fmt.Sprintf("%d", len(text)) + " chars total]"
+			truncated := compactToolResultText(text)
 			msg.Content[j].Text = &truncated
 		}
 	}
+}
+
+func compactToolResultText(text string) string {
+	if strings.HasPrefix(text, "## Skill:") {
+		return compactSkillResultText(text)
+	}
+	keep := 200
+	if len(text) < keep {
+		keep = len(text)
+	}
+	return text[:keep] + "\n...[truncated — " + fmt.Sprintf("%d", len(text)) + " chars total]"
+}
+
+func compactSkillResultText(text string) string {
+	lines := strings.Split(text, "\n")
+	header := "[Skill instructions were loaded earlier in this session.]"
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) != "" {
+		header = "[Previously loaded " + strings.TrimSpace(strings.TrimPrefix(lines[0], "## ")) + "]"
+	}
+	body := strings.TrimSpace(strings.Join(lines[1:], "\n"))
+	body = strings.Join(strings.Fields(body), " ")
+	if len(body) > skillResultSummaryLength {
+		body = body[:skillResultSummaryLength] + "..."
+	}
+	if body == "" {
+		return header
+	}
+	return header + "\nRetain and follow the loaded skill guidance for this task.\nSummary: " + body
+}
+
+func buildPromptTokenBreakdown(messages []gw.Message, currentUserInput, baseSystemPrompt, digestPrompt, skillsManifest, memoryBlock string) map[string]interface{} {
+	breakdown := map[string]interface{}{
+		"system_prompt_tokens":   EstimateTokensForText(baseSystemPrompt),
+		"digest_tokens":          EstimateTokensForText(digestPrompt),
+		"skills_manifest_tokens": EstimateTokensForText(skillsManifest),
+		"memory_tokens":          EstimateTokensForText(memoryBlock),
+		"current_user_tokens":    EstimateTokensForText(currentUserInput),
+	}
+
+	var toolResultTokens int
+	var historyTokens int
+	var loadedSkillTokens int
+	for _, msg := range messages {
+		switch msg.Role {
+		case gw.RoleTool:
+			toks := EstimateTokens([]gw.Message{msg})
+			toolResultTokens += toks
+			for _, part := range msg.Content {
+				if part.Text != nil && strings.HasPrefix(*part.Text, "## Skill:") {
+					loadedSkillTokens += EstimateTokensForText(*part.Text)
+				}
+			}
+		case gw.RoleSystem:
+			continue
+		default:
+			historyTokens += EstimateTokens([]gw.Message{msg})
+		}
+	}
+
+	breakdown["history_tokens"] = historyTokens
+	breakdown["tool_result_tokens"] = toolResultTokens
+	breakdown["loaded_skill_tokens"] = loadedSkillTokens
+	breakdown["estimated_total_tokens"] = EstimateTokens(messages)
+	return breakdown
 }
 
 func annotateCacheTrace(ctx context.Context, outcome cacheexec.CacheOutcome, model string) {

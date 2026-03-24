@@ -36,7 +36,7 @@ func (h *UseSkillHandler) Definition() gw.ToolDefinition {
 
 	// Build description listing available skills
 	var sb strings.Builder
-	sb.WriteString("Load a skill's detailed instructions to handle the user's request. Available skills:\n")
+	sb.WriteString("Load the full instructions for a matching installed skill. Available skills:\n")
 	for _, s := range h.AvailableSkills {
 		desc := s.Description
 		if desc == "" {
@@ -44,7 +44,7 @@ func (h *UseSkillHandler) Definition() gw.ToolDefinition {
 		}
 		sb.WriteString(fmt.Sprintf("- %s: %s\n", s.Name, desc))
 	}
-	sb.WriteString("\nCall this tool when the user's request matches one of these skills. The skill instructions will be returned for you to follow.")
+	sb.WriteString("Call this when a request clearly matches one of these skills.")
 
 	params := map[string]interface{}{
 		"type": "object",

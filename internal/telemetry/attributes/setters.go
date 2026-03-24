@@ -259,6 +259,15 @@ func SetLLMTokens(span trace.Span, inputTokens, outputTokens, totalTokens int64)
 	)
 }
 
+// SetAgentTokens sets agent-scoped token usage attributes on a span.
+func SetAgentTokens(span trace.Span, inputTokens, outputTokens, totalTokens int64) {
+	span.SetAttributes(
+		attribute.Int64(AgentTokensInput, inputTokens),
+		attribute.Int64(AgentTokensOutput, outputTokens),
+		attribute.Int64(AgentTokensTotal, totalTokens),
+	)
+}
+
 // TokenBreakdown represents detailed token breakdown from provider responses
 type TokenBreakdown struct {
 	CachedTokens    int64 `json:"cached_tokens,omitempty"`

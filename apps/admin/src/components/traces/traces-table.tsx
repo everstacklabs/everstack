@@ -439,15 +439,18 @@ export const TracesTable = ({
                             </div>
                         ) : /* State 2: Empty/Onboarding State - First time user, no data yet */
                             hasInstanceData === false && pageTraces.length === 0 && !isLoading ? (
-                                <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
-                                    <Iconify.Icon icon="tabler:database-off" className='size-12 text-white/30' />
-                                    <div className='space-y-1'>
-                                        <div className='text-white/90 font-semibold'>Welcome to Everstack Traces</div>
-                                        <div className='text-white/50 text-xs max-w-md'>
-                                            Start sending requests through your gateway to see traces appear here in real-time.
+                                <div className='flex flex-col items-center justify-center'>
+                                    <div className='relative mb-6'>
+                                        <div className='absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl' />
+                                        <div className='relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4'>
+                                            <Iconify.Icon icon='lucide:list-tree' className='size-8 text-brand-secondary-400' />
                                         </div>
                                     </div>
-                                    <div className='mt-2 p-3 bg-brand-main-900/50 rounded-lg border border-brand-main-600/30 max-w-lg'>
+                                    <h3 className='text-base font-medium text-white mb-2'>Welcome to Everstack Traces</h3>
+                                    <p className='text-sm text-white/50 max-w-sm text-center leading-relaxed mb-4'>
+                                        Start sending requests through your gateway to see traces appear here in real-time.
+                                    </p>
+                                    <div className='p-3 bg-brand-main-900/50 rounded-lg border border-brand-main-600/30 max-w-lg'>
                                         <div className='text-white/70 text-xs text-left space-y-2'>
                                             <div className='font-semibold text-white/90'>Getting Started:</div>
                                             <ol className='list-decimal list-inside space-y-1 text-white/60'>

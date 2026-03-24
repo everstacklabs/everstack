@@ -122,9 +122,9 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 			userInput,
 			state.LastAssistantText,
 			toolCallsJSON,
-			int32(state.CumulativeUsage.PromptTokens),
-			int32(state.CumulativeUsage.CompletionTokens),
-			int32(state.CumulativeUsage.TotalTokens),
+			int32(state.TurnUsage.PromptTokens),
+			int32(state.TurnUsage.CompletionTokens),
+			int32(state.TurnUsage.TotalTokens),
 			0, // latency calculated at turn level
 			errMsg,
 			sessionStatus,
