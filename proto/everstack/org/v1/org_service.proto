@@ -55,6 +55,21 @@ service OrganizationService {
   
   // DeleteWorkspace deletes a workspace
   rpc DeleteWorkspace(DeleteWorkspaceRequest) returns (DeleteWorkspaceResponse);
+
+  // ========== Workspace Member Management ==========
+
+  // ListWorkspaceMembers lists all members of a workspace (implicit org admins + explicit members)
+  rpc ListWorkspaceMembers(ListWorkspaceMembersRequest) returns (ListWorkspaceMembersResponse);
+
+  // AddWorkspaceMember adds an org member to a workspace
+  rpc AddWorkspaceMember(AddWorkspaceMemberRequest) returns (AddWorkspaceMemberResponse);
+
+  // UpdateWorkspaceMemberRole updates a workspace member's role
+  rpc UpdateWorkspaceMemberRole(UpdateWorkspaceMemberRoleRequest) returns (UpdateWorkspaceMemberRoleResponse);
+
+  // RemoveWorkspaceMember removes a member from a workspace
+  rpc RemoveWorkspaceMember(RemoveWorkspaceMemberRequest) returns (RemoveWorkspaceMemberResponse);
+
+  // ListAvailableWorkspaceMembers lists org members not yet added to this workspace
+  rpc ListAvailableWorkspaceMembers(ListAvailableWorkspaceMembersRequest) returns (ListAvailableWorkspaceMembersResponse);
 }
-
-

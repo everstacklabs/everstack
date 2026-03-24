@@ -1942,6 +1942,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					logger.Info("auth: builtin authentication enabled")
 					// Register HTTP routes for login/register (needed because ConnectRPC can't set cookies)
 					authServer.RegisterHTTPRoutes(router)
+					// Register OrganizationService alongside the auth service
+					if orgSrv := authServer.OrgService(); orgSrv != nil {
+						if err := apis.RegisterService(ctx, orgSrv); err != nil {
+							logger.WithError(err).Warn("auth: failed to register organization service")
+						} else {
+							logger.Info("auth: organization service registered")
+						}
+					}
 				}
 			}
 		} else {

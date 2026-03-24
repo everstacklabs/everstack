@@ -1,3 +1,4 @@
+
 // Type definitions for billing and plans
 
 
@@ -5,6 +6,9 @@ export interface PlanFeature {
 }
 
 export interface PlanUsageLimit {
+}
+
+export interface PerSeatPricing {
 }
 
 export interface Plan {
@@ -36,6 +40,16 @@ export const PLAN_RANK: Record<string, number> = {
 export function getFeatureDescription(feature: PlanFeature): string {
     const descriptions: Record<string, string> = {
     }
+}
+
+// Human-readable labels and tooltips for usage limit types
+const LIMIT_LABELS: Record<string, { label: string; tooltip: string }> = {
+}
+
+export function getLimitLabel(type: string): string {
+}
+
+export function getLimitTooltip(type: string): string {
 }
 
 // Helper to format plan limit values for display

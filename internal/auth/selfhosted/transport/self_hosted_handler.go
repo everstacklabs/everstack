@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
 	"github.com/google/uuid"
@@ -32,18 +33,20 @@ func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHoste
 func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Request[authv1.GetSessionRequest]) (*connect.Response[authv1.GetSessionResponse], error) {
 	token := h.getSessionToken(req.Header())
 
-	if token == "" {
-		return connect.NewResponse(&authv1.GetSessionResponse{
-			Authenticated: false,
-		}), nil
+	var user *domain.UserWithOrganizations
+
+	if token != "" {
+		var err error
+		user, err = h.selfHostedSvc.GetSessionUser(ctx, token)
+		if err != nil {
+			logger.WithError(err).Info("auth: session check failed")
+		}
 	}
 
-	if err != nil {
-		logger.WithError(err).Info("auth: session check failed")
-		return connect.NewResponse(&authv1.GetSessionResponse{
-			Authenticated: false,
-		}), nil
+	// Fall back to cloud user ID from tenant middleware (cloud/tenant mode)
+	if user == nil {
 	}
+
 	if user == nil {
 		return connect.NewResponse(&authv1.GetSessionResponse{
 			Authenticated: false,
@@ -418,6 +421,8 @@ func NewSelfHostedConnectHandler(cfg *domain.InternalConfig, svc *service.SelfHo
 // RegisterHTTPRoutes registers the HTTP endpoints for login/register on the given router
 // This is used to integrate with the main gateway router
 func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
+	router.HandleFunc("/api/auth/signin", h.handleCloudSignIn).Methods("GET")
+	router.HandleFunc("/api/auth/exchange", h.handleTokenExchange).Methods("GET")
 
 }
 

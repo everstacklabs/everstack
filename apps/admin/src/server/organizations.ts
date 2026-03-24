@@ -5,10 +5,22 @@ import { OrganizationService } from '@everstack/proto/everstack/org/v1/org_servi
 import {
   ListOrganizationsRequestSchema,
   UpdateOrganizationRequestSchema,
+  ListWorkspacesRequestSchema,
+  ListWorkspaceMembersRequestSchema,
+  AddWorkspaceMemberRequestSchema,
+  UpdateWorkspaceMemberRoleRequestSchema,
+  RemoveWorkspaceMemberRequestSchema,
+  ListAvailableWorkspaceMembersRequestSchema,
 } from '@everstack/proto/everstack/org/v1/org_pb'
 import type {
   ListOrganizationsResponse,
   UpdateOrganizationResponse,
+  ListWorkspacesResponse,
+  ListWorkspaceMembersResponse,
+  AddWorkspaceMemberResponse,
+  UpdateWorkspaceMemberRoleResponse,
+  RemoveWorkspaceMemberResponse,
+  ListAvailableWorkspaceMembersResponse,
 } from '@everstack/proto/everstack/org/v1/org_pb'
 
 const env = (
@@ -44,4 +56,51 @@ export async function updateOrganization(params: {
   })
 
   return organizationClient.updateOrganization(req)
+}
+
+// ========== Workspace Operations ==========
+
+export async function listWorkspaces(organizationId: string): Promise<ListWorkspacesResponse> {
+  const req = create(ListWorkspacesRequestSchema, { organizationId })
+  return organizationClient.listWorkspaces(req)
+}
+
+// ========== Workspace Member Operations ==========
+
+export async function listWorkspaceMembers(workspaceId: string): Promise<ListWorkspaceMembersResponse> {
+  const req = create(ListWorkspaceMembersRequestSchema, { workspaceId })
+  return organizationClient.listWorkspaceMembers(req)
+}
+
+export async function addWorkspaceMember(
+  workspaceId: string,
+  userId: string,
+  role: number
+): Promise<AddWorkspaceMemberResponse> {
+  const req = create(AddWorkspaceMemberRequestSchema, { workspaceId, userId, role })
+  return organizationClient.addWorkspaceMember(req)
+}
+
+export async function updateWorkspaceMemberRole(
+  workspaceId: string,
+  userId: string,
+  role: number
+): Promise<UpdateWorkspaceMemberRoleResponse> {
+  const req = create(UpdateWorkspaceMemberRoleRequestSchema, { workspaceId, userId, role })
+  return organizationClient.updateWorkspaceMemberRole(req)
+}
+
+export async function removeWorkspaceMember(
+  workspaceId: string,
+  userId: string
+): Promise<RemoveWorkspaceMemberResponse> {
+  const req = create(RemoveWorkspaceMemberRequestSchema, { workspaceId, userId })
+  return organizationClient.removeWorkspaceMember(req)
+}
+
+export async function listAvailableWorkspaceMembers(
+  workspaceId: string
+): Promise<ListAvailableWorkspaceMembersResponse> {
+  const req = create(ListAvailableWorkspaceMembersRequestSchema, { workspaceId })
+  return organizationClient.listAvailableWorkspaceMembers(req)
 }

@@ -219,4 +219,79 @@ message DeleteWorkspaceResponse {
   bool success = 1;
 }
 
+// ========== Workspace Member Management ==========
 
+// WorkspaceMemberRole represents a user's role within a workspace (no owner — ownership is at org level)
+enum WorkspaceMemberRole {
+  WORKSPACE_MEMBER_ROLE_UNSPECIFIED = 0;
+  WORKSPACE_MEMBER_ROLE_ADMIN = 1;
+  WORKSPACE_MEMBER_ROLE_MEMBER = 2;
+  WORKSPACE_MEMBER_ROLE_VIEWER = 3;
+}
+
+// WorkspaceMember represents a user's membership in a workspace
+message WorkspaceMember {
+  string id = 1;
+  string workspace_id = 2;
+  string user_id = 3;
+  WorkspaceMemberRole role = 4;
+  google.protobuf.Timestamp created_at = 5;
+  // User info (populated via join)
+  string email = 6;
+  optional string name = 7;
+  optional string avatar_url = 8;
+  // "explicit" (in workspace_members table) or "implicit" (org owner/admin)
+  string access_source = 9;
+  // Org-level role (populated for implicit members)
+  MemberRole org_role = 10;
+}
+
+// ListWorkspaceMembersRequest
+message ListWorkspaceMembersRequest {
+  string workspace_id = 1;
+}
+
+message ListWorkspaceMembersResponse {
+  repeated WorkspaceMember members = 1;
+}
+
+// AddWorkspaceMemberRequest
+message AddWorkspaceMemberRequest {
+  string workspace_id = 1;
+  string user_id = 2;
+  WorkspaceMemberRole role = 3;
+}
+
+message AddWorkspaceMemberResponse {
+  WorkspaceMember member = 1;
+}
+
+// UpdateWorkspaceMemberRoleRequest
+message UpdateWorkspaceMemberRoleRequest {
+  string workspace_id = 1;
+  string user_id = 2;
+  WorkspaceMemberRole role = 3;
+}
+
+message UpdateWorkspaceMemberRoleResponse {
+  WorkspaceMember member = 1;
+}
+
+// RemoveWorkspaceMemberRequest
+message RemoveWorkspaceMemberRequest {
+  string workspace_id = 1;
+  string user_id = 2;
+}
+
+message RemoveWorkspaceMemberResponse {
+  bool success = 1;
+}
+
+// ListAvailableWorkspaceMembersRequest — org members not yet in this workspace
+message ListAvailableWorkspaceMembersRequest {
+  string workspace_id = 1;
+}
+
+message ListAvailableWorkspaceMembersResponse {
+  repeated OrganizationMember members = 1;
+}

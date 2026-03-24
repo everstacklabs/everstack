@@ -97,6 +97,13 @@ func (s *AuthService) GetSessionUser(ctx context.Context, token string) (*domain
 	return user, nil
 }
 
+// GetUserWithOrganizations gets a user and their organizations by user ID.
+// Used in cloud/tenant mode where the user ID comes from the tenant middleware
+// rather than a self-hosted session.
+func (s *AuthService) GetUserWithOrganizations(ctx context.Context, userID uuid.UUID) (*domain.UserWithOrganizations, error) {
+	return s.userRepo.GetWithOrganizations(ctx, userID)
+}
+
 // SignOut invalidates a session
 func (s *AuthService) SignOut(ctx context.Context, token string) error {
 	return s.sessionRepo.DeleteByToken(ctx, token)

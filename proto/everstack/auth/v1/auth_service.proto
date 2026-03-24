@@ -71,6 +71,48 @@ service AuthService {
     option (google.api.http) = {post: "/v1/auth/refresh"};
   }
 
+  // CreateInstanceConnectSession creates a short-lived session for connecting
+  // a CE instance to Everstack Cloud.
+  rpc CreateInstanceConnectSession(CreateInstanceConnectSessionRequest) returns (CreateInstanceConnectSessionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Short-lived instance connect session"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/auth/instance-connect-sessions"
+      body: "*"
+    };
+  }
+
+  // GetInstanceConnectSession validates and returns metadata for an instance
+  // connection session.
+  rpc GetInstanceConnectSession(GetInstanceConnectSessionRequest) returns (GetInstanceConnectSessionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Instance connect session details"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/auth/instance-connect-sessions/{session_id}"};
+  }
+
+  // CompleteInstanceConnect binds an authenticated cloud organization to the
+  // instance and returns the redirect URL back to the instance.
+  rpc CompleteInstanceConnect(CompleteInstanceConnectRequest) returns (CompleteInstanceConnectResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Completed instance connection"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/auth/instance-connect-sessions/{session_id}:complete"
+      body: "*"
+    };
+  }
+
   // ============================================
   // Self-hosted authentication endpoints
   // ============================================

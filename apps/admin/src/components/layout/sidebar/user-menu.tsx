@@ -52,9 +52,18 @@ export function UserMenu() {
                         'hover:bg-brand-secondary-500/15 hover:border-brand-secondary-500/25 active:bg-brand-secondary-50/10 text-brand-secondary-100',)}
                     aria-label="User menu"
                 >
-                    <div className="flex size-8 items-center justify-center rounded-full bg-brand-secondary-500 text-xs font-semibold text-brand-secondary-100">
-                        {initials}
-                    </div>
+                    {user?.avatarUrl ? (
+                        <img
+                            src={user.avatarUrl}
+                            alt={user.name || user.email || ''}
+                            className="size-8 rounded-full object-cover"
+                            referrerPolicy="no-referrer"
+                        />
+                    ) : (
+                        <div className="flex size-8 items-center justify-center rounded-full bg-brand-secondary-500 text-xs font-semibold text-brand-secondary-100">
+                            {initials}
+                        </div>
+                    )}
                 </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent

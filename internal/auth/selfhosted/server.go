@@ -12,6 +12,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	authpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
+	orgpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -31,8 +33,27 @@ type Config struct {
 type Server struct {
 	handler           authconnect.AuthServiceHandler
 	selfHostedHandler *transport.SelfHostedAuthHandler
+	orgServer         *OrgServer
 	seatLimit         int
 }
+
+// OrgServer implements grpcserver.ConnectServer for the OrganizationService.
+type OrgServer struct {
+	handler orgconnect.OrganizationServiceHandler
+}
+
+var _ grpcserver.ConnectServer = (*OrgServer)(nil)
+
+func (s *OrgServer) RegisterConnectServer(interceptors ...connect.Interceptor) (string, http.Handler) {
+	return orgconnect.NewOrganizationServiceHandler(s.handler, connect.WithInterceptors(interceptors...))
+}
+
+func (s *OrgServer) FileDescriptor() protoreflect.FileDescriptor {
+	return orgpb.File_everstack_org_v1_org_service_proto
+}
+
+func (s *OrgServer) AppName() string      { return orgconnect.OrganizationServiceName }
+func (s *OrgServer) MethodPrefix() string { return orgconnect.OrganizationServiceName }
 
 // Ensure Server implements the ConnectServer interface at compile time.
 var _ grpcserver.ConnectServer = (*Server)(nil)
@@ -65,16 +86,32 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 	credentialsRepo := repository.NewCredentialsRepository(db)
 	invitationRepo := repository.NewInvitationRepository(db)
 	magicLinkRepo := repository.NewMagicLinkRepository(db)
+	authConfigRepo := repository.NewAuthConfigRepository(db)
+
+	// Create self-hosted service
+	selfHostedSvc := service.NewSelfHostedAuthService(
+		internalCfg, userRepo, sessionRepo, credentialsRepo, invitationRepo, magicLinkRepo, orgRepo, authConfigRepo,
+	)
 
 	selfHostedHandler := transport.NewSelfHostedAuthHandler(internalCfg, selfHostedSvc, seatLimit)
+
+	// Create organization service
+	orgSvc := service.NewOrganizationService(orgRepo)
+	orgHandler := transport.NewOrgHandler(internalCfg, selfHostedSvc.AuthService, orgSvc)
 
 	logger.Info("auth: server created in SELF-HOSTED mode")
 
 	return &Server{
 		handler:           selfHostedHandler,
 		selfHostedHandler: selfHostedHandler,
+		orgServer:         &OrgServer{handler: orgHandler},
 		seatLimit:         seatLimit,
 	}, nil
+}
+
+// OrgService returns the OrganizationService ConnectServer for separate registration.
+func (s *Server) OrgService() *OrgServer {
+	return s.orgServer
 }
 
 // FileDescriptor returns the protobuf file descriptor.

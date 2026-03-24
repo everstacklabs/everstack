@@ -22,3 +22,14 @@ export {
     type TeamMember,
     type Invitation,
 } from './use-team'
+export {
+    useCurrentWorkspace,
+    useWorkspaceMembers,
+    useAddWorkspaceMember,
+    useUpdateWorkspaceMemberRole,
+    useRemoveWorkspaceMember,
+    useAvailableWorkspaceMembers,
+    getWsRoleName,
+    getWsRoleValue,
+    type WorkspaceMemberInfo,
+} from './use-workspace-members'

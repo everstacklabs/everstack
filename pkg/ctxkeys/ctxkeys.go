@@ -17,6 +17,7 @@ const (
 	tenantIDKey
 	apiKeyHashSecretKey
 	sharedGatewayModeKey
+	cloudUserIDKey
 )
 
 // WithTenantID stores the tenant/organization ID in context.
@@ -50,6 +51,18 @@ func WithSharedGatewayMode(ctx context.Context, shared bool) context.Context {
 func IsSharedGatewayMode(ctx context.Context) bool {
 	v, _ := ctx.Value(sharedGatewayModeKey).(bool)
 	return v
+}
+
+// WithCloudUserID stores the cloud-authenticated user ID in context.
+// Set by the tenant middleware after validating the cloud session.
+func WithCloudUserID(ctx context.Context, userID string) context.Context {
+	return context.WithValue(ctx, cloudUserIDKey, userID)
+}
+
+// CloudUserIDFromContext retrieves the cloud user ID from context, or "".
+func CloudUserIDFromContext(ctx context.Context) string {
+	s, _ := ctx.Value(cloudUserIDKey).(string)
+	return s
 }
 
 // WithTenantAuthenticated marks a request as already authenticated by the

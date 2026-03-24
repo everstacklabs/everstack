@@ -75,6 +75,21 @@ func (h *AuthHandler) RefreshSession(ctx context.Context, req *connect.Request[a
 	return nil, errNotAvailableInSelfHostedMode
 }
 
+// CreateInstanceConnectSession is not available on the instance-local auth service.
+func (h *AuthHandler) CreateInstanceConnectSession(ctx context.Context, req *connect.Request[authv1.CreateInstanceConnectSessionRequest]) (*connect.Response[authv1.CreateInstanceConnectSessionResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// GetInstanceConnectSession is not available on the instance-local auth service.
+func (h *AuthHandler) GetInstanceConnectSession(ctx context.Context, req *connect.Request[authv1.GetInstanceConnectSessionRequest]) (*connect.Response[authv1.GetInstanceConnectSessionResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// CompleteInstanceConnect is not available on the instance-local auth service.
+func (h *AuthHandler) CompleteInstanceConnect(ctx context.Context, req *connect.Request[authv1.CompleteInstanceConnectRequest]) (*connect.Response[authv1.CompleteInstanceConnectResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
 // SignOut invalidates the current session
 func (h *AuthHandler) SignOut(ctx context.Context, req *connect.Request[authv1.SignOutRequest]) (*connect.Response[authv1.SignOutResponse], error) {
 	return nil, errNotAvailableInSelfHostedMode

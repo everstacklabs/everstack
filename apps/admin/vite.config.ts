@@ -12,6 +12,8 @@ export default defineConfig(({ mode }) => {
 
 
 
+  // Auth service URL for instance connect flow (cloud auth service)
+  const authServiceUrl = env.VITE_AUTH_SERVICE_URL || 'http://localhost:8093'
   const allowedHosts = env.VITE_ALLOWED_HOSTS
     ? env.VITE_ALLOWED_HOSTS.split(',').map((host) => host.trim()).filter(Boolean)
     : true
@@ -38,6 +40,11 @@ export default defineConfig(({ mode }) => {
       // without manually updating this file. Set VITE_ALLOWED_HOSTS to tighten the list.
       allowedHosts,
       proxy: {
+        // Auth service (ConnectRPC) - instance connect flow
+        '/everstack.auth.v1.AuthService': {
+          target: authServiceUrl,
+          changeOrigin: true,
+        },
       },
       fs: {
         // Allow importing files from monorepo packages

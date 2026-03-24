@@ -61,6 +61,18 @@ const (
 	TenantAuthenticated
 )
 
+// WithCloudUserID stores the cloud-authenticated user ID in context.
+// Delegates to pkg/ctxkeys for cross-module compatibility.
+func WithCloudUserID(ctx context.Context, userID string) context.Context {
+	return ctxkeys.WithCloudUserID(ctx, userID)
+}
+
+// CloudUserIDFromContext retrieves the cloud user ID from context, or "".
+// Delegates to pkg/ctxkeys for cross-module compatibility.
+func CloudUserIDFromContext(ctx context.Context) string {
+	return ctxkeys.CloudUserIDFromContext(ctx)
+}
+
 // WithTenantAuthenticated marks a request as already authenticated by the
 // tenant middleware. Delegates to pkg/ctxkeys for cross-module compatibility.
 func WithTenantAuthenticated(ctx context.Context) context.Context {

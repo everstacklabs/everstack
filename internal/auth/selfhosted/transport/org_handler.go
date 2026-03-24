@@ -9,6 +9,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	orgv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 	"github.com/google/uuid"
@@ -47,14 +48,28 @@ func (h *OrgHandler) getSessionToken(header http.Header) string {
 	return cookie.Value
 }
 
+// getUserID gets the current user's ID from the session.
+// In cloud/tenant mode, falls back to the cloud user ID injected by the tenant middleware.
 func (h *OrgHandler) getUserID(ctx context.Context, header http.Header) (uuid.UUID, error) {
+	// Try self-hosted session first
 	token := h.getSessionToken(header)
-
-	user, err := h.authSvc.GetSessionUser(ctx, token)
-	if err != nil {
+	if token != "" {
+		user, err := h.authSvc.GetSessionUser(ctx, token)
+		if err == nil && user != nil {
+			return user.User.ID, nil
+		}
 	}
 
-	return user.User.ID, nil
+	// Fall back to cloud user ID from tenant middleware
+	if cloudUID := ctxkeys.CloudUserIDFromContext(ctx); cloudUID != "" {
+		uid, err := uuid.Parse(cloudUID)
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("invalid cloud user ID: %w", err)
+		}
+		return uid, nil
+	}
+
+	return uuid.Nil, fmt.Errorf("not authenticated")
 }
 
 // ========== Organization CRUD ==========
@@ -511,6 +526,28 @@ func protoEnvToDomain(env orgv1.WorkspaceEnvironment) string {
 	default:
 		return domain.EnvDevelopment
 	}
+}
+
+// ========== Workspace Member Management (self-hosted: unimplemented) ==========
+
+func (h *OrgHandler) ListWorkspaceMembers(ctx context.Context, req *connect.Request[orgv1.ListWorkspaceMembersRequest]) (*connect.Response[orgv1.ListWorkspaceMembersResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("workspace member management is not available in self-hosted mode"))
+}
+
+func (h *OrgHandler) AddWorkspaceMember(ctx context.Context, req *connect.Request[orgv1.AddWorkspaceMemberRequest]) (*connect.Response[orgv1.AddWorkspaceMemberResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("workspace member management is not available in self-hosted mode"))
+}
+
+func (h *OrgHandler) UpdateWorkspaceMemberRole(ctx context.Context, req *connect.Request[orgv1.UpdateWorkspaceMemberRoleRequest]) (*connect.Response[orgv1.UpdateWorkspaceMemberRoleResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("workspace member management is not available in self-hosted mode"))
+}
+
+func (h *OrgHandler) RemoveWorkspaceMember(ctx context.Context, req *connect.Request[orgv1.RemoveWorkspaceMemberRequest]) (*connect.Response[orgv1.RemoveWorkspaceMemberResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("workspace member management is not available in self-hosted mode"))
+}
+
+func (h *OrgHandler) ListAvailableWorkspaceMembers(ctx context.Context, req *connect.Request[orgv1.ListAvailableWorkspaceMembersRequest]) (*connect.Response[orgv1.ListAvailableWorkspaceMembersResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("workspace member management is not available in self-hosted mode"))
 }
 
 // NewOrgConnectHandler creates an http.Handler for the OrganizationService

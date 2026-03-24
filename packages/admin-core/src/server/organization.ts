@@ -235,6 +235,17 @@ export async function listOrganizations(
 }
 
 /**
+ * List all members of an organization
+ */
+export async function listMembers(
+    client: OrganizationClient,
+    organizationId: string
+): Promise<OrganizationMember[]> {
+    const response = await client.listMembers({ organizationId })
+    return response.members.map(protoToMember)
+}
+
+/**
  * List workspaces in an organization
  */
 export async function listWorkspaces(

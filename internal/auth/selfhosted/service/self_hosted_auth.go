@@ -49,6 +49,7 @@ type SelfHostedAuthService struct {
 	invitationRepo  *repository.InvitationRepository
 	magicLinkRepo   *repository.MagicLinkRepository
 	orgRepo         *repository.OrganizationRepository
+	authConfigRepo  *repository.AuthConfigRepository
 }
 
 // NewSelfHostedAuthService creates a new self-hosted auth service
@@ -60,6 +61,7 @@ func NewSelfHostedAuthService(
 	invitationRepo *repository.InvitationRepository,
 	magicLinkRepo *repository.MagicLinkRepository,
 	orgRepo *repository.OrganizationRepository,
+	authConfigRepo *repository.AuthConfigRepository,
 ) *SelfHostedAuthService {
 	return &SelfHostedAuthService{
 		AuthService:     NewAuthService(cfg, userRepo, sessionRepo),
@@ -67,11 +69,22 @@ func NewSelfHostedAuthService(
 		invitationRepo:  invitationRepo,
 		magicLinkRepo:   magicLinkRepo,
 		orgRepo:         orgRepo,
+		authConfigRepo:  authConfigRepo,
 	}
 }
 
 // GetAuthMode returns the current authentication mode
 func (s *SelfHostedAuthService) GetAuthMode(ctx context.Context) (AuthMode, bool, error) {
+	if s.authConfigRepo != nil {
+		cfg, err := s.authConfigRepo.Get(ctx)
+		if err != nil {
+			return AuthModeSelfHosted, false, err
+		}
+		if cfg != nil && cfg.AuthMode == string(AuthModeCloud) {
+			return AuthModeCloud, true, nil
+		}
+	}
+
 	// Self-hosted mode - check if any users exist
 	hasUsers, err := s.HasUsers(ctx)
 	if err != nil {
@@ -98,9 +111,12 @@ func (s *SelfHostedAuthService) CountAllUsers(ctx context.Context) (int, error) 
 // Register creates the first admin user (instance owner)
 func (s *SelfHostedAuthService) Register(ctx context.Context, email, password string, name *string, ipAddress, userAgent *string) (*domain.UserWithOrganizations, *domain.Session, error) {
 	// Check if self-hosted mode
-	_, hasUsers, err := s.GetAuthMode(ctx)
+	mode, hasUsers, err := s.GetAuthMode(ctx)
 	if err != nil {
 		return nil, nil, err
+	}
+	if mode == AuthModeCloud {
+		return nil, nil, ErrSelfHostedOnly
 	}
 
 	// Only allow registration if no users exist
@@ -162,6 +178,14 @@ func (s *SelfHostedAuthService) Register(ctx context.Context, email, password st
 
 // Login authenticates with email and password
 func (s *SelfHostedAuthService) Login(ctx context.Context, email, password string, ipAddress, userAgent *string) (*domain.UserWithOrganizations, *domain.Session, error) {
+	mode, _, err := s.GetAuthMode(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if mode == AuthModeCloud {
+		return nil, nil, ErrSelfHostedOnly
+	}
+
 	// Get user by email
 	user, err := s.userRepo.GetByEmail(ctx, email)
 	if err != nil {
@@ -204,6 +228,13 @@ func (s *SelfHostedAuthService) Login(ctx context.Context, email, password strin
 
 	logger.Infof("auth: user %s logged in", email)
 	return userWithOrgs, session, nil
+}
+
+func (s *SelfHostedAuthService) SetCloudManaged(ctx context.Context, organizationID, organizationSlug, workspaceID, workspaceSlug, gatewayURL string) error {
+	if s.authConfigRepo == nil {
+		return nil
+	}
+	return s.authConfigRepo.SetCloudManaged(ctx, organizationID, organizationSlug, workspaceID, workspaceSlug, gatewayURL)
 }
 
 // RequestMagicLink creates and "sends" a magic link for passwordless login
