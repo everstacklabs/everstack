@@ -1,5 +1,5 @@
 import { useLocation } from '@tanstack/react-router'
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
     SidebarNav,
@@ -12,7 +12,8 @@ import { CommunityEditionBanner } from './community-edition-banner'
 import { UserMenu } from './user-menu'
 import { useFeatureSet, type FeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
-
+import { SidebarModeToggle, type SidebarMode } from './sidebar-mode-toggle'
+import { ChatSessionsList } from './chat-sessions-list'
 type SidebarNavData = {
     pathname: string
     queryString: string
@@ -34,14 +35,6 @@ type SidebarNavData = {
 }
 
 const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
-    // {
-    //     name: 'Home',
-    //     icon: 'hugeicons:home-02',
-    //     description: 'Home',
-    //     learnMoreHref: 'https://everstack.ai/docs/home',
-    //     href: '/',
-    //     active: pathname === ('/'),
-    // },
     {
         name: 'Observability',
         icon: 'hugeicons:telescope-02',
@@ -103,6 +96,14 @@ const NAV_GROUPS_BOTTOM: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
         active: pathname.startsWith('/settings'),
     }
 ]
+
+const CHAT_AREAS: SidebarNavAreas<SidebarNavData> = {
+    chat: () => ({
+        title: <div className="h-full -mx-3 -my-2.5"><ChatSessionsList /></div>,
+        direction: 'left' as const,
+        content: [],
+    }),
+}
 
 const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
     gateway: ({ showNews, featureSet }) => ({
@@ -449,6 +450,17 @@ export const AppSidebarNav = ({
 }) => {
     const { pathname } = useLocation()
     const queryClient = useQueryClient()
+    const [sidebarMode, setSidebarMode] = useState<SidebarMode>(
+        pathname.startsWith('/chat') ? 'chat' : 'browse',
+    )
+    // Auto-switch sidebar mode based on route
+    useEffect(() => {
+        if (pathname.startsWith('/chat')) {
+            setSidebarMode('chat')
+        } else {
+            setSidebarMode('browse')
+        }
+    }, [pathname])
     const featureSet = useFeatureSet()
     const isCE = useIsCommunityEdition()
 
@@ -511,16 +523,26 @@ export const AppSidebarNav = ({
     }, [pathname])
 
 
+    const isChatMode = sidebarMode === 'chat'
+    const effectiveAreas = isChatMode ? CHAT_AREAS : NAV_AREAS
+    const effectiveCurrentArea = isChatMode ? 'chat' : currentArea
+
     return (
         <div>
             <SidebarNav
                 groupsTop={NAV_GROUPS_TOP}
                 groupsBottom={NAV_GROUPS_BOTTOM}
-                areas={pathname === '/' ? {} : NAV_AREAS}
-                currentArea={currentArea}
+                areas={effectiveAreas}
+                currentArea={effectiveCurrentArea}
                 data={data}
                 toolContent={toolContent}
-                newsContent={bannerContent}
+                newsContent={isChatMode ? undefined : bannerContent}
+                switcher={
+                    <SidebarModeToggle
+                        mode={sidebarMode}
+                        onModeChange={setSidebarMode}
+                    />
+                }
                 bottom={<UserMenu />}
             />
         </div>

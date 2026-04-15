@@ -254,7 +254,7 @@ interface AgentSessionState {
     orgId: string,
     userInput: string,
     queryClient: QueryClient,
-    options?: { enableWebSearch?: boolean },
+    options?: { enableWebSearch?: boolean; modelOverride?: string },
   ) => Promise<void>
   stopStream: (
     sessionId: string,
@@ -906,6 +906,7 @@ export const useAgentSessionStore = create<AgentSessionState>()(
               user_input: userInput,
               enable_streaming: true,
               enable_web_search: options?.enableWebSearch ?? false,
+              ...(options?.modelOverride ? { model_override: options.modelOverride } : {}),
             }),
             signal: turnController.signal,
           })

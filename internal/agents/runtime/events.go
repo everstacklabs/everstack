@@ -92,6 +92,9 @@ const (
 	EventSkillEnd   EventType = "skill.end"
 	EventSkillError EventType = "skill.error"
 
+	// Platform system block events (chat-first UI)
+	EventSystemBlock EventType = "system_block"
+
 	// Browser automation lifecycle events
 	EventBrowserStart      EventType = "browser.start"
 	EventBrowserReady      EventType = "browser.ready"

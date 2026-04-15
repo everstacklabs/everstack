@@ -1,9 +1,6 @@
-import { createFileRoute, Navigate } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
+import { HomePage } from '@/components/home/home-page'
 
 export const Route = createFileRoute('/')({
-  component: App,
+  component: HomePage,
 })
-
-function App() {
-  return <Navigate to="/observability/logs" />
-}

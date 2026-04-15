@@ -171,3 +171,32 @@ export function ProviderDisplay({
     <ProviderIcon providerName={providerName} isActive={isActive} size={size} />
   )
 }
+
+// Shared provider name formatter — use everywhere provider names are displayed
+export function formatProviderName(name: string): string {
+  const map: Record<string, string> = {
+    openai: 'OpenAI',
+    anthropic: 'Anthropic',
+    google: 'Google',
+    cohere: 'Cohere',
+    'azure-openai': 'Azure OpenAI',
+    'aws-bedrock': 'AWS Bedrock',
+    'vertex-ai': 'Vertex AI',
+    huggingface: 'HuggingFace',
+    ollama: 'Ollama',
+    deepseek: 'DeepSeek',
+    groq: 'Groq',
+    together: 'Together AI',
+    fireworks: 'Fireworks',
+    xai: 'xAI',
+    perplexity: 'Perplexity',
+    cerebras: 'Cerebras',
+    mistral: 'Mistral',
+    'nvidia-nim': 'NVIDIA NIM',
+    minimax: 'MiniMax',
+    moonshot: 'Moonshot',
+    qwen: 'Qwen',
+    openrouter: 'OpenRouter',
+  }
+  return map[name.toLowerCase()] ?? name
+}

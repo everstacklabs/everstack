@@ -87,6 +87,7 @@ func (s *Server) handleRunTurnStreamGateway(w http.ResponseWriter, r *http.Reque
 		UserInput       string `json:"user_input"`
 		EnableStreaming bool   `json:"enable_streaming"`
 		EnableWebSearch bool   `json:"enable_web_search"`
+		ModelOverride   string `json:"model_override,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		logger.WithFields("session_id", sessionID, "error", err.Error()).
@@ -95,8 +96,8 @@ func (s *Server) handleRunTurnStreamGateway(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	logger.WithFields("session_id", sessionID, "tenant_id", body.TenantID, "enable_streaming", body.EnableStreaming).
-		Debug("handleRunTurnStreamGateway: request parsed")
+	logger.WithFields("session_id", sessionID, "tenant_id", body.TenantID, "enable_streaming", body.EnableStreaming, "model_override", body.ModelOverride).
+		Info("handleRunTurnStreamGateway: request parsed")
 
 	// Build Connect-style request so we can reuse runTurnStreamInternal
 	protoReq := &agentspb.RunTurnStreamRequest{
@@ -107,6 +108,9 @@ func (s *Server) handleRunTurnStreamGateway(w http.ResponseWriter, r *http.Reque
 		EnableWebSearch: body.EnableWebSearch,
 	}
 	connectReq := &connect.Request[agentspb.RunTurnStreamRequest]{Msg: protoReq}
+	if body.ModelOverride != "" {
+		connectReq.Header().Set("X-Model-Override", body.ModelOverride)
+	}
 
 	// Set up SSE response
 	flusher, ok := w.(http.Flusher)
