@@ -274,6 +274,7 @@ templates:
         enabled: false
       cors:
         enabled: true
+        allowed_origins: ["http://localhost:3000", "http://localhost:8080", "http://main.everstack.local", "http://main.everstack.local:8080", "http://main-gateway.everstack.local", "http://main-gateway.everstack.local:8080"]
       catalog:
         source: "local" # Use local filesystem in dev
         local_path: "model-catalog"

@@ -315,6 +315,7 @@ func requestHost(r *http.Request) string {
 
 func isLocalHostname(host string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
+	return h == "localhost" || h == "::1" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".everstack.local")
 }
 
 func isCarrierGradeNAT(addr netip.Addr) bool {

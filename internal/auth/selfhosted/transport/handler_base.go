@@ -90,6 +90,26 @@ func (h *AuthHandler) CompleteInstanceConnect(ctx context.Context, req *connect.
 	return nil, errNotAvailableInSelfHostedMode
 }
 
+// CreateDeviceAuthorization is not available in self-hosted mode.
+func (h *AuthHandler) CreateDeviceAuthorization(ctx context.Context, req *connect.Request[authv1.CreateDeviceAuthorizationRequest]) (*connect.Response[authv1.CreateDeviceAuthorizationResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// ExchangeDeviceCode is not available in self-hosted mode.
+func (h *AuthHandler) ExchangeDeviceCode(ctx context.Context, req *connect.Request[authv1.ExchangeDeviceCodeRequest]) (*connect.Response[authv1.ExchangeDeviceCodeResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// ApproveDeviceAuthorization is not available in self-hosted mode.
+func (h *AuthHandler) ApproveDeviceAuthorization(ctx context.Context, req *connect.Request[authv1.ApproveDeviceAuthorizationRequest]) (*connect.Response[authv1.ApproveDeviceAuthorizationResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
+// GetDeviceAuthorizationStatus is not available in self-hosted mode.
+func (h *AuthHandler) GetDeviceAuthorizationStatus(ctx context.Context, req *connect.Request[authv1.GetDeviceAuthorizationStatusRequest]) (*connect.Response[authv1.GetDeviceAuthorizationStatusResponse], error) {
+	return nil, errNotAvailableInSelfHostedMode
+}
+
 // SignOut invalidates the current session
 func (h *AuthHandler) SignOut(ctx context.Context, req *connect.Request[authv1.SignOutRequest]) (*connect.Response[authv1.SignOutResponse], error) {
 	return nil, errNotAvailableInSelfHostedMode

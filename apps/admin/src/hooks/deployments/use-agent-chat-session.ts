@@ -154,12 +154,19 @@ export function useAgentChatSession(agentId: string, primarySessionId?: string) 
         staleTime: 60_000,
     })
 
-    // Reset override when agent ID changes (navigating to different agent)
+    // Reset override when agent ID changes (navigating to different agent).
+    // Skip when transitioning from empty → real (initial load / lazy resolution)
+    // to avoid clearing overrides set by switchSession/resetSessionPointer
+    // before the agentId was resolved.
     const prevAgentId = React.useRef(agentId)
     React.useEffect(() => {
-        if (prevAgentId.current !== agentId) {
+        const prev = prevAgentId.current
+        if (prev !== agentId) {
             prevAgentId.current = agentId
-            setOverride(agentId, null)
+            // Only reset when switching between two real agent IDs
+            if (prev && agentId) {
+                setOverride(agentId, null)
+            }
         }
     }, [agentId])
 
@@ -212,7 +219,7 @@ export function useAgentChatSession(agentId: string, primarySessionId?: string) 
      *  2. store.startTurn(sessionId, orgId, userInput) → starts SSE stream
      */
     const startSession = React.useCallback(
-        async (userInput: string) => {
+        async (userInput: string, options?: { modelOverride?: string }) => {
             // Step 1: Create a new session via RPC.
             const resp = await createSession({ tenantId: orgId, agentId })
             const newSessionId = resp.session?.id
@@ -230,7 +237,7 @@ export function useAgentChatSession(agentId: string, primarySessionId?: string) 
             )
 
             // Step 2: Start the turn (injects synthetic turn.start + streams SSE).
-            await startTurn(newSessionId, orgId, userInput, queryClient)
+            await startTurn(newSessionId, orgId, userInput, queryClient, options)
         },
         [agentId, orgId, queryClient, startTurn],
     )
@@ -239,9 +246,9 @@ export function useAgentChatSession(agentId: string, primarySessionId?: string) 
      * Send a message in the current session (new turn, not new session).
      */
     const sendMessage = React.useCallback(
-        async (userInput: string) => {
+        async (userInput: string, options?: { modelOverride?: string }) => {
             if (!sessionId || !orgId) return
-            await startTurn(sessionId, orgId, userInput, queryClient)
+            await startTurn(sessionId, orgId, userInput, queryClient, options)
         },
         [sessionId, orgId, queryClient, startTurn],
     )

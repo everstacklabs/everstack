@@ -62,9 +62,36 @@ type RateLimitConfig struct {
 // LoadBalancerConfig represents load balancer configuration
 // JSON tags use camelCase to match protobuf-es generated JSON
 type LoadBalancerConfig struct {
-	Enabled   bool   `json:"enabled"`
-	Strategy  string `json:"strategy"`
-	KeySource string `json:"keySource"`
+	Enabled   bool            `json:"enabled"`
+	Strategy  string          `json:"strategy"`
+	KeySource string          `json:"keySource"`
+	Fallback  *FallbackConfig `json:"fallback,omitempty"`
+}
+
+// FallbackConfig configures cross-provider fallback behavior
+type FallbackConfig struct {
+	Enabled bool                   `json:"enabled"`
+	Default *FallbackModelConfig   `json:"default,omitempty"`
+	Factors []FallbackFactorConfig `json:"factors,omitempty"`
+}
+
+// FallbackModelConfig represents a single fallback model target
+type FallbackModelConfig struct {
+	Provider    string  `json:"provider"`
+	Model       string  `json:"model"`
+	MaxTokens   int     `json:"maxTokens,omitempty"`
+	Temperature float64 `json:"temperature,omitempty"`
+}
+
+// FallbackFactorConfig represents a fallback strategy factor
+type FallbackFactorConfig struct {
+	Name        string                `json:"name"`
+	Priority    int                   `json:"priority,omitempty"`
+	Strategy    string                `json:"strategy"` // "priority", "round_robin", "parallel"
+	Models      []FallbackModelConfig `json:"models,omitempty"`
+	TimeoutMs   int                   `json:"timeoutMs,omitempty"`
+	BackoffMs   int                   `json:"backoffMs,omitempty"`
+	MaxAttempts int                   `json:"maxAttempts,omitempty"`
 }
 
 // FeaturesConfig represents feature flags configuration

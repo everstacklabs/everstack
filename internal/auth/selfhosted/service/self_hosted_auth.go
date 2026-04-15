@@ -161,6 +161,17 @@ func (s *SelfHostedAuthService) Register(ctx context.Context, email, password st
 
 	if err != nil {
 	} else {
+
+		// Create default workspace for the organization
+		ws := &domain.Workspace{
+			OrganizationID: org.ID,
+			Slug:           "default",
+			Name:           "Default",
+			Environment:    domain.EnvProduction,
+		}
+		if err := s.orgRepo.CreateWorkspace(ctx, ws); err != nil {
+			logger.WithError(err).Warn("auth: failed to create default workspace")
+		}
 	}
 
 	// Create session

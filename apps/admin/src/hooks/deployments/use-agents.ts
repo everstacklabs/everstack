@@ -472,7 +472,7 @@ export function useSessionEvents(sessionId: string, sessionStatus?: number, pers
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isSessionActive, sessionId])
 
-    const startTurn = useCallback(async (userInput: string, options?: { enableWebSearch?: boolean }) => {
+    const startTurn = useCallback(async (userInput: string, options?: { enableWebSearch?: boolean; modelOverride?: string }) => {
         if (!sessionId || !orgId) return
         await useAgentSessionStore.getState().startTurn(sessionId, orgId, userInput, queryClient, options)
     }, [sessionId, orgId, queryClient])

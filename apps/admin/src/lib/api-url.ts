@@ -37,6 +37,24 @@ function shouldUseCurrentOriginForApiUrl(candidate: string): boolean {
     return false
 }
 
+function currentOrigin(): string {
+    if (typeof window !== 'undefined' && window.location) {
+        return `${window.location.protocol}//${window.location.host}`
+    }
+
+    return 'http://localhost:8089'
+}
+
+function normalizeApiBaseUrl(candidate: string): string {
+    const trimmed = candidate.trim()
+
+    if (trimmed === '' || trimmed === '/') {
+        return currentOrigin()
+    }
+
+    return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed
+}
+
 export function getApiBaseUrl(): string {
     // Get Vite env var first (works in both dev and production builds)
     const env = (
@@ -49,25 +67,24 @@ export function getApiBaseUrl(): string {
     const explicit = env.VITE_API_BASE_URL
     if (explicit) {
         if (shouldUseCurrentOriginForApiUrl(explicit)) {
-            return `${window.location.protocol}//${window.location.host}`
+            return currentOrigin()
         }
 
-        return explicit
+        return normalizeApiBaseUrl(explicit)
     }
 
     // Prefer runtime-injected env from the server (production)
     if (typeof window !== "undefined" && (window as any).__env && (window as any).__env.VITE_API_BASE_URL) {
         const runtimeBase = (window as any).__env.VITE_API_BASE_URL as string
         if (shouldUseCurrentOriginForApiUrl(runtimeBase)) {
-            return `${window.location.protocol}//${window.location.host}`
+            return currentOrigin()
         }
-        return runtimeBase
+        return normalizeApiBaseUrl(runtimeBase)
     }
 
     // Prefer same-origin (window) when available - for embedded admin UI
     if (typeof window !== "undefined" && window.location) {
-        const detectedUrl = `${window.location.protocol}//${window.location.host}`
-        return detectedUrl
+        return currentOrigin()
     }
 
     // Last resort for SSR/build tools
@@ -87,12 +104,10 @@ export function getClientApiBaseUrl(): string {
     const env = (window as any).__env__ || {};
     if (env.VITE_API_BASE_URL) {
         if (shouldUseCurrentOriginForApiUrl(env.VITE_API_BASE_URL)) {
-            return `${window.location.protocol}//${window.location.host}`;
+            return currentOrigin();
         }
-        return env.VITE_API_BASE_URL;
+        return normalizeApiBaseUrl(env.VITE_API_BASE_URL);
     }
 
-    const detectedUrl = `${window.location.protocol}//${window.location.host}`;
-
-    return detectedUrl;
+    return currentOrigin();
 }

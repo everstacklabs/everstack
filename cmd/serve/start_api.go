@@ -32,6 +32,7 @@ import (
 	api_key "github.com/everstacklabs/everstack/internal/api/grpc/api_key/v1"
 	catalog "github.com/everstacklabs/everstack/internal/api/grpc/catalog/v1"
 	channelssvc "github.com/everstacklabs/everstack/internal/api/grpc/channels/v1"
+	clisvc "github.com/everstacklabs/everstack/internal/api/grpc/cli/v1"
 	configsvc "github.com/everstacklabs/everstack/internal/api/grpc/config/v1"
 	datasets "github.com/everstacklabs/everstack/internal/api/grpc/datasets/v1"
 	events "github.com/everstacklabs/everstack/internal/api/grpc/events/v1"
@@ -1180,6 +1181,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
+	// Register CLI gRPC service (ewt push/sandbox/whoami)
+	var cliServer *clisvc.CLIServer
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		cliServer = clisvc.NewCLIServer(initRes.Primary.RW)
+		if err := apis.RegisterService(ctx, cliServer); err != nil {
+			return nil, err
+		}
+	}
+
 	// Register Functions gRPC service (for serverless function management)
 	functionsServer := functions.CreateServerWithContext(ctx)
 	if err := apis.RegisterService(ctx, functionsServer); err != nil {
@@ -1295,6 +1305,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxMgr.SetDB(agentsDB)
 		}
 		agentsServer.SetSandboxManager(sandboxMgr)
+		if cliServer != nil {
+			cliServer.SetSandboxManager(sandboxMgr)
+		}
 		// Wire trooper manager for trooper provisioning/lifecycle
 		agentsServer.SetTrooperManager(trooper.NewManager(sandboxMgr, agentsDB))
 		// Wire sandbox cleanup and plan tier resolver into session manager
@@ -1306,26 +1319,38 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// acting on stale persisted state before the reaper and backend are ready.
 		go func() {
 			const startupRecoveryDelay = 20 * time.Second
+			const maxHealthWait = 5 * time.Minute
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(startupRecoveryDelay):
 			}
 
+			// Wait for sandbox backend to become healthy, but don't block forever.
+			// If it never becomes healthy, start the reconciliation loop anyway —
+			// it skips ticks when the backend is unhealthy.
+			healthDeadline := time.After(maxHealthWait)
+			backendHealthy := false
 			for {
 				if err := sandboxMgr.Healthy(ctx); err == nil {
+					backendHealthy = true
 					break
 				}
 				logger.Warn("agents: waiting for sandbox backend before startup recovery")
 				select {
 				case <-ctx.Done():
 					return
+				case <-healthDeadline:
+					logger.Warn("agents: sandbox backend not healthy after timeout, starting reconciliation loop anyway")
+					goto startReconciliation
 				case <-time.After(5 * time.Second):
 				}
 			}
-
-			logger.Info("agents: running startup sandbox recovery sweep")
-			sandboxMgr.TriggerRecoverySweep()
+		startReconciliation:
+			if backendHealthy {
+				logger.Info("agents: running startup sandbox recovery sweep")
+				sandboxMgr.TriggerRecoverySweep()
+			}
 			logger.Info("agents: starting persistent agent reconciliation loop")
 			agentsServer.ReconcilePersistentAgents(ctx)
 		}()

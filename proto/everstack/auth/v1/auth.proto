@@ -157,6 +157,65 @@ message CompleteInstanceConnectResponse {
 }
 
 // ============================================
+// Device Authorization Grant messages (RFC 8628)
+// ============================================
+
+// CreateDeviceAuthorizationRequest initiates a device flow.
+message CreateDeviceAuthorizationRequest {
+  string client_id = 1;  // "ewt-cli" or "ewt-desktop"
+  string scope = 2;      // e.g., "cli:full"
+}
+
+message CreateDeviceAuthorizationResponse {
+  string device_code = 1;       // opaque token for polling
+  string user_code = 2;         // short human-readable code (e.g., "ABCD-EFGH")
+  string verification_uri = 3;  // browser URL (e.g., "https://platform.everstack.ai/device")
+  int32 expires_in = 4;         // seconds until expiry (900 = 15 min)
+  int32 interval = 5;           // polling interval in seconds (5)
+}
+
+// ExchangeDeviceCodeRequest polls for device authorization result.
+message ExchangeDeviceCodeRequest {
+  string device_code = 1;
+  string client_id = 2;
+}
+
+message ExchangeDeviceCodeResponse {
+  // "pending", "authorized", "expired", "denied"
+  string status = 1;
+  // Only populated when status == "authorized":
+  string access_token = 2;   // M2M signed JWT (long-lived)
+  string token_type = 3;     // "Bearer"
+  string org_id = 4;
+  string org_slug = 5;
+  string user_email = 6;
+  string user_id = 7;
+}
+
+// ApproveDeviceAuthorizationRequest is called by the browser to approve.
+message ApproveDeviceAuthorizationRequest {
+  string user_code = 1;
+  string organization_id = 2;
+}
+
+message ApproveDeviceAuthorizationResponse {
+  bool success = 1;
+}
+
+// GetDeviceAuthorizationStatusRequest validates a user code from the browser.
+message GetDeviceAuthorizationStatusRequest {
+  string user_code = 1;
+}
+
+message GetDeviceAuthorizationStatusResponse {
+  bool valid = 1;
+  bool expired = 2;
+  string client_id = 3;
+  string scope = 4;
+  string status = 5;  // "pending", "authorized", "expired", "denied"
+}
+
+// ============================================
 // Self-hosted authentication messages
 // ============================================
 

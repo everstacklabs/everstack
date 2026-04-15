@@ -12,7 +12,16 @@ import (
 
 // OrganizationService handles organization management
 type OrganizationService struct {
-	orgRepo *repository.OrganizationRepository
+	orgRepo        *repository.OrganizationRepository
+	authConfigRepo *repository.AuthConfigRepository
+}
+
+// NewOrganizationService creates a new organization service
+func NewOrganizationService(orgRepo *repository.OrganizationRepository, authConfigRepo *repository.AuthConfigRepository) *OrganizationService {
+	return &OrganizationService{
+		orgRepo:        orgRepo,
+		authConfigRepo: authConfigRepo,
+	}
 }
 
 // CreateOrganization creates a new organization and adds the user as owner
@@ -319,6 +328,58 @@ func (s *OrganizationService) ListWorkspaces(ctx context.Context, userID, orgID 
 		return nil, fmt.Errorf("not a member of this organization")
 	}
 
+	workspaces, err := s.orgRepo.ListWorkspaces(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+
+	// If no local workspaces, check if we're in cloud/EE mode and auto-create
+	// the workspace from the cloud config
+	if len(workspaces) == 0 {
+		ws := s.ensureDefaultWorkspace(ctx, orgID)
+		if ws != nil {
+			return []domain.Workspace{*ws}, nil
+		}
+	}
+
+	return workspaces, nil
+}
+
+// ensureDefaultWorkspace creates a local workspace record.
+// In cloud/EE mode, it uses the workspace info from auth_config.
+// In self-hosted mode, it creates a generic default workspace.
+func (s *OrganizationService) ensureDefaultWorkspace(ctx context.Context, orgID uuid.UUID) *domain.Workspace {
+	ws := &domain.Workspace{
+		OrganizationID: orgID,
+		Slug:           "default",
+		Name:           "Default",
+		Environment:    domain.EnvProduction,
+	}
+
+	// In cloud/EE mode, use the workspace info stored during instance connect
+	if s.authConfigRepo != nil {
+		cfg, err := s.authConfigRepo.Get(ctx)
+		if err == nil && cfg != nil && cfg.AuthMode == "cloud" {
+			if cfg.CloudWorkspaceID != nil {
+				if wsID, err := uuid.Parse(*cfg.CloudWorkspaceID); err == nil {
+					ws.ID = wsID
+				}
+			}
+			if cfg.CloudWorkspaceSlug != nil {
+				ws.Slug = *cfg.CloudWorkspaceSlug
+				ws.Name = *cfg.CloudWorkspaceSlug
+			}
+			if cfg.CloudGatewayURL != nil {
+				ws.GatewayURL = *cfg.CloudGatewayURL
+			}
+		}
+	}
+
+	if err := s.orgRepo.CreateWorkspace(ctx, ws); err != nil {
+		logger.WithError(err).Warn("org: failed to auto-create default workspace")
+		return nil
+	}
+	return ws
 }
 
 // UpdateWorkspace updates a workspace
@@ -357,6 +418,233 @@ func (s *OrganizationService) UpdateWorkspace(ctx context.Context, userID uuid.U
 	}
 
 	return ws, nil
+}
+
+// ========== Workspace Member Management ==========
+
+// ListWorkspaceMembers returns all members with access to a workspace,
+// merging implicit (org owners/admins) and explicit workspace members.
+func (s *OrganizationService) ListWorkspaceMembers(ctx context.Context, userID, wsID uuid.UUID) ([]domain.WorkspaceMember, error) {
+	// Resolve org ID from workspace
+	orgID, err := s.orgRepo.GetWorkspaceOrgID(ctx, wsID)
+	if err != nil {
+		return nil, fmt.Errorf("workspace not found: %w", err)
+	}
+
+	// Verify caller is an org member
+	callerMember, err := s.orgRepo.GetMember(ctx, orgID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check membership: %w", err)
+	}
+	if callerMember == nil {
+		return nil, fmt.Errorf("not a member of this organization")
+	}
+
+	// Get explicit workspace members
+	explicit, err := s.orgRepo.ListWorkspaceMembers(ctx, wsID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list workspace members: %w", err)
+	}
+
+	// Get org members to find implicit access (owners/admins)
+	orgMembers, err := s.orgRepo.ListMembers(ctx, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list org members: %w", err)
+	}
+
+	// Build set of explicit user IDs
+	explicitIDs := make(map[uuid.UUID]bool, len(explicit))
+	for _, m := range explicit {
+		explicitIDs[m.UserID] = true
+	}
+
+	// Add implicit members (org owners/admins not already explicit)
+	var result []domain.WorkspaceMember
+	for _, om := range orgMembers {
+		if om.Role != domain.RoleOwner && om.Role != domain.RoleAdmin {
+			continue
+		}
+		if explicitIDs[om.UserID] {
+			continue
+		}
+		result = append(result, domain.WorkspaceMember{
+			ID:             om.ID,
+			WorkspaceID:    wsID,
+			OrganizationID: orgID,
+			UserID:         om.UserID,
+			Role:           om.Role,
+			CreatedAt:      om.JoinedAt,
+			Email:          om.Email,
+			Name:           om.Name,
+			AvatarURL:      om.AvatarURL,
+			AccessSource:   "implicit",
+			OrgRole:        om.Role,
+		})
+	}
+
+	// Append explicit members
+	result = append(result, explicit...)
+
+	return result, nil
+}
+
+// AddWorkspaceMember adds an org member to a workspace
+func (s *OrganizationService) AddWorkspaceMember(ctx context.Context, currentUserID, wsID, targetUserID uuid.UUID, role string) (*domain.WorkspaceMember, error) {
+	orgID, err := s.orgRepo.GetWorkspaceOrgID(ctx, wsID)
+	if err != nil {
+		return nil, fmt.Errorf("workspace not found: %w", err)
+	}
+
+	// Check caller permissions
+	callerMember, err := s.orgRepo.GetMember(ctx, orgID, currentUserID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check membership: %w", err)
+	}
+	if callerMember == nil {
+		return nil, fmt.Errorf("not a member of this organization")
+	}
+
+	callerWsRole := ""
+	if callerMember.Role != domain.RoleOwner && callerMember.Role != domain.RoleAdmin {
+		callerWs, err := s.orgRepo.GetWorkspaceMember(ctx, wsID, currentUserID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check workspace membership: %w", err)
+		}
+		if callerWs != nil {
+			callerWsRole = callerWs.Role
+		}
+	}
+
+	if !domain.CanManageWorkspaceMembers(callerMember.Role, callerWsRole) {
+		return nil, fmt.Errorf("insufficient permissions to manage workspace members")
+	}
+
+	// Verify target is an org member
+	targetOrgMember, err := s.orgRepo.GetMember(ctx, orgID, targetUserID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check target membership: %w", err)
+	}
+	if targetOrgMember == nil {
+		return nil, fmt.Errorf("user is not a member of this organization")
+	}
+
+	// Don't add org owners/admins — they already have implicit access
+	if targetOrgMember.Role == domain.RoleOwner || targetOrgMember.Role == domain.RoleAdmin {
+		return nil, fmt.Errorf("org owners and admins already have implicit access to all workspaces")
+	}
+
+	if err := s.orgRepo.AddWorkspaceMember(ctx, wsID, orgID, targetUserID, role, &currentUserID); err != nil {
+		return nil, fmt.Errorf("failed to add workspace member: %w", err)
+	}
+
+	member, err := s.orgRepo.GetWorkspaceMember(ctx, wsID, targetUserID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get new member: %w", err)
+	}
+
+	logger.Infof("org: added user %s to workspace %s as %s by user %s", targetUserID, wsID, role, currentUserID)
+	return member, nil
+}
+
+// UpdateWorkspaceMemberRole updates a workspace member's role
+func (s *OrganizationService) UpdateWorkspaceMemberRole(ctx context.Context, currentUserID, wsID, targetUserID uuid.UUID, newRole string) (*domain.WorkspaceMember, error) {
+	orgID, err := s.orgRepo.GetWorkspaceOrgID(ctx, wsID)
+	if err != nil {
+		return nil, fmt.Errorf("workspace not found: %w", err)
+	}
+
+	callerMember, err := s.orgRepo.GetMember(ctx, orgID, currentUserID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check membership: %w", err)
+	}
+	if callerMember == nil {
+		return nil, fmt.Errorf("not a member of this organization")
+	}
+
+	callerWsRole := ""
+	if callerMember.Role != domain.RoleOwner && callerMember.Role != domain.RoleAdmin {
+		callerWs, err := s.orgRepo.GetWorkspaceMember(ctx, wsID, currentUserID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check workspace membership: %w", err)
+		}
+		if callerWs != nil {
+			callerWsRole = callerWs.Role
+		}
+	}
+
+	if !domain.CanManageWorkspaceMembers(callerMember.Role, callerWsRole) {
+		return nil, fmt.Errorf("insufficient permissions")
+	}
+
+	existing, err := s.orgRepo.GetWorkspaceMember(ctx, wsID, targetUserID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get workspace member: %w", err)
+	}
+	if existing == nil {
+		return nil, fmt.Errorf("user is not an explicit workspace member")
+	}
+
+	return s.orgRepo.GetWorkspaceMember(ctx, wsID, targetUserID)
+}
+
+// RemoveWorkspaceMember removes a member from a workspace
+func (s *OrganizationService) RemoveWorkspaceMember(ctx context.Context, currentUserID, wsID, targetUserID uuid.UUID) error {
+	orgID, err := s.orgRepo.GetWorkspaceOrgID(ctx, wsID)
+	if err != nil {
+		return fmt.Errorf("workspace not found: %w", err)
+	}
+
+	callerMember, err := s.orgRepo.GetMember(ctx, orgID, currentUserID)
+	if err != nil {
+		return fmt.Errorf("failed to check membership: %w", err)
+	}
+	if callerMember == nil {
+		return fmt.Errorf("not a member of this organization")
+	}
+
+	callerWsRole := ""
+	if callerMember.Role != domain.RoleOwner && callerMember.Role != domain.RoleAdmin {
+		callerWs, err := s.orgRepo.GetWorkspaceMember(ctx, wsID, currentUserID)
+		if err != nil {
+			return fmt.Errorf("failed to check workspace membership: %w", err)
+		}
+		if callerWs != nil {
+			callerWsRole = callerWs.Role
+		}
+	}
+
+	if currentUserID != targetUserID && !domain.CanManageWorkspaceMembers(callerMember.Role, callerWsRole) {
+		return fmt.Errorf("insufficient permissions")
+	}
+
+	existing, err := s.orgRepo.GetWorkspaceMember(ctx, wsID, targetUserID)
+	if err != nil {
+		return fmt.Errorf("failed to get workspace member: %w", err)
+	}
+	if existing == nil {
+		return fmt.Errorf("user is not an explicit workspace member — implicit members must be removed at the org level")
+	}
+
+	logger.Infof("org: removed user %s from workspace %s by user %s", targetUserID, wsID, currentUserID)
+	return nil
+}
+
+// ListAvailableWorkspaceMembers returns org members who can be added to a workspace
+func (s *OrganizationService) ListAvailableWorkspaceMembers(ctx context.Context, userID, wsID uuid.UUID) ([]domain.OrganizationMember, error) {
+	orgID, err := s.orgRepo.GetWorkspaceOrgID(ctx, wsID)
+	if err != nil {
+		return nil, fmt.Errorf("workspace not found: %w", err)
+	}
+
+	callerMember, err := s.orgRepo.GetMember(ctx, orgID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check membership: %w", err)
+	}
+	if callerMember == nil {
+		return nil, fmt.Errorf("not a member of this organization")
+	}
+
+	return s.orgRepo.ListAvailableWorkspaceMembers(ctx, wsID, orgID)
 }
 
 // DeleteWorkspace deletes a workspace

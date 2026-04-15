@@ -9,7 +9,32 @@ import type {
 } from '@everstack/proto/everstack/config/v1/config_service_pb'
 
 export type RateLimitConfig = RateLimitConfigJson
-export type LoadBalancerConfig = LoadBalancerConfigJson
+export type FallbackModelConfig = {
+  provider: string
+  model: string
+  maxTokens?: number
+  temperature?: number
+}
+
+export type FallbackFactorConfig = {
+  name: string
+  priority?: number
+  strategy: string // "priority" | "round_robin" | "parallel"
+  models: FallbackModelConfig[]
+  timeoutMs?: number
+  backoffMs?: number
+  maxAttempts?: number
+}
+
+export type FallbackConfig = {
+  enabled: boolean
+  default?: FallbackModelConfig
+  factors?: FallbackFactorConfig[]
+}
+
+export type LoadBalancerConfig = LoadBalancerConfigJson & {
+  fallback?: FallbackConfig
+}
 export type CacheConfig = CacheConfigJson
 export type TelemetryConfig = TelemetryConfigJson
 export type CORSConfig = CORSConfigJson

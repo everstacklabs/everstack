@@ -1,5 +1,7 @@
-import { Navigate, createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/observability/')({
-    component: () => <Navigate to="/observability/logs" replace />,
+    beforeLoad: () => {
+        throw redirect({ to: '/observability/logs', replace: true })
+    },
 })

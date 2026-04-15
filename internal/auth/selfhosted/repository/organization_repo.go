@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
-	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 )
 
 // OrganizationRepository handles database operations for organizations
@@ -224,7 +224,9 @@ func (r *OrganizationRepository) CreateWorkspace(ctx context.Context, ws *domain
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	`
 	now := time.Now()
-	ws.ID = uuid.New()
+	if ws.ID == uuid.Nil {
+		ws.ID = uuid.New()
+	}
 	ws.CreatedAt = now
 	ws.UpdatedAt = now
 
@@ -434,6 +436,91 @@ func (r *OrganizationRepository) RemoveMemberFromAll(ctx context.Context, userID
 	query := `DELETE FROM everstack.organization_members WHERE user_id = $1`
 	_, err := r.db.ExecContext(ctx, query, userID)
 	return err
+}
+
+// ========== Workspace Member Operations ==========
+
+// AddWorkspaceMember adds a user to a workspace
+func (r *OrganizationRepository) AddWorkspaceMember(ctx context.Context, wsID, orgID, userID uuid.UUID, role string, addedBy *uuid.UUID) error {
+	query := `
+		INSERT INTO everstack.workspace_members (id, workspace_id, organization_id, user_id, role, added_by, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+		ON CONFLICT (workspace_id, user_id) DO NOTHING
+	`
+	_, err := r.db.ExecContext(ctx, query, uuid.New(), wsID, orgID, userID, role, addedBy, time.Now())
+	return err
+}
+
+// GetWorkspaceMember gets a workspace member by workspace and user ID
+func (r *OrganizationRepository) GetWorkspaceMember(ctx context.Context, wsID, userID uuid.UUID) (*domain.WorkspaceMember, error) {
+	query := `
+		SELECT wm.id, wm.workspace_id, wm.organization_id, wm.user_id, wm.role,
+		       wm.added_by, wm.created_at, wm.updated_at,
+		       u.email, u.name, u.avatar_url
+		FROM everstack.workspace_members wm
+		INNER JOIN everstack.users u ON wm.user_id = u.id
+		WHERE wm.workspace_id = $1 AND wm.user_id = $2
+	`
+	var member domain.WorkspaceMember
+	if err := r.db.GetContext(ctx, &member, query, wsID, userID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	member.AccessSource = "explicit"
+	return &member, nil
+}
+
+// ListWorkspaceMembers lists all explicit members of a workspace
+func (r *OrganizationRepository) ListWorkspaceMembers(ctx context.Context, wsID uuid.UUID) ([]domain.WorkspaceMember, error) {
+	query := `
+		SELECT wm.id, wm.workspace_id, wm.organization_id, wm.user_id, wm.role,
+		       wm.added_by, wm.created_at, wm.updated_at,
+		       u.email, u.name, u.avatar_url
+		FROM everstack.workspace_members wm
+		INNER JOIN everstack.users u ON wm.user_id = u.id
+		WHERE wm.workspace_id = $1
+		ORDER BY wm.created_at
+	`
+	var members []domain.WorkspaceMember
+	if err := r.db.SelectContext(ctx, &members, query, wsID); err != nil {
+		return nil, err
+	}
+	for i := range members {
+		members[i].AccessSource = "explicit"
+	}
+	return members, nil
+}
+
+// ListAvailableWorkspaceMembers lists org members not yet in this workspace
+// and not org owners/admins (who have implicit access)
+func (r *OrganizationRepository) ListAvailableWorkspaceMembers(ctx context.Context, wsID, orgID uuid.UUID) ([]domain.OrganizationMember, error) {
+	query := `
+		SELECT om.id, om.organization_id, om.user_id, om.role, om.invited_by, om.joined_at,
+		       u.email, u.name, u.avatar_url
+		FROM everstack.organization_members om
+		INNER JOIN everstack.users u ON om.user_id = u.id
+		WHERE om.organization_id = $1
+		  AND om.role NOT IN ('owner', 'admin')
+		  AND om.user_id NOT IN (
+		    SELECT wm.user_id FROM everstack.workspace_members wm WHERE wm.workspace_id = $2
+		  )
+		ORDER BY u.email
+	`
+	var members []domain.OrganizationMember
+	if err := r.db.SelectContext(ctx, &members, query, orgID, wsID); err != nil {
+		return nil, err
+	}
+	return members, nil
+}
+
+// GetWorkspaceOrgID returns the organization ID for a workspace
+func (r *OrganizationRepository) GetWorkspaceOrgID(ctx context.Context, wsID uuid.UUID) (uuid.UUID, error) {
+	query := `SELECT organization_id FROM everstack.workspaces WHERE id = $1`
+	var orgID uuid.UUID
+	err := r.db.GetContext(ctx, &orgID, query, wsID)
+	return orgID, err
 }
 
 // ========== Helpers ==========

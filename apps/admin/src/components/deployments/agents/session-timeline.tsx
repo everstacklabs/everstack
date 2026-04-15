@@ -23,6 +23,10 @@ import {
   EyeOff,
   KeyRound,
   Workflow,
+  Check,
+  Plus,
+  Mic,
+  MicOff,
 } from 'lucide-react'
 import {
   AgentMode,
@@ -34,6 +38,10 @@ import {
 import { TurnCard, parseAttachedFiles, AttachedFilesPreview } from './turn-card'
 import { ToolCallCard, SANDBOX_TOOLS } from './tool-call-card'
 import { SpawnCard } from './spawn-card'
+import { SystemBlockRenderer } from '@/components/chat/blocks/system-block-renderer'
+import { ModelPicker } from '@/components/providers/model-picker'
+import { ContextSelector } from '@/components/home/context-selector'
+import { useSpeechToText } from '@/hooks/deployments/use-audio'
 import {
   useSessionEvents,
   useCompleteSession,
@@ -91,6 +99,7 @@ import {
   useConfiguredProviders,
   useProviderCatalog,
 } from '@/hooks/vault/use-providers'
+import { cn } from '@/lib/utils'
 
 const {
   Checkbox,
@@ -110,7 +119,162 @@ const {
   PopoverContent,
   Input,
   Label,
+  Switch,
 } = ui
+
+/**
+ * Reusable popover dropdown for the composer bar.
+ * Matches the brand styling of ContextSelector and ModelPicker.
+ */
+function ComposerDropdown({
+  label,
+  value,
+  options,
+  onChange,
+  mono,
+}: {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (value: string) => void
+  mono?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [])
+
+  const selected = options.find((o) => o.value === value)
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen(!open)}
+        className="flex items-center gap-1.5 h-7 rounded px-2 text-[11px] font-medium border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 transition-colors hover:text-white/90 hover:border-brand-main-600"
+      >
+        <span className="text-white/45 text-[11px]">{label}</span>
+        <span className={mono ? 'font-mono' : ''}>{selected?.label ?? value}</span>
+        <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="absolute bottom-full left-0 mb-1 min-w-[120px] rounded border border-brand-main-600 bg-brand-main-800 shadow-xl z-50 p-1">
+          {options.map((option) => (
+            <button
+              key={option.value}
+              onClick={() => {
+                onChange(option.value)
+                setOpen(false)
+              }}
+              className={cn(
+                'flex w-full items-center gap-2 px-2 py-1.5 rounded text-left text-xs transition-colors',
+              )}
+            >
+              {option.label}
+              {option.value === value && <Check className="size-3 shrink-0 text-brand-secondary-400 ml-auto" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Popover for file attach, image attach, and web search toggle.
+ * Replaces the three separate icon buttons in the composer.
+ */
+function ComposerToolsPopover({
+  onAttachFiles,
+  onAttachImages,
+  webSearchEnabled,
+  webSearchAvailable,
+  onToggleWebSearch,
+}: {
+  onAttachFiles: () => void
+  onAttachImages: () => void
+  webSearchEnabled: boolean
+  webSearchAvailable: boolean
+  onToggleWebSearch: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const popoverRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [])
+
+  return (
+    <div ref={popoverRef} className="relative">
+      <button
+        onClick={() => setOpen(!open)}
+        className="flex items-center justify-center h-7 w-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 text-white/50 transition-colors hover:text-white/80 hover:border-brand-main-600"
+      >
+        <Plus className="size-3.5" />
+      </button>
+      {open && (
+        <div className="absolute bottom-full left-0 mb-1 w-52 rounded border border-brand-main-600 bg-brand-main-800 shadow-xl z-50 p-1">
+          <button
+            onClick={() => {
+              onAttachFiles()
+              setOpen(false)
+            }}
+            className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded text-left text-xs text-white/60 hover:bg-brand-main-700 hover:text-white/80 transition-colors"
+          >
+            <Paperclip className="size-3.5 shrink-0" />
+            Attach files
+          </button>
+          <button
+            onClick={() => {
+              onAttachImages()
+              setOpen(false)
+            }}
+            className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded text-left text-xs text-white/60 hover:bg-brand-main-700 hover:text-white/80 transition-colors"
+          >
+            <ImageIcon className="size-3.5 shrink-0" />
+            Attach images
+          </button>
+          <div className="my-1 h-px bg-brand-main-700" />
+          <button
+            onClick={onToggleWebSearch}
+            disabled={!webSearchAvailable}
+            className={cn(
+              'flex w-full items-center justify-between px-2.5 py-2 rounded text-left text-xs transition-colors',
+              !webSearchAvailable
+                ? 'text-white/25 cursor-not-allowed'
+                : 'text-white/60 hover:bg-brand-main-700 hover:text-white/80',
+            )}
+          >
+            <span className="flex items-center gap-2.5">
+              <Globe className="size-3.5 shrink-0" />
+              Web search
+            </span>
+            <Switch
+              checked={webSearchEnabled}
+              onCheckedChange={onToggleWebSearch}
+              disabled={!webSearchAvailable}
+              className="scale-75"
+            />
+          </button>
+          {!webSearchAvailable && (
+            <p className="px-2.5 pb-1 text-[10px] text-white/20">
+              Set EVS_BRAVE_SEARCH_API_KEY to enable
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
 
 type UserInputOption = {
   label: string
@@ -365,6 +529,8 @@ interface TemplateCardData {
 interface SessionTimelineProps {
   session: AgentSession
   hideStatusBar?: boolean
+  /** Override the default model for new turns (from parent model picker) */
+  initialModel?: string
 }
 
 /** Groups spawn events by tree_id into spawn cards */
@@ -636,9 +802,8 @@ function LiveTokenCounter({
 
   return (
     <span
-      className={`text-xs font-mono tabular-nums transition-colors duration-300 ${
-        isStreaming ? 'text-blue-400' : 'text-white/30'
-      }`}
+      className={`text-xs font-mono tabular-nums transition-colors duration-300 ${isStreaming ? 'text-blue-400' : 'text-white/30'
+        }`}
     >
       {displayCount.toLocaleString()} tokens
     </span>
@@ -648,6 +813,7 @@ function LiveTokenCounter({
 export function SessionTimeline({
   session,
   hideStatusBar,
+  initialModel,
 }: SessionTimelineProps) {
   const orderedTurns = useMemo(() => {
     const sortedTurns = [...(session.turns ?? [])].sort((a, b) => {
@@ -829,6 +995,22 @@ export function SessionTimeline({
   })
   const [contextPath, setContextPath] = useState('/trooper')
   const [permissionProfile, setPermissionProfile] = useState('default')
+  const [composerContext, setComposerContext] = useState('auto')
+  const [composerModel, setComposerModel] = useState(() => {
+    // Restore from localStorage if available, otherwise use initialModel or agent model
+    if (typeof window !== 'undefined') {
+      const stored = localStorage.getItem(`chat:model:${session.id}`)
+      if (stored) return stored
+    }
+    return initialModel || agent?.model || ''
+  })
+  // Persist model selection per session
+  const handleModelChange = useCallback((newModel: string) => {
+    setComposerModel(newModel)
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(`chat:model:${session.id}`, newModel)
+    }
+  }, [session.id])
   const [repoInput, setRepoInput] = useState('')
   const [branchInput, setBranchInput] = useState('')
   const [contextEditorOpen, setContextEditorOpen] = useState(false)
@@ -844,6 +1026,7 @@ export function SessionTimeline({
   const isGitHubConnected = (gitHubInstallations?.length ?? 0) > 0
   const [inlineProviderName, setInlineProviderName] = useState('')
   const [inlineModelName, setInlineModelName] = useState('')
+  const inlineProviderUserChanged = useRef(false)
   const [inlineApiKey, setInlineApiKey] = useState('')
   const [showInlineApiKey, setShowInlineApiKey] = useState(false)
 
@@ -988,9 +1171,9 @@ export function SessionTimeline({
         }
       }
 
-      await startTurn(input, { enableWebSearch: webSearchEnabled })
+      await startTurn(input, { enableWebSearch: webSearchEnabled, modelOverride: composerModel || undefined })
     },
-    [session.id, startTurn, steerSessionMutation, subagents, webSearchEnabled],
+    [session.id, startTurn, steerSessionMutation, subagents, webSearchEnabled, composerModel],
   )
 
   const handleCopyTurn = useCallback(async (turn: AgentSessionTurn) => {
@@ -1281,11 +1464,11 @@ export function SessionTimeline({
             prev.map((f) =>
               f.file === file
                 ? {
-                    ...f,
-                    objectId: result.objectId,
-                    url: result.url,
-                    uploading: false,
-                  }
+                  ...f,
+                  objectId: result.objectId,
+                  url: result.url,
+                  uploading: false,
+                }
                 : f,
             ),
           )
@@ -1681,39 +1864,43 @@ export function SessionTimeline({
     | { kind: 'text'; content: string }
     | { kind: 'narration'; content: string }
     | {
-        kind: 'tool-call'
-        toolCallId: string
-        toolName: string
-        toolArgs?: string
-        toolResult?: string
-        toolSuccess?: boolean
-        toolDurationMs?: number
-        status: 'running' | 'done' | 'failed'
-        sandboxId?: string
-        sandboxExitCode?: number
-        sandboxDurationMs?: number
-        sandboxParentDurationMs?: number
-      }
+      kind: 'tool-call'
+      toolCallId: string
+      toolName: string
+      toolArgs?: string
+      toolResult?: string
+      toolSuccess?: boolean
+      toolDurationMs?: number
+      status: 'running' | 'done' | 'failed'
+      sandboxId?: string
+      sandboxExitCode?: number
+      sandboxDurationMs?: number
+      sandboxParentDurationMs?: number
+    }
     | {
-        kind: 'hitl-resolved'
-        inputId: string
-        question: string
-        response: string
-      }
+      kind: 'hitl-resolved'
+      inputId: string
+      question: string
+      response: string
+    }
     | {
-        kind: 'hitl-cancelled'
-        inputId: string
-        question: string
-        reason: string
-      }
+      kind: 'hitl-cancelled'
+      inputId: string
+      question: string
+      reason: string
+    }
     | {
-        kind: 'hitl-pending'
-        inputId: string
-        question: string
-        inputType: PendingUserInputRequest['inputType']
-        options: UserInputOption[]
-        allowCustomResponse: boolean
-      }
+      kind: 'hitl-pending'
+      inputId: string
+      question: string
+      inputType: PendingUserInputRequest['inputType']
+      options: UserInputOption[]
+      allowCustomResponse: boolean
+    }
+    | {
+      kind: 'system-block'
+      data: Record<string, unknown>
+    }
 
   const toolCallStarts = useMemo(() => {
     const starts = latestTurnEvents.filter(
@@ -2375,20 +2562,26 @@ export function SessionTimeline({
       ) ?? null
     )
   }, [missingProviderOptions, preferredInlineModelName])
+  // Only show the inline provider setup card when the *current* turn
+  // actually hit a provider/model error. Previously, `!hasConfiguredProvider`
+  // alone would keep the card visible even after the user switched models
+  // and the new turn succeeded — the error state was "sticky".
   const showInlineProviderSetup =
-    missingProviderOptions.length > 0 &&
-    (!hasConfiguredProvider || !!missingProviderSessionError)
+    missingProviderOptions.length > 0 && !!missingProviderSessionError
   const shouldReplaceSessionErrorWithProviderSetup =
     showInlineProviderSetup && !!missingProviderSessionError
 
+  // Set initial suggested provider/model — only once, don't override user changes
   useEffect(() => {
+    if (inlineProviderUserChanged.current) return
     if (!suggestedInlineProvider?.name) return
     if (inlineProviderName !== suggestedInlineProvider.name) {
       setInlineProviderName(suggestedInlineProvider.name)
     }
-  }, [inlineProviderName, suggestedInlineProvider?.name])
+  }, [suggestedInlineProvider?.name])
 
   useEffect(() => {
+    if (inlineProviderUserChanged.current) return
     if (!preferredInlineModelName) return
     if (!selectedInlineProvider) return
     if (
@@ -2399,7 +2592,7 @@ export function SessionTimeline({
     ) {
       setInlineModelName(preferredInlineModelName)
     }
-  }, [inlineModelName, preferredInlineModelName, selectedInlineProvider])
+  }, [preferredInlineModelName, selectedInlineProvider])
 
   // User input (ask_user) state
   const [userInputSubmitting, setUserInputSubmitting] = useState(false)
@@ -2520,9 +2713,9 @@ export function SessionTimeline({
         if (!pendingUserInput) return current
         const next = checked
           ? clampSelection(
-              [...current.filter((item) => item !== value), value],
-              pendingUserInput.maxSelections,
-            )
+            [...current.filter((item) => item !== value), value],
+            pendingUserInput.maxSelections,
+          )
           : current.filter((item) => item !== value)
         return next
       })
@@ -2685,6 +2878,12 @@ export function SessionTimeline({
             allowCustomResponse: request?.allowCustomResponse || false,
           })
         }
+      } else if (e.type === 'system_block' && e.data) {
+        flushText()
+        segments.push({
+          kind: 'system-block',
+          data: e.data as Record<string, unknown>,
+        })
       }
     }
     flushText()
@@ -2810,12 +3009,16 @@ export function SessionTimeline({
                 </Label>
                 <Select
                   value={inlineProviderName}
-                  onValueChange={setInlineProviderName}
+                  onValueChange={(val) => {
+                    inlineProviderUserChanged.current = true
+                    setInlineProviderName(val)
+                    setInlineModelName('')
+                  }}
                 >
                   <SelectTrigger className="h-11 w-full border-brand-main-600 bg-brand-main-950 text-white">
                     <SelectValue placeholder="Select provider" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="z-9999">
                     {missingProviderOptions.map((provider) => (
                       <SelectItem key={provider.name} value={provider.name}>
                         {provider.displayName || provider.name}
@@ -2837,7 +3040,7 @@ export function SessionTimeline({
                   <SelectTrigger className="h-11 w-full border-brand-main-600 bg-brand-main-950 text-white">
                     <SelectValue placeholder="Select model" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="z-[9999]">
                     {selectedInlineProviderModels.map((model) => (
                       <SelectItem key={model.name} value={model.name}>
                         {model.displayName || model.name}
@@ -2959,11 +3162,10 @@ export function SessionTimeline({
                   <button
                     type="button"
                     onClick={openActivityPanel}
-                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[10px] transition-colors ${
-                      runningActivityCount > 0
-                        ? 'border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-200'
-                        : 'border-brand-main-700/40 bg-brand-main-900/50 text-white/55 hover:border-brand-secondary-500/30 hover:text-white/75'
-                    }`}
+                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[10px] transition-colors ${runningActivityCount > 0
+                      ? 'border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-200'
+                      : 'border-brand-main-700/40 bg-brand-main-900/50 text-white/55 hover:border-brand-secondary-500/30 hover:text-white/75'
+                      }`}
                   >
                     {runningActivityCount > 0 ? (
                       <span className="inline-block h-1.5 w-1.5 rounded-full bg-brand-secondary-300 animate-pulse" />
@@ -3055,11 +3257,10 @@ export function SessionTimeline({
                   <button
                     type="button"
                     onClick={() => setBrowserViewerDismissed((d) => !d)}
-                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
-                      showBrowserPanel
-                        ? 'text-brand-secondary-300 border-brand-secondary-500/30 bg-brand-secondary-500/10'
-                        : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50'
-                    }`}
+                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${showBrowserPanel
+                      ? 'text-brand-secondary-300 border-brand-secondary-500/30 bg-brand-secondary-500/10'
+                      : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50'
+                      }`}
                   >
                     <Iconify.Icon
                       icon="simple-icons:googlechrome"
@@ -3074,11 +3275,10 @@ export function SessionTimeline({
                     onClick={() =>
                       useSidePanelStore.getState().toggleWorkflowPanel()
                     }
-                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
-                      showWorkflowPanel
-                        ? 'text-violet-300 border-violet-500/30 bg-violet-500/10'
-                        : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50'
-                    }`}
+                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${showWorkflowPanel
+                      ? 'text-violet-300 border-violet-500/30 bg-violet-500/10'
+                      : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50'
+                      }`}
                   >
                     <Workflow className="w-3 h-3" />
                     Studio
@@ -3206,13 +3406,12 @@ export function SessionTimeline({
                     {fallbackEvents.map((fe, i) => (
                       <div
                         key={`fallback-${i}`}
-                        className={`flex items-center gap-2 rounded px-3 py-2 text-xs border ${
-                          fe.type === 'fallback.succeeded'
-                            ? 'bg-green-500/10 text-green-400 border-green-500/15'
-                            : fe.type === 'fallback.failed'
-                              ? 'bg-red-500/10 text-red-400 border-red-500/15'
-                              : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/15'
-                        }`}
+                        className={`flex items-center gap-2 rounded px-3 py-2 text-xs border ${fe.type === 'fallback.succeeded'
+                          ? 'bg-green-500/10 text-green-400 border-green-500/15'
+                          : fe.type === 'fallback.failed'
+                            ? 'bg-red-500/10 text-red-400 border-red-500/15'
+                            : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/15'
+                          }`}
                       >
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                         <span>
@@ -3514,6 +3713,13 @@ export function SessionTimeline({
                           )
                         }
                       }
+                      if (seg.kind === 'system-block') {
+                        return (
+                          <div key={`seg-sysblock-${segIdx}`}>
+                            <SystemBlockRenderer data={seg.data} />
+                          </div>
+                        )
+                      }
                       return null
                     })}
 
@@ -3685,11 +3891,10 @@ export function SessionTimeline({
                                     setStructuredSelections([opt.value])
                                   }
                                   disabled={userInputSubmitting}
-                                  className={`w-full rounded-md border px-2.5 py-2 text-left transition-colors ${
-                                    selected
-                                      ? 'border-brand-secondary-400/60 bg-brand-secondary-500/15 text-white'
-                                      : 'border-brand-secondary-500/20 bg-brand-main-950/60 text-white/80 hover:border-brand-secondary-500/50 hover:bg-brand-secondary-500/10'
-                                  } disabled:opacity-50`}
+                                  className={`w-full rounded-md border px-2.5 py-2 text-left transition-colors ${selected
+                                    ? 'border-brand-secondary-400/60 bg-brand-secondary-500/15 text-white'
+                                    : 'border-brand-secondary-500/20 bg-brand-main-950/60 text-white/80 hover:border-brand-secondary-500/50 hover:bg-brand-secondary-500/10'
+                                    } disabled:opacity-50`}
                                 >
                                   <div className="text-xs font-medium leading-4">
                                     {opt.label}
@@ -3730,7 +3935,7 @@ export function SessionTimeline({
                                         opt.value,
                                       ) &&
                                       structuredSelections.length >=
-                                        pendingUserInput.maxSelections)
+                                      pendingUserInput.maxSelections)
                                   }
                                   className="mt-0.5 border-brand-secondary-500/40 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:text-brand-main-950"
                                 />
@@ -3748,33 +3953,33 @@ export function SessionTimeline({
                             ))}
                             {(pendingUserInput.minSelections > 0 ||
                               pendingUserInput.maxSelections > 0) && (
-                              <div className="pt-0.5 text-[11px] text-white/40">
-                                {pendingUserInput.minSelections > 0
-                                  ? `Choose at least ${pendingUserInput.minSelections}. `
-                                  : ''}
-                                {pendingUserInput.maxSelections > 0
-                                  ? `Up to ${pendingUserInput.maxSelections} selections.`
-                                  : ''}
-                              </div>
-                            )}
+                                <div className="pt-0.5 text-[11px] text-white/40">
+                                  {pendingUserInput.minSelections > 0
+                                    ? `Choose at least ${pendingUserInput.minSelections}. `
+                                    : ''}
+                                  {pendingUserInput.maxSelections > 0
+                                    ? `Up to ${pendingUserInput.maxSelections} selections.`
+                                    : ''}
+                                </div>
+                              )}
                           </div>
                         )}
 
                       {(pendingUserInput.inputType === 'text' ||
                         pendingUserInput.allowCustomResponse) && (
-                        <Input
-                          value={structuredCustomResponse}
-                          onChange={(event) =>
-                            setStructuredCustomResponse(event.target.value)
-                          }
-                          placeholder={
-                            pendingUserInput.placeholder ||
-                            'Type your response...'
-                          }
-                          disabled={userInputSubmitting}
-                          className="h-9 border-brand-main-700 bg-brand-main-950/70 text-sm text-white placeholder:text-white/30"
-                        />
-                      )}
+                          <Input
+                            value={structuredCustomResponse}
+                            onChange={(event) =>
+                              setStructuredCustomResponse(event.target.value)
+                            }
+                            placeholder={
+                              pendingUserInput.placeholder ||
+                              'Type your response...'
+                            }
+                            disabled={userInputSubmitting}
+                            className="h-9 border-brand-main-700 bg-brand-main-950/70 text-sm text-white placeholder:text-white/30"
+                          />
+                        )}
 
                       <div className="flex items-center justify-between gap-2 pt-0.5">
                         <div className="text-[11px] text-white/35">
@@ -3825,11 +4030,10 @@ export function SessionTimeline({
                             onMouseEnter={() =>
                               setSelectedAgentMentionIndex(index)
                             }
-                            className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors ${
-                              index === selectedAgentMentionIndex
-                                ? 'bg-brand-main-700/50'
-                                : 'hover:bg-brand-main-800/50'
-                            }`}
+                            className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors ${index === selectedAgentMentionIndex
+                              ? 'bg-brand-main-700/50'
+                              : 'hover:bg-brand-main-800/50'
+                              }`}
                           >
                             <span
                               className="h-2 w-2 shrink-0 rounded-full border border-white/20"
@@ -3872,7 +4076,7 @@ export function SessionTimeline({
                     placeholder={
                       pendingUserInput && !submittedUserInput
                         ? pendingUserInput.placeholder ||
-                          'Type your response...'
+                        'Type your response...'
                         : isStreaming
                           ? 'Type a message to queue for after this turn...'
                           : sessionDormant
@@ -3948,7 +4152,8 @@ export function SessionTimeline({
                     </div>
                   )}
                   <div className="flex items-center justify-between px-2 pb-2">
-                    <div className="flex items-center gap-0.5">
+                    <div className="flex items-center gap-1">
+                      <ContextSelector value={composerContext} onChange={setComposerContext} />
                       <input
                         ref={fileInputRef}
                         type="file"
@@ -3956,21 +4161,9 @@ export function SessionTimeline({
                         className="hidden"
                         onChange={handleFileAttach}
                       />
-                      <Button
-                        size="xs"
-                        variant="transparent"
-                        title="Attach files"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="rounded-sm text-white/35 hover:text-white/60 hover:bg-brand-main-800/50 transition-colors"
-                      >
-                        <Paperclip className="w-4 h-4" />
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="transparent"
-                        type="button"
-                        title="Attach images"
-                        onClick={() => {
+                      <ComposerToolsPopover
+                        onAttachFiles={() => fileInputRef.current?.click()}
+                        onAttachImages={() => {
                           const input = document.createElement('input')
                           input.type = 'file'
                           input.accept = 'image/*'
@@ -3978,39 +4171,12 @@ export function SessionTimeline({
                           input.onchange = (e) => handleFileAttach(e as any)
                           input.click()
                         }}
-                        className="rounded-sm text-white/35 hover:text-white/60 hover:bg-brand-main-800/50 transition-colors"
-                      >
-                        <ImageIcon className="w-4 h-4" />
-                      </Button>
-                      <Tooltip
-                        content={
-                          !webSearchAvailable
-                            ? 'Web search unavailable — set EVS_BRAVE_SEARCH_API_KEY on the server'
-                            : webSearchEnabled
-                              ? 'Web search enabled — click to disable'
-                              : 'Enable web search'
-                        }
-                        side="top"
-                      >
-                        <Button
-                          size="xs"
-                          variant="transparent"
-                          type="button"
-                          disabled={!webSearchAvailable}
-                          onClick={() => setWebSearchEnabled((v) => !v)}
-                          className={`rounded-sm transition-colors ${
-                            !webSearchAvailable
-                              ? 'text-white/25 disabled:cursor-not-allowed disabled:hover:bg-transparent'
-                              : webSearchEnabled
-                                ? 'text-blue-400 bg-blue-500/15 hover:bg-blue-500/25'
-                                : 'text-white/35 hover:text-white/60 hover:bg-brand-main-800/50'
-                          }`}
-                        >
-                          <Globe className="w-4 h-4" />
-                        </Button>
-                      </Tooltip>
+                        webSearchEnabled={webSearchEnabled}
+                        webSearchAvailable={webSearchAvailable}
+                        onToggleWebSearch={() => setWebSearchEnabled((v) => !v)}
+                      />
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       {isStreaming && (
                         <Button
                           size="xs"
@@ -4035,15 +4201,20 @@ export function SessionTimeline({
                           for newline
                         </span>
                       )}
-                      {userInput.trim() && (
+                      <ModelPicker
+                        value={composerModel}
+                        onChange={handleModelChange}
+                        variant="compact"
+                      />
+                      {(
                         <Button
                           size="xs"
-                          variant="default"
+                          variant={!userInput.trim().length ? "ghost" : "default"}
                           type="button"
                           onClick={handleSend}
                           disabled={
                             (isStreaming && queuedMessage !== null) ||
-                            userInputSubmitting
+                            userInputSubmitting && !userInput.trim().length
                           }
                           title={
                             isHitlMode
@@ -4052,10 +4223,10 @@ export function SessionTimeline({
                                 ? 'Queue message for after this turn'
                                 : undefined
                           }
-                          className={
+                          className={cn(
                             isHitlMode
                               ? 'bg-brand-secondary-500/20 hover:bg-brand-secondary-500/30 text-brand-secondary-400 border-brand-secondary-500/30'
-                              : undefined
+                              : undefined)
                           }
                         >
                           {userInputSubmitting ? (
@@ -4071,56 +4242,33 @@ export function SessionTimeline({
                 <div className="mt-2 px-1">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-700/70 bg-brand-main-900/55 px-2 py-1 text-white/70">
+                      <span className="inline-flex items-center gap-1.5 h-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 px-2 text-[11px] text-white/70">
                         <Box className="w-3 h-3 text-white/50" />
                         Local
                       </span>
-                      <Select
+                      <ComposerDropdown
+                        label="Path"
                         value={contextPath}
-                        onValueChange={setContextPath}
-                      >
-                        <SelectTrigger
-                          size="sm"
-                          className="h-7 w-auto min-w-0 gap-1 border-brand-main-700/70 bg-brand-main-900/55 text-[11px] font-mono text-white/75 px-2"
-                        >
-                          <span className="text-white/45 text-[11px] mr-0.5">
-                            Path
-                          </span>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {contextPathOptions.map((path) => (
-                            <SelectItem key={path} value={path}>
-                              {path}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Select
+                        options={contextPathOptions.map((p) => ({ value: p, label: p }))}
+                        onChange={setContextPath}
+                        mono
+                      />
+                      <ComposerDropdown
+                        label="Permissions"
                         value={permissionProfile}
-                        onValueChange={setPermissionProfile}
-                      >
-                        <SelectTrigger
-                          size="sm"
-                          className="h-7 w-auto min-w-0 gap-1 border-brand-main-700/70 bg-brand-main-900/55 text-[11px] text-white/75 px-2"
-                        >
-                          <span className="text-white/45 text-[11px] mr-0.5">
-                            Permissions
-                          </span>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="default">Default</SelectItem>
-                          <SelectItem value="read_only">Read only</SelectItem>
-                          <SelectItem value="elevated">Elevated</SelectItem>
-                        </SelectContent>
-                      </Select>
+                        options={[
+                          { value: 'default', label: 'Default' },
+                          { value: 'read_only', label: 'Read only' },
+                          { value: 'elevated', label: 'Elevated' },
+                        ]}
+                        onChange={setPermissionProfile}
+                      />
                     </div>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => setContextEditorOpen((v) => !v)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-700/70 bg-brand-main-900/55 px-2 py-1 text-white/70 hover:text-white/90 hover:border-brand-main-600 transition-colors"
+                        className="inline-flex items-center gap-1.5 h-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 px-2 text-[11px] text-white/70 hover:text-white/90 hover:border-brand-main-600 transition-colors"
                       >
                         <GitBranch className="w-3 h-3 text-white/50" />
                         <span className="font-mono text-[11px]">
@@ -4202,8 +4350,8 @@ export function SessionTimeline({
                             Branch
                           </span>
                           {gitInstallationId > 0 &&
-                          parsedRepo &&
-                          gitHubBranches.length > 0 ? (
+                            parsedRepo &&
+                            gitHubBranches.length > 0 ? (
                             <Select
                               value={branchInput || '__default__'}
                               onValueChange={(value) =>
@@ -4271,11 +4419,11 @@ export function SessionTimeline({
                         </Button>
                       </div>
                     ))}
-                  <div className="mt-1.5 text-[10px] text-white/35">
+                  {/* <div className="mt-1.5 text-[10px] text-white/35">
                     {sessionRepoContext.repo
                       ? `Using repo ${sessionRepoContext.repo} at ${contextPath}.`
                       : `Using ${contextPath}.`}
-                  </div>
+                  </div> */}
                 </div>
               </div>
             </div>
@@ -4348,11 +4496,10 @@ export function SessionTimeline({
                         key={tab.key}
                         type="button"
                         onClick={() => setActivityPanelTab(tab.key)}
-                        className={`relative inline-flex items-center gap-2 rounded px-3 py-1 text-[11px] transition-colors ${
-                          activityPanelTab === tab.key
-                            ? 'border border-brand-secondary-500/30 bg-brand-secondary-600/20 text-brand-secondary-300'
-                            : 'text-brand-secondary-100 hover:text-white'
-                        }`}
+                        className={`relative inline-flex items-center gap-2 rounded px-3 py-1 text-[11px] transition-colors ${activityPanelTab === tab.key
+                          ? 'border border-brand-secondary-500/30 bg-brand-secondary-600/20 text-brand-secondary-300'
+                          : 'text-brand-secondary-100 hover:text-white'
+                          }`}
                       >
                         <span>{tab.label}</span>
                         <span className="rounded bg-black/20 px-1.5 py-0.5 text-[10px] text-white/35">
@@ -4375,13 +4522,12 @@ export function SessionTimeline({
                               className="flex items-center gap-2.5 rounded-md border border-brand-main-800/30 bg-brand-main-900/35 px-3 py-2"
                             >
                               <span
-                                className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  spawn.status === 'running'
-                                    ? 'bg-blue-400 animate-pulse'
-                                    : spawn.status === 'failed'
-                                      ? 'bg-red-400'
-                                      : 'bg-emerald-400/60'
-                                }`}
+                                className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${spawn.status === 'running'
+                                  ? 'bg-blue-400 animate-pulse'
+                                  : spawn.status === 'failed'
+                                    ? 'bg-red-400'
+                                    : 'bg-emerald-400/60'
+                                  }`}
                               />
                               <span className="flex-1 truncate text-[11px] text-white/55">
                                 {spawn.task ?? 'Sub-agent'}
@@ -4451,13 +4597,12 @@ export function SessionTimeline({
                                       className="flex w-full items-center gap-2.5 rounded-md border border-brand-main-800/30 bg-brand-main-900/35 px-3 py-2 text-left"
                                     >
                                       <span
-                                        className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
-                                          group.running > 0
-                                            ? 'bg-blue-400 animate-pulse'
-                                            : group.failed > 0
-                                              ? 'bg-red-400'
-                                              : 'bg-emerald-400/60'
-                                        }`}
+                                        className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${group.running > 0
+                                          ? 'bg-blue-400 animate-pulse'
+                                          : group.failed > 0
+                                            ? 'bg-red-400'
+                                            : 'bg-emerald-400/60'
+                                          }`}
                                       />
                                       <span className="flex-1 truncate font-mono text-[11px] text-white/55">
                                         {name}
@@ -4477,13 +4622,12 @@ export function SessionTimeline({
                                             className="flex items-center gap-2 text-[10px] text-white/28"
                                           >
                                             <span
-                                              className={`inline-block w-1 h-1 rounded-full shrink-0 ${
-                                                t.status === 'running'
-                                                  ? 'bg-blue-400 animate-pulse'
-                                                  : t.status === 'failed'
-                                                    ? 'bg-red-400'
-                                                    : 'bg-emerald-400/50'
-                                              }`}
+                                              className={`inline-block w-1 h-1 rounded-full shrink-0 ${t.status === 'running'
+                                                ? 'bg-blue-400 animate-pulse'
+                                                : t.status === 'failed'
+                                                  ? 'bg-red-400'
+                                                  : 'bg-emerald-400/50'
+                                                }`}
                                             />
                                             <span>#{i + 1}</span>
                                             {t.turnNumber != null && (

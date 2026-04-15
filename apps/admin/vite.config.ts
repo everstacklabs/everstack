@@ -17,7 +17,8 @@ export default defineConfig(({ mode }) => {
   const allowedHosts = env.VITE_ALLOWED_HOSTS
     ? env.VITE_ALLOWED_HOSTS.split(',').map((host) => host.trim()).filter(Boolean)
     : true
-
+  const hmrHost = env.VITE_HMR_HOST || 'localhost'
+  const hmrPort = parseInt(env.VITE_HMR_PORT || env.PORT || '3000')
   return {
     plugins: [
       tanstackRouter({ autoCodeSplitting: true }),
@@ -33,12 +34,19 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
+      port: parseInt(env.PORT || '3000'),
       strictPort: true,
       // Allow requests from the Go server proxy
       cors: true,
       // Dynamic tenant subdomains (e.g. *.127.0.0.1.sslip.io) should work in local dev
       // without manually updating this file. Set VITE_ALLOWED_HOSTS to tighten the list.
       allowedHosts,
+      hmr: {
+        host: hmrHost,
+        port: hmrPort,
+        clientPort: hmrPort,
+        protocol: 'ws',
+      },
       proxy: {
         // Auth service (ConnectRPC) - instance connect flow
         '/everstack.auth.v1.AuthService': {

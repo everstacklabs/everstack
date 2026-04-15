@@ -98,3 +98,39 @@ func CanManageWorkspaces(role string) bool {
 func CanDeleteOrganization(role string) bool {
 	return role == RoleOwner
 }
+
+// ========== Workspace Member Types ==========
+
+// Workspace member role constants (no owner — ownership is at org level)
+const (
+	WsRoleAdmin  = "admin"
+	WsRoleMember = "member"
+	WsRoleViewer = "viewer"
+)
+
+// WorkspaceMember represents a user's membership in a workspace
+type WorkspaceMember struct {
+	ID             uuid.UUID  `json:"id" db:"id"`
+	WorkspaceID    uuid.UUID  `json:"workspace_id" db:"workspace_id"`
+	OrganizationID uuid.UUID  `json:"organization_id" db:"organization_id"`
+	UserID         uuid.UUID  `json:"user_id" db:"user_id"`
+	Role           string     `json:"role" db:"role"`
+	AddedBy        *uuid.UUID `json:"added_by,omitempty" db:"added_by"`
+	CreatedAt      time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at" db:"updated_at"`
+
+	// User info (populated via join)
+	Email     string  `json:"email" db:"email"`
+	Name      *string `json:"name,omitempty" db:"name"`
+	AvatarURL *string `json:"avatar_url,omitempty" db:"avatar_url"`
+
+	// "explicit" (in workspace_members table) or "implicit" (org owner/admin)
+	AccessSource string `json:"access_source" db:"-"`
+	// Org-level role (populated for implicit members)
+	OrgRole string `json:"org_role,omitempty" db:"-"`
+}
+
+// CanManageWorkspaceMembers checks if a user can manage workspace members
+func CanManageWorkspaceMembers(orgRole, wsRole string) bool {
+	return orgRole == RoleOwner || orgRole == RoleAdmin || wsRole == WsRoleAdmin
+}

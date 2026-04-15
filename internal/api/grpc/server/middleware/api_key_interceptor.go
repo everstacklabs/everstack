@@ -211,13 +211,19 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		return nil
 	}
 
-	// Reject Bearer tokens for non-CreateApiKey procedures
-	if hasAuthBearer(hdr) {
+	// Reject Bearer tokens for non-CreateApiKey procedures — except CLIService
+	// which uses JWT tokens from the device authorization flow
+	if hasAuthBearer(hdr) && !strings.Contains(proc, "CLIService") {
 		return i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
 			mferrors.CreateEverstackError(nil, "Invalid authorization token; use "+common.EverstackApiKey, ""),
 			correlationID,
 		)
+	}
+
+	// CLIService with Bearer token — let it through, the handler validates the JWT
+	if hasAuthBearer(hdr) && strings.Contains(proc, "CLIService") {
+		return nil
 	}
 
 	// Allow same-origin requests without API key

@@ -488,6 +488,13 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 					var exists bool
 					_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_definitions WHERE id = $1)`, cmd.ID)
 					if exists {
+						// Row exists in DB. Add a brief settle delay so the
+						// query bus handler (which reads from the same table)
+						// sees the row on the first attempt.
+						select {
+						case <-provCtx.Done():
+						case <-time.After(1 * time.Second):
+						}
 						break
 					}
 					select {
@@ -2254,12 +2261,18 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		sampling.TopP = topP
 	}
 
-	// Build loop input
+	// Build loop input — allow per-turn model override from the client
+	turnModel := agent.Model
+	if override := req.Header().Get("X-Model-Override"); override != "" {
+		logger.WithFields("agent_model", agent.Model, "override_model", override).
+			Info("agents: applying model override for turn")
+		turnModel = override
+	}
 	loopInput := &agentrt.LoopInput{
 		TenantID:           tenantID,
 		AgentID:            agent.ID,
 		SessionID:          swt.Session.ID,
-		Model:              agent.Model,
+		Model:              turnModel,
 		SystemPrompt:       agent.SystemPrompt.String,
 		Tools:              agent.Tools,
 		Sampling:           sampling,
@@ -2936,6 +2949,25 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		// Phase 2: wire fork manager emitter
 		if forkManager != nil {
 			forkManager.SetEmitter(emitter)
+		}
+
+		// Register platform tools (chat-first UI: agent CRUD via platform meta-agent)
+		{
+			platformCtx := &agenttools.PlatformToolContext{
+				CommandBus: sys.CommandBus,
+				QueryBus:   sys.QueryBus,
+				TenantID:   tenantID,
+				UserID:     s.resolveUserID(ctx),
+				Emitter:    emitter,
+				SessionID:  swt.Session.ID,
+			}
+			for _, h := range agenttools.NewPlatformHandlers(platformCtx) {
+				if !isRuntimeToolEnabled(h.Name()) {
+					continue
+				}
+				interceptor.RegisterHandler(h)
+				loopInput.Tools = appendUnique(loopInput.Tools, h.Name())
+			}
 		}
 
 		// Register ask_user handler — channels are now wired by PrepareSession

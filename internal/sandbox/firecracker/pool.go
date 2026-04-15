@@ -65,6 +65,14 @@ func NewVMPool(cfg FirecrackerConfig) *VMPool {
 }
 
 // Acquire returns a VM from the pool (warm) or creates a new one (cold).
+//
+// Warm pool VMs are pre-booted with the default resource config (VM.VCPUs / VM.MemoryMB).
+// When the requested InstanceConfig specifies different CPU or memory, the warm pool is
+// bypassed and a cold VM is created with the exact requested resources. This ensures
+// user-selected resource tiers (via sandbox templates) get the correct sizing.
+//
+// Future optimization: tiered warm pools keyed by (vcpu, memory) for instant acquisition
+// of popular non-default sizes.
 func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.InstanceConfig) (*MicroVM, error) {
 	p.mu.Lock()
 
@@ -75,8 +83,14 @@ func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.Instance
 		return nil, fmt.Errorf("VM pool exhausted (%d total VMs)", p.config.Pool.MaxTotal)
 	}
 
-	// Try warm VM first
-	if len(p.warm) > 0 {
+	// Determine if requested resources match the pool's default VM size.
+	// Warm VMs are booted with config.VM defaults; if the request asks for
+	// different CPU/memory, we must cold-start to get the right size.
+	needsCustomSize := (config.CPULimit > 0 && int(config.CPULimit) != p.config.VM.VCPUs) ||
+		(config.MemoryMB > 0 && config.MemoryMB != p.config.VM.MemoryMB)
+
+	// Try warm VM first (only if default size matches)
+	if !needsCustomSize && len(p.warm) > 0 {
 		vm := p.warm[len(p.warm)-1]
 		p.warm = p.warm[:len(p.warm)-1]
 		p.active++
@@ -91,7 +105,7 @@ func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.Instance
 	p.active++
 	p.mu.Unlock()
 
-	// Cold start: create a new VM
+	// Cold start: create a new VM with exact requested resources
 	vm, err := CreateVM(p.config, id, config)
 	if err != nil {
 		p.mu.Lock()
@@ -100,7 +114,12 @@ func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.Instance
 		return nil, err
 	}
 
-	logger.WithFields("sandbox_id", id).Debug("vm_pool: cold started VM")
+	if needsCustomSize {
+		logger.WithFields("sandbox_id", id, "vcpus", vm.VCPUs, "memory_mb", vm.MemoryMB).
+			Debug("vm_pool: cold started VM with custom resources")
+	} else {
+		logger.WithFields("sandbox_id", id).Debug("vm_pool: cold started VM (pool empty)")
+	}
 	return vm, nil
 }
 

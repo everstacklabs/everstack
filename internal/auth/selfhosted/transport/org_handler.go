@@ -528,26 +528,177 @@ func protoEnvToDomain(env orgv1.WorkspaceEnvironment) string {
 	}
 }
 
-// ========== Workspace Member Management (self-hosted: unimplemented) ==========
+// ========== Workspace Member Management ==========
 
 func (h *OrgHandler) ListWorkspaceMembers(ctx context.Context, req *connect.Request[orgv1.ListWorkspaceMembersRequest]) (*connect.Response[orgv1.ListWorkspaceMembersResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("workspace member management is not available in self-hosted mode"))
+	userID, err := h.getUserID(ctx, req.Header())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, err)
+	}
+
+	wsID, err := uuid.Parse(req.Msg.WorkspaceId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid workspace ID"))
+	}
+
+	members, err := h.orgSvc.ListWorkspaceMembers(ctx, userID, wsID)
+	if err != nil {
+	}
+
+	protoMembers := make([]*orgv1.WorkspaceMember, 0, len(members))
+	for _, m := range members {
+		protoMembers = append(protoMembers, domainWsMemberToProto(&m))
+	}
+
+	return connect.NewResponse(&orgv1.ListWorkspaceMembersResponse{
+		Members: protoMembers,
+	}), nil
 }
 
 func (h *OrgHandler) AddWorkspaceMember(ctx context.Context, req *connect.Request[orgv1.AddWorkspaceMemberRequest]) (*connect.Response[orgv1.AddWorkspaceMemberResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("workspace member management is not available in self-hosted mode"))
+	userID, err := h.getUserID(ctx, req.Header())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, err)
+	}
+
+	wsID, err := uuid.Parse(req.Msg.WorkspaceId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid workspace ID"))
+	}
+
+	targetUserID, err := uuid.Parse(req.Msg.UserId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid user ID"))
+	}
+
+	role := protoWsRoleToDomain(req.Msg.Role)
+
+	member, err := h.orgSvc.AddWorkspaceMember(ctx, userID, wsID, targetUserID, role)
+	if err != nil {
+	}
+
+	return connect.NewResponse(&orgv1.AddWorkspaceMemberResponse{
+		Member: domainWsMemberToProto(member),
+	}), nil
 }
 
 func (h *OrgHandler) UpdateWorkspaceMemberRole(ctx context.Context, req *connect.Request[orgv1.UpdateWorkspaceMemberRoleRequest]) (*connect.Response[orgv1.UpdateWorkspaceMemberRoleResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("workspace member management is not available in self-hosted mode"))
+	userID, err := h.getUserID(ctx, req.Header())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, err)
+	}
+
+	wsID, err := uuid.Parse(req.Msg.WorkspaceId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid workspace ID"))
+	}
+
+	targetUserID, err := uuid.Parse(req.Msg.UserId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid user ID"))
+	}
+
+	newRole := protoWsRoleToDomain(req.Msg.Role)
+
+	member, err := h.orgSvc.UpdateWorkspaceMemberRole(ctx, userID, wsID, targetUserID, newRole)
+	if err != nil {
+	}
+
+	return connect.NewResponse(&orgv1.UpdateWorkspaceMemberRoleResponse{
+		Member: domainWsMemberToProto(member),
+	}), nil
 }
 
 func (h *OrgHandler) RemoveWorkspaceMember(ctx context.Context, req *connect.Request[orgv1.RemoveWorkspaceMemberRequest]) (*connect.Response[orgv1.RemoveWorkspaceMemberResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("workspace member management is not available in self-hosted mode"))
+	userID, err := h.getUserID(ctx, req.Header())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, err)
+	}
+
+	wsID, err := uuid.Parse(req.Msg.WorkspaceId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid workspace ID"))
+	}
+
+	targetUserID, err := uuid.Parse(req.Msg.UserId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid user ID"))
+	}
+
+	if err := h.orgSvc.RemoveWorkspaceMember(ctx, userID, wsID, targetUserID); err != nil {
+	}
+
+	return connect.NewResponse(&orgv1.RemoveWorkspaceMemberResponse{
+		Success: true,
+	}), nil
 }
 
 func (h *OrgHandler) ListAvailableWorkspaceMembers(ctx context.Context, req *connect.Request[orgv1.ListAvailableWorkspaceMembersRequest]) (*connect.Response[orgv1.ListAvailableWorkspaceMembersResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("workspace member management is not available in self-hosted mode"))
+	userID, err := h.getUserID(ctx, req.Header())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, err)
+	}
+
+	wsID, err := uuid.Parse(req.Msg.WorkspaceId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid workspace ID"))
+	}
+
+	members, err := h.orgSvc.ListAvailableWorkspaceMembers(ctx, userID, wsID)
+	if err != nil {
+	}
+
+	protoMembers := make([]*orgv1.OrganizationMember, 0, len(members))
+	for _, m := range members {
+		protoMembers = append(protoMembers, domainMemberToProto(&m))
+	}
+
+	return connect.NewResponse(&orgv1.ListAvailableWorkspaceMembersResponse{
+		Members: protoMembers,
+	}), nil
+}
+
+func domainWsMemberToProto(m *domain.WorkspaceMember) *orgv1.WorkspaceMember {
+	return &orgv1.WorkspaceMember{
+		Id:           m.ID.String(),
+		WorkspaceId:  m.WorkspaceID.String(),
+		UserId:       m.UserID.String(),
+		Role:         wsRoleToProto(m.Role),
+		CreatedAt:    timestamppb.New(m.CreatedAt),
+		Email:        m.Email,
+		Name:         m.Name,
+		AvatarUrl:    m.AvatarURL,
+		AccessSource: m.AccessSource,
+		OrgRole:      roleToProto(m.OrgRole),
+	}
+}
+
+func wsRoleToProto(role string) orgv1.WorkspaceMemberRole {
+	switch role {
+	case "admin":
+		return orgv1.WorkspaceMemberRole_WORKSPACE_MEMBER_ROLE_ADMIN
+	case "member":
+		return orgv1.WorkspaceMemberRole_WORKSPACE_MEMBER_ROLE_MEMBER
+	case "viewer":
+		return orgv1.WorkspaceMemberRole_WORKSPACE_MEMBER_ROLE_VIEWER
+	case "owner":
+		return orgv1.WorkspaceMemberRole_WORKSPACE_MEMBER_ROLE_ADMIN
+	default:
+		return orgv1.WorkspaceMemberRole_WORKSPACE_MEMBER_ROLE_UNSPECIFIED
+	}
+}
+
+func protoWsRoleToDomain(role orgv1.WorkspaceMemberRole) string {
+	switch role {
+	case orgv1.WorkspaceMemberRole_WORKSPACE_MEMBER_ROLE_ADMIN:
+		return domain.WsRoleAdmin
+	case orgv1.WorkspaceMemberRole_WORKSPACE_MEMBER_ROLE_MEMBER:
+		return domain.WsRoleMember
+	case orgv1.WorkspaceMemberRole_WORKSPACE_MEMBER_ROLE_VIEWER:
+		return domain.WsRoleViewer
+	default:
+		return domain.WsRoleMember
+	}
 }
 
 // NewOrgConnectHandler creates an http.Handler for the OrganizationService

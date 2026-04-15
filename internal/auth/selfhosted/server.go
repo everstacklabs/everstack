@@ -96,7 +96,7 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 	selfHostedHandler := transport.NewSelfHostedAuthHandler(internalCfg, selfHostedSvc, seatLimit)
 
 	// Create organization service
-	orgSvc := service.NewOrganizationService(orgRepo)
+	orgSvc := service.NewOrganizationService(orgRepo, authConfigRepo)
 	orgHandler := transport.NewOrgHandler(internalCfg, selfHostedSvc.AuthService, orgSvc)
 
 	logger.Info("auth: server created in SELF-HOSTED mode")

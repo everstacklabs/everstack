@@ -116,16 +116,9 @@ gateway:
         - provider: anthropic
           model:
             - claude-3-5-haiku-20241022
-            - claude-3-5-sonnet-20241022
-            - claude-3-opus-20240229
-            - claude-haiku-4-5-20251001
-            - claude-sonnet-4-5-20250929
-            - claude-opus-4-5-20251101
-            - claude-opus-4-1-20250805
-          api_key: ""
+          api_key: ${ANTHROPIC_API_KEY}
           base_url: https://api.anthropic.com/v1
           max_tokens: 4096
-          default_alias: claude-opus-4-5-20251101
         - provider: cohere
           model:
             - command-a-03-2025
