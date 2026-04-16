@@ -109,7 +109,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'JavaScript/TypeScript runtime',
     icon: 'simple-icons:nodedotjs',
     iconColor: '#5FA04E',
-    image: 'everstacklabs/sandbox:base',
+    image: 'ghcr.io/everstacklabs/sandbox:base',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -124,7 +124,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Secure TypeScript runtime',
     icon: 'simple-icons:deno',
     iconColor: '#70FFAF',
-    image: 'everstacklabs/sandbox:base',
+    image: 'ghcr.io/everstacklabs/sandbox:base',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -139,7 +139,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Python 3 with pip',
     icon: 'simple-icons:python',
     iconColor: '#3776AB',
-    image: 'everstacklabs/sandbox:base',
+    image: 'ghcr.io/everstacklabs/sandbox:base',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -154,7 +154,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Rust with cargo',
     icon: 'simple-icons:rust',
     iconColor: '#DEA584',
-    image: 'everstacklabs/sandbox:base',
+    image: 'ghcr.io/everstacklabs/sandbox:base',
     cpuLimit: 2,
     memoryMb: 1024,
     diskMb: 2048,
@@ -169,7 +169,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Go with modules',
     icon: 'simple-icons:go',
     iconColor: '#00ADD8',
-    image: 'everstacklabs/sandbox:base',
+    image: 'ghcr.io/everstacklabs/sandbox:base',
     cpuLimit: 2,
     memoryMb: 1024,
     diskMb: 2048,
@@ -184,7 +184,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'General-purpose Linux',
     icon: 'simple-icons:ubuntu',
     iconColor: '#E95420',
-    image: 'everstacklabs/sandbox:base',
+    image: 'ghcr.io/everstacklabs/sandbox:base',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -1388,7 +1388,7 @@ export function AgentFormDialog({
             ? (config.sandbox as Record<string, any>)
             : {}
 
-        const persistentImage = 'everstacklabs/sandbox:base'
+        const persistentImage = 'ghcr.io/everstacklabs/sandbox:base'
         config.sandbox = {
           ...existingSandboxConfig,
           enabled: true,
@@ -1492,7 +1492,7 @@ export function AgentFormDialog({
             updateParams.sandboxConfig = {
               image:
                 lifecycleMode === AgentLifecycleMode.PERSISTENT
-                  ? 'everstacklabs/sandbox:base'
+                  ? 'ghcr.io/everstacklabs/sandbox:base'
                   : sandboxImage || undefined,
               cpuLimit: sandboxCpuLimit,
               memoryMb: sandboxMemoryMb,

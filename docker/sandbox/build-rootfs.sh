@@ -5,7 +5,7 @@
 #   ./build-rootfs.sh [image_tag] [output_dir]
 #
 # Defaults:
-#   image_tag  = everstack/sandbox:base
+#   image_tag  = ghcr.io/everstacklabs/sandbox:base
 #   output_dir = ./rootfs
 #
 # This script:
@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-IMAGE_TAG="${1:-everstack/sandbox:base}"
+IMAGE_TAG="${1:-ghcr.io/everstacklabs/sandbox:base}"
 OUTPUT_DIR="${2:-./rootfs}"
 ROOTFS_SIZE_MB=2048
 AGENT_BINARY="../../cmd/sandbox-agent/sandbox-agent"
