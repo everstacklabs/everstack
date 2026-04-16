@@ -41,7 +41,8 @@ RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
 
 # Ruby
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ruby-full \
+    ruby \
+    ruby-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Go (latest stable)
