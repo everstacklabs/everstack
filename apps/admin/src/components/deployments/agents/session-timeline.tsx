@@ -25,8 +25,6 @@ import {
   Workflow,
   Check,
   Plus,
-  Mic,
-  MicOff,
 } from 'lucide-react'
 import {
   AgentMode,
@@ -41,7 +39,7 @@ import { SpawnCard } from './spawn-card'
 import { SystemBlockRenderer } from '@/components/chat/blocks/system-block-renderer'
 import { ModelPicker } from '@/components/providers/model-picker'
 import { ContextSelector } from '@/components/home/context-selector'
-import { useSpeechToText } from '@/hooks/deployments/use-audio'
+// import { useSpeechToText } from '@/hooks/deployments/use-audio'
 import {
   useSessionEvents,
   useCompleteSession,
@@ -113,7 +111,6 @@ const {
   SelectValue,
   SelectContent,
   SelectItem,
-  Tooltip,
   Popover,
   PopoverTrigger,
   PopoverContent,

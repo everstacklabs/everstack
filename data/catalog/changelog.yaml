@@ -1,0 +1,183 @@
+versions:
+  - version: "2.2.0"
+    date: "2026-02-14"
+    description: "Expand Cohere catalog with Command R family, Command A Vision/Translate, Embed v4, and Rerank v3.5"
+    changes:
+      new_models:
+        - provider: cohere
+          model: command-a-vision-07-2025
+          display_name: "Command A Vision"
+        - provider: cohere
+          model: command-a-translate-08-2025
+          display_name: "Command A Translate"
+        - provider: cohere
+          model: command-r-plus-08-2024
+          display_name: "Command R+"
+        - provider: cohere
+          model: command-r-08-2024
+          display_name: "Command R"
+        - provider: cohere
+          model: command-r7b-12-2024
+          display_name: "Command R 7B"
+        - provider: cohere
+          model: embed-v4.0
+          display_name: "Embed v4"
+        - provider: cohere
+          model: embed-english-light-v3.0
+          display_name: "Embed English Light v3"
+        - provider: cohere
+          model: embed-multilingual-light-v3.0
+          display_name: "Embed Multilingual Light v3"
+        - provider: cohere
+          model: rerank-v3.5
+          display_name: "Rerank v3.5"
+      new_providers: []
+      updated_models:
+        - provider: cohere
+          model: command-a-03-2025
+          description: "Fixed pricing, context window (256K), added function_calling"
+        - provider: cohere
+          model: command-a-reasoning-08-2025
+          description: "Fixed pricing, context window (256K), max output (32K), added reasoning capability"
+      deprecated_models:
+        - provider: cohere
+          model: command-light
+          description: "Deprecated by Cohere as of September 2025"
+      pricing_changes: []
+
+  - version: "2.1.0"
+    date: "2026-02-13"
+    description: "Add latest OpenAI models (GPT-4.1, o-series, Codex) and Anthropic models (Opus 4.6, Opus 4.5, Sonnet 4.5, Haiku 4.5)"
+    changes:
+      new_models:
+        - provider: openai
+          model: gpt-4.1
+          display_name: "GPT-4.1"
+        - provider: openai
+          model: gpt-4.1-mini
+          display_name: "GPT-4.1 Mini"
+        - provider: openai
+          model: gpt-4.1-nano
+          display_name: "GPT-4.1 Nano"
+        - provider: openai
+          model: o3
+          display_name: "o3"
+        - provider: openai
+          model: o4-mini
+          display_name: "o4-mini"
+        - provider: openai
+          model: o3-mini
+          display_name: "o3-mini"
+        - provider: openai
+          model: o1
+          display_name: "o1"
+        - provider: openai
+          model: gpt-5.3-codex
+          display_name: "GPT-5.3 Codex"
+        - provider: openai
+          model: gpt-5.3-codex-spark
+          display_name: "GPT-5.3 Codex Spark"
+        - provider: openai
+          model: gpt-5.2-codex
+          display_name: "GPT-5.2 Codex"
+        - provider: openai
+          model: gpt-5.1-codex
+          display_name: "GPT-5.1 Codex"
+        - provider: openai
+          model: gpt-5.1-codex-max
+          display_name: "GPT-5.1 Codex Max"
+        - provider: openai
+          model: gpt-5.1-codex-mini
+          display_name: "GPT-5.1 Codex Mini"
+        - provider: openai
+          model: gpt-5-codex
+          display_name: "GPT-5 Codex"
+        - provider: anthropic
+          model: claude-opus-4-6
+          display_name: "Claude Opus 4.6"
+        - provider: anthropic
+          model: claude-opus-4-5-20251101
+          display_name: "Claude Opus 4.5"
+        - provider: anthropic
+          model: claude-sonnet-4-5-20250929
+          display_name: "Claude Sonnet 4.5"
+        - provider: anthropic
+          model: claude-haiku-4-5-20251001
+          display_name: "Claude Haiku 4.5"
+      new_providers: []
+      updated_models: []
+      deprecated_models: []
+      pricing_changes: []
+
+  - version: "2.0.0"
+    date: "2025-12-26"
+    description: "Major restructure: hierarchical directory structure with individual model files"
+    changes:
+      breaking:
+        - Migrated from flat files (models.yaml, providers.yaml) to hierarchical structure
+        - Each provider now has its own directory under providers/
+        - Each model has its own YAML file under providers/{name}/models/
+        - Added manifest.yaml for remote sync
+        - Added per-provider categories.yaml and templates.yaml
+      new_features:
+        - Atomic model updates (one file per model)
+        - Better git history isolation
+        - Easier community contributions
+        - Manifest-based remote sync for efficiency
+      backward_compatibility:
+        - Legacy flat files still supported as fallback
+        - Loader automatically detects and uses appropriate format
+
+  - version: "1.0.2"
+    date: "2024-01-15"
+    description: "Added mistral models"
+    changes:
+      new_models:
+        - provider: mistral
+          model: magistral-small-2509
+          display_name: "Magistral Small 1.2"
+        - provider: mistral
+          model: voxtral-small-2507
+          display_name: "Voxtral Small" # capabilities: ["chat", "function_calling", "vision"]
+        - provider: cohere
+          model: command-a-reasoning-08-2025
+          display_name: "command-a-reasoning-08-2025"
+        - provider: cohere
+          model: command-a-03-2025
+          display_name: "command-a-03-2025"
+        - provider: anthropic
+          model: claude-sonnet-4-20250514
+          display_name: "Claude Sonnet 4"
+      new_providers:
+        - name: mistral
+          base_url: https://api.mistral.ai/v1
+          models:
+            - name: magistral-small-2509
+              display_name: "Magistral Small 1.2"
+            - name: voxtral-small-2507
+              display_name: "Voxtral Small"
+            - name: command-a-reasoning-08-2025
+              display_name: "command-a-reasoning-08-2025"
+            - name: claude-sonnet-4-20250514
+              display_name: "Claude Sonnet 4"
+      updated_models: []
+      deprecated_models: []
+      pricing_changes: []
+  - version: "1.0.1"
+    date: "2024-01-15"
+    description: "Removed mistral models"
+    changes:
+      new_models: []
+      new_providers: []
+      updated_models: []
+      deprecated_models: []
+      pricing_changes: []
+  - version: "1.0.0"
+    date: "2024-01-15"
+    description: "Initial catalog release"
+    changes:
+      new_models: []
+      new_providers: []
+      updated_models: []
+      deprecated_models: []
+      pricing_changes: []
