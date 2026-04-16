@@ -1,5 +1,15 @@
 package sandbox
 
+// DefaultImageBase is the GHCR image prefix for all sandbox images.
+// Used as the single source of truth for image references across the codebase.
+const DefaultImageBase = "ghcr.io/everstacklabs/sandbox"
+
+// DefaultBaseImage is the default sandbox base image.
+const DefaultBaseImage = DefaultImageBase + ":base"
+
+// DefaultBrowserImage is the default browser sidecar image.
+const DefaultBrowserImage = DefaultImageBase + ":browser"
+
 // SandboxConfig is parsed from an agent definition's config JSONB.
 // Mirrors the pattern from tools.ParseSpawnConfig.
 type SandboxConfig struct {
@@ -96,7 +106,7 @@ func (bc BrowserConfig) ToSidecarConfig() *BrowserSidecarConfig {
 		return nil
 	}
 	return &BrowserSidecarConfig{
-		Image:      "everstacklabs/sandbox:browser",
+		Image:      DefaultBrowserImage,
 		Headless:   bc.Headless,
 		CDPPort:    bc.CDPPort,
 		StreamPort: bc.StreamPort,
@@ -328,7 +338,7 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 		Enabled:                  false,
 		Backend:                  "docker",
 		MaxSandboxes:             50,
-		DefaultImage:             "everstacklabs/sandbox:base",
+		DefaultImage:             DefaultBaseImage,
 		MaxCPU:                   4.0,
 		MaxMemoryMB:              4096,
 		MaxDiskMB:                4096,

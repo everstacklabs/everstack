@@ -137,7 +137,7 @@ rm -f /tmp/.askpass`,
 		"-v", repoHostPath+":/clone",
 		"-e", "EVS_GIT_TOKEN",
 		"-u", "1000:1000",
-		"everstacklabs/sandbox:base",
+		DefaultBaseImage,
 		"sh", "-c", cloneScript,
 	)
 	// Token is provided through process environment only (never argv).

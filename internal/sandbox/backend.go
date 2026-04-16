@@ -104,7 +104,7 @@ type InstanceConfig struct {
 
 // BrowserSidecarConfig defines the browser sidecar container settings.
 type BrowserSidecarConfig struct {
-	Image      string `json:"image"`       // default: everstacklabs/sandbox:browser
+	Image      string `json:"image"`       // default: DefaultBrowserImage
 	Headless   bool   `json:"headless"`    // default: true
 	CDPPort    int    `json:"cdp_port"`    // default: 9222
 	StreamPort int    `json:"stream_port"` // default: 6080 (WebSocket streamer)

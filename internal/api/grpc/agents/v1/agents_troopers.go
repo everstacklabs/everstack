@@ -15,6 +15,7 @@ import (
 
 	"connectrpc.com/connect"
 	trooperscmd "github.com/everstacklabs/everstack/internal/commands/handlers/troopers"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -64,7 +65,7 @@ func (s *Server) CreateTrooper(ctx context.Context, req *connect.Request[agentsp
 	}
 
 	// Defaults
-	image := "everstacklabs/sandbox:base"
+	image := sandbox.DefaultBaseImage
 	cpuLimit := 1.0
 	var memoryMB int64 = 512
 	var diskMB int64 = 2048

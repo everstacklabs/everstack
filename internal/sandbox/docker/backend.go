@@ -59,7 +59,7 @@ type DockerConfig struct {
 // DefaultDockerConfig returns sensible defaults.
 func DefaultDockerConfig() DockerConfig {
 	return DockerConfig{
-		ImagePrefix: "ghcr.io/everstacklabs/sandbox",
+		ImagePrefix: sandbox.DefaultImageBase,
 		LabelPrefix: "everstack.sandbox",
 		AutoPull:    true,
 		AutoBuild:   true,

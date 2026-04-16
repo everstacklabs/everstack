@@ -1194,7 +1194,7 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 // buildProvisionConfigFromReadModel builds a trooper.ProvisionConfig from the
 // agent read model, applying sensible defaults for unset fields.
 func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel, tenantID string) trooper.ProvisionConfig {
-	image := "everstacklabs/sandbox:base"
+	image := sandbox.DefaultBaseImage
 	if rm.SandboxImage.Valid && rm.SandboxImage.String != "" {
 		image = rm.SandboxImage.String
 	}

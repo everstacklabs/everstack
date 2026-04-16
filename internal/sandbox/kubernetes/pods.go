@@ -103,7 +103,7 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 
 	imageName := config.Image
 	if imageName == "" {
-		imageName = "everstacklabs/sandbox:base"
+		imageName = sandbox.DefaultBaseImage
 	}
 
 	falseVal := false
@@ -188,7 +188,7 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 	if sc := config.BrowserSidecar; sc != nil {
 		browserImage := sc.Image
 		if browserImage == "" {
-			browserImage = "everstacklabs/sandbox:browser"
+			browserImage = sandbox.DefaultBrowserImage
 		}
 		cdpPort := sc.CDPPort
 		if cdpPort == 0 {
