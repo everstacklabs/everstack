@@ -158,7 +158,7 @@ export function HomePage() {
         </div>
 
         {/* Agents + Recent sessions */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 pt-4">
+        <div className="grid grid-cols-2 gap-6 pt-2 max-w-lg mx-auto">
           <PinnedAgents />
           <RecentSessions />
         </div>

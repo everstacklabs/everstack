@@ -1,51 +1,49 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useAgents } from '@/hooks/deployments/use-agents'
-import { Bot, MessageSquare } from 'lucide-react'
+import { Bot } from 'lucide-react'
 import type { AgentDefinition } from '@everstack/proto/everstack/agents/v1/agents_pb'
 
 export function PinnedAgents() {
   const navigate = useNavigate()
-  const { data: agents, isLoading } = useAgents({ enabled: true, limit: 10 })
+  const { data: agents, isLoading } = useAgents({ enabled: true, limit: 3 })
 
   if (isLoading) {
     return (
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <h3 className="text-xs font-medium uppercase tracking-wider text-white/40">
           Agents
         </h3>
-        <div className="grid grid-cols-2 gap-2">
-          {[1, 2].map((i) => (
-            <div
-              key={i}
-              className="h-16 animate-pulse rounded-lg border border-brand-main-600 bg-brand-main-800/30"
-            />
-          ))}
-        </div>
+        {[1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="h-8 animate-pulse rounded bg-brand-main-800/30"
+          />
+        ))}
       </div>
     )
   }
 
   if (!agents?.length) {
     return (
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <h3 className="text-xs font-medium uppercase tracking-wider text-white/40">
           Agents
         </h3>
         <p className="text-xs text-white/30">
-          No agents yet. Create one to get started.
+          No agents yet.
         </p>
       </div>
     )
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
       <h3 className="text-xs font-medium uppercase tracking-wider text-white/40">
         Agents
       </h3>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="space-y-0.5">
         {agents.map((agent) => (
-          <AgentCard
+          <AgentRow
             key={agent.id}
             agent={agent}
             onClick={() =>
@@ -58,7 +56,7 @@ export function PinnedAgents() {
   )
 }
 
-function AgentCard({
+function AgentRow({
   agent,
   onClick,
 }: {
@@ -68,22 +66,12 @@ function AgentCard({
   return (
     <button
       onClick={onClick}
-      className="flex items-start gap-2.5 rounded-lg border border-brand-main-600 bg-brand-main-800/40 px-3 py-2.5 text-left transition-colors hover:border-brand-main-500 hover:bg-brand-main-800/60 group"
+      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-brand-main-800/60 group"
     >
-      <div className="shrink-0 rounded-md bg-brand-main-700 p-1.5 mt-0.5">
-        <Bot className="size-3.5 text-brand-secondary-400" />
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-white/80 group-hover:text-white truncate">
-          {agent.name}
-        </p>
-        {agent.description && (
-          <p className="text-[11px] text-white/35 truncate mt-0.5">
-            {agent.description}
-          </p>
-        )}
-      </div>
-      <MessageSquare className="size-3.5 shrink-0 mt-1 text-white/20 group-hover:text-white/40" />
+      <Bot className="size-3.5 shrink-0 text-white/20 group-hover:text-white/35" />
+      <p className="text-xs text-white/60 group-hover:text-white/80 truncate">
+        {agent.name}
+      </p>
     </button>
   )
 }
