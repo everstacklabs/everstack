@@ -126,6 +126,9 @@ export function SidebarNav<T extends Record<any, any>>({
         setIsAreaCollapsed(isStudioEditor)
     }, [pathname])
 
+    // The displayed area is the hovered area if hovering, otherwise the current active area.
+    // On home page, suppress hover-triggered area expansion (no sidebar content to show).
+    const displayedArea = isHome ? currentArea : (hoveredArea || currentArea)
 }
 
 function NavGroupItem({

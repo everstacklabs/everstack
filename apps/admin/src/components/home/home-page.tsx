@@ -92,7 +92,7 @@ export function HomePage() {
 
   return (
     <div className="flex h-full flex-col items-center justify-center overflow-y-auto scrollbar-macos">
-      <div className="w-full max-w-2xl px-6 space-y-6">
+      <div className="w-full max-w-2xl px-6 space-y-6 -mt-8">
         {/* Logo + greeting */}
         <div className="text-center space-y-2">
           <img

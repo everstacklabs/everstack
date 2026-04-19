@@ -17,7 +17,7 @@ export function RecentSessions() {
   // Fetch recent sessions across all agents
   const { data: sessionsResp, isLoading } = useQuery({
     queryKey: ['recent-sessions'],
-    queryFn: () => listSessions({ tenantId: '', limit: 10 }),
+    queryFn: () => listSessions({ tenantId: '', limit: 3 }),
     staleTime: 30_000,
   })
 
