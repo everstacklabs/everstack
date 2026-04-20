@@ -1,10 +1,10 @@
 # Firecracker Agent — standalone gRPC service for managing microVMs
 #
 # Build:
-#   docker build -t everstacklabs/firecracker-agent:latest -f services/firecracker-agent/Dockerfile .
+#   docker build -t ghcr.io/everstacklabs/firecracker-agent:latest -f services/firecracker-agent/Dockerfile .
 #
 # Run (requires --privileged and /dev/kvm):
-#   docker run --privileged --device=/dev/kvm -p 9090:9090 everstacklabs/firecracker-agent:latest
+#   docker run --privileged --device=/dev/kvm -p 9090:9090 ghcr.io/everstacklabs/firecracker-agent:latest
 
 FROM golang:1.25-alpine AS builder
 
