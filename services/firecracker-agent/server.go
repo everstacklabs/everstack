@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -35,6 +36,7 @@ func (s *AgentServer) CreateSandbox(ctx context.Context, req *fcpb.CreateSandbox
 	}
 	inst, err := s.backend.Create(ctx, req.Id, configFromProto(req.Config))
 	if err != nil {
+		log.Printf("firecracker-agent: create failed id=%s: %v", req.Id, err)
 		return nil, fmt.Errorf("node %s: create failed: %w", s.nodeName, err)
 	}
 	return s.instanceToProto(inst), nil

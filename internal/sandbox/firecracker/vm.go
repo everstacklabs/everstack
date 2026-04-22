@@ -1,9 +1,11 @@
 package firecracker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -72,7 +74,8 @@ func (c *vmAPIClient) put(ctx context.Context, path string, body interface{}) er
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("API returned status %d", resp.StatusCode)
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("API PUT %s returned %d: %s", path, resp.StatusCode, bytes.TrimSpace(respBody))
 	}
 	return nil
 }
