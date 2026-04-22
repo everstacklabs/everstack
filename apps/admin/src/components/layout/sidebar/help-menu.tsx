@@ -66,18 +66,14 @@ export function HelpMenu() {
                         </a>
                     ))}
                 </div>
-                <div className="mt-1 pt-2 border-t border-brand-main-600/60">
-                    <div
-                        className="px-2.5 pb-1 text-[10px] uppercase tracking-wide text-brand-main-400"
-                    >
-                        Gateway
-                    </div>
-                    <div
-                        className="px-2.5 pb-2 font-mono text-[11px] text-brand-secondary-200 break-all"
-                        title={info?.commit || undefined}
-                    >
+                <div
+                    className="mt-1 border-t border-brand-main-600/60 px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-brand-main-400"
+                    title={info?.commit || undefined}
+                >
+                    <span>Gateway</span>
+                    <span className="font-mono text-brand-secondary-200 truncate">
                         {versionLabel}
-                    </div>
+                    </span>
                 </div>
             </PopoverContent>
         </Popover>
