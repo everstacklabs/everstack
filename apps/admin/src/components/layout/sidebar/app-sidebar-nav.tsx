@@ -16,6 +16,7 @@ import { useFeatureSet, type FeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
 import { SidebarModeToggle, type SidebarMode } from './sidebar-mode-toggle'
 import { ChatSessionsList } from './chat-sessions-list'
+import { HelpMenu } from './help-menu'
 type SidebarNavData = {
     pathname: string
     queryString: string
@@ -88,9 +89,14 @@ const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
 ]
 
 const NAV_GROUPS_BOTTOM: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
-    // {
-    //     icon: 'lucide:shield-check',
-    // },
+    {
+        name: 'Help',
+        icon: 'hugeicons:help-circle',
+        href: '#help',
+        active: false,
+        showTooltip: false,
+        render: () => <HelpMenu />,
+    },
     {
         name: 'Settings',
         icon: 'ph:gear-bold',

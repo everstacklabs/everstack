@@ -57,6 +57,9 @@ export type NavGroupType = {
     description?: string
     learnMoreHref?: string
     showTooltip?: boolean
+    // Optional custom renderer used when the default icon/link affordance isn't
+    // sufficient (e.g. a popover-backed Help button in the bottom group).
+    render?: () => ReactNode
 }
 
 export type SidebarNavGroups<T extends Record<any, any>> = (

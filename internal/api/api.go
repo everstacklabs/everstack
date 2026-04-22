@@ -15,6 +15,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
@@ -383,6 +384,7 @@ func (a *API) healthHandler() http.Handler {
 
 	handler := http.NewServeMux()
 	handler.HandleFunc("/healthz", handleHealth)
+	handler.HandleFunc("/version", handleVersion)
 	handler.HandleFunc("/ready", handleReadiness(checks))
 	handler.HandleFunc("/validate", handleValidate(checks))
 	// handler.Handle("/metrics", metricsExporter())
@@ -404,6 +406,14 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 		// "traceID", tracing.TraceIDFromCtx(r.Context())
 		"traceID", "1234",
 	).OnError(err).Error("error writing ok for health")
+}
+
+func handleVersion(w http.ResponseWriter, r *http.Request) {
+	http_util.MarshalJSON(w, map[string]string{
+		"version": build.Version(),
+		"commit":  build.Commit(),
+		"date":    build.Date().Format("2006-01-02T15:04:05Z"),
+	}, nil, http.StatusOK)
 }
 
 func handleReadiness(checks []ValidationFunction) func(w http.ResponseWriter, r *http.Request) {
