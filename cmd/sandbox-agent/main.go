@@ -301,16 +301,6 @@ func handleListFiles(params json.RawMessage) rpcResponse {
 	return rpcResponse{Result: listFilesResponse{Files: files}}
 }
 
-// listenVsock creates a listener on the vsock port.
-// In Firecracker, vsock is exposed as a Unix socket at a known path.
-// The guest agent listens on /tmp/vsock for the sandbox-agent.
-func listenVsock() (net.Listener, error) {
-	// In a real Firecracker VM, we'd use the vsock AF_VSOCK socket.
-	// For compatibility, fall back to Unix socket.
-	sockPath := fmt.Sprintf("/tmp/sandbox-agent.%d.sock", listenPort)
-	os.Remove(sockPath)
-	return net.Listen("unix", sockPath)
-}
 
 // limitedWriter caps the amount of data written.
 type limitedWriter struct {

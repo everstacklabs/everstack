@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
+
+const guestAgentPort = 1024
 
 // VsockClient communicates with the guest agent running inside a Firecracker VM.
 // The guest agent listens on vsock port 1024 and accepts JSON-RPC commands.
@@ -229,10 +232,64 @@ func (c *VsockClient) call(ctx context.Context, method string, params interface{
 	return resp.Result, nil
 }
 
-// connect establishes a connection to the guest agent via vsock Unix socket.
+// connect dials the Firecracker host-side vsock UDS and performs the
+// host-initiated CONNECT handshake. Firecracker's UDS proxy accepts
+// "CONNECT <port>\n" on the configured uds_path and bridges the byte
+// stream to an AF_VSOCK listener in the guest on that port. It replies
+// with "OK <assigned_port>\n" on success or closes the connection on
+// failure.
+//
+// See: https://github.com/firecracker-microvm/firecracker/blob/main/docs/vsock.md
 func (c *VsockClient) connect(timeout time.Duration) (net.Conn, error) {
-	// In Firecracker, the vsock UDS path is: {uds_path}_{port}
-	// Port 1024 is the guest agent's listening port
-	sockAddr := fmt.Sprintf("%s_%d", c.udsPath, 1024)
-	return net.DialTimeout("unix", sockAddr, timeout)
+	conn, err := net.DialTimeout("unix", c.udsPath, timeout)
+	if err != nil {
+		return nil, err
+	}
+
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+
+	if _, err := fmt.Fprintf(conn, "CONNECT %d\n", guestAgentPort); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("vsock CONNECT write: %w", err)
+	}
+
+	// Read the reply one byte at a time so we don't consume any bytes
+	// past the newline — subsequent readers (JSON decoder) need the raw
+	// connection, not a buffered wrapper.
+	line, err := readLineUnbuffered(conn, 64)
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("vsock CONNECT read: %w", err)
+	}
+
+	if !strings.HasPrefix(line, "OK ") {
+		conn.Close()
+		return nil, fmt.Errorf("vsock CONNECT rejected: %q", line)
+	}
+
+	_ = conn.SetDeadline(time.Time{})
+	return conn, nil
+}
+
+// readLineUnbuffered reads bytes from conn one at a time until it hits '\n'
+// or the max cap. It returns the line without the trailing newline. Reading
+// byte-by-byte avoids pulling bytes past the newline into a buffer, which
+// matters when the caller will hand the raw conn to a JSON decoder.
+func readLineUnbuffered(conn net.Conn, max int) (string, error) {
+	buf := make([]byte, 0, max)
+	one := make([]byte, 1)
+	for len(buf) < max {
+		n, err := conn.Read(one)
+		if err != nil {
+			return string(buf), err
+		}
+		if n == 0 {
+			continue
+		}
+		if one[0] == '\n' {
+			return string(buf), nil
+		}
+		buf = append(buf, one[0])
+	}
+	return string(buf), fmt.Errorf("line exceeded %d bytes", max)
 }
