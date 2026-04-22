@@ -3,6 +3,48 @@
 .gitignore
 .gitattributes
 
+# Git worktrees — each holds a full checkout
+.worktrees/
+
+# Claude / editor state
+.claude/
+.cursor/
+.vscode/
+.idea/
+
+# Infra (not needed for gateway or firecracker-agent builds)
+infra/
+
+# Per-app: exclude node_modules everywhere, and exclude apps not used by
+# Go image builds. apps/admin/dist is kept because Dockerfile.prebuilt needs it.
+apps/*/node_modules/
+apps/landing/
+apps/docs/
+apps/admin/src/
+apps/admin/public/
+apps/admin/node_modules/
+packages/*/node_modules/
+packages/*/dist/
+
+# Python/tooling caches
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.pyc
+
+# Other heavy dirs not needed in Go/agent builds
+test-evals/
+tmp/
+qdrant_storage/
+browser-streamer/
+bin/
+# ui/ is a Go package (embeds prebuilt UI via go:embed) — do NOT exclude
+# stray top-level binary from local go build
+/firecracker-agent
+
+
 # Documentation
 *.md
 docs/
