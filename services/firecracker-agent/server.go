@@ -2,17 +2,21 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
+	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
+	"google.golang.org/grpc"
 )
 
-// AgentServer implements the Firecracker Agent gRPC service.
-// It wraps the existing FirecrackerBackend and exposes it over gRPC,
-// allowing the gateway to manage VMs on remote hosts.
+// AgentServer implements the generated FirecrackerAgentServer gRPC interface.
+// It wraps the in-process FirecrackerBackend and exposes it over gRPC.
 type AgentServer struct {
+	fcpb.UnimplementedFirecrackerAgentServer
 	backend  *firecracker.FirecrackerBackend
 	nodeName string
 }
@@ -25,82 +29,305 @@ func NewAgentServer(backend *firecracker.FirecrackerBackend, nodeName string) *A
 	}
 }
 
-// CreateSandbox provisions a new Firecracker microVM.
-// Maps to sandbox.Backend.Create().
-func (s *AgentServer) CreateSandbox(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
-	inst, err := s.backend.Create(ctx, id, config)
+func (s *AgentServer) CreateSandbox(ctx context.Context, req *fcpb.CreateSandboxRequest) (*fcpb.SandboxInstance, error) {
+	if req == nil || req.Config == nil {
+		return nil, fmt.Errorf("create sandbox: request or config is nil")
+	}
+	inst, err := s.backend.Create(ctx, req.Id, configFromProto(req.Config))
 	if err != nil {
 		return nil, fmt.Errorf("node %s: create failed: %w", s.nodeName, err)
 	}
-	return inst, nil
+	return s.instanceToProto(inst), nil
 }
 
-// Exec runs a command inside a running microVM.
-// Maps to sandbox.Backend.Exec().
-func (s *AgentServer) Exec(ctx context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
-	return s.backend.Exec(ctx, id, req)
+func (s *AgentServer) Exec(ctx context.Context, req *fcpb.ExecRequest) (*fcpb.ExecResult, error) {
+	if req == nil {
+		return nil, fmt.Errorf("exec: request is nil")
+	}
+	result, err := s.backend.Exec(ctx, req.SandboxId, sandbox.ExecRequest{
+		Command: req.Command,
+		WorkDir: req.WorkDir,
+		Env:     req.Env,
+		Timeout: time.Duration(req.TimeoutMs) * time.Millisecond,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &fcpb.ExecResult{
+		ExitCode:   int32(result.ExitCode),
+		Stdout:     result.Stdout,
+		Stderr:     result.Stderr,
+		DurationMs: result.DurationMs,
+		TimedOut:   result.TimedOut,
+	}, nil
 }
 
-// WriteFile writes content to a file inside the microVM.
-// Maps to sandbox.Backend.WriteFile().
-func (s *AgentServer) WriteFile(ctx context.Context, id string, path string, content []byte) error {
-	return s.backend.WriteFile(ctx, id, path, content)
+func (s *AgentServer) WriteFile(ctx context.Context, req *fcpb.WriteFileRequest) (*fcpb.Empty, error) {
+	if req == nil {
+		return nil, fmt.Errorf("write file: request is nil")
+	}
+	if err := s.backend.WriteFile(ctx, req.SandboxId, req.Path, req.Content); err != nil {
+		return nil, err
+	}
+	return &fcpb.Empty{}, nil
 }
 
-// ReadFile reads content from a file inside the microVM.
-// Maps to sandbox.Backend.ReadFile().
-func (s *AgentServer) ReadFile(ctx context.Context, id string, path string) ([]byte, error) {
-	return s.backend.ReadFile(ctx, id, path)
+func (s *AgentServer) ReadFile(ctx context.Context, req *fcpb.ReadFileRequest) (*fcpb.ReadFileResponse, error) {
+	if req == nil {
+		return nil, fmt.Errorf("read file: request is nil")
+	}
+	data, err := s.backend.ReadFile(ctx, req.SandboxId, req.Path)
+	if err != nil {
+		return nil, err
+	}
+	return &fcpb.ReadFileResponse{Content: data, Size: int64(len(data))}, nil
 }
 
-// ListFiles lists directory contents inside the microVM.
-// Maps to sandbox.Backend.ListFiles().
-func (s *AgentServer) ListFiles(ctx context.Context, id string, path string) ([]sandbox.FileInfo, error) {
-	return s.backend.ListFiles(ctx, id, path)
+func (s *AgentServer) ListFiles(ctx context.Context, req *fcpb.ListFilesRequest) (*fcpb.ListFilesResponse, error) {
+	if req == nil {
+		return nil, fmt.Errorf("list files: request is nil")
+	}
+	files, err := s.backend.ListFiles(ctx, req.SandboxId, req.Path)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*fcpb.FileInfo, 0, len(files))
+	for _, f := range files {
+		out = append(out, &fcpb.FileInfo{
+			Name:  f.Name,
+			Path:  f.Path,
+			Size:  f.Size,
+			IsDir: f.IsDir,
+		})
+	}
+	return &fcpb.ListFilesResponse{Files: out}, nil
 }
 
-// DestroySandbox tears down a microVM and cleans up all resources.
-// Maps to sandbox.Backend.Destroy().
-func (s *AgentServer) DestroySandbox(ctx context.Context, id string) error {
-	return s.backend.Destroy(ctx, id)
+func (s *AgentServer) DestroySandbox(ctx context.Context, req *fcpb.DestroySandboxRequest) (*fcpb.Empty, error) {
+	if req == nil {
+		return nil, fmt.Errorf("destroy sandbox: request is nil")
+	}
+	if err := s.backend.Destroy(ctx, req.Id); err != nil {
+		return nil, err
+	}
+	return &fcpb.Empty{}, nil
 }
 
-// Status returns the current state of a microVM.
-// Maps to sandbox.Backend.Status().
-func (s *AgentServer) Status(ctx context.Context, id string) (*sandbox.Instance, error) {
-	return s.backend.Status(ctx, id)
+func (s *AgentServer) Status(ctx context.Context, req *fcpb.StatusRequest) (*fcpb.SandboxInstance, error) {
+	if req == nil {
+		return nil, fmt.Errorf("status: request is nil")
+	}
+	inst, err := s.backend.Status(ctx, req.Id)
+	if err != nil {
+		return nil, err
+	}
+	return s.instanceToProto(inst), nil
 }
 
-// Healthy checks if the Firecracker backend is operational.
-// Maps to sandbox.Backend.Healthy().
-func (s *AgentServer) Healthy(ctx context.Context) error {
-	return s.backend.Healthy(ctx)
+func (s *AgentServer) Stats(ctx context.Context, req *fcpb.StatsRequest) (*fcpb.SandboxStats, error) {
+	if req == nil {
+		return nil, fmt.Errorf("stats: request is nil")
+	}
+	st, err := s.backend.Stats(ctx, req.SandboxId)
+	if err != nil {
+		return nil, err
+	}
+	return &fcpb.SandboxStats{
+		CpuPercent:     st.CPUPercent,
+		MemoryUsage:    st.MemoryUsage,
+		MemoryLimit:    st.MemoryLimit,
+		MemoryPercent: st.MemoryPercent,
+		NetworkRxBytes: st.NetworkRxBytes,
+		NetworkTxBytes: st.NetworkTxBytes,
+		BlockRead:      st.BlockRead,
+		BlockWrite:     st.BlockWrite,
+		Pids:           int32(st.PIDs),
+		TimestampUnix:  st.Timestamp.Unix(),
+	}, nil
 }
 
-// Stats returns resource usage for a running microVM.
-// Maps to sandbox.Backend.Stats().
-func (s *AgentServer) Stats(ctx context.Context, id string) (*sandbox.ContainerStats, error) {
-	return s.backend.Stats(ctx, id)
+func (s *AgentServer) ListSandboxes(ctx context.Context, _ *fcpb.Empty) (*fcpb.ListSandboxesResponse, error) {
+	instances, err := s.backend.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*fcpb.SandboxInstance, 0, len(instances))
+	for _, inst := range instances {
+		out = append(out, s.instanceToProto(inst))
+	}
+	return &fcpb.ListSandboxesResponse{Instances: out}, nil
 }
 
-// ListSandboxes returns all VMs managed by this agent.
-// Maps to sandbox.Backend.List().
-func (s *AgentServer) ListSandboxes(ctx context.Context) ([]*sandbox.Instance, error) {
-	return s.backend.List(ctx)
+func (s *AgentServer) NodeInfo(_ context.Context, _ *fcpb.Empty) (*fcpb.NodeInfoResponse, error) {
+	return &fcpb.NodeInfoResponse{
+		NodeName:      s.nodeName,
+		Backend:       s.backend.Name(),
+		TimestampUnix: time.Now().Unix(),
+	}, nil
 }
 
-// NodeInfo returns metadata about this agent's host node.
-func (s *AgentServer) NodeInfo() NodeInfoResponse {
-	return NodeInfoResponse{
-		NodeName:  s.nodeName,
-		Backend:   s.backend.Name(),
-		Timestamp: time.Now(),
+// Logs streams sandbox log bytes to the caller.
+func (s *AgentServer) Logs(req *fcpb.LogsRequest, stream grpc.ServerStreamingServer[fcpb.LogChunk]) error {
+	if req == nil {
+		return fmt.Errorf("logs: request is nil")
+	}
+	opts := sandbox.LogsOptions{
+		Follow:     req.Follow,
+		Tail:       int(req.Tail),
+		Timestamps: req.Timestamps,
+	}
+	if req.SinceUnix > 0 {
+		opts.Since = time.Unix(req.SinceUnix, 0)
+	}
+	rc, err := s.backend.Logs(stream.Context(), req.SandboxId, opts)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	buf := make([]byte, 32*1024)
+	for {
+		n, readErr := rc.Read(buf)
+		if n > 0 {
+			if sendErr := stream.Send(&fcpb.LogChunk{Data: append([]byte(nil), buf[:n]...)}); sendErr != nil {
+				return sendErr
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				return nil
+			}
+			return readErr
+		}
 	}
 }
 
-// NodeInfoResponse contains metadata about the agent's host node.
-type NodeInfoResponse struct {
-	NodeName  string    `json:"node_name"`
-	Backend   string    `json:"backend"`
-	Timestamp time.Time `json:"timestamp"`
+// Shell proxies a bidirectional interactive shell session.
+func (s *AgentServer) Shell(stream grpc.BidiStreamingServer[fcpb.ShellClientMessage, fcpb.ShellServerMessage]) error {
+	first, err := stream.Recv()
+	if err != nil {
+		return fmt.Errorf("shell: recv init: %w", err)
+	}
+	init := first.GetInit()
+	if init == nil {
+		return fmt.Errorf("shell: first message must be init")
+	}
+
+	sess, err := s.backend.Shell(stream.Context(), init.SandboxId, init.Command)
+	if err != nil {
+		return err
+	}
+	defer sess.Conn.Close()
+
+	// server → client: forward stdout bytes
+	errCh := make(chan error, 2)
+	go func() {
+		buf := make([]byte, 32*1024)
+		for {
+			n, readErr := sess.Conn.Read(buf)
+			if n > 0 {
+				if sendErr := stream.Send(&fcpb.ShellServerMessage{
+					Msg: &fcpb.ShellServerMessage_Stdout{
+						Stdout: &fcpb.ShellStdout{Data: append([]byte(nil), buf[:n]...)},
+					},
+				}); sendErr != nil {
+					errCh <- sendErr
+					return
+				}
+			}
+			if readErr != nil {
+				if !errors.Is(readErr, io.EOF) {
+					errCh <- readErr
+					return
+				}
+				errCh <- nil
+				return
+			}
+		}
+	}()
+
+	// client → server: stdin, resize, close
+	go func() {
+		for {
+			msg, recvErr := stream.Recv()
+			if recvErr != nil {
+				if errors.Is(recvErr, io.EOF) {
+					errCh <- nil
+					return
+				}
+				errCh <- recvErr
+				return
+			}
+			switch m := msg.Msg.(type) {
+			case *fcpb.ShellClientMessage_Stdin:
+				if _, writeErr := sess.Conn.Write(m.Stdin.Data); writeErr != nil {
+					errCh <- writeErr
+					return
+				}
+			case *fcpb.ShellClientMessage_Resize:
+				if sess.Resize != nil {
+					_ = sess.Resize(uint16(m.Resize.Rows), uint16(m.Resize.Cols))
+				}
+			case *fcpb.ShellClientMessage_Close:
+				errCh <- nil
+				return
+			}
+		}
+	}()
+
+	// wait for either side to finish
+	firstErr := <-errCh
+	_ = sess.Conn.Close()
+	<-errCh
+	if firstErr != nil {
+		_ = stream.Send(&fcpb.ShellServerMessage{
+			Msg: &fcpb.ShellServerMessage_Exit{
+				Exit: &fcpb.ShellExit{Code: 1, Error: firstErr.Error()},
+			},
+		})
+		return firstErr
+	}
+	return stream.Send(&fcpb.ShellServerMessage{
+		Msg: &fcpb.ShellServerMessage_Exit{Exit: &fcpb.ShellExit{Code: 0}},
+	})
+}
+
+// --- converters ---
+
+func configFromProto(c *fcpb.SandboxConfig) sandbox.InstanceConfig {
+	if c == nil {
+		return sandbox.InstanceConfig{}
+	}
+	return sandbox.InstanceConfig{
+		Image:          c.Image,
+		CPULimit:       c.CpuLimit,
+		MemoryMB:       c.MemoryMb,
+		DiskMB:         c.DiskMb,
+		TimeoutSeconds: int(c.TimeoutSeconds),
+		NetworkMode:    sandbox.NetworkMode(c.NetworkMode),
+		AllowedHosts:   c.AllowedHosts,
+		EnvVars:        c.EnvVars,
+		WorkDir:        c.WorkDir,
+		TenantID:       c.TenantId,
+		SessionID:      c.SessionId,
+		DNSServers:     c.DnsServers,
+		Name:           c.Name,
+		AgentID:        c.AgentId,
+		SSHEnabled:     c.SshEnabled,
+	}
+}
+
+func (s *AgentServer) instanceToProto(inst *sandbox.Instance) *fcpb.SandboxInstance {
+	if inst == nil {
+		return nil
+	}
+	return &fcpb.SandboxInstance{
+		Id:            inst.ID,
+		ContainerId:   inst.ContainerID,
+		Status:        string(inst.Status),
+		Backend:       inst.Backend,
+		CreatedAtUnix: inst.CreatedAt.Unix(),
+		ExpiresAtUnix: inst.ExpiresAt.Unix(),
+		NodeName:      s.nodeName,
+		Name:          inst.Name,
+	}
 }

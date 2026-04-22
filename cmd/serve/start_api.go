@@ -84,6 +84,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
+	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
@@ -2621,6 +2622,56 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 		}
 
 		backend, err = sandboxfirecracker.New(fcCfg)
+
+	case "firecracker-agent":
+		fcaCfg := sandboxfcagent.Config{
+			Port:            9090,
+			RefreshInterval: 30 * time.Second,
+			DialTimeout:     5 * time.Second,
+		}
+		if cfg != nil {
+			if cfg.FirecrackerAgent.Service != "" {
+				fcaCfg.Service = cfg.FirecrackerAgent.Service
+			}
+			if cfg.FirecrackerAgent.Port > 0 {
+				fcaCfg.Port = cfg.FirecrackerAgent.Port
+			}
+			if cfg.FirecrackerAgent.RefreshIntervalMs > 0 {
+				fcaCfg.RefreshInterval = time.Duration(cfg.FirecrackerAgent.RefreshIntervalMs) * time.Millisecond
+			}
+			if cfg.FirecrackerAgent.DialTimeoutMs > 0 {
+				fcaCfg.DialTimeout = time.Duration(cfg.FirecrackerAgent.DialTimeoutMs) * time.Millisecond
+			}
+		}
+		if cfg != nil {
+			fcaCfg.TLS = sandboxfcagent.TLSConfig{
+				ClientCert: cfg.FirecrackerAgent.TLSClientCert,
+				ClientKey:  cfg.FirecrackerAgent.TLSClientKey,
+				ServerCA:   cfg.FirecrackerAgent.TLSServerCA,
+				ServerName: cfg.FirecrackerAgent.TLSServerName,
+			}
+		}
+		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_SERVICE")); v != "" {
+			fcaCfg.Service = v
+		}
+		fcaCfg.Port = getEnvIntOrDefault("EVS_SANDBOX_FIRECRACKER_AGENT_PORT", fcaCfg.Port)
+		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_CLIENT_CERT")); v != "" {
+			fcaCfg.TLS.ClientCert = v
+		}
+		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_CLIENT_KEY")); v != "" {
+			fcaCfg.TLS.ClientKey = v
+		}
+		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_SERVER_CA")); v != "" {
+			fcaCfg.TLS.ServerCA = v
+		}
+		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_SERVER_NAME")); v != "" {
+			fcaCfg.TLS.ServerName = v
+		}
+		if fcaCfg.Service == "" {
+			err = fmt.Errorf("firecracker-agent backend requires features.sandbox.firecracker_agent.service or EVS_SANDBOX_FIRECRACKER_AGENT_SERVICE")
+			break
+		}
+		backend, err = sandboxfcagent.New(fcaCfg)
 
 	case "kubernetes":
 		k8sCfg := sandboxk8s.KubernetesConfig{

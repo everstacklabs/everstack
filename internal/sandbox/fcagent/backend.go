@@ -1,0 +1,408 @@
+// Package fcagent implements a sandbox.Backend that proxies calls to remote
+// Firecracker agent pods over gRPC. Each agent pod runs a FirecrackerBackend
+// on a KVM-enabled host; the gateway selects an agent and dispatches sandbox
+// operations to it.
+package fcagent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+)
+
+// Config controls discovery and connection to remote Firecracker agents.
+type Config struct {
+	// Service is the K8s headless service name (e.g.
+	// "firecracker-agent.everstack.svc.cluster.local") used for DNS discovery,
+	// or a comma-separated static list of host:port targets.
+	Service string
+	// Port is the gRPC port the agents listen on (default 9090).
+	Port int
+	// RefreshInterval is how often to re-resolve DNS (default 30s).
+	RefreshInterval time.Duration
+	// DialTimeout is the timeout per dial attempt (default 5s).
+	DialTimeout time.Duration
+
+	// TLS enables mTLS between the gateway and agents. When all three paths
+	// are empty, plain (insecure) gRPC is used.
+	TLS TLSConfig
+}
+
+// TLSConfig holds paths to client cert/key and server CA for mTLS.
+type TLSConfig struct {
+	// ClientCert is the PEM-encoded client certificate presented to agents.
+	ClientCert string
+	// ClientKey is the PEM-encoded client private key.
+	ClientKey string
+	// ServerCA is the PEM bundle used to verify agent server certificates.
+	ServerCA string
+	// ServerName is the SNI / hostname to verify. Required when the target
+	// addresses are IPs (e.g. resolved K8s pod IPs) rather than hostnames.
+	ServerName string
+}
+
+// FCAgentBackend is a gRPC proxy backend for Firecracker agents.
+type FCAgentBackend struct {
+	cfg       Config
+	discovery *Discovery
+	lb        *LoadBalancer
+
+	// Route table: sandbox id -> agent target address.
+	// We sticky-route each sandbox to the agent that created it.
+	mu     sync.RWMutex
+	routes map[string]string
+}
+
+// New constructs a backend and begins discovery.
+func New(cfg Config) (*FCAgentBackend, error) {
+	if cfg.Service == "" {
+		return nil, errors.New("fcagent: Service is required")
+	}
+	if cfg.Port == 0 {
+		cfg.Port = 9090
+	}
+	if cfg.RefreshInterval == 0 {
+		cfg.RefreshInterval = 30 * time.Second
+	}
+	if cfg.DialTimeout == 0 {
+		cfg.DialTimeout = 5 * time.Second
+	}
+
+	dialOpts, err := buildDialOptions(cfg.TLS)
+	if err != nil {
+		return nil, fmt.Errorf("fcagent: tls: %w", err)
+	}
+
+	disc, err := NewDiscovery(cfg.Service, cfg.Port, cfg.RefreshInterval, cfg.DialTimeout, dialOpts)
+	if err != nil {
+		return nil, fmt.Errorf("fcagent: discovery init: %w", err)
+	}
+
+	return &FCAgentBackend{
+		cfg:       cfg,
+		discovery: disc,
+		lb:        NewLoadBalancer(disc),
+		routes:    make(map[string]string),
+	}, nil
+}
+
+// Name returns the backend identifier.
+func (b *FCAgentBackend) Name() string { return "firecracker-agent" }
+
+// routeFor returns the cached client for a sandbox id, or an error if unknown.
+func (b *FCAgentBackend) routeFor(id string) (fcpb.FirecrackerAgentClient, string, error) {
+	b.mu.RLock()
+	target, ok := b.routes[id]
+	b.mu.RUnlock()
+	if !ok {
+		return nil, "", fmt.Errorf("fcagent: no route for sandbox %q", id)
+	}
+	cli, err := b.discovery.Client(target)
+	if err != nil {
+		return nil, target, err
+	}
+	return cli, target, nil
+}
+
+func (b *FCAgentBackend) setRoute(id, target string) {
+	b.mu.Lock()
+	b.routes[id] = target
+	b.mu.Unlock()
+}
+
+func (b *FCAgentBackend) clearRoute(id string) {
+	b.mu.Lock()
+	delete(b.routes, id)
+	b.mu.Unlock()
+}
+
+// Create provisions a new sandbox on a selected agent.
+func (b *FCAgentBackend) Create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
+	target, cli, err := b.lb.Pick(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("fcagent: pick agent: %w", err)
+	}
+
+	req := &fcpb.CreateSandboxRequest{
+		Id:     id,
+		Config: configToProto(config),
+	}
+	resp, err := cli.CreateSandbox(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("fcagent: create on %s: %w", target, err)
+	}
+	b.setRoute(id, target)
+	return instanceFromProto(resp, config), nil
+}
+
+func (b *FCAgentBackend) Exec(ctx context.Context, id string, cmd sandbox.ExecRequest) (*sandbox.ExecResult, error) {
+	cli, _, err := b.routeFor(id)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := cli.Exec(ctx, &fcpb.ExecRequest{
+		SandboxId: id,
+		Command:   cmd.Command,
+		WorkDir:   cmd.WorkDir,
+		Env:       cmd.Env,
+		TimeoutMs: int32(cmd.Timeout / time.Millisecond),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &sandbox.ExecResult{
+		ExitCode:   int(resp.ExitCode),
+		Stdout:     resp.Stdout,
+		Stderr:     resp.Stderr,
+		DurationMs: resp.DurationMs,
+		TimedOut:   resp.TimedOut,
+	}, nil
+}
+
+func (b *FCAgentBackend) WriteFile(ctx context.Context, id string, path string, content []byte) error {
+	cli, _, err := b.routeFor(id)
+	if err != nil {
+		return err
+	}
+	_, err = cli.WriteFile(ctx, &fcpb.WriteFileRequest{SandboxId: id, Path: path, Content: content})
+	return err
+}
+
+func (b *FCAgentBackend) ReadFile(ctx context.Context, id string, path string) ([]byte, error) {
+	cli, _, err := b.routeFor(id)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := cli.ReadFile(ctx, &fcpb.ReadFileRequest{SandboxId: id, Path: path})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Content, nil
+}
+
+func (b *FCAgentBackend) ListFiles(ctx context.Context, id string, path string) ([]sandbox.FileInfo, error) {
+	cli, _, err := b.routeFor(id)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := cli.ListFiles(ctx, &fcpb.ListFilesRequest{SandboxId: id, Path: path})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]sandbox.FileInfo, 0, len(resp.Files))
+	for _, f := range resp.Files {
+		out = append(out, sandbox.FileInfo{
+			Name:  f.Name,
+			Path:  f.Path,
+			Size:  f.Size,
+			IsDir: f.IsDir,
+		})
+	}
+	return out, nil
+}
+
+func (b *FCAgentBackend) Destroy(ctx context.Context, id string) error {
+	cli, _, err := b.routeFor(id)
+	if err != nil {
+		return err
+	}
+	_, err = cli.DestroySandbox(ctx, &fcpb.DestroySandboxRequest{Id: id})
+	if err != nil {
+		return err
+	}
+	b.clearRoute(id)
+	return nil
+}
+
+func (b *FCAgentBackend) Status(ctx context.Context, id string) (*sandbox.Instance, error) {
+	cli, _, err := b.routeFor(id)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := cli.Status(ctx, &fcpb.StatusRequest{Id: id})
+	if err != nil {
+		return nil, err
+	}
+	return instanceFromProto(resp, sandbox.InstanceConfig{}), nil
+}
+
+// DescribePending returns empty — the remote agent does not expose diagnostics
+// through the current proto surface.
+func (b *FCAgentBackend) DescribePending(ctx context.Context, id string) string { return "" }
+
+// Healthy verifies at least one agent is reachable.
+func (b *FCAgentBackend) Healthy(ctx context.Context) error {
+	targets := b.discovery.Targets()
+	if len(targets) == 0 {
+		return errors.New("fcagent: no agents discovered")
+	}
+	for _, t := range targets {
+		cli, err := b.discovery.Client(t)
+		if err != nil {
+			continue
+		}
+		if _, err := cli.NodeInfo(ctx, &fcpb.Empty{}); err == nil {
+			return nil
+		}
+	}
+	return errors.New("fcagent: no healthy agents")
+}
+
+// Logs streams sandbox logs over gRPC and exposes them as an io.ReadCloser.
+func (b *FCAgentBackend) Logs(ctx context.Context, id string, opts sandbox.LogsOptions) (io.ReadCloser, error) {
+	cli, _, err := b.routeFor(id)
+	if err != nil {
+		return nil, err
+	}
+	req := &fcpb.LogsRequest{
+		SandboxId:  id,
+		Follow:     opts.Follow,
+		Tail:       int32(opts.Tail),
+		Timestamps: opts.Timestamps,
+	}
+	if !opts.Since.IsZero() {
+		req.SinceUnix = opts.Since.Unix()
+	}
+	streamCtx, cancel := context.WithCancel(ctx)
+	stream, err := cli.Logs(streamCtx, req)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	return newLogsReader(stream, cancel), nil
+}
+
+func (b *FCAgentBackend) Stats(ctx context.Context, id string) (*sandbox.ContainerStats, error) {
+	cli, _, err := b.routeFor(id)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := cli.Stats(ctx, &fcpb.StatsRequest{SandboxId: id})
+	if err != nil {
+		return nil, err
+	}
+	ts := time.Now()
+	if resp.TimestampUnix > 0 {
+		ts = time.Unix(resp.TimestampUnix, 0)
+	}
+	return &sandbox.ContainerStats{
+		CPUPercent:     resp.CpuPercent,
+		MemoryUsage:    resp.MemoryUsage,
+		MemoryLimit:    resp.MemoryLimit,
+		MemoryPercent:  resp.MemoryPercent,
+		NetworkRxBytes: resp.NetworkRxBytes,
+		NetworkTxBytes: resp.NetworkTxBytes,
+		BlockRead:      resp.BlockRead,
+		BlockWrite:     resp.BlockWrite,
+		PIDs:           int(resp.Pids),
+		Timestamp:      ts,
+	}, nil
+}
+
+// Shell opens a bidirectional shell session via the agent.
+func (b *FCAgentBackend) Shell(ctx context.Context, id string, cmd []string) (*sandbox.ShellSession, error) {
+	cli, _, err := b.routeFor(id)
+	if err != nil {
+		return nil, err
+	}
+	streamCtx, cancel := context.WithCancel(ctx)
+	stream, err := cli.Shell(streamCtx)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if err := stream.Send(&fcpb.ShellClientMessage{
+		Msg: &fcpb.ShellClientMessage_Init{Init: &fcpb.ShellInit{SandboxId: id, Command: cmd}},
+	}); err != nil {
+		cancel()
+		return nil, fmt.Errorf("fcagent: shell init: %w", err)
+	}
+	conn := newShellConn(stream, cancel)
+	return &sandbox.ShellSession{
+		Conn:   conn,
+		Resize: conn.resize,
+	}, nil
+}
+
+// List aggregates sandboxes across all discovered agents.
+func (b *FCAgentBackend) List(ctx context.Context) ([]*sandbox.Instance, error) {
+	targets := b.discovery.Targets()
+	out := make([]*sandbox.Instance, 0)
+	for _, t := range targets {
+		cli, err := b.discovery.Client(t)
+		if err != nil {
+			continue
+		}
+		resp, err := cli.ListSandboxes(ctx, &fcpb.Empty{})
+		if err != nil {
+			continue
+		}
+		for _, i := range resp.Instances {
+			inst := instanceFromProto(i, sandbox.InstanceConfig{})
+			b.setRoute(inst.ID, t)
+			out = append(out, inst)
+		}
+	}
+	return out, nil
+}
+
+// --- Converters ---
+
+func configToProto(c sandbox.InstanceConfig) *fcpb.SandboxConfig {
+	return &fcpb.SandboxConfig{
+		Image:          c.Image,
+		CpuLimit:       c.CPULimit,
+		MemoryMb:       c.MemoryMB,
+		DiskMb:         c.DiskMB,
+		TimeoutSeconds: int32(c.TimeoutSeconds),
+		NetworkMode:    string(c.NetworkMode),
+		AllowedHosts:   c.AllowedHosts,
+		EnvVars:        c.EnvVars,
+		WorkDir:        c.WorkDir,
+		TenantId:       c.TenantID,
+		SessionId:      c.SessionID,
+		DnsServers:     c.DNSServers,
+		Name:           c.Name,
+		AgentId:        c.AgentID,
+		SshEnabled:     c.SSHEnabled,
+	}
+}
+
+func instanceFromProto(p *fcpb.SandboxInstance, config sandbox.InstanceConfig) *sandbox.Instance {
+	if p == nil {
+		return nil
+	}
+	return &sandbox.Instance{
+		ID:          p.Id,
+		ContainerID: p.ContainerId,
+		Status:      sandbox.Status(p.Status),
+		Config:      config,
+		CreatedAt:   time.Unix(p.CreatedAtUnix, 0),
+		ExpiresAt:   time.Unix(p.ExpiresAtUnix, 0),
+		Backend:     p.Backend,
+		Name:        p.Name,
+	}
+}
+
+// buildDialOptions returns the per-dial options including transport creds.
+// When no TLS paths are provided, plain (insecure) gRPC is used.
+func buildDialOptions(tlsCfg TLSConfig) ([]grpc.DialOption, error) {
+	if tlsCfg.ClientCert == "" && tlsCfg.ClientKey == "" && tlsCfg.ServerCA == "" {
+		return []grpc.DialOption{
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
+		}, nil
+	}
+	creds, err := loadClientTLS(tlsCfg)
+	if err != nil {
+		return nil, err
+	}
+	return []grpc.DialOption{grpc.WithTransportCredentials(creds)}, nil
+}

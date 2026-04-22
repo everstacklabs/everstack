@@ -1,0 +1,151 @@
+package fcagent
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
+	"google.golang.org/grpc"
+)
+
+// Discovery resolves agent pods via DNS (K8s headless service) and maintains
+// a pool of gRPC client connections.
+type Discovery struct {
+	service     string
+	port        int
+	refresh     time.Duration
+	dialTimeout time.Duration
+	dialOpts    []grpc.DialOption
+
+	// If Service contains a comma (e.g. "10.0.0.1:9090,10.0.0.2:9090"),
+	// it is parsed as a static list rather than resolved via DNS.
+	static []string
+
+	mu      sync.RWMutex
+	targets []string
+	conns   map[string]*grpc.ClientConn
+	stopCh  chan struct{}
+}
+
+// NewDiscovery creates a discovery instance and performs an initial resolve.
+func NewDiscovery(service string, port int, refresh, dialTimeout time.Duration, dialOpts []grpc.DialOption) (*Discovery, error) {
+	d := &Discovery{
+		service:     service,
+		port:        port,
+		refresh:     refresh,
+		dialTimeout: dialTimeout,
+		dialOpts:    dialOpts,
+		conns:       make(map[string]*grpc.ClientConn),
+		stopCh:      make(chan struct{}),
+	}
+
+	if strings.Contains(service, ",") {
+		parts := strings.Split(service, ",")
+		for i, p := range parts {
+			parts[i] = strings.TrimSpace(p)
+		}
+		d.static = parts
+	}
+
+	if err := d.resolve(); err != nil {
+		return nil, err
+	}
+	go d.loop()
+	return d, nil
+}
+
+func (d *Discovery) loop() {
+	t := time.NewTicker(d.refresh)
+	defer t.Stop()
+	for {
+		select {
+		case <-d.stopCh:
+			return
+		case <-t.C:
+			_ = d.resolve()
+		}
+	}
+}
+
+// Stop halts the discovery refresh loop and closes all connections.
+func (d *Discovery) Stop() {
+	close(d.stopCh)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, c := range d.conns {
+		_ = c.Close()
+	}
+	d.conns = make(map[string]*grpc.ClientConn)
+}
+
+// resolve queries DNS (or uses the static list) and updates the target set.
+func (d *Discovery) resolve() error {
+	var targets []string
+	if len(d.static) > 0 {
+		targets = append(targets, d.static...)
+	} else {
+		ips, err := net.LookupHost(d.service)
+		if err != nil {
+			return fmt.Errorf("fcagent discovery: lookup %s: %w", d.service, err)
+		}
+		for _, ip := range ips {
+			targets = append(targets, net.JoinHostPort(ip, strconv.Itoa(d.port)))
+		}
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	// Close connections to targets that no longer exist.
+	seen := make(map[string]struct{}, len(targets))
+	for _, t := range targets {
+		seen[t] = struct{}{}
+	}
+	for t, c := range d.conns {
+		if _, ok := seen[t]; !ok {
+			_ = c.Close()
+			delete(d.conns, t)
+		}
+	}
+	d.targets = targets
+	return nil
+}
+
+// Targets returns a snapshot of the current agent target addresses.
+func (d *Discovery) Targets() []string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	out := make([]string, len(d.targets))
+	copy(out, d.targets)
+	return out
+}
+
+// Client returns a lazily-dialed gRPC client for the given target.
+func (d *Discovery) Client(target string) (fcpb.FirecrackerAgentClient, error) {
+	d.mu.RLock()
+	conn, ok := d.conns[target]
+	d.mu.RUnlock()
+	if ok {
+		return fcpb.NewFirecrackerAgentClient(conn), nil
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if conn, ok := d.conns[target]; ok {
+		return fcpb.NewFirecrackerAgentClient(conn), nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), d.dialTimeout)
+	defer cancel()
+	conn, err := grpc.DialContext(ctx, target, d.dialOpts...)
+	if err != nil {
+		return nil, fmt.Errorf("fcagent discovery: dial %s: %w", target, err)
+	}
+	d.conns[target] = conn
+	return fcpb.NewFirecrackerAgentClient(conn), nil
+}

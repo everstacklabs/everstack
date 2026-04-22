@@ -6,7 +6,7 @@
 # Run (requires --privileged and /dev/kvm):
 #   docker run --privileged --device=/dev/kvm -p 9090:9090 ghcr.io/everstacklabs/firecracker-agent:latest
 
-FROM golang:1.25-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
 
 RUN apk add --no-cache git
 
@@ -15,7 +15,11 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -o /firecracker-agent ./services/firecracker-agent/
+
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
+    go build -o /firecracker-agent ./services/firecracker-agent/
 
 FROM alpine:3.20
 

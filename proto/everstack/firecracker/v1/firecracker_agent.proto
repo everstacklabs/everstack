@@ -3,18 +3,12 @@
 // This proto defines the gRPC API for the standalone Firecracker agent service.
 // The gateway calls this service to manage Firecracker VMs on remote hosts,
 // decoupling gateway scaling from Firecracker capacity.
-//
-// Compile with:
-//   buf generate proto/
-//
-// Or manually:
-//   protoc --go_out=. --go-grpc_out=. proto/firecracker_agent.proto
 
 syntax = "proto3";
 
 package everstack.firecracker.v1;
 
-option go_package = "github.com/everstacklabs/everstack/services/firecracker-agent/proto";
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1;firecrackerv1";
 
 // FirecrackerAgent manages Firecracker microVMs on a single host.
 // One agent runs per KVM-enabled worker node.
@@ -48,6 +42,15 @@ service FirecrackerAgent {
 
   // NodeInfo returns metadata about this agent's host node.
   rpc NodeInfo(Empty) returns (NodeInfoResponse);
+
+  // Logs streams sandbox logs to the caller.
+  rpc Logs(LogsRequest) returns (stream LogChunk);
+
+  // Shell opens a bidirectional interactive shell session.
+  // The first client message MUST be a ShellInit; subsequent messages carry
+  // stdin bytes or window resize events. The server streams stdout/stderr
+  // bytes and a terminal ShellExit frame.
+  rpc Shell(stream ShellClientMessage) returns (stream ShellServerMessage);
 }
 
 message Empty {}
@@ -72,6 +75,9 @@ message SandboxConfig {
   string tenant_id = 10;
   string session_id = 11;
   repeated string dns_servers = 12;
+  string name = 13;
+  string agent_id = 14;
+  bool ssh_enabled = 15;
 }
 
 message SandboxInstance {
@@ -82,6 +88,7 @@ message SandboxInstance {
   int64 created_at_unix = 5;
   int64 expires_at_unix = 6;
   string node_name = 7;
+  string name = 8;
 }
 
 message DestroySandboxRequest {
@@ -164,6 +171,64 @@ message SandboxStats {
   int64 block_read = 7;
   int64 block_write = 8;
   int32 pids = 9;
+  int64 timestamp_unix = 10;
+}
+
+// --- Logs ---
+
+message LogsRequest {
+  string sandbox_id = 1;
+  bool follow = 2;
+  int32 tail = 3;
+  int64 since_unix = 4;
+  bool timestamps = 5;
+}
+
+message LogChunk {
+  bytes data = 1;
+}
+
+// --- Shell ---
+
+message ShellClientMessage {
+  oneof msg {
+    ShellInit init = 1;
+    ShellStdin stdin = 2;
+    ShellResize resize = 3;
+    ShellClose close = 4;
+  }
+}
+
+message ShellInit {
+  string sandbox_id = 1;
+  repeated string command = 2;
+}
+
+message ShellStdin {
+  bytes data = 1;
+}
+
+message ShellResize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+message ShellClose {}
+
+message ShellServerMessage {
+  oneof msg {
+    ShellStdout stdout = 1;
+    ShellExit exit = 2;
+  }
+}
+
+message ShellStdout {
+  bytes data = 1;
+}
+
+message ShellExit {
+  int32 code = 1;
+  string error = 2;
 }
 
 // --- Node Info ---

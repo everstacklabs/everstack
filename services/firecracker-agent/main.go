@@ -30,7 +30,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net"
 	"os"
@@ -40,6 +39,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
+	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -81,11 +81,18 @@ func main() {
 		log.Fatalf("failed to listen on %s: %v", addr, err)
 	}
 
-	srv := grpc.NewServer()
+	var grpcOpts []grpc.ServerOption
+	if tlsOpt, err := serverCredentials(); err != nil {
+		log.Fatalf("tls: %v", err)
+	} else if tlsOpt != nil {
+		log.Println("firecracker-agent: mTLS enabled")
+		grpcOpts = append(grpcOpts, tlsOpt)
+	}
+	srv := grpc.NewServer(grpcOpts...)
 
 	// Register the Firecracker agent gRPC service
 	agentServer := NewAgentServer(backend, nodeName)
-	RegisterFirecrackerAgentServer(srv, agentServer)
+	fcpb.RegisterFirecrackerAgentServer(srv, agentServer)
 
 	// Register health check
 	healthSrv := health.NewServer()
@@ -151,13 +158,3 @@ func envBool(key string, fallback bool) bool {
 	return b
 }
 
-// RegisterFirecrackerAgentServer is a placeholder for the generated gRPC
-// registration function. When the proto is compiled, replace this with the
-// generated version.
-func RegisterFirecrackerAgentServer(s *grpc.Server, srv *AgentServer) {
-	// TODO: Replace with generated code from proto/firecracker_agent.proto
-	// pb.RegisterFirecrackerAgentServer(s, srv)
-	_ = s
-	_ = srv
-	fmt.Println("firecracker-agent: gRPC service registered (stub — compile proto to enable)")
-}

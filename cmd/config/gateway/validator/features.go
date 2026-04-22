@@ -407,6 +407,11 @@ type SandboxFeaturesConfig struct {
 	// Firecracker backend pool tuning
 	Firecracker SandboxFirecrackerConfig `mapstructure:"firecracker"`
 
+	// FirecrackerAgent configures the gRPC proxy to remote Firecracker agents
+	// (used when backend = "firecracker-agent"). The gateway discovers agents
+	// via DNS of a headless K8s service and dispatches sandbox ops over gRPC.
+	FirecrackerAgent SandboxFirecrackerAgentConfig `mapstructure:"firecracker_agent"`
+
 	// Global resource limits (applied regardless of backend)
 	DefaultImage            string   `mapstructure:"default_image"`
 	AllowedImages           []string `mapstructure:"allowed_images"`
@@ -448,6 +453,32 @@ type SandboxFirecrackerConfig struct {
 	ReplenishIntervalMs int    `mapstructure:"replenish_interval_ms"`
 	ReplenishBatch      int    `mapstructure:"replenish_batch"`
 	WarmupOnStart       bool   `mapstructure:"warmup_on_start"`
+}
+
+// SandboxFirecrackerAgentConfig configures the gRPC firecracker-agent backend.
+type SandboxFirecrackerAgentConfig struct {
+	// Discovery strategy: "kubernetes" (DNS lookup of the headless service)
+	// or "static" (treat Service as a comma-separated host:port list).
+	Discovery string `mapstructure:"discovery"`
+
+	// Service is the K8s headless service name for DNS discovery, or a
+	// comma-separated list of host:port targets for static discovery.
+	Service string `mapstructure:"service"`
+
+	// Port is the gRPC port agents listen on (default 9090).
+	Port int `mapstructure:"port"`
+
+	// RefreshIntervalMs controls how often DNS is re-resolved (default 30000).
+	RefreshIntervalMs int `mapstructure:"refresh_interval_ms"`
+
+	// DialTimeoutMs is the per-dial timeout to an agent (default 5000).
+	DialTimeoutMs int `mapstructure:"dial_timeout_ms"`
+
+	// mTLS (optional — empty = plain gRPC)
+	TLSClientCert string `mapstructure:"tls_client_cert"`
+	TLSClientKey  string `mapstructure:"tls_client_key"`
+	TLSServerCA   string `mapstructure:"tls_server_ca"`
+	TLSServerName string `mapstructure:"tls_server_name"`
 }
 
 // SandboxSSHConfig configures the SSH proxy for sandbox access.
