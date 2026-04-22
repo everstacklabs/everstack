@@ -65,6 +65,7 @@ build/
 !build/Dockerfile.runtime
 dist/*
 !dist/everstack-linux-*
+!dist/everstack-services-linux-*
 !dist/SHA256SUMS.txt
 
 # Test files and results
