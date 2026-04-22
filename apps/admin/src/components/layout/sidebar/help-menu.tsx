@@ -22,7 +22,7 @@ export function HelpMenu() {
     const shortCommit = info?.commit ? info.commit.slice(0, 7) : ''
     const versionLabel = info?.version
         ? shortCommit
-            ? `${info.version} · ${shortCommit}`
+            ? `${info.version}`
             : info.version
         : 'unknown'
 
@@ -33,6 +33,7 @@ export function HelpMenu() {
                     type="button"
                     aria-label="Help"
                     className={cn(
+                        'relative flex size-10 items-center justify-center rounded transition-colors duration-150 border border-transparent',
                         'hover:bg-brand-secondary-500/15 hover:border-brand-secondary-500/25 active:bg-brand-secondary-50/10 text-brand-secondary-100',
                     )}
                 >
@@ -55,7 +56,7 @@ export function HelpMenu() {
                             href={link.href}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="flex items-center gap-2 px-2.5 py-2 rounded-sm text-sm hover:bg-brand-secondary-500/15 transition-colors"
+                            className="flex items-center gap-2 px-2 py-1.5 mb-1 rounded border border-transparent text-xs hover:bg-brand-secondary-500/15 hover:border-brand-secondary-500/25 active:bg-brand-secondary-50/10 text-brand-secondary-100 transition-colors"
                         >
                             <Iconify.Icon icon={link.icon} className="size-4 opacity-80" />
                             <span className="flex-1">{link.label}</span>
@@ -67,11 +68,11 @@ export function HelpMenu() {
                     ))}
                 </div>
                 <div
-                    className="mt-1 border-t border-brand-main-600/60 px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-brand-main-400"
+                    className="border-t border-brand-main-600/60 px-2.5 pt-2 pb-1 flex items-start justify-between gap-1.5 text-[12px] text-brand-main-400"
                     title={info?.commit || undefined}
                 >
-                    <span>Gateway</span>
-                    <span className="font-mono text-brand-secondary-200 truncate">
+                    <span>VERSION</span>
+                    <span className="font-mono text-brand-main-50 truncate">
                         {versionLabel}
                     </span>
                 </div>
