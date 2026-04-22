@@ -28,7 +28,7 @@ const OUTPUT_PATH = path.resolve(
     "../src/generated/models.ts"
 );
 
-type Capability = "chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions";
+type Capability = "chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions" | "audio";
 
 interface ModelEntry {
     name: string;
@@ -177,7 +177,7 @@ function generateModelsFile(catalog: Catalog): string {
     lines.push("  /** Human-readable display name */");
     lines.push("  displayName: string;");
     lines.push("  /** Model capabilities */");
-    lines.push('  capabilities: readonly ("chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions")[];');
+    lines.push('  capabilities: readonly ("chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions" | "audio")[];');
     lines.push("  /** Maximum context window in tokens */");
     lines.push("  maxTokens: number;");
     lines.push("  /** Model status */");

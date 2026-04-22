@@ -43,6 +43,7 @@ def generate(catalog: Dict[str, Any]) -> str:
         "Capability = Literal[",
         '    "chat", "embeddings", "function_calling", "vision",',
         '    "extended_thinking", "computer_use", "reasoning", "rerank", "completions",',
+        '    "audio",',
         "]",
         "",
         'Status = Literal["stable", "experimental", "preview"]',

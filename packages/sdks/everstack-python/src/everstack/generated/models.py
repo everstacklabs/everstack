@@ -10,6 +10,7 @@ from typing import List, Literal, NamedTuple, Optional, Sequence, Tuple, Union
 Capability = Literal[
     "chat", "embeddings", "function_calling", "vision",
     "extended_thinking", "computer_use", "reasoning", "rerank", "completions",
+    "audio",
 ]
 
 Status = Literal["stable", "experimental", "preview"]
