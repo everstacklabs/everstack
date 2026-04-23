@@ -15,6 +15,23 @@ set -eu
 : "${OUTPUT_PATH:?must set OUTPUT_PATH}"
 SIZE_MB="${ROOTFS_SIZE_MB:-2048}"
 
+# Debug: test basic connectivity before we hand off to crane.
+echo "[rootfs-converter] Connectivity check — curl ghcr.io/v2/"
+if ! curl -vsSf --max-time 15 https://ghcr.io/v2/ 2>&1 | tail -30; then
+  echo "[rootfs-converter] WARN: curl also failed — likely node-level network issue"
+fi
+
+# Show resolved DNS
+echo "[rootfs-converter] DNS:"
+getent hosts ghcr.io || true
+# Check IPv6
+echo "[rootfs-converter] IPv6 route:"
+ip -6 route get 2606:4700::6810:67cd 2>/dev/null || echo "  no IPv6 route"
+
+# Prefer IPv4 — some providers have broken IPv6 egress to ghcr.io.
+export GODEBUG=netdns=go+v4
+
+
 DIGEST_FILE="${OUTPUT_PATH}.digest"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
