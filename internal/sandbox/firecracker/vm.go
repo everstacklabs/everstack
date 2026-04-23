@@ -125,6 +125,15 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	if instanceCfg.MemoryMB > 0 {
 		memoryMB = instanceCfg.MemoryMB
 	}
+	// Firecracker requires vcpu_count to be 1 or an even number when SMT is
+	// enabled on the host (which it almost always is). Round odd values >1
+	// up to the next even number so fractional/odd InstanceConfig.CPULimit
+	// values still produce a valid machine-config.
+	if vcpus < 1 {
+		vcpus = 1
+	} else if vcpus > 1 && vcpus%2 != 0 {
+		vcpus++
+	}
 
 	// Configure VM via Firecracker API
 	if err := apiClient.put(ctx, "/machine-config", map[string]interface{}{
