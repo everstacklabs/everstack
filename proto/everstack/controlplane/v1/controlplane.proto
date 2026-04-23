@@ -59,6 +59,8 @@ message GatewayInstance {
   google.protobuf.Timestamp updated_at = 17;
   google.protobuf.Timestamp stopped_at = 18;
   string schema_name = 19;
+  string custom_domain = 20;
+  string custom_domain_status = 21; // "" | "pending_dns" | "verifying" | "active" | "failed"
 }
 
 // ========== Provision ==========
