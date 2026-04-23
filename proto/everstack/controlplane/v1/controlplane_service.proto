@@ -34,4 +34,16 @@ service ControlPlaneService {
 
   // PushConfig pushes a configuration section to a running instance.
   rpc PushConfig(PushConfigRequest) returns (PushConfigResponse);
+
+  // SetCustomDomain registers a tenant-owned domain on an instance and
+  // returns the DNS records the user must create to verify ownership.
+  rpc SetCustomDomain(SetCustomDomainRequest) returns (SetCustomDomainResponse);
+
+  // VerifyCustomDomain polls DNS for the verification TXT record; on
+  // success the domain is attached to the tenant Ingress and cert-manager
+  // begins issuing a certificate via HTTP-01.
+  rpc VerifyCustomDomain(VerifyCustomDomainRequest) returns (VerifyCustomDomainResponse);
+
+  // RemoveCustomDomain detaches the custom domain from an instance.
+  rpc RemoveCustomDomain(RemoveCustomDomainRequest) returns (RemoveCustomDomainResponse);
 }

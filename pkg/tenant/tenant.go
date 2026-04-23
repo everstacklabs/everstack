@@ -66,6 +66,14 @@ type Config struct {
 	CreatedAt        time.Time  `db:"created_at"          json:"created_at"`
 	UpdatedAt        time.Time  `db:"updated_at"          json:"updated_at"`
 	PausedAt         *time.Time `db:"paused_at"           json:"paused_at,omitempty"`
+
+	// CustomDomain is an optional tenant-owned domain (e.g. "api.acme.com")
+	// that routes to this instance. Verification + cert issuance flow through
+	// the controlplane. See docs/tenant-ingress.md.
+	CustomDomain                  *string    `db:"custom_domain"                     json:"custom_domain,omitempty"`
+	CustomDomainStatus            *string    `db:"custom_domain_status"              json:"custom_domain_status,omitempty"`
+	CustomDomainVerificationToken *string    `db:"custom_domain_verification_token"  json:"-"`
+	CustomDomainVerifiedAt        *time.Time `db:"custom_domain_verified_at"         json:"custom_domain_verified_at,omitempty"`
 }
 
 // configCtxKey is the context key for Config.

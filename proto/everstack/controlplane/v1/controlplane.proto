@@ -161,3 +161,35 @@ message PushConfigRequest {
 message PushConfigResponse {
   bool success = 1;
 }
+
+// ========== Custom Domain ==========
+
+message SetCustomDomainRequest {
+  string instance_id = 1;
+  string domain = 2;
+}
+
+message SetCustomDomainResponse {
+  string domain = 1;
+  string status = 2;                 // "pending_dns"
+  string verification_txt_name = 3;  // e.g. "_everstack-verify.acme.com"
+  string verification_txt_value = 4; // random token tenant must publish
+  string cname_target = 5;           // where the tenant should point CNAME
+}
+
+message VerifyCustomDomainRequest {
+  string instance_id = 1;
+}
+
+message VerifyCustomDomainResponse {
+  string status = 1; // "pending_dns" | "verifying" | "active" | "failed"
+  string message = 2;
+}
+
+message RemoveCustomDomainRequest {
+  string instance_id = 1;
+}
+
+message RemoveCustomDomainResponse {
+  bool success = 1;
+}
