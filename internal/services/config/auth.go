@@ -31,6 +31,9 @@ type AuthConfig struct {
 		Secure     bool          `mapstructure:"secure" yaml:"secure"`
 		HTTPOnly   bool          `mapstructure:"http_only" yaml:"http_only"`
 		SameSite   string        `mapstructure:"same_site" yaml:"same_site"`
+		// Domain sets the Set-Cookie Domain attribute so the session
+		// cookie is shared across subdomains (e.g. ".everstack.ai").
+		Domain string `mapstructure:"domain" yaml:"domain"`
 	} `mapstructure:"session" yaml:"session"`
 }
 
