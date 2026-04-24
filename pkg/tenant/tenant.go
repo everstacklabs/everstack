@@ -55,6 +55,7 @@ type Config struct {
 	WorkspaceID      string     `db:"workspace_id"  json:"workspace_id"`
 	Slug             string     `db:"slug"          json:"slug"`
 	OrgSlug          string     `db:"org_slug"      json:"org_slug"`
+	Region           string     `db:"region"        json:"region,omitempty"`
 	SchemaName       string     `db:"schema_name"   json:"schema_name"`
 	Status           string     `db:"status"        json:"status"`
 	GatewayURL       string     `db:"gateway_url"   json:"gateway_url"`

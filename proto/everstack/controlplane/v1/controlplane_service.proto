@@ -46,4 +46,7 @@ service ControlPlaneService {
 
   // RemoveCustomDomain detaches the custom domain from an instance.
   rpc RemoveCustomDomain(RemoveCustomDomainRequest) returns (RemoveCustomDomainResponse);
+
+  // ListRegions returns the regions this controlplane can provision into.
+  rpc ListRegions(ListRegionsRequest) returns (ListRegionsResponse);
 }
