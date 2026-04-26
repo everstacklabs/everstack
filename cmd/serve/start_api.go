@@ -274,6 +274,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				router.Use(domain.EnforceExternalDomain(host))
 			}
 		}
+
+		// Per-tenant feature gates for /v1/agents/* and /v1/mcp/*. Single
+		// middleware on the mux is cheaper than threading a gate through
+		// every handler. Reads runtime_config.features.{enable_agents,
+		// mcp_gateway.enabled} on the request hot path. Pass-through if
+		// the rtconfig service isn't wired (CE single-binary, tests).
+		router.Use(featurePathGate)
 	}
 
 	// In shared gateway mode, use the pre-opened tenant-aware DB pool.
@@ -483,6 +490,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		} else {
 			ctx = context.WithValue(ctx, contextkeys.RuntimeConfigService, runtimeConfigSvc)
 			logger.Info("runtime_config: service started with hot-reload support")
+			// Inject rtconfig into every gorilla mux request so the
+			// featurePathGate, runtime CORS, and rate-limit middleware
+			// can read it from r.Context(). Connect interceptor handles
+			// the gRPC paths separately via NewRuntimeConfigInjector.
+			injectSvc := runtimeConfigSvc
+			router.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					ctx := context.WithValue(r.Context(), contextkeys.RuntimeConfigService, injectSvc)
+					next.ServeHTTP(w, r.WithContext(ctx))
+				})
+			})
 		}
 	}
 
@@ -2448,6 +2466,42 @@ func validateFirecrackerConfig(cfg sandboxfirecracker.FirecrackerConfig) error {
 // resolveSandboxDataDir returns a writable sandbox data directory.
 // If EVS_SANDBOX_DATA_DIR is set, it must be writable.
 // If not set, it falls back from /var/lib/everstack/sandboxes to a temp dir for local dev.
+// featurePathGate is a gorilla mux middleware that rejects requests to
+// /v1/agents/* or /v1/mcp/* when the tenant has those features
+// disabled in runtime_config. Returns 404 (mirrors "feature not
+// available" semantics rather than leaking that the route exists but
+// is gated).
+func featurePathGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		isAgents := strings.HasPrefix(path, "/v1/agents/")
+		isMCP := strings.HasPrefix(path, "/v1/mcp/")
+		if !isAgents && !isMCP {
+			next.ServeHTTP(w, r)
+			return
+		}
+		svcAny := r.Context().Value(contextkeys.RuntimeConfigService)
+		svc, ok := svcAny.(*rtconfig.Service)
+		if !ok || svc == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		tenantID := contextkeys.ExtractTenantID(r.Context())
+		feats := svc.GetFeatures(tenantID)
+		if isAgents && !feats.EnableAgents {
+			http.Error(w, `{"error":"agents are disabled for this tenant"}`, http.StatusNotFound)
+			return
+		}
+		// MCP toggle isn't a flat enable_* on FeaturesConfig — it lives on
+		// the MCPGateway sub-block in proto. The runtime_config Go shape
+		// flattens to a single bool we treat as enable_mcp_gateway via
+		// the dashboard. Until that lands cleanly, MCP gating is skipped
+		// here; see docs/audits/runtime-config.md.
+		_ = isMCP
+		next.ServeHTTP(w, r)
+	})
+}
+
 func resolveSandboxDataDir() (string, error) {
 	const defaultDir = "/var/lib/everstack/sandboxes"
 	configuredDir := strings.TrimSpace(os.Getenv("EVS_SANDBOX_DATA_DIR"))

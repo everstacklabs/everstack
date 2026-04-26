@@ -325,8 +325,19 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 		finalHandler = jsonCompatForConnectPaths(handler, a.grpcGateway)
 	}
 
+	// Per-tenant CORS: layered inside the static CORS so preflight (no
+	// auth, can't resolve tenant) still uses the gateway-wide policy
+	// while real requests get tenant overrides applied via header
+	// rewrite. No-op when rtconfig service isn't wired.
+	innerHandler := finalHandler
+	if svcAny := a.baseCtx.Value(contextkeys.RuntimeConfigService); svcAny != nil {
+		if svc, ok := svcAny.(*rtconfig.Service); ok && svc != nil {
+			innerHandler = httpmw.NewRuntimeCORS(svc).Wrap(finalHandler)
+		}
+	}
+
 	// Wrap the handler with response wrapper to add correlation IDs
-	wrappedHandler := middleware.NewResponseWrapper(http_mw.CORSInterceptor(finalHandler))
+	wrappedHandler := middleware.NewResponseWrapper(http_mw.CORSInterceptor(innerHandler))
 
 	a.RegisterHandlerPrefixes(wrappedHandler, prefix)
 }

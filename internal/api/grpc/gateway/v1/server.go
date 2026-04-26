@@ -19,6 +19,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
+	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
@@ -810,21 +811,28 @@ type FallbackStep struct {
 }
 
 // fallbackPlan builds an ordered plan of fallback steps based on config factors.
+//
+// Source order:
+//  1. Per-tenant runtime_config (Settings → Configuration → Load Balancer).
+//     Wins when rtconfig.LoadBalancer.Enabled && Fallback.Enabled.
+//  2. Static gateway.yaml (s.cfg.LoadBalancer.Fallback). Used when no per-
+//     tenant override exists, including self-hosted single-tenant setups.
 func (s *Server) fallbackPlan(ctx context.Context) []FallbackStep {
-	if s.cfg == nil || !s.cfg.LoadBalancer.Fallback.Enabled {
+	fb, ok := s.effectiveFallbackConfig(ctx)
+	if !ok {
 		return nil
 	}
 	steps := make([]FallbackStep, 0)
 	// Default block first if enabled
-	if s.cfg.LoadBalancer.Fallback.Default.Enabled && s.cfg.LoadBalancer.Fallback.Default.Model != "" {
+	if fb.Default.Enabled && fb.Default.Model != "" {
 		steps = append(steps, FallbackStep{
-			Aliases:  []string{strings.ToLower(s.cfg.LoadBalancer.Fallback.Default.Model)},
+			Aliases:  []string{strings.ToLower(fb.Default.Model)},
 			Strategy: "priority",
 			Name:     "default_fallback",
 		})
 	}
 	// Factors ordered by priority asc
-	factors := append([]validator.FallbackFactorConfig(nil), s.cfg.LoadBalancer.Fallback.Factors...)
+	factors := append([]validator.FallbackFactorConfig(nil), fb.Factors...)
 	sort.Slice(factors, func(i, j int) bool { return factors[i].Priority < factors[j].Priority })
 	for _, f := range factors {
 		aliases := make([]string, 0, len(f.Models))
@@ -885,6 +893,82 @@ func (s *Server) fallbackPlan(ctx context.Context) []FallbackStep {
 	return steps
 }
 
+// effectiveFallbackConfig picks the right fallback source for the request:
+// per-tenant runtime config wins when present and enabled; otherwise the
+// static gateway.yaml. Returns (config, true) when a usable plan exists.
+func (s *Server) effectiveFallbackConfig(ctx context.Context) (validator.FallbackConfig, bool) {
+	// Per-tenant runtime override
+	if rt := s.runtimeConfigFromCtx(ctx); rt != nil {
+		tenantID := contextkeys.ExtractTenantID(ctx)
+		lb := rt.GetLoadBalancer(tenantID)
+		if lb.Enabled && lb.Fallback != nil && lb.Fallback.Enabled {
+			return rtconfigFallbackToValidator(*lb.Fallback), true
+		}
+	}
+	// Static gateway.yaml
+	if s.cfg != nil && s.cfg.LoadBalancer.Fallback.Enabled {
+		return s.cfg.LoadBalancer.Fallback, true
+	}
+	return validator.FallbackConfig{}, false
+}
+
+// runtimeConfigFromCtx pulls the per-tenant runtime config service from
+// either the request or server context. Returns nil if neither carries
+// it (CE single-binary, tests).
+func (s *Server) runtimeConfigFromCtx(ctx context.Context) *rtconfig.Service {
+	if svc, ok := ctx.Value(contextkeys.RuntimeConfigService).(*rtconfig.Service); ok && svc != nil {
+		return svc
+	}
+	if s.ctx != nil {
+		if svc, ok := s.ctx.Value(contextkeys.RuntimeConfigService).(*rtconfig.Service); ok && svc != nil {
+			return svc
+		}
+	}
+	return nil
+}
+
+// rtconfigFallbackToValidator converts the per-tenant runtime fallback
+// shape (rtconfig.FallbackConfig) into the validator shape that
+// fallbackPlan already consumes. Field-for-field, only Default.Enabled
+// requires a presence translation: the runtime model exposes a pointer
+// rather than a flag, so a non-nil Default with a non-empty Model
+// counts as enabled.
+func rtconfigFallbackToValidator(in rtconfig.FallbackConfig) validator.FallbackConfig {
+	out := validator.FallbackConfig{Enabled: in.Enabled}
+	if in.Default != nil {
+		out.Default = validator.FallbackModelConfig{
+			Enabled:     in.Default.Model != "",
+			Provider:    in.Default.Provider,
+			Model:       in.Default.Model,
+			MaxTokens:   in.Default.MaxTokens,
+			Temperature: in.Default.Temperature,
+		}
+	}
+	out.Factors = make([]validator.FallbackFactorConfig, 0, len(in.Factors))
+	for _, f := range in.Factors {
+		models := make([]validator.FallbackModelConfig, 0, len(f.Models))
+		for _, m := range f.Models {
+			models = append(models, validator.FallbackModelConfig{
+				Enabled:     true,
+				Provider:    m.Provider,
+				Model:       m.Model,
+				MaxTokens:   m.MaxTokens,
+				Temperature: m.Temperature,
+			})
+		}
+		out.Factors = append(out.Factors, validator.FallbackFactorConfig{
+			Name:        f.Name,
+			Priority:    f.Priority,
+			Strategy:    f.Strategy,
+			Models:      models,
+			TimeoutMs:   f.TimeoutMs,
+			BackoffMs:   f.BackoffMs,
+			MaxAttempts: f.MaxAttempts,
+		})
+	}
+	return out
+}
+
 // fallbackAliasOrder flattens the fallback plan into a de-duplicated sequential
 // list of model aliases to try for unary requests. Aliases are lower-cased.
 func (s *Server) fallbackAliasOrder(ctx context.Context) []string {
@@ -938,12 +1022,50 @@ func (s *Server) extractStickyKey(source string, get func(string) string) string
 	return ""
 }
 
+// effectiveLoadBalancerToggle returns (enabled, strategyOverride) for
+// the request. Per-tenant runtime config wins; static gateway.yaml is
+// the fallback. strategyOverride is empty when the static config
+// should win for that field.
+func (s *Server) effectiveLoadBalancerToggle(ctx context.Context) (bool, string) {
+	if rt := s.runtimeConfigFromCtx(ctx); rt != nil {
+		lb := rt.GetLoadBalancer(contextkeys.ExtractTenantID(ctx))
+		// A tenant explicitly enabling load balancing wins over the
+		// static config; explicit disable is harder to detect against
+		// "tenant hasn't touched this section yet" so we treat the
+		// rtconfig value as authoritative when its strategy is set.
+		if lb.Strategy != "" || lb.Enabled {
+			return lb.Enabled, lb.Strategy
+		}
+	}
+	if s.cfg != nil {
+		return s.cfg.LoadBalancer.Enabled, s.cfg.LoadBalancer.Strategy
+	}
+	return false, ""
+}
+
+// effectiveKeySource resolves the LB key_source for this request: tenant
+// override (when load balancer is enabled in their runtime config) or
+// the static gateway.yaml. Empty string when neither configures one.
+func (s *Server) effectiveKeySource(ctx context.Context) string {
+	if rt := s.runtimeConfigFromCtx(ctx); rt != nil {
+		lb := rt.GetLoadBalancer(contextkeys.ExtractTenantID(ctx))
+		if lb.Enabled && lb.KeySource != "" {
+			return lb.KeySource
+		}
+	}
+	if s.cfg != nil {
+		return s.cfg.LoadBalancer.KeySource
+	}
+	return ""
+}
+
 // withKeySourceFromHeaders injects a sticky key into context based on configured key_source.
 func (s *Server) withKeySourceFromHeaders(ctx context.Context, headers http.Header) context.Context {
-	if s.cfg == nil {
+	src := s.effectiveKeySource(ctx)
+	if src == "" {
 		return ctx
 	}
-	key := s.extractStickyKey(s.cfg.LoadBalancer.KeySource, headers.Get)
+	key := s.extractStickyKey(src, headers.Get)
 	if key == "" {
 		return ctx
 	}
@@ -952,7 +1074,8 @@ func (s *Server) withKeySourceFromHeaders(ctx context.Context, headers http.Head
 
 // withKeySourceFromMetadata injects a sticky key into context from gRPC metadata.
 func (s *Server) withKeySourceFromMetadata(ctx context.Context, md metadata.MD) context.Context {
-	if s.cfg == nil {
+	src := s.effectiveKeySource(ctx)
+	if src == "" {
 		return ctx
 	}
 	getter := func(k string) string {
@@ -962,7 +1085,7 @@ func (s *Server) withKeySourceFromMetadata(ctx context.Context, md metadata.MD) 
 		}
 		return ""
 	}
-	key := s.extractStickyKey(s.cfg.LoadBalancer.KeySource, getter)
+	key := s.extractStickyKey(src, getter)
 	if key == "" {
 		return ctx
 	}
@@ -972,8 +1095,8 @@ func (s *Server) withKeySourceFromMetadata(ctx context.Context, md metadata.MD) 
 // selectOmittedModel chooses a model alias when the request omits it.
 // Stateless: derives choice from config and a stable hash (sticky key) per request.
 func (s *Server) selectOmittedModel(ctx context.Context) string {
-	// Load balancer disabled or no config - use default
-	if s.cfg == nil || !s.cfg.LoadBalancer.Enabled {
+	enabled, strategyOverride := s.effectiveLoadBalancerToggle(ctx)
+	if !enabled {
 		return s.defaultModel()
 	}
 
@@ -994,7 +1117,12 @@ func (s *Server) selectOmittedModel(ctx context.Context) string {
 		return s.defaultModel()
 	}
 
-	strategy := strings.ToLower(s.cfg.LoadBalancer.Strategy)
+	// Strategy: tenant runtime override wins, else fall back to gateway.yaml.
+	strategy := strategyOverride
+	if strategy == "" && s.cfg != nil {
+		strategy = s.cfg.LoadBalancer.Strategy
+	}
+	strategy = strings.ToLower(strategy)
 
 	// priority: always use default
 	if strategy == "priority" {
