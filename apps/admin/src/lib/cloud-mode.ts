@@ -24,7 +24,9 @@ export function isCloudManaged(): boolean {
  * Returns the cloud console URL, or a fallback.
  */
 export function getCloudConsoleUrl(): string {
+    if (typeof window === 'undefined') return 'https://app.everstack.ai'
     const env = (window as any).__env || {}
+    return env.CLOUD_URL || import.meta.env.VITE_CLOUD_URL || 'https://app.everstack.ai'
 }
 
 /**

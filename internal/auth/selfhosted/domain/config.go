@@ -10,7 +10,11 @@ type SessionConfig struct {
 	Secure     bool          `yaml:"secure"`
 	HTTPOnly   bool          `yaml:"http_only"`
 	SameSite   string        `yaml:"same_site"`
-	Domain     string        `yaml:"domain"`
+	// Domain sets the cookie Domain attribute for cross-subdomain sharing.
+	// For production: ".everstack.ai" shares across app.everstack.ai and *.everstack.ai
+	// For local dev:  ".127.0.0.1.sslip.io" shares across *.127.0.0.1.sslip.io
+	// If empty, the cookie is only sent to the exact origin that set it.
+	Domain string `yaml:"domain"`
 }
 
 // InternalConfig holds the internal auth service configuration (self-hosted only)
