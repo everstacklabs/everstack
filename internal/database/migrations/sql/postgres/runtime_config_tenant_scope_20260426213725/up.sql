@@ -30,3 +30,21 @@ CREATE INDEX IF NOT EXISTS idx_runtime_config_tenant_section
     ON runtime_config (tenant_id, section);
 
 COMMENT ON COLUMN runtime_config.tenant_id IS 'Tenant scope. Empty string for self-hosted single-tenant deployments.';
+
+-- Pre-existing seed rows had enable_agents=false and enable_sse=false,
+-- which were intentionally off because nothing read those values. Now
+-- that the new gates DO read them, those defaults would 404 every
+-- agents/* request and disable SSE streaming on first deploy. Flip
+-- only those two fields to true on the global (tenant_id='') row.
+-- Other customizations are preserved (jsonb_set targets a single key).
+UPDATE runtime_config
+SET config = jsonb_set(
+    jsonb_set(config, '{enable_agents}', 'true'::jsonb),
+    '{enable_sse}', 'true'::jsonb
+)
+WHERE section = 'features'
+  AND tenant_id = ''
+  AND (
+    coalesce(config->>'enable_agents', 'false') = 'false'
+    OR coalesce(config->>'enable_sse', 'false') = 'false'
+  );

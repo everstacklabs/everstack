@@ -240,15 +240,20 @@ func DefaultLoadBalancerConfig() LoadBalancerConfig {
 
 // DefaultFeaturesConfig returns the default features configuration
 func DefaultFeaturesConfig() FeaturesConfig {
+	// Defaults must be "feature available" — the runtime gates added in
+	// this round (agents path gate, SSE middleware) consult these
+	// values, and a tenant who has never touched the dashboard should
+	// see the same behaviour they had before the gates existed.
+	// Disabling has to be an explicit user action, not the default.
 	return FeaturesConfig{
 		EnableStreaming:       true,
 		EnableEmbeddings:      true,
 		EnableFunctionCalling: true,
 		EnableResponseCaching: true,
-		EnableSSE:             false,
+		EnableSSE:             true,
 		EnableRequestLogging:  true,
 		EnableHealthChecks:    true,
-		EnableAgents:          false,
+		EnableAgents:          true,
 	}
 }
 
