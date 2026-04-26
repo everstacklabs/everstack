@@ -246,6 +246,106 @@ export async function listMembers(
 }
 
 /**
+ * Invite a user to an organization by email. Returns the new invitation's id
+ * and the absolute accept URL — surface the URL to the inviter as a manual
+ * fallback in case email delivery fails.
+ */
+export async function inviteMember(
+    client: OrganizationClient,
+    organizationId: string,
+    email: string,
+    role: MemberRole,
+): Promise<{ invitationId: string; invitationUrl: string }> {
+    const response = await client.inviteMember({
+        organizationId,
+        email,
+        role: roleToProtoRole(role),
+    })
+    return {
+        invitationId: response.invitationId,
+        invitationUrl: response.invitationUrl,
+    }
+}
+
+/**
+ * Invitation preview status returned by /api/auth/invite-preview.
+ * "ok" means the rest of the fields are populated and the invitation is acceptable.
+ * Other statuses signal why the invitation can't be accepted (rendered as different UI).
+ */
+export type InvitationPreviewStatus =
+    | 'ok'
+    | 'invalid'
+    | 'expired'
+    | 'already_accepted'
+    | 'not_found'
+
+export interface InvitationPreview {
+    status: InvitationPreviewStatus
+    reason?: string
+    organizationId?: string
+    orgName?: string
+    orgSlug?: string
+    email?: string
+    role?: MemberRole
+    inviterName?: string
+    inviterEmail?: string
+    expiresAt?: string
+}
+
+/**
+ * Fetch the invitation preview by token. No authentication required — the
+ * token itself is the capability. Throws on network error; otherwise returns
+ * the preview object whose `status` field tells the caller what to render.
+ */
+export async function getInvitationPreview(token: string, baseUrl?: string): Promise<InvitationPreview> {
+    const origin = baseUrl || (typeof window !== 'undefined' ? window.location.origin : '')
+    const url = `${origin}/api/auth/invite-preview?token=${encodeURIComponent(token)}`
+    const res = await fetch(url, { credentials: 'include' })
+    if (!res.ok && res.status !== 200) {
+        // Server returned a non-2xx with no JSON; surface a synthetic invalid.
+        return { status: 'invalid', reason: `preview request failed (${res.status})` }
+    }
+    const json = await res.json()
+    // Map snake_case → camelCase for ergonomic frontend consumption.
+    return {
+        status: json.status,
+        reason: json.reason,
+        organizationId: json.organization_id,
+        orgName: json.org_name,
+        orgSlug: json.org_slug,
+        email: json.email,
+        role: json.role as MemberRole | undefined,
+        inviterName: json.inviter_name,
+        inviterEmail: json.inviter_email,
+        expiresAt: json.expires_at,
+    }
+}
+
+/**
+ * Accept an invitation. Requires a valid cloud session (cookie). Returns
+ * the org slug on success so the frontend can navigate to the org dashboard.
+ */
+export type InvitationAcceptStatus = 'ok' | 'email_mismatch' | 'invalid' | 'expired' | 'unauthenticated'
+
+export interface InvitationAcceptResult {
+    status: InvitationAcceptStatus
+    reason?: string
+    orgSlug?: string
+}
+
+export async function acceptInvitation(token: string, baseUrl?: string): Promise<InvitationAcceptResult> {
+    const origin = baseUrl || (typeof window !== 'undefined' ? window.location.origin : '')
+    const url = `${origin}/api/auth/invite-accept?token=${encodeURIComponent(token)}`
+    const res = await fetch(url, { method: 'POST', credentials: 'include' })
+    const json = await res.json()
+    return {
+        status: json.status,
+        reason: json.reason,
+        orgSlug: json.org_slug,
+    }
+}
+
+/**
  * List workspaces in an organization
  */
 export async function listWorkspaces(

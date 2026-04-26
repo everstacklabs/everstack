@@ -53,6 +53,19 @@ func (h *SelfHostedAuthHandler) handleTokenExchange(w http.ResponseWriter, r *ht
 	}
 	signingKey := deriveInstanceTokenKey(masterKey)
 
+	parsed, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+		}
+		return signingKey, nil
+	},
+		jwt.WithAudience("everstack-instance-exchange"),
+		// Reject tokens with no exp claim, and tokens whose exp has passed.
+		// Without this, a leaked instance-exchange token would be replayable
+		// indefinitely. Mint side sets exp=now+60s; this enforces it.
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuedAt(),
+	)
 	if err != nil {
 		logger.WithError(err).Warn("auth: instance token validation failed")
 		http.Redirect(w, r, "/login?error=invalid_token", http.StatusFound)
