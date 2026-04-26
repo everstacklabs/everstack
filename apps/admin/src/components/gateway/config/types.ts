@@ -225,7 +225,18 @@ export interface FieldMetadata {
   description: string
 }
 
-// Features config field metadata - keys match FeaturesConfigJson
+// Features config field metadata - keys match FeaturesConfigJson.
+// Only toggles that actually drive gateway behaviour are listed here:
+//   enableStreaming    → IsStreamingEnabled() in api.go + processors.go
+//   enableSse          → IsSSEEnabled() in api.go (gates SSE middleware)
+//   enableEmbeddings   → processEmbeddings() rejects with FailedPrecondition
+//   enableFunctionCalling → processChatCompletion() rejects requests with `tools`
+// The previous list also included enableResponseCaching (duplicates the
+// dedicated Cache panel toggle), enableRequestLogging (gateway-wide ops
+// concern, not a per-tenant runtime knob), and enableHealthChecks
+// (gating /healthz would break Kubernetes liveness probes). Those are
+// removed rather than shipping non-functional UI. See
+// docs/audits/runtime-config.md.
 export const FEATURES_FIELD_METADATA: Record<string, FieldMetadata> = {
   enableStreaming: {
     label: 'Streaming',
@@ -239,21 +250,9 @@ export const FEATURES_FIELD_METADATA: Record<string, FieldMetadata> = {
     label: 'Function Calling',
     description: 'Enable function/tool calling capabilities',
   },
-  enableResponseCaching: {
-    label: 'Response Caching',
-    description: 'Cache responses to reduce API costs',
-  },
   enableSse: {
     label: 'Server-Sent Events (SSE)',
     description: 'Enable SSE format for streaming responses',
-  },
-  enableRequestLogging: {
-    label: 'Request Logging',
-    description: 'Log all incoming requests',
-  },
-  enableHealthChecks: {
-    label: 'Health Checks',
-    description: 'Enable health check endpoints',
   },
 } as const
 

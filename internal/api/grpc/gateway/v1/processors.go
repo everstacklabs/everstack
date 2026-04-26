@@ -56,6 +56,16 @@ func ProviderLatencyMsEWMA() int64 { return atomic.LoadInt64(&providerLatencyMsE
 
 // Shared handler for ChatCompletion across Connect & gRPC
 func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.ChatCompletionRequest, send func(*gatewaypb.ChatCompletionResponse) error) error {
+	// Per-tenant function-calling gate. Reject if the request includes
+	// `tools` while the tenant has function calling disabled. The chat
+	// itself still works without tools so we don't block the whole call.
+	if rt := rtconfigFromCtx(ctx, base); rt != nil {
+		tenantID := contextkeys.ExtractTenantID(ctx)
+		if !rt.IsFunctionCallingEnabled(tenantID) && len(req.GetTools()) > 0 {
+			return connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("function calling is disabled for this tenant"))
+		}
+	}
 	if err := base.EnsureProvidersForRequest(ctx); err != nil {
 		logger.WithFields("error", err.Error()).Warn("gateway: failed to refresh tenant providers for chat request")
 	}
@@ -1343,6 +1353,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 // Shared handler for Embeddings across Connect & gRPC
 func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.EmbeddingsRequest, send func(*gatewaypb.EmbeddingsResponse) error) error {
+	// Per-tenant feature gate. The toggle in Settings → Configuration →
+	// Features ("Embeddings") writes to runtime_config.features.enable_embeddings;
+	// this is the consumer that actually enforces it. Fail-open if no
+	// rtconfig in ctx (single-binary CE, tests).
+	if rt := rtconfigFromCtx(ctx, base); rt != nil {
+		if !rt.IsEmbeddingsEnabled(contextkeys.ExtractTenantID(ctx)) {
+			return connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("embeddings are disabled for this tenant"))
+		}
+	}
 	if err := base.EnsureProvidersForRequest(ctx); err != nil {
 		logger.WithFields("error", err.Error()).Warn("gateway: failed to refresh tenant providers for embeddings request")
 	}
@@ -1965,4 +1985,20 @@ func classifyBusinessMetrics(messages []gw.Message, resp gw.ChatCompletionRespon
 		QueryType:    queryType,
 		QualityScore: qualityScore,
 	}
+}
+
+// rtconfigFromCtx pulls the per-tenant runtime config service out of
+// the request or server context. Returns nil if neither carries one
+// (tests, CE single-binary). Callers should fail-open in that case so
+// the gate degrades to "feature allowed" rather than blocking traffic.
+func rtconfigFromCtx(ctx context.Context, base *Server) *rtconfig.Service {
+	if svc, ok := ctx.Value(contextkeys.RuntimeConfigService).(*rtconfig.Service); ok && svc != nil {
+		return svc
+	}
+	if base != nil && base.ctx != nil {
+		if svc, ok := base.ctx.Value(contextkeys.RuntimeConfigService).(*rtconfig.Service); ok && svc != nil {
+			return svc
+		}
+	}
+	return nil
 }
