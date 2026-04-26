@@ -51,6 +51,14 @@ type SandboxManager struct {
 	// Multiple sessions can share one trooper.
 	troopers             map[string]*Instance
 	trooperLimitResolver TrooperLimitResolver
+
+	// tenantCapResolver returns per-tenant resource caps from
+	// runtime_config. When set, clampToGlobalLimits clamps to the
+	// minimum of (global cap, tenant cap) for each field. Returning
+	// a zero GlobalSandboxConfig means "no per-tenant override". The
+	// runtime_config service is plumbed through this function rather
+	// than imported directly to avoid an import cycle.
+	tenantCapResolver func(tenantID string) GlobalSandboxConfig
 }
 
 // NewManager creates a new SandboxManager with the given backend and global config.
@@ -479,9 +487,9 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		return nil, err
 	}
 
-	// Clamp config to trooper tier limits
+	// Clamp config to trooper tier limits, then to global+tenant caps.
 	config = m.ClampToTrooperLimits(config, tenantID)
-	config = m.clampToGlobalLimits(config)
+	config = m.clampToGlobalLimitsForTenant(config, tenantID)
 
 	name := config.Name
 	if name == "" {
@@ -840,8 +848,8 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 		return nil, fmt.Errorf("sandbox limit reached (%d)", m.globalConfig.MaxSandboxes)
 	}
 
-	// Clamp config to global limits
-	config = m.clampToGlobalLimits(config)
+	// Clamp config to global + per-tenant runtime caps.
+	config = m.clampToGlobalLimitsForTenant(config, tenantID)
 
 	// Resolve image
 	image := config.Image
@@ -1597,23 +1605,69 @@ func (m *SandboxManager) flushLastUsedTimestamps() {
 
 // ClampToGlobalLimits enforces global resource caps on a per-agent sandbox config.
 func (m *SandboxManager) ClampToGlobalLimits(config SandboxConfig) SandboxConfig {
-	return m.clampToGlobalLimits(config)
+	return m.clampToGlobalLimitsForTenant(config, "")
 }
 
-func (m *SandboxManager) clampToGlobalLimits(config SandboxConfig) SandboxConfig {
-	if m.globalConfig.MaxCPU > 0 && config.CPULimit > m.globalConfig.MaxCPU {
-		config.CPULimit = m.globalConfig.MaxCPU
+// ClampToGlobalLimitsForTenant enforces both global caps and any
+// per-tenant runtime override (set via SetTenantCapResolver). Per-tenant
+// values that are smaller than the global cap take effect; tenant
+// values larger than global are clamped down to global (the global cap
+// is always the upper bound).
+func (m *SandboxManager) ClampToGlobalLimitsForTenant(config SandboxConfig, tenantID string) SandboxConfig {
+	return m.clampToGlobalLimitsForTenant(config, tenantID)
+}
+
+func (m *SandboxManager) clampToGlobalLimitsForTenant(config SandboxConfig, tenantID string) SandboxConfig {
+	caps := m.effectiveCaps(tenantID)
+	if caps.MaxCPU > 0 && config.CPULimit > caps.MaxCPU {
+		config.CPULimit = caps.MaxCPU
 	}
-	if m.globalConfig.MaxMemoryMB > 0 && config.MemoryMB > m.globalConfig.MaxMemoryMB {
-		config.MemoryMB = m.globalConfig.MaxMemoryMB
+	if caps.MaxMemoryMB > 0 && config.MemoryMB > caps.MaxMemoryMB {
+		config.MemoryMB = caps.MaxMemoryMB
 	}
-	if m.globalConfig.MaxDiskMB > 0 && config.DiskMB > m.globalConfig.MaxDiskMB {
-		config.DiskMB = m.globalConfig.MaxDiskMB
+	if caps.MaxDiskMB > 0 && config.DiskMB > caps.MaxDiskMB {
+		config.DiskMB = caps.MaxDiskMB
 	}
-	if m.globalConfig.MaxTimeoutSecs > 0 && config.TimeoutSeconds > m.globalConfig.MaxTimeoutSecs {
-		config.TimeoutSeconds = m.globalConfig.MaxTimeoutSecs
+	if caps.MaxTimeoutSecs > 0 && config.TimeoutSeconds > caps.MaxTimeoutSecs {
+		config.TimeoutSeconds = caps.MaxTimeoutSecs
 	}
 	return config
+}
+
+// SetTenantCapResolver installs a function that returns the per-tenant
+// caps from runtime_config. Wired at gateway startup once the rtconfig
+// service is available; nil means "global caps only".
+func (m *SandboxManager) SetTenantCapResolver(fn func(tenantID string) GlobalSandboxConfig) {
+	m.mu.Lock()
+	m.tenantCapResolver = fn
+	m.mu.Unlock()
+}
+
+// effectiveCaps returns the caps that should apply for a given tenant.
+// Each field is the smaller (more restrictive) of (global, tenant).
+// Zero values from either source mean "no cap" for that field.
+func (m *SandboxManager) effectiveCaps(tenantID string) GlobalSandboxConfig {
+	m.mu.RLock()
+	resolver := m.tenantCapResolver
+	m.mu.RUnlock()
+	eff := m.globalConfig
+	if resolver == nil || tenantID == "" {
+		return eff
+	}
+	t := resolver(tenantID)
+	if t.MaxCPU > 0 && (eff.MaxCPU == 0 || t.MaxCPU < eff.MaxCPU) {
+		eff.MaxCPU = t.MaxCPU
+	}
+	if t.MaxMemoryMB > 0 && (eff.MaxMemoryMB == 0 || t.MaxMemoryMB < eff.MaxMemoryMB) {
+		eff.MaxMemoryMB = t.MaxMemoryMB
+	}
+	if t.MaxDiskMB > 0 && (eff.MaxDiskMB == 0 || t.MaxDiskMB < eff.MaxDiskMB) {
+		eff.MaxDiskMB = t.MaxDiskMB
+	}
+	if t.MaxTimeoutSecs > 0 && (eff.MaxTimeoutSecs == 0 || t.MaxTimeoutSecs < eff.MaxTimeoutSecs) {
+		eff.MaxTimeoutSecs = t.MaxTimeoutSecs
+	}
+	return eff
 }
 
 // GlobalConfig returns the global sandbox configuration.

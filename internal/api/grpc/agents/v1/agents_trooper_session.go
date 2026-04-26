@@ -754,7 +754,7 @@ func (s *Server) buildTrooperLoopInput(
 	// Sandbox handlers — use the trooper's persistent sandbox (session ID = "trp-" + trooperID)
 	var sandboxCtx *agenttools.SandboxSessionContext
 	if s.sandboxMgr != nil {
-		clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
+		clampedConfig := s.sandboxMgr.ClampToGlobalLimitsForTenant(sandboxConfig, tenantID)
 		s.injectPortExposureDomain(&clampedConfig)
 		// Attach browser sidecar if browser automation is enabled
 		browserCfg := sandbox.ParseBrowserConfig(agentConfig)

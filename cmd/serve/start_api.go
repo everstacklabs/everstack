@@ -1333,6 +1333,24 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if agentsDB != nil {
 			sandboxMgr.SetDB(agentsDB)
 		}
+		// Per-tenant sandbox resource caps from runtime_config.features.sandbox.
+		// Tenant values are clamped against the global cap (smaller wins),
+		// so a tenant can never exceed the operator-set ceiling.
+		if runtimeConfigSvc != nil {
+			rcsvc := runtimeConfigSvc
+			sandboxMgr.SetTenantCapResolver(func(tenantID string) sandbox.GlobalSandboxConfig {
+				feats := rcsvc.GetFeatures(tenantID)
+				if feats.Sandbox == nil {
+					return sandbox.GlobalSandboxConfig{}
+				}
+				return sandbox.GlobalSandboxConfig{
+					MaxCPU:         feats.Sandbox.MaxCpu,
+					MaxMemoryMB:    int64(feats.Sandbox.MaxMemoryMb),
+					MaxDiskMB:      int64(feats.Sandbox.MaxDiskMb),
+					MaxTimeoutSecs: feats.Sandbox.MaxTimeoutSeconds,
+				}
+			})
+		}
 		agentsServer.SetSandboxManager(sandboxMgr)
 		if cliServer != nil {
 			cliServer.SetSandboxManager(sandboxMgr)
@@ -2492,12 +2510,10 @@ func featurePathGate(next http.Handler) http.Handler {
 			http.Error(w, `{"error":"agents are disabled for this tenant"}`, http.StatusNotFound)
 			return
 		}
-		// MCP toggle isn't a flat enable_* on FeaturesConfig — it lives on
-		// the MCPGateway sub-block in proto. The runtime_config Go shape
-		// flattens to a single bool we treat as enable_mcp_gateway via
-		// the dashboard. Until that lands cleanly, MCP gating is skipped
-		// here; see docs/audits/runtime-config.md.
-		_ = isMCP
+		if isMCP && feats.MCPGateway != nil && !feats.MCPGateway.Enabled {
+			http.Error(w, `{"error":"mcp gateway is disabled for this tenant"}`, http.StatusNotFound)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }

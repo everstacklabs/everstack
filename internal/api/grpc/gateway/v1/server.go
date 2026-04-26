@@ -180,6 +180,7 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 					if features.IsolatedFunctions.DefaultMemoryMb > 0 {
 						dockerCfg.DefaultMemoryMB = features.IsolatedFunctions.DefaultMemoryMb
 					}
+					capturedCtx := ctx
 
 					// Apply container pool configuration
 					poolCfg := features.IsolatedFunctions.Pool
@@ -220,6 +221,7 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 					if features.IsolatedFunctions.DefaultMemoryMb > 0 {
 						fcCfg.DefaultMemoryMB = features.IsolatedFunctions.DefaultMemoryMb
 					}
+					capturedCtx := ctx
 
 					// Reuse Firecracker host-level settings from sandbox feature config.
 					if features.Sandbox.Firecracker.BinaryPath != "" {

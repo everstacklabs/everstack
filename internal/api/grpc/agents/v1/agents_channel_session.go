@@ -381,7 +381,7 @@ func (s *Server) buildChannelSessionLoop(
 
 		var sandboxCtx *agenttools.SandboxSessionContext
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
-			clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
+			clampedConfig := s.sandboxMgr.ClampToGlobalLimitsForTenant(sandboxConfig, tenantID)
 			s.injectPortExposureDomain(&clampedConfig)
 			// Attach browser sidecar if browser automation is enabled
 			browserCfg := sandbox.ParseBrowserConfig(agentConfig)

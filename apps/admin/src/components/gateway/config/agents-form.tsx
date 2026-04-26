@@ -16,6 +16,7 @@ import {
 import { Iconify } from '@everstack/ui/icons'
 import { Link } from '@tanstack/react-router'
 import { useConfiguredProviders } from '@/hooks/vault/use-providers'
+import { DeploymentTimeNote } from './deployment-time-note'
 import { type FeaturesConfig, EMBEDDING_MODELS } from './types'
 
 interface AgentsFormProps {
@@ -128,6 +129,12 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
 
   return (
     <div>
+      <DeploymentTimeNote>
+        Enable Agents takes effect per tenant. Memory backend selection
+        (pgvector, qdrant, pinecone, weaviate) is deployment-time — the
+        gateway pod has one connection per backend type and tenants can&rsquo;t
+        run different stacks on a shared instance.
+      </DeploymentTimeNote>
       {/* Enable Agents toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>

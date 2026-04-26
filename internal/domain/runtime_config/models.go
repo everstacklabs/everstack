@@ -95,8 +95,14 @@ type FallbackFactorConfig struct {
 	MaxAttempts int                   `json:"maxAttempts,omitempty"`
 }
 
-// FeaturesConfig represents feature flags configuration
-// JSON tags use camelCase to match protobuf-es generated JSON
+// FeaturesConfig represents feature flags configuration.
+// JSON tags use camelCase to match protobuf-es generated JSON.
+//
+// The nested sub-blocks below mirror what the runtime config UI
+// writes; the Go service deserializes them so consumers (sandbox
+// manager, memory init, function executor, MCP routes, fastpath
+// engine) can read per-tenant overrides at request time. Pointer
+// types let us distinguish "not set" from "set to zero".
 type FeaturesConfig struct {
 	EnableStreaming       bool `json:"enableStreaming"`
 	EnableEmbeddings      bool `json:"enableEmbeddings"`
@@ -106,6 +112,62 @@ type FeaturesConfig struct {
 	EnableRequestLogging  bool `json:"enableRequestLogging"`
 	EnableHealthChecks    bool `json:"enableHealthChecks"`
 	EnableAgents          bool `json:"enableAgents"`
+
+	EnableMemory      bool                   `json:"enableMemory,omitempty"`
+	Memory            *MemoryFeatureConfig   `json:"memory,omitempty"`
+	Sandbox           *SandboxFeatureConfig  `json:"sandbox,omitempty"`
+	IsolatedFunctions *FunctionFeatureConfig `json:"isolatedFunctions,omitempty"`
+	MCPGateway        *MCPGatewayConfig      `json:"mcpGateway,omitempty"`
+	FastPath          *FastPathFeatureConfig `json:"fastpath,omitempty"`
+}
+
+// MemoryFeatureConfig holds the agents memory-defaults shape from
+// the dashboard. Backend selection (pgvector/qdrant/...) stays
+// deployment-time — the running gateway pod has one connection per
+// backend type. Per-tenant defaults are the embedding model and the
+// memory enabled flag, which is what callers can sensibly override.
+type MemoryFeatureConfig struct {
+	Backend         string                  `json:"backend,omitempty"`
+	EmbeddingModels []MemoryEmbeddingModel  `json:"embeddingModels,omitempty"`
+}
+
+type MemoryEmbeddingModel struct {
+	Model     string `json:"model,omitempty"`
+	Dimension int    `json:"dimension,omitempty"`
+}
+
+// SandboxFeatureConfig holds per-tenant resource caps. Backend choice
+// (firecracker/k8s/docker) is deployment-time — can't safely vary per
+// tenant on the same gateway pod.
+type SandboxFeatureConfig struct {
+	MaxCpu            float64 `json:"maxCpu,omitempty"`
+	MaxMemoryMb       int     `json:"maxMemoryMb,omitempty"`
+	MaxDiskMb         int     `json:"maxDiskMb,omitempty"`
+	MaxTimeoutSeconds int     `json:"maxTimeoutSeconds,omitempty"`
+}
+
+// FunctionFeatureConfig holds per-tenant defaults for serverless
+// functions. Image prefix, docker host, fallback hosts are
+// deployment-time (registry / docker socket choices live with the
+// operator). Default timeout/memory are reasonable per-tenant knobs.
+type FunctionFeatureConfig struct {
+	DefaultTimeoutMs int `json:"defaultTimeoutMs,omitempty"`
+	DefaultMemoryMb  int `json:"defaultMemoryMb,omitempty"`
+}
+
+// MCPGatewayConfig — flat enabled flag is the only piece that drives
+// behaviour today.
+type MCPGatewayConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+}
+
+// FastPathFeatureConfig is structurally a parallel of validator's
+// fastpath block but kept loose: only the top-level enabled flag has
+// a clean per-tenant semantic. The bloom-filter sizes and cache
+// max-entries are global engine state — wiring them per-tenant would
+// undermine the perf model. Form fields for those are read-only.
+type FastPathFeatureConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // CacheConfig represents cache configuration

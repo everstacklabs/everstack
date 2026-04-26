@@ -13,6 +13,7 @@ import {
   CollapsibleTrigger,
 } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { DeploymentTimeNote } from './deployment-time-note'
 import { type FeaturesConfig } from './types'
 
 interface SandboxFormProps {
@@ -285,6 +286,12 @@ export function SandboxForm({
 
   return (
     <div>
+      <DeploymentTimeNote>
+        Resource caps (max CPU, memory, disk, timeout) take effect per
+        tenant. Backend selection, network defaults, and host paths are
+        set at deployment time and won&rsquo;t change for a single tenant
+        on a shared gateway.
+      </DeploymentTimeNote>
       {/* Enable Toggle — always visible */}
       <div className="flex items-center justify-between py-2.5">
         <div>

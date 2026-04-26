@@ -155,6 +155,13 @@ type Config struct {
 
 	// Network defaults
 	DefaultNetworkMode NetworkMode
+
+	// TenantDefaults, when set, returns per-tenant overrides for the
+	// timeout/memory defaults. Wired at gateway startup from the
+	// runtime_config service. Returning zeros means "no tenant
+	// override, fall back to the deployment defaults below". Backend
+	// type / image / docker host stay deployment-time.
+	TenantDefaults func(tenantID string) (timeoutMS int, memoryMB int)
 }
 
 // DefaultConfig returns sensible defaults.
@@ -168,12 +175,26 @@ func DefaultConfig() Config {
 }
 
 // ApplyDefaults fills in missing request fields with config defaults.
+// Per-tenant overrides win over deployment defaults; both are upper-
+// bounded by Config (no resolver promotion path here, just defaulting).
 func (c Config) ApplyDefaults(req *ExecutionRequest) {
+	timeoutDefault := c.DefaultTimeoutMS
+	memoryDefault := c.DefaultMemoryMB
+	if c.TenantDefaults != nil && req.TenantID != "" {
+		if t, m := c.TenantDefaults(req.TenantID); t > 0 || m > 0 {
+			if t > 0 {
+				timeoutDefault = t
+			}
+			if m > 0 {
+				memoryDefault = m
+			}
+		}
+	}
 	if req.TimeoutMS == 0 {
-		req.TimeoutMS = c.DefaultTimeoutMS
+		req.TimeoutMS = timeoutDefault
 	}
 	if req.MemoryMB == 0 {
-		req.MemoryMB = c.DefaultMemoryMB
+		req.MemoryMB = memoryDefault
 	}
 	if req.VCPUs == 0 {
 		req.VCPUs = c.DefaultVCPUs

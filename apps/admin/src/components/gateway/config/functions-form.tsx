@@ -8,6 +8,7 @@ import {
   CollapsibleTrigger,
 } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { DeploymentTimeNote } from './deployment-time-note'
 import { type FeaturesConfig } from './types'
 
 interface FunctionsFormProps {
@@ -126,6 +127,11 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
 
   return (
     <div>
+      <DeploymentTimeNote>
+        Default timeout and memory take effect per tenant. Container image
+        prefix, Docker host, and pool sizing are set at deployment time —
+        these can&rsquo;t safely vary per tenant on a shared gateway.
+      </DeploymentTimeNote>
       {/* ── General ── */}
       <Collapsible open={openSections.general} className="w-full">
         <div className="border-t border-brand-main-600/30">

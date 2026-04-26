@@ -13,6 +13,7 @@ import {
   CollapsibleTrigger,
 } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { DeploymentTimeNote } from './deployment-time-note'
 import { type FeaturesConfig } from './types'
 
 interface FastpathFormProps {
@@ -146,6 +147,12 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
 
   return (
     <div>
+      <DeploymentTimeNote>
+        FastPath tuning (bloom-filter sizes, cache max entries, TTLs,
+        connection-pool sizing) is set at deployment time — these are
+        global engine knobs and can&rsquo;t safely vary per tenant on a
+        shared gateway. The Enable toggle still takes effect per tenant.
+      </DeploymentTimeNote>
       {/* Enable toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>

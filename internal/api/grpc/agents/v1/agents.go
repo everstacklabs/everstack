@@ -2492,7 +2492,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		// Register sandbox handlers
 		var sandboxCtx *agenttools.SandboxSessionContext
 		if sandboxConfig.Enabled && s.sandboxMgr != nil {
-			clampedConfig := s.sandboxMgr.ClampToGlobalLimits(sandboxConfig)
+			clampedConfig := s.sandboxMgr.ClampToGlobalLimitsForTenant(sandboxConfig, tenantID)
 			s.injectPortExposureDomain(&clampedConfig)
 			// For persistent agents, reuse the agent's provisioned sandbox
 			sandboxSessionID := swt.Session.ID
