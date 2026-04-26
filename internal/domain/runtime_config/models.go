@@ -42,6 +42,7 @@ func IsValidSection(section string) bool {
 // RuntimeConfigSection represents a configuration section stored in the database
 type RuntimeConfigSection struct {
 	ID        string          `db:"id"`
+	TenantID  string          `db:"tenant_id"`
 	Section   string          `db:"section"`
 	Config    json.RawMessage `db:"config"`
 	Version   int             `db:"version"`

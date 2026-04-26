@@ -126,10 +126,14 @@ func NewAPI(
 			enableSSE = feat.Gateway.EnableSSE
 		}
 
-		// If RuntimeConfigService is available, SSE is always enabled and streaming is checked dynamically
+		// If RuntimeConfigService is available, SSE is always enabled and streaming is checked dynamically.
+		// Boot-time SSE check uses the bootstrap context's tenant (empty
+		// for self-hosted; hosted multi-tenant gateways enable SSE for the
+		// "default" tenant at boot, then per-request streaming checks
+		// resolve the real tenant from request context below).
 		useRuntimeConfig := runtimeConfigSvc != nil
 		if useRuntimeConfig {
-			enableSSE = runtimeConfigSvc.IsSSEEnabled()
+			enableSSE = runtimeConfigSvc.IsSSEEnabled(contextkeys.ExtractTenantID(ctx))
 		}
 
 		// Apply API key validation middleware (require API keys)
@@ -200,11 +204,16 @@ func NewAPI(
 				}
 				return fmt
 			})
-			// Use dynamic streaming config when RuntimeConfigService is available
+			// Use dynamic streaming config when RuntimeConfigService is available.
+			// Tenant resolves to the bootstrap context's tenant (empty for
+			// self-hosted, "default" for hosted) — per-request tenant
+			// streaming is a follow-up; the closure signature here doesn't
+			// receive the request, so we'd need a middleware refactor.
 			if useRuntimeConfig {
+				bootTenant := contextkeys.ExtractTenantID(ctx)
 				handler = httpmw.WithSSEAcceptForStreamingDynamic(inner, httpmw.StreamingConfig{
 					IsEnabled: func() bool {
-						return runtimeConfigSvc.IsStreamingEnabled()
+						return runtimeConfigSvc.IsStreamingEnabled(bootTenant)
 					},
 					IsDefault: func() bool {
 						// Never default to streaming - user must explicitly request it
@@ -221,6 +230,15 @@ func NewAPI(
 
 		// Add rate limit headers middleware to forward provider rate limit info to clients
 		handler = httpmw.RateLimitHeadersMiddleware(handler)
+
+		// Per-tenant request rate limiting (RPM/burst from runtime_config).
+		// Sits outside the upstream-header passthrough above so a 429 from
+		// our limiter still emits our own X-RateLimit-* headers (the
+		// upstream wrapper would otherwise overwrite them on success).
+		// Pass-through if RuntimeConfigService isn't wired.
+		if runtimeConfigSvc != nil {
+			handler = httpmw.NewRateLimiter(runtimeConfigSvc).Wrap(handler)
+		}
 
 		// Ensure the JSON shim targets the wrapped/validated gateway handler
 		api.grpcGateway = handler

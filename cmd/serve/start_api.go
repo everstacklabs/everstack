@@ -1009,6 +1009,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// Inject tracing hooks for proper span hierarchy in semantic cache
 			engine.SetSemanticCacheTracingHooks(gateway.NewCacheTracingHooks())
 
+			// Per-tenant cache gate: lets a tenant disable response
+			// caching from the dashboard without touching the global
+			// engine. Reads runtime_config.cache.enabled per request.
+			if runtimeConfigSvc != nil {
+				rcsvc := runtimeConfigSvc
+				engine.SetTenantEnabledFn(func(c context.Context) bool {
+					return rcsvc.GetCache(contextkeys.ExtractTenantID(c)).Enabled
+				})
+			}
+
 			// Add engine to context for handlers
 			ctx = fastpath.WithEngine(ctx, engine)
 

@@ -14,9 +14,24 @@ import (
 
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	"github.com/everstacklabs/everstack/internal/events"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	configpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/config/v1"
 )
+
+// readonlySections returns sections that the API will not write to.
+// Only rate_limit, features, and cache are wired to live behaviour;
+// the rest are deferred to post-release work (see
+// docs/audits/runtime-config.md). Rejecting writes here keeps the DB
+// from filling up with unread overrides via the YAML editor or
+// direct gRPC clients.
+func readonlySections() map[string]bool {
+	return map[string]bool{
+		string(rtconfig.SectionLoadBalancer): true,
+		string(rtconfig.SectionTelemetry):    true,
+		string(rtconfig.SectionCORS):         true,
+	}
+}
 
 // RuntimeConfigServer handles runtime configuration operations
 type RuntimeConfigServer struct {
@@ -46,12 +61,13 @@ func (s *RuntimeConfigServer) SetEventBus(bus events.Bus) {
 }
 
 // publishConfigUpdated publishes a config updated event
-func (s *RuntimeConfigServer) publishConfigUpdated(ctx context.Context, section string, config json.RawMessage, version int, updatedBy string) {
+func (s *RuntimeConfigServer) publishConfigUpdated(ctx context.Context, tenantID, section string, config json.RawMessage, version int, updatedBy string) {
 	if s.eventBus == nil {
 		return
 	}
 
 	event := rtconfig.RuntimeConfigUpdatedEvent{
+		TenantID:  tenantID,
 		Section:   section,
 		Config:    config,
 		Version:   version,
@@ -65,12 +81,13 @@ func (s *RuntimeConfigServer) publishConfigUpdated(ctx context.Context, section 
 }
 
 // publishConfigReset publishes a config reset event
-func (s *RuntimeConfigServer) publishConfigReset(ctx context.Context, section string, version int, resetBy string) {
+func (s *RuntimeConfigServer) publishConfigReset(ctx context.Context, tenantID, section string, version int, resetBy string) {
 	if s.eventBus == nil {
 		return
 	}
 
 	event := rtconfig.RuntimeConfigResetEvent{
+		TenantID:  tenantID,
 		Section:   section,
 		Version:   version,
 		ResetBy:   resetBy,
@@ -87,7 +104,8 @@ func (s *RuntimeConfigServer) GetRuntimeConfig(
 	ctx context.Context,
 	req *connect.Request[configpb.GetRuntimeConfigRequest],
 ) (*connect.Response[configpb.RuntimeConfig], error) {
-	fullConfig, err := s.repo.GetFullConfig(ctx)
+	tenantID := contextkeys.ExtractTenantID(ctx)
+	fullConfig, err := s.repo.GetFullConfig(ctx, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -159,7 +177,12 @@ func (s *RuntimeConfigServer) UpdateRuntimeConfig(
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("config is required"))
 	}
 
-	// Update each section
+	tenantID := contextkeys.ExtractTenantID(ctx)
+	readonly := readonlySections()
+
+	// Update each section. Sections in `readonly` are silently skipped
+	// — the form panels for them render a "coming soon" notice but the
+	// proto fields are still on the wire, so old clients won't break.
 	if cfg.RateLimit != nil {
 		configData, _ := json.Marshal(rtconfig.RateLimitConfig{
 			Enabled:           cfg.RateLimit.Enabled,
@@ -167,18 +190,18 @@ func (s *RuntimeConfigServer) UpdateRuntimeConfig(
 			Burst:             int(cfg.RateLimit.Burst),
 			KeySource:         cfg.RateLimit.KeySource,
 		})
-		if _, err := s.repo.Update(ctx, string(rtconfig.SectionRateLimit), configData, nil); err != nil {
+		if _, err := s.repo.Update(ctx, tenantID, string(rtconfig.SectionRateLimit), configData, nil); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
 	}
 
-	if cfg.LoadBalancer != nil {
+	if cfg.LoadBalancer != nil && !readonly[string(rtconfig.SectionLoadBalancer)] {
 		configData, _ := json.Marshal(rtconfig.LoadBalancerConfig{
 			Enabled:   cfg.LoadBalancer.Enabled,
 			Strategy:  cfg.LoadBalancer.Strategy,
 			KeySource: cfg.LoadBalancer.KeySource,
 		})
-		if _, err := s.repo.Update(ctx, string(rtconfig.SectionLoadBalancer), configData, nil); err != nil {
+		if _, err := s.repo.Update(ctx, tenantID, string(rtconfig.SectionLoadBalancer), configData, nil); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
 	}
@@ -194,7 +217,7 @@ func (s *RuntimeConfigServer) UpdateRuntimeConfig(
 			EnableHealthChecks:    cfg.Features.EnableHealthChecks,
 			EnableAgents:          cfg.Features.EnableAgents,
 		})
-		if _, err := s.repo.Update(ctx, string(rtconfig.SectionFeatures), configData, nil); err != nil {
+		if _, err := s.repo.Update(ctx, tenantID, string(rtconfig.SectionFeatures), configData, nil); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
 	}
@@ -209,41 +232,12 @@ func (s *RuntimeConfigServer) UpdateRuntimeConfig(
 			RedisDB:       int(cfg.Cache.RedisDb),
 			RedisPoolSize: int(cfg.Cache.RedisPoolSize),
 		})
-		if _, err := s.repo.Update(ctx, string(rtconfig.SectionCache), configData, nil); err != nil {
+		if _, err := s.repo.Update(ctx, tenantID, string(rtconfig.SectionCache), configData, nil); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
 	}
 
-	if cfg.Telemetry != nil {
-		configData, _ := json.Marshal(rtconfig.TelemetryConfig{
-			Enabled:            cfg.Telemetry.Enabled,
-			SamplingRate:       cfg.Telemetry.SamplingRate,
-			Granularity:        cfg.Telemetry.Granularity,
-			TraceProviderCalls: cfg.Telemetry.TraceProviderCalls,
-			TraceStreamChunks:  cfg.Telemetry.TraceStreamChunks,
-			TraceFallbacks:     cfg.Telemetry.TraceFallbacks,
-			CollectorURL:       cfg.Telemetry.CollectorUrl,
-			ServiceName:        cfg.Telemetry.ServiceName,
-		})
-		if _, err := s.repo.Update(ctx, string(rtconfig.SectionTelemetry), configData, nil); err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
-	}
-
-	if cfg.Cors != nil {
-		configData, _ := json.Marshal(rtconfig.CORSConfig{
-			Enabled:          cfg.Cors.Enabled,
-			AllowedOrigins:   cfg.Cors.AllowedOrigins,
-			AllowedMethods:   cfg.Cors.AllowedMethods,
-			AllowedHeaders:   cfg.Cors.AllowedHeaders,
-			ExposedHeaders:   cfg.Cors.ExposedHeaders,
-			AllowCredentials: cfg.Cors.AllowCredentials,
-			MaxAge:           cfg.Cors.MaxAge,
-		})
-		if _, err := s.repo.Update(ctx, string(rtconfig.SectionCORS), configData, nil); err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
-	}
+	// Telemetry + CORS skipped: readonly until the wiring lands.
 
 	// Return the updated full config
 	return s.GetRuntimeConfig(ctx, connect.NewRequest(&configpb.GetRuntimeConfigRequest{}))
@@ -263,7 +257,8 @@ func (s *RuntimeConfigServer) GetRuntimeConfigSection(
 		return nil, connect.NewError(connect.CodeInvalidArgument, rtconfig.ErrInvalidSection)
 	}
 
-	configSection, err := s.repo.Get(ctx, section)
+	tenantID := contextkeys.ExtractTenantID(ctx)
+	configSection, err := s.repo.Get(ctx, tenantID, section)
 	if err != nil {
 		if errors.Is(err, rtconfig.ErrSectionNotFound) {
 			// Return default config for the section
@@ -316,6 +311,11 @@ func (s *RuntimeConfigServer) UpdateRuntimeConfigSection(
 		return nil, connect.NewError(connect.CodeInvalidArgument, rtconfig.ErrInvalidSection)
 	}
 
+	if readonlySections()[section] {
+		return nil, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("section %q is read-only until its wiring lands; see docs/audits/runtime-config.md", section))
+	}
+
 	var configData json.RawMessage
 
 	// Check if YAML content is provided
@@ -343,13 +343,14 @@ func (s *RuntimeConfigServer) UpdateRuntimeConfigSection(
 	}
 
 	// Update the config
-	updatedSection, err := s.repo.Update(ctx, section, configData, nil)
+	tenantID := contextkeys.ExtractTenantID(ctx)
+	updatedSection, err := s.repo.Update(ctx, tenantID, section, configData, nil)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	// Publish event for hot-reload
-	s.publishConfigUpdated(ctx, section, updatedSection.Config, updatedSection.Version, "")
+	s.publishConfigUpdated(ctx, tenantID, section, updatedSection.Config, updatedSection.Version, "")
 
 	// Convert to protobuf
 	configStruct, yamlContent, err := s.configToProto(updatedSection.Config)
@@ -380,14 +381,20 @@ func (s *RuntimeConfigServer) ResetRuntimeConfigSection(
 		return nil, connect.NewError(connect.CodeInvalidArgument, rtconfig.ErrInvalidSection)
 	}
 
+	if readonlySections()[section] {
+		return nil, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("section %q is read-only until its wiring lands; see docs/audits/runtime-config.md", section))
+	}
+
 	// Reset to defaults
-	updatedSection, err := s.repo.Reset(ctx, section, nil)
+	tenantID := contextkeys.ExtractTenantID(ctx)
+	updatedSection, err := s.repo.Reset(ctx, tenantID, section, nil)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	// Publish event for hot-reload
-	s.publishConfigReset(ctx, section, updatedSection.Version, "")
+	s.publishConfigReset(ctx, tenantID, section, updatedSection.Version, "")
 
 	// Convert to protobuf
 	configStruct, yamlContent, err := s.configToProto(updatedSection.Config)

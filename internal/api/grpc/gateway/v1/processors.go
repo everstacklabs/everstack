@@ -181,7 +181,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	}
 
 	if runtimeSvc != nil {
-		streamingEnabled = runtimeSvc.IsStreamingEnabled()
+		streamingEnabled = runtimeSvc.IsStreamingEnabled(contextkeys.ExtractTenantID(ctx))
 		logger.Infof("processChatCompletion: streaming_enabled=%v (from RuntimeConfigService)", streamingEnabled)
 	} else if base.feat != nil {
 		streamingEnabled = base.feat.Gateway.EnableStreaming

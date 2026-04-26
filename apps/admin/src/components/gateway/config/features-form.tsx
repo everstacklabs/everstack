@@ -1,110 +1,60 @@
-import {
-  Label,
-  Switch,
-} from '@everstack/ui/components'
-import { type FeaturesConfig, FEATURES_FIELD_METADATA } from './types'
+import { Label, Switch } from '@everstack/ui/components'
+import type { FeaturesConfig } from './types'
 
 interface FeaturesFormProps {
   config: FeaturesConfig
   onChange: (config: FeaturesConfig) => void
 }
 
-const FEATURE_KEYS = Object.keys(FEATURES_FIELD_METADATA) as Array<
-  keyof typeof FEATURES_FIELD_METADATA
->
-
-const SERVER_FLAGS: {
-  key: keyof NonNullable<FeaturesConfig['server']>
+// Only the toggles below are actually wired into gateway behaviour:
+//   - Streaming → IsStreamingEnabled() in api.go + processors.go
+//   - SSE      → IsSSEEnabled() in api.go (gates the SSE middleware)
+// The other FeaturesConfig fields (embeddings, function_calling,
+// response_caching, request_logging, health_checks, agents) currently
+// store to the runtime_config row but no consumer reads them. They
+// will return when their wiring lands — see docs/audits/runtime-config.md.
+const WIRED_TOGGLES: {
+  key: 'enableStreaming' | 'enableSse'
   label: string
   description: string
 }[] = [
   {
-    key: 'enableNewLoadBalancer',
-    label: 'New Load Balancer',
-    description: 'Use the next-generation load balancer implementation',
+    key: 'enableStreaming',
+    label: 'Streaming',
+    description: 'Allow streaming responses from LLM providers',
   },
   {
-    key: 'enableExperimentalApiV2',
-    label: 'Experimental API v2',
-    description: 'Enable the v2 API surface (experimental)',
-  },
-  {
-    key: 'enableDebugEndpoints',
-    label: 'Debug Endpoints',
-    description: 'Expose /debug/* endpoints for diagnostics',
-  },
-  {
-    key: 'enableProfiling',
-    label: 'Profiling',
-    description: 'Enable pprof profiling endpoints',
+    key: 'enableSse',
+    label: 'Server-Sent Events (SSE)',
+    description: 'Use SSE format for streaming responses',
   },
 ]
 
 export function FeaturesForm({ config, onChange }: FeaturesFormProps) {
-  const updateBoolean = (key: string, value: boolean) => {
+  const updateBoolean = (key: 'enableStreaming' | 'enableSse', value: boolean) => {
     onChange({ ...config, [key]: value })
-  }
-
-  const updateServer = (
-    updates: Partial<NonNullable<FeaturesConfig['server']>>,
-  ) => {
-    onChange({ ...config, server: { ...config.server, ...updates } })
   }
 
   return (
     <div>
-      {/* Gateway Runtime Toggles */}
-      <div className="space-y-0">
-        <h4 className="text-xs font-medium text-brand-main-300 uppercase tracking-wider mb-2">
-          Gateway Runtime Toggles
-        </h4>
-        {FEATURE_KEYS.map((key) => {
-          const metadata = FEATURES_FIELD_METADATA[key]
-          const value = config[key as keyof FeaturesConfig] ?? false
-
-          return (
-            <div
-              key={key}
-              className="flex items-center justify-between py-2.5 border-b border-brand-main-600/30 last:border-0"
-            >
-              <div>
-                <Label className="text-white text-sm">{metadata.label}</Label>
-                <p className="text-xs text-brand-main-200 mt-0.5">
-                  {metadata.description}
-                </p>
-              </div>
-              <Switch
-                checked={value as boolean}
-                onCheckedChange={(checked) => updateBoolean(key, checked)}
-              />
-            </div>
-          )
-        })}
-      </div>
-
-      {/* Server Feature Flags */}
-      <div className="border-t border-brand-main-600/30 pt-4 mt-2 space-y-0">
-        <h4 className="text-xs font-medium text-brand-main-300 uppercase tracking-wider mb-2">
-          Server Feature Flags
-        </h4>
-        {SERVER_FLAGS.map(({ key, label, description }) => (
-          <div
-            key={key}
-            className="flex items-center justify-between py-2.5 border-b border-brand-main-600/30 last:border-0"
-          >
-            <div>
-              <Label className="text-white text-sm">{label}</Label>
-              <p className="text-xs text-brand-main-200 mt-0.5">
-                {description}
-              </p>
-            </div>
-            <Switch
-              checked={config.server?.[key] ?? false}
-              onCheckedChange={(checked) => updateServer({ [key]: checked })}
-            />
+      {WIRED_TOGGLES.map(({ key, label, description }) => (
+        <div
+          key={key}
+          className="flex items-center justify-between py-2.5 border-b border-brand-main-600/30 last:border-0"
+        >
+          <div>
+            <Label className="text-white text-sm">{label}</Label>
+            <p className="text-xs text-brand-main-200 mt-0.5">{description}</p>
           </div>
-        ))}
-      </div>
+          <Switch
+            checked={(config[key] as boolean) ?? false}
+            onCheckedChange={(checked) => updateBoolean(key, checked)}
+          />
+        </div>
+      ))}
+      <p className="text-[11px] text-brand-main-300 mt-3 leading-relaxed">
+        More feature toggles will return as their gateway wiring lands.
+      </p>
     </div>
   )
 }

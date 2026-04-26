@@ -53,6 +53,33 @@ type Engine struct {
 	requestsProcessed atomic.Uint64
 	requestsFastPath  atomic.Uint64
 	requestsFallback  atomic.Uint64
+
+	// tenantEnabledFn lets callers gate cache lookup/insert per request
+	// based on a tenant's runtime_config. Returning false skips the
+	// cache entirely (useful when a tenant has cache.enabled = false).
+	// nil = always allowed (legacy, single-tenant behaviour).
+	tenantEnabledFn func(ctx context.Context) bool
+}
+
+// SetTenantEnabledFn installs a per-request gate. The engine calls fn
+// before every cache lookup and insert; returning false short-circuits
+// to "no cache" without disabling the engine globally. Wired at startup
+// to consult rtconfig.GetCache(tenantID).Enabled.
+func (e *Engine) SetTenantEnabledFn(fn func(ctx context.Context) bool) {
+	e.mu.Lock()
+	e.tenantEnabledFn = fn
+	e.mu.Unlock()
+}
+
+// tenantAllows is the safe accessor used on the request hot path.
+func (e *Engine) tenantAllows(ctx context.Context) bool {
+	e.mu.RLock()
+	fn := e.tenantEnabledFn
+	e.mu.RUnlock()
+	if fn == nil {
+		return true
+	}
+	return fn(ctx)
 }
 
 // EngineConfig contains configuration for the fast-path engine.
@@ -300,6 +327,9 @@ func (e *Engine) GetCachedResponseWithContext(ctx context.Context, req cache.Cha
 	if !e.enabled.Load() {
 		return nil, false
 	}
+	if !e.tenantAllows(ctx) {
+		return nil, false
+	}
 
 	tracker := metrics.StartLatencyTracker()
 	tracker.StartStage(metrics.StageCacheLookup)
@@ -326,6 +356,9 @@ func (e *Engine) CacheResponse(req cache.ChatRequest, resp *cache.CachedResponse
 // Note: Tracing is handled at the gRPC/HTTP handler layer to avoid import cycles.
 func (e *Engine) CacheResponseWithContext(ctx context.Context, req cache.ChatRequest, resp *cache.CachedResponse) {
 	if !e.enabled.Load() {
+		return
+	}
+	if !e.tenantAllows(ctx) {
 		return
 	}
 

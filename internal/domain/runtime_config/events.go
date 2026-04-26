@@ -14,6 +14,7 @@ const (
 
 // RuntimeConfigUpdatedEvent is published when a runtime config section is updated
 type RuntimeConfigUpdatedEvent struct {
+	TenantID  string          `json:"tenant_id"`
 	Section   string          `json:"section"`
 	Config    json.RawMessage `json:"config"`
 	Version   int             `json:"version"`
@@ -28,6 +29,7 @@ func (e RuntimeConfigUpdatedEvent) Event() string {
 
 // RuntimeConfigResetEvent is published when a runtime config section is reset to defaults
 type RuntimeConfigResetEvent struct {
+	TenantID  string    `json:"tenant_id"`
 	Section   string    `json:"section"`
 	Version   int       `json:"version"`
 	ResetBy   string    `json:"reset_by,omitempty"`

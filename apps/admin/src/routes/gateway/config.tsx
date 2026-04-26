@@ -88,6 +88,11 @@ export const Route = createFileRoute('/gateway/config')({
   validateSearch: configSearchSchema,
 })
 
+// Sections that have a dedicated nav surface elsewhere or are not yet
+// configurable from this page. Filtered out of the tab list below.
+// MCP gateway is managed under its own /mcp section in the sidebar.
+const HIDDEN_SECTIONS = new Set<ConfigSectionName>(['mcp_gateway'])
+
 const SECTION_ICONS: Record<ConfigSectionName, string> = {
   rate_limit: 'mdi:speedometer',
   load_balancer: 'mdi:scale-balance',
@@ -128,10 +133,8 @@ type SectionConfig = {
 
 function ConfigSection<T extends ConfigSectionName>({
   section,
-  isSelfHosted,
 }: {
   section: T
-  isSelfHosted: boolean
 }) {
   const apiSection = SECTION_API_MAP[section] ?? section
   const { data, isLoading, error } = useRuntimeConfigSection(apiSection)
@@ -297,7 +300,6 @@ function ConfigSection<T extends ConfigSectionName>({
         return (
           <SandboxForm
             config={localConfig as FeaturesConfig}
-            isSelfHosted={isSelfHosted}
             onChange={(config) =>
               handleConfigChange(config as SectionConfig[T])
             }
