@@ -378,7 +378,7 @@ function getSectionDescription(section: ConfigSectionName): string {
     case 'fastpath':
       return 'Configure low-latency request path with auth caching, exact/semantic response caching, and connection pooling'
     case 'telemetry':
-      return 'Configure OpenTelemetry tracing and metrics'
+      return 'Forwarding traces and logs to your own collector — coming soon'
     case 'cors':
       return 'Configure Cross-Origin Resource Sharing policies'
     default:
