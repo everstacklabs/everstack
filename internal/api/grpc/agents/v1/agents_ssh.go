@@ -154,28 +154,59 @@ func (s *Server) RevokeSandboxSSHAccess(ctx context.Context, req *connect.Reques
 
 // GetSandboxSSHInfo returns SSH connection info for a sandbox.
 func (s *Server) GetSandboxSSHInfo(ctx context.Context, req *connect.Request[agentspb.GetSandboxSSHInfoRequest]) (*connect.Response[agentspb.GetSandboxSSHInfoResponse], error) {
-	if s.sshProxy == nil {
-		return connect.NewResponse(&agentspb.GetSandboxSSHInfoResponse{
-			Enabled: false,
-		}), nil
-	}
-
 	identifier := req.Msg.SandboxId
 	if identifier == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
 	}
 
-	sshUser, found := s.resolveSSHUser(ctx, identifier)
-	if !found {
+	resolved := s.resolveSandboxInfo(ctx, identifier)
+	if !resolved.found {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %q not found", identifier))
+	}
+
+	base := &agentspb.GetSandboxSSHInfoResponse{
+		Enabled:        false,
+		SandboxId:      resolved.sandboxID,
+		SessionId:      resolved.sessionID,
+		Name:           resolved.name,
+		Status:         resolved.status,
+		LifecycleState: resolved.lifecycleState,
+	}
+	if s.sshProxy == nil {
+		base.DisabledReason = "SSH proxy is not configured"
+		return connect.NewResponse(base), nil
+	}
+	if !resolved.running {
+		base.DisabledReason = "Sandbox is not running"
+		return connect.NewResponse(base), nil
+	}
+	if s.sshKeyStore != nil {
+		userID := s.resolveUserID(ctx)
+		keys, err := s.sshKeyStore.ListKeys(ctx, userID, resolved.tenantID)
+		if err == nil && len(keys) == 0 {
+			base.DisabledReason = "No SSH key is configured for this user"
+			return connect.NewResponse(base), nil
+		}
+		if userID != "" {
+			hasAccess, err := s.sshKeyStore.CheckAccess(ctx, resolved.sandboxID, userID, resolved.tenantID)
+			if err == nil && !hasAccess {
+				base.DisabledReason = "SSH access has not been granted for this sandbox"
+				return connect.NewResponse(base), nil
+			}
+		}
 	}
 
 	return connect.NewResponse(&agentspb.GetSandboxSSHInfoResponse{
 		Enabled:          true,
 		Host:             s.sshHost,
 		Port:             int32(s.sshPort),
-		ConnectionString: fmt.Sprintf("ssh %s@%s -p %d -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", sshUser, s.sshHost, s.sshPort),
+		ConnectionString: fmt.Sprintf("ssh %s@%s -p %d -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", resolved.user, s.sshHost, s.sshPort),
 		HostFingerprint:  s.sshProxy.Fingerprint(),
+		SandboxId:        resolved.sandboxID,
+		SessionId:        resolved.sessionID,
+		Name:             resolved.name,
+		Status:           resolved.status,
+		LifecycleState:   resolved.lifecycleState,
 	}), nil
 }
 
@@ -215,7 +246,8 @@ func (s *Server) HandleSandboxSSHInfoHTTP(w http.ResponseWriter, r *http.Request
 	if s.sshProxy == nil {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"enabled": false,
+			"enabled":         false,
+			"disabled_reason": "SSH proxy is not configured",
 		})
 		return
 	}
@@ -229,11 +261,16 @@ func (s *Server) HandleSandboxSSHInfoHTTP(w http.ResponseWriter, r *http.Request
 	}
 
 	resp := map[string]interface{}{
-		"enabled":           true,
-		"host":              s.sshHost,
-		"port":              s.sshPort,
-		"connection_string": fmt.Sprintf("ssh %s@%s -p %d -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", resolved.user, s.sshHost, s.sshPort),
-		"host_fingerprint":  s.sshProxy.Fingerprint(),
+		"enabled":          resolved.running,
+		"disabled_reason":  "",
+		"host":             s.sshHost,
+		"port":             s.sshPort,
+		"host_fingerprint": s.sshProxy.Fingerprint(),
+	}
+	if resolved.running {
+		resp["connection_string"] = fmt.Sprintf("ssh %s@%s -p %d -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", resolved.user, s.sshHost, s.sshPort)
+	} else {
+		resp["disabled_reason"] = "Sandbox is not running"
 	}
 	if resolved.sessionID != "" {
 		resp["session_id"] = resolved.sessionID
@@ -249,6 +286,9 @@ func (s *Server) HandleSandboxSSHInfoHTTP(w http.ResponseWriter, r *http.Request
 	}
 	if resolved.status != "" {
 		resp["status"] = resolved.status
+	}
+	if resolved.lifecycleState != "" {
+		resp["lifecycle_state"] = resolved.lifecycleState
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -300,13 +340,16 @@ func (s *Server) resolveSSHUser(ctx context.Context, identifier string) (string,
 
 // sandboxResolved holds resolved sandbox metadata.
 type sandboxResolved struct {
-	user      string
-	sessionID string
-	sandboxID string
-	name      string
-	image     string
-	status    string
-	found     bool
+	user           string
+	sessionID      string
+	sandboxID      string
+	name           string
+	image          string
+	status         string
+	lifecycleState string
+	tenantID       string
+	running        bool
+	found          bool
 }
 
 // resolveSandboxInfo returns sandbox metadata for the given identifier.
@@ -331,13 +374,16 @@ func (s *Server) resolveSandboxInfo(ctx context.Context, identifier string) sand
 			user = identifier
 		}
 		resultCh <- sandboxResolved{
-			user:      user,
-			sessionID: inst.Config.SessionID,
-			sandboxID: inst.ID,
-			name:      inst.Name,
-			image:     inst.Config.Image,
-			status:    string(inst.Status),
-			found:     true,
+			user:           user,
+			sessionID:      inst.Config.SessionID,
+			sandboxID:      inst.ID,
+			name:           inst.Name,
+			image:          inst.Config.Image,
+			status:         string(inst.Status),
+			lifecycleState: inst.LifecycleState,
+			tenantID:       inst.Config.TenantID,
+			running:        sandboxInstanceIsRunning(inst),
+			found:          true,
 		}
 	}()
 
@@ -348,8 +394,8 @@ func (s *Server) resolveSandboxInfo(ctx context.Context, identifier string) sand
 	case res := <-resultCh:
 		return res
 	case <-ctx.Done():
-		return sandboxResolved{user: identifier, found: true}
+		return sandboxResolved{user: identifier, sandboxID: identifier, running: true, found: true}
 	case <-timer.C:
-		return sandboxResolved{user: identifier, found: true}
+		return sandboxResolved{user: identifier, sandboxID: identifier, running: true, found: true}
 	}
 }

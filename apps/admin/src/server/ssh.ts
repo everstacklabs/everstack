@@ -27,6 +27,12 @@ export interface SSHInfo {
     port?: number
     connectionString?: string
     hostFingerprint?: string
+    sandboxId?: string
+    sessionId?: string
+    name?: string
+    status?: string
+    lifecycleState?: string
+    disabledReason?: string
 }
 
 // ─── Key Management ─────────────────────────────────────────────────

@@ -2195,6 +2195,9 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1`, agent.ID)
 			}
 		}
+		if s.sandboxMgr != nil {
+			s.sandboxMgr.TouchActivity("trp-"+agent.ID, "agent_message")
+		}
 
 		// Sync identity files to sandbox — only if the sandbox pod is currently running.
 		// Stopped/sleeping sandboxes will get identity files synced when they are revived
@@ -4009,7 +4012,7 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 
 	running := 0
 	for _, inst := range instances {
-		if inst.Status == sandbox.StatusRunning {
+		if sandboxInstanceIsRunning(inst) {
 			running++
 		}
 	}
@@ -4125,11 +4128,17 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 					// If DB says "running" but no live instance exists, the container
 					// is gone (exited, OOM-killed, etc.). Mark as "stopped" in DB
 					// so it doesn't keep showing as running.
-					if rm.Status == "running" {
+					if rm.Status == "running" && (!rm.LifecycleState.Valid || rm.LifecycleState.String == sandbox.LifecycleRunning || rm.LifecycleState.String == "") {
 						rm.Status = "stopped"
+						rm.LifecycleState.Valid = true
+						rm.LifecycleState.String = sandbox.LifecycleStopped
 						if s.db != nil {
 							go func(sandboxID string) {
-								const uq = `UPDATE sandbox_instances SET status = 'stopped', destroyed_at = NOW() WHERE id = $1 AND status = 'running'`
+								const uq = `
+									UPDATE sandbox_instances
+									SET status = 'stopped', lifecycle_state = 'stopped', stopped_at = COALESCE(stopped_at, NOW()), updated_at = NOW()
+									WHERE id = $1 AND status = 'running'
+									  AND COALESCE(NULLIF(lifecycle_state, ''), 'running') = 'running'`
 								dbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 								defer cancel()
 								if _, err := s.db.ExecContext(dbCtx, uq, sandboxID); err != nil {
@@ -5069,20 +5078,37 @@ func spawnNodeReadModelToProto(rm *agentsquery.SpawnTreeNodeReadModel) *agentspb
 
 func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 	pi := &agentspb.SandboxInstance{
-		Id:          inst.ID,
-		SessionId:   inst.Config.SessionID,
-		TenantId:    inst.Config.TenantID,
-		Backend:     inst.Backend,
-		ContainerId: inst.ContainerID,
-		Image:       inst.Config.Image,
-		Status:      stringToSandboxStatus(string(inst.Status)),
-		CreatedAt:   utils.ParseTimestamp(inst.CreatedAt.Format(time.RFC3339)),
-		Name:        inst.Name,
-		Persistent:  inst.Persistent,
-		AgentId:     inst.AgentID,
+		Id:                inst.ID,
+		SessionId:         inst.Config.SessionID,
+		TenantId:          inst.Config.TenantID,
+		Backend:           inst.Backend,
+		ContainerId:       inst.ContainerID,
+		Image:             inst.Config.Image,
+		Status:            stringToSandboxStatus(string(inst.Status)),
+		CreatedAt:         utils.ParseTimestamp(inst.CreatedAt.Format(time.RFC3339)),
+		Name:              inst.Name,
+		LastUsedAt:        utils.ParseTimestamp(inst.LastUsedAt.Format(time.RFC3339)),
+		IdleRetentionSecs: int32(inst.IdleRetentionSecs),
+		KeepWarm:          inst.KeepWarm,
+		GitRepoUrl:        inst.GitRepoURL,
+		GitBranch:         inst.GitBranch,
+		GitCommitSha:      inst.GitCommitSHA,
+		LifecycleState:    inst.LifecycleState,
+		SshEnabled:        inst.Config.SSHEnabled,
+		Persistent:        inst.Persistent,
+		AgentId:           inst.AgentID,
 	}
 	if !inst.ExpiresAt.IsZero() {
 		pi.ExpiresAt = utils.ParseTimestamp(inst.ExpiresAt.Format(time.RFC3339))
+	}
+	if inst.LastUsedAt.IsZero() {
+		pi.LastUsedAt = nil
+	}
+	if !inst.RevivableUntil.IsZero() {
+		pi.RevivableUntil = utils.ParseTimestamp(inst.RevivableUntil.Format(time.RFC3339))
+	}
+	if !inst.StoppedAt.IsZero() {
+		pi.StoppedAt = utils.ParseTimestamp(inst.StoppedAt.Format(time.RFC3339))
 	}
 	return pi
 }
@@ -5101,6 +5127,15 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 	}
 	if rm.ExpiresAt.Valid {
 		pi.ExpiresAt = utils.ParseTimestamp(rm.ExpiresAt.String)
+	}
+	if rm.LastUsedAt.Valid {
+		pi.LastUsedAt = utils.ParseTimestamp(rm.LastUsedAt.String)
+	}
+	if rm.IdleRetentionSecs.Valid {
+		pi.IdleRetentionSecs = int32(rm.IdleRetentionSecs.Int64)
+	}
+	if rm.KeepWarm.Valid {
+		pi.KeepWarm = rm.KeepWarm.Bool
 	}
 	if rm.DestroyReason.Valid {
 		pi.DestroyReason = rm.DestroyReason.String
@@ -5130,6 +5165,16 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 		pi.AgentId = rm.AgentID.String
 	}
 	return pi
+}
+
+func sandboxInstanceIsRunning(inst *sandbox.Instance) bool {
+	if inst == nil {
+		return false
+	}
+	if inst.LifecycleState != "" {
+		return inst.LifecycleState == sandbox.LifecycleRunning
+	}
+	return inst.Status == sandbox.StatusRunning
 }
 
 func sandboxExecutionToProto(rm *agentsquery.SandboxExecutionReadModel) *agentspb.SandboxExecution {

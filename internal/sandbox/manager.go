@@ -1493,6 +1493,12 @@ func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 // touchLastUsed updates the in-memory LastUsedAt timestamp for a session.
 // The actual DB flush happens periodically via flushLastUsedTimestamps.
 func (m *SandboxManager) touchLastUsed(sessionID string) {
+	m.TouchActivity(sessionID, "")
+}
+
+// TouchActivity records user or agent activity for a sandbox session. Passive
+// observation paths such as stats, logs, and overview polling should not call it.
+func (m *SandboxManager) TouchActivity(sessionID, reason string) {
 	m.mu.Lock()
 	if inst, ok := m.instances[sessionID]; ok {
 		inst.LastUsedAt = time.Now()
@@ -1594,7 +1600,12 @@ func (m *SandboxManager) flushLastUsedTimestamps() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	const q = `UPDATE sandbox_instances SET last_used_at = $1 WHERE id = $2 AND status = 'running'`
+	const q = `
+		UPDATE sandbox_instances
+		SET last_used_at = $1
+		WHERE id = $2
+		  AND status = 'running'
+		  AND COALESCE(NULLIF(lifecycle_state, ''), 'running') = 'running'`
 	for _, e := range entries {
 		if _, err := m.db.ExecContext(ctx, q, e.lastUsedAt, e.id); err != nil {
 			logger.WithFields("sandbox_id", e.id, "error", err.Error()).
@@ -1794,8 +1805,18 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened", nil, nil, "")
 
-	defer m.touchLastUsed(sessionID)
-	return m.backend.Shell(ctx, inst.ID, cmd)
+	m.TouchActivity(sessionID, "shell_open")
+	sess, err := m.backend.Shell(ctx, inst.ID, cmd)
+	if err != nil {
+		return nil, err
+	}
+	sess.Conn = &activityConn{
+		ReadWriteCloser: sess.Conn,
+		touch: func() {
+			m.TouchActivity(sessionID, "shell_input")
+		},
+	}
+	return sess, nil
 }
 
 // ShellBySandboxID opens an interactive shell using the sandbox ID (not session ID).
@@ -1807,7 +1828,31 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 
 	m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
 
-	return m.backend.Shell(ctx, sandboxID, cmd)
+	m.TouchActivity(inst.Config.SessionID, "ssh_shell_open")
+	sess, err := m.backend.Shell(ctx, sandboxID, cmd)
+	if err != nil {
+		return nil, err
+	}
+	sess.Conn = &activityConn{
+		ReadWriteCloser: sess.Conn,
+		touch: func() {
+			m.TouchActivity(inst.Config.SessionID, "ssh_shell_input")
+		},
+	}
+	return sess, nil
+}
+
+type activityConn struct {
+	io.ReadWriteCloser
+	touch func()
+}
+
+func (c *activityConn) Write(p []byte) (int, error) {
+	n, err := c.ReadWriteCloser.Write(p)
+	if n > 0 && c.touch != nil {
+		c.touch()
+	}
+	return n, err
 }
 
 // persistInstance upserts the sandbox instance record into the database.

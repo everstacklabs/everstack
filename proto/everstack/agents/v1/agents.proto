@@ -606,6 +606,9 @@ message SandboxInstance {
   string destroy_reason = 11;
   // Friendly name for the sandbox (if set).
   string name = 12;
+  google.protobuf.Timestamp last_used_at = 13;
+  int32 idle_retention_secs = 14;
+  bool keep_warm = 15;
 
   // Git source info (Phase 2)
   string git_repo_url = 20;
@@ -1332,6 +1335,12 @@ message GetSandboxSSHInfoResponse {
   string host = 3;
   int32 port = 4;
   string host_fingerprint = 5;
+  string sandbox_id = 6;
+  string session_id = 7;
+  string name = 8;
+  string status = 9;
+  string lifecycle_state = 10;
+  string disabled_reason = 11;
 }
 
 // --- Persistent Agent Memory ---

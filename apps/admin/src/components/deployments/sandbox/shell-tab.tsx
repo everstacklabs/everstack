@@ -2,13 +2,14 @@ import { lazy, Suspense } from 'react'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { Loader } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { isSandboxRunning } from './lifecycle'
 
 // Lazy-load xterm to save ~200KB from the main bundle
 const XTerminal = lazy(() => import('./shell-terminal').then((mod) => ({ default: mod.ShellTerminal })))
 
 export function ShellTab() {
     const { instances, activeSessionId } = useSandboxContext()
-    const runningInstances = instances.filter((i) => i.status === 'running')
+    const runningInstances = instances.filter(isSandboxRunning)
 
     return (
         <div className="flex flex-col h-full">

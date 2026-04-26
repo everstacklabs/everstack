@@ -346,7 +346,8 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	res, err := m.db.ExecContext(ctx, `
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'running', container_id = $2,
-		    stopped_at = NULL, workspace_snapshot_ref = NULL
+		    stopped_at = NULL, workspace_snapshot_ref = NULL,
+		    created_at = NOW(), last_used_at = NOW(), updated_at = NOW()
 		WHERE id = $1 AND lifecycle_state = 'reviving'`,
 		sandboxID, inst.ContainerID)
 	if err != nil {

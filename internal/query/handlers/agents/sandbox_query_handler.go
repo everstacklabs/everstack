@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/jmoiron/sqlx"
 )
 
 // ============================================================================
@@ -30,6 +30,7 @@ type SandboxInstanceReadModel struct {
 	ExpiresAt         sql.NullString `db:"expires_at" json:"expires_at"`
 	LastUsedAt        sql.NullString `db:"last_used_at" json:"last_used_at"`
 	IdleRetentionSecs sql.NullInt64  `db:"idle_retention_secs" json:"idle_retention_secs"`
+	KeepWarm          sql.NullBool   `db:"keep_warm" json:"keep_warm"`
 	DestroyedAt       sql.NullString `db:"destroyed_at" json:"destroyed_at"`
 	DestroyReason     sql.NullString `db:"destroy_reason" json:"destroy_reason"`
 	Error             sql.NullString `db:"error" json:"error"`
@@ -137,6 +138,7 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 		expires_at,
 		last_used_at,
 		idle_retention_secs,
+		keep_warm,
 		destroyed_at,
 		destroy_reason,
 		error,
@@ -393,22 +395,22 @@ type SandboxPortMappingReadModel struct {
 
 // SandboxCronReadModel maps to sandbox_crons table.
 type SandboxCronReadModel struct {
-	ID             int64          `db:"id" json:"id"`
-	TenantID       string         `db:"tenant_id" json:"tenant_id"`
-	SandboxID      string         `db:"sandbox_id" json:"sandbox_id"`
-	SessionID      string         `db:"session_id" json:"session_id"`
-	Name           string         `db:"name" json:"name"`
-	Schedule       string         `db:"schedule" json:"schedule"`
-	Command        string         `db:"command" json:"command"`
-	WorkDir        string         `db:"work_dir" json:"work_dir"`
-	TimeoutSeconds int            `db:"timeout_seconds" json:"timeout_seconds"`
-	Enabled        bool           `db:"enabled" json:"enabled"`
-	LastRunAt      sql.NullString `db:"last_run_at" json:"last_run_at"`
-	NextRunAt      sql.NullString `db:"next_run_at" json:"next_run_at"`
-	RunCount       int            `db:"run_count" json:"run_count"`
-	ErrorCount     int            `db:"error_count" json:"error_count"`
-	LastError      sql.NullString `db:"last_error" json:"last_error"`
-	AutoRecreate   bool           `db:"auto_recreate" json:"auto_recreate"`
+	ID              int64          `db:"id" json:"id"`
+	TenantID        string         `db:"tenant_id" json:"tenant_id"`
+	SandboxID       string         `db:"sandbox_id" json:"sandbox_id"`
+	SessionID       string         `db:"session_id" json:"session_id"`
+	Name            string         `db:"name" json:"name"`
+	Schedule        string         `db:"schedule" json:"schedule"`
+	Command         string         `db:"command" json:"command"`
+	WorkDir         string         `db:"work_dir" json:"work_dir"`
+	TimeoutSeconds  int            `db:"timeout_seconds" json:"timeout_seconds"`
+	Enabled         bool           `db:"enabled" json:"enabled"`
+	LastRunAt       sql.NullString `db:"last_run_at" json:"last_run_at"`
+	NextRunAt       sql.NullString `db:"next_run_at" json:"next_run_at"`
+	RunCount        int            `db:"run_count" json:"run_count"`
+	ErrorCount      int            `db:"error_count" json:"error_count"`
+	LastError       sql.NullString `db:"last_error" json:"last_error"`
+	AutoRecreate    bool           `db:"auto_recreate" json:"auto_recreate"`
 	SandboxConfig   []byte         `db:"sandbox_config" json:"sandbox_config"`
 	CreatedAt       string         `db:"created_at" json:"created_at"`
 	UpdatedAt       string         `db:"updated_at" json:"updated_at"`

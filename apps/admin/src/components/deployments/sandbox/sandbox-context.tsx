@@ -3,6 +3,7 @@ import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import type { SandboxInstance } from '@/server/sandbox'
 import { useNavigate } from '@tanstack/react-router'
+import { isSandboxRunning, sandboxStatusLabel } from './lifecycle'
 
 // ─── Context ─────────────────────────────────────────────────────────
 
@@ -66,7 +67,7 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId }
     }
 
     const { activeSessionId, activeSandboxId } = useMemo(() => {
-        const runningInstances = instances.filter((i) => i.status === 'running')
+        const runningInstances = instances.filter(isSandboxRunning)
         const runningSessionIds = new Set(runningInstances.map((i) => i.sessionId))
 
         // Check if the selected session is still running
@@ -133,7 +134,7 @@ function formatInstanceLabel(inst: SandboxInstance): string {
 
 export function SandboxSessionPicker() {
     const { instances, activeSessionId, setSelectedSessionId } = useSandboxContext()
-    const runningInstances = instances.filter((i) => i.status === 'running')
+    const runningInstances = instances.filter(isSandboxRunning)
 
     return (
         <>
@@ -178,8 +179,8 @@ export function SandboxPicker() {
                     {instances.map((inst) => (
                         <SelectItem key={inst.id} value={inst.id}>
                             {inst.name?.trim()
-                                ? `${inst.name} (${inst.status})`
-                                : `${inst.id.length > 16 ? inst.id.slice(0, 16) + '...' : inst.id} (${inst.status})`
+                                ? `${inst.name} (${sandboxStatusLabel(inst)})`
+                                : `${inst.id.length > 16 ? inst.id.slice(0, 16) + '...' : inst.id} (${sandboxStatusLabel(inst)})`
                             }
                         </SelectItem>
                     ))}

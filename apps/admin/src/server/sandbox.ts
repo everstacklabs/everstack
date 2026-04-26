@@ -44,6 +44,8 @@ export interface SandboxInstance {
   config?: Record<string, unknown>
   createdAt: string
   expiresAt: string
+  lastUsedAt?: string
+  idleRetentionSecs?: number
   destroyReason?: string
   name?: string
   // Git source info (Phase 2)
@@ -59,6 +61,7 @@ export interface SandboxInstance {
   // Persistent trooper fields
   persistent?: boolean
   agentId?: string
+  keepWarm?: boolean
 }
 
 export interface SandboxTemplate {

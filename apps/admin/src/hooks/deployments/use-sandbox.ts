@@ -64,6 +64,7 @@ const SANDBOX_INSTANCES_KEY = ['sandbox-instances']
 const SANDBOX_EXECUTIONS_KEY = ['sandbox-executions']
 const SANDBOX_TEMPLATES_KEY = ['sandbox-templates']
 const SANDBOX_TRIGGERS_KEY = ['sandbox-triggers']
+const SANDBOX_SSH_INFO_KEY = ['sandbox-ssh-info']
 
 function useOrganizationId(): string {
   const { data: session } = useSession()
@@ -143,6 +144,7 @@ export function useDestroySandbox(): UseMutationResult<
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+      queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
     },
   })
 }
@@ -161,6 +163,7 @@ export function useCreateSandbox(): UseMutationResult<
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+      queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
     },
   })
 }
@@ -179,6 +182,7 @@ export function useRecreateSandbox(): UseMutationResult<
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+      queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
     },
   })
 }
@@ -194,6 +198,7 @@ export function useStopSandbox(): UseMutationResult<void, Error, string> {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+      queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
     },
   })
 }
@@ -211,6 +216,7 @@ export function useReviveSandbox(): UseMutationResult<
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+      queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
     },
   })
 }
@@ -224,6 +230,7 @@ export function useTerminateSandbox(): UseMutationResult<void, Error, string> {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+      queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
     },
   })
 }
