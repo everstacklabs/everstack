@@ -5,8 +5,6 @@ import type { Plan, BillingPeriod } from '../../lib/plans'
 import {
     getFeatureDescription,
     formatUsageLimit,
-    formatSeatsLabel,
-    PLAN_META,
     PLAN_RANK,
 } from '../../lib/plans'
 
@@ -21,9 +19,18 @@ export interface PlanCardProps {
     upgradesDisabled?: boolean
 }
 
-const DEFAULT_META = { accent: '#06b6d4', cta: 'Get started' }
-
 //
+//   ┌──────────────────────────────────────────┐
+//   │                                          │
+//   │  ╰────────────────────────────────╯      │
+//   │                                          │
+//   │  ┌──────────────────────────────────┐    │
+//   │  └──────────────────────────────────┘    │
+//   └──────────────────────────────────────────┘
+//
+//
+
+
 export function PlanCard({
     plan,
     currentPlanId,
@@ -34,7 +41,6 @@ export function PlanCard({
 }: PlanCardProps) {
     const isCurrent = currentPlanId === plan.tier
     const isEnterprise = plan.tier === 'enterprise'
-    const meta = PLAN_META[plan.tier] ?? DEFAULT_META
     const isHighlighted = plan.highlight && !isCurrent
 
     const currentRank = PLAN_RANK[currentPlanId || ''] ?? -1
@@ -44,10 +50,15 @@ export function PlanCard({
     const yearly = billingPeriod === 'yearly'
     const isCustom = displayPrice === 'Custom'
 
-    const hiddenFeatures = enabledFeatures.slice(keyFeatures.length)
+
+
 
 
 
     const ctaDisabled = isCurrent || loading || showComingSoon
 
 }
+
+
+
+
