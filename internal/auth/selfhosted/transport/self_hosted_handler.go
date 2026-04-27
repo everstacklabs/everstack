@@ -423,6 +423,11 @@ func NewSelfHostedConnectHandler(cfg *domain.InternalConfig, svc *service.SelfHo
 func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
 	router.HandleFunc("/api/auth/signin", h.handleCloudSignIn).Methods("GET")
 	router.HandleFunc("/api/auth/exchange", h.handleTokenExchange).Methods("GET")
+	// Cloud relay → tenant landing. Cloud mints a single-use launch code
+	// and 302s here; we exchange the code back-channel for the user identity
+	// and mint our own builtin session. Replaces the older legacy
+	// "?token=<long-lived JWT>" flow which leaked a real token in the URL.
+	router.HandleFunc("/auth/cloud-callback", h.handleCloudCallback).Methods("GET")
 
 }
 

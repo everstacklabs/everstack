@@ -1,12 +1,17 @@
 package transport
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/jtiseen"
@@ -171,4 +176,214 @@ func deriveInstanceTokenKey(masterKey []byte) []byte {
 		panic(fmt.Sprintf("failed to derive instance token key: %v", err))
 	}
 	return key
+}
+
+// ─── Cloud-callback (launch-code) flow ──────────────────────────────────────
+//
+// The cloud relay (services/auth/internal/transport/connect/instanceRelayHandler)
+// mints a single-use launch code and 302s the browser to
+//
+//	https://<tenant-host>/auth/cloud-callback?code=<plaintext>&next=<path>
+//
+// We trade the code back-channel via POST /internal/m2m/exchange-launch-code on
+// the cloud auth service (signed with an m2m bearer JWT) for the user identity,
+// then mint our OWN local builtin session via SelfHostedAuthService. This is
+// the Model 1 flow — tenant owns its own session table — distinct from the
+// older Model 2 flow in internal/controlplane/cloud_callback.go which bridges
+// cloud session tokens via TenantMiddleware.
+
+// launchCodeExchangeAudience must match the audience required by the cloud
+// auth service's /internal/m2m/exchange-launch-code handler.
+const launchCodeExchangeAudience = "everstack-launch-code-exchange"
+
+// launchCodeExchangeResponse mirrors the cloud-side response shape.
+type launchCodeExchangeResponse struct {
+	UserID           string `json:"user_id"`
+	Email            string `json:"email"`
+	Name             string `json:"name,omitempty"`
+	AvatarURL        string `json:"avatar_url,omitempty"`
+	OrganizationID   string `json:"organization_id,omitempty"`
+	OrganizationSlug string `json:"organization_slug,omitempty"`
+	CodeID           string `json:"code_id"`
+}
+
+func (h *SelfHostedAuthHandler) handleCloudCallback(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.URL.Query().Get("code"))
+	if code == "" {
+		http.Redirect(w, r, "/login?error=missing_code", http.StatusFound)
+		return
+	}
+
+	// `next` is the post-login destination on this tenant; must be a relative
+	// path so an attacker can't smuggle in an open-redirect via the URL.
+	next := r.URL.Query().Get("next")
+	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		next = "/"
+	}
+
+	masterKeyB64 := os.Getenv("EVS_M2M_SIGNING_KEY")
+	if masterKeyB64 == "" {
+		logger.Error("auth: cloud-callback requires EVS_M2M_SIGNING_KEY but none set")
+		http.Redirect(w, r, "/login?error=config_error", http.StatusFound)
+		return
+	}
+
+	authSvcURL := strings.TrimSpace(os.Getenv("EVS_AUTH_SERVICE_URL"))
+	if authSvcURL == "" {
+		// Fall back to the in-cluster service URL. Most deployments set this
+		// via Helm; the fallback keeps local dev working when nothing is set.
+		authSvcURL = strings.TrimSpace(os.Getenv("EVS_SERVICES_AUTH_URL"))
+	}
+	if authSvcURL == "" {
+		logger.Error("auth: cloud-callback requires EVS_AUTH_SERVICE_URL or EVS_SERVICES_AUTH_URL but neither is set")
+		http.Redirect(w, r, "/login?error=config_error", http.StatusFound)
+		return
+	}
+
+	exch, err := exchangeLaunchCode(r.Context(), authSvcURL, masterKeyB64, code, instanceHost(r))
+	if err != nil {
+		logger.WithError(err).Warn("auth: cloud-callback launch-code exchange failed")
+		http.Redirect(w, r, "/login?error=invalid_code", http.StatusFound)
+		return
+	}
+
+	var name *string
+	if exch.Name != "" {
+		n := exch.Name
+		name = &n
+	}
+	var avatar *string
+	if exch.AvatarURL != "" {
+		a := exch.AvatarURL
+		avatar = &a
+	}
+
+	// GetOrCreateUser keys on external_id (the cloud user id). Idempotent on
+	// repeat sign-ins — same external_id → same local user row.
+	user, _, err := h.selfHostedSvc.GetOrCreateUser(r.Context(), exch.UserID, exch.Email, name, avatar)
+	if err != nil {
+		logger.WithError(err).Error("auth: cloud-callback - GetOrCreateUser failed")
+		http.Redirect(w, r, "/login?error=user_error", http.StatusFound)
+		return
+	}
+
+	ipAddress := getClientIP(r.Header)
+	userAgent := r.UserAgent()
+	session, err := h.selfHostedSvc.CreateSession(r.Context(), user.ID, &ipAddress, &userAgent)
+	if err != nil {
+		logger.WithError(err).Error("auth: cloud-callback - CreateSession failed")
+		http.Redirect(w, r, "/login?error=session_error", http.StatusFound)
+		return
+	}
+
+	// Persist cloud-managed mode + workspace context so the rest of the
+	// instance knows it's running under the cloud's org/workspace identity.
+	if err := h.selfHostedSvc.SetCloudManaged(r.Context(), exch.OrganizationID, exch.OrganizationSlug, "", "", ""); err != nil {
+		logger.WithError(err).Warn("auth: cloud-callback - SetCloudManaged failed")
+	}
+
+	h.selfHostedSvc.SetSessionCookieForRequest(w, r, session)
+	logger.WithFields(
+		"audit_event", true,
+		"event_type", "session.cloud_callback.login",
+		"user_id", exch.UserID,
+		"email", user.Email,
+		"code_id", exch.CodeID,
+		"ip", ipAddress,
+	).Info("auth: cloud-callback login")
+
+	http.Redirect(w, r, next, http.StatusFound)
+}
+
+// exchangeLaunchCode POSTs the code to the auth service back-channel and
+// returns the user identity bound to it. Single-use is enforced server-side;
+// the cloud rejects duplicate redemptions with 4xx.
+func exchangeLaunchCode(ctx context.Context, authSvcURL, m2mKeyB64, code, host string) (*launchCodeExchangeResponse, error) {
+	bearer, err := mintLaunchCodeExchangeBearer(m2mKeyB64)
+	if err != nil {
+		return nil, fmt.Errorf("mint bearer: %w", err)
+	}
+
+	body, _ := json.Marshal(map[string]string{
+		"code":          code,
+		"instance_host": host,
+	})
+
+	endpoint := strings.TrimRight(authSvcURL, "/") + "/internal/m2m/exchange-launch-code"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+bearer)
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("exchange status %d: %s", resp.StatusCode, string(raw))
+	}
+
+	var er launchCodeExchangeResponse
+	if err := json.NewDecoder(resp.Body).Decode(&er); err != nil {
+		return nil, err
+	}
+	return &er, nil
+}
+
+// mintLaunchCodeExchangeBearer mints a 30-second JWT signed with the
+// launch-code-exchange m2m client key. Mirror of the cloud-side
+// derivation in internal/controlplane/cloud_callback.go.
+func mintLaunchCodeExchangeBearer(m2mKeyB64 string) (string, error) {
+	masterKey, err := base64.StdEncoding.DecodeString(m2mKeyB64)
+	if err != nil {
+		return "", fmt.Errorf("decode signing key: %w", err)
+	}
+	signingKey := deriveLaunchCodeExchangeKey(masterKey)
+
+	now := time.Now()
+	claims := jwt.MapClaims{
+		"aud": launchCodeExchangeAudience,
+		"iat": now.Unix(),
+		"exp": now.Add(30 * time.Second).Unix(),
+		"iss": "tenant-gateway",
+	}
+	t := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	return t.SignedString(signingKey)
+}
+
+// deriveLaunchCodeExchangeKey produces the per-client signing key. The HKDF
+// info string MUST match deriveLaunchCodeExchangeKey on the auth service
+// (services/auth) and deriveLaunchCodeExchangeKeyTenant in the controlplane
+// helper, otherwise the cloud rejects the bearer.
+func deriveLaunchCodeExchangeKey(masterKey []byte) []byte {
+	h := hkdf.New(sha256.New, masterKey, nil, []byte("everstack-m2m-client-launch-code-exchange"))
+	out := make([]byte, 32)
+	if _, err := io.ReadFull(h, out); err != nil {
+		// Mirrors the original helper: return master key as fallback rather
+		// than panicking. In practice HKDF-SHA256 on a non-empty input never
+		// fails, but the fallback is a defensive copy that won't crash the
+		// gateway during sign-in.
+		return masterKey
+	}
+	return out
+}
+
+// instanceHost returns the host the cloud bound the launch code to. The cloud
+// relay binds bare host (no port). We honor X-Forwarded-Host first because
+// the gateway sits behind ingress-nginx in cluster deployments.
+func instanceHost(r *http.Request) string {
+	if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" {
+		return fwd
+	}
+	host := r.Host
+	if i := strings.LastIndex(host, ":"); i >= 0 {
+		host = host[:i]
+	}
+	return host
 }
