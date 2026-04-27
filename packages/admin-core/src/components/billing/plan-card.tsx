@@ -44,7 +44,6 @@ export function PlanCard({
     const yearly = billingPeriod === 'yearly'
     const isCustom = displayPrice === 'Custom'
 
-    const keyFeatures = enabledFeatures.slice(0, 3)
     const hiddenFeatures = enabledFeatures.slice(keyFeatures.length)
 
 
