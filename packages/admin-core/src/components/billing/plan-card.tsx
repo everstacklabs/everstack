@@ -1,9 +1,6 @@
 import { Icon } from '@iconify/react'
 import { cn } from '@everstack/utils/functions/cn'
-import { ui } from '@everstack/ui'
 import type { Plan, BillingPeriod } from '../../lib/plans'
-
-const { Tooltip } = ui
 
 export interface PlanCardProps {
     plan: Plan
@@ -12,8 +9,10 @@ export interface PlanCardProps {
     onUpgrade?: (planId: string) => void
     loading?: boolean
     upgradesDisabled?: boolean
-    index?: number
 }
+
+
+
 
 
 

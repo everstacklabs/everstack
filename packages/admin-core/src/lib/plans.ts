@@ -37,6 +37,11 @@ export const PLAN_RANK: Record<string, number> = {
     enterprise: 3,
 }
 
+// Helper function to get human-readable feature descriptions.
+// Programmer names from plans.json get mapped to copy that's safe to
+// show on a public pricing card. Anything not in the map falls
+// through to a Title-Case fallback so an unknown flag still renders
+// something readable rather than `persistent_troopers`.
 export function getFeatureDescription(feature: PlanFeature): string {
     const descriptions: Record<string, string> = {
     }
