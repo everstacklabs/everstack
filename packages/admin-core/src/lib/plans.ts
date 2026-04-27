@@ -37,6 +37,17 @@ export const PLAN_RANK: Record<string, number> = {
     enterprise: 3,
 }
 
+// Plan accent colors + default CTA labels. Mirror of the landing
+// page's planMeta (apps/landing/src/lib/plans.ts) so the in-product
+// Plans tab uses the same brand palette.
+export const PLAN_META: Record<string, { accent: string; cta: string }> = {
+}
+
+// Seat-count copy. Mirrors the landing page's formatSeats so cards
+// across pricing-preview and the in-product Plans tab read the same.
+export function formatSeatsLabel(seatLimit: number): string {
+}
+
 // Helper function to get human-readable feature descriptions.
 // Programmer names from plans.json get mapped to copy that's safe to
 // show on a public pricing card. Anything not in the map falls
