@@ -66,6 +66,12 @@ service BillingService {
 
   // MigrateSubscription migrates a multi-item subscription to single-item (admin only)
   rpc MigrateSubscription(MigrateSubscriptionRequest) returns (MigrateSubscriptionResponse);
+
+  // AdjustSeats changes the number of paid extra admin seats on an
+  // org's subscription. Positive delta adds, negative removes (clamped
+  // at 0). Free / Enterprise tiers reject. Stripe handles proration on
+  // the per-seat line item with create_prorations.
+  rpc AdjustSeats(AdjustSeatsRequest) returns (AdjustSeatsResponse);
 }
 
 

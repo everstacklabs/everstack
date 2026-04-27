@@ -415,4 +415,28 @@ message MigrateSubscriptionResponse {
   string message = 2;
 }
 
+// AdjustSeatsRequest changes the paid-seat count on an org's
+// subscription by `delta`. Positive adds; negative removes (clamped
+// at zero). Frontend uses this from the InviteMember "buy a seat"
+// modal when the cap is hit.
+message AdjustSeatsRequest {
+  string organization_id = 1;
+  // Use a signed 32-bit because the magnitudes are tiny (rarely > 100).
+  // delta = +1 is the dominant case (one seat at a time as people are invited).
+  int32 delta = 2;
+}
+
+message AdjustSeatsResponse {
+  // Total paid seats after adjustment. Effective cap on the org is
+  // plan.seat_limit + paid_seats (auth service reads paid_seats from
+  // the local cache so this value matches what InviteMember will see
+  // immediately after).
+  int32 paid_seats = 1;
+  // Per-seat unit price in cents (e.g. 1500 = \$15.00). Frontend uses
+  // this for "Charged \$X today, prorated" copy.
+  int64 unit_price_cents = 2;
+  // ISO 4217 currency code (e.g. "usd").
+  string currency = 3;
+}
+
 
