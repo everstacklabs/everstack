@@ -7,11 +7,19 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/jtiseen"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/hkdf"
 )
+
+// instanceExchangeSeen tracks single-use of instance-exchange JWTs by jti
+// within their exp window. Process-local — fine for this single-replica
+// per-instance backend. Without this, an intercepted redirect URL is
+// replayable inside the 60s exp window.
+var instanceExchangeSeen = jtiseen.New()
 
 func (h *SelfHostedAuthHandler) handleCloudSignIn(w http.ResponseWriter, r *http.Request) {
 	cloudURL := os.Getenv("EVS_CLOUD_URL")
@@ -75,6 +83,21 @@ func (h *SelfHostedAuthHandler) handleTokenExchange(w http.ResponseWriter, r *ht
 	claims, ok := parsed.Claims.(jwt.MapClaims)
 	if !ok || !parsed.Valid {
 		http.Redirect(w, r, "/login?error=invalid_token", http.StatusFound)
+		return
+	}
+
+	// Single-use enforcement via jti. Closes the in-window-replay gap left
+	// by exp alone — even within the 60s exp window, the token can only
+	// redeem once. Without this, an attacker who intercepts the redirect
+	// URL within the exp window can re-trigger a session.
+	jti, _ := claims["jti"].(string)
+	var exp time.Time
+	if expF, ok := claims["exp"].(float64); ok {
+		exp = time.Unix(int64(expF), 0)
+	}
+	if !instanceExchangeSeen.CheckAndMark(jti, exp) {
+		logger.Warnf("auth: instance token replay rejected (jti=%s)", jti)
+		http.Redirect(w, r, "/login?error=token_replayed", http.StatusFound)
 		return
 	}
 
