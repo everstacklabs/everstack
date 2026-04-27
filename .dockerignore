@@ -16,12 +16,13 @@
 infra/
 
 # Per-app: exclude node_modules everywhere, and exclude apps not used by
-# Go image builds. apps/admin/dist is kept because Dockerfile.prebuilt needs it.
+# Go image builds. apps/admin/dist is kept because Dockerfile.prebuilt
+# needs it. apps/admin/src + public stay in the context because
+# Dockerfile.full builds the UI from source; Dockerfile.prebuilt simply
+# doesn't COPY them, so the extra context size is harmless.
 apps/*/node_modules/
 apps/landing/
 apps/docs/
-apps/admin/src/
-apps/admin/public/
 apps/admin/node_modules/
 packages/*/node_modules/
 packages/*/dist/
