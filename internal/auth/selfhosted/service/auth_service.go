@@ -119,7 +119,19 @@ func (s *AuthService) CleanupExpiredSessions(ctx context.Context) (int64, error)
 	return s.sessionRepo.DeleteExpired(ctx)
 }
 
-// GetOrCreateUser gets or creates a user from external profile
+// GetOrCreateUser gets or creates a user from an external identity profile.
+//
+// Lookup order:
+//  1. external_id (the cloud user id) — returns the linked row if it exists.
+//  2. email — falls back here when no external_id match is found. This handles
+//     the "user previously registered locally via password (no external_id)
+//     and is now signing in via the cloud relay" case. Without this fallback,
+//     the Create below trips the email unique constraint and the whole sign-in
+//     fails with a 23505 error.
+//  3. otherwise create a fresh row.
+//
+// On the email-fallback path we adopt the cloud's external_id onto the
+// existing local row so subsequent sign-ins take the fast path.
 func (s *AuthService) GetOrCreateUser(ctx context.Context, externalID, email string, name, avatarURL *string) (*domain.User, bool, error) {
 	user, err := s.userRepo.GetByExternalID(ctx, externalID)
 	if err != nil {
@@ -142,6 +154,27 @@ func (s *AuthService) GetOrCreateUser(ctx context.Context, externalID, email str
 			}
 		}
 		return user, false, nil
+	}
+
+	// No external_id match — fall back to email. If a row already exists with
+	// this email (e.g. a prior password-only registration on this instance),
+	// link the cloud external_id onto it instead of creating a duplicate.
+	if email != "" {
+		if existing, err := s.userRepo.GetByEmail(ctx, email); err != nil {
+			return nil, false, fmt.Errorf("failed to lookup user by email: %w", err)
+		} else if existing != nil {
+			existing.ExternalID = externalID
+			if name != nil && (existing.Name == nil || *existing.Name != *name) {
+				existing.Name = name
+			}
+			if avatarURL != nil && (existing.AvatarURL == nil || *existing.AvatarURL != *avatarURL) {
+				existing.AvatarURL = avatarURL
+			}
+			if err := s.userRepo.Update(ctx, existing); err != nil {
+				return nil, false, fmt.Errorf("failed to link external_id to existing user: %w", err)
+			}
+			return existing, false, nil
+		}
 	}
 
 	user = &domain.User{
