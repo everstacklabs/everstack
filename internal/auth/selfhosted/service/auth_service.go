@@ -217,6 +217,7 @@ func (s *AuthService) setSessionCookie(w http.ResponseWriter, r *http.Request, s
 	cookie := &http.Cookie{
 		Name:     s.config.Session.CookieName,
 		Path:     "/",
+		Domain:   sanitizeSessionDomain(s.config.Session.Domain),
 		HttpOnly: s.config.Session.HTTPOnly,
 		Secure:   secure,
 		SameSite: sameSite,
@@ -250,6 +251,7 @@ func (s *AuthService) clearSessionCookie(w http.ResponseWriter, r *http.Request)
 		Name:     s.config.Session.CookieName,
 		Value:    "",
 		Path:     "/",
+		Domain:   sanitizeSessionDomain(s.config.Session.Domain),
 		MaxAge:   -1,
 		HttpOnly: s.config.Session.HTTPOnly,
 		Secure:   secure,
@@ -265,6 +267,29 @@ func (s *AuthService) GetSessionFromRequest(r *http.Request) string {
 		return ""
 	}
 	return cookie.Value
+}
+
+// sanitizeSessionDomain — see services/auth/internal/service/auth_service.go
+// for rationale. Drops any non-domain characters (e.g. literal "${VAR}"
+// templates that the YAML loader didn't expand) so http.SetCookie doesn't
+// log "invalid Cookie.Domain ...; dropping domain attribute" on every
+// session set.
+func sanitizeSessionDomain(d string) string {
+	d = strings.TrimSpace(d)
+	if d == "" {
+		return ""
+	}
+	for _, c := range d {
+		switch {
+		case c >= 'a' && c <= 'z':
+		case c >= 'A' && c <= 'Z':
+		case c >= '0' && c <= '9':
+		case c == '.' || c == '-':
+		default:
+			return ""
+		}
+	}
+	return d
 }
 
 func parseSameSite(s string) http.SameSite {
