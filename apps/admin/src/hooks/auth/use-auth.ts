@@ -196,8 +196,19 @@ export function useSignOut() {
             })
         },
         onSettled: () => {
-            // Clear all queries and force a full page reload
+            // Clear all queries and force a full page reload.
             queryClient.clear()
+            // Cloud-managed instances must also kill the cloud session,
+            // otherwise the next /api/auth/signin auto-redirects through cloud
+            // (still authenticated there) → mints a new instance token →
+            // signs the user back in. Chain through the cloud signout endpoint
+            // so the cloud session dies and bounces the browser back to
+            // /login here, where they have to re-auth properly.
+            if (isCloudManaged()) {
+                const returnUrl = encodeURIComponent(window.location.origin + '/login')
+                window.location.href = `${cloudUrl}/api/auth/signout?returnUrl=${returnUrl}`
+                return
+            }
             window.location.href = '/login'
         },
     })
