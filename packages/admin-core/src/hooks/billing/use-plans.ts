@@ -22,6 +22,13 @@ async function fetchPlansFromApi(): Promise<Record<string, Plan> | null> {
 
         const data: PlansApiResponse = await response.json()
 
+        // `synced` only indicates whether Stripe price IDs are provisioned.
+        // Plan tiers can be rendered from `plans_config` alone, so return
+        // them regardless of Stripe sync state. Checkout actions can still
+        // gate on `synced` separately if needed.
+        if (data.plans_config) {
+            return data.plans_config
+        }
 
         return null
     } catch {
