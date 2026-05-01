@@ -61,13 +61,20 @@ func (s *Server) resolveTenantID(ctx context.Context, requestTenantID string) (s
 	if tenantID == "" {
 		tenantID = contextkeys.ExtractTenantID(ctx)
 	}
-	// Self-hosted fallback: resolve from the organizations table
+	// Self-hosted fallback: resolve from the organizations table.
+	// Bound the lookup with a tight deadline. Every sandbox RPC routes
+	// through here; without a deadline a slow/wedged DB connection
+	// (saturated pool, replication lag) hangs every sandbox call —
+	// including the polling overview + list endpoints, which is what
+	// reads in the admin UI as "stuck on Loading sandbox overview…".
 	if tenantID == "" && s.db != nil {
+		fallbackCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 		var orgID string
-		if err := s.db.GetContext(ctx, &orgID,
+		if err := s.db.GetContext(fallbackCtx, &orgID,
 			`SELECT id::text FROM organizations ORDER BY created_at ASC LIMIT 1`); err == nil && orgID != "" {
 			tenantID = orgID
 		}
+		cancel()
 	}
 	if tenantID == "" {
 		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("tenant_id is required"))
@@ -3995,6 +4002,13 @@ func stringToApprovalStatus(s string) agentspb.ApprovalReviewStatus {
 // ============================================================================
 
 func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[agentspb.GetSandboxOverviewRequest]) (*connect.Response[agentspb.GetSandboxOverviewResponse], error) {
+	// Belt-and-suspenders RPC ceiling. The FE polls this every 5s; if a
+	// single call runs longer than that, callers pile up. Individual
+	// subroutines below are bounded too, but a top-level cap means no
+	// future unbounded path can wedge the whole RPC.
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
 	// Tenant ID is optional for overview — it's a global health check.
 	// We still try to resolve it but don't fail if missing. The resolved
 	// id is used below to scope the execution-stats subquery; without it
@@ -4086,6 +4100,11 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 }
 
 func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[agentspb.ListSandboxInstancesRequest]) (*connect.Response[agentspb.ListSandboxInstancesResponse], error) {
+	// Belt-and-suspenders RPC ceiling — see GetSandboxOverview for rationale.
+	// 4s is generous given the inner query is bounded at 3s.
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
 	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 	if err != nil {
 		return nil, err
