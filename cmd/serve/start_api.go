@@ -2706,7 +2706,7 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 	case "firecracker-agent":
 		fcaCfg := sandboxfcagent.Config{
 			Port:            9090,
-			RefreshInterval: 30 * time.Second,
+			RefreshInterval: 10 * time.Second,
 			DialTimeout:     5 * time.Second,
 		}
 		if cfg != nil {
