@@ -45,24 +45,27 @@ function SSHCell({ sandboxId }: { sandboxId: string }) {
     )
 }
 
+// All sandbox state badges live inside the brand palette. Distinction is by
+// fill intensity (active states pop, terminal states fade), not by hue. We
+// avoid hard-coded greens/yellows/reds to keep the surface coherent.
 const STATUS_STYLES: Record<string, string> = {
-    pending: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
-    running: 'bg-green-500/20 text-green-400 border-green-500/30',
-    stopped: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
-    failed: 'bg-red-500/20 text-red-400 border-red-500/30',
+    pending: 'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
+    running: 'bg-brand-secondary-400/20 text-brand-secondary-200 border-brand-secondary-400/40',
+    stopped: 'bg-brand-main-600/40 text-white/55 border-brand-main-500/40',
+    failed: 'bg-brand-main-600/40 text-white/70 border-brand-main-500/50',
 }
 
 const LIFECYCLE_STYLES: Record<string, string> = {
-    pending: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
-    provisioning: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
-    creating: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
-    running: 'bg-green-500/20 text-green-400 border-green-500/30',
-    stopping: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
-    stopped: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
-    reviving: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
-    terminating: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
-    terminated: 'bg-red-500/20 text-red-300 border-red-500/30',
-    failed: 'bg-red-500/20 text-red-400 border-red-500/30',
+    pending: 'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
+    provisioning: 'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
+    creating: 'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
+    running: 'bg-brand-secondary-400/20 text-brand-secondary-200 border-brand-secondary-400/40',
+    stopping: 'bg-brand-secondary-400/10 text-brand-secondary-300 border-brand-secondary-400/25',
+    stopped: 'bg-brand-main-600/40 text-white/55 border-brand-main-500/40',
+    reviving: 'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
+    terminating: 'bg-brand-main-600/50 text-white/65 border-brand-main-500/50',
+    terminated: 'bg-brand-main-600/40 text-white/45 border-brand-main-500/40',
+    failed: 'bg-brand-main-600/40 text-white/70 border-brand-main-500/50',
 }
 
 function formatTimeUntil(dateStr: string): string {

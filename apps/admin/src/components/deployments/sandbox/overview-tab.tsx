@@ -9,12 +9,14 @@ import { isSandboxRunning, isSandboxStopped, sandboxLifecycle, sandboxStatusLabe
 const DEFAULT_MEM_MB = 4096
 const DEFAULT_DISK_MB = 4096
 
-// A sandbox is billable from createdAt until it's stopped/terminated/failed.
-// Reachability is irrelevant — resources stay allocated whether the API can reach the container or not.
-const NON_BILLABLE_STATES = new Set(['stopped', 'terminating', 'terminated', 'failed'])
-
+// A sandbox is billable only while it's actually running. Pending /
+// provisioning / creating / reviving represent work in progress where no
+// the gateway's own provisioning latency. Stopped / terminated / failed are
+// obviously not billable. Reachability is still irrelevant: a running but
+// unreachable container is allocated and billable; lifecycle stays "running"
+// until the manager records a real transition.
 function isBillable(inst: SandboxInstance): boolean {
-    return !NON_BILLABLE_STATES.has(sandboxLifecycle(inst))
+    return sandboxLifecycle(inst) === 'running'
 }
 
 function configNumber(inst: SandboxInstance, key: string): number | undefined {
@@ -130,7 +132,7 @@ export function OverviewTab() {
                 <SummaryTile
                     label="Billable now"
                     value={formatDuration(billable.seconds)}
-                    subtitle={`${billable.count} sandbox${billable.count === 1 ? '' : 'es'} accruing from create`}
+                    subtitle={`${billable.count} running sandbox${billable.count === 1 ? '' : 'es'}`}
                     tone={billable.seconds > 0 ? 'warn' : 'quiet'}
                 />
                 <SummaryTile
@@ -142,7 +144,7 @@ export function OverviewTab() {
             </div>
 
             {(!overview.healthy || capacityUsed >= 80 || failed.length > 0) && (
-                <div className="rounded-md border border-yellow-500/30 bg-yellow-500/10 px-4 py-3 text-sm text-yellow-100">
+                <div className="rounded-md border border-brand-secondary-400/40 bg-brand-secondary-400/10 px-4 py-3 text-sm text-brand-secondary-200">
                     {!overview.healthy && <p>Sandbox service is unhealthy. New shells and lifecycle actions may fail.</p>}
                     {capacityUsed >= 80 && <p>Sandbox capacity is almost full. Stop idle sandboxes to free room.</p>}
                     {failed.length > 0 && <p>{failed.length} sandbox{failed.length === 1 ? '' : 'es'} need attention.</p>}
@@ -165,7 +167,7 @@ export function OverviewTab() {
                 </div>
                 <div className="h-2 rounded-full bg-brand-main-700 overflow-hidden">
                     <div
-                        className={`h-full ${capacityUsed >= 80 ? 'bg-yellow-400' : 'bg-brand-secondary-500'}`}
+                        className={`h-full ${capacityUsed >= 80 ? 'bg-brand-secondary-300' : 'bg-brand-secondary-500'}`}
                         style={{ width: `${Math.min(100, capacityUsed)}%` }}
                     />
                 </div>
@@ -219,15 +221,17 @@ function SummaryTile({
     subtitle?: string
     tone?: 'neutral' | 'good' | 'warn' | 'bad' | 'quiet'
 }) {
+    // Status colors stay inside the brand palette so the page reads as one
+    // product surface. Distinction is by weight/opacity, not hue.
     const toneClass =
         tone === 'good'
-            ? 'text-green-300'
+            ? 'text-brand-secondary-300'
             : tone === 'warn'
-              ? 'text-yellow-300'
+              ? 'text-brand-secondary-200'
               : tone === 'bad'
-                ? 'text-red-300'
+                ? 'text-brand-secondary-200 font-bold'
                 : tone === 'quiet'
-                  ? 'text-white/70'
+                  ? 'text-white/55'
                   : 'text-white'
     return (
         <div className="rounded-md border border-brand-main-600 bg-brand-main-800/50 p-3">

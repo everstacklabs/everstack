@@ -92,12 +92,13 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 
 	s.injectPortExposureDomain(&cfg)
 
-	// Async path: returns a "pending" placeholder immediately so the UI does
-	// not block on first-time image pulls. Provisioning continues in a
-	// background goroutine; the FE polls ListSandboxInstances to see the
-	// pending → running transition (or pending → failed on error).
+	// Sync path: blocks until the backend reports the sandbox is running.
+	// The async variant (GetOrCreateAsync) is kept in the manager but not
+	// wired here — first prod testing showed sandboxes sticking in a
+	// pending state because the detached goroutine wasn't completing
+	// reliably. Revisit once we have logs from a reproduction.
 	createCtx := context.WithoutCancel(ctx)
-	inst, err := s.sandboxMgr.GetOrCreateAsync(createCtx, sessionID, tenantID, cfg)
+	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("CreateSandbox: failed to create sandbox")
 		telemetry.RecordError(span, err)

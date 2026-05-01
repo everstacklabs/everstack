@@ -6,7 +6,9 @@ package kubernetes
 
 import (
 	"fmt"
+	"os"
 
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -51,14 +53,29 @@ func (c *KubernetesConfig) defaultConfig() {
 	}
 }
 
-// New creates a new KubernetesBackend. If Kubeconfig is empty, in-cluster
-// config is used (standard for pods running inside the cluster). Otherwise
-// the provided kubeconfig path is loaded (development / external access).
+// New creates a new KubernetesBackend. Resolution order when Kubeconfig is
+// empty: KUBECONFIG env var → in-cluster config → ~/.kube/config (default
+// kubectl location). Explicit Kubeconfig path always takes precedence so
+// production deployments stay deterministic. The fallback chain exists so
+// running the gateway locally against a remote cluster Just Works without
+// needing to set the path explicitly.
 func New(cfg KubernetesConfig) (*KubernetesBackend, error) {
 	cfg.defaultConfig()
 
 	var restCfg *rest.Config
 	var err error
+
+	if cfg.Kubeconfig != "" {
+		restCfg, err = clientcmd.BuildConfigFromFlags("", cfg.Kubeconfig)
+		if err != nil {
+			return nil, fmt.Errorf("kubernetes sandbox: failed to load kubeconfig %s: %w", cfg.Kubeconfig, err)
+		}
+	} else {
+		restCfg, err = resolveKubeconfig()
+		if err != nil {
+			return nil, fmt.Errorf("kubernetes sandbox: %w", err)
+		}
+	}
 
 	clientset, err := kubernetes.NewForConfig(restCfg)
 	if err != nil {
@@ -75,4 +92,39 @@ func New(cfg KubernetesConfig) (*KubernetesBackend, error) {
 		restConfig:    restCfg,
 		config:        cfg,
 	}, nil
+}
+
+// resolveKubeconfig walks the implicit-config chain. Order matches kubectl's
+// behavior so a developer's normal `kubectl` setup also works with the
+// gateway.
+func resolveKubeconfig() (*rest.Config, error) {
+	if path := os.Getenv("KUBECONFIG"); path != "" {
+		cfg, err := clientcmd.BuildConfigFromFlags("", path)
+		if err == nil {
+			logger.WithFields("source", "KUBECONFIG", "path", path).
+				Info("kubernetes sandbox: kubeconfig resolved")
+			return cfg, nil
+		}
+		logger.WithFields("path", path, "error", err.Error()).
+			Warn("kubernetes sandbox: KUBECONFIG set but unloadable, falling back")
+	}
+
+	if cfg, err := rest.InClusterConfig(); err == nil {
+		logger.Info("kubernetes sandbox: using in-cluster config")
+		return cfg, nil
+	}
+
+	if home := clientcmd.RecommendedHomeFile; home != "" {
+		if _, statErr := os.Stat(home); statErr == nil {
+			cfg, err := clientcmd.BuildConfigFromFlags("", home)
+			if err == nil {
+				logger.WithFields("source", "default-kubeconfig", "path", home).
+					Info("kubernetes sandbox: kubeconfig resolved")
+				return cfg, nil
+			}
+			return nil, fmt.Errorf("loading default kubeconfig %s: %w", home, err)
+		}
+	}
+
+	return nil, fmt.Errorf("no kubeconfig: set sandbox.kubernetes.kubeconfig, KUBECONFIG env, or run inside a cluster")
 }
