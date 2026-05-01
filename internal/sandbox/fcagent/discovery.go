@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"google.golang.org/grpc"
 )
@@ -52,8 +53,13 @@ func NewDiscovery(service string, port int, refresh, dialTimeout time.Duration, 
 		d.static = parts
 	}
 
+	// A transient DNS miss at boot (e.g. the headless Service has no endpoints
+	// yet because the DaemonSet is still rolling out) must not permanently
+	// disable the sandbox feature. Log and let the refresh loop recover.
 	if err := d.resolve(); err != nil {
-		return nil, err
+		logger.WithFields("service", service, "err", err.Error()).Warn(
+			"fcagent: initial resolve failed; will retry in background",
+		)
 	}
 	go d.loop()
 	return d, nil
