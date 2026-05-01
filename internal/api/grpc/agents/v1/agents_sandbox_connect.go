@@ -20,11 +20,24 @@ import (
 // CreateSandbox implements AgentsServiceHandler.CreateSandbox via ConnectRPC.
 func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentspb.CreateSandboxRequest]) (*connect.Response[agentspb.CreateSandboxResponse], error) {
 	msg := req.Msg
+	// Diagnostic: log every CreateSandbox entry so we can tell from the
+	// gateway log alone whether the handler is being reached vs hanging in
+	// an interceptor / middleware. Includes tenant + template so we can
+	// correlate with the FE network panel.
+	logger.WithFields(
+		"request_tenant_id", msg.GetTenantId(),
+		"session_id", msg.GetSessionId(),
+		"template_id", msg.GetTemplateId(),
+		"image", msg.GetImage(),
+	).Info("CreateSandbox: handler entered")
+
 	sessionID := msg.GetSessionId()
 	if sessionID == "" {
 		sessionID = "manual_" + uuid.New().String()
 	}
+	logger.WithFields("sandbox_id", "sbx_"+sessionID).Info("CreateSandbox: resolving tenant")
 	tenantID, _ := s.resolveTenantID(ctx, msg.GetTenantId())
+	logger.WithFields("tenant_id", tenantID, "session_id", sessionID).Info("CreateSandbox: tenant resolved, building config")
 	spanCtx, span := telemetry.StartSandboxCreateSpan(ctx, sessionID, "", "",
 		telemetry.WithTenantID(tenantID),
 	)
@@ -106,7 +119,11 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	// the polling FE in the meantime.
 	createCtx, createCancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer createCancel()
+	logger.WithFields("session_id", sessionID, "tenant_id", tenantID, "image", cfg.Image).
+		Info("CreateSandbox: calling sandboxMgr.GetOrCreate")
 	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
+	logger.WithFields("session_id", sessionID, "tenant_id", tenantID, "err", fmt.Sprintf("%v", err)).
+		Info("CreateSandbox: GetOrCreate returned")
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("CreateSandbox: failed to create sandbox")
 		telemetry.RecordError(span, err)
