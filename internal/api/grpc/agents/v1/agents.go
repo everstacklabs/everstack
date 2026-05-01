@@ -3996,8 +3996,10 @@ func stringToApprovalStatus(s string) agentspb.ApprovalReviewStatus {
 
 func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[agentspb.GetSandboxOverviewRequest]) (*connect.Response[agentspb.GetSandboxOverviewResponse], error) {
 	// Tenant ID is optional for overview — it's a global health check.
-	// We still try to resolve it but don't fail if missing.
-	s.resolveTenantID(ctx, req.Msg.GetTenantId()) //nolint:errcheck
+	// We still try to resolve it but don't fail if missing. The resolved
+	// id is used below to scope the execution-stats subquery; without it
+	// that subquery is skipped (we'd otherwise scan the entire table).
+	tenantID, _ := s.resolveTenantID(ctx, req.Msg.GetTenantId())
 
 	if s.sandboxMgr == nil {
 		return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{
@@ -4050,16 +4052,17 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 		overview.AggregatePids = int32(agg.PIDs)
 	}
 
-	// Execution metrics from the database. This is a full-table aggregate
-	// on sandbox_executions — there's no tenant filter, no index covering
-	// it, and no LIMIT. On a tenant with non-trivial execution history it
-	// runs into seconds and on big ones it hangs the entire overview RPC
-	// (the FE polls this every 5s, so each call piles up). The fields are
-	// defaulted to 0 client-side and not currently read by any UI tile, so
-	// best-effort: short timeout, swallow any error, return overview.
-	// TODO: filter by tenant, add an index on (tenant_id, created_at), or
-	// move this to a separate stats RPC the user has to opt into.
-	if s.db != nil {
+	// Execution metrics from the database. Filtered by tenant_id and
+	// covered by idx_sandbox_executions_tenant_created from migration
+	// sandbox_executions_tenant_id_20260501163934. Without that filter
+	// this was a full-table scan on a globally-shared table that hung
+	// the overview RPC. The 2s timeout is kept as a defense-in-depth
+	// belt-and-suspenders; with the index the typical run is <50ms.
+	//
+	// When tenantID is empty (server-side fallback didn't resolve a
+	// tenant), skip the query rather than scan the whole table — the
+	// FE doesn't currently render these fields anyway.
+	if s.db != nil && tenantID != "" {
 		statsCtx, statsCancel := context.WithTimeout(ctx, 2*time.Second)
 		var execStats struct {
 			Total int     `db:"total"`
@@ -4069,7 +4072,8 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 			SELECT COALESCE(COUNT(*), 0) AS total,
 			       COALESCE(AVG(duration_ms), 0) AS avg_ms
 			FROM sandbox_executions
-		`); err == nil {
+			WHERE tenant_id = $1
+		`, tenantID); err == nil {
 			overview.TotalExecutions = int32(execStats.Total)
 			overview.AvgExecutionDurationMs = execStats.AvgMs
 		}
