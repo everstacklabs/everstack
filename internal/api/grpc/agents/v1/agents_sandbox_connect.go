@@ -97,7 +97,15 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	// wired here — first prod testing showed sandboxes sticking in a
 	// pending state because the detached goroutine wasn't completing
 	// reliably. Revisit once we have logs from a reproduction.
-	createCtx := context.WithoutCancel(ctx)
+	//
+	// context.WithoutCancel keeps tracing/auth values but discards the
+	// client's deadline + cancel. We must add our own upper bound,
+	// otherwise a wedged firecracker-agent gRPC call (or any backend
+	// hang) leaves the RPC running forever — the in-memory placeholder
+	// stays "pending" indefinitely and the FE shows a row that never
+	// resolves. 5 min is generous: typical cold-boot is <30s.
+	createCtx, createCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer createCancel()
 	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("CreateSandbox: failed to create sandbox")
@@ -189,7 +197,9 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		EnvVars:        instCfg.EnvVars,
 	}
 
-	recreateCtx := context.WithoutCancel(ctx)
+	// Same hard 5-min bound as CreateSandbox above — see the comment there.
+	recreateCtx, recreateCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer recreateCancel()
 	inst, err := s.sandboxMgr.GetOrCreate(recreateCtx, sessionID, tenantID, sandboxCfg)
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("RecreateSandbox: failed to recreate sandbox")

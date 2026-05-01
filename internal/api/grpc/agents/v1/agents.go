@@ -4017,7 +4017,14 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 		}
 	}
 
-	healthy := s.sandboxMgr.Healthy(ctx) == nil
+	// Bound the health check — a wedged firecracker-agent (or unreachable
+	// docker daemon) was hanging this RPC indefinitely, which read in the
+	// admin UI as "Sandbox runtime not available" because the React Query
+	// for GetSandboxOverview never resolved. 3s is plenty for a local
+	// daemon ping; treat anything slower as unhealthy.
+	healthCtx, healthCancel := context.WithTimeout(ctx, 3*time.Second)
+	healthy := s.sandboxMgr.Healthy(healthCtx) == nil
+	healthCancel()
 
 	overview := &agentspb.SandboxOverview{
 		TotalInstances:   int32(len(instances)),
@@ -4043,13 +4050,22 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 		overview.AggregatePids = int32(agg.PIDs)
 	}
 
-	// Execution metrics from the database.
+	// Execution metrics from the database. This is a full-table aggregate
+	// on sandbox_executions — there's no tenant filter, no index covering
+	// it, and no LIMIT. On a tenant with non-trivial execution history it
+	// runs into seconds and on big ones it hangs the entire overview RPC
+	// (the FE polls this every 5s, so each call piles up). The fields are
+	// defaulted to 0 client-side and not currently read by any UI tile, so
+	// best-effort: short timeout, swallow any error, return overview.
+	// TODO: filter by tenant, add an index on (tenant_id, created_at), or
+	// move this to a separate stats RPC the user has to opt into.
 	if s.db != nil {
+		statsCtx, statsCancel := context.WithTimeout(ctx, 2*time.Second)
 		var execStats struct {
 			Total int     `db:"total"`
 			AvgMs float64 `db:"avg_ms"`
 		}
-		if err := s.db.GetContext(ctx, &execStats, `
+		if err := s.db.GetContext(statsCtx, &execStats, `
 			SELECT COALESCE(COUNT(*), 0) AS total,
 			       COALESCE(AVG(duration_ms), 0) AS avg_ms
 			FROM sandbox_executions
@@ -4057,6 +4073,7 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 			overview.TotalExecutions = int32(execStats.Total)
 			overview.AvgExecutionDurationMs = execStats.AvgMs
 		}
+		statsCancel()
 	}
 
 	return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{

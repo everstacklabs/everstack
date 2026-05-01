@@ -117,13 +117,9 @@ export function useSandboxInstances(opts?: {
       const data = query.state.data as
         | { instances: SandboxInstance[] }
         | undefined
-      const hasPending = data?.instances?.some((i) => {
-        const lifecycle = (i.lifecycleState ?? '').trim()
-        return (
-          PENDING_LIFECYCLE_STATES.has(lifecycle) ||
-          (i.id.startsWith('pending:') ?? false)
-        )
-      })
+      const hasPending = data?.instances?.some((i) =>
+        PENDING_LIFECYCLE_STATES.has((i.lifecycleState ?? '').trim()),
+      )
       return hasPending ? 1500 : 5000
     },
   })
@@ -173,54 +169,21 @@ export function useDestroySandbox(): UseMutationResult<
 export function useCreateSandbox(): UseMutationResult<
   CreateSandboxResponse,
   Error,
-  CreateSandboxParams,
-  { placeholderId: string }
+  CreateSandboxParams
 > {
   const queryClient = useQueryClient()
   const orgId = useOrganizationId()
 
-  return useMutation<
-    CreateSandboxResponse,
-    Error,
-    CreateSandboxParams,
-    { placeholderId: string }
-  >({
+  // No optimistic placeholder. The CreateSandbox RPC is currently sync
+  // server-side (see internal/api/grpc/agents/v1/agents_sandbox_connect.go);
+  // injecting a fake "pending" row before the mutation settled was useful when
+  // the RPC was async, but with sync it sits there forever if backend.Create
+  // hangs (firecracker-agent gRPC, etc.) and gets misread as "the create is
+  // stuck". Trust the spinner on the create button and let invalidate-on-
+  // settled bring in the real server row.
+  return useMutation({
     mutationFn: (params: CreateSandboxParams) =>
       createSandbox({ ...params, tenantId: params.tenantId ?? orgId }),
-    // Drop a placeholder row into every cached instances list immediately
-    // so the user sees the sandbox appear before the RPC returns.
-    onMutate: (params) => {
-      const placeholderId = `pending:${Date.now()}`
-      const now = new Date().toISOString()
-      const placeholder: SandboxInstance = {
-        id: placeholderId,
-        sessionId: '',
-        tenantId: params.tenantId ?? orgId,
-        backend: '',
-        containerId: '',
-        image: params.image ?? '',
-        status: 'pending',
-        lifecycleState: 'pending',
-        createdAt: now,
-        expiresAt: now,
-        lastUsedAt: now,
-        name: params.name,
-      }
-      queryClient
-        .getQueryCache()
-        .findAll({ queryKey: SANDBOX_INSTANCES_KEY })
-        .forEach((q) => {
-          const data = q.state.data as
-            | { instances: SandboxInstance[]; total: number }
-            | undefined
-          if (!data) return
-          queryClient.setQueryData(q.queryKey, {
-            instances: [placeholder, ...data.instances],
-            total: data.total + 1,
-          })
-        })
-      return { placeholderId }
-    },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
