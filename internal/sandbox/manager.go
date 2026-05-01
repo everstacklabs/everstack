@@ -127,6 +127,50 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 
 	// Warm-on-boot: proactively recreate keep-warm sandboxes in the background.
 	go m.warmKeepAliveSandboxes()
+
+	// Pre-pull configured warm images so the first sandbox create does not
+	// pay a cold image-pull cost. No-op for backends that do not implement
+	// the ImageWarmer interface (Kubernetes, Firecracker).
+	go m.warmImages()
+}
+
+// warmImages pre-pulls each entry in globalConfig.WarmImages. Runs serially
+// to avoid saturating the docker daemon / registry; total time is bounded
+// by a 10m context. Failures are logged, not fatal — the first user create
+// will retry the pull on demand.
+func (m *SandboxManager) warmImages() {
+	images := m.globalConfig.WarmImages
+	if len(images) == 0 {
+		return
+	}
+	warmer, ok := m.backend.(ImageWarmer)
+	if !ok {
+		logger.WithFields("backend", m.backend.Name(), "image_count", len(images)).
+			Debug("sandbox_manager: backend does not support image warming, skipping")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	start := time.Now()
+	logger.WithFields("backend", m.backend.Name(), "image_count", len(images)).
+		Info("sandbox_manager: warming images")
+	for _, img := range images {
+		if img == "" {
+			continue
+		}
+		imgStart := time.Now()
+		if err := warmer.EnsureImage(ctx, img); err != nil {
+			logger.WithFields("image", img, "error", err.Error(), "duration_ms", time.Since(imgStart).Milliseconds()).
+				Warn("sandbox_manager: warm image failed")
+			continue
+		}
+		logger.WithFields("image", img, "duration_ms", time.Since(imgStart).Milliseconds()).
+			Info("sandbox_manager: warm image ready")
+	}
+	logger.WithFields("total_duration_ms", time.Since(start).Milliseconds()).
+		Info("sandbox_manager: image warming complete")
 }
 
 // warmKeepAliveSandboxes queries the DB for sandboxes with active webhook/cron
@@ -777,8 +821,25 @@ func (m *SandboxManager) GetLinked(ctx context.Context, linkedSessionID, callerS
 	return inst, nil
 }
 
-// GetOrCreate returns an existing sandbox for the session, or creates a new one.
+// GetOrCreate returns an existing sandbox for the session, or creates a new
+// one synchronously. The returned instance is fully provisioned — image
+// pulled, container started — and ready for Exec. Use this from agent
+// tools, REST handlers that exec immediately, the CLI, and the eval runner.
 func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID string, config SandboxConfig) (*Instance, error) {
+	return m.getOrCreateImpl(ctx, sessionID, tenantID, config, false)
+}
+
+// GetOrCreateAsync returns immediately with a "pending" placeholder and
+// runs the heavy lifting (image pull, eager git clone, backend.Create) in a
+// background goroutine. Callers that need to exec inside the sandbox right
+// away must use GetOrCreate instead — the placeholder has no container_id
+// and the backend is not yet running. Used by the admin RPC so the UI does
+// not block on slow first-time image pulls.
+func (m *SandboxManager) GetOrCreateAsync(ctx context.Context, sessionID, tenantID string, config SandboxConfig) (*Instance, error) {
+	return m.getOrCreateImpl(ctx, sessionID, tenantID, config, true)
+}
+
+func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantID string, config SandboxConfig, async bool) (*Instance, error) {
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
 	m.mu.RUnlock()
@@ -920,67 +981,108 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 			Debug("sandbox_manager: no git_repo_url configured, skipping git clone")
 	}
 	lazyGitForSession := m.lazyGitCloneEnabledForSession(sessionID)
-	if config.GitRepoURL != "" && config.GitInstallationID > 0 {
-		if lazyGitForSession {
-			m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneDeferred, "Git clone deferred until repository access", map[string]interface{}{
-				"repo":           config.GitRepoURL,
-				"branch":         config.GitBranch,
-				"clone_strategy": "lazy_on_demand",
-			}, nil, "")
-		} else {
-			m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneStart, "Cloning git repository", map[string]interface{}{
-				"repo":           config.GitRepoURL,
-				"branch":         config.GitBranch,
-				"clone_strategy": "eager_provision",
-			}, nil, "")
-
-			cloneStart := time.Now()
-			repoHostPath, commitSHA, repoSizeBytes, cloneErr := m.cloneRepo(ctx, sandboxID, tenantID, config)
-			cloneDurationMs := time.Since(cloneStart).Milliseconds()
-			if cloneErr != nil {
-				m.mu.Unlock()
-				m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneFail, "Git clone failed", map[string]interface{}{
-					"error":             cloneErr.Error(),
-					"clone_duration_ms": cloneDurationMs,
-					"clone_strategy":    "eager_provision",
-				}, &cloneDurationMs, cloneErr.Error())
-				return nil, fmt.Errorf("git clone failed: %w", cloneErr)
-			}
-			instanceConfig.RepoHostPath = repoHostPath
-			instanceConfig.GitCommitSHA = commitSHA
-			m.recordEvent(sandboxID, sessionID, tenantID, EventGitClone, "Git clone completed", map[string]interface{}{
-				"commit_sha":         commitSHA,
-				"repo":               config.GitRepoURL,
-				"branch":             config.GitBranch,
-				"repo_size_bytes":    repoSizeBytes,
-				"clone_duration_ms":  cloneDurationMs,
-				"clone_strategy":     "eager_provision",
-				"triggered_by_phase": "sandbox_create",
-			}, &cloneDurationMs, "")
-		}
+	if config.GitRepoURL != "" && config.GitInstallationID > 0 && lazyGitForSession {
+		// Lazy clone: record the deferral now and let EnsureRepoReady run the
+		// clone on-demand later. Eager-clone path runs inside finalizeCreate so
+		// it does not block async callers.
+		m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneDeferred, "Git clone deferred until repository access", map[string]interface{}{
+			"repo":           config.GitRepoURL,
+			"branch":         config.GitBranch,
+			"clone_strategy": "lazy_on_demand",
+		}, nil, "")
 	}
 
-	// Reserve a slot with a pending placeholder so we can release the write lock
-	// before the expensive backend.Create call.
+	eagerClone := config.GitRepoURL != "" && config.GitInstallationID > 0 && !lazyGitForSession
+
+	// Reserve a slot with a pending placeholder so we can release the write
+	// lock before the expensive backend.Create call. The placeholder carries
+	// enough data (id, name, image, backend) for the FE to render a row even
+	// before the container exists.
 	placeholder := &Instance{
 		ID:             sandboxID,
 		Status:         StatusPending,
 		LifecycleState: "pending",
 		Config:         instanceConfig,
+		Backend:        m.backend.Name(),
 		CreatedAt:      time.Now(),
+		LastUsedAt:     time.Now(),
+		Name:           config.Name,
+	}
+	if config.TimeoutSeconds > 0 {
+		placeholder.ExpiresAt = placeholder.CreatedAt.Add(time.Duration(config.TimeoutSeconds) * time.Second)
 	}
 	m.instances[sessionID] = placeholder
 	m.instancesBySandbox[sandboxID] = placeholder
 	m.mu.Unlock()
 
+	if async {
+		// Persist the pending row so multi-replica deployments and the FE
+		// listing query both see it before backend.Create finishes.
+		m.persistInstance(placeholder)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.WithFields("sandbox_id", sandboxID, "panic", fmt.Sprintf("%v", r)).
+						Error("sandbox_manager: panic in async finalizeCreate")
+					m.removePlaceholder(sessionID, sandboxID, placeholder)
+				}
+			}()
+			// Detach from the RPC ctx so cancellation does not abort an
+			// in-flight image pull. Cap the work at 10m to avoid leaks.
+			bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+			defer cancel()
+			if _, err := m.finalizeCreate(bgCtx, placeholder, instanceConfig, config, sandboxID, sessionID, tenantID, image, eagerClone); err != nil {
+				logger.WithFields("session_id", sessionID, "sandbox_id", sandboxID, "error", err.Error()).
+					Warn("sandbox_manager: async sandbox create failed")
+			}
+		}()
+		return placeholder, nil
+	}
+
+	return m.finalizeCreate(ctx, placeholder, instanceConfig, config, sandboxID, sessionID, tenantID, image, eagerClone)
+}
+
+// finalizeCreate runs the slow part of provisioning: optional eager git clone,
+// semaphore acquisition, backend.Create, and post-create persistence. Called
+// either inline (sync GetOrCreate) or from a goroutine (GetOrCreateAsync).
+func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instance, instanceConfig InstanceConfig, config SandboxConfig, sandboxID, sessionID, tenantID, image string, eagerClone bool) (*Instance, error) {
+	if eagerClone {
+		m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneStart, "Cloning git repository", map[string]interface{}{
+			"repo":           config.GitRepoURL,
+			"branch":         config.GitBranch,
+			"clone_strategy": "eager_provision",
+		}, nil, "")
+
+		cloneStart := time.Now()
+		repoHostPath, commitSHA, repoSizeBytes, cloneErr := m.cloneRepo(ctx, sandboxID, tenantID, config)
+		cloneDurationMs := time.Since(cloneStart).Milliseconds()
+		if cloneErr != nil {
+			m.removePlaceholder(sessionID, sandboxID, placeholder)
+			m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneFail, "Git clone failed", map[string]interface{}{
+				"error":             cloneErr.Error(),
+				"clone_duration_ms": cloneDurationMs,
+				"clone_strategy":    "eager_provision",
+			}, &cloneDurationMs, cloneErr.Error())
+			m.markPlaceholderFailed(placeholder, cloneErr)
+			return nil, fmt.Errorf("git clone failed: %w", cloneErr)
+		}
+		instanceConfig.RepoHostPath = repoHostPath
+		instanceConfig.GitCommitSHA = commitSHA
+		m.recordEvent(sandboxID, sessionID, tenantID, EventGitClone, "Git clone completed", map[string]interface{}{
+			"commit_sha":         commitSHA,
+			"repo":               config.GitRepoURL,
+			"branch":             config.GitBranch,
+			"repo_size_bytes":    repoSizeBytes,
+			"clone_duration_ms":  cloneDurationMs,
+			"clone_strategy":     "eager_provision",
+			"triggered_by_phase": "sandbox_create",
+		}, &cloneDurationMs, "")
+	}
+
 	// Acquire creation semaphore to limit concurrent backend.Create calls.
 	if err := m.createSem.Acquire(ctx, 1); err != nil {
-		m.mu.Lock()
-		if cur, ok := m.instances[sessionID]; ok && cur == placeholder {
-			delete(m.instances, sessionID)
-			delete(m.instancesBySandbox, sandboxID)
-		}
-		m.mu.Unlock()
+		m.removePlaceholder(sessionID, sandboxID, placeholder)
+		m.markPlaceholderFailed(placeholder, err)
 		return nil, fmt.Errorf("sandbox creation cancelled: %w", err)
 	}
 
@@ -991,13 +1093,9 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 	m.createSem.Release(1)
 
 	if err != nil {
-		m.mu.Lock()
-		if cur, ok := m.instances[sessionID]; ok && cur == placeholder {
-			delete(m.instances, sessionID)
-			delete(m.instancesBySandbox, sandboxID)
-		}
-		m.mu.Unlock()
+		m.removePlaceholder(sessionID, sandboxID, placeholder)
 		m.recordEvent(sandboxID, sessionID, tenantID, EventError, "Failed to create sandbox", map[string]interface{}{"error": err.Error()}, nil, err.Error())
+		m.markPlaceholderFailed(placeholder, err)
 		return nil, fmt.Errorf("failed to create sandbox: %w", err)
 	}
 
@@ -1026,6 +1124,33 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 		Info("sandbox_manager: created sandbox")
 
 	return inst, nil
+}
+
+// removePlaceholder evicts a pending instance from the in-memory maps if it
+// is still the current entry for the session. No-op if the placeholder has
+// already been replaced or another caller raced to delete it.
+func (m *SandboxManager) removePlaceholder(sessionID, sandboxID string, placeholder *Instance) {
+	m.mu.Lock()
+	if cur, ok := m.instances[sessionID]; ok && cur == placeholder {
+		delete(m.instances, sessionID)
+		delete(m.instancesBySandbox, sandboxID)
+	}
+	m.mu.Unlock()
+}
+
+// markPlaceholderFailed writes a failed lifecycle row to the DB so the FE
+// can surface the error in the instances list. Best-effort: the in-memory
+// row is gone (removePlaceholder ran first), so the FE sees a transient
+// "failed" entry until the user dismisses it.
+func (m *SandboxManager) markPlaceholderFailed(placeholder *Instance, cause error) {
+	if placeholder == nil {
+		return
+	}
+	_ = cause // captured in EventError via recordEvent; no field on Instance for it
+	failed := *placeholder
+	failed.Status = StatusFailed
+	failed.LifecycleState = "failed"
+	m.persistInstance(&failed)
 }
 
 // RepoCloneResult contains metadata about a completed git clone operation.

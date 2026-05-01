@@ -53,6 +53,9 @@ const STATUS_STYLES: Record<string, string> = {
 }
 
 const LIFECYCLE_STYLES: Record<string, string> = {
+    pending: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
+    provisioning: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
+    creating: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
     running: 'bg-green-500/20 text-green-400 border-green-500/30',
     stopping: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
     stopped: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
@@ -168,15 +171,6 @@ export function InstancesTab() {
                     </span>
                 )
             },
-        },
-        {
-            id: 'backend',
-            header: 'Backend',
-            width: 100,
-            minWidth: 80,
-            render: (inst) => (
-                <span className="text-sm text-white/60">{inst.backend}</span>
-            ),
         },
         {
             id: 'ssh',

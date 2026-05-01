@@ -67,6 +67,16 @@ type Backend interface {
 	List(ctx context.Context) ([]*Instance, error)
 }
 
+// ImageWarmer is optionally implemented by backends that benefit from
+// pre-pulling images at gateway startup. The Docker backend implements it
+// because cold-pulling a multi-hundred-MB image on the first sandbox create
+// can stall the request for tens of seconds. Kubernetes (kubelet handles
+// pulls per node) and Firecracker (uses pre-baked rootfs) do not implement
+// this interface; the manager skips warming for them.
+type ImageWarmer interface {
+	EnsureImage(ctx context.Context, image string) error
+}
+
 // InstanceConfig defines the resource limits and settings for a sandbox.
 type InstanceConfig struct {
 	Image          string            `json:"image"`

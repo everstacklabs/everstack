@@ -723,6 +723,13 @@ func (b *DockerBackend) Healthy(ctx context.Context) error {
 	return err
 }
 
+// EnsureImage satisfies sandbox.ImageWarmer so the manager can pre-pull
+// known images at startup, eliminating the 10–30s first-pull stall on the
+// first sandbox create.
+func (b *DockerBackend) EnsureImage(ctx context.Context, imageName string) error {
+	return b.ensureImage(ctx, imageName)
+}
+
 func (b *DockerBackend) ensureImage(ctx context.Context, imageName string) error {
 	// 1. Check local
 	_, _, err := b.client.ImageInspectWithRaw(ctx, imageName)

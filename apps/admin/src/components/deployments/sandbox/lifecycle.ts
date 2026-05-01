@@ -14,7 +14,7 @@ export function isSandboxStopped(inst: SandboxInstance): boolean {
 }
 
 export function isSandboxIntermediate(inst: SandboxInstance): boolean {
-    return ['stopping', 'reviving', 'terminating'].includes(sandboxLifecycle(inst))
+    return ['pending', 'provisioning', 'creating', 'stopping', 'reviving', 'terminating'].includes(sandboxLifecycle(inst))
 }
 
 export function sandboxStatusLabel(inst: SandboxInstance): string {

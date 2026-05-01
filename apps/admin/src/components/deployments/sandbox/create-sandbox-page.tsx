@@ -313,12 +313,14 @@ export function CreateSandboxPage() {
     }
     toast.info(`Creating sandbox with ${resolvedImage}...`)
     createMutation.mutate(params, {
-      onSuccess: () => {
-        toast.success('Sandbox created successfully')
-        navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
-      },
+      onSuccess: () => toast.success('Sandbox created successfully'),
       onError: () => toast.error('Failed to create sandbox'),
     })
+    // Navigate immediately — the placeholder row is already in the cache via
+    // onMutate, so the user sees the new sandbox land instantly instead of
+    // staring at a "Creating..." spinner while the backend pulls the image
+    // and starts the container.
+    navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
   }
 
 }

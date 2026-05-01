@@ -84,6 +84,17 @@ export function useSandboxOverview(): UseQueryResult<SandboxOverview, Error> {
   })
 }
 
+// Instance is "in flight" — server-side work still pending. While any row is
+// in one of these states, poll faster so the UI reflects progress quickly.
+const PENDING_LIFECYCLE_STATES = new Set([
+  'pending',
+  'provisioning',
+  'creating',
+  'reviving',
+  'stopping',
+  'terminating',
+])
+
 export function useSandboxInstances(opts?: {
   status?: string
   limit?: number
@@ -104,7 +115,19 @@ export function useSandboxInstances(opts?: {
     ],
     queryFn: () => listSandboxInstances(orgId, opts),
     enabled: !!orgId,
-    refetchInterval: 5000,
+    refetchInterval: (query) => {
+      const data = query.state.data as
+        | { instances: SandboxInstance[] }
+        | undefined
+      const hasPending = data?.instances?.some((i) => {
+        const lifecycle = (i.lifecycleState ?? '').trim()
+        return (
+          PENDING_LIFECYCLE_STATES.has(lifecycle) ||
+          (i.id.startsWith('pending:') ?? false)
+        )
+      })
+      return hasPending ? 1500 : 5000
+    },
   })
 }
 
@@ -152,15 +175,55 @@ export function useDestroySandbox(): UseMutationResult<
 export function useCreateSandbox(): UseMutationResult<
   CreateSandboxResponse,
   Error,
-  CreateSandboxParams
+  CreateSandboxParams,
+  { placeholderId: string }
 > {
   const queryClient = useQueryClient()
   const orgId = useOrganizationId()
 
-  return useMutation({
+  return useMutation<
+    CreateSandboxResponse,
+    Error,
+    CreateSandboxParams,
+    { placeholderId: string }
+  >({
     mutationFn: (params: CreateSandboxParams) =>
       createSandbox({ ...params, tenantId: params.tenantId ?? orgId }),
-    onSuccess: () => {
+    // Drop a placeholder row into every cached instances list immediately
+    // so the user sees the sandbox appear before the RPC returns.
+    onMutate: (params) => {
+      const placeholderId = `pending:${Date.now()}`
+      const now = new Date().toISOString()
+      const placeholder: SandboxInstance = {
+        id: placeholderId,
+        sessionId: '',
+        tenantId: params.tenantId ?? orgId,
+        backend: '',
+        containerId: '',
+        image: params.image ?? '',
+        status: 'pending',
+        lifecycleState: 'pending',
+        createdAt: now,
+        expiresAt: now,
+        lastUsedAt: now,
+        name: params.name,
+      }
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: SANDBOX_INSTANCES_KEY })
+        .forEach((q) => {
+          const data = q.state.data as
+            | { instances: SandboxInstance[]; total: number }
+            | undefined
+          if (!data) return
+          queryClient.setQueryData(q.queryKey, {
+            instances: [placeholder, ...data.instances],
+            total: data.total + 1,
+          })
+        })
+      return { placeholderId }
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })

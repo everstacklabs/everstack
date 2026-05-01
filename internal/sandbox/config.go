@@ -318,6 +318,13 @@ type GlobalSandboxConfig struct {
 
 	// Pricing config controls compute cost estimation/metering.
 	Pricing SandboxPricingConfig `json:"pricing"`
+
+	// WarmImages is the list of images the gateway pre-pulls at startup so
+	// the first sandbox create does not pay a multi-second image-pull tax.
+	// Empty list disables warming. Pulls run in the background; failures are
+	// logged and ignored. Only honored by backends implementing ImageWarmer
+	// (currently Docker).
+	WarmImages []string `json:"warm_images"`
 }
 
 // SandboxPricingConfig defines sandbox compute pricing rates.
@@ -348,6 +355,7 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 		DNSServers:               []string{"8.8.8.8", "1.1.1.1"},
 		MaxConcurrentCreates:     5,
 		DefaultKeepWarmIdleSecs:  300,
+		WarmImages:               []string{DefaultBaseImage},
 		Pricing: SandboxPricingConfig{
 			Enabled:  true,
 			Currency: "USD",
