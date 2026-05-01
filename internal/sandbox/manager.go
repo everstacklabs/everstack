@@ -1014,6 +1014,8 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	m.instances[sessionID] = placeholder
 	m.instancesBySandbox[sandboxID] = placeholder
 	m.mu.Unlock()
+	logger.WithFields("sandbox_id", sandboxID, "session_id", sessionID, "tenant_id", tenantID).
+		Info("sandbox_manager: placeholder reserved, persisting pending row")
 
 	// Persist the pending row up front for both sync and async paths. The
 	// admin page polls ListSandboxInstances every 1.5s; without a DB row
@@ -1022,6 +1024,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	// anything is happening. The 10-min stale-pending sweeper in
 	// agents.go reconciles this row to "failed" if Create never completes.
 	m.persistInstance(placeholder)
+	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: pending row persisted")
 
 	if async {
 		go func() {
@@ -1085,16 +1088,23 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 	}
 
 	// Acquire creation semaphore to limit concurrent backend.Create calls.
+	logger.WithFields("sandbox_id", sandboxID).Info("finalizeCreate: acquiring createSem")
 	if err := m.createSem.Acquire(ctx, 1); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).Warn("finalizeCreate: createSem acquire failed")
 		m.removePlaceholder(sessionID, sandboxID, placeholder)
 		m.markPlaceholderFailed(placeholder, err)
 		return nil, fmt.Errorf("sandbox creation cancelled: %w", err)
 	}
+	logger.WithFields("sandbox_id", sandboxID).Info("finalizeCreate: createSem acquired, recording event")
 
 	m.recordEvent(sandboxID, sessionID, tenantID, EventCreated, "Creating sandbox", map[string]interface{}{"image": image}, nil, "")
+	logger.WithFields("sandbox_id", sandboxID, "backend", m.backend.Name(), "image", image).
+		Info("finalizeCreate: calling backend.Create")
 
 	createStart := time.Now()
 	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
+	logger.WithFields("sandbox_id", sandboxID, "duration_ms", time.Since(createStart).Milliseconds(), "err", fmt.Sprintf("%v", err)).
+		Info("finalizeCreate: backend.Create returned")
 	m.createSem.Release(1)
 
 	if err != nil {
