@@ -1015,10 +1015,15 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	m.instancesBySandbox[sandboxID] = placeholder
 	m.mu.Unlock()
 
+	// Persist the pending row up front for both sync and async paths. The
+	// admin page polls ListSandboxInstances every 1.5s; without a DB row
+	// in place at this point, a slow backend.Create leaves the user
+	// staring at the previous instances list with no indication that
+	// anything is happening. The 10-min stale-pending sweeper in
+	// agents.go reconciles this row to "failed" if Create never completes.
+	m.persistInstance(placeholder)
+
 	if async {
-		// Persist the pending row so multi-replica deployments and the FE
-		// listing query both see it before backend.Create finishes.
-		m.persistInstance(placeholder)
 		go func() {
 			defer func() {
 				if r := recover(); r != nil {

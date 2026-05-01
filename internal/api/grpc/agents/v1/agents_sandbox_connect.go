@@ -93,18 +93,18 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	s.injectPortExposureDomain(&cfg)
 
 	// Sync path: blocks until the backend reports the sandbox is running.
-	// The async variant (GetOrCreateAsync) is kept in the manager but not
-	// wired here — first prod testing showed sandboxes sticking in a
-	// pending state because the detached goroutine wasn't completing
-	// reliably. Revisit once we have logs from a reproduction.
-	//
 	// context.WithoutCancel keeps tracing/auth values but discards the
-	// client's deadline + cancel. We must add our own upper bound,
-	// otherwise a wedged firecracker-agent gRPC call (or any backend
-	// hang) leaves the RPC running forever — the in-memory placeholder
-	// stays "pending" indefinitely and the FE shows a row that never
-	// resolves. 5 min is generous: typical cold-boot is <30s.
-	createCtx, createCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	// client's deadline + cancel; we add our own upper bound so a wedged
+	// firecracker-agent gRPC call can't pin the RPC indefinitely.
+	//
+	// 90s budget. Typical cold-boot on fcagent is <30s. The previous
+	// 5-min ceiling was so generous that "sandbox didn't create" looked
+	// indistinguishable from "RPC quietly succeeding eventually" — users
+	// gave up before the timeout fired. Cut it to 90s so a real failure
+	// surfaces inside the user's attention span; the placeholder DB row
+	// (persisted before this call returns) carries any pending state for
+	// the polling FE in the meantime.
+	createCtx, createCancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer createCancel()
 	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
 	if err != nil {
@@ -197,8 +197,8 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		EnvVars:        instCfg.EnvVars,
 	}
 
-	// Same hard 5-min bound as CreateSandbox above — see the comment there.
-	recreateCtx, recreateCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	// Same 90s bound as CreateSandbox above — see the comment there.
+	recreateCtx, recreateCancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer recreateCancel()
 	inst, err := s.sandboxMgr.GetOrCreate(recreateCtx, sessionID, tenantID, sandboxCfg)
 	if err != nil {
