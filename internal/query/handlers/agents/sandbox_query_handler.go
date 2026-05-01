@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -123,6 +124,27 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 		"tenant_id", qry.TenantID,
 		"correlation_id", correlationID,
 	).Debug("executing list sandbox instances query")
+
+	// Bound the query so a slow scan can't pile up under FE polling. The
+	// admin sandboxes page polls this every 1.5–5s; without a deadline a
+	// single slow call backs up callers in the pgx pool and the page never
+	// paints. 3s is generous for an indexed scan; anything slower is a
+	// real DB problem that should surface as an error.
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	// Apply a default LIMIT when the caller didn't supply one. Both
+	// instances-tab.tsx and overview-tab.tsx call useSandboxInstances()
+	// with no opts, which lands here as QLimit == 0 and used to skip the
+	// LIMIT clause entirely — turning a routine list into a full table
+	// scan as soon as the table grew.
+	const defaultLimit = 100
+	const maxLimit = 500
+	if qry.QLimit <= 0 {
+		qry.QLimit = defaultLimit
+	} else if qry.QLimit > maxLimit {
+		qry.QLimit = maxLimit
+	}
 
 	queryStr := `SELECT
 		id,
