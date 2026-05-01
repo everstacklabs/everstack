@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/github"
@@ -58,7 +59,14 @@ type SandboxManager struct {
 	// a zero GlobalSandboxConfig means "no per-tenant override". The
 	// runtime_config service is plumbed through this function rather
 	// than imported directly to avoid an import cycle.
-	tenantCapResolver func(tenantID string) GlobalSandboxConfig
+	//
+	// Stored via atomic.Pointer rather than guarded by m.mu so it can
+	// be read from inside getOrCreateImpl (which already holds m.mu as
+	// a writer). A previous version used m.mu.RLock here, producing a
+	// deadlock — Go's sync.RWMutex is NOT re-entrant; a writer that
+	// tries to RLock the same mutex blocks forever and the runtime
+	// does not detect it.
+	tenantCapResolver atomic.Pointer[func(tenantID string) GlobalSandboxConfig]
 }
 
 // NewManager creates a new SandboxManager with the given backend and global config.
@@ -1789,22 +1797,27 @@ func (m *SandboxManager) clampToGlobalLimitsForTenant(config SandboxConfig, tena
 // caps from runtime_config. Wired at gateway startup once the rtconfig
 // service is available; nil means "global caps only".
 func (m *SandboxManager) SetTenantCapResolver(fn func(tenantID string) GlobalSandboxConfig) {
-	m.mu.Lock()
-	m.tenantCapResolver = fn
-	m.mu.Unlock()
+	if fn == nil {
+		m.tenantCapResolver.Store(nil)
+		return
+	}
+	m.tenantCapResolver.Store(&fn)
 }
 
 // effectiveCaps returns the caps that should apply for a given tenant.
 // Each field is the smaller (more restrictive) of (global, tenant).
 // Zero values from either source mean "no cap" for that field.
+//
+// Reads tenantCapResolver via atomic.Pointer, NOT via m.mu, because
+// this function is called from getOrCreateImpl while m.mu is held as
+// a writer. RLock here would deadlock (sync.RWMutex isn't re-entrant).
 func (m *SandboxManager) effectiveCaps(tenantID string) GlobalSandboxConfig {
-	m.mu.RLock()
-	resolver := m.tenantCapResolver
-	m.mu.RUnlock()
+	resolverPtr := m.tenantCapResolver.Load()
 	eff := m.globalConfig
-	if resolver == nil || tenantID == "" {
+	if resolverPtr == nil || tenantID == "" {
 		return eff
 	}
+	resolver := *resolverPtr
 	t := resolver(tenantID)
 	if t.MaxCPU > 0 && (eff.MaxCPU == 0 || t.MaxCPU < eff.MaxCPU) {
 		eff.MaxCPU = t.MaxCPU
