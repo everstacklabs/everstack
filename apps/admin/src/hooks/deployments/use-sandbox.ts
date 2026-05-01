@@ -79,6 +79,7 @@ export function useSandboxOverview(): UseQueryResult<SandboxOverview, Error> {
   return useQuery({
     queryKey: [...SANDBOX_OVERVIEW_KEY, orgId],
     queryFn: () => getSandboxOverview(orgId),
+    enabled: !!orgId,
     refetchInterval: 5000,
   })
 }
@@ -113,6 +114,7 @@ export function useSandboxInstances(opts?: {
       offset ?? null,
     ],
     queryFn: () => listSandboxInstances(orgId, opts),
+    enabled: !!orgId,
     refetchInterval: (query) => {
       const data = query.state.data as
         | { instances: SandboxInstance[] }
@@ -569,6 +571,7 @@ export function useGatewayStatus(): UseQueryResult<GatewayStatus, Error> {
   return useQuery({
     queryKey: [...GATEWAY_STATUS_KEY, orgId],
     queryFn: () => getGatewayStatus(orgId),
+    enabled: !!orgId,
     refetchInterval: 5000,
   })
 }
