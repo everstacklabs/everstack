@@ -9,6 +9,7 @@ import {
     requestMagicLink as requestMagicLinkApi,
     signOut as signOutApi,
 } from '@/server/auth'
+import { isCloudManaged } from '@/lib/cloud-mode'
 
 // Refresh interval: 4 minutes (tokens typically expire in 5-15 minutes)
 const TOKEN_REFRESH_INTERVAL = 4 * 60 * 1000
@@ -186,6 +187,28 @@ export function useSignOut() {
 
     return useMutation({
         mutationFn: async () => {
+            // Instance-side signout: the gateway clears the tenant cookie
+            // and ends the local shadow session row. Cloud session is left
+            // intact on purpose — signing out of an instance must NOT log
+            // the user out of app.everstack.ai. They land on
+            // {instance_host}/login still authenticated to the cloud.
+            //
+            // Falls back to the legacy ConnectRPC SignOut for self-hosted
+            // builds where there is no cloud relay.
+            if (isCloudManaged()) {
+                try {
+                    await fetch('/auth/instance-signout', {
+                        method: 'POST',
+                        credentials: 'include',
+                    })
+                } catch {
+                    // Fall through to client-side cleanup; cookie may still
+                    // clear via the browser-managed Set-Cookie path even on
+                    // a network blip, and the redirect will land them on
+                    // /login regardless.
+                }
+                return
+            }
             await signOutApi()
         },
         onMutate: () => {
@@ -196,19 +219,11 @@ export function useSignOut() {
             })
         },
         onSettled: () => {
-            // Clear all queries and force a full page reload.
+            // Clear all cached queries and bounce to the local /login. We
+            // never redirect through the cloud signout endpoint anymore —
+            // that killed the cloud session and was wrong for the
+            // instance-only logout flow.
             queryClient.clear()
-            // Cloud-managed instances must also kill the cloud session,
-            // otherwise the next /api/auth/signin auto-redirects through cloud
-            // (still authenticated there) → mints a new instance token →
-            // signs the user back in. Chain through the cloud signout endpoint
-            // so the cloud session dies and bounces the browser back to
-            // /login here, where they have to re-auth properly.
-            if (isCloudManaged()) {
-                const returnUrl = encodeURIComponent(window.location.origin + '/login')
-                window.location.href = `${cloudUrl}/api/auth/signout?returnUrl=${returnUrl}`
-                return
-            }
             window.location.href = '/login'
         },
     })

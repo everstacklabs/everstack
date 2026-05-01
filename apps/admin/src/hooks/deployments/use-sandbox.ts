@@ -182,8 +182,24 @@ export function useCreateSandbox(): UseMutationResult<
   // stuck". Trust the spinner on the create button and let invalidate-on-
   // settled bring in the real server row.
   return useMutation({
-    mutationFn: (params: CreateSandboxParams) =>
-      createSandbox({ ...params, tenantId: params.tenantId ?? orgId }),
+    mutationFn: (params: CreateSandboxParams) => {
+      // Sandboxes / VMs are tenant-scoped — refuse to send a create with
+      // an empty tenantId. The server's resolveTenantID has a self-hosted
+      // fallback to the first row in `organizations`, but we should not
+      // rely on that on cloud-managed instances where multiple tenants
+      // share the same gateway: a create slipping through with no tenant
+      // could attach to the wrong org. Hard error here so the user re-tries
+      // once the session populates instead of silently mis-routing.
+      const tenantId = params.tenantId ?? orgId
+      if (!tenantId) {
+        return Promise.reject(
+          new Error(
+            'Session not yet ready — refresh and retry. (no tenant id available for sandbox create)',
+          ),
+        )
+      }
+      return createSandbox({ ...params, tenantId })
+    },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
@@ -201,8 +217,17 @@ export function useRecreateSandbox(): UseMutationResult<
   const orgId = useOrganizationId()
 
   return useMutation({
-    mutationFn: (params: RecreateSandboxParams) =>
-      recreateSandbox({ ...params, tenantId: params.tenantId ?? orgId }),
+    mutationFn: (params: RecreateSandboxParams) => {
+      const tenantId = params.tenantId ?? orgId
+      if (!tenantId) {
+        return Promise.reject(
+          new Error(
+            'Session not yet ready — refresh and retry. (no tenant id available for sandbox recreate)',
+          ),
+        )
+      }
+      return recreateSandbox({ ...params, tenantId })
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })

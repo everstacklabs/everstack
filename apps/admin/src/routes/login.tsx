@@ -1,4 +1,3 @@
-import { useEffect } from 'react'
 import { createFileRoute, Navigate } from '@tanstack/react-router'
 import { LoginForm } from '@/components/auth'
 import { AuthLayout } from '@/components/layout/auth-layout'
@@ -12,16 +11,6 @@ function LoginPage() {
     const { data: authMode, isLoading: authModeLoading } = useAuthMode()
     const { data: session, isLoading: sessionLoading } = useSession()
 
-    // Cloud mode: redirect to /api/auth/signin which the auth service handles.
-    // The auth service redirects to the cloud dashboard, which authenticates and
-    // redirects back with an exchange token.
-    useEffect(() => {
-        if (authMode?.mode === 'cloud' && !session?.authenticated) {
-            window.location.href = '/api/auth/signin'
-        }
-    }, [authMode?.mode, session?.authenticated])
-
-    // Show loading state
     if (authModeLoading || sessionLoading) {
         return (
             <AuthLayout>
@@ -30,22 +19,39 @@ function LoginPage() {
         )
     }
 
-    // If already authenticated, redirect to dashboard
     if (session?.authenticated) {
         return <Navigate to="/" />
     }
 
-    // If no users exist yet, redirect to registration
     if (authMode?.mode === 'self_hosted' && !authMode?.hasUsers) {
         return <Navigate to="/register" />
     }
 
-    // Cloud mode: show brief redirecting state while the useEffect kicks in
+    // Cloud-managed instance: don't auto-redirect through /api/auth/signin.
+    // The user's cloud session is still valid (we explicitly preserve it on
+    // instance signout), and an auto-redirect would mint a fresh launch
+    // code immediately and bounce the user right back into the instance —
+    // making the just-clicked Sign Out feel like a no-op.
+    //
+    // Instead show an explicit "Sign in" button. The user clicks it when
+    // they actually want to come back in.
     if (authMode?.mode === 'cloud') {
         return (
             <AuthLayout>
-                <div className="text-center text-zinc-400">
-                    <p>Redirecting to sign in...</p>
+                <div className="text-center space-y-4">
+                    <h2 className="text-lg font-semibold text-white">Sign in</h2>
+                    <p className="text-sm text-zinc-400 max-w-sm mx-auto">
+                        You're signed out of this instance. Sign in again with your Everstack account.
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            window.location.href = '/api/auth/signin'
+                        }}
+                        className="inline-flex items-center justify-center px-4 py-2 rounded-md text-sm font-medium bg-brand-secondary-500 hover:bg-brand-secondary-400 text-white transition-colors"
+                    >
+                        Continue with Everstack
+                    </button>
                 </div>
             </AuthLayout>
         )
