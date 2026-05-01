@@ -2331,7 +2331,18 @@ func (m *SandboxManager) GetExpiredInstances() []string {
 		}
 
 		if inst.IdleRetentionSecs == 0 {
-			// No expiration — sandbox lives until manually destroyed.
+			// "Never expire" — the sandbox is never auto-terminated. But it
+			// should still sleep when idle so we don't bill compute on a
+			// dormant container. Fall back to DefaultIdleSleepSecs; the
+			// stopped snapshot is preserved per the tenant's stop-retention
+			// policy, so "Never" still means data lives indefinitely.
+			sleepSecs := m.globalConfig.DefaultIdleSleepSecs
+			if sleepSecs > 0 && !inst.LastUsedAt.IsZero() {
+				deadline := inst.LastUsedAt.Add(time.Duration(sleepSecs) * time.Second)
+				if now.After(deadline) {
+					expired = append(expired, sessionID)
+				}
+			}
 			continue
 		}
 		if inst.IdleRetentionSecs > 0 && !inst.LastUsedAt.IsZero() {

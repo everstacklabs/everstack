@@ -316,6 +316,15 @@ type GlobalSandboxConfig struct {
 	// the sandbox is eligible for reaping even if triggers exist. Default: 300 (5 min).
 	DefaultKeepWarmIdleSecs int `json:"default_keep_warm_idle_seconds"`
 
+	// DefaultIdleSleepSecs is the idle-to-sleep timeout used when a sandbox's
+	// IdleRetentionSecs is 0 ("never auto-terminate"). Without this, "Never
+	// expire" sandboxes ran forever on compute. The sleep transition snapshots
+	// the workspace and stops the container; the snapshot stays revivable per
+	// the tenant's stop-retention policy, so "Never" still means data lives
+	// indefinitely. Default: 1800 (30 min). Set to 0 to opt out fully (back
+	// to the old never-sleep behavior).
+	DefaultIdleSleepSecs int `json:"default_idle_sleep_seconds"`
+
 	// Pricing config controls compute cost estimation/metering.
 	Pricing SandboxPricingConfig `json:"pricing"`
 
@@ -355,6 +364,7 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 		DNSServers:               []string{"8.8.8.8", "1.1.1.1"},
 		MaxConcurrentCreates:     5,
 		DefaultKeepWarmIdleSecs:  300,
+		DefaultIdleSleepSecs:     30 * 60, // 30 min — even "Never expire" sandboxes sleep when idle
 		WarmImages:               []string{DefaultBaseImage},
 		Pricing: SandboxPricingConfig{
 			Enabled:  true,
