@@ -243,8 +243,12 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		return nil, fmt.Errorf("lifecycle operations require a database connection")
 	}
 
-	// Phase 1: Claim (stopped → reviving, also check revivable_until)
-	var snapshotRef string
+	// Phase 1: Claim (stopped → reviving, also check revivable_until).
+	// workspace_snapshot_ref is nullable in the schema — most stops happen
+	// before any snapshot is taken (or with snapshotting disabled), so the
+	// column is NULL for those rows. Scan into sql.NullString so a NULL
+	// doesn't error with "converting NULL to string is unsupported".
+	var snapshotRef sql.NullString
 	err := m.db.QueryRowxContext(ctx, `
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'reviving'
@@ -256,6 +260,13 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 			return nil, fmt.Errorf("%w: revive requires stopped and non-expired state", ErrLifecycleTransitionRejected)
 		}
 		return nil, fmt.Errorf("failed to claim revive transition: %w", err)
+	}
+	// snapshotRef may be NULL when no snapshot was taken at stop time
+	// (snapshotting disabled or async stop that didn't snapshot). The
+	// snapshot-restore branch below handles empty as "no snapshot".
+	snapshotPath := ""
+	if snapshotRef.Valid {
+		snapshotPath = snapshotRef.String
 	}
 
 	// Get saved config from DB
@@ -300,9 +311,9 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	// directly into `docker exec tar` which extracts inside the running container,
 	// using --strip-components=1 to drop the leading `trooper/` prefix and write
 	// files directly into /trooper.
-	if snapshotRef != "" {
-		if _, statErr := os.Stat(snapshotRef); statErr != nil {
-			logger.WithFields("sandbox_id", sandboxID, "snapshot", snapshotRef).
+	if snapshotPath != "" {
+		if _, statErr := os.Stat(snapshotPath); statErr != nil {
+			logger.WithFields("sandbox_id", sandboxID, "snapshot", snapshotPath).
 				Warn("sandbox_manager: snapshot file missing, reviving without trooper restore")
 		} else {
 			restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -310,9 +321,9 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 
 			var restoreErr error
 			if snapshotter, ok := m.backend.(Snapshotter); ok {
-				restoreErr = snapshotter.Restore(restoreCtx, sandboxID, snapshotRef, "/trooper")
+				restoreErr = snapshotter.Restore(restoreCtx, sandboxID, snapshotPath, "/trooper")
 			} else {
-				restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotRef)
+				restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotPath)
 			}
 			if restoreErr != nil {
 				m.compensateRevive(ctx, sandboxID, inst)
