@@ -6,9 +6,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
-	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 )
 
 // UserRepository handles database operations for users
@@ -25,6 +25,9 @@ func NewUserRepository(db *sqlx.DB) *UserRepository {
 func (r *UserRepository) Create(ctx context.Context, user *domain.User) error {
 	if user.ID == uuid.Nil {
 		user.ID = uuid.New()
+	}
+	if user.ExternalID == "" {
+		user.ExternalID = "local:" + user.ID.String()
 	}
 	now := time.Now()
 	user.CreatedAt = now

@@ -4169,6 +4169,36 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 							}(rm.ID)
 						}
 					}
+					// Async sandbox creation used to persist a pending row before
+					// backend.Create completed. If the gateway restarted, the agent
+					// call hung, or the detached goroutine died, that DB-only row has
+					// no live backend instance to reconcile against and the UI polls
+					// it forever. Treat old DB-only pending rows as failed so users
+					// see a terminal state and can retry.
+					if sandboxReadModelIsStalePending(rm, 10*time.Minute) {
+						rm.Status = "failed"
+						rm.LifecycleState.Valid = true
+						rm.LifecycleState.String = sandbox.LifecycleFailed
+						rm.Error.Valid = true
+						rm.Error.String = "sandbox creation did not complete before the startup timeout"
+						if s.db != nil {
+							go func(sandboxID string) {
+								const uq = `
+									UPDATE sandbox_instances
+									SET status = 'failed', lifecycle_state = 'failed',
+									    error = COALESCE(NULLIF(error, ''), 'sandbox creation did not complete before the startup timeout'),
+									    updated_at = NOW()
+									WHERE id = $1 AND status = 'pending'
+									  AND COALESCE(NULLIF(lifecycle_state, ''), 'pending') IN ('pending', 'creating', 'provisioning')`
+								dbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+								defer cancel()
+								if _, err := s.db.ExecContext(dbCtx, uq, sandboxID); err != nil {
+									logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+										Warn("sandbox: failed to mark stale pending instance as failed")
+								}
+							}(rm.ID)
+						}
+					}
 					protoInstances = append(protoInstances, sandboxInstanceReadModelToProto(rm))
 				}
 			}
@@ -5196,6 +5226,26 @@ func sandboxInstanceIsRunning(inst *sandbox.Instance) bool {
 		return inst.LifecycleState == sandbox.LifecycleRunning
 	}
 	return inst.Status == sandbox.StatusRunning
+}
+
+func sandboxReadModelIsStalePending(rm *agentsquery.SandboxInstanceReadModel, maxAge time.Duration) bool {
+	if rm == nil || rm.Status != string(sandbox.StatusPending) {
+		return false
+	}
+	if rm.LifecycleState.Valid {
+		state := strings.TrimSpace(rm.LifecycleState.String)
+		if state != "" && state != "pending" && state != "creating" && state != "provisioning" {
+			return false
+		}
+	}
+	createdAt, err := time.Parse(time.RFC3339Nano, rm.CreatedAt)
+	if err != nil {
+		createdAt, err = time.Parse(time.RFC3339, rm.CreatedAt)
+	}
+	if err != nil {
+		return false
+	}
+	return time.Since(createdAt) > maxAge
 }
 
 func sandboxExecutionToProto(rm *agentsquery.SandboxExecutionReadModel) *agentspb.SandboxExecution {

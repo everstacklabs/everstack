@@ -156,6 +156,12 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 	args := []interface{}{}
 	argIndex := 1
 
+	if qry.TenantID != "" {
+		queryStr += fmt.Sprintf(" AND tenant_id = $%d", argIndex)
+		args = append(args, qry.TenantID)
+		argIndex++
+	}
+
 	if qry.Status != nil {
 		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
 		args = append(args, *qry.Status)
@@ -184,6 +190,11 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 	countQuery := `SELECT COUNT(*) FROM sandbox_instances WHERE 1=1`
 	countArgs := []interface{}{}
 	countArgIndex := 1
+	if qry.TenantID != "" {
+		countQuery += fmt.Sprintf(" AND tenant_id = $%d", countArgIndex)
+		countArgs = append(countArgs, qry.TenantID)
+		countArgIndex++
+	}
 	if qry.Status != nil {
 		countQuery += fmt.Sprintf(" AND status = $%d", countArgIndex)
 		countArgs = append(countArgs, *qry.Status)

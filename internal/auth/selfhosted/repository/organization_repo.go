@@ -360,6 +360,45 @@ func (r *OrganizationRepository) CreateSimple(ctx context.Context, slug, name st
 	return org, nil
 }
 
+// EnsureSimpleWithID ensures a cloud-managed organization exists locally with
+// the cloud organization UUID. Keeping the IDs aligned lets the admin app use
+// the same tenant_id for auth, sandbox, billing, and control-plane calls.
+func (r *OrganizationRepository) EnsureSimpleWithID(ctx context.Context, id uuid.UUID, slug, name string) (*domain.Organization, error) {
+	if org, err := r.GetByID(ctx, id); err != nil {
+		return nil, err
+	} else if org != nil {
+		return org, nil
+	}
+	if org, err := r.GetBySlug(ctx, slug); err != nil {
+		return nil, err
+	} else if org != nil {
+		return org, nil
+	}
+
+	org := &domain.Organization{
+		ID:        id,
+		Slug:      slug,
+		Name:      name,
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+	}
+	query := `
+		INSERT INTO everstack.organizations (id, slug, name, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (id) DO UPDATE SET
+			slug = EXCLUDED.slug,
+			name = EXCLUDED.name,
+			updated_at = EXCLUDED.updated_at
+	`
+	if _, err := r.db.ExecContext(ctx, query, org.ID, org.Slug, org.Name, org.CreatedAt, org.UpdatedAt); err != nil {
+		if existing, getErr := r.GetBySlug(ctx, slug); getErr == nil && existing != nil {
+			return existing, nil
+		}
+		return nil, err
+	}
+	return org, nil
+}
+
 // AddMemberSimple adds a user to an organization (simpler version for self-hosted)
 func (r *OrganizationRepository) AddMemberSimple(ctx context.Context, orgID, userID uuid.UUID, role string) error {
 	query := `
