@@ -30,7 +30,24 @@ func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHoste
 }
 
 // GetSession returns the current user session if authenticated (overrides base handler for self-hosted)
+//
+// Resolution order:
+//  1. Local self-hosted session cookie → DB lookup (most direct, fully populated)
+//  2. Cloud-relay context (cloudUserID + tenant org from tenant_middleware) → DB lookup,
+//     fallback to context-only synthesis. The tenant middleware has already
+//     validated the cookie against the cloud DB; if our local DB doesn't have
+//     a corresponding row, we still know the user is authenticated and which
+//     org they're in, so we synthesize a UserWithOrganizations rather than
+//     telling the FE the session is dead.
+//
+// Without step 2's synthesis, cloud-relay users on tenant instances whose
+// local services-bundle DB does not yet have the cloud user/org rows hit a
+// cascade: GetUserWithOrganizations returns nil → GetSession returns
+// Authenticated:false → AuthGuard would redirect, OR the SPA renders with an
+// empty session.user and useOrganizationId returns "" → sandbox queries are
+// disabled → the overview tile reads "Sandbox runtime is not available".
 func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Request[authv1.GetSessionRequest]) (*connect.Response[authv1.GetSessionResponse], error) {
+	// 1. Local cookie path
 	token := h.getSessionToken(req.Header())
 
 	var user *domain.UserWithOrganizations
@@ -43,8 +60,39 @@ func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Req
 		}
 	}
 
-	// Fall back to cloud user ID from tenant middleware (cloud/tenant mode)
-	if user == nil {
+	// 2. Cloud-relay path: tenant middleware already validated the cloud
+	//    session and pushed the cloud user id + tenant org id into context.
+	cloudUID := ctxkeys.CloudUserIDFromContext(ctx)
+	tenantOrgID := ctxkeys.TenantIDFromContext(ctx)
+
+	if user == nil && cloudUID != "" {
+		uid, err := uuid.Parse(cloudUID)
+		if err == nil {
+			user, err = h.selfHostedSvc.GetUserWithOrganizations(ctx, uid)
+			if err != nil {
+				logger.WithError(err).Info("auth: cloud user lookup failed")
+			}
+		}
+	}
+
+	// 3. Synthesize from cloud-relay context when the local DB doesn't have
+	//    the user. The middleware's validation is the source of truth here —
+	//    the local DB is an out-of-sync replica from the FE's perspective.
+	if user == nil && cloudUID != "" && tenantOrgID != "" {
+		uid, err := uuid.Parse(cloudUID)
+		if err == nil {
+			orgUUID, parseErr := uuid.Parse(tenantOrgID)
+			if parseErr == nil {
+				user = &domain.UserWithOrganizations{
+					User: domain.User{ID: uid},
+					Organizations: []domain.OrganizationMembership{
+						{ID: orgUUID, Role: "member"},
+					},
+				}
+				logger.WithFields("cloud_user_id", cloudUID, "tenant_org_id", tenantOrgID).
+					Info("auth: synthesized session from tenant context (local DB lookup miss)")
+			}
+		}
 	}
 
 	if user == nil {
@@ -53,7 +101,18 @@ func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Req
 		}), nil
 	}
 
+	// 4. Final safety net for users whose local row exists but predates the
+	//    org feature. In cloud-relay mode the tenant_org context already
+	//    seeded an org, so this only kicks in for purely-self-hosted sessions.
 	if len(user.Organizations) == 0 {
+		if tenantOrgID != "" {
+			if orgUUID, err := uuid.Parse(tenantOrgID); err == nil {
+				user.Organizations = []domain.OrganizationMembership{
+					{ID: orgUUID, Role: "member"},
+				}
+			}
+		} else {
+		}
 	}
 
 	protoUser := userToProto(&user.User, user.Organizations)

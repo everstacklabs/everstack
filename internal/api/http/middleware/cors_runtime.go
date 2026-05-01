@@ -1,6 +1,9 @@
 package middleware
 
 import (
+	"bufio"
+	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -67,11 +70,31 @@ func (r *RuntimeCORS) Wrap(next http.Handler) http.Handler {
 // corsHeaderWriter overwrites Access-Control-Allow-* headers on the
 // way out. It keeps a reference to the chosen origin (already matched
 // against the tenant's allow-list) so we don't echo arbitrary origins.
+//
+// Implements http.Flusher and http.Hijacker so SSE / Connect-stream /
+// websocket handlers can still type-assert their way to the underlying
+// writer's streaming primitives. Without these, wrapping the writer
+// strips Flusher/Hijacker from the interface set and breaks anything
+// that needs to push bytes mid-response (observability traces is the
+// concrete case that surfaced this).
 type corsHeaderWriter struct {
 	http.ResponseWriter
 	origin    string
 	cfg       rtconfig.CORSConfig
 	committed bool
+}
+
+func (w *corsHeaderWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *corsHeaderWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if h, ok := w.ResponseWriter.(http.Hijacker); ok {
+		return h.Hijack()
+	}
+	return nil, nil, errors.New("underlying ResponseWriter does not support hijacking")
 }
 
 func (w *corsHeaderWriter) WriteHeader(code int) {
