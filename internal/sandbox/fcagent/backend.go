@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -241,14 +242,20 @@ func (b *FCAgentBackend) DescribePending(ctx context.Context, id string) string 
 // Healthy verifies at least one agent is reachable. Each per-target probe is
 // bounded so a single wedged connection cannot stall callers (e.g. the admin
 // overview RPC, which polls every 5s).
+//
+// On failure the returned error includes the per-target dial / NodeInfo
+// errors so logs reveal the underlying cause ("no healthy agents" alone is
+// useless — could be DNS, TLS, network policy, the agent itself wedged).
 func (b *FCAgentBackend) Healthy(ctx context.Context) error {
 	targets := b.discovery.Targets()
 	if len(targets) == 0 {
-		return errors.New("fcagent: no agents discovered")
+		return errors.New("fcagent: no agents discovered (DNS resolved 0 targets — check headless service endpoints + EVS_SANDBOX_FIRECRACKER_AGENT_SERVICE)")
 	}
+	var probeErrs []string
 	for _, t := range targets {
 		cli, err := b.discovery.Client(t)
 		if err != nil {
+			probeErrs = append(probeErrs, fmt.Sprintf("dial %s: %v", t, err))
 			continue
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -257,8 +264,10 @@ func (b *FCAgentBackend) Healthy(ctx context.Context) error {
 		if err == nil {
 			return nil
 		}
+		probeErrs = append(probeErrs, fmt.Sprintf("NodeInfo %s: %v", t, err))
 	}
-	return errors.New("fcagent: no healthy agents")
+	return fmt.Errorf("fcagent: no healthy agents (%d targets probed): %s",
+		len(targets), strings.Join(probeErrs, "; "))
 }
 
 // Logs streams sandbox logs over gRPC and exposes them as an io.ReadCloser.
