@@ -238,7 +238,9 @@ func (b *FCAgentBackend) Status(ctx context.Context, id string) (*sandbox.Instan
 // through the current proto surface.
 func (b *FCAgentBackend) DescribePending(ctx context.Context, id string) string { return "" }
 
-// Healthy verifies at least one agent is reachable.
+// Healthy verifies at least one agent is reachable. Each per-target probe is
+// bounded so a single wedged connection cannot stall callers (e.g. the admin
+// overview RPC, which polls every 5s).
 func (b *FCAgentBackend) Healthy(ctx context.Context) error {
 	targets := b.discovery.Targets()
 	if len(targets) == 0 {
@@ -249,7 +251,10 @@ func (b *FCAgentBackend) Healthy(ctx context.Context) error {
 		if err != nil {
 			continue
 		}
-		if _, err := cli.NodeInfo(ctx, &fcpb.Empty{}); err == nil {
+		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_, err = cli.NodeInfo(probeCtx, &fcpb.Empty{})
+		cancel()
+		if err == nil {
 			return nil
 		}
 	}
