@@ -66,6 +66,7 @@ type AgentDefinitionReadModel struct {
 	WorkerPoolConfig      []byte         `db:"worker_pool_config" json:"worker_pool_config"`
 	SandboxID             sql.NullString `db:"sandbox_id" json:"sandbox_id"`
 	PrimarySessionID      sql.NullString `db:"primary_session_id" json:"primary_session_id"`
+	HasActiveTurn         bool           `db:"has_active_turn" json:"has_active_turn"`
 }
 
 // AgentSessionReadModel maps to agent_sessions table.

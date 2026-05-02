@@ -10,6 +10,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
+	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
 // HandleSandboxEvents serves Server-Sent Events for sandbox lifecycle
@@ -38,7 +39,31 @@ func (s *Server) HandleSandboxEvents(w http.ResponseWriter, r *http.Request) {
 		tenantID = contextkeys.ExtractTenantID(r.Context())
 	}
 	if tenantID == "" {
-		http.Error(w, `{"error":"tenant required"}`, http.StatusBadRequest)
+		// Last-ditch fallback: pull from the resolved TenantConfig the
+		// middleware stashed on the request. Covers the case where a
+		// tenant_config row has an empty organization_id — auth still
+		// passes via OrgSlug, but contextkeys.WithTenantID stored "".
+		if tc := tenant.ConfigFromContext(r.Context()); tc != nil {
+			switch {
+			case tc.OrganizationID != "":
+				tenantID = tc.OrganizationID
+			case tc.InstanceID != "":
+				tenantID = tc.InstanceID
+			}
+			if tenantID == "" {
+				logger.WithFields(
+					"instance_id", tc.InstanceID,
+					"slug", tc.Slug,
+					"org_slug", tc.OrgSlug,
+				).Error("sandbox_events_sse: tenant config has no usable identifier")
+			}
+		}
+	}
+	if tenantID == "" {
+		// 503 (not 400) so the FE's single-shot probe falls back to
+		// polling silently instead of surfacing a console error.
+		http.Error(w, `{"error":"tenant resolution failed"}`,
+			http.StatusServiceUnavailable)
 		return
 	}
 

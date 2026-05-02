@@ -89,11 +89,18 @@ async function connectRPC<TReq, TResp>(method: string, body: TReq): Promise<TRes
 // ─── API Functions ──────────────────────────────────────────────────
 
 export async function listCollections(tenantId: string): Promise<MemoryCollection[]> {
-    const resp = await connectRPC<{ tenantId: string }, { collections?: MemoryCollection[] }>(
-        'ListCollections',
-        { tenantId }
-    )
-    return resp.collections ?? []
+    try {
+        const resp = await connectRPC<{ tenantId: string }, { collections?: MemoryCollection[] }>(
+            'ListCollections',
+            { tenantId }
+        )
+        return resp.collections ?? []
+    } catch (err) {
+        // 503 = memory backend not configured on this instance. Treat as
+        // "feature off" rather than surfacing a console error.
+        if (err instanceof MemoryServiceError && err.status === 503) return []
+        throw err
+    }
 }
 
 export async function getCollection(tenantId: string, name: string): Promise<MemoryCollection> {
