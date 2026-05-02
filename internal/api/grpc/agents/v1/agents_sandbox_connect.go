@@ -2,6 +2,8 @@ package v1
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -10,11 +12,13 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
+	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // CreateSandbox implements AgentsServiceHandler.CreateSandbox via ConnectRPC.
@@ -105,6 +109,18 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 
 	s.injectPortExposureDomain(&cfg)
 
+	// Async reconciler path: when the lifecycle repo is wired, write a
+	// pending DB row and return immediately. The reconciler picks the
+	// row up on the next 200ms tick, drives it through creating →
+	// running, and the FE sees the transition via SSE (phase 2) or the
+	// existing list polling (phase 1). No sync RPC, no 90s timeout, no
+	// deadlock surface.
+	//
+	// See docs/design/sandbox-reconciler.md.
+	if s.LifecycleRepoEnabled() {
+		return s.createSandboxAsync(ctx, span, sessionID, tenantID, cfg)
+	}
+
 	// Sync path: blocks until the backend reports the sandbox is running.
 	// context.WithoutCancel keeps tracing/auth values but discards the
 	// client's deadline + cancel; we add our own upper bound so a wedged
@@ -162,6 +178,118 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		ExpiresAt:   inst.ExpiresAt.Format(time.RFC3339),
 		Name:        inst.Name,
 	}), nil
+}
+
+// createSandboxAsync writes a pending sandbox_instances row and returns
+// immediately. The reconciler picks the row up on the next tick and
+// drives it through creating → running. The FE sees state changes via
+// SSE (phase 2) or list polling (phase 1).
+//
+// On success the response carries the same shape as the sync path so
+// callers don't have to distinguish — the only differences are status
+// (always "pending") and an empty container_id at this point.
+func (s *Server) createSandboxAsync(
+	ctx context.Context,
+	span trace.Span,
+	sessionID, tenantID string,
+	cfg sandbox.SandboxConfig,
+) (*connect.Response[agentspb.CreateSandboxResponse], error) {
+	if s.lifecycleRepo == nil {
+		err := connect.NewError(connect.CodeInternal, errors.New("lifecycle repo not configured"))
+		telemetry.RecordError(span, err)
+		return nil, err
+	}
+
+	// Marshal config the same way the legacy persistInstance does so
+	// the reconciler reads back identical JSON. Image lives separately
+	// in the config so the reconciler step's unmarshalConfig can pick
+	// it up.
+	instCfg := sandbox.InstanceConfig{
+		Image:                cfg.Image,
+		CPULimit:             cfg.CPULimit,
+		MemoryMB:             cfg.MemoryMB,
+		DiskMB:               cfg.DiskMB,
+		TimeoutSeconds:       cfg.TimeoutSeconds,
+		NetworkMode:          sandbox.NetworkMode(cfg.NetworkMode),
+		AllowedHosts:         cfg.AllowedHosts,
+		EnvVars:              cfg.EnvVars,
+		WorkDir:              "/trooper",
+		TenantID:             tenantID,
+		SessionID:            sessionID,
+		Name:                 cfg.Name,
+		GitRepoURL:           cfg.GitRepoURL,
+		GitBranch:            cfg.GitBranch,
+		GitInstallationID:    cfg.GitInstallationID,
+		SSHEnabled:           cfg.SSHEnabled,
+		BrowserSidecar:       cfg.BrowserSidecar,
+	}
+	configJSON, err := json.Marshal(instCfg)
+	if err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("marshal config: %w", err))
+	}
+
+	now := time.Now()
+	row := sandboxlc.Row{
+		ID:             "sbx_" + sessionID,
+		TenantID:       tenantID,
+		SessionID:      sessionID,
+		Status:         sandboxlc.StatePending,
+		LifecycleState: sandboxlc.StatePending,
+		DesiredState:   sandboxlc.DesireRunning,
+		Backend:        backendNameOrEmpty(s.sandboxMgr),
+		Image:          cfg.Image,
+		Name:           cfg.Name,
+		Config:         configJSON,
+		ReconcileAfter: now,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+
+	insCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	inserted, err := s.lifecycleRepo.InsertPending(insCtx, row)
+	if err != nil {
+		logger.WithFields("sandbox_id", row.ID, "error", err.Error()).
+			Error("createSandboxAsync: InsertPending failed")
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	span.SetAttributes(
+		attribute.String(attrs.SandboxID, inserted.ID),
+		attribute.String(attrs.SandboxBackend, inserted.Backend),
+		attribute.String(attrs.SandboxImage, inserted.Image),
+		attribute.String(attrs.AgentSessionID, sessionID),
+		attribute.String(attrs.TenantID, tenantID),
+	)
+	telemetry.AddSpanEvent(span, attrs.EventSandboxCreate)
+
+	logger.WithFields(
+		"sandbox_id", inserted.ID,
+		"session_id", sessionID,
+		"tenant_id", tenantID,
+	).Info("CreateSandbox: pending row inserted, returning to caller (reconciler will converge)")
+
+	return connect.NewResponse(&agentspb.CreateSandboxResponse{
+		Id:          inserted.ID,
+		SessionId:   sessionID,
+		TenantId:    tenantID,
+		ContainerId: "",
+		Status:      string(inserted.Status),
+		Backend:     inserted.Backend,
+		Image:       inserted.Image,
+		CreatedAt:   inserted.CreatedAt.Format(time.RFC3339),
+		ExpiresAt:   "",
+		Name:        inserted.Name,
+	}), nil
+}
+
+func backendNameOrEmpty(m *sandbox.SandboxManager) string {
+	if m == nil {
+		return ""
+	}
+	return m.BackendName()
 }
 
 // RecreateSandbox implements AgentsServiceHandler.RecreateSandbox via ConnectRPC.

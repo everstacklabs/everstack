@@ -1850,6 +1850,17 @@ func (m *SandboxManager) BackendName() string {
 	return m.backend.Name()
 }
 
+// Backend returns the underlying backend handle. Exposed so the
+// orchestrator/sandbox reconciler can drive Create/Destroy/Status
+// directly without going through manager-level locks. Returns nil
+// when the manager itself is not configured.
+func (m *SandboxManager) Backend() Backend {
+	if m == nil {
+		return nil
+	}
+	return m.backend
+}
+
 // BackendStatus checks whether a sandbox actually exists at the backend level
 // (Docker container, K8s pod, etc.). Returns the instance if found, or an error
 // if the sandbox is gone. Used during startup reconciliation.

@@ -20,6 +20,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
+	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
@@ -102,6 +103,13 @@ type Server struct {
 
 	// Auto-scoring pipeline for outcome observability (may be nil)
 	scoreRecorder autoscorer.ScoreRecorder
+
+	// Sandbox lifecycle reconciler repo. When non-nil, CreateSandbox /
+	// RecreateSandbox / Stop / Revive / Terminate use the async reconciler
+	// path (write desired_state, return; reconciler converges). When nil,
+	// they fall through to the legacy sync path against sandboxMgr.
+	// See docs/design/sandbox-reconciler.md.
+	lifecycleRepo *sandboxlc.Repository
 }
 
 // GrpcServer wraps Server for classic gRPC compatibility.
@@ -147,6 +155,21 @@ func (s *Server) SetSandboxManager(mgr *sandbox.SandboxManager) {
 		s.commandTracker = sandbox.NewCommandTracker()
 		s.codeContextMgr = sandbox.NewCodeContextManager(mgr)
 	}
+}
+
+// SetLifecycleRepo wires the async sandbox lifecycle repository.
+// When set, CreateSandbox / lifecycle RPCs route through the
+// reconciler instead of the legacy sync sandboxMgr.GetOrCreate path.
+// Pass nil to disable the reconciler path (default).
+func (s *Server) SetLifecycleRepo(repo *sandboxlc.Repository) {
+	s.lifecycleRepo = repo
+}
+
+// LifecycleRepoEnabled reports whether the async reconciler path is
+// active for this server. CreateSandbox checks this to decide between
+// the new and legacy code paths.
+func (s *Server) LifecycleRepoEnabled() bool {
+	return s.lifecycleRepo != nil
 }
 
 // GetSandboxManager returns the sandbox manager (may be nil).

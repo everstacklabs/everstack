@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -79,6 +80,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/mcp"
 	"github.com/everstacklabs/everstack/internal/memory"
 	internalnet "github.com/everstacklabs/everstack/internal/net"
+	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -1355,6 +1357,27 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if cliServer != nil {
 			cliServer.SetSandboxManager(sandboxMgr)
 		}
+
+		// Sandbox lifecycle reconciler — phase 1.
+		// Flag-gated by EVS_SANDBOX_RECONCILER_ENABLED. When enabled,
+		// CreateSandbox writes a pending row and returns in <50ms; a
+		// leader-elected loop in this gateway pod converges the row
+		// through creating → running. See docs/design/sandbox-reconciler.md.
+		// Existing sync sandboxMgr.GetOrCreate path stays as the fallback
+		// until phase 3 cutover.
+		if reconcilerEnabled() && agentsDB != nil {
+			repo := sandboxlc.NewRepository(agentsDB)
+			rec := sandboxlc.NewReconciler(repo, sandboxMgr.Backend(), agentsDB)
+			agentsServer.SetLifecycleRepo(repo)
+			go func() {
+				if err := rec.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+					logger.WithError(err).Error("sandbox_reconciler: stopped with error")
+				}
+			}()
+			log.Printf("[sandbox] reconciler enabled (leader_id=%s, tick=%s)",
+				rec.LeaderID, rec.Interval)
+		}
+
 		// Wire trooper manager for trooper provisioning/lifecycle
 		agentsServer.SetTrooperManager(trooper.NewManager(sandboxMgr, agentsDB))
 		// Wire sandbox cleanup and plan tier resolver into session manager
@@ -2414,6 +2437,15 @@ func getEnvOrDefault(key, defaultVal string) string {
 	return defaultVal
 }
 
+// reconcilerEnabled reports whether the async sandbox lifecycle
+// reconciler should be wired up. Off by default; flip
+// EVS_SANDBOX_RECONCILER_ENABLED=true to opt in. Behind a flag so
+// dev can iterate independently of production rollout.
+func reconcilerEnabled() bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv("EVS_SANDBOX_RECONCILER_ENABLED")))
+	return v == "1" || v == "true" || v == "yes" || v == "on"
+}
+
 // getEnvIntOrDefault returns a parsed int env var value or the default.
 func getEnvIntOrDefault(key string, defaultVal int) int {
 	v := strings.TrimSpace(os.Getenv(key))
@@ -2808,7 +2840,15 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 		globalCfg.DataDir = dataDir
 	}
 
+	// Override resource limits from YAML config when set.
+	// max_sandboxes is the gateway-wide host-protection cap (count of live
+	// instances on this process); per-tenant quotas are separately enforced
+	// by the plan-tier resolver (checkPersistentAgentLimit). Idle-retention
+	// limits are plan-tier-based via the license monitor's RetentionResolver.
 	if cfg != nil {
+		if cfg.MaxSandboxes > 0 {
+			globalCfg.MaxSandboxes = cfg.MaxSandboxes
+		}
 		if cfg.DefaultImage != "" {
 			globalCfg.DefaultImage = cfg.DefaultImage
 		}
