@@ -249,6 +249,14 @@ func (s *Server) createSandboxAsync(
 	insCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	inserted, err := s.lifecycleRepo.InsertPending(insCtx, row)
+	if errors.Is(err, sandboxlc.ErrTerminalRow) {
+		// A previous sandbox with this id terminated; can't resurrect.
+		// Append a uniqueness suffix and try once more — most callers
+		// use a fresh sessionID per Create so this is rare, but we
+		// avoid hard-failing on the user's click.
+		row.ID = row.ID + "_" + uuid.New().String()[:6]
+		inserted, err = s.lifecycleRepo.InsertPending(insCtx, row)
+	}
 	if err != nil {
 		logger.WithFields("sandbox_id", row.ID, "error", err.Error()).
 			Error("createSandboxAsync: InsertPending failed")

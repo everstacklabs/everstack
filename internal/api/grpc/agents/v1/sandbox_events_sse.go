@@ -53,6 +53,16 @@ func (s *Server) HandleSandboxEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no") // disable nginx response buffering
+	// Defensive CORS for the SSE response. The tenant CORS middleware
+	// covers regular API responses, but SSE responses can hit CDN /
+	// proxy edge cases where the middleware isn't applied. Allow
+	// credentials only when an Origin is sent — wildcards aren't valid
+	// when withCredentials is true on the client.
+	if origin := r.Header.Get("Origin"); origin != "" {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Vary", "Origin")
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	}
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
@@ -65,13 +75,31 @@ func (s *Server) HandleSandboxEvents(w http.ResponseWriter, r *http.Request) {
 		"remote", r.RemoteAddr,
 	).Debug("sandbox_events_sse: subscriber connected")
 
-	// Send a hello event so the client knows the stream is live before
-	// any state change happens. Lets the FE differentiate "connected
-	// but quiet" from "couldn't connect."
-	if err := writeSSEFrame(w, "ready", []byte(`{"ready":true}`)); err != nil {
-		return
+	// Wait briefly for the EventBus to confirm its LISTEN connection
+	// is live. Subscribe returns a channel synchronously, but the
+	// actual PG NOTIFY pipe may still be connecting on cold starts.
+	// Sending 'ready' before the bus is up would lie to the client.
+	// Bound the wait at 3s so a wedged listener doesn't hang the
+	// upgrade — we degrade to 'pending' and let the FE decide whether
+	// to fall back to polling.
+	if !s.eventBus.Ready() {
+		readyCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		waited := waitForBusReady(readyCtx, s.eventBus)
+		cancel()
+		if !waited {
+			if err := writeSSEFrame(w, "pending", []byte(`{"ready":false,"reason":"listener_not_connected"}`)); err != nil {
+				return
+			}
+			flusher.Flush()
+			// Continue — events that arrive after reconnect still flow.
+		}
 	}
-	flusher.Flush()
+	if s.eventBus.Ready() {
+		if err := writeSSEFrame(w, "ready", []byte(`{"ready":true}`)); err != nil {
+			return
+		}
+		flusher.Flush()
+	}
 
 	// Heartbeat keeps the connection alive through reverse proxies
 	// that close idle connections. Standard SSE comment frames per
@@ -103,6 +131,24 @@ func (s *Server) HandleSandboxEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			flusher.Flush()
+		}
+	}
+}
+
+// waitForBusReady polls bus.Ready() until it returns true or ctx
+// expires. Cheap busy-wait with 50ms sleep — the bus typically
+// connects in <1s on a cold start.
+func waitForBusReady(ctx context.Context, bus *sandboxlc.EventBus) bool {
+	t := time.NewTicker(50 * time.Millisecond)
+	defer t.Stop()
+	for {
+		if bus.Ready() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
 		}
 	}
 }

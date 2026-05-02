@@ -68,10 +68,19 @@ func NewRepository(db *sqlx.DB) *Repository {
 // whether to treat as 404 or InvalidArgument).
 var ErrNotFound = errors.New("sandbox row not found")
 
-// InsertPending writes a new pending row and returns it. Idempotent on
-// id: if a row with the same id already exists in any non-terminal
-// lifecycle state, returns that row unchanged (used for at-least-once
-// delivery from FE retry storms).
+// ErrTerminalRow signals that an InsertPending hit a conflict against
+// an existing row in a terminal state (failed, terminated). Caller
+// should generate a fresh id rather than silently reuse the dead row.
+var ErrTerminalRow = errors.New("sandbox row exists in terminal state")
+
+// InsertPending writes a new pending row and returns it.
+//
+// Idempotency:
+//   - id collision in a non-terminal state → returns the existing row
+//     unchanged (handles FE retry storms / at-least-once delivery).
+//   - id collision in a terminal state (failed, terminated) → returns
+//     ErrTerminalRow so the caller can generate a fresh id rather
+//     than handing back a dead row that will never run again.
 func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 	const insertQ = `
 		INSERT INTO sandbox_instances (
@@ -92,13 +101,23 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 		row.Status, row.Config, row.LifecycleState, row.DesiredState,
 		row.Name, row.Persistent,
 	).Scan(&insertedID)
+	freshlyInserted := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Row{}, fmt.Errorf("InsertPending: insert: %w", err)
 	}
 
-	// Either we just inserted, or a row already exists. Read it back
-	// so the caller gets the canonical state with NOTIFY fields, etc.
-	return r.GetByID(ctx, row.ID)
+	// Either we just inserted, or a row already exists. Read it back.
+	existing, err := r.GetByID(ctx, row.ID)
+	if err != nil {
+		return Row{}, err
+	}
+	if !freshlyInserted && IsTerminal(existing.LifecycleState) {
+		// Caller should generate a fresh id rather than silently
+		// resurrect a dead row. The reconciler doesn't claim terminal
+		// rows; returning this would deadlock the caller's flow.
+		return existing, ErrTerminalRow
+	}
+	return existing, nil
 }
 
 // GetByID returns a row by id, or ErrNotFound.
