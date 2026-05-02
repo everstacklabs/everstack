@@ -4,11 +4,26 @@ package sandbox
 // Used as the single source of truth for image references across the codebase.
 const DefaultImageBase = "ghcr.io/everstacklabs/sandbox"
 
-// DefaultBaseImage is the default sandbox base image.
+// DefaultBaseImage is the default sandbox base image. Used for the
+// "ubuntu" general-purpose template and as the fallback for sandboxes
+// that don't pin an image.
 const DefaultBaseImage = DefaultImageBase + ":base"
 
 // DefaultBrowserImage is the default browser sidecar image.
 const DefaultBrowserImage = DefaultImageBase + ":browser"
+
+// Per-template images. The template catalog references these so the
+// FE and lifecycle layer carry distinct image identities even on
+// backends that currently flatten everything to a single rootfs
+// (firecracker-agent). When the per-template rootfs pipeline lands
+// these become real and the existing wiring just works.
+const (
+	NodeImage   = DefaultImageBase + ":node"
+	DenoImage   = DefaultImageBase + ":deno"
+	PythonImage = DefaultImageBase + ":python"
+	GoImage     = DefaultImageBase + ":go"
+	RustImage   = DefaultImageBase + ":rust"
+)
 
 // SandboxConfig is parsed from an agent definition's config JSONB.
 // Mirrors the pattern from tools.ParseSpawnConfig.
@@ -353,7 +368,7 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 	return GlobalSandboxConfig{
 		Enabled:                  false,
 		Backend:                  "docker",
-		MaxSandboxes:             50,
+		MaxSandboxes:             500,
 		DefaultImage:             DefaultBaseImage,
 		MaxCPU:                   4.0,
 		MaxMemoryMB:              4096,
