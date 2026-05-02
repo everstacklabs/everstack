@@ -3,10 +3,13 @@ import { useSandboxInstances, useRecreateSandbox, useStopSandbox, useReviveSandb
 import { useSandboxSSHInfo } from '@/hooks/deployments/use-sandbox-ssh'
 import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstack/ui'
 import type { SandboxInstance } from '@/server/sandbox'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, type NavigateOptions } from '@tanstack/react-router'
 import { isSandboxIntermediate, isSandboxRunning, isSandboxStopped, sandboxLifecycle } from './lifecycle'
+
+const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } = ui
 
 function SSHCell({ sandboxId }: { sandboxId: string }) {
     const { data: sshInfo, isLoading } = useSandboxSSHInfo(sandboxId)
@@ -200,9 +203,9 @@ export function InstancesTab() {
         {
             id: 'actions',
             header: '',
-            width: 180,
-            minWidth: 170,
-            maxWidth: 220,
+            width: 56,
+            minWidth: 56,
+            maxWidth: 56,
             resizable: false,
             render: (inst) => {
                 const lifecycle = sandboxLifecycle(inst)
@@ -212,99 +215,143 @@ export function InstancesTab() {
                 const isTerminated = lifecycle === 'terminated'
                 const isIntermediate = isSandboxIntermediate(inst)
 
-                return (
-                    <div className="flex items-center justify-end gap-1 whitespace-nowrap" data-row-actions>
-                        {/* Shell — only when running */}
-                        {isRunning && (
-                            <button
-                                onClick={() => navigate({ to: '/deployments/sandboxes', search: { tab: 'shell', sessionId: inst.sessionId } })}
-                                className="p-1 rounded text-brand-secondary-400 hover:text-brand-secondary-300 hover:bg-brand-main-700/50 transition-colors"
-                                title="Open Shell"
-                            >
-                                <Iconify.Icon icon="heroicons:command-line" className="size-4" />
-                            </button>
-                        )}
-                        {/* Logs — running or stopped */}
-                        {(isRunning || isStopped || isFailed) && (
-                            <button
-                                onClick={() => navigate({ to: '/deployments/sandboxes', search: { tab: 'logs', sessionId: inst.sessionId } })}
-                                className="p-1 rounded text-brand-secondary-400 hover:text-brand-secondary-300 hover:bg-brand-main-700/50 transition-colors"
-                                title="View Logs"
-                            >
-                                <Iconify.Icon icon="heroicons:document-text" className="size-4" />
-                            </button>
-                        )}
-                        {/* Stop — only when running with lifecycle */}
-                        {isRunning && (
-                            <button
-                                onClick={() =>
-                                    stopMutation.mutate(inst.id, {
-                                        onSuccess: () => toast.success('Sandbox stopped'),
-                                        onError: (e) => toast.error(`Failed to stop: ${e.message}`),
-                                    })
-                                }
-                                disabled={stopMutation.isPending}
-                                className="p-1 rounded text-yellow-400 hover:text-yellow-300 hover:bg-yellow-500/10 transition-colors disabled:opacity-50"
-                                title="Stop (preserves trooper)"
-                            >
-                                <Iconify.Icon icon="heroicons:pause" className="size-4" />
-                            </button>
-                        )}
-                        {/* Revive — only when stopped */}
-                        {isStopped && (
-                            <button
-                                onClick={() =>
-                                    reviveMutation.mutate(inst.id, {
-                                        onSuccess: () => toast.success('Sandbox revived'),
-                                        onError: (e) => toast.error(`Failed to revive: ${e.message}`),
-                                    })
-                                }
-                                disabled={reviveMutation.isPending}
-                                className="p-1 rounded text-green-400 hover:text-green-300 hover:bg-green-500/10 transition-colors disabled:opacity-50"
-                                title="Revive"
-                            >
-                                <Iconify.Icon icon="heroicons:play" className="size-4" />
-                            </button>
-                        )}
-                        {(isRunning || isStopped || isFailed) && (
-                            <button
-                                onClick={() =>
-                                    terminateMutation.mutate(inst.id, {
-                                        onSuccess: () => toast.success('Sandbox terminated'),
-                                        onError: (e) => toast.error(`Failed to terminate: ${e.message}`),
-                                    })
-                                }
-                                disabled={terminateMutation.isPending}
-                                className="p-1 rounded text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors disabled:opacity-50"
-                                title="Terminate (permanent)"
-                            >
-                                <Iconify.Icon icon="heroicons:x-circle" className="size-4" />
-                            </button>
-                        )}
-                        {/* Legacy recreate — only for non-lifecycle stopped/failed */}
-                        {!inst.lifecycleState && (inst.status === 'stopped' || inst.status === 'failed') && (
-                            <button
-                                onClick={() =>
-                                    recreateMutation.mutate(
-                                        { sandboxId: inst.id },
-                                        {
-                                            onSuccess: () => toast.success('Sandbox recreated'),
-                                            onError: () => toast.error('Failed to recreate sandbox'),
-                                        }
-                                    )
-                                }
-                                disabled={recreateMutation.isPending}
-                                className="p-1 rounded text-brand-secondary-400 hover:text-brand-secondary-300 hover:bg-brand-main-700/50 transition-colors disabled:opacity-50"
-                                title="Recreate"
-                            >
-                                <Iconify.Icon icon="heroicons:arrow-path" className="size-4" />
-                            </button>
-                        )}
-                        {/* Intermediate states — show spinner */}
-                        {isIntermediate && (
+                if (isIntermediate) {
+                    return (
+                        <div className="flex items-center justify-end pr-1">
                             <span className="text-xs text-white/40 animate-pulse">{lifecycle}...</span>
-                        )}
-                        {isTerminated && <span className="text-xs text-white/30">terminated</span>}
+                        </div>
+                    )
+                }
+                if (isTerminated) {
+                    return (
+                        <div className="flex items-center justify-end pr-1">
+                            <span className="text-xs text-white/30">terminated</span>
+                        </div>
+                    )
+                }
+
+                const goShell: NavigateOptions = { to: '/deployments/sandboxes', search: { tab: 'shell', sessionId: inst.sessionId } }
+                const goLogs: NavigateOptions = { to: '/deployments/sandboxes', search: { tab: 'logs', sessionId: inst.sessionId } }
+
+                const showShell = isRunning
+                const showLogs = isRunning || isStopped || isFailed
+                const showStop = isRunning
+                const showRevive = isStopped
+                const showRecreate = !inst.lifecycleState && (inst.status === 'stopped' || inst.status === 'failed')
+                const showTerminate = isRunning || isStopped || isFailed
+
+                const hasViewActions = showShell || showLogs
+                const hasLifecycleActions = showStop || showRevive || showRecreate
+                const hasAny = hasViewActions || hasLifecycleActions || showTerminate
+
+                if (!hasAny) {
+                    return <div className="flex items-center justify-end pr-1" />
+                }
+
+                const pending = stopMutation.isPending || reviveMutation.isPending || terminateMutation.isPending || recreateMutation.isPending
+
+                return (
+                    <div className="flex items-center justify-end" data-row-actions>
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <button
+                                    aria-label="Sandbox actions"
+                                    disabled={pending}
+                                    className="p-1.5 rounded text-white/60 hover:text-white hover:bg-brand-main-700/60 transition-colors disabled:opacity-50 focus:outline-none focus:ring-1 focus:ring-brand-secondary-400/40"
+                                >
+                                    <Iconify.Icon icon="heroicons:ellipsis-vertical" className="size-4" />
+                                </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                                align="end"
+                                sideOffset={4}
+                                className="w-44 bg-brand-main-800 border border-brand-main-600 text-brand-main-100 p-1 shadow-xl shadow-black/40"
+                            >
+                                {showShell && (
+                                    <DropdownMenuItem
+                                        onSelect={() => navigate(goShell)}
+                                        className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                                    >
+                                        <Iconify.Icon icon="heroicons:command-line" className="size-4" />
+                                        Open shell
+                                    </DropdownMenuItem>
+                                )}
+                                {showLogs && (
+                                    <DropdownMenuItem
+                                        onSelect={() => navigate(goLogs)}
+                                        className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                                    >
+                                        <Iconify.Icon icon="heroicons:document-text" className="size-4" />
+                                        View logs
+                                    </DropdownMenuItem>
+                                )}
+                                {hasViewActions && hasLifecycleActions && (
+                                    <DropdownMenuSeparator className="bg-brand-main-600" />
+                                )}
+                                {showStop && (
+                                    <DropdownMenuItem
+                                        onSelect={() =>
+                                            stopMutation.mutate(inst.id, {
+                                                onSuccess: () => toast.success('Sandbox stopped'),
+                                                onError: (e) => toast.error(`Failed to stop: ${e.message}`),
+                                            })
+                                        }
+                                        className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                                    >
+                                        <Iconify.Icon icon="heroicons:pause" className="size-4" />
+                                        Stop
+                                    </DropdownMenuItem>
+                                )}
+                                {showRevive && (
+                                    <DropdownMenuItem
+                                        onSelect={() =>
+                                            reviveMutation.mutate(inst.id, {
+                                                onSuccess: () => toast.success('Sandbox revived'),
+                                                onError: (e) => toast.error(`Failed to revive: ${e.message}`),
+                                            })
+                                        }
+                                        className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                                    >
+                                        <Iconify.Icon icon="heroicons:play" className="size-4" />
+                                        Revive
+                                    </DropdownMenuItem>
+                                )}
+                                {showRecreate && (
+                                    <DropdownMenuItem
+                                        onSelect={() =>
+                                            recreateMutation.mutate(
+                                                { sandboxId: inst.id },
+                                                {
+                                                    onSuccess: () => toast.success('Sandbox recreated'),
+                                                    onError: () => toast.error('Failed to recreate sandbox'),
+                                                }
+                                            )
+                                        }
+                                        className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                                    >
+                                        <Iconify.Icon icon="heroicons:arrow-path" className="size-4" />
+                                        Recreate
+                                    </DropdownMenuItem>
+                                )}
+                                {showTerminate && (hasViewActions || hasLifecycleActions) && (
+                                    <DropdownMenuSeparator className="bg-brand-main-600" />
+                                )}
+                                {showTerminate && (
+                                    <DropdownMenuItem
+                                        onSelect={() =>
+                                            terminateMutation.mutate(inst.id, {
+                                                onSuccess: () => toast.success('Sandbox terminated'),
+                                                onError: (e) => toast.error(`Failed to terminate: ${e.message}`),
+                                            })
+                                        }
+                                        className="rounded text-red-400 hover:bg-red-500/10 hover:text-red-300 focus:bg-red-500/10 focus:text-red-300 cursor-pointer [&_svg]:text-red-400 hover:[&_svg]:text-red-300"
+                                    >
+                                        <Iconify.Icon icon="heroicons:x-circle" className="size-4" />
+                                        Terminate
+                                    </DropdownMenuItem>
+                                )}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
                     </div>
                 )
             },
