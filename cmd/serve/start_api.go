@@ -1404,6 +1404,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			} else {
 				log.Printf("[sandbox] event bus skipped: no postgres DSN available for LISTEN")
 			}
+
+			// Phase 1.5: IdleChecker. Separate component from the
+			// reconciler — scans running rows, writes desired_state=
+			// 'sleeping' on idle ones, and lets the reconciler converge.
+			// Decoupled so policy changes don't touch the state machine.
+			idle := sandboxlc.NewIdleChecker(agentsDB, repo)
+			go func() {
+				if err := idle.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+					logger.WithError(err).Error("sandbox_idle_checker: stopped with error")
+				}
+			}()
+			log.Printf("[sandbox] idle checker enabled (interval=%s)", idle.Interval)
 		}
 
 		// Wire trooper manager for trooper provisioning/lifecycle
