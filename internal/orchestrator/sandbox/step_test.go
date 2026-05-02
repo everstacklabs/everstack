@@ -1,0 +1,278 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/sandbox"
+)
+
+// fakeBackend is a minimal Backend mock for step() tests. Each method's
+// behavior is configured per test via the per-call *fn fields.
+type fakeBackend struct {
+	createFn  func(ctx context.Context, id string, cfg sandbox.InstanceConfig) (*sandbox.Instance, error)
+	destroyFn func(ctx context.Context, id string) error
+	statusFn  func(ctx context.Context, id string) (*sandbox.Instance, error)
+}
+
+func (f *fakeBackend) Name() string { return "fake" }
+func (f *fakeBackend) Create(ctx context.Context, id string, cfg sandbox.InstanceConfig) (*sandbox.Instance, error) {
+	if f.createFn != nil {
+		return f.createFn(ctx, id, cfg)
+	}
+	return &sandbox.Instance{ID: id, ContainerID: "container-" + id, Backend: "fake-host:9090"}, nil
+}
+func (f *fakeBackend) Destroy(ctx context.Context, id string) error {
+	if f.destroyFn != nil {
+		return f.destroyFn(ctx, id)
+	}
+	return nil
+}
+func (f *fakeBackend) Status(ctx context.Context, id string) (*sandbox.Instance, error) {
+	if f.statusFn != nil {
+		return f.statusFn(ctx, id)
+	}
+	return nil, errors.New("not implemented")
+}
+
+func newRow(state, desired string) Row {
+	return Row{
+		ID:             "sbx_test",
+		TenantID:       "tenant-1",
+		SessionID:      "session-1",
+		LifecycleState: state,
+		DesiredState:   desired,
+		Status:         state,
+		ReconcileAfter: time.Now(),
+		Config:         []byte(`{}`),
+	}
+}
+
+func TestStep_Pending_TransitionsToCreating(t *testing.T) {
+	row := newRow(StatePending, DesireRunning)
+	got, err := Step(context.Background(), &fakeBackend{}, row)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if got.LifecycleState != StateCreating {
+		t.Fatalf("want LifecycleState=%q, got %q", StateCreating, got.LifecycleState)
+	}
+	if got.Status != StateCreating {
+		t.Fatalf("want Status=%q, got %q", StateCreating, got.Status)
+	}
+}
+
+func TestStep_Creating_CallsBackendCreateAndTransitionsToRunning(t *testing.T) {
+	called := false
+	b := &fakeBackend{
+		createFn: func(ctx context.Context, id string, cfg sandbox.InstanceConfig) (*sandbox.Instance, error) {
+			called = true
+			if id != "sbx_test" {
+				t.Fatalf("want id=sbx_test, got %q", id)
+			}
+			if cfg.TenantID != "tenant-1" {
+				t.Fatalf("want tenant_id forwarded; got %q", cfg.TenantID)
+			}
+			return &sandbox.Instance{ID: id, ContainerID: "ctr-1", Backend: "10.0.0.1:9090"}, nil
+		},
+	}
+	row := newRow(StateCreating, DesireRunning)
+	got, err := Step(context.Background(), b, row)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if !called {
+		t.Fatal("Create was not called")
+	}
+	if got.LifecycleState != StateRunning {
+		t.Fatalf("want LifecycleState=%q, got %q", StateRunning, got.LifecycleState)
+	}
+	if got.ContainerID.String != "ctr-1" {
+		t.Fatalf("want ContainerID=ctr-1, got %q", got.ContainerID.String)
+	}
+	if got.AgentTarget.String != "10.0.0.1:9090" {
+		t.Fatalf("want AgentTarget=10.0.0.1:9090, got %q", got.AgentTarget.String)
+	}
+}
+
+func TestStep_Creating_BackendErrorReturnsRowUnchanged(t *testing.T) {
+	b := &fakeBackend{
+		createFn: func(ctx context.Context, id string, cfg sandbox.InstanceConfig) (*sandbox.Instance, error) {
+			return nil, errors.New("agent unreachable")
+		},
+	}
+	row := newRow(StateCreating, DesireRunning)
+	got, err := Step(context.Background(), b, row)
+	if err == nil {
+		t.Fatal("expected error from Create; got nil")
+	}
+	if got.LifecycleState != StateCreating {
+		t.Fatalf("on error, row should be unchanged; got LifecycleState=%q", got.LifecycleState)
+	}
+}
+
+func TestStep_Running_DesireRunning_Parks(t *testing.T) {
+	row := newRow(StateRunning, DesireRunning)
+	got, err := Step(context.Background(), &fakeBackend{}, row)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if got.LifecycleState != StateRunning {
+		t.Fatalf("want unchanged LifecycleState=running; got %q", got.LifecycleState)
+	}
+	if !got.ReconcileAfter.After(time.Now().Add(23 * time.Hour)) {
+		t.Fatal("running rows must park reconcile_after far in future")
+	}
+}
+
+func TestStep_Running_DesireSleeping_TransitionsToStopping(t *testing.T) {
+	row := newRow(StateRunning, DesireSleeping)
+	got, err := Step(context.Background(), &fakeBackend{}, row)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if got.LifecycleState != StateStopping {
+		t.Fatalf("want LifecycleState=stopping; got %q", got.LifecycleState)
+	}
+}
+
+func TestStep_Running_DesireTerminated_TransitionsToTerminating(t *testing.T) {
+	row := newRow(StateRunning, DesireTerminated)
+	got, err := Step(context.Background(), &fakeBackend{}, row)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if got.LifecycleState != StateTerminating {
+		t.Fatalf("want LifecycleState=terminating; got %q", got.LifecycleState)
+	}
+}
+
+func TestStep_Stopping_CallsDestroyAndTransitionsToSleeping(t *testing.T) {
+	called := false
+	b := &fakeBackend{
+		destroyFn: func(ctx context.Context, id string) error {
+			called = true
+			return nil
+		},
+	}
+	row := newRow(StateStopping, DesireSleeping)
+	got, err := Step(context.Background(), b, row)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if !called {
+		t.Fatal("Destroy was not called")
+	}
+	if got.LifecycleState != StateSleeping {
+		t.Fatalf("want LifecycleState=sleeping; got %q", got.LifecycleState)
+	}
+}
+
+func TestStep_Sleeping_DesireRunning_TransitionsToReviving(t *testing.T) {
+	row := newRow(StateSleeping, DesireRunning)
+	got, err := Step(context.Background(), &fakeBackend{}, row)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if got.LifecycleState != StateReviving {
+		t.Fatalf("want LifecycleState=reviving; got %q", got.LifecycleState)
+	}
+}
+
+func TestStep_Reviving_CallsCreateAndTransitionsToRunning(t *testing.T) {
+	b := &fakeBackend{
+		createFn: func(ctx context.Context, id string, cfg sandbox.InstanceConfig) (*sandbox.Instance, error) {
+			return &sandbox.Instance{ID: id, ContainerID: "ctr-revived"}, nil
+		},
+	}
+	row := newRow(StateReviving, DesireRunning)
+	got, err := Step(context.Background(), b, row)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if got.LifecycleState != StateRunning {
+		t.Fatalf("want LifecycleState=running; got %q", got.LifecycleState)
+	}
+	if got.ContainerID.String != "ctr-revived" {
+		t.Fatalf("want ContainerID=ctr-revived; got %q", got.ContainerID.String)
+	}
+}
+
+func TestStep_Terminating_CallsDestroyAndTransitionsToTerminated(t *testing.T) {
+	row := newRow(StateTerminating, DesireTerminated)
+	got, err := Step(context.Background(), &fakeBackend{}, row)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if got.LifecycleState != StateTerminated {
+		t.Fatalf("want LifecycleState=terminated; got %q", got.LifecycleState)
+	}
+}
+
+func TestStep_Terminating_NotFoundIsTreatedAsSuccess(t *testing.T) {
+	b := &fakeBackend{
+		destroyFn: func(ctx context.Context, id string) error {
+			return errors.New("rpc error: code = NotFound desc = sandbox gone")
+		},
+	}
+	row := newRow(StateTerminating, DesireTerminated)
+	got, err := Step(context.Background(), b, row)
+	if err != nil {
+		t.Fatalf("NotFound should be tolerated; got err: %v", err)
+	}
+	if got.LifecycleState != StateTerminated {
+		t.Fatalf("want LifecycleState=terminated even on NotFound; got %q", got.LifecycleState)
+	}
+}
+
+func TestStep_TerminalStates_ParkIndefinitely(t *testing.T) {
+	for _, state := range []string{StateFailed, StateTerminated} {
+		t.Run(state, func(t *testing.T) {
+			row := newRow(state, DesireRunning)
+			got, err := Step(context.Background(), &fakeBackend{}, row)
+			if err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if got.LifecycleState != state {
+				t.Fatalf("terminal state should not change; got %q", got.LifecycleState)
+			}
+			if !got.ReconcileAfter.After(time.Now().Add(364 * 24 * time.Hour)) {
+				t.Fatal("terminal rows should park indefinitely")
+			}
+		})
+	}
+}
+
+func TestStep_UnknownStateReturnsError(t *testing.T) {
+	row := newRow("garbage", DesireRunning)
+	_, err := Step(context.Background(), &fakeBackend{}, row)
+	if err == nil {
+		t.Fatal("unknown state should error")
+	}
+}
+
+func TestIsConvergenceState(t *testing.T) {
+	cases := []struct {
+		state string
+		want  bool
+	}{
+		{StatePending, false},
+		{StateCreating, true},
+		{StateRunning, false}, // CRITICAL: running rows never enter failure path
+		{StateStopping, true},
+		{StateSleeping, false},
+		{StateReviving, true},
+		{StateTerminating, true},
+		{StateTerminated, false},
+		{StateFailed, false},
+	}
+	for _, c := range cases {
+		t.Run(c.state, func(t *testing.T) {
+			if got := IsConvergenceState(c.state); got != c.want {
+				t.Fatalf("IsConvergenceState(%q) = %v, want %v", c.state, got, c.want)
+			}
+		})
+	}
+}

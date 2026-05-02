@@ -1,0 +1,304 @@
+package lifecycle
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/sandbox"
+)
+
+// Backend is the subset of sandbox.Backend the reconciler needs.
+// Defined locally so step() tests can mock without importing the full
+// backend package, and so future per-fcagent reconciler placement
+// (Phase 5 of the plan) can reuse step() unchanged.
+type Backend interface {
+	Create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error)
+	Destroy(ctx context.Context, id string) error
+	Status(ctx context.Context, id string) (*sandbox.Instance, error)
+	Name() string
+}
+
+// Lifecycle states. Mirror the existing constants in
+// internal/sandbox/manager_lifecycle.go so the FE keeps working
+// during the migration.
+const (
+	StatePending     = "pending"
+	StateCreating    = "creating"
+	StateRunning     = "running"
+	StateStopping    = "stopping"
+	StateSleeping    = "sleeping"
+	StateReviving    = "reviving"
+	StateTerminating = "terminating"
+	StateTerminated  = "terminated"
+	StateFailed      = "failed"
+)
+
+// Desired states. Only three: what the user wants the system to
+// converge to. Reconciler diffs current vs desired.
+const (
+	DesireRunning    = "running"
+	DesireSleeping   = "sleeping"
+	DesireTerminated = "terminated"
+)
+
+// convergenceStates are the lifecycle states where step() actively
+// calls the backend. Failures in these states increment
+// reconcile_attempts and may transition to terminal `failed` after
+// the backoff cap. See plan: "Critical corollary — running rows never
+// enter the failure path."
+//
+// running, sleeping, failed, terminated are NOT in this set. A step()
+// error on a running row parks the row but does not increment attempts
+// or flip to failed. This is the structural protection for the user's
+// "can't lose uptime ever" invariant.
+var convergenceStates = map[string]bool{
+	StateCreating:    true,
+	StateStopping:    true,
+	StateReviving:    true,
+	StateTerminating: true,
+}
+
+// IsConvergenceState reports whether failures during step() on this
+// state should increment reconcile_attempts and progress toward
+// terminal failed. Used by Reconciler to choose between RecordFailure
+// and ParkRow.
+func IsConvergenceState(s string) bool {
+	return convergenceStates[s]
+}
+
+// IsTerminal reports whether a row should never be claimed by the
+// reconciler again. Terminal rows are dropped from the partial index
+// at the schema layer; this is just a Go-side mirror.
+func IsTerminal(s string) bool {
+	return s == StateFailed || s == StateTerminated
+}
+
+// Step computes the next row state given the current row and the
+// backend it's running on. Returns the new row + an error if the
+// transition failed (caller decides whether to retry).
+//
+// Invariants:
+//   - If err != nil, the returned Row is the input row unchanged.
+//   - Step does not mutate the input row.
+//   - Step is idempotent: calling it twice on the same row is safe.
+//   - Step never holds a lock or touches the DB. Pure function.
+//   - For non-convergence states, Step returns a Row with
+//     ReconcileAfter set far in the future (see parkUntil).
+func Step(ctx context.Context, b Backend, row Row) (Row, error) {
+	switch row.LifecycleState {
+	case StatePending:
+		// Optimistic transition: just flip to creating. The next tick
+		// will call Create. We do this so the FE sees creating-state
+		// progress within one tick instead of waiting for Create's
+		// network latency on the first tick.
+		next := row
+		next.LifecycleState = StateCreating
+		next.Status = StateCreating
+		next.ReconcileAfter = time.Now() // claim immediately next tick
+		return next, nil
+
+	case StateCreating:
+		cfg, err := unmarshalConfig(row.Config)
+		if err != nil {
+			return row, fmt.Errorf("creating: parse config: %w", err)
+		}
+		// Ensure tenant + session ID flow through to the backend even
+		// if the persisted config didn't carry them (defensive — the
+		// FE handler should've set them).
+		if cfg.TenantID == "" {
+			cfg.TenantID = row.TenantID
+		}
+		if cfg.SessionID == "" {
+			cfg.SessionID = row.SessionID
+		}
+		inst, err := b.Create(ctx, row.ID, cfg)
+		if err != nil {
+			return row, fmt.Errorf("creating: backend.Create: %w", err)
+		}
+		next := row
+		next.LifecycleState = StateRunning
+		next.Status = StateRunning
+		if inst != nil {
+			next.ContainerID = nullable(inst.ContainerID)
+			next.AgentTarget = nullable(inst.Backend) // fcagent populates host:port here
+		}
+		// Park running rows; they're only re-evaluated on a
+		// desired_state change (which writes reconcile_after = NOW()).
+		next.ReconcileAfter = parkUntil(24 * time.Hour)
+		return next, nil
+
+	case StateRunning:
+		// Running is a quiescent state. The reconciler shouldn't be
+		// claiming it unless desired_state diverged. If we got here:
+		switch row.DesiredState {
+		case DesireSleeping:
+			next := row
+			next.LifecycleState = StateStopping
+			next.Status = StateStopping
+			next.ReconcileAfter = time.Now()
+			return next, nil
+		case DesireTerminated:
+			next := row
+			next.LifecycleState = StateTerminating
+			next.Status = StateTerminating
+			next.ReconcileAfter = time.Now()
+			return next, nil
+		default:
+			// Already converged. Park far in the future. Idle policy
+			// (a separate component) decides if/when to bump
+			// desired_state to sleeping.
+			return parkRow(row, 24*time.Hour), nil
+		}
+
+	case StateStopping:
+		if err := b.Destroy(ctx, row.ID); err != nil {
+			return row, fmt.Errorf("stopping: backend.Destroy: %w", err)
+		}
+		next := row
+		next.LifecycleState = StateSleeping
+		next.Status = "stopped"
+		next.ContainerID = sqlNullStringEmpty()
+		next.ReconcileAfter = parkUntil(24 * time.Hour)
+		return next, nil
+
+	case StateSleeping:
+		switch row.DesiredState {
+		case DesireRunning:
+			next := row
+			next.LifecycleState = StateReviving
+			next.Status = StateReviving
+			next.ReconcileAfter = time.Now()
+			return next, nil
+		case DesireTerminated:
+			next := row
+			next.LifecycleState = StateTerminating
+			next.Status = StateTerminating
+			next.ReconcileAfter = time.Now()
+			return next, nil
+		default:
+			return parkRow(row, 24*time.Hour), nil
+		}
+
+	case StateReviving:
+		cfg, err := unmarshalConfig(row.Config)
+		if err != nil {
+			return row, fmt.Errorf("reviving: parse config: %w", err)
+		}
+		if cfg.TenantID == "" {
+			cfg.TenantID = row.TenantID
+		}
+		if cfg.SessionID == "" {
+			cfg.SessionID = row.SessionID
+		}
+		inst, err := b.Create(ctx, row.ID, cfg)
+		if err != nil {
+			return row, fmt.Errorf("reviving: backend.Create: %w", err)
+		}
+		next := row
+		next.LifecycleState = StateRunning
+		next.Status = StateRunning
+		if inst != nil {
+			next.ContainerID = nullable(inst.ContainerID)
+			next.AgentTarget = nullable(inst.Backend)
+		}
+		next.ReconcileAfter = parkUntil(24 * time.Hour)
+		return next, nil
+
+	case StateTerminating:
+		if err := b.Destroy(ctx, row.ID); err != nil {
+			// fcagent returns NotFound when the VM was already gone —
+			// treat that as success so re-runs of Terminate don't loop.
+			// All other errors retry via the convergence-state path.
+			if !isNotFoundErr(err) {
+				return row, fmt.Errorf("terminating: backend.Destroy: %w", err)
+			}
+		}
+		next := row
+		next.LifecycleState = StateTerminated
+		next.Status = StateTerminated
+		next.ContainerID = sqlNullStringEmpty()
+		next.ReconcileAfter = parkUntil(365 * 24 * time.Hour)
+		return next, nil
+
+	case StateFailed, StateTerminated:
+		// Terminal. Reconciler should not have picked this up; the
+		// partial index excludes these states. Park indefinitely as a
+		// safety net so a misbehaving claim doesn't loop.
+		return parkRow(row, 365*24*time.Hour), nil
+	}
+
+	return row, fmt.Errorf("step: unknown lifecycle state %q", row.LifecycleState)
+}
+
+// parkUntil returns a far-future timestamp for non-convergence rows.
+// 24h is large enough that the reconciler won't waste cycles on
+// converged rows, but small enough that a row whose reconcile_after
+// somehow gets stuck won't be silently abandoned for years.
+func parkUntil(d time.Duration) time.Time {
+	return time.Now().Add(d)
+}
+
+// parkRow returns the input row with reconcile_after pushed out. Used
+// for non-convergence states where Step is a no-op.
+func parkRow(row Row, d time.Duration) Row {
+	next := row
+	next.ReconcileAfter = parkUntil(d)
+	return next
+}
+
+// unmarshalConfig parses the JSON config blob stored on the row.
+// Returns a zero-value config (not an error) when the blob is empty
+// — older rows from before the migration may have empty config.
+func unmarshalConfig(raw []byte) (sandbox.InstanceConfig, error) {
+	var cfg sandbox.InstanceConfig
+	if len(raw) == 0 {
+		return cfg, nil
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+// nullable wraps a string in sql.NullString, treating empty as NULL.
+func nullable(s string) sql.NullString {
+	if s == "" {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: s, Valid: true}
+}
+
+func sqlNullStringEmpty() sql.NullString {
+	return sql.NullString{}
+}
+
+// isNotFoundErr is the local heuristic for "the backend doesn't have
+// this sandbox anymore." fcagent returns gRPC NotFound; the firecracker
+// backend returns a fmt.Errorf with "VM not found" in the message.
+// We deliberately don't import the gRPC code constants here so step()
+// stays free of network-layer deps.
+func isNotFoundErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return containsAny(msg, []string{
+		"not found",
+		"NotFound",
+		"code = NotFound",
+	})
+}
+
+func containsAny(s string, needles []string) bool {
+	for _, n := range needles {
+		for i := 0; i+len(n) <= len(s); i++ {
+			if s[i:i+len(n)] == n {
+				return true
+			}
+		}
+	}
+	return false
+}
