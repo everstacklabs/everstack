@@ -8,25 +8,42 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
 
 // StopSandbox stops a running sandbox, preserving its trooper snapshot for revival.
+//
+// When the lifecycle reconciler is wired (LifecycleRepoEnabled), this is a
+// 5ms write of desired_state='sleeping' on the row; the reconciler picks
+// it up on the next 200ms tick and drives the actual transition. Otherwise
+// falls through to the legacy sync sandboxMgr.StopSandbox path.
 func (s *Server) StopSandbox(ctx context.Context, req *connect.Request[agentspb.StopSandboxRequest]) (*connect.Response[agentspb.StopSandboxResponse], error) {
-	if s.sandboxMgr == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
-	}
-
 	sandboxID := req.Msg.SandboxId
 	if sandboxID == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
 	}
 
+	if s.LifecycleRepoEnabled() {
+		if err := s.lifecycleRepo.SetDesiredState(ctx, sandboxID, sandboxlc.DesireSleeping); err != nil {
+			if errors.Is(err, sandboxlc.ErrNotFound) {
+				return nil, connect.NewError(connect.CodeNotFound, err)
+			}
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		return connect.NewResponse(&agentspb.StopSandboxResponse{
+			Success: true,
+			Message: "Sandbox stop requested (reconciler will converge)",
+		}), nil
+	}
+
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
+	}
 	if err := s.sandboxMgr.StopSandbox(ctx, sandboxID); err != nil {
 		return nil, mapLifecycleError(err)
 	}
-
 	return connect.NewResponse(&agentspb.StopSandboxResponse{
 		Success: true,
 		Message: "Sandbox stopped",
@@ -34,21 +51,49 @@ func (s *Server) StopSandbox(ctx context.Context, req *connect.Request[agentspb.
 }
 
 // ReviveSandbox restores a stopped sandbox from its trooper snapshot.
+//
+// Reconciler path: write desired_state='running'; the reconciler converges
+// from sleeping → reviving → running. Returns the current row state so the
+// FE has a stable identity to render; status will progress via SSE / poll.
 func (s *Server) ReviveSandbox(ctx context.Context, req *connect.Request[agentspb.ReviveSandboxRequest]) (*connect.Response[agentspb.ReviveSandboxResponse], error) {
-	if s.sandboxMgr == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
-	}
-
 	sandboxID := req.Msg.SandboxId
 	if sandboxID == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
 	}
 
+	if s.LifecycleRepoEnabled() {
+		if err := s.lifecycleRepo.SetDesiredState(ctx, sandboxID, sandboxlc.DesireRunning); err != nil {
+			if errors.Is(err, sandboxlc.ErrNotFound) {
+				return nil, connect.NewError(connect.CodeNotFound, err)
+			}
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		// Read back the row so the response carries the latest state.
+		row, err := s.lifecycleRepo.GetByID(ctx, sandboxID)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		return connect.NewResponse(&agentspb.ReviveSandboxResponse{
+			Instance: &agentspb.SandboxInstance{
+				Id:             row.ID,
+				Backend:        row.Backend,
+				ContainerId:    row.ContainerID.String,
+				Image:          row.Image,
+				Status:         agentspb.SandboxStatus_SANDBOX_STATUS_PENDING,
+				CreatedAt:      timestamppb.New(row.CreatedAt),
+				Name:           row.Name,
+				LifecycleState: row.LifecycleState,
+			},
+		}), nil
+	}
+
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
+	}
 	inst, err := s.sandboxMgr.ReviveSandbox(ctx, sandboxID)
 	if err != nil {
 		return nil, mapLifecycleError(err)
 	}
-
 	pbInst := &agentspb.SandboxInstance{
 		Id:             inst.ID,
 		Backend:        inst.Backend,
@@ -60,27 +105,42 @@ func (s *Server) ReviveSandbox(ctx context.Context, req *connect.Request[agentsp
 		Name:           inst.Name,
 		LifecycleState: inst.LifecycleState,
 	}
-
 	return connect.NewResponse(&agentspb.ReviveSandboxResponse{
 		Instance: pbInst,
 	}), nil
 }
 
 // TerminateSandbox permanently destroys a sandbox (non-revivable).
+//
+// Reconciler path: write desired_state='terminated'; reconciler converges
+// through terminating → terminated. The actual VM teardown runs in the
+// reconciler tick, not in this RPC, so terminating a wedged VM no longer
+// hangs the request.
 func (s *Server) TerminateSandbox(ctx context.Context, req *connect.Request[agentspb.TerminateSandboxRequest]) (*connect.Response[agentspb.TerminateSandboxResponse], error) {
-	if s.sandboxMgr == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
-	}
-
 	sandboxID := req.Msg.SandboxId
 	if sandboxID == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
 	}
 
+	if s.LifecycleRepoEnabled() {
+		if err := s.lifecycleRepo.SetDesiredState(ctx, sandboxID, sandboxlc.DesireTerminated); err != nil {
+			if errors.Is(err, sandboxlc.ErrNotFound) {
+				return nil, connect.NewError(connect.CodeNotFound, err)
+			}
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		return connect.NewResponse(&agentspb.TerminateSandboxResponse{
+			Success: true,
+			Message: "Sandbox terminate requested (reconciler will converge)",
+		}), nil
+	}
+
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
+	}
 	if err := s.sandboxMgr.TerminateSandbox(ctx, sandboxID); err != nil {
 		return nil, mapLifecycleError(err)
 	}
-
 	return connect.NewResponse(&agentspb.TerminateSandboxResponse{
 		Success: true,
 		Message: "Sandbox terminated",

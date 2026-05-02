@@ -23,6 +23,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
+	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -4110,6 +4111,15 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 
+	// Reconciler path: pure SELECT, no merge with in-memory state.
+	// The DB is the source of truth for lifecycle. State changes flow
+	// from the reconciler tick → UPDATE → NOTIFY → SSE; this list
+	// query is just for the FE's initial paint and the safety-net
+	// 30s refresh.
+	if s.LifecycleRepoEnabled() {
+		return s.listSandboxInstancesViaRepo(ctx, tenantID, req.Msg)
+	}
+
 	// Return live in-memory instances from the sandbox manager
 	var protoInstances []*agentspb.SandboxInstance
 	if s.sandboxMgr != nil {
@@ -4227,6 +4237,73 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 		Instances: protoInstances,
 		Total:     int32(len(protoInstances)),
 	}), nil
+}
+
+// listSandboxInstancesViaRepo serves ListSandboxInstances from the
+// lifecycle repository — pure SELECT, no in-memory merge, no sweepers.
+// The reconciler keeps the DB row in sync with backend state; this
+// query just reads what's there.
+func (s *Server) listSandboxInstancesViaRepo(
+	ctx context.Context,
+	tenantID string,
+	msg *agentspb.ListSandboxInstancesRequest,
+) (*connect.Response[agentspb.ListSandboxInstancesResponse], error) {
+	limit := int(msg.GetLimit())
+	offset := int(msg.GetOffset())
+	rows, total, err := s.lifecycleRepo.ListByTenant(ctx, tenantID, limit, offset)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	protoInstances := make([]*agentspb.SandboxInstance, 0, len(rows))
+	for i := range rows {
+		protoInstances = append(protoInstances, lifecycleRowToProto(&rows[i]))
+	}
+	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{
+		Instances: protoInstances,
+		Total:     int32(total),
+	}), nil
+}
+
+// lifecycleRowToProto maps a sandboxlc.Row to the protobuf wire type.
+// Mirror sandboxInstanceReadModelToProto's field selection so the FE
+// sees identical responses regardless of which path served the read.
+func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
+	pb := &agentspb.SandboxInstance{
+		Id:             row.ID,
+		SessionId:      row.SessionID,
+		TenantId:       row.TenantID,
+		Backend:        row.Backend,
+		ContainerId:    row.ContainerID.String,
+		Image:          row.Image,
+		Status:         sandboxStatusFromString(row.Status),
+		CreatedAt:      timestamppb.New(row.CreatedAt),
+		Name:           row.Name,
+		LifecycleState: row.LifecycleState,
+	}
+	if row.AgentID.Valid {
+		pb.AgentId = row.AgentID.String
+	}
+	return pb
+}
+
+func sandboxStatusFromString(s string) agentspb.SandboxStatus {
+	switch s {
+	case "pending", "creating":
+		return agentspb.SandboxStatus_SANDBOX_STATUS_PENDING
+	case "running":
+		return agentspb.SandboxStatus_SANDBOX_STATUS_RUNNING
+	case "stopped", "sleeping":
+		return agentspb.SandboxStatus_SANDBOX_STATUS_STOPPED
+	case "failed":
+		return agentspb.SandboxStatus_SANDBOX_STATUS_FAILED
+	case "terminated":
+		// Proto has no STATUS_TERMINATED; FE treats this as STOPPED
+		// for visualization, the lifecycle_state field carries the
+		// canonical "terminated" string for filters that need it.
+		return agentspb.SandboxStatus_SANDBOX_STATUS_STOPPED
+	}
+	return agentspb.SandboxStatus_SANDBOX_STATUS_UNSPECIFIED
 }
 
 func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[agentspb.GetSandboxInstanceRequest]) (*connect.Response[agentspb.GetSandboxInstanceResponse], error) {
