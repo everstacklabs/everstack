@@ -110,6 +110,11 @@ type Server struct {
 	// they fall through to the legacy sync path against sandboxMgr.
 	// See docs/design/sandbox-reconciler.md.
 	lifecycleRepo *sandboxlc.Repository
+
+	// EventBus fan-out for the SSE endpoint. Wired at startup when
+	// EVS_SANDBOX_RECONCILER_ENABLED is on. Powers the per-tenant
+	// /v1/sandboxes/events stream; nil disables the endpoint.
+	eventBus *sandboxlc.EventBus
 }
 
 // GrpcServer wraps Server for classic gRPC compatibility.

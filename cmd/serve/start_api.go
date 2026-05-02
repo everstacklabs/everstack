@@ -561,6 +561,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
+	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
+	// events stream above. Wired only when the reconciler flag is on.
+	var sandboxLifecycleEventsHandler http.Handler
 	var sandboxCommandHandler, sandboxExecuteCodeHandler, sandboxMetricsWatchHandler http.Handler
 	var sandboxPingHandler, sandboxCommandInterruptHandler, sandboxCommandStatusHandler, sandboxCommandLogsHandler http.Handler
 	var sandboxCreateCodeCtxHandler, sandboxListCodeCtxHandler, sandboxGetCodeCtxHandler, sandboxDeleteCodeCtxHandler, sandboxDeleteCodeCtxByLangHandler http.Handler
@@ -604,6 +607,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	})
+	// Tenant-wide lifecycle SSE — replaces 1.5–5s polling on the
+	// admin sandboxes page with NOTIFY-driven push updates.
+	router.HandleFunc("/v1/sandboxes/events", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxLifecycleEventsHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			http.Error(w, `{"error":"sandbox lifecycle events not configured"}`, http.StatusServiceUnavailable)
+		}
+	}).Methods("GET")
 	router.HandleFunc("/v1/sandbox/{session_id}/files/search", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxFileSearchHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -1358,7 +1370,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			cliServer.SetSandboxManager(sandboxMgr)
 		}
 
-		// Sandbox lifecycle reconciler — phase 1.
+		// Sandbox lifecycle reconciler — phase 1 + phase 2.
 		// Flag-gated by EVS_SANDBOX_RECONCILER_ENABLED. When enabled,
 		// CreateSandbox writes a pending row and returns in <50ms; a
 		// leader-elected loop in this gateway pod converges the row
@@ -1376,6 +1388,22 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}()
 			log.Printf("[sandbox] reconciler enabled (leader_id=%s, tick=%s)",
 				rec.LeaderID, rec.Interval)
+
+			// Phase 2: LISTEN/NOTIFY → SSE bridge. One PG LISTEN per
+			// gateway pod, fanned out to per-tenant SSE subscribers via
+			// /v1/sandboxes/events. Replaces the FE's 1.5–5s polling.
+			if pgDSN := postgresDSNForListener(config); pgDSN != "" {
+				bus := sandboxlc.NewEventBus(pgDSN)
+				agentsServer.SetEventBus(bus)
+				go func() {
+					if err := bus.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+						logger.WithError(err).Error("sandbox_eventbus: stopped with error")
+					}
+				}()
+				log.Printf("[sandbox] event bus enabled (LISTEN sandbox_events)")
+			} else {
+				log.Printf("[sandbox] event bus skipped: no postgres DSN available for LISTEN")
+			}
 		}
 
 		// Wire trooper manager for trooper provisioning/lifecycle
@@ -1428,6 +1456,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Wire sandbox HTTP handlers (pre-registered on router before /v1 middleware chain)
 		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
 		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
+		sandboxLifecycleEventsHandler = http.HandlerFunc(agentsServer.HandleSandboxEvents)
 		sandboxLogsHandler = http.HandlerFunc(agentsServer.HandleSandboxLogsHTTP)
 		sandboxStatsHandler = http.HandlerFunc(agentsServer.HandleSandboxStatsHTTP)
 		sandboxEventsHandler = http.HandlerFunc(agentsServer.HandleSandboxEventsHTTP)
@@ -2444,6 +2473,20 @@ func getEnvOrDefault(key, defaultVal string) string {
 func reconcilerEnabled() bool {
 	v := strings.TrimSpace(strings.ToLower(os.Getenv("EVS_SANDBOX_RECONCILER_ENABLED")))
 	return v == "1" || v == "true" || v == "yes" || v == "on"
+}
+
+// postgresDSNForListener returns the connection string for the
+// sandbox EventBus's LISTEN connection. Prefers the validated config
+// value, falls back to the env var (matching how the rest of the
+// gateway resolves Postgres). Returns empty when neither is set —
+// the SSE feature stays off in that case.
+func postgresDSNForListener(config *validator.Config) string {
+	if config != nil {
+		if dsn := strings.TrimSpace(config.Database.Postgres.DSN); dsn != "" {
+			return dsn
+		}
+	}
+	return strings.TrimSpace(os.Getenv("EVS_POSTGRES_DSN"))
 }
 
 // getEnvIntOrDefault returns a parsed int env var value or the default.
