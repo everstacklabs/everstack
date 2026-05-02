@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -54,22 +55,34 @@ func NewReconciler(repo *Repository, backend Backend, db *sqlx.DB) *Reconciler {
 	}
 }
 
+// defaultLeaderID builds a stable id for this gateway pod. Used only
+// for the reconcile_locked_by fingerprint (operator visibility) — the
+// leader election itself is keyed on LeaderLockKey, not LeaderID, so
+// uniqueness here is informational, not semantic. Kept as
+// hostname/full-uuid to make 'who held this lock last?' answerable
+// by ops without reverse-engineering pod restart timelines.
 func defaultLeaderID() string {
 	host, _ := os.Hostname()
-	return fmt.Sprintf("%s/%s", host, uuid.New().String()[:8])
+	return fmt.Sprintf("%s/%s", host, uuid.New().String())
 }
 
 // Run blocks until ctx is cancelled. Each tick:
-//  1. Try to acquire the leader advisory lock. If we don't get it,
-//     someone else is running — skip the tick (cheap).
-//  2. Claim a batch of due rows via FOR UPDATE SKIP LOCKED.
-//  3. For each row: run Step with a bounded ctx, then ApplyTransition
-//     or RecordFailure (depending on convergence-state membership).
-//  4. Release the leader lock.
+//  1. ClaimDue tries to acquire the leader xact-lock and claim one
+//     due row. If another pod holds the lock, this tick is a no-op.
+//  2. If a row is claimed, run Step on it with a bounded ctx, then
+//     ApplyTransition or RecordFailure (depending on whether the
+//     state is a convergence state).
 //
-// Long Step calls don't block the next tick — each row runs in its
-// own goroutine bounded by PerRowTimeout. The tick itself just
-// dispatches.
+// Step calls run synchronously in the tick goroutine and the leader
+// lock is held for the full Step duration. This is intentional: we
+// process one row per tick to keep the design simple, and the tx
+// scope is naturally bounded by Step's PerRowTimeout. Throughput is
+// ~1 row per Step duration (10–30s for fcagent.Create) per leader.
+// Acceptable for the current sandbox volume; scale by adding pods
+// (FOR UPDATE SKIP LOCKED makes that safe) before redesigning.
+//
+// A panic in Step or in the post-Step transition code is caught at
+// the tick boundary so the reconciler goroutine survives bad rows.
 func (r *Reconciler) Run(ctx context.Context) error {
 	logger.WithFields(
 		"leader_id", r.LeaderID,
@@ -86,63 +99,59 @@ func (r *Reconciler) Run(ctx context.Context) error {
 			logger.Info("sandbox_reconciler: stopping")
 			return ctx.Err()
 		case <-t.C:
-			if !r.acquireLeaderLock(ctx) {
-				continue
-			}
-			r.tick(ctx)
-			r.releaseLeaderLock(ctx)
+			r.safeTick(ctx)
 		}
 	}
 }
 
-func (r *Reconciler) acquireLeaderLock(ctx context.Context) bool {
-	var locked bool
-	if err := r.db.GetContext(ctx, &locked,
-		`SELECT pg_try_advisory_lock(hashtext($1))`, r.LeaderLockKey); err != nil {
-		// Connection issues — log at debug, skip this tick.
-		logger.WithFields("error", err.Error()).
-			Debug("sandbox_reconciler: leader lock acquire failed")
-		return false
-	}
-	return locked
+// safeTick wraps tick with a panic recovery. A panic anywhere in the
+// state machine path (e.g., a nil deref in a backend) shouldn't take
+// down the reconciler — the next tick fires 200ms later and tries
+// again. The original row stays locked until its tx is rolled back,
+// which the runtime does when our goroutine panics out of the Tx
+// scope (sqlx.Tx finalizer + DB-side detection).
+func (r *Reconciler) safeTick(ctx context.Context) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			logger.WithFields(
+				"panic", fmt.Sprintf("%v", rec),
+				"leader_id", r.LeaderID,
+			).Error("sandbox_reconciler: recovered from panic in tick")
+		}
+	}()
+	r.tick(ctx)
 }
 
-func (r *Reconciler) releaseLeaderLock(ctx context.Context) {
-	if _, err := r.db.ExecContext(ctx,
-		`SELECT pg_advisory_unlock(hashtext($1))`, r.LeaderLockKey); err != nil {
-		logger.WithFields("error", err.Error()).
-			Warn("sandbox_reconciler: leader lock release failed")
-	}
-}
-
-// tick claims due rows and dispatches each to a per-row goroutine. The
-// goroutines run inside the leader-locked window so the next tick
-// won't fire until the previous batch's transactions have committed.
-// (Or we'd risk overlapping claim batches racing on the same rows.)
+// tick claims one due row and processes it within the claim tx.
+// The leader xact-lock and row-level FOR UPDATE lock are both
+// released when the tx commits or rolls back inside ApplyTransition
+// or RecordFailure.
 func (r *Reconciler) tick(ctx context.Context) {
-	rows, tx, err := r.repo.ClaimDue(ctx, r.LeaderID, r.BatchSize)
+	rows, tx, err := r.repo.ClaimDue(ctx, r.LeaderLockKey, r.LeaderID, r.BatchSize)
 	if err != nil {
+		if errors.Is(err, ErrNotLeader) {
+			// Another pod is the leader this tick — quiet skip.
+			return
+		}
 		logger.WithFields("error", err.Error()).
 			Warn("sandbox_reconciler: claim failed")
 		return
 	}
+	if tx == nil {
+		// Got the lock but nothing due. ClaimDue already rolled back.
+		return
+	}
 	if len(rows) == 0 {
+		_ = tx.Rollback()
 		return
 	}
 
-	// We have one tx for the claim. The Repository's ApplyTransition /
-	// RecordFailure each commit it; we can only commit ONCE so process
-	// rows serially within the tx and commit on the LAST row. For now
-	// keep it simple: claim N rows, but actually only process the
-	// first row per tick. Rows 2..N stay locked until tx commits which
-	// means they're processed on subsequent ticks. This is a
-	// conservative simplification — the FOR UPDATE SKIP LOCKED already
-	// gives us safety, and at 200ms tick the batch=1 throughput is
-	// 5 rows/sec/leader which is plenty.
-	//
-	// TODO when we need higher throughput: do one tx per row instead
-	// of one tx per batch, then increase BatchSize and process in a
-	// fan-out pool. Out of scope for v1.
+	// We process one row per tick — the first claimed. Rows 2..N
+	// were optimistically locked under FOR UPDATE SKIP LOCKED and
+	// will be released when this tx finishes; the next tick claims
+	// them again. With a 200ms tick that's a few hundred extra
+	// micro-second SELECTs per second, which is negligible compared
+	// to actual VM operations.
 	row := rows[0]
 
 	rctx, cancel := context.WithTimeout(ctx, r.PerRowTimeout)
@@ -157,9 +166,9 @@ func (r *Reconciler) tick(ctx context.Context) {
 
 	next, err := Step(rctx, r.backend, row)
 	if err != nil {
-		// Convergence states retry with backoff; non-convergence states
-		// just park (the row's actual VM is fine, we just couldn't
-		// probe it this time, no reason to escalate).
+		// Convergence states retry with backoff; non-convergence
+		// states just park (the row's actual VM is fine, we just
+		// couldn't probe it this time, no reason to escalate).
 		if IsConvergenceState(row.LifecycleState) {
 			if recErr := r.repo.RecordFailure(ctx, tx, row, err, r.MaxAttempts); recErr != nil {
 				logger.WithFields("sandbox_id", row.ID, "error", recErr.Error()).

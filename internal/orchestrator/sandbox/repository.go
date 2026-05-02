@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // Row is the reconciler's view of a sandbox row. Mirrors the columns
@@ -113,18 +114,50 @@ func (r *Repository) GetByID(ctx context.Context, id string) (Row, error) {
 	return row, nil
 }
 
-// ClaimDue returns up to `limit` rows whose reconcile_after has passed
-// and whose lifecycle_state is non-terminal. Rows are locked FOR UPDATE
-// SKIP LOCKED so concurrent reconcilers (we leader-elect, but this is
-// belt-and-suspenders) cannot double-claim.
+// ErrNotLeader is returned by ClaimDue when the leader advisory lock
+// can't be acquired this tick. Caller should skip the tick — another
+// pod's reconciler is currently running.
+var ErrNotLeader = errors.New("not the reconciler leader this tick")
+
+// ClaimDue acquires the leader advisory lock and returns up to `limit`
+// due rows in a single transaction. Rows are locked FOR UPDATE SKIP
+// LOCKED. The lock is released automatically when the tx commits or
+// rolls back (pg_try_advisory_xact_lock).
 //
-// The transaction is owned by the caller; the rows are locked until tx
-// is committed or rolled back. The caller MUST call ApplyTransition or
-// RecordFailure on the same tx for each claimed row, then Commit.
-func (r *Repository) ClaimDue(ctx context.Context, leaderID string, limit int) ([]Row, *sqlx.Tx, error) {
+// The transaction is owned by the caller; rows stay locked until tx
+// is committed or rolled back. The caller MUST call ApplyTransition,
+// RecordFailure, or RollbackClaim on the returned tx — leaving it
+// open will hold a connection AND the leader lock indefinitely.
+//
+// Returns:
+//
+//	(rows, tx, nil)         — got the lock, here are due rows
+//	(nil, nil, ErrNotLeader) — another pod has the lock; skip this tick
+//	(nil, nil, err)         — DB error; skip this tick, log
+//
+// Why pg_try_advisory_xact_lock instead of session-level lock: in a
+// connection pool, an acquire on conn1 with a release on conn2 fails
+// silently — the session lock is owned by conn1's session. Using the
+// xact-scoped variant ties the lock to this exact tx; commit/rollback
+// always releases on the same connection that acquired it.
+func (r *Repository) ClaimDue(ctx context.Context, leaderKey, leaderID string, limit int) ([]Row, *sqlx.Tx, error) {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("ClaimDue: begin: %w", err)
+	}
+
+	var locked bool
+	if err := tx.GetContext(ctx, &locked,
+		`SELECT pg_try_advisory_xact_lock(hashtext($1))`, leaderKey); err != nil {
+		_ = tx.Rollback()
+		return nil, nil, fmt.Errorf("ClaimDue: try lock: %w", err)
+	}
+	if !locked {
+		// Another pod's reconciler holds the lock for this tick. Roll
+		// back so we don't sit on an idle tx; caller skips and retries
+		// next tick.
+		_ = tx.Rollback()
+		return nil, nil, ErrNotLeader
 	}
 
 	const claimQ = selectColumns + `
@@ -141,13 +174,15 @@ func (r *Repository) ClaimDue(ctx context.Context, leaderID string, limit int) (
 	}
 
 	if len(rows) == 0 {
+		// Got the lock but nothing due. Roll back to release the lock
+		// + connection immediately so the next tick can run cleanly.
 		_ = tx.Rollback()
 		return nil, nil, nil
 	}
 
-	// Mark each claimed row as locked by us — defense in depth so an
-	// orphaned tx (driver disconnected, etc.) leaves a fingerprint ops
-	// can find via `WHERE reconcile_locked_at < NOW() - interval '5 min'`.
+	// Mark each claimed row as locked by us — useful for ops to find
+	// stale claims via 'WHERE reconcile_locked_at < NOW() - interval
+	// '5 min''.
 	const stampQ = `
 		UPDATE sandbox_instances
 		SET reconcile_locked_by = $1, reconcile_locked_at = NOW()
@@ -156,12 +191,23 @@ func (r *Repository) ClaimDue(ctx context.Context, leaderID string, limit int) (
 	for i := range rows {
 		ids[i] = rows[i].ID
 	}
-	if _, err := tx.ExecContext(ctx, stampQ, leaderID, pgArray(ids)); err != nil {
+	if _, err := tx.ExecContext(ctx, stampQ, leaderID, pq.Array(ids)); err != nil {
 		_ = tx.Rollback()
 		return nil, nil, fmt.Errorf("ClaimDue: stamp: %w", err)
 	}
 
 	return rows, tx, nil
+}
+
+// RollbackClaim aborts a claim tx without applying any transition.
+// Use when the reconciler decides not to act on the claimed rows
+// (e.g., backend unhealthy, ctx cancelled before Step). Releases
+// both the row locks and the leader advisory lock.
+func (r *Repository) RollbackClaim(tx *sqlx.Tx) error {
+	if tx == nil {
+		return nil
+	}
+	return tx.Rollback()
 }
 
 // ApplyTransition writes the new state inside the open tx and commits.
@@ -332,14 +378,50 @@ func (r *Repository) RecordFailure(
 }
 
 // SetDesiredState is the write API used by Stop / Revive / Terminate
-// RPCs. Updates desired_state and pulls reconcile_after to NOW() so the
-// next tick picks the row up immediately.
+// RPCs. Updates desired_state AND atomically advances lifecycle_state
+// from a quiescent state (running, sleeping) to the matching
+// transitional state.
+//
+// Why the atomic lifecycle_state advance: the reconciler's partial
+// index covers only pending/creating/stopping/reviving/terminating.
+// Running and sleeping rows are NEVER claimed by the reconciler.
+// Without bumping lifecycle_state here, calling Stop on a running row
+// would set desired_state='sleeping' but the row would stay in
+// lifecycle_state='running' forever and the user's action would
+// silently never apply.
+//
+// Mappings (current → next when desired diverges):
+//
+//	desired=sleeping   + current=running  → lifecycle=stopping
+//	desired=running    + current=sleeping → lifecycle=reviving
+//	desired=terminated + current in (running, sleeping) → lifecycle=terminating
+//
+// All other (current, desired) combinations leave lifecycle_state
+// unchanged: the reconciler is already converging it, OR the row is
+// already in the desired terminal state, OR the row is in a state
+// that user actions don't transition (failed, terminated).
+//
+// Idempotent: calling Stop twice on the same row is fine — the
+// second call's CASE doesn't match (current is 'stopping', not
+// 'running') so lifecycle_state stays put.
 func (r *Repository) SetDesiredState(ctx context.Context, id, desired string) error {
 	const q = `
 		UPDATE sandbox_instances
-		SET desired_state    = $2,
-		    reconcile_after  = NOW(),
-		    updated_at       = NOW()
+		SET desired_state = $2,
+		    lifecycle_state = CASE
+		        WHEN $2 = 'sleeping'   AND lifecycle_state = 'running'  THEN 'stopping'
+		        WHEN $2 = 'running'    AND lifecycle_state = 'sleeping' THEN 'reviving'
+		        WHEN $2 = 'terminated' AND lifecycle_state IN ('running', 'sleeping') THEN 'terminating'
+		        ELSE lifecycle_state
+		    END,
+		    status = CASE
+		        WHEN $2 = 'sleeping'   AND lifecycle_state = 'running'  THEN 'stopping'
+		        WHEN $2 = 'running'    AND lifecycle_state = 'sleeping' THEN 'reviving'
+		        WHEN $2 = 'terminated' AND lifecycle_state IN ('running', 'sleeping') THEN 'terminating'
+		        ELSE status
+		    END,
+		    reconcile_after = NOW(),
+		    updated_at = NOW()
 		WHERE id = $1`
 	res, err := r.db.ExecContext(ctx, q, id, desired)
 	if err != nil {
@@ -399,37 +481,8 @@ func nextBackoffAt(attempts int) time.Time {
 	return time.Now().Add(time.Duration(secs) * time.Second)
 }
 
-// pgArray adapts a Go []string into the lib/pq array type. Local
-// shim to avoid leaking the lib/pq dep into callers.
-func pgArray(s []string) interface{} {
-	return stringArray(s)
-}
-
-type stringArray []string
-
-func (s stringArray) Value() (any, error) {
-	if s == nil {
-		return nil, nil
-	}
-	// Postgres array literal: {"a","b","c"} with embedded quotes/backslashes escaped.
-	out := make([]byte, 0, len(s)*8+2)
-	out = append(out, '{')
-	for i, v := range s {
-		if i > 0 {
-			out = append(out, ',')
-		}
-		out = append(out, '"')
-		for _, r := range v {
-			if r == '"' || r == '\\' {
-				out = append(out, '\\')
-			}
-			out = append(out, []byte(string(r))...)
-		}
-		out = append(out, '"')
-	}
-	out = append(out, '}')
-	return string(out), nil
-}
+// (pq.Array is used directly in ClaimDue's stampQ now — the local
+// shim was reinventing what lib/pq already does correctly.)
 
 // selectColumns is the canonical projection for Row scans. Kept as a
 // const so every read query stays in lockstep with the struct.
