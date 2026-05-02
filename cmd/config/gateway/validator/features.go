@@ -422,6 +422,7 @@ type SandboxFeaturesConfig struct {
 	DNSServers              []string `mapstructure:"dns_servers"`
 	DefaultKeepWarmIdleSecs int      `mapstructure:"default_keep_warm_idle_seconds"`
 	MaxConcurrentCreates    int      `mapstructure:"max_concurrent_creates"`
+	MaxSandboxes            int      `mapstructure:"max_sandboxes"`
 }
 
 // SandboxPricingConfig defines compute pricing rates used for sandbox cost estimates/metering.
