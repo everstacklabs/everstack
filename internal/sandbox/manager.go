@@ -534,6 +534,67 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		delete(m.instancesBySandbox, inst.ID)
 	}
 
+	// Pod-restart fallback (issue #6): the in-memory caches above are
+	// empty for any trooper this gateway pod didn't directly create.
+	// Look the canonical wks_<agentID> row up in DB before falling
+	// through to creation — otherwise every gateway restart would
+	// duplicate every trooper. The actual VM lives on fcagent and
+	// outlives the gateway pod; we just need to re-adopt it here.
+	if m.db != nil {
+		if dbInst := m.lookupTrooperByAgentIDFromDB(ctx, agentID); dbInst != nil {
+			// Found a row. If it's running and the backend confirms
+			// the VM is alive, adopt it. If it's in a non-terminal
+			// non-running state (sleeping, etc.), drop the lock and
+			// trigger a revive — same path as a Phase 1 stale hit.
+			if dbInst.LifecycleState == LifecycleRunning || dbInst.Status == StatusRunning {
+				if _, err := m.backend.Status(ctx, dbInst.ID); err == nil {
+					m.instances[sessionID] = dbInst
+					m.instancesBySandbox[dbInst.ID] = dbInst
+					m.troopers[agentID] = dbInst
+					m.mu.Unlock()
+					m.touchLastUsed(sessionID)
+					logger.WithFields(
+						"sandbox_id", dbInst.ID,
+						"agent_id", agentID,
+						"session_id", sessionID,
+					).Info("sandbox_manager: adopted existing trooper from DB after gateway restart")
+					return dbInst, nil
+				}
+				// Backend says VM is gone — fall through to recreate.
+				logger.WithFields(
+					"sandbox_id", dbInst.ID,
+					"agent_id", agentID,
+				).Warn("sandbox_manager: DB has running trooper but backend doesn't; will recreate")
+			} else if dbInst.LifecycleState == LifecycleStopped || dbInst.LifecycleState == "sleeping" {
+				sandboxIDFromDB := dbInst.ID
+				m.mu.Unlock()
+				if config.BrowserSidecar != nil {
+					_ = m.PatchInstanceConfig(ctx, sandboxIDFromDB, func(cfg *InstanceConfig) {
+						cfg.BrowserSidecar = config.BrowserSidecar
+					})
+				}
+				if revived, reviveErr := m.ReviveSandbox(ctx, sandboxIDFromDB); reviveErr == nil {
+					m.mu.Lock()
+					m.instances[sessionID] = revived
+					m.instancesBySandbox[revived.ID] = revived
+					m.troopers[agentID] = revived
+					m.mu.Unlock()
+					logger.WithFields(
+						"sandbox_id", revived.ID,
+						"agent_id", agentID,
+					).Info("sandbox_manager: revived existing trooper from DB after gateway restart")
+					return revived, nil
+				}
+				// Revive failed — fall through to recreate. Re-acquire lock.
+				m.mu.Lock()
+			}
+			// dbInst is terminated/failed or revive fell through; let
+			// the creation path below handle it. (Terminated rows have
+			// the same canonical ID, so the placeholder INSERT below
+			// will hit ON CONFLICT and re-use the slot.)
+		}
+	}
+
 	// Check trooper limit for this tenant
 	if err := m.checkTrooperLimit(ctx, tenantID); err != nil {
 		m.mu.Unlock()
@@ -2251,6 +2312,63 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 // was created before the current gateway pod existed.
 func (m *SandboxManager) LookupInstanceBySession(ctx context.Context, sessionID string) (*Instance, error) {
 	return m.lookupInstanceBySessionFromDB(ctx, sessionID)
+}
+
+// lookupTrooperByAgentIDFromDB returns the canonical persistent trooper
+// row for an agent (sandbox id `wks_<agentID>`) when one exists in DB.
+// Returns nil for missing rows or terminal-state rows; the caller then
+// proceeds with fresh creation. Used by GetOrCreateTrooper's pod-
+// restart fallback to avoid duplicating troopers (issue #6).
+func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agentID string) *Instance {
+	if m.db == nil || agentID == "" {
+		return nil
+	}
+	canonicalID := "wks_" + agentID
+	var row struct {
+		ID             string         `db:"id"`
+		ContainerID    sql.NullString `db:"container_id"`
+		Backend        string         `db:"backend"`
+		Status         string         `db:"status"`
+		LifecycleState sql.NullString `db:"lifecycle_state"`
+		Name           string         `db:"name"`
+		AgentID        sql.NullString `db:"agent_id"`
+		Persistent     sql.NullBool   `db:"persistent"`
+		Config         []byte         `db:"config"`
+		Image          string         `db:"image"`
+	}
+	const q = `
+		SELECT id, container_id, backend, status, lifecycle_state, name,
+		       agent_id, persistent, config, image
+		FROM sandbox_instances
+		WHERE id = $1
+		  AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
+		LIMIT 1`
+	queryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := m.db.GetContext(queryCtx, &row, q, canonicalID); err != nil {
+		return nil
+	}
+	var cfg InstanceConfig
+	if len(row.Config) > 0 {
+		_ = json.Unmarshal(row.Config, &cfg)
+	}
+	if cfg.Image == "" {
+		cfg.Image = row.Image
+	}
+	if cfg.AgentID == "" {
+		cfg.AgentID = agentID
+	}
+	return &Instance{
+		ID:             row.ID,
+		ContainerID:    row.ContainerID.String,
+		Backend:        row.Backend,
+		Status:         Status(row.Status),
+		LifecycleState: row.LifecycleState.String,
+		Config:         cfg,
+		Name:           row.Name,
+		AgentID:        row.AgentID.String,
+		Persistent:     row.Persistent.Bool,
+	}
 }
 
 // LookupInstanceByIDFromDB is the exported wrapper that reconstructs an
