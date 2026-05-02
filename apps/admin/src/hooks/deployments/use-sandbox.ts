@@ -100,9 +100,24 @@ export function useSandboxInstances(opts?: {
   offset?: number
 }): UseQueryResult<{ instances: SandboxInstance[]; total: number }, Error> {
   const orgId = useOrganizationId()
+  const queryClient = useQueryClient()
   const status = opts?.status
   const limit = opts?.limit
   const offset = opts?.offset
+
+  // SSE subscription for tenant-wide lifecycle events. The gateway's
+  // /v1/sandboxes/events endpoint is wired only when the reconciler is
+  // active (EVS_SANDBOX_RECONCILER_ENABLED). We probe it: if it's
+  // available, polling drops to a 30s safety-net; if it returns 503
+  // we fall back to the legacy 1.5–5s interval. See
+  // docs/design/sandbox-reconciler.md.
+  const sseAvailable = useSandboxLifecycleEventsStream(orgId, queryClient, [
+    ...SANDBOX_INSTANCES_KEY,
+    orgId,
+    status ?? null,
+    limit ?? null,
+    offset ?? null,
+  ])
 
   return useQuery({
     queryKey: [
@@ -114,6 +129,12 @@ export function useSandboxInstances(opts?: {
     ],
     queryFn: () => listSandboxInstances(orgId, opts),
     refetchInterval: (query) => {
+      // SSE active → reduce polling to a 30s safety-net so a missed
+      // event (slow consumer drop, brief disconnect) reconverges.
+      if (sseAvailable) {
+        return 30000
+      }
+      // Legacy fallback when SSE isn't available.
       const data = query.state.data as
         | { instances: SandboxInstance[] }
         | undefined
@@ -123,6 +144,111 @@ export function useSandboxInstances(opts?: {
       return hasPending ? 1500 : 5000
     },
   })
+}
+
+// useSandboxLifecycleEventsStream subscribes to /v1/sandboxes/events
+// (Server-Sent Events) for the active tenant and applies incoming
+// lifecycle changes to the cached useSandboxInstances data. Returns
+// true when the stream is connected and confirmed live (received the
+// 'ready' event); false until then or when the endpoint isn't available.
+//
+// On a 503 the EventSource silently retries — for the reconciler-off
+// case we want to NOT retry forever, so we close after the first error
+// and let the caller fall back to polling.
+function useSandboxLifecycleEventsStream(
+  orgId: string,
+  queryClient: ReturnType<typeof useQueryClient>,
+  cacheKey: readonly unknown[],
+): boolean {
+  const [available, setAvailable] = useState(false)
+  const cacheKeyRef = useRef(cacheKey)
+  cacheKeyRef.current = cacheKey
+
+  useEffect(() => {
+    if (!orgId) return
+
+    const baseUrl = getApiBaseUrl()
+    const url = `${baseUrl}/v1/sandboxes/events`
+    let closedByError = false
+    const es = new EventSource(url, { withCredentials: true })
+
+    es.addEventListener('ready', () => {
+      setAvailable(true)
+    })
+
+    es.addEventListener('lifecycle', (raw) => {
+      const e = raw as MessageEvent<string>
+      try {
+        const evt = JSON.parse(e.data) as {
+          id: string
+          tenant_id: string
+          session_id: string
+          lifecycle_state: string
+          status: string
+          updated_at: number
+        }
+        applyLifecycleEventToCache(queryClient, cacheKeyRef.current, evt)
+      } catch {
+        // Malformed payload — ignore; the safety-net poll catches drift.
+      }
+    })
+
+    es.onerror = () => {
+      // Single-shot probe: if the stream errors before becoming ready,
+      // the endpoint is probably unconfigured (reconciler off → 503).
+      // Close and stop retrying so polling takes over.
+      if (!closedByError) {
+        closedByError = true
+        es.close()
+        setAvailable(false)
+      }
+    }
+
+    return () => {
+      es.close()
+      setAvailable(false)
+    }
+  }, [orgId, queryClient])
+
+  return available
+}
+
+// applyLifecycleEventToCache patches the cached query data with a
+// single lifecycle change. If the sandbox is unknown to the cache it's
+// inserted at the top; if known, its lifecycle_state and status are
+// updated in place. Terminal-state rows stay in the list — the user
+// can dismiss them manually or filter via the FE.
+function applyLifecycleEventToCache(
+  queryClient: ReturnType<typeof useQueryClient>,
+  cacheKey: readonly unknown[],
+  evt: {
+    id: string
+    session_id: string
+    lifecycle_state: string
+    status: string
+  },
+) {
+  queryClient.setQueryData(
+    [...cacheKey],
+    (prev: { instances: SandboxInstance[]; total: number } | undefined) => {
+      if (!prev) return prev
+      const idx = prev.instances.findIndex((i) => i.id === evt.id)
+      if (idx === -1) {
+        // Not in the cached list. Trigger a one-shot refetch to pull
+        // the new row (with full config / image / etc) from the server.
+        // Avoids guessing fields the SSE event doesn't carry.
+        queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
+        return prev
+      }
+      const next = [...prev.instances]
+      next[idx] = {
+        ...next[idx],
+        lifecycleState: evt.lifecycle_state,
+        status: evt.status,
+      }
+      return { ...prev, instances: next }
+    },
+  )
 }
 
 export function useSandboxExecutions(
