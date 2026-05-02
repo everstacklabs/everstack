@@ -253,6 +253,35 @@ func TestStep_UnknownStateReturnsError(t *testing.T) {
 	}
 }
 
+func TestAgentLifecycleFor(t *testing.T) {
+	cases := []struct {
+		sandboxState  string
+		hasActiveTurn bool
+		want          string
+	}{
+		{StatePending, false, AgentStateProvisioning},
+		{StateCreating, false, AgentStateProvisioning},
+		{StateRunning, false, AgentStateIdle},
+		{StateRunning, true, AgentStateRunning},
+		{StateStopping, false, AgentStateSleeping},
+		{StateSleeping, false, AgentStateSleeping},
+		{StateReviving, false, AgentStateWaking},
+		{StateTerminating, false, AgentStateTerminated},
+		{StateTerminated, false, AgentStateTerminated},
+		{StateFailed, false, AgentStateFailed},
+		{"unknown_state", false, ""}, // unknown leaves agent alone
+	}
+	for _, c := range cases {
+		t.Run(c.sandboxState, func(t *testing.T) {
+			got := AgentLifecycleFor(c.sandboxState, c.hasActiveTurn)
+			if got != c.want {
+				t.Fatalf("AgentLifecycleFor(%q, %v) = %q, want %q",
+					c.sandboxState, c.hasActiveTurn, got, c.want)
+			}
+		})
+	}
+}
+
 func TestIsConvergenceState(t *testing.T) {
 	cases := []struct {
 		state string

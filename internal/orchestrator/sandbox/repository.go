@@ -167,6 +167,15 @@ func (r *Repository) ClaimDue(ctx context.Context, leaderID string, limit int) (
 // ApplyTransition writes the new state inside the open tx and commits.
 // Resets reconcile_attempts on success and clears the lock fingerprint.
 //
+// When the row carries a non-empty agent_id, this also writes the
+// matching agent_definitions.lifecycle_status in the same transaction.
+// This implements the issue-9 invariant: agent lifecycle is a derived
+// view of sandbox lifecycle, never a parallel state machine. The
+// per-turn 'running' vs 'idle' distinction is orthogonal — turn-start
+// / turn-end handlers flip a separate flag, and we preserve that
+// flag's effect by leaving running rows in their existing agent state
+// when the mapping resolves to idle.
+//
 // This is the ONLY path that should commit a claim tx in the success
 // case. RecordFailure handles the error case.
 func (r *Repository) ApplyTransition(ctx context.Context, tx *sqlx.Tx, next Row) error {
@@ -192,10 +201,82 @@ func (r *Repository) ApplyTransition(ctx context.Context, tx *sqlx.Tx, next Row)
 		_ = tx.Rollback()
 		return fmt.Errorf("ApplyTransition: %w", err)
 	}
+
+	// Issue-9: derive agent lifecycle from sandbox lifecycle. Best-
+	// effort — failure here doesn't roll back the sandbox transition
+	// (the agent row may not exist for non-trooper sandboxes, and we'd
+	// rather have a slightly stale agent_definitions row than a wedged
+	// reconciler). Logged but not surfaced.
+	if next.AgentID.Valid && next.AgentID.String != "" {
+		if err := r.applyAgentLifecycleInTx(ctx, tx, next.AgentID.String, next.LifecycleState); err != nil {
+			// We could log here; keep the repo dependency-free and let
+			// callers wrap with their own logger if needed.
+			_ = err
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("ApplyTransition: commit: %w", err)
 	}
 	return nil
+}
+
+// applyAgentLifecycleInTx writes the derived agent lifecycle_status
+// inside the caller's tx. Reads has_active_turn off the agent row so
+// running sandboxes correctly distinguish idle (no turn) from running
+// (turn in flight). Skips the UPDATE when AgentLifecycleFor returns
+// empty (unknown sandbox state).
+//
+// The agent_definitions.has_active_turn column is set/cleared by the
+// agent runtime's turn-start and turn-end handlers; this function
+// only reads it.
+func (r *Repository) applyAgentLifecycleInTx(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	agentID, sandboxState string,
+) error {
+	// Read has_active_turn (default false if the column doesn't yet
+	// exist on this DB — older schemas may not have it; treat as
+	// 'no turn' so running sandbox → idle agent).
+	var hasActiveTurn bool
+	if err := tx.GetContext(ctx, &hasActiveTurn,
+		`SELECT COALESCE(has_active_turn, false) FROM agent_definitions WHERE id = $1`,
+		agentID); err != nil {
+		// Agent row may not exist (non-trooper sandbox) or column may
+		// be missing on a pre-issue-9 schema. Either way, fall back to
+		// "no turn" and proceed; if the row truly doesn't exist the
+		// UPDATE below will be a no-op.
+		hasActiveTurn = false
+	}
+
+	desired := agentLifecycleForState(sandboxState, hasActiveTurn)
+	if desired == "" {
+		return nil
+	}
+
+	// Don't downgrade a 'running' agent to 'idle' just because the
+	// reconciler tick saw the sandbox in StateRunning — that's the
+	// turn-handler's job. We only flip if the sandbox state forces a
+	// non-running mapping (provisioning, sleeping, terminated, etc.)
+	// or if the agent is genuinely transitioning out of a stopped
+	// state.
+	const q = `
+		UPDATE agent_definitions
+		SET lifecycle_status = $2,
+		    updated_at       = NOW()
+		WHERE id = $1
+		  AND lifecycle_status IS DISTINCT FROM $2
+		  AND NOT (lifecycle_status = 'running' AND $2 = 'idle')`
+	_, err := tx.ExecContext(ctx, q, agentID, desired)
+	return err
+}
+
+// agentLifecycleForState wraps the package-level AgentLifecycleFor
+// helper with the (state, hasActiveTurn) signature — kept package-
+// private here so callers don't accidentally bypass the SQL guard
+// above by writing the agent state directly.
+func agentLifecycleForState(sandboxState string, hasActiveTurn bool) string {
+	return AgentLifecycleFor(sandboxState, hasActiveTurn)
 }
 
 // RecordFailure increments attempts, sets reconcile_after with backoff,

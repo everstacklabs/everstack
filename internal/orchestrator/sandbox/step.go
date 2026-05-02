@@ -76,6 +76,60 @@ func IsTerminal(s string) bool {
 	return s == StateFailed || s == StateTerminated
 }
 
+// Agent lifecycle states (mirrors agent_definitions.lifecycle_status
+// values used by the FE / proto enum). Kept here as bare strings so
+// the reconciler can write to agent_definitions without importing
+// the agent package and creating a cycle.
+const (
+	AgentStateCreated      = "created"
+	AgentStateProvisioning = "provisioning"
+	AgentStateRunning      = "running"
+	AgentStateIdle         = "idle"
+	AgentStateSleeping     = "sleeping"
+	AgentStateWaking       = "waking"
+	AgentStateFailed       = "failed"
+	AgentStateTerminated   = "terminated"
+)
+
+// AgentLifecycleFor maps a sandbox lifecycle_state to the agent
+// lifecycle_status that should be derived from it. This implements
+// the issue-9 invariant from project_sandbox_launch_open_issues.md:
+// the agent's lifecycle is a derived view of the sandbox's
+// lifecycle, never a parallel state machine.
+//
+// hasActiveTurn distinguishes "agent is currently processing a turn"
+// (running) from "agent is alive but no turn in flight" (idle).
+// Per-turn liveness is orthogonal to sandbox state — turn-start /
+// turn-end handlers flip it independently and the reconciler reads
+// it here.
+//
+// Returned states intentionally don't include "created"; that's the
+// pre-provisioning state set when the agent row is first inserted,
+// before any sandbox exists. The reconciler only writes to agents
+// that already have a primary_session_id pointing at a sandbox.
+func AgentLifecycleFor(sandboxState string, hasActiveTurn bool) string {
+	switch sandboxState {
+	case StatePending, StateCreating:
+		return AgentStateProvisioning
+	case StateRunning:
+		if hasActiveTurn {
+			return AgentStateRunning
+		}
+		return AgentStateIdle
+	case StateStopping, StateSleeping:
+		return AgentStateSleeping
+	case StateReviving:
+		return AgentStateWaking
+	case StateTerminating, StateTerminated:
+		return AgentStateTerminated
+	case StateFailed:
+		return AgentStateFailed
+	}
+	// Unknown sandbox state — leave the agent row alone rather than
+	// guessing.
+	return ""
+}
+
 // Step computes the next row state given the current row and the
 // backend it's running on. Returns the new row + an error if the
 // transition failed (caller decides whether to retry).
