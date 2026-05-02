@@ -4165,29 +4165,28 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 					if _, isLive := liveIDs[rm.ID]; isLive {
 						continue
 					}
-					// If DB says "running" but no live instance exists, the container
-					// is gone (exited, OOM-killed, etc.). Mark as "stopped" in DB
-					// so it doesn't keep showing as running.
-					if rm.Status == "running" && (!rm.LifecycleState.Valid || rm.LifecycleState.String == sandbox.LifecycleRunning || rm.LifecycleState.String == "") {
-						rm.Status = "stopped"
-						rm.LifecycleState.Valid = true
-						rm.LifecycleState.String = sandbox.LifecycleStopped
-						if s.db != nil {
-							go func(sandboxID string) {
-								const uq = `
-									UPDATE sandbox_instances
-									SET status = 'stopped', lifecycle_state = 'stopped', stopped_at = COALESCE(stopped_at, NOW()), updated_at = NOW()
-									WHERE id = $1 AND status = 'running'
-									  AND COALESCE(NULLIF(lifecycle_state, ''), 'running') = 'running'`
-								dbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-								defer cancel()
-								if _, err := s.db.ExecContext(dbCtx, uq, sandboxID); err != nil {
-									logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
-										Warn("sandbox: failed to mark stale instance as stopped")
-								}
-							}(rm.ID)
-						}
-					}
+					// IMPORTANT: do NOT mutate DB rows from this read path
+					// just because they're missing from m.instances. Every
+					// gateway pod restart empties the in-memory map; until
+					// restoreInstances finishes (~30s after backend
+					// discovery converges) every row looks "stale", and
+					// the previous version of this code aggressively
+					// flipped them to status='stopped'. That's exactly
+					// what was causing the "rollout kills my sandboxes"
+					// bug — the read path was destroying state owned by
+					// fcagent.
+					//
+					// Source-of-truth ordering for live state is:
+					//   1. fcagent (the actual VM is alive there)
+					//   2. DB row (gateway's recorded last-known state)
+					//   3. in-memory map (gateway's local cache, lost on
+					//      restart)
+					// The DB row already reflects 'running' — return it
+					// as-is. If the VM is genuinely dead, the next Stop/
+					// Exec/Shell hits fcagent and surfaces the error.
+					// The reaper's targeted reconciliation (which knows
+					// to consult fcagent before flipping state) handles
+					// truly stale rows.
 					// Async sandbox creation used to persist a pending row before
 					// backend.Create completed. If the gateway restarted, the agent
 					// call hung, or the detached goroutine died, that DB-only row has

@@ -101,12 +101,16 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		return fmt.Errorf("failed to claim stop transition: %w", err)
 	}
 
-	// Find the instance in memory to get session ID
-	inst := m.findInstanceBySandboxID(sandboxID)
-	if inst == nil {
+	// Find the instance to get session ID + container ID. After a gateway
+	// pod restart the in-memory cache is empty for any sandbox the gateway
+	// didn't directly create; fall back to the DB row so Stop still works.
+	// The actual VM lives on fcagent; the DB has enough metadata to drive
+	// the transition.
+	inst, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
+	if err != nil {
 		// Compensate: revert to running
 		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
-		return fmt.Errorf("sandbox %s not found in memory", sandboxID)
+		return err
 	}
 	wasRunning := inst.Status == StatusRunning
 
@@ -651,6 +655,62 @@ func (m *SandboxManager) findInstanceBySandboxID(sandboxID string) *Instance {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.instancesBySandbox[sandboxID]
+}
+
+// findInstanceBySandboxIDWithDBFallback returns the in-memory instance if
+// present; otherwise reconstructs a minimal Instance from the DB row so
+// lifecycle ops (Stop, Revive, Terminate) keep working after a gateway pod
+// restart drops the in-memory cache. The actual VM state lives on fcagent —
+// the DB row + a backend Status probe is enough to drive transitions.
+//
+// The returned Instance is not added to m.instances; the caller is expected
+// to be a transition-handler that's about to mutate state anyway. The
+// background restoreInstances loop will repopulate m.instances properly.
+func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Context, sandboxID string) (*Instance, error) {
+	if inst := m.findInstanceBySandboxID(sandboxID); inst != nil {
+		return inst, nil
+	}
+	if m.db == nil {
+		return nil, fmt.Errorf("sandbox %s not found in memory and no DB to fall back on", sandboxID)
+	}
+
+	cfg, _, err := m.GetInstanceConfig(ctx, sandboxID)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox %s not found: %w", sandboxID, err)
+	}
+
+	// Pull the surrounding row fields the lifecycle path reads.
+	var row struct {
+		ContainerID    sql.NullString `db:"container_id"`
+		Backend        string         `db:"backend"`
+		Status         string         `db:"status"`
+		LifecycleState sql.NullString `db:"lifecycle_state"`
+		Name           string         `db:"name"`
+		AgentID        sql.NullString `db:"agent_id"`
+		Persistent     sql.NullBool   `db:"persistent"`
+	}
+	const q = `
+		SELECT container_id, backend, status, lifecycle_state, name, agent_id, persistent
+		FROM sandbox_instances WHERE id = $1`
+	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
+		return nil, fmt.Errorf("sandbox %s row lookup failed: %w", sandboxID, err)
+	}
+
+	inst := &Instance{
+		ID:             sandboxID,
+		ContainerID:    row.ContainerID.String,
+		Backend:        row.Backend,
+		Status:         Status(row.Status),
+		LifecycleState: row.LifecycleState.String,
+		Config:         *cfg,
+		Name:           row.Name,
+		AgentID:        row.AgentID.String,
+		Persistent:     row.Persistent.Bool,
+	}
+	if inst.Name == "" {
+		inst.Name = cfg.Name
+	}
+	return inst, nil
 }
 
 // compensateLifecycle reverts a lifecycle state on failure.
