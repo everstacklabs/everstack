@@ -125,7 +125,11 @@ func (b *FCAgentBackend) clearRoute(id string) {
 	b.mu.Unlock()
 }
 
-// Create provisions a new sandbox on a selected agent.
+// Create provisions a new sandbox on a selected agent. Returns the
+// instance with AgentTarget populated to the picked host:port so the
+// reconciler can persist it to the sandbox_instances row — that lets
+// Exec/Shell/Logs route correctly even after a gateway pod restart
+// drops the in-memory route table.
 func (b *FCAgentBackend) Create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
 	target, cli, err := b.lb.Pick(ctx)
 	if err != nil {
@@ -141,7 +145,11 @@ func (b *FCAgentBackend) Create(ctx context.Context, id string, config sandbox.I
 		return nil, fmt.Errorf("fcagent: create on %s: %w", target, err)
 	}
 	b.setRoute(id, target)
-	return instanceFromProto(resp, config), nil
+	inst := instanceFromProto(resp, config)
+	if inst != nil {
+		inst.AgentTarget = target
+	}
+	return inst, nil
 }
 
 func (b *FCAgentBackend) Exec(ctx context.Context, id string, cmd sandbox.ExecRequest) (*sandbox.ExecResult, error) {

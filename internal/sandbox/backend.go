@@ -131,6 +131,14 @@ type Instance struct {
 	LastUsedAt        time.Time      `json:"last_used_at"`
 	IdleRetentionSecs int            `json:"idle_retention_secs"`
 	Backend           string         `json:"backend"`
+	// AgentTarget is the host:port of the specific firecracker-agent
+	// pod that owns this sandbox. Populated by the fcagent backend's
+	// Create after the load balancer picks a target; left empty by
+	// other backends (docker, kubernetes, firecracker — they don't
+	// have a per-instance agent address). Persisted to the
+	// sandbox_instances row so post-pod-restart routing can resolve
+	// without consulting the in-memory route table.
+	AgentTarget       string         `json:"agent_target,omitempty"`
 	Name              string         `json:"name"`
 
 	// Lifecycle state (Phase 3)

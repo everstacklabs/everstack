@@ -268,44 +268,26 @@ func (r *Repository) ApplyTransition(ctx context.Context, tx *sqlx.Tx, next Row)
 }
 
 // applyAgentLifecycleInTx writes the derived agent lifecycle_status
-// inside the caller's tx. Reads has_active_turn off the agent row so
-// running sandboxes correctly distinguish idle (no turn) from running
-// (turn in flight). Skips the UPDATE when AgentLifecycleFor returns
-// empty (unknown sandbox state).
-//
-// The agent_definitions.has_active_turn column is set/cleared by the
-// agent runtime's turn-start and turn-end handlers; this function
-// only reads it.
+// inside the caller's tx. The mapping (sandbox state → agent state)
+// is in AgentLifecycleFor; the SQL guard below ensures we never
+// demote an in-flight turn back to idle (turn-start/turn-end handlers
+// own the running ↔ idle transitions).
 func (r *Repository) applyAgentLifecycleInTx(
 	ctx context.Context,
 	tx *sqlx.Tx,
 	agentID, sandboxState string,
 ) error {
-	// Read has_active_turn (default false if the column doesn't yet
-	// exist on this DB — older schemas may not have it; treat as
-	// 'no turn' so running sandbox → idle agent).
-	var hasActiveTurn bool
-	if err := tx.GetContext(ctx, &hasActiveTurn,
-		`SELECT COALESCE(has_active_turn, false) FROM agent_definitions WHERE id = $1`,
-		agentID); err != nil {
-		// Agent row may not exist (non-trooper sandbox) or column may
-		// be missing on a pre-issue-9 schema. Either way, fall back to
-		// "no turn" and proceed; if the row truly doesn't exist the
-		// UPDATE below will be a no-op.
-		hasActiveTurn = false
-	}
-
-	desired := agentLifecycleForState(sandboxState, hasActiveTurn)
+	desired := AgentLifecycleFor(sandboxState)
 	if desired == "" {
 		return nil
 	}
-
-	// Don't downgrade a 'running' agent to 'idle' just because the
-	// reconciler tick saw the sandbox in StateRunning — that's the
-	// turn-handler's job. We only flip if the sandbox state forces a
-	// non-running mapping (provisioning, sleeping, terminated, etc.)
-	// or if the agent is genuinely transitioning out of a stopped
-	// state.
+	// The 'AND NOT (running AND idle)' clause is the structural
+	// guarantee that turn handlers, not the reconciler, own the
+	// running ↔ idle transitions. Without it, a reconciler tick on a
+	// transition that maps to 'idle' (e.g., creating→running) would
+	// clobber an active turn that started in the brief window
+	// between the sandbox flipping running and the reconciler
+	// writing the agent row.
 	const q = `
 		UPDATE agent_definitions
 		SET lifecycle_status = $2,
@@ -315,14 +297,6 @@ func (r *Repository) applyAgentLifecycleInTx(
 		  AND NOT (lifecycle_status = 'running' AND $2 = 'idle')`
 	_, err := tx.ExecContext(ctx, q, agentID, desired)
 	return err
-}
-
-// agentLifecycleForState wraps the package-level AgentLifecycleFor
-// helper with the (state, hasActiveTurn) signature — kept package-
-// private here so callers don't accidentally bypass the SQL guard
-// above by writing the agent state directly.
-func agentLifecycleForState(sandboxState string, hasActiveTurn bool) string {
-	return AgentLifecycleFor(sandboxState, hasActiveTurn)
 }
 
 // RecordFailure increments attempts, sets reconcile_after with backoff,

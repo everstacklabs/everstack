@@ -97,24 +97,27 @@ const (
 // the agent's lifecycle is a derived view of the sandbox's
 // lifecycle, never a parallel state machine.
 //
-// hasActiveTurn distinguishes "agent is currently processing a turn"
-// (running) from "agent is alive but no turn in flight" (idle).
-// Per-turn liveness is orthogonal to sandbox state — turn-start /
-// turn-end handlers flip it independently and the reconciler reads
-// it here.
+// The per-turn 'running' vs 'idle' distinction is owned entirely by
+// the agent runtime's turn-start / turn-end handlers (they write
+// directly to agent_definitions.lifecycle_status). The reconciler
+// derives 'idle' for any running sandbox; the SQL guard in
+// applyAgentLifecycleInTx prevents that write from clobbering an
+// active turn (lifecycle_status='running' AND $2='idle' is blocked).
+// So 'running' is never written or read by the reconciler — it's
+// strictly the runtime's lane.
 //
 // Returned states intentionally don't include "created"; that's the
 // pre-provisioning state set when the agent row is first inserted,
 // before any sandbox exists. The reconciler only writes to agents
 // that already have a primary_session_id pointing at a sandbox.
-func AgentLifecycleFor(sandboxState string, hasActiveTurn bool) string {
+func AgentLifecycleFor(sandboxState string) string {
 	switch sandboxState {
 	case StatePending, StateCreating:
 		return AgentStateProvisioning
 	case StateRunning:
-		if hasActiveTurn {
-			return AgentStateRunning
-		}
+		// Idle is the default for any running sandbox; the runtime
+		// flips to 'running' when a turn starts. The SQL guard
+		// prevents the reconciler from demoting an active turn.
 		return AgentStateIdle
 	case StateStopping, StateSleeping:
 		return AgentStateSleeping
@@ -177,7 +180,12 @@ func Step(ctx context.Context, b Backend, row Row) (Row, error) {
 		next.Status = StateRunning
 		if inst != nil {
 			next.ContainerID = nullable(inst.ContainerID)
-			next.AgentTarget = nullable(inst.Backend) // fcagent populates host:port here
+			// fcagent's Create populates AgentTarget with the picked
+			// host:port; other backends leave it empty (no per-instance
+			// agent address) so we just skip the column write.
+			if inst.AgentTarget != "" {
+				next.AgentTarget = nullable(inst.AgentTarget)
+			}
 		}
 		// Park running rows; they're only re-evaluated on a
 		// desired_state change (which writes reconcile_after = NOW()).
@@ -256,7 +264,9 @@ func Step(ctx context.Context, b Backend, row Row) (Row, error) {
 		next.Status = StateRunning
 		if inst != nil {
 			next.ContainerID = nullable(inst.ContainerID)
-			next.AgentTarget = nullable(inst.Backend)
+			if inst.AgentTarget != "" {
+				next.AgentTarget = nullable(inst.AgentTarget)
+			}
 		}
 		next.ReconcileAfter = parkUntil(24 * time.Hour)
 		return next, nil

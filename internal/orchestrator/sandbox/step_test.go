@@ -22,7 +22,12 @@ func (f *fakeBackend) Create(ctx context.Context, id string, cfg sandbox.Instanc
 	if f.createFn != nil {
 		return f.createFn(ctx, id, cfg)
 	}
-	return &sandbox.Instance{ID: id, ContainerID: "container-" + id, Backend: "fake-host:9090"}, nil
+	return &sandbox.Instance{
+		ID:          id,
+		ContainerID: "container-" + id,
+		Backend:     "fake",
+		AgentTarget: "fake-host:9090",
+	}, nil
 }
 func (f *fakeBackend) Destroy(ctx context.Context, id string) error {
 	if f.destroyFn != nil {
@@ -75,7 +80,12 @@ func TestStep_Creating_CallsBackendCreateAndTransitionsToRunning(t *testing.T) {
 			if cfg.TenantID != "tenant-1" {
 				t.Fatalf("want tenant_id forwarded; got %q", cfg.TenantID)
 			}
-			return &sandbox.Instance{ID: id, ContainerID: "ctr-1", Backend: "10.0.0.1:9090"}, nil
+			return &sandbox.Instance{
+				ID:          id,
+				ContainerID: "ctr-1",
+				Backend:     "fcagent",
+				AgentTarget: "10.0.0.1:9090",
+			}, nil
 		},
 	}
 	row := newRow(StateCreating, DesireRunning)
@@ -255,28 +265,26 @@ func TestStep_UnknownStateReturnsError(t *testing.T) {
 
 func TestAgentLifecycleFor(t *testing.T) {
 	cases := []struct {
-		sandboxState  string
-		hasActiveTurn bool
-		want          string
+		sandboxState string
+		want         string
 	}{
-		{StatePending, false, AgentStateProvisioning},
-		{StateCreating, false, AgentStateProvisioning},
-		{StateRunning, false, AgentStateIdle},
-		{StateRunning, true, AgentStateRunning},
-		{StateStopping, false, AgentStateSleeping},
-		{StateSleeping, false, AgentStateSleeping},
-		{StateReviving, false, AgentStateWaking},
-		{StateTerminating, false, AgentStateTerminated},
-		{StateTerminated, false, AgentStateTerminated},
-		{StateFailed, false, AgentStateFailed},
-		{"unknown_state", false, ""}, // unknown leaves agent alone
+		{StatePending, AgentStateProvisioning},
+		{StateCreating, AgentStateProvisioning},
+		{StateRunning, AgentStateIdle}, // running ↔ idle is owned by turn handlers; SQL guard prevents clobber
+		{StateStopping, AgentStateSleeping},
+		{StateSleeping, AgentStateSleeping},
+		{StateReviving, AgentStateWaking},
+		{StateTerminating, AgentStateTerminated},
+		{StateTerminated, AgentStateTerminated},
+		{StateFailed, AgentStateFailed},
+		{"unknown_state", ""}, // unknown leaves agent alone
 	}
 	for _, c := range cases {
 		t.Run(c.sandboxState, func(t *testing.T) {
-			got := AgentLifecycleFor(c.sandboxState, c.hasActiveTurn)
+			got := AgentLifecycleFor(c.sandboxState)
 			if got != c.want {
-				t.Fatalf("AgentLifecycleFor(%q, %v) = %q, want %q",
-					c.sandboxState, c.hasActiveTurn, got, c.want)
+				t.Fatalf("AgentLifecycleFor(%q) = %q, want %q",
+					c.sandboxState, got, c.want)
 			}
 		})
 	}
