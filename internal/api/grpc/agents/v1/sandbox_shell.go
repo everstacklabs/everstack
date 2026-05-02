@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -45,11 +46,20 @@ func (s *Server) HandleSandboxShell(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify sandbox exists for the session
+	// Verify sandbox exists for the session. After a gateway pod restart
+	// the in-memory cache is empty for sandboxes this pod didn't directly
+	// create — fall back to the DB so the shell stays reachable across
+	// rollouts. The actual VM lives on fcagent regardless.
 	inst, ok := s.sandboxMgr.GetInstance(sessionID)
 	if !ok {
-		http.Error(w, `{"error":"no sandbox for this session"}`, http.StatusNotFound)
-		return
+		dbCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		dbInst, dbErr := s.sandboxMgr.LookupInstanceBySession(dbCtx, sessionID)
+		cancel()
+		if dbErr != nil {
+			http.Error(w, `{"error":"no sandbox for this session"}`, http.StatusNotFound)
+			return
+		}
+		inst = dbInst
 	}
 
 	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)
@@ -77,8 +87,17 @@ func (s *Server) HandleSandboxShellByIDOrName(w http.ResponseWriter, r *http.Req
 
 	inst, ok := s.sandboxMgr.GetBySandboxIDOrName(identifier)
 	if !ok {
-		http.Error(w, `{"error":"sandbox not found"}`, http.StatusNotFound)
-		return
+		// Pod-restart fallback: in-memory cache is empty but the row
+		// exists in the DB. Pull the row's session_id and route through
+		// the same DB-backed path as the by-session handler.
+		dbCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDB(dbCtx, identifier)
+		cancel()
+		if dbErr != nil {
+			http.Error(w, `{"error":"sandbox not found"}`, http.StatusNotFound)
+			return
+		}
+		inst = dbInst
 	}
 
 	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)

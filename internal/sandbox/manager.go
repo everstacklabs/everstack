@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1953,7 +1954,14 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 	m.mu.RUnlock()
 
 	if !ok {
-		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
+		// Gateway pod restart drops the in-memory cache; the actual VM
+		// still lives on fcagent. Fall back to a DB lookup so the shell
+		// is reachable from the UI even after a rollout.
+		dbInst, err := m.lookupInstanceBySessionFromDB(ctx, sessionID)
+		if err != nil {
+			return nil, fmt.Errorf("no sandbox for session %s: %w", sessionID, err)
+		}
+		inst = dbInst
 	}
 
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened", nil, nil, "")
@@ -2225,6 +2233,108 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 	}
 
 	return &cfg, cfg.SessionID, nil
+}
+
+// LookupInstanceBySession is the exported wrapper around the DB-fallback
+// path so HTTP handlers (sandbox_shell, etc.) can reach a sandbox that
+// was created before the current gateway pod existed.
+func (m *SandboxManager) LookupInstanceBySession(ctx context.Context, sessionID string) (*Instance, error) {
+	return m.lookupInstanceBySessionFromDB(ctx, sessionID)
+}
+
+// LookupInstanceByIDFromDB is the exported wrapper that reconstructs an
+// Instance from the DB keyed on sandbox id (for ID-or-name shell access
+// when m.instances is empty post-restart).
+func (m *SandboxManager) LookupInstanceByIDFromDB(ctx context.Context, sandboxID string) (*Instance, error) {
+	if m.db == nil {
+		return nil, fmt.Errorf("database not available")
+	}
+	var row struct {
+		ID             string         `db:"id"`
+		ContainerID    sql.NullString `db:"container_id"`
+		Backend        string         `db:"backend"`
+		Status         string         `db:"status"`
+		LifecycleState sql.NullString `db:"lifecycle_state"`
+		Name           string         `db:"name"`
+		AgentID        sql.NullString `db:"agent_id"`
+		Persistent     sql.NullBool   `db:"persistent"`
+		Config         []byte         `db:"config"`
+		Image          string         `db:"image"`
+	}
+	const q = `
+		SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image
+		FROM sandbox_instances
+		WHERE id = $1 OR name = $1
+		LIMIT 1`
+	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
+		return nil, fmt.Errorf("sandbox lookup failed: %w", err)
+	}
+	var cfg InstanceConfig
+	if err := json.Unmarshal(row.Config, &cfg); err != nil {
+		return nil, fmt.Errorf("failed to parse config: %w", err)
+	}
+	if cfg.Image == "" {
+		cfg.Image = row.Image
+	}
+	return &Instance{
+		ID:             row.ID,
+		ContainerID:    row.ContainerID.String,
+		Backend:        row.Backend,
+		Status:         Status(row.Status),
+		LifecycleState: row.LifecycleState.String,
+		Config:         cfg,
+		Name:           row.Name,
+		AgentID:        row.AgentID.String,
+		Persistent:     row.Persistent.Bool,
+	}, nil
+}
+
+// lookupInstanceBySessionFromDB reconstructs a minimal Instance from the DB
+// row keyed on session_id. Used when the in-memory cache is empty (gateway
+// pod restart) but the underlying VM is still alive on fcagent.
+func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sessionID string) (*Instance, error) {
+	if m.db == nil {
+		return nil, fmt.Errorf("database not available")
+	}
+	var row struct {
+		ID             string         `db:"id"`
+		ContainerID    sql.NullString `db:"container_id"`
+		Backend        string         `db:"backend"`
+		Status         string         `db:"status"`
+		LifecycleState sql.NullString `db:"lifecycle_state"`
+		Name           string         `db:"name"`
+		AgentID        sql.NullString `db:"agent_id"`
+		Persistent     sql.NullBool   `db:"persistent"`
+		Config         []byte         `db:"config"`
+		Image          string         `db:"image"`
+	}
+	const q = `
+		SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image
+		FROM sandbox_instances
+		WHERE session_id = $1
+		ORDER BY created_at DESC
+		LIMIT 1`
+	if err := m.db.GetContext(ctx, &row, q, sessionID); err != nil {
+		return nil, fmt.Errorf("session lookup failed: %w", err)
+	}
+	var cfg InstanceConfig
+	if err := json.Unmarshal(row.Config, &cfg); err != nil {
+		return nil, fmt.Errorf("failed to parse config: %w", err)
+	}
+	if cfg.Image == "" {
+		cfg.Image = row.Image
+	}
+	return &Instance{
+		ID:             row.ID,
+		ContainerID:    row.ContainerID.String,
+		Backend:        row.Backend,
+		Status:         Status(row.Status),
+		LifecycleState: row.LifecycleState.String,
+		Config:         cfg,
+		Name:           row.Name,
+		AgentID:        row.AgentID.String,
+		Persistent:     row.Persistent.Bool,
+	}, nil
 }
 
 // PatchInstanceConfig performs a partial update of the stored config for a
