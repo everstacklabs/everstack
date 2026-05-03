@@ -85,9 +85,9 @@ message ProvisionInstanceRequest {
 message ListRegionsRequest {}
 
 message Region {
-  string id = 1;          // short code ("eu", "americas")
-  string display_name = 2; // "European Union", "Americas"
-  string flag_emoji = 3;   // "🇪🇺", "🇺🇸"
+  string id = 1;          // city-level slug ("eu-fra-1", "us-pdx-1")
+  string display_name = 2; // "Frankfurt (eu-fra-1)", "Oregon (us-pdx-1)"
+  string flag_emoji = 3;   // "🇩🇪", "🇺🇸"
   bool available = 4;      // false for greyed-out options
 }
 
