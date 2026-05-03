@@ -1347,6 +1347,14 @@ message GetSandboxSSHInfoResponse {
   string status = 9;
   string lifecycle_state = 10;
   string disabled_reason = 11;
+  // Region slug (e.g. "eu-fra-1") this gateway pod serves. Lets the FE
+  // render the connection alongside a region label like "Frankfurt
+  // (eu-fra-1)" without a second lookup.
+  string region = 12;
+  // Public short code copy (mirrors SandboxInstance.short_code) so the
+  // SSH info card can render the bitly-style identifier without
+  // joining against the instance.
+  string short_code = 13;
 }
 
 // --- Persistent Agent Memory ---

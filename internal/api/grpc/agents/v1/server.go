@@ -77,6 +77,10 @@ type Server struct {
 	sshProxy    *sshpkg.Proxy
 	sshHost     string
 	sshPort     int
+	// region slug (e.g. "eu-fra-1") for the pod that owns this server.
+	// Surfaced in SSH info responses so the FE can render a region
+	// label without a second lookup.
+	region string
 
 	// Persistent agent memory store (may be nil if not configured)
 	agentMemStore agentmem.Store

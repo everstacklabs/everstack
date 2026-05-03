@@ -28,6 +28,12 @@ func (s *Server) SetSSHProxy(proxy *sshpkg.Proxy, host string, port int) {
 	s.sshPort = port
 }
 
+// SetRegion records the region slug this gateway pod serves so SSH info
+// responses can surface it. Empty string for region-unaware deployments.
+func (s *Server) SetRegion(region string) {
+	s.region = region
+}
+
 // AddSSHKey uploads a user's SSH public key.
 func (s *Server) AddSSHKey(ctx context.Context, req *connect.Request[agentspb.AddSSHKeyRequest]) (*connect.Response[agentspb.AddSSHKeyResponse], error) {
 	if s.sshKeyStore == nil {
@@ -207,6 +213,8 @@ func (s *Server) GetSandboxSSHInfo(ctx context.Context, req *connect.Request[age
 		Name:             resolved.name,
 		Status:           resolved.status,
 		LifecycleState:   resolved.lifecycleState,
+		Region:           s.region,
+		ShortCode:        resolved.user,
 	}), nil
 }
 
@@ -266,6 +274,8 @@ func (s *Server) HandleSandboxSSHInfoHTTP(w http.ResponseWriter, r *http.Request
 		"host":             s.sshHost,
 		"port":             s.sshPort,
 		"host_fingerprint": s.sshProxy.Fingerprint(),
+		"region":           s.region,
+		"short_code":       resolved.user,
 	}
 	if resolved.running {
 		resp["connection_string"] = fmt.Sprintf("ssh %s@%s -p %d -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", resolved.user, s.sshHost, s.sshPort)

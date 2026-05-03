@@ -77,6 +77,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/region"
 	"github.com/everstacklabs/everstack/internal/mcp"
 	"github.com/everstacklabs/everstack/internal/memory"
 	internalnet "github.com/everstacklabs/everstack/internal/net"
@@ -1529,12 +1530,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 		// Start unified ingress gateway (replaces SandboxProxy + WebhookRouter)
 		{
+			// Region/env-aware default. Each gateway pod composes its own
+			// FQDN from EVS_REGION + EVS_ENV so previews land at
+			// <code>-<port>.[<env>.]<region>.evs.run. Explicit YAML / env
+			// override always wins.
+			rg := region.FromEnv()
 			gatewayCfg := ingressgw.Config{
-				BaseDomain: "evs.run",
+				BaseDomain: rg.Compose("evs.run"),
 				ListenAddr: ":8443",
 			}
 			if sandboxCfg != nil && sandboxCfg.PortExposure.BaseDomain != "" {
 				gatewayCfg.BaseDomain = sandboxCfg.PortExposure.BaseDomain
+			}
+			if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_BASE_DOMAIN")); v != "" {
+				gatewayCfg.BaseDomain = v
 			}
 			if sandboxCfg != nil && sandboxCfg.PortExposure.ListenAddr != "" {
 				gatewayCfg.ListenAddr = sandboxCfg.PortExposure.ListenAddr
@@ -1661,6 +1670,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sshKeyStore := sshpkg.NewKeyStore(agentsDB)
 			agentsServer.SetSSHKeyStore(sshKeyStore)
 
+			// Surface the pod's region in SSH info responses so the FE
+			// can show "Frankfurt (eu-fra-1)" alongside the connection
+			// string. Empty for region-unaware deployments.
+			agentsServer.SetRegion(region.FromEnv().Region)
+
 			// Start SSH proxy when sandboxes are enabled.
 			// Config priority: YAML > env var > default (:2222).
 			if sandboxMgr != nil {
@@ -1688,7 +1702,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					sshListenAddr = ":2222"
 				}
 				if sshHost == "" {
-					sshHost = "localhost"
+					// Region/env-aware default — composes
+					// "ssh.[<env>.]<region>.evs.run" when EVS_REGION is
+					// set, falls back to "localhost" otherwise. Explicit
+					// EVS_SSH_HOST / sandboxCfg.SSH.Host always wins.
+					if composed := region.FromEnv().ComposeHost("ssh", "evs.run"); composed != "" && composed != "ssh.evs.run" {
+						sshHost = composed
+					} else {
+						sshHost = "localhost"
+					}
 				}
 
 				if sshListenAddr != "disabled" {
