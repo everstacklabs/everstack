@@ -215,34 +215,35 @@ export function InstancesTab() {
                 const isTerminated = lifecycle === 'terminated'
                 const isIntermediate = isSandboxIntermediate(inst)
 
+                // Intermediate states (provisioning/terminating/etc.) have no actions
+                // — the Status column already conveys the in-flight state.
                 if (isIntermediate) {
-                    return (
-                        <div className="flex items-center justify-end pr-1">
-                            <span className="text-xs text-white/40 animate-pulse">{lifecycle}...</span>
-                        </div>
-                    )
-                }
-                if (isTerminated) {
-                    return (
-                        <div className="flex items-center justify-end pr-1">
-                            <span className="text-xs text-white/30">terminated</span>
-                        </div>
-                    )
+                    return <div aria-hidden className="h-full w-full" />
                 }
 
                 const goShell: NavigateOptions = { to: '/deployments/sandboxes', search: { tab: 'shell', sessionId: inst.sessionId } }
                 const goLogs: NavigateOptions = { to: '/deployments/sandboxes', search: { tab: 'logs', sessionId: inst.sessionId } }
 
                 const showShell = isRunning
-                const showLogs = isRunning || isStopped || isFailed
+                // Logs work live for running and historically for stopped/failed/terminated
+                // (stream may be empty for terminated; the events tab covers history).
+                const showLogs = isRunning || isStopped || isFailed || isTerminated
                 const showStop = isRunning
                 const showRevive = isStopped
-                const showRecreate = !inst.lifecycleState && (inst.status === 'stopped' || inst.status === 'failed')
+                // Recreate spawns a new sandbox from the stored config — works for any
+                // row whose DB record still exists (legacy stopped/failed + terminated).
+                const showRecreate =
+                    isTerminated || (!inst.lifecycleState && (inst.status === 'stopped' || inst.status === 'failed'))
+                // Terminate acts on live rows; the same endpoint, called on a terminated
+                // row, purges the DB record (sandbox_instances + child rows). Surface
+                // that as "Delete" so the action label matches the effect.
                 const showTerminate = isRunning || isStopped || isFailed
+                const showDelete = isTerminated
 
                 const hasViewActions = showShell || showLogs
                 const hasLifecycleActions = showStop || showRevive || showRecreate
-                const hasAny = hasViewActions || hasLifecycleActions || showTerminate
+                const hasDestructive = showTerminate || showDelete
+                const hasAny = hasViewActions || hasLifecycleActions || hasDestructive
 
                 if (!hasAny) {
                     return <div className="flex items-center justify-end pr-1" />
@@ -333,7 +334,7 @@ export function InstancesTab() {
                                         Recreate
                                     </DropdownMenuItem>
                                 )}
-                                {showTerminate && (hasViewActions || hasLifecycleActions) && (
+                                {hasDestructive && (hasViewActions || hasLifecycleActions) && (
                                     <DropdownMenuSeparator className="bg-brand-main-600" />
                                 )}
                                 {showTerminate && (
@@ -348,6 +349,20 @@ export function InstancesTab() {
                                     >
                                         <Iconify.Icon icon="heroicons:x-circle" className="size-4" />
                                         Terminate
+                                    </DropdownMenuItem>
+                                )}
+                                {showDelete && (
+                                    <DropdownMenuItem
+                                        onSelect={() =>
+                                            terminateMutation.mutate(inst.id, {
+                                                onSuccess: () => toast.success('Sandbox record deleted'),
+                                                onError: (e) => toast.error(`Failed to delete: ${e.message}`),
+                                            })
+                                        }
+                                        className="rounded text-red-400 hover:bg-red-500/10 hover:text-red-300 focus:bg-red-500/10 focus:text-red-300 cursor-pointer [&_svg]:text-red-400 hover:[&_svg]:text-red-300"
+                                    >
+                                        <Iconify.Icon icon="heroicons:trash" className="size-4" />
+                                        Delete
                                     </DropdownMenuItem>
                                 )}
                             </DropdownMenuContent>
