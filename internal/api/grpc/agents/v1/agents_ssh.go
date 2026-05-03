@@ -322,6 +322,16 @@ func (s *Server) resolveSSHUser(ctx context.Context, identifier string) (string,
 	go func() {
 		inst, ok := s.sandboxMgr.GetBySandboxIDOrName(identifier)
 		if !ok || inst == nil {
+			// DB fallback so post-pod-restart cache misses don't
+			// degrade the SSH-info card to "unavailable".
+			dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDB(dbCtx, identifier); dbErr == nil && dbInst != nil {
+				inst = dbInst
+				ok = true
+			}
+		}
+		if !ok || inst == nil {
 			resultCh <- lookupResult{}
 			return
 		}
@@ -371,6 +381,12 @@ type sandboxResolved struct {
 
 // resolveSandboxInfo returns sandbox metadata for the given identifier.
 // Uses the same bounded-wait pattern as resolveSSHUser.
+//
+// Lookup order: in-memory cache first, then DB fallback. Without the
+// DB fallback, every existing sandbox 404s on its SSH-info card right
+// after a gateway pod restart — the in-memory map is empty until the
+// restoreInstances loop finishes, and restore can take tens of
+// seconds against a busy fcagent.
 func (s *Server) resolveSandboxInfo(ctx context.Context, identifier string) sandboxResolved {
 	if s.sandboxMgr == nil {
 		return sandboxResolved{user: identifier, found: true}
@@ -379,6 +395,17 @@ func (s *Server) resolveSandboxInfo(ctx context.Context, identifier string) sand
 	resultCh := make(chan sandboxResolved, 1)
 	go func() {
 		inst, ok := s.sandboxMgr.GetBySandboxIDOrName(identifier)
+		if !ok || inst == nil {
+			// Cache miss → DB fallback. LookupInstanceByIDFromDB
+			// matches id, name, OR short_code in a single index hit,
+			// so it covers every identifier shape the FE might send.
+			dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDB(dbCtx, identifier); dbErr == nil && dbInst != nil {
+				inst = dbInst
+				ok = true
+			}
+		}
 		if !ok || inst == nil {
 			resultCh <- sandboxResolved{}
 			return
