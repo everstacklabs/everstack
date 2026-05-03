@@ -52,7 +52,11 @@ type TLSConfig struct {
 }
 
 // Config builds a *tls.Config for the gateway.
-func (t *TLSConfig) Config(baseDomain string) (*tls.Config, *autocert.Manager, error) {
+//
+// For file-based certs (CertPath/KeyPath), wires GetCertificate to a
+// polling reloader so cert-manager Secret rotations get picked up
+// without a pod restart. The reloader runs for the lifetime of `ctx`.
+func (t *TLSConfig) Config(ctx context.Context, baseDomain string) (*tls.Config, *autocert.Manager, error) {
 	if !t.Enabled {
 		return nil, nil, nil
 	}
@@ -79,12 +83,15 @@ func (t *TLSConfig) Config(baseDomain string) (*tls.Config, *autocert.Manager, e
 	if t.CertPath == "" || t.KeyPath == "" {
 		return nil, nil, fmt.Errorf("gateway: TLS enabled but cert_path or key_path is empty")
 	}
-	cert, err := tls.LoadX509KeyPair(t.CertPath, t.KeyPath)
+	reloader, err := newCertReloader(ctx, t.CertPath, t.KeyPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("gateway: failed to load TLS cert/key: %w", err)
 	}
 	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
+		// GetCertificate beats Certificates for hot-reload — the TLS
+		// stack calls it on every ClientHello, so a swapped keypair
+		// is in effect on the very next handshake.
+		GetCertificate: reloader.GetCertificate,
 	}, nil, nil
 }
 

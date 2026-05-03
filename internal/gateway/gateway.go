@@ -22,6 +22,12 @@ type Gateway struct {
 	proxy   *ProxyHandler
 	webhook *WebhookHandler
 	session *SessionHandler
+
+	// Lifecycle context — cancelled in Shutdown so background workers
+	// the gateway owns (cert reloader, future watchers) can exit
+	// promptly. Created in Start.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // New creates a new Gateway with the given configuration and dependencies.
@@ -69,6 +75,7 @@ func (g *Gateway) Config() Config {
 // Start builds the middleware chain, creates the HTTP server, and begins listening.
 // It blocks until the server exits.
 func (g *Gateway) Start() error {
+	g.ctx, g.cancel = context.WithCancel(context.Background())
 	handler := g.buildMiddlewareChain()
 
 	g.server = &http.Server{
@@ -80,7 +87,7 @@ func (g *Gateway) Start() error {
 	}
 
 	if g.config.TLS.Enabled {
-		tlsCfg, acmeMgr, err := g.config.TLS.Config(g.config.BaseDomain)
+		tlsCfg, acmeMgr, err := g.config.TLS.Config(g.ctx, g.config.BaseDomain)
 		if err != nil {
 			return err
 		}
@@ -104,6 +111,9 @@ func (g *Gateway) Start() error {
 
 // Shutdown gracefully shuts down the gateway.
 func (g *Gateway) Shutdown(ctx context.Context) error {
+	if g.cancel != nil {
+		g.cancel()
+	}
 	if g.pool != nil {
 		g.pool.Close()
 	}
