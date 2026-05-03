@@ -1559,6 +1559,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Autocert:    sandboxCfg.PortExposure.TLS.Autocert,
 					AutocertDir: sandboxCfg.PortExposure.TLS.AutocertDir,
 				}
+				// Env-var overrides for the cert paths so cert-manager-
+				// issued wildcards (mounted from a Secret) can be wired
+				// without rewriting the YAML config blob. Setting either
+				// path implies enabled=true.
+				if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_TLS_CERT_PATH")); v != "" {
+					gatewayCfg.TLS.CertPath = v
+					gatewayCfg.TLS.Enabled = true
+				}
+				if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_TLS_KEY_PATH")); v != "" {
+					gatewayCfg.TLS.KeyPath = v
+					gatewayCfg.TLS.Enabled = true
+				}
 				gatewayCfg.CORS = ingressgw.CORSConfig{
 					Enabled:        sandboxCfg.PortExposure.CORS.Enabled,
 					AllowedOrigins: sandboxCfg.PortExposure.CORS.AllowedOrigins,
