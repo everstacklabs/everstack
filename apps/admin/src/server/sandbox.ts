@@ -62,6 +62,13 @@ export interface SandboxInstance {
   persistent?: boolean
   agentId?: string
   keepWarm?: boolean
+  /**
+   * Public bitly-style short code (e.g. "xK3p9q2A"). Used as the SSH
+   * username and as the preview-URL subdomain on *.evs.run. Stable for
+   * the sandbox's lifetime. Empty for legacy rows that predate the
+   * backfill.
+   */
+  shortCode?: string
 }
 
 export interface SandboxTemplate {

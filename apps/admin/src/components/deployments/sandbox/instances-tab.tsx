@@ -25,9 +25,12 @@ function SSHCell({ sandboxId }: { sandboxId: string }) {
     }
 
     const connStr = sshInfo.connectionString ?? ''
-    // Extract just the user@host part for display (e.g., "calm-lark@localhost")
-    const match = connStr.match(/ssh\s+(\S+@\S+)/)
-    const shortLabel = match?.[1] ?? connStr
+    // Prefer the explicit short_code/host fields over regex-parsing the
+    // command. Falls back to the legacy parse path for instances on
+    // older gateway builds that don't surface the new fields yet.
+    const user = sshInfo.shortCode ?? sshInfo.connectionString?.match(/ssh\s+(\S+)@/)?.[1] ?? ''
+    const host = sshInfo.host ?? sshInfo.connectionString?.match(/@(\S+)/)?.[1] ?? ''
+    const shortLabel = user && host ? `${user}@${host}` : connStr
 
     const handleCopy = () => {
         navigator.clipboard.writeText(connStr)
@@ -43,6 +46,29 @@ function SSHCell({ sandboxId }: { sandboxId: string }) {
             title={connStr}
         >
             <span className="truncate">{shortLabel}</span>
+            <Iconify.Icon icon={copied ? 'heroicons:check' : 'heroicons:clipboard-document'} className="size-3.5 shrink-0" />
+        </button>
+    )
+}
+
+// ShortCodeCell renders the bitly-style identifier prominently, with a
+// one-click copy. Empty/legacy rows show a muted "—" so the column
+// stays a stable width.
+function ShortCodeCell({ shortCode }: { shortCode?: string }) {
+    const [copied, setCopied] = useState(false)
+    if (!shortCode) return <span className="text-xs text-white/20">—</span>
+    const handleCopy = () => {
+        navigator.clipboard.writeText(shortCode)
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
+    }
+    return (
+        <button
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs font-mono bg-brand-main-700/40 text-brand-secondary-300 hover:bg-brand-main-700/70 transition-colors"
+            title={`Copy short code (used as SSH user and preview-URL subdomain): ${shortCode}`}
+        >
+            <span>{shortCode}</span>
             <Iconify.Icon icon={copied ? 'heroicons:check' : 'heroicons:clipboard-document'} className="size-3.5 shrink-0" />
         </button>
     )
@@ -129,6 +155,13 @@ export function InstancesTab() {
                     {inst.name?.trim() || '--'}
                 </span>
             ),
+        },
+        {
+            id: 'shortCode',
+            header: 'Code',
+            width: 120,
+            minWidth: 100,
+            render: (inst) => <ShortCodeCell shortCode={inst.shortCode} />,
         },
         {
             id: 'sessionId',
@@ -258,7 +291,7 @@ export function InstancesTab() {
                                 <button
                                     aria-label="Sandbox actions"
                                     disabled={pending}
-                                    className="p-1.5 rounded text-white/60 hover:text-white hover:bg-brand-main-700/60 transition-colors disabled:opacity-50 focus:outline-none focus:ring-1 focus:ring-brand-secondary-400/40"
+                                    className="p-1 rounded text-white/60 hover:text-white hover:bg-brand-main-700/60 transition-colors disabled:opacity-50 focus:outline-none focus:ring-1 focus:ring-brand-secondary-400/40"
                                 >
                                     <Iconify.Icon icon="heroicons:ellipsis-vertical" className="size-4" />
                                 </button>

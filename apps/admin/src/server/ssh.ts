@@ -33,6 +33,10 @@ export interface SSHInfo {
     status?: string
     lifecycleState?: string
     disabledReason?: string
+    /** Region slug this gateway pod serves (e.g. "eu-gra-1"). */
+    region?: string
+    /** Public bitly-style short code; the SSH username and preview-URL subdomain. */
+    shortCode?: string
 }
 
 // ─── Key Management ─────────────────────────────────────────────────
