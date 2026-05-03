@@ -290,20 +290,40 @@ func (vm *MicroVM) Destroy(ctx context.Context) error {
 }
 
 // createRootfsOverlay creates a copy-on-write rootfs for the VM.
+//
+// Rootfs file selection:
+//   1. Parse the image tag (e.g. `ghcr.io/.../sandbox:node` → "node").
+//   2. Try `<rootfsDir>/<tag>.ext4`.
+//   3. If missing, fall back to `<rootfsDir>/base.ext4` so the sandbox
+//      still boots — the per-template rootfs build pipeline lags the
+//      template catalog, and erroring would silently downgrade UX (the
+//      user sees "create failed" with no path to recovery).
+//
+// Tag identity stays on the row regardless of which file boots, so a
+// later `node.ext4` drop on the host is a zero-code change.
 func createRootfsOverlay(rootfsDir, vmWorkDir, imageName string) (string, error) {
-	// Determine base rootfs image name
-	baseRootfs := "base"
+	requestedTag := "base"
 	if imageName != "" {
-		// Map image name to rootfs file
-		parts := strings.Split(imageName, ":")
-		if len(parts) > 1 {
-			baseRootfs = parts[len(parts)-1]
+		if parts := strings.Split(imageName, ":"); len(parts) > 1 {
+			requestedTag = parts[len(parts)-1]
 		}
 	}
 
-	srcPath := filepath.Join(rootfsDir, baseRootfs+".ext4")
+	srcPath := filepath.Join(rootfsDir, requestedTag+".ext4")
 	if _, err := os.Stat(srcPath); err != nil {
-		return "", fmt.Errorf("rootfs image not found: %s", srcPath)
+		// Per-template rootfs not on disk yet — fall back to base if
+		// it exists. Log loudly so operators know the template isn't
+		// fully baked.
+		basePath := filepath.Join(rootfsDir, "base.ext4")
+		if _, baseErr := os.Stat(basePath); baseErr != nil {
+			return "", fmt.Errorf("rootfs not found: tried %s and %s", srcPath, basePath)
+		}
+		logger.WithFields(
+			"requested_tag", requestedTag,
+			"requested_path", srcPath,
+			"fallback_path", basePath,
+		).Warn("firecracker: per-template rootfs missing, booting from base.ext4")
+		srcPath = basePath
 	}
 
 	// Create a copy for this VM (in production, use device-mapper thin provisioning)
