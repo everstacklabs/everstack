@@ -158,6 +158,49 @@ func (r *Repository) GetByID(ctx context.Context, id string) (Row, error) {
 	return row, nil
 }
 
+// BackfillShortCodes assigns a short_code to every sandbox_instances row
+// that doesn't have one yet. Runs once at gateway startup; cheap when
+// already done (single SELECT). Safe to run concurrently from multiple
+// pods — the UNIQUE index serializes any racing inserts and the WHERE
+// clause skips rows that another pod already filled.
+//
+// Returns the number of rows successfully backfilled.
+func (r *Repository) BackfillShortCodes(ctx context.Context) (int, error) {
+	const listQ = `SELECT id FROM sandbox_instances WHERE short_code IS NULL ORDER BY created_at ASC LIMIT 5000`
+	var ids []string
+	if err := r.db.SelectContext(ctx, &ids, listQ); err != nil {
+		return 0, fmt.Errorf("BackfillShortCodes: list: %w", err)
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	const updateQ = `UPDATE sandbox_instances SET short_code = $1 WHERE id = $2 AND short_code IS NULL`
+	filled := 0
+	for _, id := range ids {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return filled, ctxErr
+		}
+		// Retry on the rare collision; bound at 5 attempts so a wedged
+		// generator can't loop forever.
+		for attempt := 0; attempt < 5; attempt++ {
+			code, genErr := GenerateShortCode()
+			if genErr != nil {
+				return filled, fmt.Errorf("BackfillShortCodes: generate: %w", genErr)
+			}
+			_, err := r.db.ExecContext(ctx, updateQ, code, id)
+			if err == nil {
+				filled++
+				break
+			}
+			if !isShortCodeCollision(err) {
+				return filled, fmt.Errorf("BackfillShortCodes: update %s: %w", id, err)
+			}
+			// Collision — try again with a new code.
+		}
+	}
+	return filled, nil
+}
+
 // GetByShortCode resolves a sandbox by its public short code (the
 // bitly-style identifier used as the SSH username and the preview URL
 // subdomain on *.evs.run). Returns ErrNotFound if no row matches.

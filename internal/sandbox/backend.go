@@ -159,6 +159,12 @@ type Instance struct {
 	// Persistent trooper fields
 	Persistent bool   `json:"persistent"`
 	AgentID    string `json:"agent_id,omitempty"`
+
+	// ShortCode is the public bitly-style identifier used as the SSH
+	// username and the preview URL subdomain on *.evs.run. Stable for
+	// the sandbox's lifetime. Empty for legacy rows that predate the
+	// backfill.
+	ShortCode string `json:"short_code,omitempty"`
 }
 
 // ExecRequest defines a command to run inside a sandbox.

@@ -44,6 +44,7 @@ type SandboxInstanceReadModel struct {
 	StoppedAt         sql.NullString `db:"stopped_at" json:"stopped_at"`
 	Persistent        sql.NullBool   `db:"persistent" json:"persistent"`
 	AgentID           sql.NullString `db:"agent_id" json:"agent_id"`
+	ShortCode         sql.NullString `db:"short_code" json:"short_code"`
 }
 
 // SandboxExecutionReadModel maps to sandbox_executions table.
@@ -172,7 +173,8 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 		revivable_until,
 		stopped_at,
 		persistent,
-		agent_id
+		agent_id,
+		short_code
 	FROM sandbox_instances
 	WHERE 1=1`
 	args := []interface{}{}

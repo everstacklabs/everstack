@@ -1381,6 +1381,23 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			repo := sandboxlc.NewRepository(agentsDB)
 			rec := sandboxlc.NewReconciler(repo, sandboxMgr.Backend(), agentsDB)
 			agentsServer.SetLifecycleRepo(repo)
+
+			// One-shot backfill: assign short_code to legacy rows that
+			// predate the column. Cheap when already populated (single
+			// SELECT), so safe to run on every gateway boot. Detached
+			// from boot path so a slow DB doesn't delay the listener.
+			go func() {
+				bfCtx, bfCancel := context.WithTimeout(ctx, 5*time.Minute)
+				defer bfCancel()
+				n, err := repo.BackfillShortCodes(bfCtx)
+				if err != nil {
+					logger.WithError(err).Warn("sandbox: short_code backfill failed")
+					return
+				}
+				if n > 0 {
+					logger.WithFields("rows", n).Info("sandbox: short_code backfill complete")
+				}
+			}()
 			go func() {
 				if err := rec.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 					logger.WithError(err).Error("sandbox_reconciler: stopped with error")

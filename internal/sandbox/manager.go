@@ -2389,9 +2389,10 @@ func (m *SandboxManager) LookupInstanceByIDFromDB(ctx context.Context, sandboxID
 		Persistent     sql.NullBool   `db:"persistent"`
 		Config         []byte         `db:"config"`
 		Image          string         `db:"image"`
+		ShortCode      sql.NullString `db:"short_code"`
 	}
 	const q = `
-		SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image
+		SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code
 		FROM sandbox_instances
 		WHERE id = $1 OR name = $1 OR short_code = $1
 		LIMIT 1`
@@ -2415,6 +2416,7 @@ func (m *SandboxManager) LookupInstanceByIDFromDB(ctx context.Context, sandboxID
 		Name:           row.Name,
 		AgentID:        row.AgentID.String,
 		Persistent:     row.Persistent.Bool,
+		ShortCode:      row.ShortCode.String,
 	}, nil
 }
 
@@ -2746,13 +2748,22 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 		return nil, fmt.Errorf("failed to expose port: %w", err)
 	}
 
-	// Generate short DNS-safe subdomain: sbx-{last9 of sandboxID}-{port}
-	// e.g. "sbx-e7bb5488a-5173" — short, unique enough, within 63-char DNS label limit.
-	subID := strings.ReplaceAll(inst.ID, "-", "")
-	if len(subID) > 9 {
-		subID = subID[len(subID)-9:]
+	// Subdomain format: <short_code>-<port>. Matches the user-visible
+	// SSH username, so a single bitly-style code maps to both
+	//   ssh <code>@ssh.evs.run
+	//   https://<code>-<port>.evs.run
+	// Legacy fallback (sbx-<last9>-<port>) covers rows that predate the
+	// short_code column until the backfill runs.
+	var subdomain string
+	if inst.ShortCode != "" {
+		subdomain = fmt.Sprintf("%s-%d", inst.ShortCode, port)
+	} else {
+		subID := strings.ReplaceAll(inst.ID, "-", "")
+		if len(subID) > 9 {
+			subID = subID[len(subID)-9:]
+		}
+		subdomain = fmt.Sprintf("sbx-%s-%d", subID, port)
 	}
-	subdomain := fmt.Sprintf("sbx-%s-%d", subID, port)
 
 	backendTarget := fmt.Sprintf("localhost:%d", hostPort)
 	if targeter, ok := m.backend.(BackendTargeter); ok {

@@ -626,6 +626,12 @@ message SandboxInstance {
   // Persistent trooper fields (Phase 5)
   bool persistent = 50;
   string agent_id = 51;
+
+  // Public short code (Phase 6) — bitly-style 8-char identifier used as
+  // the SSH username and the preview URL subdomain on *.evs.run. Stable
+  // for the sandbox's lifetime. Empty for legacy rows that predate the
+  // backfill.
+  string short_code = 60;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.

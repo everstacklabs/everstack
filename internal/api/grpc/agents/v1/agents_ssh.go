@@ -315,8 +315,15 @@ func (s *Server) resolveSSHUser(ctx context.Context, identifier string) (string,
 			resultCh <- lookupResult{}
 			return
 		}
-		user := inst.ID
-		if inst.Name != "" {
+		// Prefer the public short_code (bitly-style, stable, ASCII-safe)
+		// for the SSH username so the displayed connection string matches
+		// the URL/SSH model: `ssh <short_code>@ssh.evs.run`. Fall back to
+		// id/name only for legacy rows that predate the column.
+		user := inst.ShortCode
+		if user == "" {
+			user = inst.ID
+		}
+		if inst.Name != "" && user == inst.ID {
 			user = inst.Name
 		}
 		if user == "" {
@@ -366,8 +373,14 @@ func (s *Server) resolveSandboxInfo(ctx context.Context, identifier string) sand
 			resultCh <- sandboxResolved{}
 			return
 		}
-		user := inst.ID
-		if inst.Name != "" {
+		// Same precedence as resolveSSHUser: short_code wins so the
+		// displayed `ssh user@host` line matches the bitly-style identifier
+		// the rest of the product surfaces.
+		user := inst.ShortCode
+		if user == "" {
+			user = inst.ID
+		}
+		if inst.Name != "" && user == inst.ID {
 			user = inst.Name
 		}
 		if user == "" {

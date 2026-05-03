@@ -4284,6 +4284,9 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	if row.AgentID.Valid {
 		pb.AgentId = row.AgentID.String
 	}
+	if row.ShortCode.Valid {
+		pb.ShortCode = row.ShortCode.String
+	}
 	return pb
 }
 
@@ -5243,6 +5246,7 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 		SshEnabled:        inst.Config.SSHEnabled,
 		Persistent:        inst.Persistent,
 		AgentId:           inst.AgentID,
+		ShortCode:         inst.ShortCode,
 	}
 	if !inst.ExpiresAt.IsZero() {
 		pi.ExpiresAt = utils.ParseTimestamp(inst.ExpiresAt.Format(time.RFC3339))
@@ -5309,6 +5313,9 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 	}
 	if rm.AgentID.Valid {
 		pi.AgentId = rm.AgentID.String
+	}
+	if rm.ShortCode.Valid {
+		pi.ShortCode = rm.ShortCode.String
 	}
 	return pi
 }
