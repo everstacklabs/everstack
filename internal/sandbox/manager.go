@@ -2393,7 +2393,7 @@ func (m *SandboxManager) LookupInstanceByIDFromDB(ctx context.Context, sandboxID
 	const q = `
 		SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image
 		FROM sandbox_instances
-		WHERE id = $1 OR name = $1
+		WHERE id = $1 OR name = $1 OR short_code = $1
 		LIMIT 1`
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
 		return nil, fmt.Errorf("sandbox lookup failed: %w", err)

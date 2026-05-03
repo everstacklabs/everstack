@@ -15,7 +15,7 @@ type Config struct {
 	// ListenAddr is the address the gateway listens on (e.g., ":8443").
 	ListenAddr string `json:"listen_addr" mapstructure:"listen_addr"`
 
-	// BaseDomain is the wildcard base domain for subdomain routing (e.g., "sandbox.everstack.run").
+	// BaseDomain is the wildcard base domain for subdomain routing (e.g., "evs.run").
 	BaseDomain string `json:"base_domain" mapstructure:"base_domain"`
 
 	// MaxPortsPerSandbox limits how many ports a single sandbox can expose.

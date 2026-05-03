@@ -1513,7 +1513,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Start unified ingress gateway (replaces SandboxProxy + WebhookRouter)
 		{
 			gatewayCfg := ingressgw.Config{
-				BaseDomain: "sandbox.everstack.run",
+				BaseDomain: "evs.run",
 				ListenAddr: ":8443",
 			}
 			if sandboxCfg != nil && sandboxCfg.PortExposure.BaseDomain != "" {

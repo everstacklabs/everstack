@@ -524,7 +524,11 @@ func (b *FirecrackerBackend) Shell(ctx context.Context, id string, cmd []string)
 	}
 
 	conn := newFirecrackerShellConn(ctx, b, id)
-	conn.start(cmd)
+	// start() writes the banner + first prompt to an unbuffered io.Pipe and
+	// blocks until the consumer reads. The consumer (fcagent server's read
+	// goroutine) only starts after this Shell() call returns, so running
+	// start() inline deadlocks the call. Run it asynchronously.
+	go conn.start(cmd)
 	return &sandbox.ShellSession{
 		Conn: conn,
 		Resize: func(rows, cols uint16) error {

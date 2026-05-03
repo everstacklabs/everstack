@@ -496,7 +496,7 @@ type SandboxSSHConfig struct {
 // SandboxPortExposureConfig configures subdomain-based port exposure for sandboxes.
 type SandboxPortExposureConfig struct {
 	Enabled            bool   `mapstructure:"enabled"`
-	BaseDomain         string `mapstructure:"base_domain"`           // e.g., "sandbox.everstack.run"
+	BaseDomain         string `mapstructure:"base_domain"`           // e.g., "evs.run"
 	ListenAddr         string `mapstructure:"listen_addr"`           // e.g., ":8443"
 	MaxPortsPerSandbox int    `mapstructure:"max_ports_per_sandbox"` // default: 5
 

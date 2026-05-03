@@ -18,6 +18,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -50,6 +51,7 @@ type Row struct {
 	Config            []byte         `db:"config"` // serialized SandboxConfig JSON
 	CreatedAt         time.Time      `db:"created_at"`
 	UpdatedAt         time.Time      `db:"updated_at"`
+	ShortCode         sql.NullString `db:"short_code"`
 }
 
 // Repository is the only file in the new system that touches SQL.
@@ -86,21 +88,44 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 		INSERT INTO sandbox_instances (
 			id, session_id, tenant_id, backend, image, status, config,
 			lifecycle_state, desired_state, name, created_at, updated_at,
-			reconcile_after, reconcile_attempts, persistent
+			reconcile_after, reconcile_attempts, persistent, short_code
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7,
 			$8, $9, $10, NOW(), NOW(),
-			NOW(), 0, $11
+			NOW(), 0, $11, $12
 		)
 		ON CONFLICT (id) DO NOTHING
 		RETURNING id`
 
+	// Generate a short_code if the caller didn't supply one. Retry on the
+	// (vanishingly rare) unique-violation against the existing index.
+	if !row.ShortCode.Valid || row.ShortCode.String == "" {
+		code, genErr := GenerateShortCode()
+		if genErr != nil {
+			return Row{}, fmt.Errorf("InsertPending: generate short_code: %w", genErr)
+		}
+		row.ShortCode = sql.NullString{String: code, Valid: true}
+	}
+
 	var insertedID string
-	err := r.db.QueryRowxContext(ctx, insertQ,
-		row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
-		row.Status, row.Config, row.LifecycleState, row.DesiredState,
-		row.Name, row.Persistent,
-	).Scan(&insertedID)
+	var err error
+	for attempt := 0; attempt < 5; attempt++ {
+		err = r.db.QueryRowxContext(ctx, insertQ,
+			row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
+			row.Status, row.Config, row.LifecycleState, row.DesiredState,
+			row.Name, row.Persistent, row.ShortCode,
+		).Scan(&insertedID)
+		if !isShortCodeCollision(err) {
+			break
+		}
+		// Collision on short_code: regenerate and retry. Doesn't affect
+		// id-based idempotency since id stays the same.
+		code, genErr := GenerateShortCode()
+		if genErr != nil {
+			return Row{}, fmt.Errorf("InsertPending: regenerate short_code: %w", genErr)
+		}
+		row.ShortCode = sql.NullString{String: code, Valid: true}
+	}
 	freshlyInserted := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Row{}, fmt.Errorf("InsertPending: insert: %w", err)
@@ -131,6 +156,42 @@ func (r *Repository) GetByID(ctx context.Context, id string) (Row, error) {
 		return Row{}, fmt.Errorf("GetByID: %w", err)
 	}
 	return row, nil
+}
+
+// GetByShortCode resolves a sandbox by its public short code (the
+// bitly-style identifier used as the SSH username and the preview URL
+// subdomain on *.evs.run). Returns ErrNotFound if no row matches.
+func (r *Repository) GetByShortCode(ctx context.Context, code string) (Row, error) {
+	if code == "" {
+		return Row{}, ErrNotFound
+	}
+	const q = selectColumns + ` WHERE short_code = $1`
+	var row Row
+	if err := r.db.GetContext(ctx, &row, q, code); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Row{}, ErrNotFound
+		}
+		return Row{}, fmt.Errorf("GetByShortCode: %w", err)
+	}
+	return row, nil
+}
+
+// isShortCodeCollision returns true when err is a Postgres unique-violation
+// against the short_code index, which means the generator picked an
+// already-taken value and the caller should regenerate.
+func isShortCodeCollision(err error) bool {
+	if err == nil {
+		return false
+	}
+	var pqErr *pq.Error
+	if !errors.As(err, &pqErr) {
+		return false
+	}
+	if pqErr.Code != "23505" { // unique_violation
+		return false
+	}
+	return pqErr.Constraint == "sandbox_instances_short_code_unique_idx" ||
+		strings.Contains(pqErr.Message, "short_code")
 }
 
 // ErrNotLeader is returned by ClaimDue when the leader advisory lock
@@ -489,5 +550,6 @@ const selectColumns = `
 	       COALESCE(name, '') AS name, COALESCE(image, '') AS image,
 	       agent_id, COALESCE(persistent, false) AS persistent,
 	       COALESCE(config, '{}'::jsonb) AS config,
-	       created_at, COALESCE(updated_at, created_at) AS updated_at
+	       created_at, COALESCE(updated_at, created_at) AS updated_at,
+	       short_code
 	FROM sandbox_instances`

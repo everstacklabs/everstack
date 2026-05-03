@@ -181,7 +181,8 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 }
 
 // publicKeyCallback authenticates the SSH connection.
-// Username can be a sandbox_id or sandbox name. Key must belong to a user with access.
+// Username can be a sandbox id, name, or short_code. Key must belong to
+// a user with access.
 func (p *Proxy) publicKeyCallback(connMeta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 	idOrName := connMeta.User()
 	fingerprint := ssh.FingerprintSHA256(key)
@@ -189,11 +190,18 @@ func (p *Proxy) publicKeyCallback(connMeta ssh.ConnMetadata, key ssh.PublicKey) 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// Look up sandbox by ID or name
+	// Look up sandbox by id or name in the in-memory cache, then fall
+	// back to the DB so short_code-based lookups (and post-restart
+	// caches that haven't repopulated yet) still resolve. The DB query
+	// matches id, name, OR short_code in a single LIKE-free index hit.
 	inst, ok := p.config.SandboxManager.GetBySandboxIDOrName(idOrName)
 	if !ok {
-		logger.WithFields("user", idOrName).Warn("ssh auth: sandbox not found")
-		return nil, fmt.Errorf("auth failed")
+		dbInst, dbErr := p.config.SandboxManager.LookupInstanceByIDFromDB(ctx, idOrName)
+		if dbErr != nil {
+			logger.WithFields("user", idOrName).Warn("ssh auth: sandbox not found")
+			return nil, fmt.Errorf("auth failed")
+		}
+		inst = dbInst
 	}
 
 	if inst.LifecycleState != "" && inst.LifecycleState != sandbox.LifecycleRunning {
