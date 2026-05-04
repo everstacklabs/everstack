@@ -60,14 +60,29 @@ import (
 //  4. "admin" — last-resort fallback for unauthenticated internal
 //     callers (cron sweeps, idle reapers).
 func (s *Server) resolveUserID(ctx context.Context) string {
-	userID := contextkeys.GetUserID(ctx)
+	directUserID := contextkeys.GetUserID(ctx)
+	cloudUserID := contextkeys.CloudUserIDFromContext(ctx)
+	apiKeyHash := contextkeys.ExtractAPIKeyHash(ctx)
+	extracted := contextkeys.ExtractUserID(ctx, apiKeyHash)
+
+	userID := directUserID
 	if userID == "" {
+		userID = cloudUserID
 	}
 	if userID == "" {
-		userID = contextkeys.ExtractUserID(ctx, contextkeys.ExtractAPIKeyHash(ctx))
+		userID = extracted
 	}
 	if userID == "" || userID == "anonymous" {
 		userID = "admin"
+	}
+
+	if userID == "admin" {
+		logger.WithFields(
+			"direct_user_id", directUserID,
+			"cloud_user_id", cloudUserID,
+			"extracted_user_id", extracted,
+			"api_key_hash_present", apiKeyHash != "",
+		).Warn("resolveUserID: fell through to admin fallback")
 	}
 	return userID
 }
