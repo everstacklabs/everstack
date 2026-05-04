@@ -442,6 +442,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		backend   string
 		createdAt time.Time
 		configRaw []byte
+		agentID   sql.NullString
 	)
 	tx, err := m.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -450,10 +451,10 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	defer func() { _ = tx.Rollback() }()
 
 	err = tx.QueryRowxContext(ctx, `
-		SELECT lifecycle_state, session_id, tenant_id, backend, created_at, config
+		SELECT lifecycle_state, session_id, tenant_id, backend, created_at, config, agent_id
 		FROM sandbox_instances
 		WHERE id = $1
-		FOR UPDATE`, sandboxID).Scan(&prevState, &sessionID, &tenantID, &backend, &createdAt, &configRaw)
+		FOR UPDATE`, sandboxID).Scan(&prevState, &sessionID, &tenantID, &backend, &createdAt, &configRaw, &agentID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// DB row can be missing when instance persistence failed or schema is stale.
@@ -462,34 +463,23 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		}
 		return fmt.Errorf("failed to load lifecycle state for terminate: %w", err)
 	}
-	// Already terminated or stuck in terminating — delete the record and all related rows.
+	// Already terminated — terminate is idempotent; do nothing and return success.
+	// This branch used to DELETE the record (and child rows) so a second call
+	// from the UI doubled as "purge". That conflated two distinct operations
+	// and made the user-facing Terminate destructive on retry. Purging a
+	// terminated record now lives in PurgeTerminatedSandbox, called from a
+	// separate UI action with its own data-loss confirmation.
+	//
+	// Stuck-in-terminating rows used to fall into the same DELETE branch;
+	// those are now also a no-op here. The reaper / orchestrator handles
+	// driving terminating → terminated; user-initiated retries should not
+	// race with that and lose data.
 	if prevState == LifecycleTerminated || prevState == LifecycleTerminating {
-		for _, child := range []string{
-			"sandbox_events",
-			"sandbox_executions",
-			"sandbox_crons",
-			"sandbox_webhooks",
-		} {
-			if _, err = tx.ExecContext(ctx, `DELETE FROM `+child+` WHERE sandbox_id = $1`, sandboxID); err != nil {
-				return fmt.Errorf("failed to delete from %s: %w", child, err)
-			}
-		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM sandbox_instances WHERE id = $1`, sandboxID); err != nil {
-			return fmt.Errorf("failed to delete terminated sandbox record: %w", err)
-		}
 		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("failed to commit sandbox record deletion: %w", err)
+			return fmt.Errorf("failed to commit terminate no-op: %w", err)
 		}
-		m.mu.Lock()
-		for sid, inst := range m.instances {
-			if inst.ID == sandboxID {
-				delete(m.instances, sid)
-				delete(m.instancesBySandbox, sandboxID)
-				break
-			}
-		}
-		m.mu.Unlock()
-		logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: deleted terminated sandbox record")
+		logger.WithFields("sandbox_id", sandboxID, "prev_state", prevState).
+			Info("sandbox_manager: terminate is a no-op for already-terminated sandbox")
 		return nil
 	}
 
@@ -507,13 +497,18 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		return fmt.Errorf("failed to commit terminate claim: %w", err)
 	}
 
-	// Phase 2: If was running, destroy container (best-effort — container may already be gone)
+	// Phase 2: Always destroy the backend resource regardless of prev state.
+	// Stop normally destroys the container, but the stop path has branches
+	// where destroy is skipped (snapshot succeeded but backend reported the
+	// sandbox as missing). A `failed` row may also still own a live
+	// container/VM. Calling Destroy unconditionally guarantees the slot
+	// (CPU/memory/disk/IP) is released back to the host. Destroy is
+	// expected to be idempotent — backends should treat "already gone"
+	// as a no-op and not return an error in that case.
 	terminatedAt := time.Now()
-	if prevState == LifecycleRunning {
-		if destroyErr := m.backend.Destroy(ctx, sandboxID); destroyErr != nil {
-			logger.WithFields("sandbox_id", sandboxID, "error", destroyErr.Error()).
-				Warn("sandbox_manager: failed to destroy container during terminate; proceeding with cleanup")
-		}
+	if destroyErr := m.backend.Destroy(ctx, sandboxID); destroyErr != nil {
+		logger.WithFields("sandbox_id", sandboxID, "prev_state", prevState, "error", destroyErr.Error()).
+			Warn("sandbox_manager: failed to destroy container during terminate; proceeding with cleanup")
 	}
 
 	// Phase 3: Delete data directory
@@ -580,9 +575,101 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 
 	m.closeAllPortMappings(sandboxID)
 
+	// Cascade: when this sandbox is bound to a persistent agent (trooper),
+	// flip the agent's lifecycle_status to 'terminated' so it stops being
+	// scheduled / woken / treated as live. The agent_definitions row is
+	// preserved (only the status changes) — terminate must never delete
+	// the agent record. The sandbox row is also preserved with
+	// lifecycle_state='terminated'; a separate Delete action purges both.
+	if agentID.Valid && agentID.String != "" {
+		if _, agentErr := m.db.ExecContext(ctx, `
+			UPDATE agent_definitions
+			SET lifecycle_status = 'terminated', updated_at = NOW()
+			WHERE id = $1 AND lifecycle_status NOT IN ('terminated')`,
+			agentID.String); agentErr != nil {
+			logger.WithFields("sandbox_id", sandboxID, "agent_id", agentID.String, "error", agentErr.Error()).
+				Warn("sandbox_manager: failed to cascade terminate to agent; sandbox is already terminated")
+		} else {
+			logger.WithFields("sandbox_id", sandboxID, "agent_id", agentID.String).
+				Info("sandbox_manager: cascaded terminate to associated agent")
+		}
+	}
+
 	m.recordEvent(sandboxID, sessionID, tenantID, EventSandboxTerminated, "Sandbox terminated", nil, nil, "")
 
 	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: sandbox terminated")
+	return nil
+}
+
+// PurgeTerminatedSandbox permanently deletes a terminated sandbox row and all
+// its dependent records. This is the explicit "delete" action exposed to the
+// UI; it requires the row already be in lifecycle_state='terminated' so a
+// purge cannot accidentally destroy a live sandbox.
+//
+// This used to be a side-effect of calling TerminateSandbox a second time —
+// which made the user-facing terminate destructive on retry. The two
+// operations are now strictly separate: TerminateSandbox is idempotent,
+// PurgeTerminatedSandbox is the only path that DELETEs.
+func (m *SandboxManager) PurgeTerminatedSandbox(ctx context.Context, sandboxID string) error {
+	if m.db == nil {
+		return fmt.Errorf("lifecycle operations require a database connection")
+	}
+
+	tx, err := m.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin purge transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var lifecycleState string
+	if err := tx.QueryRowxContext(ctx,
+		`SELECT lifecycle_state FROM sandbox_instances WHERE id = $1 FOR UPDATE`,
+		sandboxID,
+	).Scan(&lifecycleState); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			// Already gone — purge is idempotent.
+			return nil
+		}
+		return fmt.Errorf("failed to load lifecycle state for purge: %w", err)
+	}
+
+	if lifecycleState != LifecycleTerminated {
+		return fmt.Errorf("%w: purge requires terminated state (was %q); call TerminateSandbox first",
+			ErrLifecycleTransitionRejected, lifecycleState)
+	}
+
+	for _, child := range []string{
+		"sandbox_events",
+		"sandbox_executions",
+		"sandbox_crons",
+		"sandbox_webhooks",
+	} {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM `+child+` WHERE sandbox_id = $1`, sandboxID); err != nil {
+			return fmt.Errorf("failed to delete from %s: %w", child, err)
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM sandbox_instances WHERE id = $1`, sandboxID); err != nil {
+		return fmt.Errorf("failed to delete sandbox record: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit sandbox record deletion: %w", err)
+	}
+
+	// Belt-and-braces in-memory cleanup. The terminate path already removes
+	// the entry, but if the row was purged from a stale state (e.g., reaper
+	// finalized terminated while the in-memory map kept a reference) this
+	// drops it.
+	m.mu.Lock()
+	for sid, inst := range m.instances {
+		if inst.ID == sandboxID {
+			delete(m.instances, sid)
+			delete(m.instancesBySandbox, sandboxID)
+			break
+		}
+	}
+	m.mu.Unlock()
+
+	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: purged terminated sandbox record")
 	return nil
 }
 

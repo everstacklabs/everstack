@@ -4373,8 +4373,7 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 }
 
 func (s *Server) DestroySandbox(ctx context.Context, req *connect.Request[agentspb.DestroySandboxRequest]) (*connect.Response[agentspb.DestroySandboxResponse], error) {
-	_, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
-	if err != nil {
+	if _, err := s.resolveTenantID(ctx, req.Msg.GetTenantId()); err != nil {
 		return nil, err
 	}
 
@@ -4382,7 +4381,33 @@ func (s *Server) DestroySandbox(ctx context.Context, req *connect.Request[agents
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
 	}
 
-	if err := s.sandboxMgr.Destroy(ctx, req.Msg.GetSessionId()); err != nil {
+	sessionID := req.Msg.GetSessionId()
+	if sessionID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("session_id is required"))
+	}
+
+	// Purge path for lifecycle-managed sandboxes: when a row in
+	// sandbox_instances exists (even after the runtime entry has been
+	// dropped from the in-memory map on terminate), this RPC permanently
+	// DELETEs the record + dependent rows. PurgeTerminatedSandbox itself
+	// gates on lifecycle_state='terminated' so a live sandbox cannot be
+	// erased through this path. This is the FE "Delete" action; it is
+	// strictly separate from TerminateSandbox, which is now idempotent.
+	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if row, lookupErr := s.sandboxMgr.LookupInstanceBySession(lookupCtx, sessionID); lookupErr == nil && row != nil {
+		if err := s.sandboxMgr.PurgeTerminatedSandbox(ctx, row.ID); err != nil {
+			return nil, mapLifecycleError(err)
+		}
+		return connect.NewResponse(&agentspb.DestroySandboxResponse{
+			Success: true,
+			Message: "sandbox record deleted",
+		}), nil
+	}
+
+	// Legacy fallback: ephemeral sandboxes that were never persisted to the
+	// lifecycle table — destroy via the in-memory map only.
+	if err := s.sandboxMgr.Destroy(ctx, sessionID); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
