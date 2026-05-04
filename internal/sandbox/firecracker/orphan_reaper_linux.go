@@ -42,8 +42,16 @@ func findFirecrackerChildren(parentPID int) ([]firecrackerChild, error) {
 		if strings.TrimSpace(string(comm)) != "firecracker" {
 			continue
 		}
-		ppid, err := readPPID(pid)
+		ppid, state, err := readPPIDAndState(pid)
 		if err != nil || ppid != parentPID {
+			continue
+		}
+		// Skip zombies. SIGKILL on a defunct process is a no-op
+		// (kernel only drops the entry once the parent wait()s),
+		// so re-killing it every sweep just spams the log. The
+		// real fix for the zombie source is in vm.go (killAndReap
+		// in CreateVM error paths); this is the defensive belt.
+		if state == "Z" {
 			continue
 		}
 		info, err := os.Stat(filepath.Join("/proc", e.Name()))
@@ -55,22 +63,27 @@ func findFirecrackerChildren(parentPID int) ([]firecrackerChild, error) {
 	return out, nil
 }
 
-func readPPID(pid int) (int, error) {
+// readPPIDAndState parses /proc/<pid>/stat for fields 3 (state) and
+// 4 (PPID). Field 2 (comm) is in parens and may itself contain
+// spaces and parens — split off everything up to the LAST ')' first.
+// After the prefix, field 3 → index 0, field 4 → index 1.
+func readPPIDAndState(pid int) (int, string, error) {
 	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	// Field 2 is comm in parens and may itself contain spaces, so
-	// split off everything up to the last ')' before splitting on
-	// whitespace. PPID is field 4 → index 1 of the remaining fields.
 	s := string(data)
 	rparen := strings.LastIndex(s, ")")
 	if rparen < 0 || rparen+2 > len(s) {
-		return 0, fmt.Errorf("malformed stat line")
+		return 0, "", fmt.Errorf("malformed stat line")
 	}
 	fields := strings.Fields(s[rparen+2:])
 	if len(fields) < 2 {
-		return 0, fmt.Errorf("stat too short: %d fields", len(fields))
+		return 0, "", fmt.Errorf("stat too short: %d fields", len(fields))
 	}
-	return strconv.Atoi(fields[1])
+	ppid, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return 0, "", err
+	}
+	return ppid, fields[0], nil
 }

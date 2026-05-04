@@ -107,9 +107,19 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		return nil, fmt.Errorf("failed to start Firecracker: %w", err)
 	}
 
+	// killAndReap is the cleanup primitive every create-error path
+	// MUST call instead of bare Process.Kill(). Without the Wait()
+	// the kernel leaves a defunct entry in /proc, which the orphan
+	// reaper then re-discovers every sweep and tries to "kill"
+	// forever. cmd.Wait() is the only call that drops the zombie.
+	killAndReap := func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	}
+
 	// Wait for socket to become available
 	if err := waitForSocket(socketPath, 5*time.Second); err != nil {
-		_ = cmd.Process.Kill()
+		killAndReap()
 		return nil, fmt.Errorf("Firecracker socket not ready: %w", err)
 	}
 
@@ -140,7 +150,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		"vcpu_count":   vcpus,
 		"mem_size_mib": memoryMB,
 	}); err != nil {
-		_ = cmd.Process.Kill()
+		killAndReap()
 		return nil, fmt.Errorf("failed to configure machine: %w", err)
 	}
 
@@ -149,7 +159,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		"kernel_image_path": cfg.KernelPath,
 		"boot_args":         bootArgs,
 	}); err != nil {
-		_ = cmd.Process.Kill()
+		killAndReap()
 		return nil, fmt.Errorf("failed to configure boot source: %w", err)
 	}
 
@@ -159,7 +169,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		"is_root_device": true,
 		"is_read_only":   false,
 	}); err != nil {
-		_ = cmd.Process.Kill()
+		killAndReap()
 		return nil, fmt.Errorf("failed to configure rootfs drive: %w", err)
 	}
 
@@ -169,7 +179,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		"guest_cid": guestCID,
 		"uds_path":  vsockPath,
 	}); err != nil {
-		_ = cmd.Process.Kill()
+		killAndReap()
 		return nil, fmt.Errorf("failed to configure vsock: %w", err)
 	}
 
@@ -198,7 +208,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	if err := apiClient.put(ctx, "/actions", map[string]interface{}{
 		"action_type": "InstanceStart",
 	}); err != nil {
-		_ = cmd.Process.Kill()
+		killAndReap()
 		if netCfg != nil {
 			CleanupNetwork(netCfg)
 		}
@@ -208,7 +218,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	// Create vsock client and wait for guest agent readiness
 	vsockClient := NewVsockClient(guestCID, vsockPath)
 	if err := vsockClient.WaitReady(ctx, 10*time.Second); err != nil {
-		_ = cmd.Process.Kill()
+		killAndReap()
 		if netCfg != nil {
 			CleanupNetwork(netCfg)
 		}
