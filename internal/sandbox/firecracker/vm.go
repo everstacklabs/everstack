@@ -90,6 +90,15 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	socketPath := filepath.Join(vmWorkDir, "firecracker.sock")
 	vsockPath := filepath.Join(vmWorkDir, "vsock.sock")
 
+	// Clean leftover sockets from a prior failed create on the same
+	// sandbox ID. Firecracker fails to bind --api-sock when the path
+	// already exists, which then trips waitForSocket. The reconciler
+	// retries every ~13s with the same ID/workdir, so without this
+	// cleanup the second-and-subsequent attempts cascade-fail off
+	// the corpse of the first.
+	_ = os.Remove(socketPath)
+	_ = os.Remove(vsockPath)
+
 	// Create copy-on-write rootfs overlay
 	rootfsPath, err := createRootfsOverlay(cfg.RootfsDir, vmWorkDir, instanceCfg.Image)
 	if err != nil {
@@ -117,8 +126,14 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		_, _ = cmd.Process.Wait()
 	}
 
-	// Wait for socket to become available
-	if err := waitForSocket(socketPath, 5*time.Second); err != nil {
+	// Wait for socket to become available. 30s budget instead of the
+	// original 5s because on the OVH dev cluster (k3s on a single
+	// CCX33), firecracker startup is consistently overshooting 5s
+	// under load — every create errors at the socket-not-ready check
+	// and persistent troopers can't reprovision. The wait itself is
+	// cheap (50ms poll on a unix socket), so the higher ceiling
+	// only matters when the binary is actually slow.
+	if err := waitForSocket(socketPath, 30*time.Second); err != nil {
 		killAndReap()
 		return nil, fmt.Errorf("Firecracker socket not ready: %w", err)
 	}
