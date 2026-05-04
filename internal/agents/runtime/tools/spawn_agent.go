@@ -166,6 +166,27 @@ type SpawnAgentHandler struct {
 
 	// BranchStore persists full conversation traces for child branches (may be nil).
 	BranchStore *agentrt.BranchStore
+
+	// ParentSandboxCtx is the parent agent's SandboxSessionContext, set
+	// at handler construction time. Used to route a spawned PERSISTENT
+	// child agent into its OWN trooper sandbox (keyed by the child's
+	// agent_id) instead of inheriting the parent's sandbox handlers.
+	// Non-persistent children continue to share the parent's sandbox
+	// for sub-agent cooperation. Nil = persistent-routing skipped.
+	ParentSandboxCtx *SandboxSessionContext
+}
+
+// firstNonNilSandboxCtx returns the first non-nil context from the args.
+// Helper for nested spawn chains: a persistent child's own ctx becomes
+// the parent ctx for any further spawns; if the immediate child was
+// non-persistent, fall through to the original parent ctx.
+func firstNonNilSandboxCtx(ctxs ...*SandboxSessionContext) *SandboxSessionContext {
+	for _, c := range ctxs {
+		if c != nil {
+			return c
+		}
+	}
+	return nil
 }
 
 // Name returns the tool name for SyntheticToolHandler.
@@ -555,11 +576,31 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 	// Wire a child ToolInterceptor so synthetic tools (sandbox_*, memory_*, spawn_agent)
 	// are available to the sub-agent. Without this, the child's loop would try to look up
 	// synthetic tool names in the DB and find nothing, leaving the LLM with no tools.
+	//
+	// Sandbox routing rule:
+	//   - Non-persistent child → SHARE parent's sandbox handlers (same
+	//     ctx) for sub-agent cooperation.
+	//   - Persistent child agent → REBIND sandbox handlers against a
+	//     fresh SandboxSessionContext keyed by the child's agent_id
+	//     (sessionID "trp-<childAgentID>"). Without this rebind, the
+	//     persistent child's tools fall through to the parent's
+	//     sandbox and never touch its own provisioned trooper —
+	//     launch-list issue #3.
+	childIsPersistent := false
+	if agent, _ := h.loadAgent(ctx, childAgentID); agent != nil {
+		childIsPersistent = strings.EqualFold(strings.TrimSpace(agent.LifecycleMode), "persistent")
+	}
+	var childSandboxCtx *SandboxSessionContext
+	if childIsPersistent && childAgentID != "" && h.ParentSandboxCtx != nil {
+		childSandboxCtx = h.ParentSandboxCtx.CloneForPersistentChild(childAgentID)
+	}
+
 	if parentInterceptor, ok := parentInput.Interceptor.(*ToolInterceptor); ok {
 		childInterceptor := NewToolInterceptor(h.ToolLoop)
 		for name, handler := range parentInterceptor.Handlers {
-			if name == "spawn_agent" {
-				// Create a dedicated spawn handler for the child with incremented depth.
+			switch {
+			case name == "spawn_agent":
+				// Dedicated spawn handler for the child with incremented depth.
 				childSpawnHandler := &SpawnAgentHandler{
 					ServerCtx:          h.ServerCtx,
 					Registry:           h.Registry,
@@ -573,13 +614,22 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 					ParentMode:         childMode,
 					BranchStore:        h.BranchStore,
 					JobQueue:           h.JobQueue,
+					// Persistent child's sandbox ctx becomes the new
+					// "parent" for any further nested spawns.
+					ParentSandboxCtx: firstNonNilSandboxCtx(childSandboxCtx, h.ParentSandboxCtx),
 				}
 				childInterceptor.RegisterHandler(childSpawnHandler)
-			} else {
-				// Share sandbox, memory, ask_user, and other handlers with the parent.
-				// Sandbox handlers share the same SandboxSessionContext, so the child
-				// operates in the parent's sandbox (desired for sub-agent cooperation).
+			case childSandboxCtx != nil && strings.HasPrefix(name, "sandbox_"):
+				// Skip — replaced below with a fresh handler set bound
+				// to the child's own trooper context.
+			default:
+				// Share memory, ask_user, web_search, etc. with parent.
 				childInterceptor.RegisterHandler(handler)
+			}
+		}
+		if childSandboxCtx != nil {
+			for _, h := range NewSandboxHandlers(childSandboxCtx) {
+				childInterceptor.RegisterHandler(h)
 			}
 		}
 		childInput.Interceptor = childInterceptor
@@ -735,6 +785,7 @@ func (h *SpawnAgentHandler) executeAsync(
 		TaskPermissionMode: h.TaskPermissionMode,
 		ParentMode:         h.ParentMode,
 		EphemeralAgents:    h.EphemeralAgents,
+		ParentSandboxCtx:   h.ParentSandboxCtx,
 		// JobQueue intentionally nil — child runs synchronously
 	}
 	// Temporarily disable async on the tracker config so the child runs sync

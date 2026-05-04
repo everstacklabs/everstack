@@ -407,6 +407,10 @@ func (s *Server) buildChannelSessionLoop(
 			for _, h := range agenttools.NewSandboxHandlers(sandboxCtx) {
 				interceptor.RegisterHandler(h)
 			}
+			// Persistent child routing — see agents.go for rationale.
+			if existing, ok := interceptor.Handlers["spawn_agent"].(*agenttools.SpawnAgentHandler); ok {
+				existing.ParentSandboxCtx = sandboxCtx
+			}
 
 			// Register browser automation handlers (requires sandbox).
 			// Re-use browserCfg parsed above (already has headed mode gated).

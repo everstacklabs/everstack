@@ -324,6 +324,7 @@ func (h *ParallelTasksHandler) runChild(
 						TaskPermissionMode: spawnH.TaskPermissionMode,
 						ParentMode:         "subagent",
 						BranchStore:        h.BranchStore,
+						ParentSandboxCtx:   spawnH.ParentSandboxCtx,
 					}
 					childInterceptor.RegisterHandler(childSpawnHandler)
 				}

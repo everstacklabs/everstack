@@ -67,6 +67,44 @@ type SandboxSessionContext struct {
 	readyMetricEmitted bool
 }
 
+// CloneForPersistentChild returns a fresh SandboxSessionContext for a
+// spawned persistent child agent so its sandbox tools route to the
+// child's OWN trooper sandbox (keyed by childAgentID at session id
+// "trp-<childAgentID>") instead of inheriting the parent's. Manager,
+// TenantID, port-exposure config, emitter etc. carry over so the
+// child's sandbox sees the same backend + URLs as the parent's.
+//
+// Per-spawn state (skillsWritten, readyMetric, portURLs) is reset so
+// the child writes its own skills, emits its own ready metric, and
+// tracks its own port URLs.
+func (sctx *SandboxSessionContext) CloneForPersistentChild(childAgentID string) *SandboxSessionContext {
+	if sctx == nil || childAgentID == "" {
+		return nil
+	}
+	cloned := &SandboxSessionContext{
+		Manager:                 sctx.Manager,
+		SessionID:               "trp-" + childAgentID,
+		TenantID:                sctx.TenantID,
+		Config:                  sctx.Config,
+		SessionStartedAt:        sctx.SessionStartedAt,
+		ExecutionMode:           sctx.ExecutionMode,
+		PersistenceMode:         sctx.PersistenceMode,
+		AllowedWorkingDirectory: sctx.AllowedWorkingDirectory,
+		Emitter:                 sctx.Emitter,
+		PortExposureBaseDomain:  sctx.PortExposureBaseDomain,
+		PortExposureTLSEnabled:  sctx.PortExposureTLSEnabled,
+		PortExposureListenPort:  sctx.PortExposureListenPort,
+		AgentID:                 childAgentID,
+		SkillEntries:            sctx.SkillEntries,
+		ChannelConfigID:         sctx.ChannelConfigID,
+		ChannelRef:              sctx.ChannelRef,
+		ThreadRef:               sctx.ThreadRef,
+	}
+	cloned.Config.Persistent = true
+	cloned.Config.AgentID = childAgentID
+	return cloned
+}
+
 // recoverSandbox attempts to recover a sandbox that has died.
 // For persistent troopers, it revives the sandbox from its snapshot to
 // preserve /trooper state. For ephemeral sandboxes, it creates a fresh

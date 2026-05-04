@@ -2555,6 +2555,13 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				interceptor.RegisterHandler(h)
 				loopInput.Tools = appendUnique(loopInput.Tools, h.Name())
 			}
+			// Plumb the parent's sandbox context into spawn_agent so a
+			// spawned PERSISTENT child agent gets its OWN trooper
+			// sandbox at "trp-<childAgentID>" instead of inheriting
+			// the parent's. Non-persistent children continue sharing.
+			if existing, ok := interceptor.Handlers["spawn_agent"].(*agenttools.SpawnAgentHandler); ok {
+				existing.ParentSandboxCtx = sandboxCtx
+			}
 
 			// Register browser automation handlers (requires sandbox).
 			// Re-use browserCfg parsed above (already has headed mode gated).
