@@ -160,6 +160,22 @@ func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.Instance
 	return vm, nil
 }
 
+// TrackedPIDs returns the PIDs of every warm-pool VM under the
+// pool's lock. Used by the orphan reaper to distinguish a
+// child-of-fcagent firecracker process we know about from one we
+// lost track of (and therefore should kill).
+func (p *VMPool) TrackedPIDs() []int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	pids := make([]int, 0, len(p.warm))
+	for _, vm := range p.warm {
+		if vm != nil && vm.Process != nil {
+			pids = append(pids, vm.Process.Pid)
+		}
+	}
+	return pids
+}
+
 // Release returns a VM to the pool or destroys it.
 // Sandboxes are ephemeral per session, so VMs are always destroyed (not reused).
 func (p *VMPool) Release(ctx context.Context, vm *MicroVM) {

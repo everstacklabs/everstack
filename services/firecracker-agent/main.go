@@ -205,6 +205,18 @@ func runPreflight(
 		return
 	}
 	agentServer.SetBackend(backend)
+
+	// Replaces the cluster-side firecracker-vm-cleanup CronJob's
+	// blind kill with an agent-owned reaper that knows which VMs
+	// are ours. The cron's pkill-by-name + age-only logic was
+	// happy to terminate a healthy long-running sandbox; this
+	// only kills firecracker children of THIS pid that aren't in
+	// the backend's tracked set.
+	reaper := firecracker.StartOrphanReaper(backend, firecracker.DefaultOrphanReaperConfig())
+	go func() {
+		<-ctx.Done()
+		reaper.Stop()
+	}()
 	ready.Set(true)
 	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 	healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_SERVING)

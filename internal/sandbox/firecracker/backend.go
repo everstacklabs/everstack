@@ -134,6 +134,24 @@ func New(cfg FirecrackerConfig) (*FirecrackerBackend, error) {
 
 func (b *FirecrackerBackend) Name() string { return "firecracker" }
 
+// TrackedPIDs returns the PIDs of every VM currently tracked by the
+// backend (active sandboxes + warm pool). The orphan reaper uses
+// this set to decide which child firecracker processes to kill.
+func (b *FirecrackerBackend) TrackedPIDs() []int {
+	b.mu.RLock()
+	pids := make([]int, 0, len(b.vms))
+	for _, vm := range b.vms {
+		if vm != nil && vm.Process != nil {
+			pids = append(pids, vm.Process.Pid)
+		}
+	}
+	b.mu.RUnlock()
+	if b.pool != nil {
+		pids = append(pids, b.pool.TrackedPIDs()...)
+	}
+	return pids
+}
+
 // getOrCreateLogs returns the log buffer for a sandbox, creating one if needed.
 func (b *FirecrackerBackend) getOrCreateLogs(id string) *logbuffer.Buffer {
 	b.logsMu.RLock()
