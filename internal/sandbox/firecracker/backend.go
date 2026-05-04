@@ -318,6 +318,13 @@ func (b *FirecrackerBackend) ListFiles(ctx context.Context, id string, path stri
 }
 
 // Destroy halts the microVM and cleans up all resources.
+//
+// Routes through pool.Release rather than calling vm.Destroy directly
+// so the pool's `active` counter decrements with every successful
+// destroy. Without this, every create/destroy cycle leaked one slot
+// and the agent eventually reported "VM pool exhausted (N total VMs)"
+// on an otherwise-idle node — visible on dev clusters after just a
+// handful of sandbox cycles.
 func (b *FirecrackerBackend) Destroy(ctx context.Context, id string) error {
 	b.mu.Lock()
 	vm, ok := b.vms[id]
@@ -339,9 +346,11 @@ func (b *FirecrackerBackend) Destroy(ctx context.Context, id string) error {
 
 	b.unexposeAllPorts(id)
 
-	if err := vm.Destroy(ctx); err != nil {
-		return fmt.Errorf("failed to destroy VM: %w", err)
-	}
+	// pool.Release decrements active AND calls vm.Destroy internally;
+	// destroy errors are logged inside Release. We swallow them here
+	// for the same reason — the slot is gone either way and a stuck
+	// VM is already in a bad state.
+	b.pool.Release(ctx, vm)
 
 	b.logsMu.Lock()
 	if sl, ok := b.logs[id]; ok {
