@@ -2915,6 +2915,20 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 		if cfg != nil && len(cfg.Kubernetes.NodeSelector) > 0 {
 			k8sCfg.NodeSelector = cfg.Kubernetes.NodeSelector
 		}
+		if cfg != nil && len(cfg.Kubernetes.ImagePullSecrets) > 0 {
+			k8sCfg.ImagePullSecrets = cfg.Kubernetes.ImagePullSecrets
+		}
+		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_K8S_IMAGE_PULL_SECRETS")); v != "" {
+			// Comma-separated env-var override so a cluster operator
+			// can attach a registry credential without rebuilding the
+			// gateway config blob. Splits / trims here so the typed
+			// path stays []string.
+			for _, s := range strings.Split(v, ",") {
+				if s = strings.TrimSpace(s); s != "" {
+					k8sCfg.ImagePullSecrets = append(k8sCfg.ImagePullSecrets, s)
+				}
+			}
+		}
 		backend, err = sandboxk8s.New(k8sCfg)
 
 	default: // "docker"

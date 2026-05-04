@@ -262,6 +262,19 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 		})
 	}
 
+	// Pull secrets for private registries (GHCR, etc.). Without this,
+	// pods referencing ghcr.io/<private-org>/* fail with ErrImagePull
+	// because GHCR returns 401 for unauthenticated manifest reads on
+	// private images.
+	var imagePullSecrets []corev1.LocalObjectReference
+	for _, s := range b.config.ImagePullSecrets {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: s})
+	}
+
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        name,
@@ -277,6 +290,7 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 			DNSConfig:          dnsConfig,
 			Containers:         containers,
 			Volumes:            volumes,
+			ImagePullSecrets:   imagePullSecrets,
 		},
 	}
 

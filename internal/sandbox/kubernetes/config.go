@@ -35,6 +35,13 @@ type KubernetesConfig struct {
 
 	// NodeSelector provides optional node targeting for sandbox pods.
 	NodeSelector map[string]string
+
+	// ImagePullSecrets are the names of Secrets in Namespace used to
+	// pull private container images (e.g. ghcr.io). Empty means
+	// "anonymous pull only" — works for fully public images. Without
+	// this populated, sandbox pods that reference private GHCR images
+	// fail with ErrImagePull / ImagePullBackOff.
+	ImagePullSecrets []string
 }
 
 // defaultConfig fills in zero-value fields with sensible defaults.

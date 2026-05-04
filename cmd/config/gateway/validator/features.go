@@ -591,6 +591,10 @@ type SandboxKubernetesFeaturesConfig struct {
 	ImagePullPolicy string            `mapstructure:"image_pull_policy"` // Default: "IfNotPresent"
 	ServiceAccount  string            `mapstructure:"service_account"`   // Default: "default"
 	NodeSelector    map[string]string `mapstructure:"node_selector"`     // Optional node targeting
+	// ImagePullSecrets are Secrets in Namespace used to pull private
+	// container images (e.g. ghcr.io/<org>/sandbox:base when the
+	// repo is private). Empty = anonymous pulls only.
+	ImagePullSecrets []string `mapstructure:"image_pull_secrets"`
 }
 
 // DefaultFastPathFeaturesConfig returns sensible defaults for fast-path configuration.
