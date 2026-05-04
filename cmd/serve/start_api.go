@@ -293,9 +293,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		router.Use(featurePathGate)
 	}
 
-	router.Use(cookieSessionAuthMiddleware(func() *sqlx.DB {
-		return cookieSessionAuthDB
-	}))
+	// NOTE: cookie-session enrichment is wrapped around the full
+	// handler tree in listenAndServe (not via router.Use here),
+	// because gorilla/mux Use() doesn't propagate to subrouters and
+	// Connect-RPC services register on subrouters via
+	// RegisterHandlerPrefixes.
 
 	// In shared gateway mode, use the pre-opened tenant-aware DB pool.
 	// IMPORTANT: CQRS events always stay in Postgres (per-tenant via SET search_path).
@@ -2465,7 +2467,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 func listenAndServe(ctx context.Context, router *mux.Router, port uint16, externalPort uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal) error {
 	http2Server := &http2.Server{}
-	wrapped := withInFlight(http_mw.CallDurationHandler(router))
+	// Cookie-session enrichment must wrap the WHOLE handler tree, not
+	// be installed via router.Use(). gorilla/mux's Use() does not
+	// propagate to subrouters, and Connect-RPC services register on
+	// subrouters created via router.PathPrefix(...).Subrouter() in
+	// internal/api/api.go's RegisterHandlerPrefixes. Without this
+	// wrap, calls to /everstack.agents.v1.AgentsService/* never see
+	// the middleware → cloud_user_id stays empty → resolveUserID
+	// falls through to "admin" on every cookie-authenticated request.
+	cookieAuth := cookieSessionAuthMiddleware(func() *sqlx.DB { return cookieSessionAuthDB })
+	wrapped := withInFlight(http_mw.CallDurationHandler(cookieAuth(router)))
 	http1Server := &http.Server{Handler: h2c.NewHandler(wrapped, http2Server), TLSConfig: tlsConfig}
 
 	lc := internalnet.ListenConfig()
