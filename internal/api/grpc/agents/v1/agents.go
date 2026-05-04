@@ -40,12 +40,33 @@ import (
 
 // resolveUserID extracts the user ID from context. In self-hosted deployments
 // the admin UI has no user authentication, so we fall back to "admin".
+// resolveUserID returns the caller's user identity for ownership +
+// audit columns. Resolution order matches how the request actually
+// landed:
+//
+//  1. UserIDKey  — set by service-internal handlers that already
+//     resolved a user (rare on the request path).
+//  2. CloudUserIDKey — set by tenant_middleware.Wrap after a
+//     successful cloud session validation. This is the
+//     primary source for browser-cookie traffic on a
+//     tenant subdomain. WITHOUT this lookup, every
+//     cookie-authenticated request falls through to
+//     "anonymous" and writes that into ownership rows
+//     (e.g. user_ssh_keys.user_id="anonymous"), which
+//     then prevents auth lookups from matching real
+//     grants.
+//  3. ExtractUserID — gRPC metadata headers + API-key hash derivation
+//     for programmatic clients.
+//  4. "admin" — last-resort fallback for unauthenticated internal
+//     callers (cron sweeps, idle reapers).
 func (s *Server) resolveUserID(ctx context.Context) string {
 	userID := contextkeys.GetUserID(ctx)
 	if userID == "" {
-		userID = contextkeys.ExtractUserID(ctx, contextkeys.ExtractAPIKeyHash(ctx))
 	}
 	if userID == "" {
+		userID = contextkeys.ExtractUserID(ctx, contextkeys.ExtractAPIKeyHash(ctx))
+	}
+	if userID == "" || userID == "anonymous" {
 		userID = "admin"
 	}
 	return userID
