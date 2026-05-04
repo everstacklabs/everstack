@@ -94,6 +94,13 @@ func DefaultFirecrackerConfig() FirecrackerConfig {
 
 // New creates a new Firecracker sandbox backend.
 func New(cfg FirecrackerConfig) (*FirecrackerBackend, error) {
+	// Validate pool sizing invariants before anything else — a
+	// MaxSize > MaxTotal misconfig used to silently spin the
+	// replenish loop forever after the hard cap was hit.
+	if err := cfg.Pool.Validate(); err != nil {
+		return nil, fmt.Errorf("pool config: %w", err)
+	}
+
 	// Validate Firecracker binary exists
 	if err := validateBinaryExists(cfg.BinaryPath); err != nil {
 		return nil, fmt.Errorf("firecracker binary not found at %s: %w", cfg.BinaryPath, err)

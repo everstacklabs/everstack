@@ -34,6 +34,43 @@ func DefaultVMPoolConfig() VMPoolConfig {
 	}
 }
 
+// Validate enforces invariants that, when violated, silently break
+// the pool at runtime. Most importantly: MaxSize must not exceed
+// MaxTotal — otherwise the warm pool tries to outgrow the hard cap
+// and the replenish loop spins on a permanently-failing CreateVM.
+//
+// Memory budgeting (MaxTotal × VM.MemoryMB ≤ cgroup limit) lives at
+// the helm layer, not here, since this struct doesn't know the
+// cgroup limit. The pool guard catches the in-process bookkeeping
+// inversions.
+func (c VMPoolConfig) Validate() error {
+	if c.MinSize < 0 {
+		return fmt.Errorf("pool.MinSize must be ≥ 0, got %d", c.MinSize)
+	}
+	if c.MaxSize < 0 {
+		return fmt.Errorf("pool.MaxSize must be ≥ 0, got %d", c.MaxSize)
+	}
+	if c.MaxTotal <= 0 {
+		return fmt.Errorf("pool.MaxTotal must be > 0, got %d", c.MaxTotal)
+	}
+	if c.MinSize > c.MaxSize {
+		return fmt.Errorf("pool.MinSize (%d) must be ≤ MaxSize (%d)", c.MinSize, c.MaxSize)
+	}
+	if c.MaxSize > c.MaxTotal {
+		return fmt.Errorf("pool.MaxSize (%d) must be ≤ MaxTotal (%d) — warm pool cannot exceed hard cap", c.MaxSize, c.MaxTotal)
+	}
+	if c.WarmupOnStart && c.MinSize > c.MaxTotal {
+		return fmt.Errorf("pool.WarmupOnStart=true with MinSize (%d) > MaxTotal (%d) would block forever", c.MinSize, c.MaxTotal)
+	}
+	if c.ReplenishInterval < 0 {
+		return fmt.Errorf("pool.ReplenishInterval must be ≥ 0, got %s", c.ReplenishInterval)
+	}
+	if c.ReplenishBatch < 0 {
+		return fmt.Errorf("pool.ReplenishBatch must be ≥ 0, got %d", c.ReplenishBatch)
+	}
+	return nil
+}
+
 // VMPool manages a pool of pre-booted Firecracker VMs for fast sandbox creation.
 // Pre-booting reduces sandbox creation from ~125ms boot time to ~10ms acquire.
 type VMPool struct {
