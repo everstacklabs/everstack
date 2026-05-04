@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -134,12 +135,27 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 	snapshotCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	// Use backend Snapshotter if available (K8s), otherwise fall back to docker cp.
+	// Snapshot dispatch order:
+	//   1. Backend implements Snapshotter (K8s today; could add for
+	//      others if a backend has a dedicated fast path).
+	//   2. Universal exec-based snapshotter — runs `tar -czf` inside
+	//      the sandbox via Exec, then ReadFile pulls the archive out.
+	//      Works on ANY backend that has Exec + ReadFile (fcagent,
+	//      firecracker, kubernetes), so persistent troopers can
+	//      hibernate regardless of runtime and pool slots / pod
+	//      memory release as soon as Destroy fires.
+	//   3. Docker cp fallback — only for the legacy docker backend
+	//      where we manage containers directly. Kept so single-host
+	//      docker-compose dev setups still snapshot correctly.
 	var snapshotErr error
-	if snapshotter, ok := m.backend.(Snapshotter); ok {
+	switch {
+	case backendImplementsSnapshotter(m.backend):
+		snapshotter := m.backend.(Snapshotter)
 		snapshotErr = snapshotter.Snapshot(snapshotCtx, sandboxID, "/trooper", snapshotPath)
-	} else {
+	case m.backend.Name() == "docker":
 		snapshotErr = m.dockerSnapshot(snapshotCtx, inst.ContainerID, snapshotPath)
+	default:
+		snapshotErr = m.execSnapshot(snapshotCtx, sandboxID, snapshotPath)
 	}
 
 	if snapshotErr != nil {
@@ -323,11 +339,20 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 			restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
 
+			// Mirror the snapshot dispatch so revive uses the same
+			// path the stop wrote with. Mismatched paths leave the
+			// archive irretrievable (e.g. fcagent stop wrote via
+			// execSnapshot, revive then tries dockerRestore which
+			// can't find the container).
 			var restoreErr error
-			if snapshotter, ok := m.backend.(Snapshotter); ok {
+			switch {
+			case backendImplementsSnapshotter(m.backend):
+				snapshotter := m.backend.(Snapshotter)
 				restoreErr = snapshotter.Restore(restoreCtx, sandboxID, snapshotPath, "/trooper")
-			} else {
+			case m.backend.Name() == "docker":
 				restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotPath)
+			default:
+				restoreErr = m.execRestore(restoreCtx, sandboxID, snapshotPath)
 			}
 			if restoreErr != nil {
 				m.compensateRevive(ctx, sandboxID, inst)
@@ -752,6 +777,100 @@ func (m *SandboxManager) resolveRevivableUntil(tenantID string) time.Time {
 	// Fallback to basic-tier default for self-hosted deployments without a
 	// stop-retention resolver.
 	return time.Now().Add(ResolveStopRetention("basic"))
+}
+
+// backendImplementsSnapshotter returns true if the manager's backend
+// has a native Snapshotter implementation. Just a typed wrapper so the
+// dispatch reads cleanly.
+func backendImplementsSnapshotter(b Backend) bool {
+	_, ok := b.(Snapshotter)
+	return ok
+}
+
+// execSnapshot captures /trooper from inside the sandbox by running
+// `tar -czf` over Exec and then ReadFile-ing the archive out. Works on
+// any backend that supports those two operations — fcagent, firecracker,
+// kubernetes — without needing a per-backend Snapshotter.
+//
+// Memory shape: ReadFile returns a []byte, so the entire archive lives
+// in gateway memory once before writing to disk. For typical /trooper
+// workspaces (<200MB compressed) this is fine; if/when sandboxes start
+// carrying multi-GB workspaces we'd swap this for a streaming variant
+// (a new ReadFileStream RPC). The size guard below caps it at 1GB so a
+// runaway workspace can't OOM the gateway pod.
+func (m *SandboxManager) execSnapshot(ctx context.Context, sandboxID, destPath string) error {
+	const archivePath = "/tmp/everstack_snapshot.tar.gz"
+	const maxSnapshotBytes = 1 << 30 // 1GB
+
+	// Step 1: tar+gzip /trooper inside the sandbox.
+	res, err := m.backend.Exec(ctx, sandboxID, ExecRequest{
+		Command: []string{"sh", "-lc", fmt.Sprintf("tar -czf %s -C / trooper && stat -c %%s %s", archivePath, archivePath)},
+		Timeout: 90 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("exec snapshot tar: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("tar exited %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+	}
+	sizeStr := strings.TrimSpace(res.Stdout)
+	if sz, _ := strconv.ParseInt(sizeStr, 10, 64); sz > maxSnapshotBytes {
+		// Try to clean up the runaway archive inside the sandbox.
+		_, _ = m.backend.Exec(ctx, sandboxID, ExecRequest{
+			Command: []string{"rm", "-f", archivePath},
+			Timeout: 5 * time.Second,
+		})
+		return fmt.Errorf("snapshot too large: %d bytes (cap %d)", sz, maxSnapshotBytes)
+	}
+
+	// Step 2: ReadFile pulls the archive bytes out of the sandbox.
+	data, err := m.backend.ReadFile(ctx, sandboxID, archivePath)
+	if err != nil {
+		return fmt.Errorf("readfile snapshot: %w", err)
+	}
+
+	// Step 3: best-effort cleanup of the in-sandbox archive so the
+	// next snapshot has a clean slate. Failures are logged-only.
+	go func() {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = m.backend.Exec(cleanCtx, sandboxID, ExecRequest{
+			Command: []string{"rm", "-f", archivePath},
+			Timeout: 5 * time.Second,
+		})
+	}()
+
+	// Step 4: write to host disk.
+	if err := os.WriteFile(destPath, data, 0o600); err != nil {
+		return fmt.Errorf("write snapshot file: %w", err)
+	}
+	return nil
+}
+
+// execRestore restores a tar.gz snapshot into the sandbox by writing
+// the archive to /tmp via WriteFile and unpacking it via Exec.
+// Counterpart to execSnapshot; works on the same set of backends.
+func (m *SandboxManager) execRestore(ctx context.Context, sandboxID, snapshotPath string) error {
+	const archivePath = "/tmp/everstack_restore.tar.gz"
+
+	data, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		return fmt.Errorf("read snapshot file: %w", err)
+	}
+	if err := m.backend.WriteFile(ctx, sandboxID, archivePath, data); err != nil {
+		return fmt.Errorf("write archive into sandbox: %w", err)
+	}
+	res, err := m.backend.Exec(ctx, sandboxID, ExecRequest{
+		Command: []string{"sh", "-lc", fmt.Sprintf("tar -xzf %s -C / --no-same-owner --no-same-permissions && rm -f %s", archivePath, archivePath)},
+		Timeout: 90 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("exec restore tar: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("tar restore exited %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+	}
+	return nil
 }
 
 // dockerSnapshot creates a tar.gz snapshot using `docker cp` piped to `gzip`.
