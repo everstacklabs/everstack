@@ -130,17 +130,24 @@ func (b *FCAgentBackend) clearRoute(id string) {
 // reconciler can persist it to the sandbox_instances row — that lets
 // Exec/Shell/Logs route correctly even after a gateway pod restart
 // drops the in-memory route table.
+//
+// Capacity-aware: if an agent rejects the create with a pool-full
+// error (fcagent VM pool exhausted, gRPC ResourceExhausted), the LB
+// falls forward to the next agent. Only a final all-targets-failed
+// outcome surfaces to the caller. This keeps a single saturated node
+// from failing requests when a sibling has free slots.
 func (b *FCAgentBackend) Create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
-	target, cli, err := b.lb.Pick(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("fcagent: pick agent: %w", err)
-	}
-
 	req := &fcpb.CreateSandboxRequest{
 		Id:     id,
 		Config: configToProto(config),
 	}
-	resp, err := cli.CreateSandbox(ctx, req)
+	resp, target, err := TryEach(b.lb, ctx, func(ctx context.Context, t string, cli fcpb.FirecrackerAgentClient) (*fcpb.SandboxInstance, bool, error) {
+		out, callErr := cli.CreateSandbox(ctx, req)
+		if callErr != nil {
+			return nil, IsCapacityError(callErr), callErr
+		}
+		return out, false, nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("fcagent: create on %s: %w", target, err)
 	}
