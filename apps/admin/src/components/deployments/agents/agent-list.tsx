@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useAgents, useDeleteAgent, useUpdateAgent } from '@/hooks/deployments/use-agents'
+import { useTerminateSandbox } from '@/hooks/deployments/use-sandbox'
 import { AgentMode, AgentLifecycleMode, AgentLifecycleStatus, type AgentDefinition } from '@/server/agents'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, Pencil, ui } from '@everstack/ui'
@@ -7,13 +8,21 @@ import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { useSearch, useNavigate } from '@tanstack/react-router'
-import { Bot, EyeOff } from 'lucide-react'
+import { Bot, EyeOff, XCircle } from 'lucide-react'
 
 const {
     Dialog,
     DialogContent,
     DialogTitle,
     DialogDescription,
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
     Button,
     Switch,
     Select,
@@ -31,10 +40,12 @@ interface AgentListProps {
 export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
     const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
+    const [terminateTarget, setTerminateTarget] = useState<AgentDefinition | null>(null)
     const [includeHidden, setIncludeHidden] = useState(false)
     const [modeFilter, setModeFilter] = useState<'all' | 'primary' | 'subagent'>('all')
     const deleteAgentMutation = useDeleteAgent()
     const updateAgentMutation = useUpdateAgent()
+    const terminateSandboxMutation = useTerminateSandbox()
     const listAgentsQuery = useAgents({
         includeHidden,
         mode:
@@ -197,33 +208,54 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
         {
             id: 'actions',
             header: '',
-            width: 80,
-            minWidth: 80,
-            maxWidth: 80,
+            width: 110,
+            minWidth: 110,
+            maxWidth: 110,
             resizable: false,
-            render: (agent: AgentDefinition) => (
-                <div className="flex items-center gap-2 justify-center" data-row-actions>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 transition-colors"
-                        onClick={() => onEdit?.(agent)}
-                        title="Edit agent"
-                    >
-                        <Pencil size={14} />
-                    </button>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
-                        onClick={() => {
-                            setDeleteConfirmId(agent.id)
-                            setDeleteConfirmName(agent.name)
-                        }}
-                        title="Delete agent"
-                    >
-                        <Trash2 size={14} />
-                    </button>
-                </div>
-            ),
+            render: (agent: AgentDefinition) => {
+                // Terminate is only meaningful for persistent agents that own a
+                // live sandbox. For ephemeral agents (no sandbox) the action is
+                // a no-op; for already-terminated agents there's nothing to stop.
+                const canTerminate =
+                    agent.lifecycleMode === AgentLifecycleMode.PERSISTENT &&
+                    !!agent.sandboxId &&
+                    agent.lifecycleStatus !== AgentLifecycleStatus.TERMINATED &&
+                    agent.lifecycleStatus !== AgentLifecycleStatus.FAILED &&
+                    agent.lifecycleStatus !== AgentLifecycleStatus.CREATED
+                return (
+                    <div className="flex items-center gap-2 justify-center" data-row-actions>
+                        <button
+                            type="button"
+                            className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 transition-colors"
+                            onClick={() => onEdit?.(agent)}
+                            title="Edit agent"
+                        >
+                            <Pencil size={14} />
+                        </button>
+                        {canTerminate && (
+                            <button
+                                type="button"
+                                className="p-1 rounded text-white/55 hover:bg-red-500/15 hover:text-red-400 transition-colors"
+                                onClick={() => setTerminateTarget(agent)}
+                                title="Terminate agent (stops the sandbox)"
+                            >
+                                <XCircle size={14} />
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                            onClick={() => {
+                                setDeleteConfirmId(agent.id)
+                                setDeleteConfirmName(agent.name)
+                            }}
+                            title="Delete agent"
+                        >
+                            <Trash2 size={14} />
+                        </button>
+                    </div>
+                )
+            },
         },
     ]
 
@@ -297,6 +329,62 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
                     </div>
                 </DialogContent>
             </Dialog>
+
+            <AlertDialog
+                open={terminateTarget !== null}
+                onOpenChange={(open) => {
+                    if (!open && !terminateSandboxMutation.isPending) setTerminateTarget(null)
+                }}
+            >
+                <AlertDialogContent className="bg-brand-main-900 border border-brand-main-700 text-brand-main-100 p-0 gap-0 sm:max-w-md shadow-2xl shadow-black/60">
+                    <AlertDialogHeader className="p-5 pb-4 sm:text-left">
+                        <div className="flex items-start gap-3">
+                            <div className="shrink-0 size-9 rounded-md bg-red-500/10 border border-red-500/25 flex items-center justify-center">
+                                <XCircle size={18} className="text-red-400" />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                                <AlertDialogTitle className="text-white text-[15px] font-semibold leading-tight">
+                                    Terminate agent?
+                                </AlertDialogTitle>
+                                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 leading-relaxed">
+                                    Stops{' '}
+                                    <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-brand-main-800 text-brand-secondary-300 border border-brand-main-700">
+                                        {terminateTarget?.name}
+                                    </span>{' '}
+                                    and releases its sandbox compute back to the host.
+                                </AlertDialogDescription>
+                            </div>
+                        </div>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter className="px-5 py-3 border-t border-brand-main-700 bg-brand-main-950/40 sm:justify-end gap-2">
+                        <AlertDialogCancel
+                            disabled={terminateSandboxMutation.isPending}
+                            className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 hover:bg-brand-main-800 hover:text-white"
+                        >
+                            Cancel
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            disabled={terminateSandboxMutation.isPending || !terminateTarget?.sandboxId}
+                            onClick={(e) => {
+                                e.preventDefault()
+                                if (!terminateTarget?.sandboxId) return
+                                terminateSandboxMutation.mutate(terminateTarget.sandboxId, {
+                                    onSuccess: () => {
+                                        toast.success('Agent and sandbox terminated')
+                                        setTerminateTarget(null)
+                                        listAgentsQuery.refetch()
+                                    },
+                                    onError: (err) => toast.error(`Failed to terminate: ${err.message}`),
+                                })
+                            }}
+                            className="h-8 px-3.5 text-sm bg-red-500/90 hover:bg-red-500 text-white border-0 inline-flex items-center gap-1.5 shadow-sm shadow-red-900/30"
+                        >
+                            <XCircle size={14} />
+                            {terminateSandboxMutation.isPending ? 'Terminating' : 'Terminate'}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     )
 }

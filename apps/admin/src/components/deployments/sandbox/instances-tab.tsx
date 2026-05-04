@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useSandboxInstances, useRecreateSandbox, useStopSandbox, useReviveSandbox, useTerminateSandbox } from '@/hooks/deployments/use-sandbox'
+import { useSandboxInstances, useRecreateSandbox, useStopSandbox, useReviveSandbox, useTerminateSandbox, useDestroySandbox } from '@/hooks/deployments/use-sandbox'
 import { useSandboxSSHInfo } from '@/hooks/deployments/use-sandbox-ssh'
 import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
@@ -9,7 +9,21 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { useNavigate, type NavigateOptions } from '@tanstack/react-router'
 import { isSandboxIntermediate, isSandboxRunning, isSandboxStopped, sandboxLifecycle } from './lifecycle'
 
-const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } = ui
+const {
+    DropdownMenu,
+    DropdownMenuTrigger,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} = ui
 
 function SSHCell({ sandboxId }: { sandboxId: string }) {
     const { data: sshInfo, isLoading } = useSandboxSSHInfo(sandboxId)
@@ -92,7 +106,14 @@ export function InstancesTab() {
     const stopMutation = useStopSandbox()
     const reviveMutation = useReviveSandbox()
     const terminateMutation = useTerminateSandbox()
+    const destroyMutation = useDestroySandbox()
     const navigate = useNavigate()
+    // Holds the row queued for permanent deletion. Set when the user picks
+    // Delete from the dropdown; the AlertDialog opens until confirmed/cancelled.
+    const [deleteTarget, setDeleteTarget] = useState<SandboxInstance | null>(null)
+    // Same pattern for Terminate — needs confirmation because it stops the
+    // container/VM AND cascades to terminate any associated persistent agent.
+    const [terminateTarget, setTerminateTarget] = useState<SandboxInstance | null>(null)
 
     if (isLoading) {
         return (
@@ -214,9 +235,16 @@ export function InstancesTab() {
                 const lifecycle = sandboxLifecycle(inst)
                 const isRunning = isSandboxRunning(inst)
                 const isStopped = isSandboxStopped(inst)
-                const isFailed = lifecycle === 'failed' || inst.status === 'failed'
                 const isTerminated = lifecycle === 'terminated'
                 const isIntermediate = isSandboxIntermediate(inst)
+                // Lifecycle is authoritative when present — falling back to
+                // inst.status with an OR was the bug behind "I can terminate
+                // an already-terminated sandbox": the status column isn't
+                // overwritten on terminate, so a row that was failed→terminated
+                // kept status='failed' and slipped past the showTerminate gate.
+                const isFailed = inst.lifecycleState
+                    ? lifecycle === 'failed'
+                    : inst.status === 'failed'
 
                 // Intermediate states (provisioning/terminating/etc.) have no actions
                 // — the Status column already conveys the in-flight state.
@@ -342,12 +370,7 @@ export function InstancesTab() {
                                 )}
                                 {showTerminate && (
                                     <DropdownMenuItem
-                                        onSelect={() =>
-                                            terminateMutation.mutate(inst.id, {
-                                                onSuccess: () => toast.success('Sandbox terminated'),
-                                                onError: (e) => toast.error(`Failed to terminate: ${e.message}`),
-                                            })
-                                        }
+                                        onSelect={() => setTerminateTarget(inst)}
                                         className="rounded text-red-400 hover:bg-red-500/10 hover:text-red-300 focus:bg-red-500/10 focus:text-red-300 cursor-pointer [&_svg]:text-red-400 hover:[&_svg]:text-red-300"
                                     >
                                         <Iconify.Icon icon="heroicons:x-circle" className="size-4" />
@@ -356,12 +379,7 @@ export function InstancesTab() {
                                 )}
                                 {showDelete && (
                                     <DropdownMenuItem
-                                        onSelect={() =>
-                                            terminateMutation.mutate(inst.id, {
-                                                onSuccess: () => toast.success('Sandbox record deleted'),
-                                                onError: (e) => toast.error(`Failed to delete: ${e.message}`),
-                                            })
-                                        }
+                                        onSelect={() => setDeleteTarget(inst)}
                                         className="rounded text-red-400 hover:bg-red-500/10 hover:text-red-300 focus:bg-red-500/10 focus:text-red-300 cursor-pointer [&_svg]:text-red-400 hover:[&_svg]:text-red-300"
                                     >
                                         <Iconify.Icon icon="heroicons:trash" className="size-4" />
@@ -399,6 +417,156 @@ export function InstancesTab() {
                 }
                 rowKey={(inst) => inst.id}
             />
+
+            <AlertDialog
+                open={!!terminateTarget}
+                onOpenChange={(open) => {
+                    if (!open && !terminateMutation.isPending) setTerminateTarget(null)
+                }}
+            >
+                <AlertDialogContent className="bg-brand-main-900 border border-brand-main-700 text-brand-main-100 p-0 gap-0 sm:max-w-md shadow-2xl shadow-black/60">
+                    <AlertDialogHeader className="p-5 pb-4 sm:text-left">
+                        <div className="flex items-start gap-3">
+                            <div className="shrink-0 size-9 rounded-md bg-red-500/10 border border-red-500/25 flex items-center justify-center">
+                                <Iconify.Icon icon="heroicons:exclamation-triangle" className="size-5 text-red-400" />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                                <AlertDialogTitle className="text-white text-[15px] font-semibold leading-tight">
+                                    Terminate sandbox?
+                                </AlertDialogTitle>
+                                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 leading-relaxed">
+                                    Stops{' '}
+                                    <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-brand-main-800 text-brand-secondary-300 border border-brand-main-700">
+                                        {terminateTarget?.name?.trim() || terminateTarget?.sessionId || terminateTarget?.id}
+                                    </span>{' '}
+                                    and releases its compute resources back to the host. The record stays in this list with status{' '}
+                                    <span className="text-white/75">terminated</span>, so you can recreate or delete it later.
+                                </AlertDialogDescription>
+                            </div>
+                        </div>
+                        {terminateTarget?.agentId && (
+                            <div className="mt-4 rounded-md border border-brand-main-700 bg-brand-main-800/60 px-3 py-2.5 flex items-start gap-2">
+                                <Iconify.Icon icon="heroicons:link" className="size-4 text-brand-secondary-400 shrink-0 mt-0.5" />
+                                <p className="text-xs text-white/65 leading-relaxed">
+                                    Bound to a persistent agent. The agent will also be marked as{' '}
+                                    <span className="text-white/85 font-medium">terminated</span> and stop
+                                    running. The agent definition itself stays in place.
+                                </p>
+                            </div>
+                        )}
+                    </AlertDialogHeader>
+                    <AlertDialogFooter className="px-5 py-3 border-t border-brand-main-700 bg-brand-main-950/40 sm:justify-end gap-2">
+                        <AlertDialogCancel
+                            disabled={terminateMutation.isPending}
+                            className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 hover:bg-brand-main-800 hover:text-white"
+                        >
+                            Cancel
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            disabled={terminateMutation.isPending}
+                            onClick={(e) => {
+                                e.preventDefault()
+                                if (!terminateTarget) return
+                                terminateMutation.mutate(terminateTarget.id, {
+                                    onSuccess: () => {
+                                        toast.success(
+                                            terminateTarget.agentId
+                                                ? 'Sandbox and agent terminated'
+                                                : 'Sandbox terminated'
+                                        )
+                                        setTerminateTarget(null)
+                                    },
+                                    onError: (err) => toast.error(`Failed to terminate: ${err.message}`),
+                                })
+                            }}
+                            className="h-8 px-3.5 text-sm bg-red-500/90 hover:bg-red-500 text-white border-0 inline-flex items-center gap-1.5 shadow-sm shadow-red-900/30"
+                        >
+                            {terminateMutation.isPending ? (
+                                <>
+                                    <Iconify.Icon icon="heroicons:arrow-path" className="size-3.5 animate-spin" />
+                                    Terminating
+                                </>
+                            ) : (
+                                <>
+                                    <Iconify.Icon icon="heroicons:x-circle" className="size-3.5" />
+                                    Terminate
+                                </>
+                            )}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+
+            <AlertDialog
+                open={!!deleteTarget}
+                onOpenChange={(open) => {
+                    if (!open && !destroyMutation.isPending) setDeleteTarget(null)
+                }}
+            >
+                <AlertDialogContent className="bg-brand-main-900 border border-brand-main-700 text-brand-main-100 p-0 gap-0 sm:max-w-md shadow-2xl shadow-black/60">
+                    <AlertDialogHeader className="p-5 pb-4 sm:text-left">
+                        <div className="flex items-start gap-3">
+                            <div className="shrink-0 size-9 rounded-md bg-red-500/10 border border-red-500/25 flex items-center justify-center">
+                                <Iconify.Icon icon="heroicons:trash" className="size-5 text-red-400" />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                                <AlertDialogTitle className="text-white text-[15px] font-semibold leading-tight">
+                                    Delete sandbox permanently?
+                                </AlertDialogTitle>
+                                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 leading-relaxed">
+                                    Removes{' '}
+                                    <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-brand-main-800 text-brand-secondary-300 border border-brand-main-700">
+                                        {deleteTarget?.name?.trim() || deleteTarget?.sessionId || deleteTarget?.id}
+                                    </span>{' '}
+                                    from this list.
+                                </AlertDialogDescription>
+                            </div>
+                        </div>
+                        <div className="mt-4 rounded-md border border-brand-main-700 bg-brand-main-800/60 px-3 py-2.5 flex items-start gap-2">
+                            <Iconify.Icon icon="heroicons:exclamation-circle" className="size-4 text-red-400 shrink-0 mt-0.5" />
+                            <p className="text-xs text-white/65 leading-relaxed">
+                                Workspace data, snapshots, logs, and event history will be erased.
+                                <span className="text-white/85"> This cannot be undone.</span>
+                            </p>
+                        </div>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter className="px-5 py-3 border-t border-brand-main-700 bg-brand-main-950/40 sm:justify-end gap-2">
+                        <AlertDialogCancel
+                            disabled={destroyMutation.isPending}
+                            className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 hover:bg-brand-main-800 hover:text-white"
+                        >
+                            Cancel
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            disabled={destroyMutation.isPending || !deleteTarget?.sessionId}
+                            onClick={(e) => {
+                                e.preventDefault()
+                                if (!deleteTarget?.sessionId) return
+                                destroyMutation.mutate(deleteTarget.sessionId, {
+                                    onSuccess: () => {
+                                        toast.success('Sandbox deleted')
+                                        setDeleteTarget(null)
+                                    },
+                                    onError: (err) => toast.error(`Failed to delete: ${err.message}`),
+                                })
+                            }}
+                            className="h-8 px-3.5 text-sm bg-red-500/90 hover:bg-red-500 text-white border-0 inline-flex items-center gap-1.5 shadow-sm shadow-red-900/30"
+                        >
+                            {destroyMutation.isPending ? (
+                                <>
+                                    <Iconify.Icon icon="heroicons:arrow-path" className="size-3.5 animate-spin" />
+                                    Deleting
+                                </>
+                            ) : (
+                                <>
+                                    <Iconify.Icon icon="heroicons:trash" className="size-3.5" />
+                                    Delete
+                                </>
+                            )}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     )
 }
