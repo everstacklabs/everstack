@@ -122,9 +122,15 @@ var (
 
 // cookieSessionAuthDB is the DB pool used by cookieSessionAuthMiddleware
 // to validate cloud session cookies and resolve the user_id. Set once
-// during StartAPI after the primary DB is opened; the middleware reads
-// it via a closure and treats nil as "skip enrichment" so requests
-// received during init are no-ops.
+// during StartAPI; the middleware reads it via a closure and treats
+// nil as "skip enrichment" so requests received during init are no-ops.
+//
+// IMPORTANT: this MUST point at the platform DB (everstack.sessions
+// table lives there). The gateway's primary DB is the per-tenant
+// gateway DB and does NOT have everstack.sessions — pointing the
+// middleware at it would silently return zero rows on every lookup.
+// Configured via EVS_PLATFORM_DSN env var; falls back to the gateway
+// primary if unset (CE single-binary mode where both DBs collapse).
 var cookieSessionAuthDB *sqlx.DB
 
 // dbHealth implements the API health check by delegating to a provided function.
@@ -400,11 +406,26 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	// Hand the primary DB pool to cookieSessionAuthMiddleware so the
-	// cookie→user_id lookup can start serving real reads. The middleware
-	// was already installed on the router above; before this point it
-	// short-circuits to "no enrichment" because the closure returns nil.
-	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+	// Wire the cookie-session middleware to the right DB. Cloud-mode
+	// auth keeps everstack.sessions on a separate platform DB; the
+	// gateway's primary pool is the tenant DB and doesn't have that
+	// schema. EVS_PLATFORM_DSN is set on the gateway pod by helm
+	// (services-deployment.yaml uses the same secret). Fall back to
+	// the primary pool when unset so single-binary CE deployments —
+	// where both DBs collapse to one — still work.
+	if platformDSN := strings.TrimSpace(os.Getenv("EVS_PLATFORM_DSN")); platformDSN != "" {
+		platformConn, platformErr := database.Open(ctx, database.Config{
+			Type: database.TypePostgres,
+			DSN:  platformDSN,
+		})
+		if platformErr != nil {
+			logger.WithError(platformErr).Warn("cookie_session_auth: EVS_PLATFORM_DSN open failed, falling back to primary pool")
+		} else if platformConn != nil && platformConn.RW != nil {
+			cookieSessionAuthDB = platformConn.RW
+			logger.Info("cookie_session_auth: using platform DB for cloud session lookups")
+		}
+	}
+	if cookieSessionAuthDB == nil && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cookieSessionAuthDB = initRes.Primary.RW
 	}
 
