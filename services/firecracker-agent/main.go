@@ -58,7 +58,18 @@ const (
 	preflightInitialBackoff = 5 * time.Second
 	preflightMaxBackoff     = 30 * time.Second
 	preflightRecheckPeriod  = 30 * time.Second
-	healthServiceName       = "firecracker-agent"
+
+	// readinessName is gated on preflight — readiness probe targets
+	// this so the kubelet pulls the pod out of the endpoints list
+	// during a rootfs/kernel regression. Demoting it lets the
+	// gateway route to a healthy node instead of failing the create.
+	readinessName = "firecracker-agent"
+
+	// livenessName is set SERVING the moment the gRPC server starts
+	// and never demoted. Liveness probe targets this so a slow
+	// preflight (or a regression) does not restart the pod — that
+	// would just delete the in-flight retry state and start over.
+	livenessName = "firecracker-agent.process"
 )
 
 func main() {
@@ -114,7 +125,9 @@ func main() {
 	healthSrv := health.NewServer()
 	healthpb.RegisterHealthServer(srv, healthSrv)
 	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-	healthSrv.SetServingStatus(healthServiceName, healthpb.HealthCheckResponse_NOT_SERVING)
+	healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_NOT_SERVING)
+	// Liveness reflects "this process is up", independent of preflight.
+	healthSrv.SetServingStatus(livenessName, healthpb.HealthCheckResponse_SERVING)
 
 	reflection.Register(srv)
 
@@ -129,7 +142,8 @@ func main() {
 		<-sigCh
 		log.Println("firecracker-agent: shutting down gracefully...")
 		healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-		healthSrv.SetServingStatus(healthServiceName, healthpb.HealthCheckResponse_NOT_SERVING)
+		healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_NOT_SERVING)
+		healthSrv.SetServingStatus(livenessName, healthpb.HealthCheckResponse_NOT_SERVING)
 		srv.GracefulStop()
 		cancel()
 	}()
@@ -193,7 +207,7 @@ func runPreflight(
 	agentServer.SetBackend(backend)
 	ready.Set(true)
 	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
-	healthSrv.SetServingStatus(healthServiceName, healthpb.HealthCheckResponse_SERVING)
+	healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_SERVING)
 	log.Println("firecracker-agent: preflight passed — SERVING")
 
 	ticker := time.NewTicker(preflightRecheckPeriod)
@@ -213,12 +227,12 @@ func runPreflight(
 				}
 				ready.Set(false)
 				healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-				healthSrv.SetServingStatus(healthServiceName, healthpb.HealthCheckResponse_NOT_SERVING)
+				healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_NOT_SERVING)
 				log.Println("firecracker-agent: demoted to NOT_SERVING")
 			} else if err == nil && !currentlyReady {
 				ready.Set(true)
 				healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
-				healthSrv.SetServingStatus(healthServiceName, healthpb.HealthCheckResponse_SERVING)
+				healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_SERVING)
 				log.Println("firecracker-agent: preflight recovered — SERVING")
 			}
 		}
