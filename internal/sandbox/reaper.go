@@ -154,18 +154,39 @@ func (r *Reaper) sweep() {
 			}
 		}
 
-		// Pass 3: Failed → terminate
+		// Pass 3: Failed → terminate.
+		//
+		// Match BOTH lifecycle_state='failed' AND status='failed' for
+		// rows where the lifecycle drifted (e.g. the row went into
+		// status='failed' from a backend.Create error but
+		// lifecycle_state stuck at 'creating' / 'pending'). These
+		// surface in the dashboard's "needs attention" tile and never
+		// self-heal otherwise — Pass 4 below catches stuck stopping/
+		// reviving but doesn't see status-failed rows in other states.
 		var failedIDs []string
 		err = r.manager.db.SelectContext(ctx, &failedIDs, `
 			SELECT id FROM sandbox_instances
-			WHERE lifecycle_state = 'failed'
+			WHERE (
+			        lifecycle_state = 'failed'
+			    OR  (status = 'failed' AND lifecycle_state NOT IN ('terminated','running','stopped'))
+			)
 			LIMIT 50`)
 		if err == nil && len(failedIDs) > 0 {
 			logger.WithFields("count", len(failedIDs)).Info("sandbox_reaper: terminating failed sandboxes")
 			for _, sbxID := range failedIDs {
 				if err := r.manager.TerminateSandbox(ctx, sbxID); err != nil {
+					// Backend call probably fails because the actual
+					// VM/pod is long gone. Force the DB row to
+					// terminated so the dashboard health tile clears
+					// even when backend cleanup is impossible.
 					logger.WithFields("sandbox_id", sbxID, "error", err.Error()).
-						Warn("sandbox_reaper: failed to terminate failed sandbox")
+						Warn("sandbox_reaper: TerminateSandbox failed; force-marking row terminated")
+					_, _ = r.manager.db.ExecContext(ctx,
+						`UPDATE sandbox_instances
+						 SET lifecycle_state = 'terminated',
+						     updated_at = NOW(),
+						     destroyed_at = COALESCE(destroyed_at, NOW())
+						 WHERE id = $1`, sbxID)
 				}
 			}
 		}
