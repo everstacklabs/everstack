@@ -326,15 +326,22 @@ func createRootfsOverlay(rootfsDir, vmWorkDir, imageName string) (string, error)
 		srcPath = basePath
 	}
 
-	// Create a copy for this VM (in production, use device-mapper thin provisioning)
+	// Per-VM rootfs copy. cloneRootfs runs the FICLONE →
+	// copy_file_range → io.Copy fallback chain so the agent's RSS
+	// stays flat regardless of rootfs size. The old os.ReadFile +
+	// os.WriteFile path allocated the entire ext4 (default 2 GiB)
+	// into the Go heap on every VM create — three concurrent creates
+	// crossed the cgroup limit and OOMKilled the agent.
 	dstPath := filepath.Join(vmWorkDir, "rootfs.ext4")
-	data, err := os.ReadFile(srcPath)
+	method, err := cloneRootfs(srcPath, dstPath)
 	if err != nil {
-		return "", fmt.Errorf("failed to read rootfs: %w", err)
+		return "", fmt.Errorf("failed to clone rootfs: %w", err)
 	}
-	if err := os.WriteFile(dstPath, data, 0640); err != nil {
-		return "", fmt.Errorf("failed to write rootfs overlay: %w", err)
-	}
+	logger.WithFields(
+		"src", srcPath,
+		"dst", dstPath,
+		"method", method,
+	).Debug("firecracker: rootfs cloned")
 
 	return dstPath, nil
 }
