@@ -120,6 +120,13 @@ var (
 	globalSandboxProxyShutdown func(context.Context) error
 )
 
+// cookieSessionAuthDB is the DB pool used by cookieSessionAuthMiddleware
+// to validate cloud session cookies and resolve the user_id. Set once
+// during StartAPI after the primary DB is opened; the middleware reads
+// it via a closure and treats nil as "skip enrichment" so requests
+// received during init are no-ops.
+var cookieSessionAuthDB *sqlx.DB
+
 // dbHealth implements the API health check by delegating to a provided function.
 type dbHealth struct{ check func(context.Context) error }
 
@@ -286,6 +293,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		router.Use(featurePathGate)
 	}
 
+	router.Use(cookieSessionAuthMiddleware(func() *sqlx.DB {
+		return cookieSessionAuthDB
+	}))
+
 	// In shared gateway mode, use the pre-opened tenant-aware DB pool.
 	// IMPORTANT: CQRS events always stay in Postgres (per-tenant via SET search_path).
 	// ClickHouse is only used for analytics/traces, NOT for the event store.
@@ -385,6 +396,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		} else {
 			logger.Info("Redis client connected for usage persistence")
 		}
+	}
+
+	// Hand the primary DB pool to cookieSessionAuthMiddleware so the
+	// cookie→user_id lookup can start serving real reads. The middleware
+	// was already installed on the router above; before this point it
+	// short-circuits to "no enrichment" because the closure returns nil.
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		cookieSessionAuthDB = initRes.Primary.RW
 	}
 
 	// Initialize CQRS system and inject into context for downstream services/middleware
