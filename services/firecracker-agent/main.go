@@ -15,6 +15,14 @@
 //	                                        └── VM Pool
 //	                                              └── MicroVMs
 //
+// Boot sequence: the gRPC listener opens immediately and a health
+// service reports NOT_SERVING. Preflight (kvm + binary + kernel +
+// rootfs + writable workdir) runs in a loop; when it goes green the
+// backend is initialized, attached to the AgentServer, and health
+// flips to SERVING. A re-check loop demotes back to NOT_SERVING on
+// regression so the gateway routes elsewhere instead of failing
+// creates against a host that lost its rootfs.
+//
 // Environment variables:
 //
 //	FC_LISTEN_ADDR       gRPC listen address (default: :9090)
@@ -46,6 +54,13 @@ import (
 	"google.golang.org/grpc/reflection"
 )
 
+const (
+	preflightInitialBackoff = 5 * time.Second
+	preflightMaxBackoff     = 30 * time.Second
+	preflightRecheckPeriod  = 30 * time.Second
+	healthServiceName       = "firecracker-agent"
+)
+
 func main() {
 	addr := envOr("FC_LISTEN_ADDR", ":9090")
 	nodeName := envOr("NODE_NAME", "unknown")
@@ -71,17 +86,17 @@ func main() {
 		},
 	}
 
-	backend, err := firecracker.New(cfg)
-	if err != nil {
-		log.Fatalf("failed to initialize firecracker backend: %v", err)
-	}
-
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
 		log.Fatalf("failed to listen on %s: %v", addr, err)
 	}
 
-	var grpcOpts []grpc.ServerOption
+	ready := &readiness{}
+
+	grpcOpts := []grpc.ServerOption{
+		grpc.UnaryInterceptor(notReadyUnaryInterceptor(ready)),
+		grpc.StreamInterceptor(notReadyStreamInterceptor(ready)),
+	}
 	if tlsOpt, err := serverCredentials(); err != nil {
 		log.Fatalf("tls: %v", err)
 	} else if tlsOpt != nil {
@@ -90,41 +105,124 @@ func main() {
 	}
 	srv := grpc.NewServer(grpcOpts...)
 
-	// Register the Firecracker agent gRPC service
-	agentServer := NewAgentServer(backend, nodeName)
+	// Register the agent service with a nil backend; the readiness
+	// interceptor blocks every method until SetBackend runs and
+	// ready flips true. Reflection + health bypass the gate.
+	agentServer := NewAgentServer(nil, nodeName)
 	fcpb.RegisterFirecrackerAgentServer(srv, agentServer)
 
-	// Register health check
 	healthSrv := health.NewServer()
 	healthpb.RegisterHealthServer(srv, healthSrv)
-	healthSrv.SetServingStatus("firecracker-agent", healthpb.HealthCheckResponse_SERVING)
+	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
+	healthSrv.SetServingStatus(healthServiceName, healthpb.HealthCheckResponse_NOT_SERVING)
 
-	// Register reflection for debugging
 	reflection.Register(srv)
 
-	log.Printf("firecracker-agent: listening on %s (node=%s)", addr, nodeName)
+	log.Printf("firecracker-agent: listening on %s (node=%s) — preflight pending", addr, nodeName)
 
-	// Graceful shutdown
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-
 	go func() {
 		<-sigCh
 		log.Println("firecracker-agent: shutting down gracefully...")
-		healthSrv.SetServingStatus("firecracker-agent", healthpb.HealthCheckResponse_NOT_SERVING)
+		healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
+		healthSrv.SetServingStatus(healthServiceName, healthpb.HealthCheckResponse_NOT_SERVING)
 		srv.GracefulStop()
 		cancel()
 	}()
+
+	go runPreflight(ctx, cfg, agentServer, ready, healthSrv)
 
 	if err := srv.Serve(lis); err != nil {
 		log.Fatalf("gRPC server failed: %v", err)
 	}
 
-	_ = ctx
 	log.Println("firecracker-agent: stopped")
+}
+
+// runPreflight blocks until preflight succeeds (with capped backoff)
+// and then runs a periodic re-check that toggles the health status.
+// Backend.New is only called once on first success — re-running it
+// would leak goroutines and pool state.
+func runPreflight(
+	ctx context.Context,
+	cfg firecracker.FirecrackerConfig,
+	agentServer *AgentServer,
+	ready *readiness,
+	healthSrv *health.Server,
+) {
+	backoff := preflightInitialBackoff
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		results, err := firecracker.Preflight(cfg)
+		if err == nil {
+			break
+		}
+		for _, r := range results {
+			if !r.OK {
+				log.Printf("firecracker-agent: preflight FAIL %s: %v", r.Name, r.Err)
+			}
+		}
+		log.Printf("firecracker-agent: preflight failed; retrying in %s", backoff)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < preflightMaxBackoff {
+			backoff *= 2
+			if backoff > preflightMaxBackoff {
+				backoff = preflightMaxBackoff
+			}
+		}
+	}
+
+	backend, err := firecracker.New(cfg)
+	if err != nil {
+		// Should be impossible — Preflight already ran the same
+		// validators. Still: don't crash the agent. Stay NOT_SERVING
+		// and let the re-check loop try again on the next tick.
+		log.Printf("firecracker-agent: preflight passed but backend init failed: %v", err)
+		return
+	}
+	agentServer.SetBackend(backend)
+	ready.Set(true)
+	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+	healthSrv.SetServingStatus(healthServiceName, healthpb.HealthCheckResponse_SERVING)
+	log.Println("firecracker-agent: preflight passed — SERVING")
+
+	ticker := time.NewTicker(preflightRecheckPeriod)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			results, err := firecracker.Preflight(cfg)
+			currentlyReady := ready.IsReady()
+			if err != nil && currentlyReady {
+				for _, r := range results {
+					if !r.OK {
+						log.Printf("firecracker-agent: preflight regressed %s: %v", r.Name, r.Err)
+					}
+				}
+				ready.Set(false)
+				healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
+				healthSrv.SetServingStatus(healthServiceName, healthpb.HealthCheckResponse_NOT_SERVING)
+				log.Println("firecracker-agent: demoted to NOT_SERVING")
+			} else if err == nil && !currentlyReady {
+				ready.Set(true)
+				healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+				healthSrv.SetServingStatus(healthServiceName, healthpb.HealthCheckResponse_SERVING)
+				log.Println("firecracker-agent: preflight recovered — SERVING")
+			}
+		}
+	}
 }
 
 func envOr(key, fallback string) string {
@@ -157,4 +255,3 @@ func envBool(key string, fallback bool) bool {
 	}
 	return b
 }
-

@@ -23,11 +23,26 @@ type AgentServer struct {
 }
 
 // NewAgentServer creates a new agent server wrapping the Firecracker backend.
+//
+// backend may be nil at registration time — main.go registers the
+// gRPC service up front so the listener is open for kubelet probes,
+// then attaches the backend via SetBackend once preflight passes.
+// Until then the notReadyUnaryInterceptor / notReadyStreamInterceptor
+// reject FirecrackerAgent calls with Unavailable, so handler code
+// never sees a nil backend.
 func NewAgentServer(backend *firecracker.FirecrackerBackend, nodeName string) *AgentServer {
 	return &AgentServer{
 		backend:  backend,
 		nodeName: nodeName,
 	}
+}
+
+// SetBackend installs the real backend after preflight succeeds.
+// Safe under the readiness gate: the atomic.Bool flip in readiness
+// happens-after this assignment, and handlers only run when that
+// flag is true, so the field write is observed.
+func (s *AgentServer) SetBackend(b *firecracker.FirecrackerBackend) {
+	s.backend = b
 }
 
 func (s *AgentServer) CreateSandbox(ctx context.Context, req *fcpb.CreateSandboxRequest) (*fcpb.SandboxInstance, error) {
