@@ -4314,17 +4314,31 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 	if err != nil {
 		return nil, err
 	}
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
+	}
 
-	// Try live instances first
-	if s.sandboxMgr != nil {
-		instances := s.sandboxMgr.ListInstances()
-		for _, inst := range instances {
-			if inst.ID == req.Msg.GetSandboxId() {
-				return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
-					Instance: sandboxInstanceToProto(inst),
-				}), nil
-			}
+	id := req.Msg.GetSandboxId()
+
+	// Live in-memory cache first.
+	for _, inst := range s.sandboxMgr.ListInstances() {
+		if inst.ID == id {
+			return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
+				Instance: sandboxInstanceToProto(inst),
+			}), nil
 		}
+	}
+
+	// Cache miss → DB fallback. Without this every existing sandbox
+	// 404s on its detail card during the gateway's post-rollout
+	// cold-start window. Single index hit; matches id, name, or
+	// short_code.
+	dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDB(dbCtx, id); dbErr == nil && dbInst != nil {
+		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
+			Instance: sandboxInstanceToProto(dbInst),
+		}), nil
 	}
 
 	return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))

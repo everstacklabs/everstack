@@ -51,29 +51,6 @@ function SSHCell({ sandboxId }: { sandboxId: string }) {
     )
 }
 
-// ShortCodeCell renders the bitly-style identifier prominently, with a
-// one-click copy. Empty/legacy rows show a muted "—" so the column
-// stays a stable width.
-function ShortCodeCell({ shortCode }: { shortCode?: string }) {
-    const [copied, setCopied] = useState(false)
-    if (!shortCode) return <span className="text-xs text-white/20">—</span>
-    const handleCopy = () => {
-        navigator.clipboard.writeText(shortCode)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 1500)
-    }
-    return (
-        <button
-            onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs font-mono bg-brand-main-700/40 text-brand-secondary-300 hover:bg-brand-main-700/70 transition-colors"
-            title={`Copy short code (used as SSH user and preview-URL subdomain): ${shortCode}`}
-        >
-            <span>{shortCode}</span>
-            <Iconify.Icon icon={copied ? 'heroicons:check' : 'heroicons:clipboard-document'} className="size-3.5 shrink-0" />
-        </button>
-    )
-}
-
 // All sandbox state badges live inside the brand palette. Distinction is by
 // fill intensity (active states pop, terminal states fade), not by hue. We
 // avoid hard-coded greens/yellows/reds to keep the surface coherent.
@@ -155,13 +132,6 @@ export function InstancesTab() {
                     {inst.name?.trim() || '--'}
                 </span>
             ),
-        },
-        {
-            id: 'shortCode',
-            header: 'Code',
-            width: 120,
-            minWidth: 100,
-            render: (inst) => <ShortCodeCell shortCode={inst.shortCode} />,
         },
         {
             id: 'sessionId',
