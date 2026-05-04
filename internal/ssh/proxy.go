@@ -39,12 +39,38 @@ type Proxy struct {
 	// Per-sandbox session counts
 	sessionMu     sync.Mutex
 	sessionCounts map[string]int
+
+	// Per-IP auth-failure tracker. When an IP racks up too many
+	// failed pubkey handshakes in a short window we ban it for a
+	// while — first-line defense against fingerprint enumeration /
+	// credential probing now that the listener is public on :2222.
+	banMu sync.Mutex
+	bans  map[string]*banEntry
 }
 
 type rateLimitEntry struct {
 	limiter  *rate.Limiter
 	lastSeen time.Time
 }
+
+// banEntry tracks the rolling auth-failure history for one IP plus
+// any active ban. Sliding window: each failure timestamps into a slice;
+// the slice is trimmed to entries newer than `failureWindow`. When the
+// trimmed length crosses `maxFailuresPerWindow`, `bannedUntil` extends
+// from now() by `banDuration`.
+type banEntry struct {
+	failures    []time.Time
+	bannedUntil time.Time
+}
+
+// Ban policy. Tunable here (not config) because the right values fall
+// out of "what does abuse traffic look like" rather than "what does
+// the customer want" — same reason we hard-code the rate limit.
+const (
+	failureWindow        = 5 * time.Minute
+	maxFailuresPerWindow = 5  // 5 bad keys in 5 min and the IP is hot
+	banDuration          = 30 * time.Minute
+)
 
 // NewProxy creates a new SSH proxy.
 func NewProxy(config ProxyConfig) *Proxy {
@@ -60,6 +86,94 @@ func NewProxy(config ProxyConfig) *Proxy {
 		done:          make(chan struct{}),
 		rateLimits:    make(map[string]*rateLimitEntry),
 		sessionCounts: make(map[string]int),
+		bans:          make(map[string]*banEntry),
+	}
+}
+
+// isBanned returns true if `ip` is currently in the banned window.
+// Lock-free hot path: take the mutex only inside.
+func (p *Proxy) isBanned(ip string) bool {
+	if ip == "" {
+		return false
+	}
+	p.banMu.Lock()
+	defer p.banMu.Unlock()
+	entry, ok := p.bans[ip]
+	if !ok {
+		return false
+	}
+	return time.Now().Before(entry.bannedUntil)
+}
+
+// recordAuthFailure increments the rolling failure count for an IP and
+// arms a ban once the threshold trips. Called from publicKeyCallback
+// every time a presented key is rejected.
+func (p *Proxy) recordAuthFailure(ip string) {
+	if ip == "" {
+		return
+	}
+	now := time.Now()
+	cutoff := now.Add(-failureWindow)
+
+	p.banMu.Lock()
+	defer p.banMu.Unlock()
+
+	entry, ok := p.bans[ip]
+	if !ok {
+		entry = &banEntry{}
+		p.bans[ip] = entry
+	}
+	// Trim out failures older than the sliding window.
+	keep := entry.failures[:0]
+	for _, t := range entry.failures {
+		if t.After(cutoff) {
+			keep = append(keep, t)
+		}
+	}
+	entry.failures = append(keep, now)
+
+	if len(entry.failures) >= maxFailuresPerWindow && now.After(entry.bannedUntil) {
+		entry.bannedUntil = now.Add(banDuration)
+		logger.WithFields(
+			"ip", ip,
+			"failures", len(entry.failures),
+			"window_minutes", int(failureWindow.Minutes()),
+			"ban_minutes", int(banDuration.Minutes()),
+		).Warn("ssh proxy: banning IP for repeated auth failures")
+	}
+}
+
+// recordAuthSuccess clears any soft state for an IP after a successful
+// handshake — they proved they have a valid key, no point holding past
+// failures against them.
+func (p *Proxy) recordAuthSuccess(ip string) {
+	if ip == "" {
+		return
+	}
+	p.banMu.Lock()
+	defer p.banMu.Unlock()
+	delete(p.bans, ip)
+}
+
+// cleanupBans drops ban entries whose ban has fully expired AND whose
+// failure history is empty. Bounded by the periodic cleanup loop.
+func (p *Proxy) cleanupBans() {
+	now := time.Now()
+	cutoff := now.Add(-failureWindow)
+	p.banMu.Lock()
+	defer p.banMu.Unlock()
+	for ip, entry := range p.bans {
+		// Trim stale failures.
+		keep := entry.failures[:0]
+		for _, t := range entry.failures {
+			if t.After(cutoff) {
+				keep = append(keep, t)
+			}
+		}
+		entry.failures = keep
+		if len(entry.failures) == 0 && now.After(entry.bannedUntil) {
+			delete(p.bans, ip)
+		}
 	}
 }
 
@@ -76,6 +190,7 @@ func (p *Proxy) Start() error {
 
 	// Periodic rate limiter cleanup
 	go p.cleanupRateLimiters(ctx)
+	go p.cleanupBansLoop(ctx)
 
 	logger.WithFields("addr", p.config.ListenAddr).Info("ssh proxy: listening")
 
@@ -126,6 +241,16 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 
 	logger.WithFields("remote", remoteAddr).Info("ssh proxy: new connection")
 
+	// Banned IPs get cut at the TCP layer — don't even start TLS/SSH
+	// negotiation. Saves cycles and denies the attacker any signal
+	// (no auth-failed banner, no key-exchange detail) about which keys
+	// might be valid in this tenant.
+	if p.isBanned(host) {
+		logger.WithFields("ip", host).Warn("ssh proxy: banned IP rejected at accept")
+		_ = netConn.Close()
+		return
+	}
+
 	// Rate limit per IP
 	if !p.allowConnection(host) {
 		logger.WithFields("ip", host).Warn("ssh proxy: rate limited")
@@ -142,10 +267,16 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 
 	serverConn, chans, reqs, err := ssh.NewServerConn(netConn, sshConfig)
 	if err != nil {
+		// Handshake failure is a strong signal of probing — count it
+		// against the source IP so a sustained scanner trips the ban.
+		p.recordAuthFailure(host)
 		logger.WithFields("remote", remoteAddr, "error", err.Error()).Warn("ssh proxy: handshake failed")
 		_ = netConn.Close()
 		return
 	}
+	// Successful handshake — clear any prior ban state for this IP
+	// (legitimate users sometimes typo a key name then fix it).
+	p.recordAuthSuccess(host)
 	defer serverConn.Close()
 
 	// Discard global requests
@@ -356,6 +487,22 @@ func (p *Proxy) cleanupRateLimiters(ctx context.Context) {
 				}
 			}
 			p.rateMu.Unlock()
+		}
+	}
+}
+
+// cleanupBansLoop drops expired ban + stale failure-history entries on
+// a slow tick so the bans map doesn't grow unbounded under sustained
+// probing.
+func (p *Proxy) cleanupBansLoop(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			p.cleanupBans()
 		}
 	}
 }
