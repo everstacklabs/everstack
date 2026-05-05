@@ -20,6 +20,7 @@ type Scheduler struct {
 	db           *sqlx.DB
 	pollInterval time.Duration
 	parser       cron.Parser
+	leaderKey    string
 }
 
 // StartScheduler creates and starts the eval scheduler polling loop.
@@ -28,6 +29,7 @@ func StartScheduler(ctx context.Context, db *sqlx.DB) *Scheduler {
 		db:           db,
 		pollInterval: 30 * time.Second,
 		parser:       cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
+		leaderKey:    "eval-runner-scheduler",
 	}
 	go s.run(ctx)
 	logger.Info("eval scheduler started")
@@ -65,6 +67,12 @@ type scheduleRow struct {
 }
 
 func (s *Scheduler) tick(ctx context.Context) {
+	lockConn, locked := s.acquireLeaderLock(ctx)
+	if !locked {
+		return
+	}
+	defer s.releaseLeaderLock(context.Background(), lockConn)
+
 	now := time.Now().UTC()
 
 	var schedules []scheduleRow
@@ -83,6 +91,35 @@ func (s *Scheduler) tick(ctx context.Context) {
 		if err := s.executeSchedule(ctx, sched, now); err != nil {
 			logger.WithError(err).Error("scheduler: execute schedule ", sched.ID)
 		}
+	}
+}
+
+func (s *Scheduler) acquireLeaderLock(ctx context.Context) (*sqlx.Conn, bool) {
+	conn, err := s.db.Connx(ctx)
+	if err != nil {
+		logger.WithError(err).Warn("scheduler: open leader lock connection")
+		return nil, false
+	}
+	var locked bool
+	if err := conn.GetContext(ctx, &locked, `SELECT pg_try_advisory_lock(hashtext($1))`, s.leaderKey); err != nil {
+		_ = conn.Close()
+		logger.WithError(err).Warn("scheduler: acquire leader lock")
+		return nil, false
+	}
+	if !locked {
+		_ = conn.Close()
+		return nil, false
+	}
+	return conn, true
+}
+
+func (s *Scheduler) releaseLeaderLock(ctx context.Context, conn *sqlx.Conn) {
+	if conn == nil {
+		return
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtext($1))`, s.leaderKey); err != nil {
+		logger.WithError(err).Warn("scheduler: release leader lock")
 	}
 }
 

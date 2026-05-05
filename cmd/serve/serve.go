@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/gorilla/mux"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	cfgsvc "github.com/everstacklabs/everstack/internal/config"
+	"github.com/gorilla/mux"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -43,6 +43,7 @@ func New(server chan<- *Server, embeddedDefaults *EmbeddedDefaults) *cobra.Comma
 	}
 
 	StartFlags(serve)
+	serve.AddCommand(newSSHProxyCommand(embeddedDefaults))
 
 	return serve
 }

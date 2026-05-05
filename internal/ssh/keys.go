@@ -17,15 +17,15 @@ import (
 
 // UserSSHKey represents a stored user SSH public key.
 type UserSSHKey struct {
-	ID          int64  `db:"id"          json:"id"`
-	UserID      string `db:"user_id"     json:"userId"`
-	TenantID    string `db:"tenant_id"   json:"tenantId"`
-	Name        string `db:"name"        json:"name"`
-	PublicKey   string `db:"public_key"  json:"publicKey"`
-	Fingerprint string `db:"fingerprint" json:"fingerprint"`
-	KeyType     string `db:"key_type"    json:"keyType"`
+	ID          int64   `db:"id"          json:"id"`
+	UserID      string  `db:"user_id"     json:"userId"`
+	TenantID    string  `db:"tenant_id"   json:"tenantId"`
+	Name        string  `db:"name"        json:"name"`
+	PublicKey   string  `db:"public_key"  json:"publicKey"`
+	Fingerprint string  `db:"fingerprint" json:"fingerprint"`
+	KeyType     string  `db:"key_type"    json:"keyType"`
 	LastUsedAt  *string `db:"last_used_at" json:"lastUsedAt,omitempty"`
-	CreatedAt   string `db:"created_at"  json:"createdAt"`
+	CreatedAt   string  `db:"created_at"  json:"createdAt"`
 }
 
 // SSHAccess represents a per-sandbox SSH access grant.
@@ -61,17 +61,7 @@ func ParsePublicKey(raw string) (keyType string, fingerprint string, err error) 
 // if it doesn't already exist. Returns the signer.
 func GenerateGatewayHostKey(path string) (ssh.Signer, error) {
 	if _, err := os.Stat(path); err == nil {
-		// Key exists, load it
-		keyBytes, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return nil, fmt.Errorf("failed to read host key: %w", readErr)
-		}
-		signer, signErr := ssh.ParsePrivateKey(keyBytes)
-		if signErr != nil {
-			return nil, fmt.Errorf("failed to parse host key: %w", signErr)
-		}
-		logger.Info("ssh: loaded existing gateway host key")
-		return signer, nil
+		return LoadGatewayHostKey(path)
 	}
 
 	// Generate new key
@@ -100,6 +90,21 @@ func GenerateGatewayHostKey(path string) (ssh.Signer, error) {
 	}
 
 	logger.WithFields("path", path).Info("ssh: generated new gateway host key")
+	return signer, nil
+}
+
+// LoadGatewayHostKey loads an existing gateway host key without generating a
+// replacement. Use this when a stable key is mounted from a Kubernetes Secret.
+func LoadGatewayHostKey(path string) (ssh.Signer, error) {
+	keyBytes, readErr := os.ReadFile(path)
+	if readErr != nil {
+		return nil, fmt.Errorf("failed to read host key: %w", readErr)
+	}
+	signer, signErr := ssh.ParsePrivateKey(keyBytes)
+	if signErr != nil {
+		return nil, fmt.Errorf("failed to parse host key: %w", signErr)
+	}
+	logger.Info("ssh: loaded existing gateway host key")
 	return signer, nil
 }
 

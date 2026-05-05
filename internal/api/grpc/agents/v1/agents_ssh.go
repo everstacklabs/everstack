@@ -24,8 +24,20 @@ func (s *Server) SetSSHKeyStore(keyStore *sshpkg.KeyStore) {
 // SetSSHProxy sets the SSH proxy and connection info on the server.
 func (s *Server) SetSSHProxy(proxy *sshpkg.Proxy, host string, port int) {
 	s.sshProxy = proxy
+	fingerprint := ""
+	if proxy != nil {
+		fingerprint = proxy.Fingerprint()
+	}
+	s.SetSSHEndpoint(host, port, fingerprint)
+}
+
+// SetSSHEndpoint sets the SSH endpoint advertised to clients. This is used by
+// horizontally-scaled HTTP gateway pods that do not own a local SSH listener.
+func (s *Server) SetSSHEndpoint(host string, port int, fingerprint string) {
+	s.sshEndpointConfigured = host != "" && port > 0
 	s.sshHost = host
 	s.sshPort = port
+	s.sshHostKeyFingerprint = fingerprint
 }
 
 // SetRegion records the region slug this gateway pod serves so SSH info
@@ -178,7 +190,7 @@ func (s *Server) GetSandboxSSHInfo(ctx context.Context, req *connect.Request[age
 		Status:         resolved.status,
 		LifecycleState: resolved.lifecycleState,
 	}
-	if s.sshProxy == nil {
+	if !s.sshEndpointConfigured {
 		base.DisabledReason = "SSH proxy is not configured"
 		return connect.NewResponse(base), nil
 	}
@@ -207,7 +219,7 @@ func (s *Server) GetSandboxSSHInfo(ctx context.Context, req *connect.Request[age
 		Host:             s.sshHost,
 		Port:             int32(s.sshPort),
 		ConnectionString: fmt.Sprintf("ssh %s@%s -p %d -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", resolved.user, s.sshHost, s.sshPort),
-		HostFingerprint:  s.sshProxy.Fingerprint(),
+		HostFingerprint:  s.sshHostKeyFingerprint,
 		SandboxId:        resolved.sandboxID,
 		SessionId:        resolved.sessionID,
 		Name:             resolved.name,
@@ -251,7 +263,7 @@ func (s *Server) HandleSandboxSSHInfoHTTP(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if s.sshProxy == nil {
+	if !s.sshEndpointConfigured {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"enabled":         false,
@@ -273,7 +285,7 @@ func (s *Server) HandleSandboxSSHInfoHTTP(w http.ResponseWriter, r *http.Request
 		"disabled_reason":  "",
 		"host":             s.sshHost,
 		"port":             s.sshPort,
-		"host_fingerprint": s.sshProxy.Fingerprint(),
+		"host_fingerprint": s.sshHostKeyFingerprint,
 		"region":           s.region,
 		"short_code":       resolved.user,
 	}

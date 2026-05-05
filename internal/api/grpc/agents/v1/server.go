@@ -73,10 +73,12 @@ type Server struct {
 	githubStore *ghpkg.Store
 
 	// SSH integration (may be nil if not configured)
-	sshKeyStore *sshpkg.KeyStore
-	sshProxy    *sshpkg.Proxy
-	sshHost     string
-	sshPort     int
+	sshKeyStore           *sshpkg.KeyStore
+	sshProxy              *sshpkg.Proxy
+	sshEndpointConfigured bool
+	sshHost               string
+	sshPort               int
+	sshHostKeyFingerprint string
 	// region slug (e.g. "eu-fra-1") for the pod that owns this server.
 	// Surfaced in SSH info responses so the FE can render a region
 	// label without a second lookup.

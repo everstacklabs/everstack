@@ -110,6 +110,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
+	cryptossh "golang.org/x/crypto/ssh"
 )
 
 // Package-level shutdown functions for OTEL cleanup
@@ -1729,78 +1730,35 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// string. Empty for region-unaware deployments.
 			agentsServer.SetRegion(region.FromEnv().Region)
 
-			// Start SSH proxy when sandboxes are enabled.
-			// Config priority: YAML > env var > default (:2222).
+			// Configure SSH endpoint reporting whenever sandboxes are enabled.
+			// HTTP gateway pods may advertise a dedicated SSH proxy endpoint
+			// without owning a local listener.
 			if sandboxMgr != nil {
-				sshListenAddr := ""
-				sshHost := ""
-
-				// 1. Read from YAML config
-				if sandboxCfg != nil && sandboxCfg.SSH.ListenAddr != "" {
-					sshListenAddr = sandboxCfg.SSH.ListenAddr
-				}
-				if sandboxCfg != nil && sandboxCfg.SSH.Host != "" {
-					sshHost = sandboxCfg.SSH.Host
+				sshCfg := resolveSSHRuntimeConfig(sandboxCfg)
+				if signer, err := loadSSHHostKeySigner(false); err == nil {
+					agentsServer.SetSSHEndpoint(sshCfg.Host, sshCfg.PublicPort, cryptossh.FingerprintSHA256(signer.PublicKey()))
+				} else if strings.TrimSpace(os.Getenv("EVS_SSH_HOST_KEY_PATH")) != "" {
+					logger.WithError(err).Error("ssh: failed to load configured gateway host key for endpoint reporting")
 				}
 
-				// 2. Env vars override YAML
-				if v := os.Getenv("EVS_SSH_LISTEN_ADDR"); v != "" {
-					sshListenAddr = v
-				}
-				if v := os.Getenv("EVS_SSH_HOST"); v != "" {
-					sshHost = v
-				}
-
-				// 3. Defaults
-				if sshListenAddr == "" {
-					sshListenAddr = ":2222"
-				}
-				if sshHost == "" {
-					// Region/env-aware default — composes
-					// "ssh.[<env>.]<region>.evs.run" when EVS_REGION is
-					// set, falls back to "localhost" otherwise. Explicit
-					// EVS_SSH_HOST / sandboxCfg.SSH.Host always wins.
-					if composed := region.FromEnv().ComposeHost("ssh", "evs.run"); composed != "" && composed != "ssh.evs.run" {
-						sshHost = composed
-					} else {
-						sshHost = "localhost"
-					}
-				}
-
-				if sshListenAddr != "disabled" {
-
-					// Parse port from listen address
-					sshPort := 2222
-					if _, portStr, err := net.SplitHostPort(sshListenAddr); err == nil {
-						if p, pErr := strconv.Atoi(portStr); pErr == nil {
-							sshPort = p
-						}
-					}
-
-					// Generate or load gateway host key
-					dataDir, err := resolveSandboxDataDir()
+				if sshCfg.ListenAddr != "disabled" {
+					hostKeySigner, err := loadSSHHostKeySigner(true)
 					if err != nil {
-						logger.WithError(err).Error("ssh: failed to resolve writable sandbox data dir for gateway host key")
+						logger.WithError(err).Error("ssh: failed to generate/load gateway host key")
 					} else {
-						hostKeyPath := filepath.Join(dataDir, "ssh_gateway_host_ed25519_key")
-						hostKeySigner, err := sshpkg.GenerateGatewayHostKey(hostKeyPath)
-						if err != nil {
-							logger.WithError(err).Error("ssh: failed to generate/load gateway host key")
-						} else {
-							proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
-								ListenAddr:     sshListenAddr,
-								HostKeySigner:  hostKeySigner,
-								KeyStore:       sshKeyStore,
-								SandboxManager: sandboxMgr,
-							})
+						proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
+							ListenAddr:     sshCfg.ListenAddr,
+							HostKeySigner:  hostKeySigner,
+							KeyStore:       sshKeyStore,
+							SandboxManager: sandboxMgr,
+						})
 
-							if err := proxy.Start(); err != nil {
-								logger.WithError(err).Error("ssh: failed to start SSH proxy")
-							} else {
-								agentsServer.SetSSHProxy(proxy, sshHost, sshPort)
-								logger.WithFields("addr", sshListenAddr, "host", sshHost, "fingerprint", proxy.Fingerprint()).
-									Info("ssh: SSH proxy initialized")
-							}
+						if err := proxy.Start(); err != nil {
+							logger.WithError(err).Error("ssh: failed to start SSH proxy")
+						} else {
+							agentsServer.SetSSHProxy(proxy, sshCfg.Host, sshCfg.PublicPort)
+							logger.WithFields("addr", sshCfg.ListenAddr, "host", sshCfg.Host, "fingerprint", proxy.Fingerprint()).
+								Info("ssh: SSH proxy initialized")
 						}
 					}
 				}
@@ -2705,6 +2663,71 @@ func featurePathGate(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+type sshRuntimeConfig struct {
+	ListenAddr string
+	Host       string
+	PublicPort int
+}
+
+func resolveSSHRuntimeConfig(cfg *validator.SandboxFeaturesConfig) sshRuntimeConfig {
+	listenAddr := ""
+	host := ""
+	if cfg != nil {
+		listenAddr = strings.TrimSpace(cfg.SSH.ListenAddr)
+		host = strings.TrimSpace(cfg.SSH.Host)
+	}
+	if v := strings.TrimSpace(os.Getenv("EVS_SSH_LISTEN_ADDR")); v != "" {
+		listenAddr = v
+	}
+	if v := strings.TrimSpace(os.Getenv("EVS_SSH_HOST")); v != "" {
+		host = v
+	}
+	if listenAddr == "" {
+		listenAddr = ":2222"
+	}
+	if host == "" {
+		if composed := region.FromEnv().ComposeHost("ssh", "evs.run"); composed != "" && composed != "ssh.evs.run" {
+			host = composed
+		} else {
+			host = "localhost"
+		}
+	}
+
+	publicPort := 2222
+	if v := strings.TrimSpace(os.Getenv("EVS_SSH_PUBLIC_PORT")); v != "" {
+		if p, err := strconv.Atoi(v); err == nil && p > 0 {
+			publicPort = p
+		}
+	} else if _, portStr, err := net.SplitHostPort(listenAddr); err == nil {
+		if p, pErr := strconv.Atoi(portStr); pErr == nil && p > 0 {
+			publicPort = p
+		}
+	}
+	return sshRuntimeConfig{ListenAddr: listenAddr, Host: host, PublicPort: publicPort}
+}
+
+func resolveSSHHostKeyPath() (string, bool, error) {
+	if path := strings.TrimSpace(os.Getenv("EVS_SSH_HOST_KEY_PATH")); path != "" {
+		return path, true, nil
+	}
+	dataDir, err := resolveSandboxDataDir()
+	if err != nil {
+		return "", false, err
+	}
+	return filepath.Join(dataDir, "ssh_gateway_host_ed25519_key"), false, nil
+}
+
+func loadSSHHostKeySigner(allowGenerate bool) (cryptossh.Signer, error) {
+	hostKeyPath, explicit, err := resolveSSHHostKeyPath()
+	if err != nil {
+		return nil, fmt.Errorf("resolve host key path: %w", err)
+	}
+	if explicit || !allowGenerate {
+		return sshpkg.LoadGatewayHostKey(hostKeyPath)
+	}
+	return sshpkg.GenerateGatewayHostKey(hostKeyPath)
 }
 
 func resolveSandboxDataDir() (string, error) {
