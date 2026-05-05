@@ -372,6 +372,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		if inst.LifecycleState == LifecycleRunning || inst.Status == StatusRunning {
 			sandboxID := inst.ID
 			m.mu.RUnlock()
+			m.seedRouteFromInstance(inst)
 
 			// Verify the pod/container actually exists — the in-memory state
 			// can be stale if the pod was OOM-killed, evicted, or deleted.
@@ -508,6 +509,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	sandboxID := fmt.Sprintf("wks_%s", agentID)
 	if existing, ok := m.instancesBySandbox[sandboxID]; ok && existing.Status == StatusRunning {
 		// Verify the pod is actually alive before adopting
+		m.seedRouteFromInstance(existing)
 		if _, err := m.backend.Status(ctx, sandboxID); err == nil {
 			existing.Persistent = true
 			existing.AgentID = agentID
@@ -524,6 +526,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	}
 	if inst, ok := m.troopers[agentID]; ok && (inst.LifecycleState == LifecycleRunning || inst.Status == StatusRunning) {
 		// Already verified in Phase 1 and cleaned up if dead — skip
+		m.seedRouteFromInstance(inst)
 		if _, err := m.backend.Status(ctx, inst.ID); err == nil {
 			m.instances[sessionID] = inst
 			m.mu.Unlock()
@@ -547,6 +550,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 			// non-running state (sleeping, etc.), drop the lock and
 			// trigger a revive — same path as a Phase 1 stale hit.
 			if dbInst.LifecycleState == LifecycleRunning || dbInst.Status == StatusRunning {
+				m.seedRouteFromInstance(dbInst)
 				if _, err := m.backend.Status(ctx, dbInst.ID); err == nil {
 					m.instances[sessionID] = dbInst
 					m.instancesBySandbox[dbInst.ID] = dbInst
@@ -1929,6 +1933,24 @@ func (m *SandboxManager) BackendStatus(ctx context.Context, sandboxID string) (*
 	return m.backend.Status(ctx, sandboxID)
 }
 
+// SeedRoute restores a durable backend route for remote routed backends such
+// as firecracker-agent. It is a no-op for local backends.
+func (m *SandboxManager) SeedRoute(sandboxID, target string) {
+	if m == nil || m.backend == nil {
+		return
+	}
+	if seeder, ok := m.backend.(RouteSeeder); ok {
+		seeder.SeedRoute(sandboxID, target)
+	}
+}
+
+func (m *SandboxManager) seedRouteFromInstance(inst *Instance) {
+	if inst == nil || strings.TrimSpace(inst.AgentTarget) == "" {
+		return
+	}
+	m.SeedRoute(inst.ID, inst.AgentTarget)
+}
+
 func (m *SandboxManager) DescribePending(ctx context.Context, sandboxID string) string {
 	if m == nil || m.backend == nil {
 		return ""
@@ -2120,10 +2142,10 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		INSERT INTO sandbox_instances
 			(id, session_id, tenant_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name,
 			 git_repo_url, git_branch, git_commit_sha, git_installation_id, keep_warm,
-			 agent_id, persistent, lifecycle_state)
+			 agent_id, persistent, lifecycle_state, agent_target)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
 		        $14, $15, $16, $17, $18,
-		        $19, $20, $21)
+		        $19, $20, $21, $22)
 		ON CONFLICT (id) DO UPDATE SET
 			status              = EXCLUDED.status,
 			container_id        = EXCLUDED.container_id,
@@ -2153,7 +2175,8 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 			git_installation_id = EXCLUDED.git_installation_id,
 			keep_warm           = EXCLUDED.keep_warm,
 			agent_id            = EXCLUDED.agent_id,
-			persistent          = EXCLUDED.persistent`
+			persistent          = EXCLUDED.persistent,
+			agent_target        = COALESCE(EXCLUDED.agent_target, sandbox_instances.agent_target)`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -2180,6 +2203,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		nullableString(strings.TrimSpace(inst.AgentID)),
 		inst.Persistent,
 		lifecycleState,
+		nullableString(strings.TrimSpace(inst.AgentTarget)),
 	); err != nil {
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 			Warn("sandbox_manager: failed to persist instance to DB")
@@ -2335,10 +2359,11 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 		Persistent     sql.NullBool   `db:"persistent"`
 		Config         []byte         `db:"config"`
 		Image          string         `db:"image"`
+		AgentTarget    sql.NullString `db:"agent_target"`
 	}
 	const q = `
 		SELECT id, container_id, backend, status, lifecycle_state, name,
-		       agent_id, persistent, config, image
+		       agent_id, persistent, config, image, agent_target
 		FROM sandbox_instances
 		WHERE id = $1
 		  AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
@@ -2358,7 +2383,7 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 	if cfg.AgentID == "" {
 		cfg.AgentID = agentID
 	}
-	return &Instance{
+	inst := &Instance{
 		ID:             row.ID,
 		ContainerID:    row.ContainerID.String,
 		Backend:        row.Backend,
@@ -2368,7 +2393,10 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 		Name:           row.Name,
 		AgentID:        row.AgentID.String,
 		Persistent:     row.Persistent.Bool,
+		AgentTarget:    row.AgentTarget.String,
 	}
+	m.seedRouteFromInstance(inst)
+	return inst
 }
 
 // LookupInstanceByIDFromDB is the exported wrapper that reconstructs an
@@ -2390,9 +2418,10 @@ func (m *SandboxManager) LookupInstanceByIDFromDB(ctx context.Context, sandboxID
 		Config         []byte         `db:"config"`
 		Image          string         `db:"image"`
 		ShortCode      sql.NullString `db:"short_code"`
+		AgentTarget    sql.NullString `db:"agent_target"`
 	}
 	const q = `
-		SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code
+		SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code, agent_target
 		FROM sandbox_instances
 		WHERE id = $1 OR name = $1 OR short_code = $1
 		LIMIT 1`
@@ -2406,7 +2435,7 @@ func (m *SandboxManager) LookupInstanceByIDFromDB(ctx context.Context, sandboxID
 	if cfg.Image == "" {
 		cfg.Image = row.Image
 	}
-	return &Instance{
+	inst := &Instance{
 		ID:             row.ID,
 		ContainerID:    row.ContainerID.String,
 		Backend:        row.Backend,
@@ -2417,7 +2446,10 @@ func (m *SandboxManager) LookupInstanceByIDFromDB(ctx context.Context, sandboxID
 		AgentID:        row.AgentID.String,
 		Persistent:     row.Persistent.Bool,
 		ShortCode:      row.ShortCode.String,
-	}, nil
+		AgentTarget:    row.AgentTarget.String,
+	}
+	m.seedRouteFromInstance(inst)
+	return inst, nil
 }
 
 // lookupInstanceBySessionFromDB reconstructs a minimal Instance from the DB
@@ -2438,9 +2470,10 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 		Persistent     sql.NullBool   `db:"persistent"`
 		Config         []byte         `db:"config"`
 		Image          string         `db:"image"`
+		AgentTarget    sql.NullString `db:"agent_target"`
 	}
 	const q = `
-		SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image
+		SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, agent_target
 		FROM sandbox_instances
 		WHERE session_id = $1
 		ORDER BY created_at DESC
@@ -2455,7 +2488,7 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 	if cfg.Image == "" {
 		cfg.Image = row.Image
 	}
-	return &Instance{
+	inst := &Instance{
 		ID:             row.ID,
 		ContainerID:    row.ContainerID.String,
 		Backend:        row.Backend,
@@ -2465,7 +2498,10 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 		Name:           row.Name,
 		AgentID:        row.AgentID.String,
 		Persistent:     row.Persistent.Bool,
-	}, nil
+		AgentTarget:    row.AgentTarget.String,
+	}
+	m.seedRouteFromInstance(inst)
+	return inst, nil
 }
 
 // PatchInstanceConfig performs a partial update of the stored config for a

@@ -321,6 +321,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	if strings.TrimSpace(inst.AgentID) != "" {
 		inst.Persistent = true
 	}
+	m.seedRouteFromInstance(inst)
 
 	// Phase 2b: Restore /trooper from snapshot tarball
 	//
@@ -386,10 +387,11 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	res, err := m.db.ExecContext(ctx, `
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'running', container_id = $2,
+		    agent_target = COALESCE($3, agent_target),
 		    stopped_at = NULL, workspace_snapshot_ref = NULL,
 		    created_at = NOW(), last_used_at = NOW(), updated_at = NOW()
 		WHERE id = $1 AND lifecycle_state = 'reviving'`,
-		sandboxID, inst.ContainerID)
+		sandboxID, inst.ContainerID, nullableString(strings.TrimSpace(inst.AgentTarget)))
 	if err != nil {
 		return nil, fmt.Errorf("failed to finalize revive: %w", err)
 	}

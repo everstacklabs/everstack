@@ -16,7 +16,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 // Config controls discovery and connection to remote Firecracker agents.
@@ -98,19 +100,42 @@ func New(cfg Config) (*FCAgentBackend, error) {
 // Name returns the backend identifier.
 func (b *FCAgentBackend) Name() string { return "firecracker-agent" }
 
-// routeFor returns the cached client for a sandbox id, or an error if unknown.
-func (b *FCAgentBackend) routeFor(id string) (fcpb.FirecrackerAgentClient, string, error) {
+// routeFor returns the cached client for a sandbox id. If the local route table
+// is empty after a gateway restart, it probes discovered agents directly and
+// rebuilds the route when one reports the sandbox.
+func (b *FCAgentBackend) routeFor(ctx context.Context, id string) (fcpb.FirecrackerAgentClient, string, error) {
 	b.mu.RLock()
 	target, ok := b.routes[id]
 	b.mu.RUnlock()
 	if !ok {
-		return nil, "", fmt.Errorf("fcagent: no route for sandbox %q", id)
+		return b.discoverRoute(ctx, id)
 	}
 	cli, err := b.discovery.Client(target)
 	if err != nil {
+		b.clearRoute(id)
+		if recoveredCli, recoveredTarget, recoveredErr := b.discoverRoute(ctx, id); recoveredErr == nil {
+			return recoveredCli, recoveredTarget, nil
+		}
 		return nil, target, err
 	}
 	return cli, target, nil
+}
+
+// SeedRoute restores one durable sandbox route from sandbox_instances.agent_target.
+func (b *FCAgentBackend) SeedRoute(id, target string) {
+	id = strings.TrimSpace(id)
+	target = strings.TrimSpace(target)
+	if id == "" || target == "" {
+		return
+	}
+	b.setRoute(id, target)
+}
+
+// SeedRoutes restores multiple durable sandbox routes.
+func (b *FCAgentBackend) SeedRoutes(routes map[string]string) {
+	for id, target := range routes {
+		b.SeedRoute(id, target)
+	}
 }
 
 func (b *FCAgentBackend) setRoute(id, target string) {
@@ -123,6 +148,68 @@ func (b *FCAgentBackend) clearRoute(id string) {
 	b.mu.Lock()
 	delete(b.routes, id)
 	b.mu.Unlock()
+}
+
+// discoverRoute probes every discovered agent directly. It does not depend on
+// the local route table, so it can recover after gateway restarts when the DB
+// row lacks agent_target or a seeded target went stale.
+func (b *FCAgentBackend) discoverRoute(ctx context.Context, id string) (fcpb.FirecrackerAgentClient, string, error) {
+	targets := b.discovery.Targets()
+	if len(targets) == 0 {
+		return nil, "", fmt.Errorf("%w: fcagent has no discovered agents for sandbox %q", sandbox.ErrSandboxRouteMissing, id)
+	}
+
+	var errs []string
+	for _, target := range targets {
+		cli, err := b.discovery.Client(target)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("dial %s: %v", target, err))
+			continue
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		resp, err := cli.Status(probeCtx, &fcpb.StatusRequest{Id: id})
+		cancel()
+		if err == nil && resp != nil {
+			b.setRoute(id, target)
+			return cli, target, nil
+		}
+		errs = append(errs, fmt.Sprintf("status %s: %v", target, err))
+	}
+
+	return nil, "", fmt.Errorf("%w: fcagent could not recover route for sandbox %q (%s)",
+		sandbox.ErrSandboxRouteMissing, id, strings.Join(errs, "; "))
+}
+
+func withRoute[T any](
+	b *FCAgentBackend,
+	ctx context.Context,
+	id string,
+	fn func(fcpb.FirecrackerAgentClient) (T, error),
+) (T, error) {
+	var zero T
+	cli, _, err := b.routeFor(ctx, id)
+	if err != nil {
+		return zero, err
+	}
+	out, err := fn(cli)
+	if err == nil {
+		return out, nil
+	}
+	if !isRouteRecoverableRPCError(err) {
+		return zero, err
+	}
+
+	b.clearRoute(id)
+	cli, _, routeErr := b.discoverRoute(ctx, id)
+	if routeErr != nil {
+		return zero, fmt.Errorf("%v; route_recovery=%w", err, routeErr)
+	}
+	return fn(cli)
+}
+
+func isRouteRecoverableRPCError(err error) bool {
+	code := status.Code(err)
+	return code == codes.Unavailable || code == codes.DeadlineExceeded || code == codes.Canceled
 }
 
 // Create provisions a new sandbox on a selected agent. Returns the
@@ -160,16 +247,14 @@ func (b *FCAgentBackend) Create(ctx context.Context, id string, config sandbox.I
 }
 
 func (b *FCAgentBackend) Exec(ctx context.Context, id string, cmd sandbox.ExecRequest) (*sandbox.ExecResult, error) {
-	cli, _, err := b.routeFor(id)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := cli.Exec(ctx, &fcpb.ExecRequest{
-		SandboxId: id,
-		Command:   cmd.Command,
-		WorkDir:   cmd.WorkDir,
-		Env:       cmd.Env,
-		TimeoutMs: int32(cmd.Timeout / time.Millisecond),
+	resp, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.ExecResult, error) {
+		return cli.Exec(ctx, &fcpb.ExecRequest{
+			SandboxId: id,
+			Command:   cmd.Command,
+			WorkDir:   cmd.WorkDir,
+			Env:       cmd.Env,
+			TimeoutMs: int32(cmd.Timeout / time.Millisecond),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -184,20 +269,16 @@ func (b *FCAgentBackend) Exec(ctx context.Context, id string, cmd sandbox.ExecRe
 }
 
 func (b *FCAgentBackend) WriteFile(ctx context.Context, id string, path string, content []byte) error {
-	cli, _, err := b.routeFor(id)
-	if err != nil {
-		return err
-	}
-	_, err = cli.WriteFile(ctx, &fcpb.WriteFileRequest{SandboxId: id, Path: path, Content: content})
+	_, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.Empty, error) {
+		return cli.WriteFile(ctx, &fcpb.WriteFileRequest{SandboxId: id, Path: path, Content: content})
+	})
 	return err
 }
 
 func (b *FCAgentBackend) ReadFile(ctx context.Context, id string, path string) ([]byte, error) {
-	cli, _, err := b.routeFor(id)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := cli.ReadFile(ctx, &fcpb.ReadFileRequest{SandboxId: id, Path: path})
+	resp, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.ReadFileResponse, error) {
+		return cli.ReadFile(ctx, &fcpb.ReadFileRequest{SandboxId: id, Path: path})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -205,11 +286,9 @@ func (b *FCAgentBackend) ReadFile(ctx context.Context, id string, path string) (
 }
 
 func (b *FCAgentBackend) ListFiles(ctx context.Context, id string, path string) ([]sandbox.FileInfo, error) {
-	cli, _, err := b.routeFor(id)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := cli.ListFiles(ctx, &fcpb.ListFilesRequest{SandboxId: id, Path: path})
+	resp, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.ListFilesResponse, error) {
+		return cli.ListFiles(ctx, &fcpb.ListFilesRequest{SandboxId: id, Path: path})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -226,11 +305,9 @@ func (b *FCAgentBackend) ListFiles(ctx context.Context, id string, path string) 
 }
 
 func (b *FCAgentBackend) Destroy(ctx context.Context, id string) error {
-	cli, _, err := b.routeFor(id)
-	if err != nil {
-		return err
-	}
-	_, err = cli.DestroySandbox(ctx, &fcpb.DestroySandboxRequest{Id: id})
+	_, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.Empty, error) {
+		return cli.DestroySandbox(ctx, &fcpb.DestroySandboxRequest{Id: id})
+	})
 	if err != nil {
 		return err
 	}
@@ -239,15 +316,20 @@ func (b *FCAgentBackend) Destroy(ctx context.Context, id string) error {
 }
 
 func (b *FCAgentBackend) Status(ctx context.Context, id string) (*sandbox.Instance, error) {
-	cli, _, err := b.routeFor(id)
+	resp, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.SandboxInstance, error) {
+		return cli.Status(ctx, &fcpb.StatusRequest{Id: id})
+	})
 	if err != nil {
 		return nil, err
 	}
-	resp, err := cli.Status(ctx, &fcpb.StatusRequest{Id: id})
-	if err != nil {
-		return nil, err
+	inst := instanceFromProto(resp, sandbox.InstanceConfig{})
+	b.mu.RLock()
+	target := b.routes[id]
+	b.mu.RUnlock()
+	if inst != nil {
+		inst.AgentTarget = target
 	}
-	return instanceFromProto(resp, sandbox.InstanceConfig{}), nil
+	return inst, nil
 }
 
 // DescribePending returns empty — the remote agent does not expose diagnostics
@@ -287,10 +369,6 @@ func (b *FCAgentBackend) Healthy(ctx context.Context) error {
 
 // Logs streams sandbox logs over gRPC and exposes them as an io.ReadCloser.
 func (b *FCAgentBackend) Logs(ctx context.Context, id string, opts sandbox.LogsOptions) (io.ReadCloser, error) {
-	cli, _, err := b.routeFor(id)
-	if err != nil {
-		return nil, err
-	}
 	req := &fcpb.LogsRequest{
 		SandboxId:  id,
 		Follow:     opts.Follow,
@@ -301,7 +379,9 @@ func (b *FCAgentBackend) Logs(ctx context.Context, id string, opts sandbox.LogsO
 		req.SinceUnix = opts.Since.Unix()
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
-	stream, err := cli.Logs(streamCtx, req)
+	stream, err := withRoute(b, streamCtx, id, func(cli fcpb.FirecrackerAgentClient) (grpc.ServerStreamingClient[fcpb.LogChunk], error) {
+		return cli.Logs(streamCtx, req)
+	})
 	if err != nil {
 		cancel()
 		return nil, err
@@ -310,11 +390,9 @@ func (b *FCAgentBackend) Logs(ctx context.Context, id string, opts sandbox.LogsO
 }
 
 func (b *FCAgentBackend) Stats(ctx context.Context, id string) (*sandbox.ContainerStats, error) {
-	cli, _, err := b.routeFor(id)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := cli.Stats(ctx, &fcpb.StatsRequest{SandboxId: id})
+	resp, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.SandboxStats, error) {
+		return cli.Stats(ctx, &fcpb.StatsRequest{SandboxId: id})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -338,12 +416,10 @@ func (b *FCAgentBackend) Stats(ctx context.Context, id string) (*sandbox.Contain
 
 // Shell opens a bidirectional shell session via the agent.
 func (b *FCAgentBackend) Shell(ctx context.Context, id string, cmd []string) (*sandbox.ShellSession, error) {
-	cli, _, err := b.routeFor(id)
-	if err != nil {
-		return nil, err
-	}
 	streamCtx, cancel := context.WithCancel(ctx)
-	stream, err := cli.Shell(streamCtx)
+	stream, err := withRoute(b, streamCtx, id, func(cli fcpb.FirecrackerAgentClient) (grpc.BidiStreamingClient[fcpb.ShellClientMessage, fcpb.ShellServerMessage], error) {
+		return cli.Shell(streamCtx)
+	})
 	if err != nil {
 		cancel()
 		return nil, err

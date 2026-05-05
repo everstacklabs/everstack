@@ -12,6 +12,12 @@ import (
 // as a recoverable error — the sandbox can be recreated and the operation retried.
 var ErrSandboxNotRunning = errors.New("sandbox is not running")
 
+// ErrSandboxRouteMissing is returned by remote/routed backends when the
+// process lost the in-memory route for a sandbox that may still exist at the
+// backend. Callers should try durable route rehydration before treating the
+// sandbox as gone.
+var ErrSandboxRouteMissing = errors.New("sandbox route is missing")
+
 // Status represents the lifecycle state of a sandbox instance.
 type Status string
 
@@ -77,6 +83,15 @@ type ImageWarmer interface {
 	EnsureImage(ctx context.Context, image string) error
 }
 
+// RouteSeeder is optionally implemented by backends that need a durable
+// sandboxID -> target mapping to reach a remote worker. The firecracker-agent
+// backend uses this to recover sticky routes from sandbox_instances.agent_target
+// after a gateway restart.
+type RouteSeeder interface {
+	SeedRoute(sandboxID, target string)
+	SeedRoutes(routes map[string]string)
+}
+
 // InstanceConfig defines the resource limits and settings for a sandbox.
 type InstanceConfig struct {
 	Image          string            `json:"image"`
@@ -138,8 +153,8 @@ type Instance struct {
 	// have a per-instance agent address). Persisted to the
 	// sandbox_instances row so post-pod-restart routing can resolve
 	// without consulting the in-memory route table.
-	AgentTarget       string         `json:"agent_target,omitempty"`
-	Name              string         `json:"name"`
+	AgentTarget string `json:"agent_target,omitempty"`
+	Name        string `json:"name"`
 
 	// Lifecycle state (Phase 3)
 	LifecycleState     string    `json:"lifecycle_state"`

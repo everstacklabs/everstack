@@ -886,6 +886,7 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 		ID               string         `db:"id"`
 		TenantID         string         `db:"tenant_id"`
 		SandboxID        sql.NullString `db:"sandbox_id"`
+		AgentTarget      sql.NullString `db:"agent_target"`
 		LifecycleStatus  string         `db:"lifecycle_status"`
 		PrimarySessionID sql.NullString `db:"primary_session_id"`
 		UpdatedAt        time.Time      `db:"updated_at"`
@@ -893,14 +894,21 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 
 	var agents []orphanedAgent
 	err := s.db.SelectContext(ctx, &agents, `
-		SELECT id, tenant_id, sandbox_id, lifecycle_status, primary_session_id, updated_at
-		FROM agent_definitions
-		WHERE lifecycle_mode = 'persistent'
-		  AND lifecycle_status IN ('created', 'idle', 'running', 'sleeping', 'provisioning')
-		  AND deleted_at IS NULL
+		SELECT ad.id,
+		       ad.tenant_id,
+		       ad.sandbox_id,
+		       si.agent_target,
+		       ad.lifecycle_status,
+		       ad.primary_session_id,
+		       ad.updated_at
+		FROM agent_definitions ad
+		LEFT JOIN sandbox_instances si ON si.id = COALESCE(NULLIF(ad.sandbox_id, ''), 'wks_' || ad.id)
+		WHERE ad.lifecycle_mode = 'persistent'
+		  AND ad.lifecycle_status IN ('created', 'idle', 'running', 'sleeping', 'provisioning')
+		  AND ad.deleted_at IS NULL
 		  -- Skip agents currently being provisioned (updated within the last 4 min).
 		  -- This prevents concurrent reprovision attempts from the periodic loop.
-		  AND NOT (lifecycle_status = 'provisioning' AND updated_at > NOW() - INTERVAL '4 minutes')
+		  AND NOT (ad.lifecycle_status = 'provisioning' AND ad.updated_at > NOW() - INTERVAL '4 minutes')
 	`)
 	if err != nil {
 		logger.WithError(err).Error("agents: failed to query persistent agents for reconciliation")
@@ -942,6 +950,9 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 			// Check if the sandbox is actually alive and running
 			sandboxUsable := false
 			if sandboxID != "" {
+				if ag.AgentTarget.Valid && strings.TrimSpace(ag.AgentTarget.String) != "" {
+					s.sandboxMgr.SeedRoute(sandboxID, ag.AgentTarget.String)
+				}
 				if inst, err := s.sandboxMgr.BackendStatus(ctx, sandboxID); err == nil && inst != nil {
 					if inst.Status == "running" {
 						sandboxUsable = true
@@ -990,6 +1001,19 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 							"sandbox_status", string(inst.Status),
 						).Warn("agents: persistent agent sandbox exists but not running")
 					}
+				} else if err != nil {
+					reason := "vm_missing"
+					if errors.Is(err, sandbox.ErrSandboxRouteMissing) {
+						reason = "route_missing"
+					} else if ctx.Err() != nil {
+						reason = "agent_unreachable"
+					}
+					logger.WithFields(
+						"agent_id", agentID,
+						"sandbox_id", sandboxID,
+						"reason", reason,
+						"error", err.Error(),
+					).Warn("agents: persistent agent sandbox backend status failed")
 				}
 			}
 
