@@ -279,6 +279,31 @@ func (s *Server) createSandboxAsync(
 		"tenant_id", tenantID,
 	).Info("CreateSandbox: pending row inserted, returning to caller (reconciler will converge)")
 
+	// Auto-grant SSH access to the sandbox creator. The sync path and
+	// RecreateSandbox do this after the backend.Create returns; the
+	// async path needs the same grant or every sandbox the FE creates
+	// surfaces "SSH: unavailable" until the user manually runs
+	// GrantSandboxSSHAccess. The grant table is independent of the
+	// sandbox runtime — writing it here, before the reconciler has
+	// driven the row to running, is fine because GetSandboxSSHInfo
+	// only reads the grant after confirming the sandbox is running.
+	if s.sshKeyStore != nil {
+		userID := s.resolveUserID(ctx)
+		if err := s.sshKeyStore.GrantAccess(ctx, inserted.ID, userID, tenantID, userID); err != nil {
+			logger.WithFields(
+				"sandbox_id", inserted.ID,
+				"user_id", userID,
+				"tenant_id", tenantID,
+				"error", err.Error(),
+			).Warn("createSandboxAsync: failed to auto-grant SSH access")
+		} else {
+			logger.WithFields(
+				"sandbox_id", inserted.ID,
+				"user_id", userID,
+			).Info("createSandboxAsync: auto-granted SSH access")
+		}
+	}
+
 	return connect.NewResponse(&agentspb.CreateSandboxResponse{
 		Id:          inserted.ID,
 		SessionId:   sessionID,
