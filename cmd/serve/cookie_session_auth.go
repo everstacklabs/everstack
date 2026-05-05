@@ -62,6 +62,12 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 				return
 			}
 
+			// Mark the request as tenant-authenticated so the API-key
+			// interceptor accepts it without an explicit API key.
+			// Without this, every cookie-only RPC fails with "API key
+			// required" — the UI surfaces that as sandboxError →
+			// "Reconnecting to sandbox..." indefinitely.
+			ctx = contextkeys.WithTenantAuthenticated(ctx)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
