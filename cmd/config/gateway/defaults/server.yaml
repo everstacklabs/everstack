@@ -106,7 +106,12 @@ server:
     max_age: "86400s"
 
   # Catalog sync configuration
+  #
+  #
+  # source=local is reserved for development mode (auto-detected when
+  # go.mod is present in CWD). Production gateway pods stay on remote.
   catalog:
+    source: "remote" # "remote" or "local"
     local_path: "model-catalog" # Used when source is "local"
     enable_auto_sync: true
 
