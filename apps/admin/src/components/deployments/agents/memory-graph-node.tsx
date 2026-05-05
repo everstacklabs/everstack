@@ -1,7 +1,7 @@
 import { memo, useContext } from 'react'
 import { Handle, Position } from '@xyflow/react'
 import type { NodeProps } from '@xyflow/react'
-import { Database, FileText, Lightbulb, NotebookText } from 'lucide-react'
+import { Brain, FileText, Lightbulb, NotebookText } from 'lucide-react'
 import type { MemoryGraphNode } from './memory-graph-layout'
 import { MemoryGraphContext } from './memory-graph'
 
@@ -14,7 +14,7 @@ const MEMORY_TYPE_LABELS: Record<string, string> = {
 
 function MemoryGraphNodeComponent({ id, data }: NodeProps<MemoryGraphNode>) {
   const ctx = useContext(MemoryGraphContext)
-  const { memory, nodeWidth, nodeHeight, typeColor, typeBg, scopeColor } = data
+  const { memory, nodeWidth, nodeHeight, typeColor, typeBg } = data
 
   const isHoveredNode = ctx?.hoveredId === id
   const isSelected = ctx?.selectedId === id
@@ -28,16 +28,10 @@ function MemoryGraphNodeComponent({ id, data }: NodeProps<MemoryGraphNode>) {
 
   return (
     <div
-      className="group relative overflow-hidden rounded-lg border bg-brand-main-900/95 shadow-[0_14px_40px_rgba(0,0,0,0.28)] backdrop-blur-sm transition-[border-color,box-shadow,opacity,transform]"
+      className="relative hover:cursor-pointer"
       style={{
         width: nodeWidth,
-        minHeight: nodeHeight,
-        borderColor: isSelected ? typeColor : `${typeColor}55`,
-        boxShadow: isSelected
-          ? `0 0 0 1px ${typeColor}, 0 0 0 5px ${scopeColor}28, 0 18px 50px rgba(0,0,0,0.38)`
-          : `0 0 0 1px ${scopeColor}18, 0 14px 34px rgba(0,0,0,0.24)`,
         opacity: !memory.isActive ? 0.45 : dimmed ? 0.28 : 1,
-        cursor: 'pointer',
       }}
       onMouseEnter={() => ctx?.onHover(id)}
       onMouseLeave={() => ctx?.onHover(null)}
@@ -46,82 +40,71 @@ function MemoryGraphNodeComponent({ id, data }: NodeProps<MemoryGraphNode>) {
         ctx?.onSelect(id)
       }}
     >
-      <div
-        className="absolute inset-x-0 top-0 h-1"
-        style={{
-          background: `linear-gradient(90deg, ${typeColor}, ${scopeColor})`,
-        }}
-      />
-      <div className="flex items-center gap-2 px-3 pb-2 pt-3">
-        <div
-          className="flex size-7 shrink-0 items-center justify-center rounded-md border"
-          style={{
-            backgroundColor: typeBg,
-            borderColor: `${typeColor}44`,
-            color: typeColor,
-          }}
-        >
-          <Icon className="size-3.5" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-medium text-zinc-200">
-              {label}
-            </span>
-            {!memory.isActive && (
-              <span className="rounded border border-zinc-700 px-1 text-[9px] text-zinc-500">
-                inactive
-              </span>
-            )}
-          </div>
-          <div className="truncate text-[10px] text-zinc-500">
-            {memory.factKey ||
-              memory.sourceSessionId?.slice(0, 10) ||
-              memory.source}
-          </div>
-        </div>
-        <div className="text-right text-[10px] tabular-nums text-zinc-500">
-          {confidencePercent}%
-        </div>
-      </div>
-
-      <div className="px-3 pb-2">
-        <p
-          className={`line-clamp-3 text-[12px] leading-relaxed text-zinc-300 ${memory.supersededBy ? 'text-zinc-500 line-through' : ''}`}
-        >
-          {memory.content}
-        </p>
-      </div>
-
-      <div className="flex items-center gap-2 border-t border-brand-main-700/50 px-3 py-2 text-[10px] text-zinc-500">
-        <span
-          className="rounded-sm px-1.5 py-0.5 font-medium"
-          style={{ backgroundColor: `${scopeColor}18`, color: scopeColor }}
-        >
-          {memory.scope}
-        </span>
-        <span className="truncate">
-          {memory.source === 'auto_extracted'
-            ? 'auto-extracted'
-            : memory.source}
-        </span>
-        {(memory.accessCount ?? 0) > 0 && (
-          <span className="ml-auto tabular-nums">{memory.accessCount}x</span>
-        )}
-      </div>
-
       <Handle
         type="target"
         position={Position.Left}
-        style={{ opacity: 0, width: 1, height: 1 }}
+        className="!h-3 !w-3 !border-2 !border-brand-main-600 !bg-brand-main-800"
+        style={{ opacity: 0 }}
       />
+
+      <div
+        className={`rounded-lg border bg-brand-main-800 px-4 py-3 shadow-lg transition-all ${
+          isSelected
+            ? 'border-transparent ring-3 ring-brand-secondary-500'
+            : 'border-brand-main-600 hover:border-brand-main-500'
+        }`}
+        style={{ minHeight: nodeHeight }}
+      >
+        <div className="flex items-center gap-2">
+          <div
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded"
+            style={{ backgroundColor: typeBg, color: typeColor }}
+          >
+            <Icon className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-medium text-white">
+              {memory.factKey || label}
+            </div>
+            <div className="text-xs text-brand-main-400">{label}</div>
+          </div>
+          <div
+            className={`h-2 w-2 rounded-full ${
+              memory.isActive ? 'bg-emerald-500' : 'bg-brand-main-600'
+            }`}
+            title={memory.isActive ? 'Active memory' : 'Inactive memory'}
+          />
+        </div>
+
+        <div className="mt-2 truncate border-t border-brand-main-700 pt-2 text-xs text-brand-main-300">
+          {getSummary(memory.content)}
+        </div>
+
+        <div className="mt-2 flex items-center gap-2 border-t border-brand-main-700 pt-2 text-[10px] text-brand-main-400">
+          <span className="truncate">{formatSource(memory.source)}</span>
+          <span className="h-1 w-1 rounded-full bg-brand-main-600" />
+          <span>{memory.scope}</span>
+          <span className="ml-auto tabular-nums">{confidencePercent}%</span>
+        </div>
+      </div>
+
       <Handle
         type="source"
         position={Position.Right}
-        style={{ opacity: 0, width: 1, height: 1 }}
+        className="!h-3 !w-3 !border-2 !border-brand-main-600 !bg-brand-main-800"
+        style={{ opacity: 0 }}
       />
     </div>
   )
+}
+
+function getSummary(content: string) {
+  const compact = content.replace(/\s+/g, ' ').trim()
+  return compact.length > 64 ? `${compact.slice(0, 61)}...` : compact
+}
+
+function formatSource(source: string) {
+  return source === 'auto_extracted' ? 'auto-extracted' : source || 'manual'
 }
 
 function getTypeIcon(memoryType: string) {
@@ -133,7 +116,7 @@ function getTypeIcon(memoryType: string) {
     case 'document':
       return FileText
     default:
-      return Database
+      return Brain
   }
 }
 

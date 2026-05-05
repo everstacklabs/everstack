@@ -20,15 +20,7 @@ import {
 } from '@xyflow/react'
 import type { EdgeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import {
-  Activity,
-  Archive,
-  Database,
-  GitBranch,
-  Network,
-  X,
-} from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { X } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import type { AgentMemoryEntry } from '@/server/agents'
 import {
@@ -63,16 +55,16 @@ const EDGE_STYLES: Record<string, CSSProperties> = {
   superseded: {
     stroke: '#fbbf24',
     strokeWidth: 2,
-    strokeDasharray: '7 5',
+    strokeDasharray: '6 4',
   },
   same_fact_key: {
-    stroke: '#38bdf8',
-    strokeWidth: 1.7,
+    stroke: '#737373',
+    strokeWidth: 2,
   },
   same_session: {
-    stroke: '#71717a',
-    strokeWidth: 1.4,
-    strokeDasharray: '3 5',
+    stroke: '#525252',
+    strokeWidth: 1.5,
+    strokeDasharray: '2 4',
   },
 }
 
@@ -111,7 +103,7 @@ function MemoryEdgeComponent({
         {
           ...(style ?? {}),
           ...EDGE_STYLES[kind],
-          opacity: dimmed ? 0.14 : 0.8,
+          opacity: dimmed ? 0.18 : 0.9,
           transition: 'opacity 160ms ease',
         } as any
       }
@@ -174,36 +166,9 @@ function MemoryGraphInner({ memories }: { memories: AgentMemoryEntry[] }) {
   return (
     <MemoryGraphContext.Provider value={ctxValue}>
       <div
-        className="relative overflow-hidden rounded-lg border border-brand-main-700/60 bg-brand-main-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
-        style={{ height: 620 }}
+        className="relative overflow-hidden rounded-lg border border-brand-main-700/50 bg-brand-main-950"
+        style={{ height: 560 }}
       >
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 border-b border-brand-main-700/50 bg-brand-main-950/85 px-4 py-3 backdrop-blur-md">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <div className="flex size-8 items-center justify-center rounded-md border border-brand-main-600 bg-brand-main-900 text-brand-secondary-300">
-                <Network className="size-4" />
-              </div>
-              <div>
-                <div className="text-sm font-medium text-zinc-100">
-                  Memory map
-                </div>
-                <div className="text-[11px] text-zinc-500">
-                  Organized by scope and memory type
-                </div>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2 sm:flex">
-              <StatPill icon={Database} label="Memories" value={stats.total} />
-              <StatPill icon={Activity} label="Active" value={stats.active} />
-              <StatPill icon={GitBranch} label="Links" value={stats.edges} />
-              <StatPill
-                icon={Archive}
-                label="Superseded"
-                value={stats.superseded}
-              />
-            </div>
-          </div>
-        </div>
         <ReactFlow<MemoryGraphNode, MemoryGraphEdge>
           nodes={nodes}
           edges={edges}
@@ -213,67 +178,68 @@ function MemoryGraphInner({ memories }: { memories: AgentMemoryEntry[] }) {
           nodesConnectable={false}
           edgesFocusable={false}
           fitView
-          fitViewOptions={{ padding: 0.22, includeHiddenNodes: false }}
+          fitViewOptions={{
+            padding: 0.2,
+            includeHiddenNodes: false,
+            maxZoom: 1,
+          }}
           onPaneClick={onPaneClick}
           defaultEdgeOptions={{
             type: 'memoryEdge',
+            style: { stroke: '#525252', strokeWidth: 1 },
             markerEnd: {
               type: MarkerType.ArrowClosed,
-              width: 10,
-              height: 10,
-              color: '#fbbf24',
+              width: 8,
+              height: 8,
+              color: '#525252',
             },
           }}
           proOptions={{ hideAttribution: true }}
-          className="bg-[radial-gradient(circle_at_top_left,rgba(14,165,233,0.08),transparent_34%),linear-gradient(180deg,#07070a,#0b0b11)] pt-16"
+          className="studio-flow bg-brand-main-950"
         >
           <Background
-            variant={BackgroundVariant.Lines}
-            gap={36}
+            variant={BackgroundVariant.Dots}
+            gap={20}
             size={1}
-            color="#20202a"
+            color="#323232"
           />
-          <Panel position="top-left" className="mt-20">
-            <div className="flex flex-wrap gap-2 rounded-lg border border-brand-main-700/70 bg-brand-main-950/80 p-2 text-[10px] text-zinc-500 shadow-lg backdrop-blur-sm">
-              {Object.entries(TYPE_STROKE).map(([type, color]) => (
-                <span
-                  key={type}
-                  className="flex items-center gap-1.5 rounded-md border border-brand-main-700/60 bg-brand-main-900/70 px-2 py-1"
-                >
-                  <span
-                    className="size-2 rounded-full"
-                    style={{ backgroundColor: color }}
-                  />
-                  {MEMORY_TYPE_LABELS[type] ?? type}
-                </span>
-              ))}
-              <span className="flex items-center gap-1.5 rounded-md border border-brand-main-700/60 bg-brand-main-900/70 px-2 py-1">
-                <span className="inline-block w-5 border-t border-dashed border-amber-300" />
-                superseded
-              </span>
-              <span className="flex items-center gap-1.5 rounded-md border border-brand-main-700/60 bg-brand-main-900/70 px-2 py-1">
-                <span className="inline-block w-5 border-t border-sky-300" />
-                same key
-              </span>
-              <span className="flex items-center gap-1.5 rounded-md border border-brand-main-700/60 bg-brand-main-900/70 px-2 py-1">
-                <span className="inline-block w-5 border-t border-dotted border-zinc-500" />
-                same session
-              </span>
+          <Panel position="top-left" className="m-4">
+            <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/95 px-3 py-2 shadow-lg">
+              <div className="mb-2 flex items-center justify-between gap-8 border-b border-brand-main-700 pb-2">
+                <div className="text-xs font-medium text-white">
+                  Memory graph
+                </div>
+                <div className="text-[10px] tabular-nums text-brand-main-400">
+                  {stats.active}/{stats.total} active
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-brand-main-400">
+                {Object.entries(TYPE_STROKE).map(([type, color]) => (
+                  <span key={type} className="flex items-center gap-1.5">
+                    <span
+                      className="size-2 rounded-full"
+                      style={{ backgroundColor: color }}
+                    />
+                    {MEMORY_TYPE_LABELS[type] ?? type}
+                  </span>
+                ))}
+              </div>
+              <div className="mt-2 border-t border-brand-main-700 pt-2 text-[10px] text-brand-main-400">
+                {stats.edges} links · {stats.superseded} inactive/superseded
+              </div>
             </div>
           </Panel>
           <Controls
             showInteractive={false}
-            className="!bottom-4 !left-4 !top-auto overflow-hidden !rounded-lg !border !border-brand-main-700 !bg-brand-main-900/90 !shadow-xl"
+            className="!bottom-4 !left-4 !top-auto overflow-hidden !rounded-lg !border !border-brand-main-600 !bg-brand-main-800/90 !shadow-lg"
           />
           <MiniMap
             nodeColor={miniMapNodeColor}
-            maskColor="rgba(0,0,0,0.62)"
+            maskColor="rgba(0, 0, 0, 0.6)"
             style={{
-              background: '#08080c',
-              border: '1px solid rgba(63,63,70,0.8)',
-              borderRadius: 8,
+              background: '#18181b',
+              border: '1px solid #525252',
             }}
-            className="!bottom-4 !right-4 !h-24 !w-40 !overflow-hidden"
             pannable
             zoomable
           />
@@ -320,7 +286,7 @@ function DetailPanel({
 
   return (
     <div
-      className="absolute bottom-4 right-4 top-[88px] z-20 flex w-[340px] max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-lg border border-brand-main-700/70 bg-brand-main-900/95 shadow-2xl backdrop-blur-md pointer-events-auto"
+      className="absolute bottom-4 right-4 top-4 z-20 flex w-[320px] max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-lg border border-brand-main-600 bg-brand-main-800 shadow-lg pointer-events-auto"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Header */}
@@ -438,28 +404,6 @@ function MetaRow({
       >
         {value}
       </span>
-    </div>
-  )
-}
-
-function StatPill({
-  icon: Icon,
-  label,
-  value,
-}: {
-  icon: LucideIcon
-  label: string
-  value: number
-}) {
-  return (
-    <div className="flex min-w-[88px] items-center gap-2 rounded-md border border-brand-main-700/70 bg-brand-main-900/80 px-2.5 py-1.5">
-      <Icon className="size-3.5 text-brand-secondary-300" />
-      <div>
-        <div className="text-[10px] leading-none text-zinc-500">{label}</div>
-        <div className="text-xs font-medium tabular-nums text-zinc-100">
-          {value}
-        </div>
-      </div>
     </div>
   )
 }

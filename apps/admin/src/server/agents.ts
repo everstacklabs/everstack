@@ -76,6 +76,7 @@ import {
     DeleteAgentMemoryRequestSchema,
     UpdateAgentMemoryRequestSchema,
     DeactivateAgentMemoryRequestSchema,
+    AgentMemoryConfigSchema,
     CreateAgentLinkRequestSchema,
     ListAgentLinksRequestSchema,
     DeleteAgentLinkRequestSchema,
@@ -242,6 +243,14 @@ export type AgentIdentityParams = {
     roleMd?: string
 }
 
+export type AgentMemoryConfigParams = {
+    enabled?: boolean
+    scope?: string
+    autoRetrieve?: boolean
+    autoRetrieveTopK?: number
+    autoExtract?: boolean
+}
+
 export type UpdateAgentParams = {
     tenantId: string
     id: string
@@ -263,6 +272,7 @@ export type UpdateAgentParams = {
     mentionAlias?: string
     lifecycleMode?: AgentLifecycleMode
     identity?: AgentIdentityParams
+    memoryConfig?: AgentMemoryConfigParams
     sandboxConfig?: SandboxConfigParams
 }
 
@@ -282,6 +292,16 @@ export async function updateAgent(params: UpdateAgentParams): Promise<UpdateAgen
             userMd: params.identity.userMd ?? '',
             roleMd: params.identity.roleMd ?? '',
         }
+        : undefined
+
+    const memoryConfig = params.memoryConfig
+        ? create(AgentMemoryConfigSchema, {
+            enabled: params.memoryConfig.enabled ?? false,
+            scope: params.memoryConfig.scope ?? '',
+            autoRetrieve: params.memoryConfig.autoRetrieve ?? false,
+            autoRetrieveTopK: params.memoryConfig.autoRetrieveTopK ?? 0,
+            autoExtract: params.memoryConfig.autoExtract ?? false,
+        })
         : undefined
 
     const req: UpdateAgentRequest = create(UpdateAgentRequestSchema, {
@@ -305,6 +325,7 @@ export async function updateAgent(params: UpdateAgentParams): Promise<UpdateAgen
         mentionAlias: params.mentionAlias,
         lifecycleMode: params.lifecycleMode,
         executionPolicy,
+        memoryConfig,
         identity,
         ...(params.sandboxConfig ? {
             sandboxConfig: {

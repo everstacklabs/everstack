@@ -9,7 +9,6 @@ export interface MemoryNodeData {
   nodeHeight: number
   typeColor: string
   typeBg: string
-  scopeColor: string
   laneLabel: string
   [key: string]: unknown
 }
@@ -22,33 +21,32 @@ export type MemoryGraphEdge = Edge<{
 /* ── Color constants ── */
 
 export const TYPE_STROKE: Record<string, string> = {
-  fact: '#38bdf8',
-  instruction: '#c084fc',
-  session_summary: '#34d399',
-  document: '#facc15',
+  fact: '#6366f1',
+  instruction: '#9333ea',
+  session_summary: '#059669',
+  document: '#0891b2',
 }
 
 export const TYPE_BG: Record<string, string> = {
-  fact: 'rgba(56,189,248,0.12)',
-  instruction: 'rgba(192,132,252,0.12)',
-  session_summary: 'rgba(52,211,153,0.12)',
-  document: 'rgba(250,204,21,0.12)',
+  fact: 'rgba(99,102,241,0.14)',
+  instruction: 'rgba(147,51,234,0.14)',
+  session_summary: 'rgba(5,150,105,0.14)',
+  document: 'rgba(8,145,178,0.14)',
 }
 
 export const SCOPE_RING: Record<string, string> = {
-  agent: '#60a5fa',
-  user: '#10b981',
-  global: '#a78bfa',
+  agent: '#525252',
+  user: '#525252',
+  global: '#525252',
 }
 
 const DEFAULT_STROKE = '#525252'
-const DEFAULT_SCOPE = '#6b7280'
 
 /* ── Layout algorithm ── */
 
-const NODE_WIDTH = 264
-const NODE_HEIGHT = 116
-const COLUMN_GAP = 84
+const NODE_WIDTH = 220
+const NODE_HEIGHT = 112
+const COLUMN_GAP = 72
 const ROW_GAP = 36
 const LANE_GAP = 88
 const TYPE_ORDER = ['fact', 'instruction', 'session_summary', 'document']
@@ -136,7 +134,6 @@ export function computeLayout(memories: AgentMemoryEntry[]): {
             nodeHeight: NODE_HEIGHT,
             typeColor: TYPE_STROKE[m.memoryType] ?? DEFAULT_STROKE,
             typeBg: TYPE_BG[m.memoryType] ?? 'rgba(82,82,82,0.12)',
-            scopeColor: SCOPE_RING[m.scope] ?? DEFAULT_SCOPE,
             laneLabel: `${SCOPE_LABELS[scope] ?? scope} / ${TYPE_LABELS[type] ?? type}`,
           },
         })
