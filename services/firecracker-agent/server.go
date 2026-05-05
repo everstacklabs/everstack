@@ -308,6 +308,191 @@ func (s *AgentServer) Shell(stream grpc.BidiStreamingServer[fcpb.ShellClientMess
 	})
 }
 
+// --- Snapshot / Restore (streaming) ---
+//
+// These two RPCs replace the old "tar in VM → ReadFile entire archive
+// as []byte → WriteFile to disk" path that capped the gateway at 1 GB
+// per snapshot and OOMed under N concurrent stops. They still buffer
+// the archive in fcagent memory (vsock has no streaming primitives),
+// but the gateway sees the bytes as a stream of 1 MiB chunks and
+// writes them straight to disk without ever holding the full archive.
+// fcagent's cgroup is sized for one archive in flight at a time.
+
+const (
+	snapshotChunkBytes        = 1 << 20 // 1 MiB
+	snapshotInVMArchivePath   = "/tmp/everstack_snapshot.tar.gz"
+	restoreInVMArchivePath    = "/tmp/everstack_restore.tar.gz"
+	snapshotDefaultSourcePath = "/trooper"
+	snapshotDefaultDestPath   = "/trooper"
+	snapshotTarTimeout        = 90 * time.Second
+)
+
+// Snapshot streams a tar.gz of source_path inside the microVM to the
+// caller. Server-streaming so the gateway never holds the full archive.
+func (s *AgentServer) Snapshot(req *fcpb.SnapshotRequest, stream grpc.ServerStreamingServer[fcpb.SnapshotChunk]) error {
+	if req == nil {
+		return fmt.Errorf("snapshot: request is nil")
+	}
+	if s.backend == nil {
+		return fmt.Errorf("snapshot: backend not ready")
+	}
+	sandboxID := req.GetSandboxId()
+	if sandboxID == "" {
+		return fmt.Errorf("snapshot: sandbox_id is required")
+	}
+	sourcePath := req.GetSourcePath()
+	if sourcePath == "" {
+		sourcePath = snapshotDefaultSourcePath
+	}
+
+	ctx := stream.Context()
+
+	// Run tar inside the VM, archiving the requested path. The
+	// `stat -c %s` tail prints the archive size so we can enforce
+	// max_bytes before pulling the bytes out.
+	tarCmd := fmt.Sprintf(
+		"tar -czf %s -C / %s && stat -c %%s %s",
+		snapshotInVMArchivePath,
+		sandboxRelPath(sourcePath),
+		snapshotInVMArchivePath,
+	)
+	res, err := s.backend.Exec(ctx, sandboxID, sandbox.ExecRequest{
+		Command: []string{"sh", "-lc", tarCmd},
+		Timeout: snapshotTarTimeout,
+	})
+	if err != nil {
+		return fmt.Errorf("snapshot: in-VM tar failed: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("snapshot: tar exited %d: %s", res.ExitCode, res.Stderr)
+	}
+	if maxBytes := req.GetMaxBytes(); maxBytes > 0 {
+		// Best-effort cap: the archive is already on the VM's
+		// /tmp at this point; we just refuse to ship it across.
+		// Cleanup of the in-VM archive happens in the deferred
+		// goroutine below regardless of whether we shipped it.
+		var sz int64
+		fmt.Sscanf(res.Stdout, "%d", &sz)
+		if sz > maxBytes {
+			s.cleanupInVMArchive(sandboxID, snapshotInVMArchivePath)
+			return fmt.Errorf("snapshot: archive %d bytes exceeds cap %d", sz, maxBytes)
+		}
+	}
+
+	// Pull the archive out of the VM. This is the one buffer in
+	// fcagent memory; it's bounded by the per-VM workspace size and
+	// fcagent's 24 GiB cgroup limit (helm value).
+	data, err := s.backend.ReadFile(ctx, sandboxID, snapshotInVMArchivePath)
+	if err != nil {
+		s.cleanupInVMArchive(sandboxID, snapshotInVMArchivePath)
+		return fmt.Errorf("snapshot: readfile archive: %w", err)
+	}
+
+	// Best-effort cleanup of the in-VM archive — runs detached so a
+	// slow rm doesn't block the streaming reply.
+	go s.cleanupInVMArchive(sandboxID, snapshotInVMArchivePath)
+
+	// Stream out in chunkSize-byte frames. The gateway writes each
+	// frame straight to disk and never accumulates the full archive
+	// in heap.
+	for offset := 0; offset < len(data); offset += snapshotChunkBytes {
+		end := offset + snapshotChunkBytes
+		if end > len(data) {
+			end = len(data)
+		}
+		if err := stream.Send(&fcpb.SnapshotChunk{Data: data[offset:end]}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Restore extracts a streamed tar.gz into dest_path inside the microVM.
+// Client-streaming so the gateway sends 1 MiB chunks straight from disk
+// without buffering the archive.
+func (s *AgentServer) Restore(stream grpc.ClientStreamingServer[fcpb.RestoreChunk, fcpb.RestoreResponse]) error {
+	if s.backend == nil {
+		return fmt.Errorf("restore: backend not ready")
+	}
+	var (
+		sandboxID     string
+		destPath      string
+		buf           []byte
+		bytesReceived int64
+		gotFirst      bool
+	)
+	for {
+		chunk, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("restore: recv: %w", err)
+		}
+		if !gotFirst {
+			sandboxID = chunk.GetSandboxId()
+			destPath = chunk.GetDestPath()
+			gotFirst = true
+		}
+		if len(chunk.Data) > 0 {
+			buf = append(buf, chunk.Data...)
+			bytesReceived += int64(len(chunk.Data))
+		}
+	}
+	if !gotFirst {
+		return fmt.Errorf("restore: empty stream")
+	}
+	if sandboxID == "" {
+		return fmt.Errorf("restore: sandbox_id missing on first frame")
+	}
+	if destPath == "" {
+		destPath = snapshotDefaultDestPath
+	}
+
+	ctx := stream.Context()
+	if err := s.backend.WriteFile(ctx, sandboxID, restoreInVMArchivePath, buf); err != nil {
+		return fmt.Errorf("restore: writefile archive into VM: %w", err)
+	}
+	tarCmd := fmt.Sprintf(
+		"tar -xzf %s -C %s --no-same-owner --no-same-permissions && rm -f %s",
+		restoreInVMArchivePath, destPath, restoreInVMArchivePath,
+	)
+	res, err := s.backend.Exec(ctx, sandboxID, sandbox.ExecRequest{
+		Command: []string{"sh", "-lc", tarCmd},
+		Timeout: snapshotTarTimeout,
+	})
+	if err != nil {
+		return fmt.Errorf("restore: in-VM tar failed: %w", err)
+	}
+	return stream.SendAndClose(&fcpb.RestoreResponse{
+		ExitCode:      int32(res.ExitCode),
+		Stderr:        res.Stderr,
+		BytesReceived: bytesReceived,
+	})
+}
+
+// cleanupInVMArchive removes a temporary archive from inside the VM.
+// Best-effort; failures are logged but never returned to the caller.
+func (s *AgentServer) cleanupInVMArchive(sandboxID, path string) {
+	cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := s.backend.Exec(cleanCtx, sandboxID, sandbox.ExecRequest{
+		Command: []string{"rm", "-f", path},
+		Timeout: 5 * time.Second,
+	}); err != nil {
+		log.Printf("snapshot: cleanup in-VM archive %s failed: %v", path, err)
+	}
+}
+
+// sandboxRelPath strips a single leading '/' so `tar -C /` can use the
+// path as a relative archive root.
+func sandboxRelPath(p string) string {
+	if len(p) > 0 && p[0] == '/' {
+		return p[1:]
+	}
+	return p
+}
+
 // --- converters ---
 
 func configFromProto(c *fcpb.SandboxConfig) sandbox.InstanceConfig {
