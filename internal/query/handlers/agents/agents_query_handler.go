@@ -349,13 +349,23 @@ func (h *ListAgentsQueryHandler) Handle(ctx context.Context, q query.Query) (int
 		"correlation_id", correlationID,
 	).Debug("executing list agents query")
 
+	// agent_definitions lives in the shared `everstack` schema; rows
+	// are partitioned by tenant_id, not by per-tenant schema. Without
+	// this filter the handler returned EVERY tenant's agents to
+	// EVERY caller — the FE rendered them as if they belonged to the
+	// caller's instance. Empty tenant short-circuits to an empty
+	// result rather than running an unscoped query.
+	if qry.TenantID == "" {
+		return []AgentDefinitionReadModel{}, nil
+	}
+
 	var queryStr string
 	var args []interface{}
 	var argIndex int
 
-	queryStr = `SELECT * FROM agent_definitions WHERE deleted_at IS NULL`
-	args = []interface{}{}
-	argIndex = 1
+	queryStr = `SELECT * FROM agent_definitions WHERE tenant_id = $1 AND deleted_at IS NULL`
+	args = []interface{}{qry.TenantID}
+	argIndex = 2
 
 	if qry.Enabled != nil {
 		queryStr += fmt.Sprintf(" AND enabled = $%d", argIndex)
@@ -473,6 +483,14 @@ func (h *ListSessionsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		"correlation_id", correlationID,
 	).Debug("executing list sessions query")
 
+	// agent_sessions partitions by tenant_id (see migration
+	// agents_init_20260201000000). Pre-fix this handler ran against
+	// `WHERE 1=1` and returned every tenant's sessions to every
+	// caller — same Pattern B leak as ListAgents.
+	if qry.TenantID == "" {
+		return []AgentSessionReadModel{}, nil
+	}
+
 	var queryStr string
 	var args []interface{}
 	var argIndex int
@@ -482,9 +500,9 @@ func (h *ListSessionsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 			(SELECT t.user_input FROM agent_session_turns t WHERE t.session_id = s.id ORDER BY t.turn_number ASC LIMIT 1),
 			120
 		) AS summary
-		FROM agent_sessions s WHERE 1=1`
-	args = []interface{}{}
-	argIndex = 1
+		FROM agent_sessions s WHERE s.tenant_id = $1`
+	args = []interface{}{qry.TenantID}
+	argIndex = 2
 
 	if qry.AgentID != nil {
 		queryStr += fmt.Sprintf(" AND agent_id = $%d", argIndex)
@@ -623,9 +641,17 @@ func (h *ListApprovalReviewsQueryHandler) Handle(ctx context.Context, q query.Qu
 		"correlation_id", correlationID,
 	).Debug("executing list approval reviews query")
 
-	queryStr := `SELECT * FROM agent_approval_reviews WHERE 1=1`
-	args := []interface{}{}
-	argIndex := 1
+	// agent_approval_reviews has a tenant_id column (see migration
+	// agent_approval_reviews_20260202100000) that previous code
+	// silently ignored — `WHERE 1=1` returned reviews from every
+	// tenant. Same Pattern B leak as ListAgents / ListSessions.
+	if qry.TenantID == "" {
+		return &ApprovalReviewsResult{Reviews: []ApprovalReviewReadModel{}, Total: 0}, nil
+	}
+
+	queryStr := `SELECT * FROM agent_approval_reviews WHERE tenant_id = $1`
+	args := []interface{}{qry.TenantID}
+	argIndex := 2
 
 	if qry.SessionID != nil {
 		queryStr += fmt.Sprintf(" AND session_id = $%d", argIndex)
@@ -657,10 +683,10 @@ func (h *ListApprovalReviewsQueryHandler) Handle(ctx context.Context, q query.Qu
 		return nil, fmt.Errorf("failed to list approval reviews: %w", err)
 	}
 
-	// Get total count
-	countQuery := `SELECT COUNT(*) FROM agent_approval_reviews WHERE 1=1`
-	countArgs := []interface{}{}
-	countArgIndex := 1
+	// Total count (also tenant-scoped)
+	countQuery := `SELECT COUNT(*) FROM agent_approval_reviews WHERE tenant_id = $1`
+	countArgs := []interface{}{qry.TenantID}
+	countArgIndex := 2
 	if qry.SessionID != nil {
 		countQuery += fmt.Sprintf(" AND session_id = $%d", countArgIndex)
 		countArgs = append(countArgs, *qry.SessionID)
