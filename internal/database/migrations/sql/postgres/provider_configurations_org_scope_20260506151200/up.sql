@@ -32,4 +32,4 @@ CREATE INDEX IF NOT EXISTS idx_provider_configurations_organization_id
     ON provider_configurations (organization_id);
 
 COMMENT ON COLUMN provider_configurations.organization_id IS
-    'Owning tenant. NULL on legacy rows pre-migration; new rows must set it. Tenant-scoped queries filter by this column.';
+    'Owning tenant. NULL on legacy rows pre-migration. New rows must set it. Tenant-scoped queries filter by this column.';
