@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"connectrpc.com/connect"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
@@ -79,7 +80,11 @@ func (s *Server) Speech(ctx context.Context, req *connect.Request[gatewaypb.Spee
 	// The profile stores the DashScope-returned voice ID; we inject it so
 	// the provider receives the real voice name instead of our app UUID.
 	if gwReq.VoiceCloneProfileID != "" && s.voiceCloneRepo != nil {
-		profile, err := s.voiceCloneRepo.GetByID(ctx, gwReq.VoiceCloneProfileID)
+		// Tenant-scope the lookup. Without this a TTS request bearing a
+		// foreign profile id would resolve and synthesize using
+		// another tenant's enrolled voice.
+		profileTenant := contextkeys.GetTenantID(ctx)
+		profile, err := s.voiceCloneRepo.GetByID(ctx, gwReq.VoiceCloneProfileID, profileTenant)
 		if err != nil {
 			logger.WithFields("error", err.Error(), "profile_id", gwReq.VoiceCloneProfileID).
 				Warn("gateway: failed to resolve voice clone profile")

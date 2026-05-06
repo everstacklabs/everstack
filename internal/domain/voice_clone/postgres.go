@@ -91,10 +91,17 @@ func (r *PostgresRepository) Create(ctx context.Context, p *VoiceCloneProfile) e
 	).Scan(&p.CreatedAt, &p.UpdatedAt)
 }
 
-func (r *PostgresRepository) GetByID(ctx context.Context, id string) (*VoiceCloneProfile, error) {
+func (r *PostgresRepository) GetByID(ctx context.Context, id, orgID string) (*VoiceCloneProfile, error) {
+	if orgID == "" {
+		// Defense-in-depth: refuse to query without a tenant scope.
+		// Returning (nil, nil) collapses with the not-found case so
+		// the API surface can't distinguish "wrong tenant" from
+		// "deleted".
+		return nil, nil
+	}
 	var d dbProfile
 	err := r.db.GetContext(ctx, &d,
-		`SELECT * FROM voice_clone_profiles WHERE id = $1 AND deleted_at IS NULL`, id)
+		`SELECT * FROM voice_clone_profiles WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, id, orgID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -105,6 +112,9 @@ func (r *PostgresRepository) GetByID(ctx context.Context, id string) (*VoiceClon
 }
 
 func (r *PostgresRepository) ListByOrg(ctx context.Context, orgID string) ([]*VoiceCloneProfile, error) {
+	if orgID == "" {
+		return nil, nil
+	}
 	var rows []dbProfile
 	err := r.db.SelectContext(ctx, &rows,
 		`SELECT * FROM voice_clone_profiles WHERE org_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC`, orgID)
@@ -120,17 +130,24 @@ func (r *PostgresRepository) ListByOrg(ctx context.Context, orgID string) ([]*Vo
 }
 
 func (r *PostgresRepository) Update(ctx context.Context, p *VoiceCloneProfile) error {
+	if p.OrgID == "" {
+		return fmt.Errorf("voice_clone Update: org id is required")
+	}
 	query := `
 		UPDATE voice_clone_profiles
-		SET name = $2, description = $3, reference_text = $4, updated_at = NOW()
-		WHERE id = $1 AND deleted_at IS NULL
+		SET name = $3, description = $4, reference_text = $5, updated_at = NOW()
+		WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL
 		RETURNING updated_at`
 	return r.db.QueryRowContext(ctx, query,
-		p.ID, p.Name, p.Description, p.ReferenceText,
+		p.ID, p.OrgID, p.Name, p.Description, p.ReferenceText,
 	).Scan(&p.UpdatedAt)
 }
 
-func (r *PostgresRepository) Delete(ctx context.Context, id string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE voice_clone_profiles SET deleted_at = NOW() WHERE id = $1`, id)
+func (r *PostgresRepository) Delete(ctx context.Context, id, orgID string) error {
+	if orgID == "" {
+		return fmt.Errorf("voice_clone Delete: org id is required")
+	}
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE voice_clone_profiles SET deleted_at = NOW() WHERE id = $1 AND org_id = $2`, id, orgID)
 	return err
 }

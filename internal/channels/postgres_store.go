@@ -45,9 +45,16 @@ func (s *PostgresStore) CreateChannelConfig(ctx context.Context, cfg *ChannelCon
 }
 
 func (s *PostgresStore) GetChannelConfig(ctx context.Context, id, tenantID string) (*ChannelConfigRecord, error) {
+	if tenantID == "" {
+		// Defense-in-depth: never run this query without a tenant
+		// scope. Treating it as not-found prevents callers that
+		// accidentally pass an empty tenant from leaking arbitrary
+		// rows by id.
+		return nil, nil
+	}
 	var cfg ChannelConfigRecord
-	query := `SELECT * FROM channel_configs WHERE id = $1`
-	if err := s.db.GetContext(ctx, &cfg, query, id); err != nil {
+	query := `SELECT * FROM channel_configs WHERE id = $1 AND tenant_id = $2`
+	if err := s.db.GetContext(ctx, &cfg, query, id, tenantID); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -57,6 +64,12 @@ func (s *PostgresStore) GetChannelConfig(ctx context.Context, id, tenantID strin
 }
 
 func (s *PostgresStore) UpdateChannelConfig(ctx context.Context, cfg *ChannelConfigRecord) error {
+	if cfg.TenantID == "" {
+		return fmt.Errorf("UpdateChannelConfig: tenant id is required")
+	}
+	// Tenant column is in the WHERE so a row owned by tenant A cannot
+	// be modified by a request bearing tenant B's id even if the
+	// caller forged the row id.
 	query := `
 		UPDATE channel_configs SET
 			agent_id = $1, name = $2, enabled = $3, session_mode = $4,
@@ -65,27 +78,37 @@ func (s *PostgresStore) UpdateChannelConfig(ctx context.Context, cfg *ChannelCon
 			response_format = $9, max_response_length = $10, max_tokens_per_day = $11,
 			idle_session_ttl_seconds = $12, coalesce_window_ms = $13,
 			instance_affinity = $14, updated_at = NOW()
-		WHERE id = $15`
+		WHERE id = $15 AND tenant_id = $16`
 	_, err := s.db.ExecContext(ctx, query,
 		cfg.AgentID, cfg.Name, cfg.Enabled, cfg.SessionMode,
 		cfg.CredentialsEncrypted, cfg.PlatformConfig,
 		cfg.MaxMessagesPerMinute, cfg.MaxSessionsPerUser,
 		cfg.ResponseFormat, cfg.MaxResponseLength, cfg.MaxTokensPerDay,
 		cfg.IdleSessionTTLSeconds, cfg.CoalesceWindowMs,
-		cfg.InstanceAffinity, cfg.ID,
+		cfg.InstanceAffinity, cfg.ID, cfg.TenantID,
 	)
 	return err
 }
 
 func (s *PostgresStore) DeleteChannelConfig(ctx context.Context, id, tenantID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM channel_configs WHERE id = $1`, id)
+	if tenantID == "" {
+		return fmt.Errorf("DeleteChannelConfig: tenant id is required")
+	}
+	_, err := s.db.ExecContext(ctx,
+		`DELETE FROM channel_configs WHERE id = $1 AND tenant_id = $2`, id, tenantID)
 	return err
 }
 
 func (s *PostgresStore) ListChannelConfigs(ctx context.Context, tenantID string, platform *string, agentID *string, enabled *bool, limit, offset int32) ([]*ChannelConfigRecord, int32, error) {
-	where := "WHERE 1=1"
-	args := []interface{}{}
-	argIdx := 1
+	if tenantID == "" {
+		// An empty tenant scope on a list query is the exact pattern
+		// the 2026-05-06 P0 leaked through — return an empty page
+		// rather than every channel config in the table.
+		return nil, 0, nil
+	}
+	where := "WHERE tenant_id = $1"
+	args := []interface{}{tenantID}
+	argIdx := 2
 
 	if platform != nil {
 		where += fmt.Sprintf(" AND platform = $%d", argIdx)

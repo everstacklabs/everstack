@@ -3,12 +3,14 @@ package voice
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"connectrpc.com/connect"
 	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
 	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	voicepb "github.com/everstacklabs/everstack/pkg/grpc/everstack/voice/v1"
@@ -19,6 +21,18 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// requireOrgID extracts the tenant/org id from context. The voice
+// handlers used to read it from `req.Msg.OrgId`, which let any caller
+// operate against any tenant by setting the field — the same shape of
+// leak the 2026-05-06 P0 closed elsewhere. All handlers now go through
+// this helper.
+func requireOrgID(ctx context.Context) (string, error) {
+	if id := contextkeys.GetTenantID(ctx); id != "" {
+		return id, nil
+	}
+	return "", connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+}
 
 // Server implements the VoiceService gRPC server.
 type Server struct {
@@ -65,13 +79,14 @@ func (s *Server) RegisterGateway(_ context.Context, _ *gwruntime.ServeMux, _ str
 // ─── CRUD ─────────────────────────────────────────────────────────────
 
 func (s *Server) CreateVoiceCloneProfile(ctx context.Context, req *connect.Request[voicepb.CreateVoiceCloneProfileRequest]) (*connect.Response[voicepb.CreateVoiceCloneProfileResponse], error) {
+	orgID, err := requireOrgID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 
 	if msg.Name == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("name is required"))
-	}
-	if msg.OrgId == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("org_id is required"))
 	}
 
 	providerName := msg.Provider
@@ -85,7 +100,7 @@ func (s *Server) CreateVoiceCloneProfile(ctx context.Context, req *connect.Reque
 
 	profile := &voice_clone.VoiceCloneProfile{
 		ID:            uuid.New().String(),
-		OrgID:         msg.OrgId,
+		OrgID:         orgID,
 		Name:          msg.Name,
 		Description:   msg.Description,
 		ReferenceText: msg.ReferenceText,
@@ -95,7 +110,7 @@ func (s *Server) CreateVoiceCloneProfile(ctx context.Context, req *connect.Reque
 	}
 
 	// Require object storage when reference audio is provided.
-	if len(msg.ReferenceAudio) > 0 && (s.storageServer == nil || !s.storageServer.HasStorageConfig(ctx, msg.OrgId)) {
+	if len(msg.ReferenceAudio) > 0 && (s.storageServer == nil || !s.storageServer.HasStorageConfig(ctx, orgID)) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("object storage not configured — required for voice profiles"))
 	}
 
@@ -136,7 +151,7 @@ func (s *Server) CreateVoiceCloneProfile(ctx context.Context, req *connect.Reque
 		// Persist reference audio to object storage.
 		if s.storageServer != nil {
 			objectID, uploadErr := s.storageServer.UploadObject(
-				ctx, msg.OrgId, "voice_audio", "reference.mp3", "audio/mpeg",
+				ctx, orgID, "voice_audio", "reference.mp3", "audio/mpeg",
 				bytes.NewReader(msg.ReferenceAudio), int64(len(msg.ReferenceAudio)),
 				"voice_clone_profile", profile.ID,
 			)
@@ -161,7 +176,11 @@ func (s *Server) CreateVoiceCloneProfile(ctx context.Context, req *connect.Reque
 }
 
 func (s *Server) ListVoiceCloneProfiles(ctx context.Context, req *connect.Request[voicepb.ListVoiceCloneProfilesRequest]) (*connect.Response[voicepb.ListVoiceCloneProfilesResponse], error) {
-	profiles, err := s.repo.ListByOrg(ctx, req.Msg.OrgId)
+	orgID, err := requireOrgID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	profiles, err := s.repo.ListByOrg(ctx, orgID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -177,7 +196,11 @@ func (s *Server) ListVoiceCloneProfiles(ctx context.Context, req *connect.Reques
 }
 
 func (s *Server) GetVoiceCloneProfile(ctx context.Context, req *connect.Request[voicepb.GetVoiceCloneProfileRequest]) (*connect.Response[voicepb.GetVoiceCloneProfileResponse], error) {
-	profile, err := s.repo.GetByID(ctx, req.Msg.Id)
+	orgID, err := requireOrgID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	profile, err := s.repo.GetByID(ctx, req.Msg.Id, orgID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -191,12 +214,16 @@ func (s *Server) GetVoiceCloneProfile(ctx context.Context, req *connect.Request[
 }
 
 func (s *Server) UpdateVoiceCloneProfile(ctx context.Context, req *connect.Request[voicepb.UpdateVoiceCloneProfileRequest]) (*connect.Response[voicepb.UpdateVoiceCloneProfileResponse], error) {
+	orgID, err := requireOrgID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 	if msg.Id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("id is required"))
 	}
 
-	profile, err := s.repo.GetByID(ctx, msg.Id)
+	profile, err := s.repo.GetByID(ctx, msg.Id, orgID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -225,7 +252,11 @@ func (s *Server) UpdateVoiceCloneProfile(ctx context.Context, req *connect.Reque
 }
 
 func (s *Server) DeleteVoiceCloneProfile(ctx context.Context, req *connect.Request[voicepb.DeleteVoiceCloneProfileRequest]) (*connect.Response[voicepb.DeleteVoiceCloneProfileResponse], error) {
-	if err := s.repo.Delete(ctx, req.Msg.Id); err != nil {
+	orgID, err := requireOrgID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.Delete(ctx, req.Msg.Id, orgID); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 

@@ -80,10 +80,14 @@ func (e *TTSExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec *e
 
 	voiceCloneProfileID := node.GetConfigString("voiceCloneProfileId")
 
-	// Resolve voice clone profile ID → actual provider voice ID
+	// Resolve voice clone profile ID → actual provider voice ID. Scoped
+	// to the workflow's tenant so a workflow in tenant A cannot resolve
+	// a profile owned by tenant B even if the node config carries a
+	// foreign profile id.
 	resolvedProfileID := voiceCloneProfileID
 	if voiceCloneProfileID != "" && e.VoiceCloneRepo != nil {
-		profile, err := e.VoiceCloneRepo.GetByID(ctx, voiceCloneProfileID)
+		profileTenant := contextkeys.GetTenantID(ctx)
+		profile, err := e.VoiceCloneRepo.GetByID(ctx, voiceCloneProfileID, profileTenant)
 		if err != nil {
 			logger.WithFields("error", err.Error(), "profile_id", voiceCloneProfileID).
 				Warn("tts executor: failed to resolve voice clone profile")

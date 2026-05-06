@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/channels"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	channelspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/channels/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/channels/v1/channelsconnect"
@@ -20,6 +22,19 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// requireTenantID extracts the tenant id from context. The post-2026-05-06
+// P0 contract is "context only, never trust the request body". Any
+// channels handler that takes a tenant id off `req.Msg.TenantId` is a
+// cross-tenant leak — see project_tenant_isolation_bugs.md. Returns
+// `PermissionDenied` when context is empty so the FE / SDK gets the
+// same shape as the rest of the platform.
+func requireTenantID(ctx context.Context) (string, error) {
+	if tid := contextkeys.GetTenantID(ctx); tid != "" {
+		return tid, nil
+	}
+	return "", connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+}
 
 // Server implements the ChannelsService gRPC server.
 type Server struct {
@@ -47,6 +62,10 @@ func (s *Server) RegisterGateway(_ context.Context, _ *gwruntime.ServeMux, _ str
 // ─── RPC Implementations ────────────────────────────────────────────
 
 func (s *Server) CreateChannel(ctx context.Context, req *connect.Request[channelspb.CreateChannelRequest]) (*connect.Response[channelspb.CreateChannelResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 
 	var credsEncrypted []byte
@@ -69,7 +88,7 @@ func (s *Server) CreateChannel(ctx context.Context, req *connect.Request[channel
 
 	record := &channels.ChannelConfigRecord{
 		ID:                    uuid.New().String(),
-		TenantID:              msg.TenantId,
+		TenantID:              tenantID,
 		AgentID:               optionalStringToNullString(msg.AgentId),
 		Platform:              platformToString(msg.Platform),
 		Name:                  msg.Name,
@@ -105,7 +124,11 @@ func (s *Server) CreateChannel(ctx context.Context, req *connect.Request[channel
 }
 
 func (s *Server) GetChannel(ctx context.Context, req *connect.Request[channelspb.GetChannelRequest]) (*connect.Response[channelspb.GetChannelResponse], error) {
-	record, err := s.store.GetChannelConfig(ctx, req.Msg.Id, req.Msg.TenantId)
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	record, err := s.store.GetChannelConfig(ctx, req.Msg.Id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -116,8 +139,12 @@ func (s *Server) GetChannel(ctx context.Context, req *connect.Request[channelspb
 }
 
 func (s *Server) UpdateChannel(ctx context.Context, req *connect.Request[channelspb.UpdateChannelRequest]) (*connect.Response[channelspb.UpdateChannelResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
-	existing, err := s.store.GetChannelConfig(ctx, msg.Id, msg.TenantId)
+	existing, err := s.store.GetChannelConfig(ctx, msg.Id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -177,7 +204,7 @@ func (s *Server) UpdateChannel(ctx context.Context, req *connect.Request[channel
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
-	if err := s.manager.ReloadConfig(ctx, msg.Id, msg.TenantId); err != nil {
+	if err := s.manager.ReloadConfig(ctx, msg.Id, tenantID); err != nil {
 		logger.WithError(err).Warn("channels: failed to hot-reload connector after update")
 	}
 
@@ -185,14 +212,22 @@ func (s *Server) UpdateChannel(ctx context.Context, req *connect.Request[channel
 }
 
 func (s *Server) DeleteChannel(ctx context.Context, req *connect.Request[channelspb.DeleteChannelRequest]) (*connect.Response[channelspb.DeleteChannelResponse], error) {
-	if err := s.store.DeleteChannelConfig(ctx, req.Msg.Id, req.Msg.TenantId); err != nil {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.DeleteChannelConfig(ctx, req.Msg.Id, tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	_ = s.manager.ReloadConfig(ctx, req.Msg.Id, req.Msg.TenantId)
+	_ = s.manager.ReloadConfig(ctx, req.Msg.Id, tenantID)
 	return connect.NewResponse(&channelspb.DeleteChannelResponse{}), nil
 }
 
 func (s *Server) ListChannels(ctx context.Context, req *connect.Request[channelspb.ListChannelsRequest]) (*connect.Response[channelspb.ListChannelsResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 	var platform *string
 	if msg.Platform != nil && *msg.Platform != channelspb.Platform_PLATFORM_UNSPECIFIED {
@@ -208,7 +243,7 @@ func (s *Server) ListChannels(ctx context.Context, req *connect.Request[channels
 		enabled = msg.Enabled
 	}
 
-	records, total, err := s.store.ListChannelConfigs(ctx, msg.TenantId, platform, agentID, enabled, msg.Limit, msg.Offset)
+	records, total, err := s.store.ListChannelConfigs(ctx, tenantID, platform, agentID, enabled, msg.Limit, msg.Offset)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -220,7 +255,21 @@ func (s *Server) ListChannels(ctx context.Context, req *connect.Request[channels
 	return connect.NewResponse(&channelspb.ListChannelsResponse{Channels: protos, Total: total}), nil
 }
 
-func (s *Server) TestChannel(_ context.Context, req *connect.Request[channelspb.TestChannelRequest]) (*connect.Response[channelspb.TestChannelResponse], error) {
+func (s *Server) TestChannel(ctx context.Context, req *connect.Request[channelspb.TestChannelRequest]) (*connect.Response[channelspb.TestChannelResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Verify the caller owns the channel before exposing its connector
+	// status. Without this check, anyone could probe arbitrary channel
+	// IDs across tenants — the manager's status map is process-global.
+	record, err := s.store.GetChannelConfig(ctx, req.Msg.Id, tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if record == nil {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("channel not found"))
+	}
 	status := s.manager.GetStatus(req.Msg.Id)
 	return connect.NewResponse(&channelspb.TestChannelResponse{
 		Success: status == channels.StatusConnected,
@@ -228,10 +277,30 @@ func (s *Server) TestChannel(_ context.Context, req *connect.Request[channelspb.
 	}), nil
 }
 
-func (s *Server) ListChannelStatuses(_ context.Context, _ *connect.Request[channelspb.ListChannelStatusesRequest]) (*connect.Response[channelspb.ListChannelStatusesResponse], error) {
+func (s *Server) ListChannelStatuses(ctx context.Context, _ *connect.Request[channelspb.ListChannelStatusesRequest]) (*connect.Response[channelspb.ListChannelStatusesResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The manager's status map is process-global (one per gateway pod
+	// across every tenant's connector). Filter to the calling tenant's
+	// channels by intersecting the status map with the tenant's channel
+	// configs — otherwise this endpoint enumerates every running
+	// connector in the cluster.
+	records, _, err := s.store.ListChannelConfigs(ctx, tenantID, nil, nil, nil, 0, 0)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	owned := make(map[string]struct{}, len(records))
+	for _, r := range records {
+		owned[r.ID] = struct{}{}
+	}
 	statuses := s.manager.GetAllStatuses()
-	infos := make([]*channelspb.ChannelStatusInfo, 0, len(statuses))
+	infos := make([]*channelspb.ChannelStatusInfo, 0, len(owned))
 	for id, status := range statuses {
+		if _, ok := owned[id]; !ok {
+			continue
+		}
 		infos = append(infos, &channelspb.ChannelStatusInfo{
 			ChannelId: id,
 			Status:    connectorStatusToProto(status),
@@ -241,6 +310,20 @@ func (s *Server) ListChannelStatuses(_ context.Context, _ *connect.Request[chann
 }
 
 func (s *Server) ListChannelSessions(ctx context.Context, req *connect.Request[channelspb.ListChannelSessionsRequest]) (*connect.Response[channelspb.ListChannelSessionsResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The session mappings table is keyed by channel_config_id and has
+	// no tenant column; ownership is established via the parent channel.
+	// Verify the caller owns the channel before exposing its sessions.
+	owner, err := s.store.GetChannelConfig(ctx, req.Msg.ChannelId, tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if owner == nil {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("channel not found"))
+	}
 	mappings, total, err := s.store.ListSessionMappings(ctx, req.Msg.ChannelId, req.Msg.Limit, req.Msg.Offset)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -259,13 +342,19 @@ func (s *Server) ListChannelSessions(ctx context.Context, req *connect.Request[c
 }
 
 func (s *Server) ListPlatformChannels(ctx context.Context, req *connect.Request[channelspb.ListPlatformChannelsRequest]) (*connect.Response[channelspb.ListPlatformChannelsResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
-	if msg.ChannelConfigId == "" || msg.TenantId == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("channel_config_id and tenant_id are required"))
+	if msg.ChannelConfigId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("channel_config_id is required"))
 	}
 
-	// Verify ownership
-	record, err := s.store.GetChannelConfig(ctx, msg.ChannelConfigId, msg.TenantId)
+	// Verify ownership using the context tenant id only — never the
+	// request body's tenant_id (that field is now ignored on every
+	// channels handler; left in the proto for backwards-compat).
+	record, err := s.store.GetChannelConfig(ctx, msg.ChannelConfigId, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}

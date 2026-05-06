@@ -44,10 +44,18 @@ func (s *Server) CreateApiKey(ctx context.Context, req *connect.Request[api_keyp
 	prefix := fmt.Sprintf("%s%s-", acct, apiVersion)
 	plaintext := prefix + raw
 
-	// Resolve org_id and instance_id for tenant isolation
+	// Resolve org_id and instance_id for tenant isolation. Context is
+	// the trust anchor; EVS_ORG_ID is the self-hosted single-tenant
+	// override that ListApiKeys/DeleteApiKey already document. If both
+	// are empty the request is unauthenticated against any tenant —
+	// fail closed rather than minting a key that lands in an
+	// unattributable row.
 	orgID := contextkeys.GetTenantID(ctx)
 	if orgID == "" {
 		orgID = os.Getenv("EVS_ORG_ID")
+	}
+	if orgID == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	instanceID := os.Getenv("EVS_INSTANCE_ID")
 
