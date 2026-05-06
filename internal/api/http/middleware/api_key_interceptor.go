@@ -444,7 +444,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 		sessionExpires time.Time
 	)
 	err := i.sessionDB.QueryRowContext(queryCtx,
-		`SELECT user_id::text, expires_at FROM sessions WHERE token = $1`, token,
+		`SELECT user_id::text, expires_at FROM everstack.sessions WHERE token = $1`, token,
 	).Scan(&userID, &sessionExpires)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -462,7 +462,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 
 	var tenantID string
 	if err := i.sessionDB.QueryRowContext(queryCtx,
-		`SELECT organization_id::text FROM organization_members
+		`SELECT organization_id::text FROM everstack.organization_members
 		 WHERE user_id = $1
 		 ORDER BY joined_at ASC
 		 LIMIT 1`, userID,
