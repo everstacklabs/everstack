@@ -351,7 +351,7 @@ func LoadDefaultConfigsWithRetry(maxRetries int) (*DefaultConfigs, error) {
 //
 // This function NEVER fails - if catalog files are not found locally, it returns
 // empty data and logs a warning. The catalog sync service will fetch from the
-// remote URL (https://raw.githubusercontent.com/everstacklabs/model-catalog/main)
+// remote URL (https://raw.githubusercontent.com/everstacklabs/llm-catalog/main)
 // after the service starts.
 func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err error) {
 	// First, check if embedded defaults were set (production/Docker mode)

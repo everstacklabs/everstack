@@ -41,9 +41,9 @@ func DefaultConfig() *Config {
 		source = envSource
 	}
 
-	// Allow override of remote URL via environment variable
-	// Points to the public model-catalog repository
-	remoteURL := "https://raw.githubusercontent.com/everstacklabs/model-catalog/main"
+	// Allow override of remote URL via environment variable.
+	// Points to the public llm-catalog repository.
+	remoteURL := "https://raw.githubusercontent.com/everstacklabs/llm-catalog/main"
 	if envURL := os.Getenv("EVS_CATALOG_URL"); envURL != "" {
 		remoteURL = envURL
 	}
@@ -56,7 +56,7 @@ func DefaultConfig() *Config {
 
 	// Check if catalog sync is enabled via environment variable
 	// Default to enabled since remote catalog is publicly available at:
-	// https://github.com/everstacklabs/model-catalog
+	// https://github.com/everstacklabs/llm-catalog
 	enableAutoSync := true
 	if os.Getenv("EVS_CATALOG_SYNC_ENABLED") == "false" {
 		enableAutoSync = false

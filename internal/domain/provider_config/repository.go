@@ -354,7 +354,18 @@ func (c *Configuration) unmarshalJSONB() error {
 	return nil
 }
 
-// UpsertFromCatalog inserts or updates a provider from catalog sync
+// UpsertFromCatalog inserts or updates a provider from catalog sync.
+//
+// Conflict target is the partial unique index
+// `provider_configurations_catalog_provider_unique` defined in migration
+// provider_configurations_catalog_unique_20260506190541. The index covers
+// `(provider_name) WHERE is_from_catalog = true AND organization_id IS
+// NULL`, which is the exact shape of every row this function writes —
+// catalog metadata is global, never tenant-scoped. Targeting that index
+// (rather than a bare `(provider_name)`) keeps the upsert orthogonal to
+// the per-tenant unique index added in the org-scope migration, so two
+// tenants can each have their own row for the same provider without
+// colliding with the catalog row.
 func (r *Repository) UpsertFromCatalog(ctx context.Context, providerName string, catalogStatus string) error {
 	now := time.Now()
 
@@ -368,13 +379,12 @@ func (r *Repository) UpsertFromCatalog(ctx context.Context, providerName string,
 			false, $3, true, $4,
 			$5, $6
 		)
-		ON CONFLICT (provider_name) 
+		ON CONFLICT (provider_name) WHERE is_from_catalog = true AND organization_id IS NULL
 		DO UPDATE SET
 			catalog_status = $3,
 			is_from_catalog = true,
 			catalog_synced_at = $4,
 			updated_at = $6
-		WHERE provider_configurations.is_from_catalog = true
 	`
 
 	_, err := r.db.ExecContext(ctx, query,

@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	// DefaultRepoURL is the default GitHub raw URL for the model catalog
-	// Points to the public model-catalog repository
-	DefaultRepoURL = "https://raw.githubusercontent.com/everstacklabs/model-catalog/main"
+	// DefaultRepoURL is the default GitHub raw URL for the model catalog.
+	// Points to the public llm-catalog repository (renamed from
+	// everstacklabs/model-catalog when the org rebranded to everstacklabs).
+	DefaultRepoURL = "https://raw.githubusercontent.com/everstacklabs/llm-catalog/main"
 )
 
 // CatalogManifest represents the manifest.yaml structure for remote sync
@@ -61,7 +62,7 @@ func NewRemoteSyncService(repoURL string) *RemoteSyncService {
 // version: the version tag to pin to (e.g., "v2.0.1")
 func NewRemoteSyncServiceWithVersion(version string) *RemoteSyncService {
 	// Build URL with version tag instead of "main"
-	repoURL := fmt.Sprintf("https://raw.githubusercontent.com/everstacklabs/model-catalog/%s", version)
+	repoURL := fmt.Sprintf("https://raw.githubusercontent.com/everstacklabs/llm-catalog/%s", version)
 
 	return &RemoteSyncService{
 		repoURL:       repoURL,

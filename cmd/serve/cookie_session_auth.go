@@ -118,13 +118,36 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			if err := db.SelectContext(lookupCtx, &memberships,
 				`SELECT organization_id::text FROM everstack.organization_members
 				 WHERE user_id = $1`, userID); err != nil {
-				logger.WithError(err).Debug("cookie_session_auth: membership lookup failed")
+				// Loud: a query failure here is the difference between a
+				// signed-in user and a 403 on every RPC. We log at Warn
+				// so the dev pod surfaces it without a debug-level
+				// filter — this is the "why is the auth fix not
+				// working?" diagnostic.
+				logger.WithError(err).SetFields(
+					"cloud_user_id", userID,
+				).Warn("cookie_session_auth: membership lookup failed — request will land without tenant context")
 				// Fall through with empty memberships. pickActiveOrg
 				// returns ok=false, which leaves TenantID unset and
 				// makes the handler 403 — preferable to silently
 				// inheriting a stranger's tenant.
 			}
-			tenantID, _ := pickActiveOrg(memberships, r.Header.Get(activeOrgHeader))
+			headerOrg := r.Header.Get(activeOrgHeader)
+			tenantID, ok := pickActiveOrg(memberships, headerOrg)
+			if !ok {
+				// Same diagnostic intent: when a cookie validates but
+				// we can't pin a tenant, log enough to tell why. The
+				// three buckets are: zero memberships (account
+				// misconfigured), multi-membership without a header
+				// (FE didn't send x-org-id), and header mismatch
+				// (stale FE state or forged header). Each looks the
+				// same to the user — `permission_denied` — but the
+				// cause is different.
+				logger.WithFields(
+					"cloud_user_id", userID,
+					"membership_count", len(memberships),
+					"header_org_present", headerOrg != "",
+				).Warn("cookie_session_auth: tenant unresolved — handler will return PermissionDenied")
+			}
 
 			// Mark the request as tenant-authenticated so the API-key
 			// interceptor accepts it without an explicit API key.

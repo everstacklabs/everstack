@@ -121,8 +121,8 @@ func (s *Service) syncToDatabase(ctx context.Context, modelsYAML, providersYAML 
 // loadFromGitHub loads catalog from GitHub repository
 // Uses manifest-based approach first, then falls back to legacy files
 func (s *Service) loadFromGitHub(ctx context.Context) error {
-	// Points to the public model-catalog repository
-	const githubBaseURL = "https://raw.githubusercontent.com/everstacklabs/model-catalog/main"
+	// Points to the public llm-catalog repository.
+	const githubBaseURL = "https://raw.githubusercontent.com/everstacklabs/llm-catalog/main"
 
 	client := &http.Client{Timeout: 30 * time.Second}
 
