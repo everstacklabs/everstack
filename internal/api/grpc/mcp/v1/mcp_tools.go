@@ -58,16 +58,22 @@ func (s *Server) DiscoverTools(ctx context.Context, req *connect.Request[mcppb.D
 // ─── ListFederatedTools ─────────────────────────────────────────────
 
 func (s *Server) ListFederatedTools(ctx context.Context, req *connect.Request[mcppb.ListFederatedToolsRequest]) (*connect.Response[mcppb.ListFederatedToolsResponse], error) {
-	if _, err := s.resolveTenantID(ctx, req.Msg.TenantId); err != nil {
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.TenantId)
+	if err != nil {
 		return nil, err
 	}
 
-	// Query from database for persistence across restarts
+	// `s.tenant_id = $1` is the post-2026-05-06 P0 fix: this query
+	// previously joined on `mcp_server_tools` and `mcp_servers` with
+	// no tenant predicate, so any caller saw every tenant's federated
+	// tools. The explicit ServerIds filter (if provided) is layered
+	// on top — and the join already enforces ownership through the
+	// tenant column on the parent server row.
 	query := `SELECT t.id, t.server_id, t.name, t.description, t.input_schema, t.annotations, t.discovered_at, t.last_seen_at
 	          FROM mcp_server_tools t
 	          JOIN mcp_servers s ON s.id = t.server_id
-	          WHERE s.deleted_at IS NULL AND s.enabled = true`
-	args := []interface{}{}
+	          WHERE s.tenant_id = $1 AND s.deleted_at IS NULL AND s.enabled = true`
+	args := []interface{}{tenantID}
 
 	if len(req.Msg.ServerIds) > 0 {
 		// Filter by server IDs

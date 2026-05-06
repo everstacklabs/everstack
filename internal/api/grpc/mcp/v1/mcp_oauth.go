@@ -59,11 +59,14 @@ func (s *Server) handleOAuthInitiate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Load server URL from DB
+	// Load server URL from DB. Tenant predicate prevents this OAuth
+	// init endpoint from leaking the URL of another tenant's MCP
+	// server (and from triggering an OAuth round-trip whose tokens
+	// would land scoped to the wrong tenant on callback).
 	var serverURL string
 	err = s.db.QueryRowContext(ctx,
-		`SELECT url FROM mcp_servers WHERE id = $1 AND deleted_at IS NULL`,
-		serverID,
+		`SELECT url FROM mcp_servers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
+		serverID, tenantID,
 	).Scan(&serverURL)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "server not found")

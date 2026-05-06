@@ -94,7 +94,7 @@ func (s *Server) RegisterMcpServer(ctx context.Context, req *connect.Request[mcp
 		"name":      req.Msg.Name,
 	})
 
-	server, err := s.loadServerFromDB(ctx, serverID)
+	server, err := s.loadServerFromDB(ctx, serverID, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("load registered server: %w", err))
 	}
@@ -108,12 +108,12 @@ func (s *Server) RegisterMcpServer(ctx context.Context, req *connect.Request[mcp
 // ─── GetMcpServer ───────────────────────────────────────────────────
 
 func (s *Server) GetMcpServer(ctx context.Context, req *connect.Request[mcppb.GetMcpServerRequest]) (*connect.Response[mcppb.GetMcpServerResponse], error) {
-	_, err := s.resolveTenantID(ctx, req.Msg.TenantId)
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.TenantId)
 	if err != nil {
 		return nil, err
 	}
 
-	server, err := s.loadServerFromDB(ctx, mustParseInt64(req.Msg.Id))
+	server, err := s.loadServerFromDB(ctx, mustParseInt64(req.Msg.Id), tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -124,16 +124,21 @@ func (s *Server) GetMcpServer(ctx context.Context, req *connect.Request[mcppb.Ge
 // ─── ListMcpServers ─────────────────────────────────────────────────
 
 func (s *Server) ListMcpServers(ctx context.Context, req *connect.Request[mcppb.ListMcpServersRequest]) (*connect.Response[mcppb.ListMcpServersResponse], error) {
-	if _, err := s.resolveTenantID(ctx, req.Msg.TenantId); err != nil {
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.TenantId)
+	if err != nil {
 		return nil, err
 	}
 
+	// `s.tenant_id = $1` is the post-2026-05-06 P0 fix: previously this
+	// query returned every MCP server in the database regardless of
+	// caller. The schema's `idx_mcp_servers_tenant_enabled` covers the
+	// (tenant_id, enabled) WHERE deleted_at IS NULL predicate.
 	query := `SELECT s.id, s.tenant_id, s.name, s.url, s.transport_type, s.auth_type, s.auth_config, s.tool_filter, s.headers, s.stdio_config, s.enabled, s.health_status, s.health_last_check, s.created_at, s.updated_at,
 	                 COALESCE(t.tool_count, 0) AS tool_count
 	          FROM mcp_servers s
 	          LEFT JOIN (SELECT server_id, COUNT(*)::int AS tool_count FROM mcp_server_tools GROUP BY server_id) t ON t.server_id = s.id
-	          WHERE s.deleted_at IS NULL`
-	args := []interface{}{}
+	          WHERE s.tenant_id = $1 AND s.deleted_at IS NULL`
+	args := []interface{}{tenantID}
 	if req.Msg.EnabledOnly {
 		query += ` AND s.enabled = true`
 	}
@@ -218,8 +223,12 @@ func (s *Server) UpdateMcpServer(ctx context.Context, req *connect.Request[mcppb
 		}
 		query += s
 	}
-	query += fmt.Sprintf(" WHERE id = $%d AND deleted_at IS NULL", argIdx)
-	args = append(args, serverID)
+	// Tenant predicate on the WHERE makes it impossible for tenant A
+	// to mutate tenant B's row by guessing its id; pre-fix the SQL
+	// only constrained on `id = $N` and trusted the auth check, which
+	// is the same shape of leak the 2026-05-06 P0 closed elsewhere.
+	query += fmt.Sprintf(" WHERE id = $%d AND tenant_id = $%d AND deleted_at IS NULL", argIdx, argIdx+1)
+	args = append(args, serverID, tenantID)
 
 	result, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -235,7 +244,7 @@ func (s *Server) UpdateMcpServer(ctx context.Context, req *connect.Request[mcppb
 		"tenant_id": tenantID,
 	})
 
-	server, err := s.loadServerFromDB(ctx, serverID)
+	server, err := s.loadServerFromDB(ctx, serverID, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -253,10 +262,12 @@ func (s *Server) DeleteMcpServer(ctx context.Context, req *connect.Request[mcppb
 
 	serverID := mustParseInt64(req.Msg.Id)
 
-	// Soft delete
+	// Soft delete, scoped to the caller's tenant. Pre-fix this query
+	// only constrained on id, so any caller could delete any tenant's
+	// MCP server by guessing the id.
 	result, err := s.db.ExecContext(ctx,
-		`UPDATE mcp_servers SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL`,
-		serverID,
+		`UPDATE mcp_servers SET deleted_at = NOW() WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
+		serverID, tenantID,
 	)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("delete mcp server: %w", err))
@@ -295,10 +306,18 @@ func (s *Server) persistTool(ctx context.Context, serverID int64, t mcp.ToolInfo
 	return err
 }
 
-func (s *Server) loadServerFromDB(ctx context.Context, id int64) (*mcppb.McpServer, error) {
+// loadServerFromDB fetches a server row by id, scoped to the caller's
+// tenant. Empty tenantID is rejected as not-found rather than running
+// an unscoped query — the previous version trusted the handler's auth
+// check and returned (and let callers display) any tenant's server
+// row by id.
+func (s *Server) loadServerFromDB(ctx context.Context, id int64, tenantID string) (*mcppb.McpServer, error) {
+	if tenantID == "" {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("mcp server not found"))
+	}
 	row := s.db.QueryRowContext(ctx,
 		`SELECT id, tenant_id, name, url, transport_type, auth_type, auth_config, tool_filter, headers, stdio_config, enabled, health_status, health_last_check, created_at, updated_at
-		 FROM mcp_servers WHERE id = $1 AND deleted_at IS NULL`, id)
+		 FROM mcp_servers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`, id, tenantID)
 
 	srv, err := scanSingleRow(row)
 	if err != nil {
@@ -308,7 +327,8 @@ func (s *Server) loadServerFromDB(ctx context.Context, id int64) (*mcppb.McpServ
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("load server: %w", err))
 	}
 
-	// Attach tool count
+	// Tool count — server_id alone is sufficient because we've already
+	// proven (above) that this server belongs to the caller's tenant.
 	var toolCount int32
 	_ = s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM mcp_server_tools WHERE server_id = $1`, id).Scan(&toolCount)
