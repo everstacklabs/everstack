@@ -186,7 +186,7 @@ type AgentMemoryProvider interface {
 	RetrieveContext(ctx context.Context, agentID, tenantID, userInput string, userID *string) (string, []string, error)
 	ExtractFromTurn(ctx context.Context, agentID, tenantID, sessionID, userInput, assistantOutput string, turnNumber int32, userID *string) error
 	SummarizeSession(ctx context.Context, agentID, tenantID, sessionID string, messages []gw.Message) error
-	IncrementAccess(ctx context.Context, memoryIDs []string) error
+	IncrementAccess(ctx context.Context, tenantID string, memoryIDs []string) error
 }
 
 // Loop orchestrates the agentic loop: LLM call -> detect tool calls -> execute tools -> repeat.
@@ -321,7 +321,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 					go func() {
 						accessCtx, accessCancel := context.WithTimeout(context.Background(), 5*time.Second)
 						defer accessCancel()
-						_ = input.MemoryProvider.IncrementAccess(accessCtx, memoryIDs)
+						_ = input.MemoryProvider.IncrementAccess(accessCtx, input.TenantID, memoryIDs)
 					}()
 				}
 			}

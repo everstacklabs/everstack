@@ -106,6 +106,10 @@ func (s *Server) UpdateAgentMemory(ctx context.Context, req *connect.Request[age
 	if s.agentMemStore == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, ErrMemoryNotConfigured)
 	}
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 
 	confidence := float64(req.Msg.GetConfidence())
 	if confidence <= 0 {
@@ -117,12 +121,12 @@ func (s *Server) UpdateAgentMemory(ctx context.Context, req *connect.Request[age
 		factKey = req.Msg.FactKey
 	}
 
-	if err := s.agentMemStore.Update(ctx, req.Msg.GetMemoryId(), req.Msg.GetContent(), factKey, confidence); err != nil {
+	if err := s.agentMemStore.Update(ctx, tenantID, req.Msg.GetMemoryId(), req.Msg.GetContent(), factKey, confidence); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	// Re-fetch to return updated entry
-	m, err := s.agentMemStore.Get(ctx, req.Msg.GetMemoryId())
+	m, err := s.agentMemStore.Get(ctx, tenantID, req.Msg.GetMemoryId())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -137,8 +141,12 @@ func (s *Server) DeactivateAgentMemory(ctx context.Context, req *connect.Request
 	if s.agentMemStore == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, ErrMemoryNotConfigured)
 	}
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 
-	if err := s.agentMemStore.Deactivate(ctx, req.Msg.GetMemoryId()); err != nil {
+	if err := s.agentMemStore.Deactivate(ctx, tenantID, req.Msg.GetMemoryId()); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -152,8 +160,12 @@ func (s *Server) DeleteAgentMemory(ctx context.Context, req *connect.Request[age
 	if s.agentMemStore == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, ErrMemoryNotConfigured)
 	}
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 
-	if err := s.agentMemStore.Delete(ctx, req.Msg.GetMemoryId()); err != nil {
+	if err := s.agentMemStore.Delete(ctx, tenantID, req.Msg.GetMemoryId()); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 

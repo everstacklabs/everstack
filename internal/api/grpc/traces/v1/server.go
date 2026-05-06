@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
@@ -96,7 +97,7 @@ func (s *Server) ListTraces(
 	// Send initial batch
 	correlationID := req.Msg.GetCorrelationId()
 	listQuery := traceshandler.NewListTracesQuery(
-		req.Msg.GetTenantId(),
+		contextkeys.GetTenantID(ctx),
 		from,
 		to,
 		req.Msg.GetModel(),
@@ -198,7 +199,7 @@ func (s *Server) ListTraces(
 			lookbackFrom := time.Now().Add(-60 * time.Second)
 			correlationID := req.Msg.GetCorrelationId()
 			tailQuery := traceshandler.NewListTracesQuery(
-				req.Msg.GetTenantId(),
+				contextkeys.GetTenantID(ctx),
 				lookbackFrom,
 				time.Time{}, // no 'to' for live mode
 				req.Msg.GetModel(),

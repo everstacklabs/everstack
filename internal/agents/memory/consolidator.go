@@ -116,7 +116,7 @@ func (c *Consolidator) ConsolidateAgent(ctx context.Context, agentID, tenantID s
 	}()
 
 	// 1. Merge duplicate facts by key
-	m1, p1, err := c.mergeDuplicateFacts(ctx, agentID)
+	m1, p1, err := c.mergeDuplicateFacts(ctx, agentID, tenantID)
 	if err != nil {
 		runErr = err
 		return err
@@ -143,15 +143,17 @@ func (c *Consolidator) ConsolidateAgent(ctx context.Context, agentID, tenantID s
 }
 
 // mergeDuplicateFacts finds facts that share the same fact_key and merges them.
-func (c *Consolidator) mergeDuplicateFacts(ctx context.Context, agentID string) (merged, processed int32, err error) {
-	// Find fact_keys with multiple active entries
+func (c *Consolidator) mergeDuplicateFacts(ctx context.Context, agentID, tenantID string) (merged, processed int32, err error) {
+	// Find fact_keys with multiple active entries, scoped to the caller's
+	// tenant — without the tenant predicate the count would aggregate
+	// across every tenant's memories for the same agent_id.
 	rows, err := c.db.QueryxContext(ctx,
 		`SELECT fact_key, COUNT(*) as cnt
 		 FROM agent_memories
-		 WHERE agent_id = $1 AND is_active = TRUE AND memory_type = 'fact' AND fact_key IS NOT NULL
+		 WHERE agent_id = $1 AND tenant_id = $2 AND is_active = TRUE AND memory_type = 'fact' AND fact_key IS NOT NULL
 		 GROUP BY fact_key
 		 HAVING COUNT(*) > 1`,
-		agentID,
+		agentID, tenantID,
 	)
 	if err != nil {
 		return 0, 0, fmt.Errorf("find duplicate fact keys: %w", err)
@@ -176,6 +178,7 @@ func (c *Consolidator) mergeDuplicateFacts(ctx context.Context, agentID string) 
 		// Fetch all entries for this key
 		factType := MemoryTypeFact
 		entries, err := c.store.List(ctx, ListOptions{
+			TenantID:   tenantID,
 			AgentID:    agentID,
 			MemoryType: &factType,
 			ActiveOnly: true,
@@ -216,7 +219,7 @@ func (c *Consolidator) mergeDuplicateFacts(ctx context.Context, agentID string) 
 
 		// Supersede old entries
 		for _, old := range matching {
-			if err := c.store.Supersede(ctx, old.ID, mergedFact.ID); err != nil {
+			if err := c.store.Supersede(ctx, tenantID, old.ID, mergedFact.ID); err != nil {
 				logger.WithFields("old_id", old.ID, "error", err.Error()).
 					Warn("memory consolidator: failed to supersede")
 			}
@@ -234,6 +237,7 @@ func (c *Consolidator) collapseOldSummaries(ctx context.Context, agentID, tenant
 
 	summaryType := MemoryTypeSessionSummary
 	summaries, err := c.store.List(ctx, ListOptions{
+		TenantID:   tenantID,
 		AgentID:    agentID,
 		MemoryType: &summaryType,
 		ActiveOnly: true,
@@ -295,7 +299,7 @@ Respond with just the summary text.`,
 
 	// Deactivate old summaries
 	for _, s := range old {
-		if err := c.store.Deactivate(ctx, s.ID); err != nil {
+		if err := c.store.Deactivate(ctx, tenantID, s.ID); err != nil {
 			logger.WithFields("id", s.ID, "error", err.Error()).
 				Warn("memory consolidator: failed to deactivate old summary")
 		}

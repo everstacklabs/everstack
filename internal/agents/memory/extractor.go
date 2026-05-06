@@ -100,7 +100,7 @@ func (e *Extractor) Extract(ctx context.Context, agentID, tenantID, sessionID, u
 		scope := inferScope(f.Scope)
 
 		// Check if fact already exists — supersede if so
-		existing, err := e.store.FindByFactKey(ctx, agentID, f.Key)
+		existing, err := e.store.FindByFactKey(ctx, tenantID, agentID, f.Key)
 		if err != nil {
 			logger.WithFields("agent_id", agentID, "fact_key", f.Key, "error", err.Error()).
 				Warn("memory extractor: failed to check existing fact")
@@ -135,7 +135,7 @@ func (e *Extractor) Extract(ctx context.Context, agentID, tenantID, sessionID, u
 					Warn("memory extractor: failed to save fact")
 				continue
 			}
-			if err := e.store.Supersede(ctx, existing.ID, m.ID); err != nil {
+			if err := e.store.Supersede(ctx, tenantID, existing.ID, m.ID); err != nil {
 				logger.WithFields("agent_id", agentID, "error", err.Error()).
 					Warn("memory extractor: failed to supersede old fact")
 			}
@@ -150,7 +150,7 @@ func (e *Extractor) Extract(ctx context.Context, agentID, tenantID, sessionID, u
 		}
 
 		// Deduplicate: skip if an identical active instruction already exists
-		existing, err := e.store.FindByContent(ctx, agentID, MemoryTypeInstruction, i.Content)
+		existing, err := e.store.FindByContent(ctx, tenantID, agentID, MemoryTypeInstruction, i.Content)
 		if err != nil {
 			logger.WithFields("agent_id", agentID, "error", err.Error()).
 				Warn("memory extractor: failed to check existing instruction")

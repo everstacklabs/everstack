@@ -218,11 +218,14 @@ func (h *GetQueueByIDHandler) Handle(ctx context.Context, q query.Query) (interf
 		"correlation_id", correlationID,
 	).Debug("executing get annotation queue by id query")
 
+	if qry.TenantID == "" {
+		return nil, fmt.Errorf("annotation queue lookup requires tenant id")
+	}
 	var out QueueReadModel
 	err := h.db.GetContext(ctx, &out, `
 		SELECT * FROM annotation_queues
-		WHERE id = $1
-	`, qry.ID)
+		WHERE id = $1 AND tenant_id = $2
+	`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -261,15 +264,12 @@ func (h *ListQueuesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		"correlation_id", correlationID,
 	).Debug("executing list annotation queues query")
 
-	queryStr := `SELECT * FROM annotation_queues WHERE 1=1`
-	args := []interface{}{}
-	argIndex := 1
-
-	if qry.TenantID != "" {
-		queryStr += fmt.Sprintf(" AND tenant_id = $%d", argIndex)
-		args = append(args, qry.TenantID)
-		argIndex++
+	if qry.TenantID == "" {
+		return nil, fmt.Errorf("annotation queue list requires tenant id")
 	}
+	queryStr := `SELECT * FROM annotation_queues WHERE tenant_id = $1`
+	args := []interface{}{qry.TenantID}
+	argIndex := 2
 
 	if qry.Status != nil {
 		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
@@ -333,15 +333,12 @@ func (h *ListQueueItemsHandler) Handle(ctx context.Context, q query.Query) (inte
 		"correlation_id", correlationID,
 	).Debug("executing list annotation queue items query")
 
-	queryStr := `SELECT * FROM annotation_queue_items WHERE queue_id = $1`
-	args := []interface{}{qry.QueueID}
-	argIndex := 2
-
-	if qry.TenantID != "" {
-		queryStr += fmt.Sprintf(" AND tenant_id = $%d", argIndex)
-		args = append(args, qry.TenantID)
-		argIndex++
+	if qry.TenantID == "" {
+		return nil, fmt.Errorf("annotation queue items list requires tenant id")
 	}
+	queryStr := `SELECT * FROM annotation_queue_items WHERE queue_id = $1 AND tenant_id = $2`
+	args := []interface{}{qry.QueueID, qry.TenantID}
+	argIndex := 3
 
 	if qry.Status != nil {
 		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
@@ -408,13 +405,16 @@ func (h *GetNextItemHandler) Handle(ctx context.Context, q query.Query) (interfa
 		"correlation_id", correlationID,
 	).Debug("executing get next annotation item query")
 
+	if qry.TenantID == "" {
+		return nil, fmt.Errorf("get next annotation item requires tenant id")
+	}
 	var out QueueItemReadModel
 	err := h.db.GetContext(ctx, &out, `
 		SELECT * FROM annotation_queue_items
-		WHERE queue_id = $1 AND status = 'pending'
+		WHERE queue_id = $1 AND tenant_id = $2 AND status = 'pending'
 		ORDER BY priority DESC, created_at ASC
 		LIMIT 1
-	`, qry.QueueID)
+	`, qry.QueueID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -433,8 +433,8 @@ func (h *GetNextItemHandler) Handle(ctx context.Context, q query.Query) (interfa
 		_, _ = h.db.ExecContext(ctx, `
 			UPDATE annotation_queue_items
 			SET assigned_to = $1, assigned_at = $2, status = 'in_progress', updated_at = $3
-			WHERE id = $4 AND status = 'pending'
-		`, qry.AnnotatorID, now, now, out.ID)
+			WHERE id = $4 AND tenant_id = $5 AND status = 'pending'
+		`, qry.AnnotatorID, now, now, out.ID, qry.TenantID)
 		out.AssignedTo = sql.NullString{String: qry.AnnotatorID, Valid: true}
 		out.AssignedAt = sql.NullTime{Time: now, Valid: true}
 		out.Status = "in_progress"
@@ -468,6 +468,9 @@ func (h *GetQueueStatsHandler) Handle(ctx context.Context, q query.Query) (inter
 		"correlation_id", correlationID,
 	).Debug("executing get annotation queue stats query")
 
+	if qry.TenantID == "" {
+		return nil, fmt.Errorf("annotation queue stats requires tenant id")
+	}
 	var stats QueueStatsReadModel
 	err := h.db.GetContext(ctx, &stats, `
 		SELECT
@@ -478,8 +481,8 @@ func (h *GetQueueStatsHandler) Handle(ctx context.Context, q query.Query) (inter
 			COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_items,
 			COUNT(*) FILTER (WHERE status = 'skipped')::int AS skipped_items
 		FROM annotation_queue_items
-		WHERE queue_id = $1
-	`, qry.QueueID)
+		WHERE queue_id = $1 AND tenant_id = $2
+	`, qry.QueueID, qry.TenantID)
 	if err != nil {
 		logger.WithFields(
 			"query_type", qry.QueryType(),

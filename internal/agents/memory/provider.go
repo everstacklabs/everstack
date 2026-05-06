@@ -62,9 +62,11 @@ func (p *AgentMemoryProvider) SummarizeSession(ctx context.Context, agentID, ten
 	return p.extractor.Summarize(ctx, agentID, tenantID, sessionID, messages)
 }
 
-// IncrementAccess bumps access counts for retrieved memories.
-func (p *AgentMemoryProvider) IncrementAccess(ctx context.Context, memoryIDs []string) error {
-	return p.store.IncrementAccess(ctx, memoryIDs)
+// IncrementAccess bumps access counts for retrieved memories. Tenant-scoped
+// so a stray retrieval against another tenant's ids cannot bump their
+// counters.
+func (p *AgentMemoryProvider) IncrementAccess(ctx context.Context, tenantID string, memoryIDs []string) error {
+	return p.store.IncrementAccess(ctx, tenantID, memoryIDs)
 }
 
 // ParseMemoryConfig parses the memory config from the agent's config JSONB.

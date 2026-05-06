@@ -33,8 +33,15 @@ type AnalyticsSummary struct {
 	TopCollections []CollectionStat
 }
 
-// GetAnalytics aggregates memory request metrics into time-bucketed data.
+// GetAnalytics aggregates memory request metrics into time-bucketed data
+// for a single tenant. tenantID is required: an empty value would have run
+// the underlying queries unscoped and returned every tenant's request
+// volume / top collections to the caller, which is the leak this function
+// previously had.
 func GetAnalytics(ctx context.Context, db *sqlx.DB, tenantID string, from, to time.Time) (*AnalyticsSummary, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("memory analytics: tenant id is required")
+	}
 	interval := selectInterval(to.Sub(from))
 
 	// Bucketed operation counts
@@ -54,13 +61,13 @@ func GetAnalytics(ctx context.Context, db *sqlx.DB, tenantID string, from, to ti
 			COALESCE(AVG(latency_ms), 0) AS avg_lat,
 			COUNT(*) FILTER (WHERE error_message IS NOT NULL)::int AS err_cnt
 		FROM memory_request_log
-		WHERE created_at >= $1 AND created_at <= $2
+		WHERE tenant_id = $1 AND created_at >= $2 AND created_at <= $3
 		GROUP BY bucket, operation
 		ORDER BY bucket
 	`, interval)
 
 	var rows []bucketRow
-	if err := db.SelectContext(ctx, &rows, bucketQuery, from, to); err != nil {
+	if err := db.SelectContext(ctx, &rows, bucketQuery, tenantID, from, to); err != nil {
 		return nil, fmt.Errorf("analytics bucket query: %w", err)
 	}
 
@@ -111,8 +118,8 @@ func GetAnalytics(ctx context.Context, db *sqlx.DB, tenantID string, from, to ti
 			COUNT(*) FILTER (WHERE error_message IS NOT NULL)::int AS total_errors,
 			COALESCE(AVG(latency_ms), 0) AS avg_latency_ms
 		FROM memory_request_log
-		WHERE created_at >= $1 AND created_at <= $2
-	`, from, to)
+		WHERE tenant_id = $1 AND created_at >= $2 AND created_at <= $3
+	`, tenantID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("analytics summary query: %w", err)
 	}
@@ -126,12 +133,12 @@ func GetAnalytics(ctx context.Context, db *sqlx.DB, tenantID string, from, to ti
 	err = db.SelectContext(ctx, &topColls, `
 		SELECT collection_name, COUNT(*)::int AS request_count
 		FROM memory_request_log
-		WHERE created_at >= $1 AND created_at <= $2
+		WHERE tenant_id = $1 AND created_at >= $2 AND created_at <= $3
 			AND collection_name != ''
 		GROUP BY collection_name
 		ORDER BY request_count DESC
 		LIMIT 5
-	`, from, to)
+	`, tenantID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("analytics top collections query: %w", err)
 	}

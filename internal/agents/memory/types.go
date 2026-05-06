@@ -124,6 +124,7 @@ type Provider interface {
 	// SummarizeSession creates a session summary from the full conversation.
 	SummarizeSession(ctx context.Context, agentID, tenantID, sessionID string, messages []gw.Message) error
 
-	// IncrementAccess bumps access counts for the given memory IDs.
-	IncrementAccess(ctx context.Context, memoryIDs []string) error
+	// IncrementAccess bumps access counts for the given memory IDs,
+	// scoped to a tenant.
+	IncrementAccess(ctx context.Context, tenantID string, memoryIDs []string) error
 }

@@ -30,13 +30,14 @@ func (s *Server) getSys(ctx context.Context) (*cqrs.System, error) {
 	return sys, nil
 }
 
-// getTenantID extracts tenant ID from context (set by auth middleware) or falls back to request.
-func getTenantID(ctx context.Context, reqTenantID string) string {
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = reqTenantID
-	}
-	return tenantID
+// getTenantID returns the tenant id set by the auth middleware. The
+// reqTenantID argument is intentionally ignored — accepting a body-supplied
+// tenant id was the leak shape the cross-tenant fixes elsewhere already
+// closed (datasets, memory, agents). Empty result means "request is
+// unauthenticated"; callers must reject with a clean error rather than
+// query unscoped.
+func getTenantID(ctx context.Context, _ string) string {
+	return contextkeys.GetTenantID(ctx)
 }
 
 // ---------------------------------------------------------------------------
