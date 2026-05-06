@@ -18,6 +18,10 @@ func (s *Server) Speech(ctx context.Context, req *connect.Request[gatewaypb.Spee
 	if err := s.EnsureProvidersForRequest(ctx); err != nil {
 		logger.WithFields("error", err.Error()).Warn("gateway: failed to ensure providers for speech request")
 	}
+	bundle := s.providersFor(ctx)
+	if bundle == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, gw.ErrNotImplemented("speech: no providers configured for this tenant"))
+	}
 
 	// Route to the correct audio provider based on the requested model.
 	// 1. Try model-based routing via the standard chat router.
@@ -25,8 +29,8 @@ func (s *Server) Speech(ctx context.Context, req *connect.Request[gatewaypb.Spee
 	// 3. Fall back to any audio-capable provider.
 	var provider gw.AudioProvider
 	var providerName string
-	if req.Msg.Model != "" && s.router != nil {
-		if p, route, err := s.router.ResolveWithContext(ctx, req.Msg.Model); err == nil {
+	if req.Msg.Model != "" && bundle.router != nil {
+		if p, route, err := bundle.router.ResolveWithContext(ctx, req.Msg.Model); err == nil {
 			if ap, ok := gw.UnwrapAudioProvider(p); ok {
 				provider = ap
 				providerName = route.ProviderName
@@ -35,14 +39,14 @@ func (s *Server) Speech(ctx context.Context, req *connect.Request[gatewaypb.Spee
 	}
 	if provider == nil && req.Msg.Model != "" {
 		var ok bool
-		provider, providerName, ok = s.reg.FindAudioProviderForModel(req.Msg.Model)
+		provider, providerName, ok = bundle.reg.FindAudioProviderForModel(req.Msg.Model)
 		if ok {
 			logger.WithFields("provider", providerName, "model", req.Msg.Model).Debug("gateway: matched audio provider by model support")
 		}
 	}
 	if provider == nil {
 		var ok bool
-		provider, providerName, ok = s.reg.FindAudioProvider()
+		provider, providerName, ok = bundle.reg.FindAudioProvider()
 		if !ok {
 			return nil, connect.NewError(connect.CodeUnimplemented, gw.ErrNotImplemented("speech: no audio provider available"))
 		}
@@ -110,12 +114,16 @@ func (s *Server) Transcription(ctx context.Context, req *connect.Request[gateway
 	if err := s.EnsureProvidersForRequest(ctx); err != nil {
 		logger.WithFields("error", err.Error()).Warn("gateway: failed to ensure providers for transcription request")
 	}
+	bundle := s.providersFor(ctx)
+	if bundle == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, gw.ErrNotImplemented("transcription: no providers configured for this tenant"))
+	}
 
 	// Route to the correct audio provider based on the requested model
 	var provider gw.AudioProvider
 	var providerName string
-	if req.Msg.Model != "" && s.router != nil {
-		if p, route, err := s.router.ResolveWithContext(ctx, req.Msg.Model); err == nil {
+	if req.Msg.Model != "" && bundle.router != nil {
+		if p, route, err := bundle.router.ResolveWithContext(ctx, req.Msg.Model); err == nil {
 			if ap, ok := gw.UnwrapAudioProvider(p); ok {
 				provider = ap
 				providerName = route.ProviderName
@@ -124,7 +132,7 @@ func (s *Server) Transcription(ctx context.Context, req *connect.Request[gateway
 	}
 	if provider == nil {
 		var ok bool
-		provider, providerName, ok = s.reg.FindAudioProvider()
+		provider, providerName, ok = bundle.reg.FindAudioProvider()
 		if !ok {
 			return nil, connect.NewError(connect.CodeUnimplemented, gw.ErrNotImplemented("transcription: no audio provider available"))
 		}
@@ -204,12 +212,16 @@ func (s *Server) Translation(ctx context.Context, req *connect.Request[gatewaypb
 	if err := s.EnsureProvidersForRequest(ctx); err != nil {
 		logger.WithFields("error", err.Error()).Warn("gateway: failed to ensure providers for translation request")
 	}
+	bundle := s.providersFor(ctx)
+	if bundle == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, gw.ErrNotImplemented("translation: no providers configured for this tenant"))
+	}
 
 	// Route to the correct audio provider based on the requested model
 	var provider gw.AudioProvider
 	var providerName string
-	if req.Msg.Model != "" && s.router != nil {
-		if p, route, err := s.router.ResolveWithContext(ctx, req.Msg.Model); err == nil {
+	if req.Msg.Model != "" && bundle.router != nil {
+		if p, route, err := bundle.router.ResolveWithContext(ctx, req.Msg.Model); err == nil {
 			if ap, ok := gw.UnwrapAudioProvider(p); ok {
 				provider = ap
 				providerName = route.ProviderName
@@ -218,7 +230,7 @@ func (s *Server) Translation(ctx context.Context, req *connect.Request[gatewaypb
 	}
 	if provider == nil {
 		var ok bool
-		provider, providerName, ok = s.reg.FindAudioProvider()
+		provider, providerName, ok = bundle.reg.FindAudioProvider()
 		if !ok {
 			return nil, connect.NewError(connect.CodeUnimplemented, gw.ErrNotImplemented("translation: no audio provider available"))
 		}

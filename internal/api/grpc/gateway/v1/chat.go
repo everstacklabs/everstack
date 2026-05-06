@@ -315,7 +315,7 @@ func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb
 
 	// Create and dispatch the command with resolved model
 	// Get provider for the resolved model
-	provider := s.getProviderForModel(resolvedModel)
+	provider := s.getProviderForModel(ctx, resolvedModel)
 
 	chatCmd := gateway.NewChatCompletionCommand(
 		resolvedModel,
@@ -330,18 +330,18 @@ func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb
 	return cqrsSystem.CommandBus.Dispatch(ctx, chatCmd)
 }
 
-// getProviderForModel returns the provider name for a given model using the router's mapping.
-func (s *Server) getProviderForModel(model string) string {
-	if s.router == nil {
+// getProviderForModel returns the provider name for a given model using the
+// caller's tenant router. Takes ctx so multi-tenant deployments resolve the
+// right router; in single-tenant mode the default bundle is used.
+func (s *Server) getProviderForModel(ctx context.Context, model string) string {
+	router := s.routerFor(ctx)
+	if router == nil {
 		return "unknown"
 	}
-
-	// Try to resolve the model through the router to get the provider
-	_, route, err := s.router.Resolve(model)
+	_, route, err := router.Resolve(model)
 	if err != nil {
 		return "unknown"
 	}
-
 	return route.ProviderName
 }
 

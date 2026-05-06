@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -71,10 +72,17 @@ var _ gatewayconnect.GatewayServiceHandler = (*Server)(nil)
 var _ gatewaypb.GatewayServiceServer = (*GrpcServer)(nil)
 
 type Server struct {
-	cfg            *validator.GatewayConfig
-	feat           *validator.FeaturesConfig
-	reg            *gw.Registry
-	router         *gw.Router
+	cfg  *validator.GatewayConfig
+	feat *validator.FeaturesConfig
+	// Per-tenant provider bundles. In shared multi-tenant mode every
+	// request resolves its own bundle via providersFor(ctx) so concurrent
+	// requests from different tenants never share registry/router state.
+	// In single-tenant mode the defaultBundle pointer holds the one bundle
+	// configured at boot. See tenant_providers.go for the rationale —
+	// before this split, all tenants shared a single Registry/Router on
+	// the Server and the LLM-key cross-tenant leak rode that race.
+	tenantBundles  tenantBundleCache
+	defaultBundle  atomic.Pointer[tenantBundle]
 	ctx            context.Context // Context containing CQRS system
 	failedKeys     map[string]bool // Track temporarily failed API keys (keyID -> failed)
 	failedKeyMutex sync.RWMutex    // Mutex for failedKeys map
@@ -82,10 +90,6 @@ type Server struct {
 	// Cache for default model to avoid DB queries on every request
 	defaultModelCache      string
 	defaultModelCacheMutex sync.RWMutex
-
-	// Provider sampling configs from database (provider_name -> sampling params)
-	dbSamplingConfigs      map[string]gw.SamplingParams
-	dbSamplingConfigsMutex sync.RWMutex
 
 	// OpenTelemetry logger provider (nil if OTEL is disabled)
 	otelProvider *sdklog.LoggerProvider
@@ -97,9 +101,6 @@ type Server struct {
 
 	// Voice clone profile repository for resolving profile IDs to provider voice IDs
 	voiceCloneRepo voice_clone.Repository
-
-	activeProviderSchema   string
-	activeProviderLoadedAt time.Time
 
 	mu sync.RWMutex
 }
@@ -120,10 +121,9 @@ type GrpcServer struct {
 // CreateServer builds the Connect handler server
 func CreateServer(cfg *validator.GatewayConfig, features *validator.FeaturesConfig) *Server {
 	s := &Server{
-		cfg:               cfg,
-		feat:              features,
-		failedKeys:        make(map[string]bool),
-		dbSamplingConfigs: make(map[string]gw.SamplingParams),
+		cfg:        cfg,
+		feat:       features,
+		failedKeys: make(map[string]bool),
 	}
 	s.bootstrapFromConfig()
 	return s
@@ -301,14 +301,13 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 	}
 
 	s := &Server{
-		cfg:               cfg,
-		feat:              features,
-		ctx:               ctx,
-		failedKeys:        make(map[string]bool),
-		dbSamplingConfigs: make(map[string]gw.SamplingParams),
-		otelProvider:      otelProvider,
-		otelLogger:        otelLogger,
-		toolLoop:          toolLoopMgr,
+		cfg:          cfg,
+		feat:         features,
+		ctx:          ctx,
+		failedKeys:   make(map[string]bool),
+		otelProvider: otelProvider,
+		otelLogger:   otelLogger,
+		toolLoop:     toolLoopMgr,
 	}
 
 	// Try to load providers from database first (if repos available in context)
@@ -328,11 +327,16 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 				}
 			}
 
-			// Load from database (either existing or just seeded)
-			if err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo); err != nil {
+			// Load from database (either existing or just seeded). At
+			// boot we install as the default bundle — shared multi-tenant
+			// requests will overwrite it per-tenant via
+			// EnsureProvidersForRequest.
+			bundle, err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo)
+			if err != nil {
 				logger.Errorf("gateway: failed to load from database: %v", err)
 				return s // Return with error, don't fall back to config
 			}
+			s.installBundle("", bundle)
 			logger.Info("gateway: successfully loaded providers from database")
 
 			// Subscribe to provider events for auto-refresh
@@ -418,8 +422,8 @@ func (s *Server) defaultModel() string {
 						}
 
 						// Check if this model can actually be routed (verifies provider is loaded)
-						if testModel != "" && s.router != nil {
-							_, _, err := s.router.ResolveWithContext(s.ctx, testModel)
+						if testModel != "" && s.routerFor(s.ctx) != nil {
+							_, _, err := s.routerFor(s.ctx).ResolveWithContext(s.ctx, testModel)
 							if err != nil {
 								logger.Warnf("gateway: default provider %s model %s cannot be routed (likely provider not loaded): %v, trying next provider", config.ProviderName, testModel, err)
 								continue
@@ -443,8 +447,8 @@ func (s *Server) defaultModel() string {
 						testModel := config.EnabledModels[0]
 
 						// Check if model can be routed (verifies provider is loaded)
-						if s.router != nil {
-							_, _, err := s.router.ResolveWithContext(s.ctx, testModel)
+						if s.routerFor(s.ctx) != nil {
+							_, _, err := s.routerFor(s.ctx).ResolveWithContext(s.ctx, testModel)
 							if err != nil {
 								logger.Debugf("gateway: provider %s model %s cannot be routed, skipping", config.ProviderName, testModel)
 								continue
@@ -745,10 +749,12 @@ func (s *Server) subscribeToProviderEvents() error {
 		s.invalidateDefaultModelCache()
 		logger.Debug("gateway: cache invalidated, reloading from database")
 
-		if err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo); err != nil {
+		bundle, err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo)
+		if err != nil {
 			logger.Errorf("gateway: failed to refresh providers after event: %v", err)
 			return err
 		}
+		s.installBundle(tenantKeyFromContext(ctx), bundle)
 
 		logger.Info("gateway: providers refreshed successfully after event")
 		return nil
@@ -1204,34 +1210,52 @@ func (s *Server) selectOmittedModel(ctx context.Context) string {
 	return s.defaultModel()
 }
 
-// GetRouter returns the server's router for fast-path warming.
-func (s *Server) GetRouter() *gw.Router {
-	return s.router
+// GetRouter returns the server's router for the given request context.
+// In shared multi-tenant mode the answer depends on the tenant in ctx;
+// in single-tenant mode it returns the default bundle's router.
+//
+// Callers that previously held GetRouter() at startup must migrate to
+// pass ctx every time — the function used to return a stable pointer
+// that was rewritten on the fly per request, which is exactly the race
+// the per-tenant bundles were introduced to close.
+func (s *Server) GetRouter(ctx context.Context) *gw.Router {
+	return s.routerFor(ctx)
 }
 
-// GetRegistry returns the server's provider registry for fast-path warming.
-func (s *Server) GetRegistry() *gw.Registry {
-	return s.reg
+// GetRegistry returns the server's provider registry for the given
+// request context. See GetRouter for the per-tenant rationale.
+func (s *Server) GetRegistry(ctx context.Context) *gw.Registry {
+	return s.regFor(ctx)
 }
 
+// EnsureProvidersForRequest makes sure the per-tenant bundle for this
+// request is loaded and fresh. The bundle is keyed by tenant schema (or
+// org id for non-schema-per-tenant deployments). Concurrent requests for
+// the same tenant share a single load via tenantBundleCache's loadLocks;
+// requests for different tenants run in parallel without contending.
+//
+// Before this rewrote-in-place the gateway kept one Registry/Router on the
+// Server and rebuilt them whenever the active tenant changed. With
+// concurrent multi-tenant traffic the rebuild stomped on a request mid
+// flight — that race produced cross-tenant LLM-key reuse. The cached
+// bundle pointer is now stable for the life of any one request.
 func (s *Server) EnsureProvidersForRequest(ctx context.Context) error {
 	if s.ctx == nil {
 		return nil
 	}
-	sharedMode, _ := s.ctx.Value(contextkeys.SharedGatewayMode).(bool)
-	if !sharedMode {
+	if !s.isSharedMode() {
 		return nil
 	}
 
-	if schema == "" {
+	key := tenantKeyFromContext(ctx)
+	if key == "" {
+		// Shared mode but no tenant identity in context — refuse to load
+		// a neighbour's bundle. The handler will see a nil registry and
+		// surface a 4xx, matching the auth layer's fail-closed posture.
 		return nil
 	}
 
-	s.mu.RLock()
-	alreadyLoaded := s.activeProviderSchema == schema && s.reg != nil && s.router != nil
-	freshEnough := alreadyLoaded && !s.activeProviderLoadedAt.IsZero() && time.Since(s.activeProviderLoadedAt) < providerRefreshStaleness
-	s.mu.RUnlock()
-	if freshEnough {
+	if existing := s.tenantBundles.get(key, providerRefreshStaleness); existing != nil {
 		return nil
 	}
 
@@ -1240,19 +1264,25 @@ func (s *Server) EnsureProvidersForRequest(ctx context.Context) error {
 	if providerRepoAny == nil || apiKeyRepoAny == nil {
 		return nil
 	}
-
 	providerRepo := providerRepoAny.(*provider_config.Repository)
 	apiKeyRepo := apiKeyRepoAny.(provider_api_keys.Repository)
 
-	if err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo); err != nil {
-		return err
+	loadLock := s.tenantBundles.loadLockFor(key)
+	loadLock.Lock()
+	defer loadLock.Unlock()
+
+	// Re-check after acquiring the load lock: a concurrent request may
+	// have populated the cache while we were waiting.
+	if existing := s.tenantBundles.get(key, providerRefreshStaleness); existing != nil {
+		return nil
 	}
 
-	s.mu.Lock()
-	s.activeProviderSchema = schema
-	s.activeProviderLoadedAt = time.Now()
-	s.mu.Unlock()
-
+	bundle, err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo)
+	if err != nil {
+		return err
+	}
+	s.tenantBundles.store(key, bundle)
+	logger.WithFields("tenant_key", key).Debug("gateway: cached providers for tenant")
 	return nil
 }
 

@@ -13,8 +13,16 @@ import (
 func (s *Server) ImageGeneration(ctx context.Context, req *connect.Request[gatewaypb.ImageGenerationRequest]) (*connect.Response[gatewaypb.ImageGenerationResponse], error) {
 	logger.Debug("gateway: processing image generation request")
 
+	if err := s.EnsureProvidersForRequest(ctx); err != nil {
+		logger.WithFields("error", err.Error()).Warn("gateway: failed to ensure providers for image request")
+	}
+	bundle := s.providersFor(ctx)
+	if bundle == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, gw.ErrNotImplemented("image: no providers configured for this tenant"))
+	}
+
 	// Find a provider that supports images
-	provider, providerName, ok := s.reg.FindImageProvider()
+	provider, providerName, ok := bundle.reg.FindImageProvider()
 	if !ok {
 		return nil, connect.NewError(connect.CodeUnimplemented, gw.ErrNotImplemented("image_generation: no image provider available"))
 	}
@@ -101,8 +109,16 @@ func (s *Server) ImageGeneration(ctx context.Context, req *connect.Request[gatew
 func (s *Server) ImageEdit(ctx context.Context, req *connect.Request[gatewaypb.ImageEditRequest]) (*connect.Response[gatewaypb.ImageEditResponse], error) {
 	logger.Debug("gateway: processing image edit request")
 
+	if err := s.EnsureProvidersForRequest(ctx); err != nil {
+		logger.WithFields("error", err.Error()).Warn("gateway: failed to ensure providers for image request")
+	}
+	bundle := s.providersFor(ctx)
+	if bundle == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, gw.ErrNotImplemented("image: no providers configured for this tenant"))
+	}
+
 	// Find a provider that supports images
-	provider, providerName, ok := s.reg.FindImageProvider()
+	provider, providerName, ok := bundle.reg.FindImageProvider()
 	if !ok {
 		return nil, connect.NewError(connect.CodeUnimplemented, gw.ErrNotImplemented("image_edit: no image provider available"))
 	}
@@ -175,8 +191,16 @@ func (s *Server) ImageEdit(ctx context.Context, req *connect.Request[gatewaypb.I
 func (s *Server) ImageVariation(ctx context.Context, req *connect.Request[gatewaypb.ImageVariationRequest]) (*connect.Response[gatewaypb.ImageVariationResponse], error) {
 	logger.Debug("gateway: processing image variation request")
 
+	if err := s.EnsureProvidersForRequest(ctx); err != nil {
+		logger.WithFields("error", err.Error()).Warn("gateway: failed to ensure providers for image request")
+	}
+	bundle := s.providersFor(ctx)
+	if bundle == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, gw.ErrNotImplemented("image: no providers configured for this tenant"))
+	}
+
 	// Find a provider that supports images
-	provider, providerName, ok := s.reg.FindImageProvider()
+	provider, providerName, ok := bundle.reg.FindImageProvider()
 	if !ok {
 		return nil, connect.NewError(connect.CodeUnimplemented, gw.ErrNotImplemented("image_variation: no image provider available"))
 	}

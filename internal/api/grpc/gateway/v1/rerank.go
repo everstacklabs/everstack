@@ -13,8 +13,16 @@ import (
 func (s *Server) Rerank(ctx context.Context, req *connect.Request[gatewaypb.RerankRequest]) (*connect.Response[gatewaypb.RerankResponse], error) {
 	logger.Debug("gateway: processing rerank request")
 
+	if err := s.EnsureProvidersForRequest(ctx); err != nil {
+		logger.WithFields("error", err.Error()).Warn("gateway: failed to ensure providers for rerank request")
+	}
+	bundle := s.providersFor(ctx)
+	if bundle == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, gw.ErrNotImplemented("rerank: no providers configured for this tenant"))
+	}
+
 	// Find a provider that supports reranking
-	provider, providerName, ok := s.reg.FindRerankProvider()
+	provider, providerName, ok := bundle.reg.FindRerankProvider()
 	if !ok {
 		return nil, connect.NewError(connect.CodeUnimplemented, gw.ErrNotImplemented("rerank: no rerank provider available"))
 	}

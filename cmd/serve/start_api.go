@@ -1033,7 +1033,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		// Get router from gateway server for embedding model resolution
-		gwRouter := gwServer.GetRouter()
+		gwRouter := gwServer.GetRouter(ctx)
 
 		// Create engine with cache manager (passes router for embedding resolution)
 		var engine *fastpath.Engine
@@ -1134,8 +1134,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Warm the fast-path router cache after gateway server is initialized
 	if config.Features.FastPath.Enabled {
 		if engine := fastpath.GetGlobalEngine(); engine != nil {
-			router := gwServer.GetRouter()
-			registry := gwServer.GetRegistry()
+			router := gwServer.GetRouter(ctx)
+			registry := gwServer.GetRegistry(ctx)
 
 			if router != nil && registry != nil {
 				// Create warming function that extracts routes from the gateway
@@ -1289,7 +1289,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		workflowsDB = initRes.Primary.RW
 	}
-	workflowsServer := workflows.CreateServerWithDeps(ctx, gwServer.GetRegistry(), gwServer.GetRouter(), gwServer.GetToolLoopManager(), workflowsDB)
+	workflowsServer := workflows.CreateServerWithDeps(ctx, gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx), gwServer.GetToolLoopManager(), workflowsDB)
 	if err := apis.RegisterService(ctx, workflowsServer); err != nil {
 		return nil, err
 	}
@@ -1310,7 +1310,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if redisClient != nil {
 		agentsRedis = redisClient.Client()
 	}
-	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(), gwServer.GetRouter(), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
+	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
 	agentsServer.SetProviderRefresher(gwServer)
 
 	// Initialize persistent agent memory store
@@ -1804,7 +1804,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					logger.WithFields("error", memErr.Error()).Warn("memory: pgvector store init failed — memory tools disabled")
 				} else {
 					memStore = store
-					memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(), gwServer.GetRouter())
+					memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
 					logger.WithFields("backend", backend, "default_model", memDefaultModel, "default_dimension", memDefaultDim, "models", len(memoryCfg.EmbeddingModels)).
 						Info("memory backend initialized")
 				}
@@ -1818,7 +1818,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Warn("memory: qdrant health check failed — memory tools may not work")
 			}
 			memStore = store
-			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(), gwServer.GetRouter())
+			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
 			logger.WithFields("backend", backend, "address", qdrantAddr, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
 				Info("memory backend initialized")
 		case "pinecone":
@@ -1834,7 +1834,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Warn("memory: pinecone health check failed — memory tools may not work")
 			}
 			memStore = store
-			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(), gwServer.GetRouter())
+			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
 			logger.WithFields("backend", backend, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
 				Info("memory backend initialized")
 		case "weaviate":
@@ -1848,7 +1848,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Warn("memory: weaviate health check failed — memory tools may not work")
 			}
 			memStore = store
-			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(), gwServer.GetRouter())
+			memEmbedder = memory.NewEmbedder(gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx))
 			logger.WithFields("backend", backend, "url", weaviateCfg.URL, "default_model", memDefaultModel, "default_dimension", memDefaultDim).
 				Info("memory backend initialized")
 		default:
@@ -2016,7 +2016,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			"Voice",
 			enterprise.Edition(),
 		))
-		voiceServer.SetRegistry(gwServer.GetRegistry())
+		voiceServer.SetRegistry(gwServer.GetRegistry(ctx))
 		voiceServer.SetStorageServer(storageServer)
 		if err := apis.RegisterService(ctx, voiceServer); err != nil {
 			logger.WithError(err).Warn("voice: failed to register voice service")

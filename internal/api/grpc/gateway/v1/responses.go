@@ -74,8 +74,16 @@ func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewa
 	// Convert proto to gateway request
 	gwReq := convertProtoToResponseRequest(req.Msg)
 
+	if err := s.EnsureProvidersForRequest(ctx); err != nil {
+		logger.WithFields("error", err.Error()).Warn("gateway: failed to ensure providers for response request")
+	}
+	bundle := s.providersFor(ctx)
+	if bundle == nil {
+		return connect.NewError(connect.CodeFailedPrecondition, gw.ErrNotImplemented("response: no providers configured for this tenant"))
+	}
+
 	// Find a provider that supports the Responses API
-	provider, providerName, ok := s.reg.FindResponsesProvider()
+	provider, providerName, ok := bundle.reg.FindResponsesProvider()
 	if ok {
 		logger.WithFields("provider", providerName, "model", req.Msg.Model).Debug("gateway: routing response request to native provider")
 
@@ -114,7 +122,7 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 
 	// Record usage metrics from the final streaming chunk
 	if streamUsage != nil {
-		providerName := s.getProviderForModel(streamModel)
+		providerName := s.getProviderForModel(ctx, streamModel)
 		costDetails := metrics.CalculateCost(providerName, streamModel, streamUsage.InputTokens, streamUsage.OutputTokens, 0)
 		s.recordUsageMetrics(
 			int64(streamUsage.InputTokens),
@@ -151,7 +159,7 @@ func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesP
 
 	// Record usage metrics
 	if resp.Usage != nil {
-		providerName := s.getProviderForModel(resp.Model)
+		providerName := s.getProviderForModel(ctx, resp.Model)
 		costDetails := metrics.CalculateCost(providerName, resp.Model, resp.Usage.InputTokens, resp.Usage.OutputTokens, 0)
 		estimatedCost := costDetails.EstimatedUSD
 		cacheSavings := 0.0
@@ -272,7 +280,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 
 		// Record usage metrics for this agentic loop iteration
 		if chatResp.Usage.PromptTokens > 0 || chatResp.Usage.CompletionTokens > 0 {
-			iterProvider := s.getProviderForModel(chatResp.Model)
+			iterProvider := s.getProviderForModel(ctx, chatResp.Model)
 			iterCost := metrics.CalculateCost(iterProvider, chatResp.Model, chatResp.Usage.PromptTokens, chatResp.Usage.CompletionTokens, 0)
 			estimatedCost := iterCost.EstimatedUSD
 			cacheSavings := 0.0
@@ -390,7 +398,11 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 func (s *Server) processChatCompletionInternal(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, bool, error) {
 	resp, cacheOutcome, err := cacheexec.ExecuteChatWithCacheOutcome(ctx, req,
 		func(callCtx context.Context, callReq gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-			provider, route, resolveErr := s.router.ResolveWithContext(callCtx, callReq.Model)
+			router := s.routerFor(callCtx)
+			if router == nil {
+				return gw.ChatCompletionResponse{}, gw.ErrNotImplemented("processChatCompletionInternal: no providers configured for this tenant")
+			}
+			provider, route, resolveErr := router.ResolveWithContext(callCtx, callReq.Model)
 			if resolveErr != nil {
 				return gw.ChatCompletionResponse{}, resolveErr
 			}

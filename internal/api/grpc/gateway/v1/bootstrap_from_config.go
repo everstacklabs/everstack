@@ -119,29 +119,30 @@ func (s *Server) bootstrapFromConfig() {
 		}
 	}
 
-	s.reg = reg
-	s.router = gw.NewRouter(reg, modelMap)
-	// Provide explicit alias -> route mapping to enable strict multi-model resolution and suggestions
-	s.router.SetModelRoutes(modelRoutes)
+	router := gw.NewRouter(reg, modelMap)
+	router.SetModelRoutes(modelRoutes)
+	// YAML config is the boot-time / single-tenant path: the resulting
+	// bundle becomes the process-wide default. Shared multi-tenant mode
+	// will overwrite it per-tenant via bootstrapFromDatabase as requests
+	// arrive.
+	s.installBundle("", &tenantBundle{reg: reg, router: router})
 }
 
-func (s *Server) samplingForModel(model string) gw.SamplingParams {
+func (s *Server) samplingForModel(ctx context.Context, model string) gw.SamplingParams {
 	var out gw.SamplingParams
 
-	// First, check if we have DB sampling configs for this model's provider
-	if s.router != nil {
-		_, route, err := s.router.Resolve(model)
+	// First, check if we have DB sampling configs for this model's provider.
+	// In shared multi-tenant mode the per-tenant bundle owns the sampling
+	// overrides so two tenants can have different defaults.
+	if router := s.routerFor(ctx); router != nil {
+		_, route, err := router.Resolve(model)
 		if err == nil {
-			s.dbSamplingConfigsMutex.RLock()
-			if dbConfig, ok := s.dbSamplingConfigs[route.ProviderName]; ok {
-				s.dbSamplingConfigsMutex.RUnlock()
-				// Use DB config values
+			if dbConfig, ok := s.samplingConfigFor(ctx, route.ProviderName); ok {
 				out = dbConfig
 				logger.Debugf("gateway: using DB sampling config for model %s (provider %s): max_tokens=%d",
 					model, route.ProviderName, out.MaxTokens)
 				return out
 			}
-			s.dbSamplingConfigsMutex.RUnlock()
 		}
 	}
 
@@ -165,13 +166,16 @@ func (s *Server) samplingForModel(model string) gw.SamplingParams {
 	return out
 }
 
-// bootstrapFromDatabase builds providers and router from database configurations
-// This is called after initial YAML sync to ensure DB is the runtime source of truth
-func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provider_config.Repository, apiKeyRepo provider_api_keys.Repository) error {
-	// Get all active provider configurations from database
+// bootstrapFromDatabase loads provider configurations for the request's
+// tenant and returns a fully built bundle. The caller decides what to do
+// with the bundle — install it as the process-wide default (single-tenant
+// boot) or cache it under the tenant key (shared multi-tenant request).
+// Mutating Server pointers in here was what gave us the cross-tenant race;
+// now the function is purely a builder.
+func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provider_config.Repository, apiKeyRepo provider_api_keys.Repository) (*tenantBundle, error) {
 	configs, err := providerRepo.List(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	reg := gw.NewRegistry()
@@ -340,57 +344,43 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		}
 	}
 
-	// Update server state while keeping pointer identity stable so other
-	// components (agents/workflows/memory) that hold registry/router pointers
-	// observe refreshed provider data.
-	s.mu.Lock()
-	if s.reg == nil {
-		s.reg = reg
-	} else {
-		s.reg.Reset(reg.All())
-	}
+	router := gw.NewRouter(reg, modelMap)
+	router.SetModelRoutes(modelRoutes)
 
-	if s.router == nil {
-		s.router = gw.NewRouter(s.reg, modelMap)
-	} else {
-		s.router.SetRegistry(s.reg)
-		s.router.SetModelToProvider(modelMap)
-	}
-	s.router.SetModelRoutes(modelRoutes)
-	s.mu.Unlock()
-
-	// Store DB sampling configs
-	s.dbSamplingConfigsMutex.Lock()
-	s.dbSamplingConfigs = dbSamplingConfigs
-	s.dbSamplingConfigsMutex.Unlock()
-
-	// Clear default model cache since provider configs changed
+	// Clear default model cache since provider configs changed. The cache
+	// is process-wide (model name string) and changing tenants can change
+	// what model "default" means; clearing on every load keeps it honest
+	// at minor cost.
 	s.invalidateDefaultModelCache()
 
-	// Debug: Log which providers were actually loaded
 	providerNames := make([]string, 0, len(aggregated))
 	for provName := range aggregated {
 		providerNames = append(providerNames, provName)
 	}
 	logger.Infof("gateway: loaded %d providers from database: %v", len(aggregated), providerNames)
-
-	// Debug: Log model mappings
 	for model, prov := range modelMap {
 		logger.Debugf("gateway: model '%s' mapped to provider '%s'", model, prov)
 	}
 
-	return nil
+	return &tenantBundle{
+		reg:             reg,
+		router:          router,
+		samplingConfigs: dbSamplingConfigs,
+	}, nil
 }
 
-// RefreshProviders reloads providers from the database (for hot-reload)
+// RefreshProviders reloads providers from the database (for hot-reload). In
+// shared mode the bundle is cached under the request's tenant key; in
+// single-tenant mode it replaces the process-wide default.
 func (s *Server) RefreshProviders(ctx context.Context, providerRepo *provider_config.Repository, apiKeyRepo provider_api_keys.Repository) error {
 	logger.Info("gateway: refreshing providers from database")
-	err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo)
-	if err == nil {
-		// Clear default model cache after refresh
-		s.invalidateDefaultModelCache()
+	bundle, err := s.bootstrapFromDatabase(ctx, providerRepo, apiKeyRepo)
+	if err != nil {
+		return err
 	}
-	return err
+	s.installBundle(tenantKeyFromContext(ctx), bundle)
+	s.invalidateDefaultModelCache()
+	return nil
 }
 
 // seedDatabaseFromYAML loads provider configs from YAML and saves to database (one-time seeding)
@@ -569,14 +559,11 @@ func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rot
 	providerRepo := providerRepoAny.(*provider_config.Repository)
 	apiKeyRepo := apiKeyRepoAny.(provider_api_keys.Repository)
 
-	// Find which provider supports this model
-	s.mu.RLock()
-	if s.router == nil {
-		s.mu.RUnlock()
+	router := s.routerFor(ctx)
+	if router == nil {
 		return false, ""
 	}
-	provider, route, err := s.router.ResolveWithContext(ctx, modelAlias)
-	s.mu.RUnlock()
+	provider, route, err := router.ResolveWithContext(ctx, modelAlias)
 
 	if err != nil || provider == nil {
 		logger.Debugf("gateway: could not find provider for model %s", modelAlias)
@@ -678,38 +665,22 @@ func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rot
 		return false, ""
 	}
 
-	// Build new registry with all existing providers except the one being rotated
+	currentReg := s.regFor(ctx)
 	newReg := gw.NewRegistry()
-	if s.reg != nil {
-		for name, prov := range s.reg.All() {
+	if currentReg != nil {
+		for name, prov := range currentReg.All() {
 			if !strings.EqualFold(name, matchingConfig.ProviderName) {
 				newReg.Register(prov)
 			}
 		}
 	}
-
-	// Add the rotated provider
 	newReg.Register(newProvider)
 
-	// Build model-to-provider map for router
 	modelToProvider := make(map[string]string)
 	for _, model := range matchingConfig.EnabledModels {
 		modelToProvider[strings.ToLower(model)] = matchingConfig.ProviderName
 	}
-
-	// Re-create router with new registry
 	newRouter := gw.NewRouter(newReg, modelToProvider)
-
-	// Copy existing model routes and fallbacks if they exist
-	if s.router != nil {
-		// Note: We can't easily copy routes/fallbacks from old router
-		// They would need to be reconstructed from config
-		// For now, the new provider's models will be accessible through the registry
-	}
-
-	// Replace registry and router
-	s.reg = newReg
-	s.router = newRouter
 
 	logger.Infof("gateway: successfully rotated keys for provider %s", matchingConfig.ProviderName)
 

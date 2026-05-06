@@ -13,8 +13,16 @@ import (
 func (s *Server) Moderation(ctx context.Context, req *connect.Request[gatewaypb.ModerationRequest]) (*connect.Response[gatewaypb.ModerationResponse], error) {
 	logger.Debug("gateway: processing moderation request")
 
+	if err := s.EnsureProvidersForRequest(ctx); err != nil {
+		logger.WithFields("error", err.Error()).Warn("gateway: failed to ensure providers for moderation request")
+	}
+	bundle := s.providersFor(ctx)
+	if bundle == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, gw.ErrNotImplemented("moderation: no providers configured for this tenant"))
+	}
+
 	// Find a provider that supports moderation
-	provider, providerName, ok := s.reg.FindModerationProvider()
+	provider, providerName, ok := bundle.reg.FindModerationProvider()
 	if !ok {
 		return nil, connect.NewError(connect.CodeUnimplemented, gw.ErrNotImplemented("moderation: no moderation provider available"))
 	}

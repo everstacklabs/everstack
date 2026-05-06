@@ -69,7 +69,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	if err := base.EnsureProvidersForRequest(ctx); err != nil {
 		logger.WithFields("error", err.Error()).Warn("gateway: failed to refresh tenant providers for chat request")
 	}
-	if base.router == nil {
+	if base.routerFor(ctx) == nil {
 		base.bootstrapFromConfig()
 	}
 	// Inject repository from server context into request context
@@ -155,7 +155,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	norm.Model = model
 
 	// Apply sampling params: database/config settings always take precedence if set
-	configSampling := base.samplingForModel(norm.Model)
+	configSampling := base.samplingForModel(ctx, norm.Model)
 	configApplied := false
 	if configSampling.Temperature != 0 {
 		norm.Sampling.Temperature = configSampling.Temperature
@@ -284,10 +284,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	// Validate model exists BEFORE dispatching command with tracing
 	// This prevents session.started events for model-not-found errors
-	if base.router != nil {
+	if base.routerFor(ctx) != nil {
 		resolveStart := time.Now()
 		ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
-		provider, actualModel, err := base.router.ResolveWithContext(ctx, model)
+		provider, actualModel, err := base.routerFor(ctx).ResolveWithContext(ctx, model)
 		resolveDuration := time.Since(resolveStart).Milliseconds()
 
 		if err != nil {
@@ -383,7 +383,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		}
 		recordStreamUsage := func() {
 			if streamUsage != nil {
-				streamProvider := base.getProviderForModel(streamModel)
+				streamProvider := base.getProviderForModel(ctx, streamModel)
 				costDetails := metrics.CalculateCost(streamProvider, streamModel, streamUsage.PromptTokens, streamUsage.CompletionTokens, 0)
 
 				// Set attributes on root span for dashboard queries
@@ -424,7 +424,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					}
 					r := norm
 					r.Model = alias
-					err := gw.HandleChatStream(tx, base.router, r, captureSend)
+					err := gw.HandleChatStream(tx, base.routerFor(ctx), r, captureSend)
 					elapsed := time.Since(start)
 					if cancel != nil {
 						cancel()
@@ -475,7 +475,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							}
 							r2 := norm
 							r2.Model = alias
-							err = gw.HandleChatStream(tx2, base.router, r2, captureSend)
+							err = gw.HandleChatStream(tx2, base.routerFor(ctx), r2, captureSend)
 							if cancel2 != nil {
 								cancel2()
 							}
@@ -587,7 +587,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 					// === RECORD FULL METRICS FOR CACHE HIT ===
 					// Calculate cost savings (the cost we avoided by using cache)
-					cachedProvider := base.getProviderForModel(cachedResp.Model)
+					cachedProvider := base.getProviderForModel(ctx, cachedResp.Model)
 					costSaved := metrics.CalculateCost(cachedProvider, cachedResp.Model,
 						cachedResp.Usage.PromptTokens, cachedResp.Usage.CompletionTokens, 0)
 
@@ -710,7 +710,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 							// === RECORD FULL METRICS FOR CACHE HIT ===
 							// Calculate cost savings (the cost we avoided by using cache)
-							semanticCachedProvider := base.getProviderForModel(cachedResp.Model)
+							semanticCachedProvider := base.getProviderForModel(ctx, cachedResp.Model)
 							costSaved := metrics.CalculateCost(semanticCachedProvider, cachedResp.Model,
 								cachedResp.Usage.PromptTokens, cachedResp.Usage.CompletionTokens, 0)
 
@@ -802,7 +802,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	}
 
 	requestedModel := model // Store for fallback tracking
-	resp, err := gw.HandleChat(ctx, base.router, norm)
+	resp, err := gw.HandleChat(ctx, base.routerFor(ctx), norm)
 
 	// Tool Loop: Execute serverless functions if response contains tool calls
 	// This loop continues until the LLM returns a response without tool calls
@@ -847,7 +847,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		norm.ToolChoice = nil
 
 		// Re-invoke the LLM with the updated conversation
-		resp, err = gw.HandleChat(ctx, base.router, norm)
+		resp, err = gw.HandleChat(ctx, base.routerFor(ctx), norm)
 
 		// Add telemetry for tool loop iteration
 		span.AddEvent("tool_loop_iteration", trace.WithAttributes(
@@ -874,7 +874,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		_, respSpan := telemetry.StartResponseProcessingSpan(ctx)
 
 		latencyMs := time.Since(startTime).Milliseconds()
-		respProvider := base.getProviderForModel(resp.Model)
+		respProvider := base.getProviderForModel(ctx, resp.Model)
 		span.SetAttributes(
 			attribute.String("model.served", resp.Model),
 			attribute.String("provider", respProvider),
@@ -1095,7 +1095,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 			// Retry with rotated provider
 			logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "rotation_attempt", keyRotation+1).Info("gateway: retrying with rotated key")
-			resp, err = gw.HandleChat(ctx, base.router, norm)
+			resp, err = gw.HandleChat(ctx, base.routerFor(ctx), norm)
 			if err == nil {
 				// Success! Clear the failed key marker for next request
 				if currentKeyID != "" {
@@ -1178,7 +1178,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						defer fallbackSpan.End()
 					}
 
-					if rr, e := gw.HandleChat(fallbackCtx, base.router, r); e == nil {
+					if rr, e := gw.HandleChat(fallbackCtx, base.routerFor(ctx), r); e == nil {
 						if fallbackSpan != nil {
 							fallbackSpan.SetStatus(codes.Ok, "parallel fallback succeeded")
 						}
@@ -1213,7 +1213,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				// Record fallback success on main span
 				span.SetAttributes(
 					attribute.String("model.served", rr.Model),
-					attribute.String("provider", base.getProviderForModel(rr.Model)),
+					attribute.String("provider", base.getProviderForModel(ctx, rr.Model)),
 					attribute.Int("fallback.attempts", int(fallbackAttempts)),
 				)
 				span.SetStatus(codes.Ok, "fallback succeeded")
@@ -1255,7 +1255,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					defer fallbackSpan.End()
 				}
 
-				if rr, e := gw.HandleChat(tx, base.router, r); e == nil {
+				if rr, e := gw.HandleChat(tx, base.routerFor(ctx), r); e == nil {
 					if cancel != nil {
 						cancel()
 					}
@@ -1284,7 +1284,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					// Record fallback success on main span
 					span.SetAttributes(
 						attribute.String("model.served", rr.Model),
-						attribute.String("provider", base.getProviderForModel(rr.Model)),
+						attribute.String("provider", base.getProviderForModel(ctx, rr.Model)),
 						attribute.Int("fallback.attempts", int(fallbackAttempts)),
 						attribute.Int64("latency_ms", elapsed.Milliseconds()),
 					)
@@ -1366,7 +1366,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	if err := base.EnsureProvidersForRequest(ctx); err != nil {
 		logger.WithFields("error", err.Error()).Warn("gateway: failed to refresh tenant providers for embeddings request")
 	}
-	if base.router == nil {
+	if base.routerFor(ctx) == nil {
 		base.bootstrapFromConfig()
 	}
 	// Ensure a server-side correlation ID exists for this request (with emb_ prefix)
@@ -1502,8 +1502,8 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
 
 	// Validate model exists BEFORE calling provider
-	if base.router != nil {
-		provider, actualModel, err := base.router.ResolveWithContext(ctx, model)
+	if base.routerFor(ctx) != nil {
+		provider, actualModel, err := base.routerFor(ctx).ResolveWithContext(ctx, model)
 		resolveDuration := time.Since(resolveStart).Milliseconds()
 
 		if err != nil {
@@ -1536,7 +1536,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 
 	// Primary provider call
 	norm := gw.EmbeddingsRequest{Model: model, Input: inputText}
-	resp, err := gw.HandleEmbeddings(ctx, base.router, norm)
+	resp, err := gw.HandleEmbeddings(ctx, base.routerFor(ctx), norm)
 	if err == nil {
 		// Start response processing span
 		_, respSpan := telemetry.StartResponseProcessingSpan(ctx)
@@ -1556,7 +1556,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 		}
 
 		// Calculate cost
-		providerName := base.getProviderForModel(model)
+		providerName := base.getProviderForModel(ctx, model)
 		costDetails := metrics.CalculateCost(providerName, model, inputTokens, 0, 0)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
 
@@ -1676,7 +1676,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			for _, alias := range step.Aliases {
 				al := alias
 				go func() {
-					if rr, e := gw.HandleEmbeddings(tx, base.router, gw.EmbeddingsRequest{Model: al, Input: inputText}); e == nil {
+					if rr, e := gw.HandleEmbeddings(tx, base.routerFor(ctx), gw.EmbeddingsRequest{Model: al, Input: inputText}); e == nil {
 						select {
 						case resCh <- rr:
 						default:
@@ -1709,7 +1709,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 				}
 
 				// Calculate cost for fallback and record usage metrics
-				fallbackProvider := base.getProviderForModel(rr.Model)
+				fallbackProvider := base.getProviderForModel(ctx, rr.Model)
 				fallbackCost := metrics.CalculateCost(fallbackProvider, rr.Model, fallbackTokens, 0, 0)
 				base.recordUsageMetrics(int64(fallbackTokens), 0, fallbackCost.EstimatedUSD, 0, false)
 
@@ -1742,7 +1742,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			if alias == "" || alias == model {
 				continue
 			}
-			if rr, e := gw.HandleEmbeddings(ctx, base.router, gw.EmbeddingsRequest{Model: alias, Input: inputText}); e == nil {
+			if rr, e := gw.HandleEmbeddings(ctx, base.routerFor(ctx), gw.EmbeddingsRequest{Model: alias, Input: inputText}); e == nil {
 				// Record fallback success
 				latencyMs := time.Since(startTime).Milliseconds()
 				span.SetAttributes(
@@ -1763,7 +1763,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 				}
 
 				// Calculate cost for fallback and record usage metrics
-				seqFallbackProvider := base.getProviderForModel(rr.Model)
+				seqFallbackProvider := base.getProviderForModel(ctx, rr.Model)
 				seqFallbackCost := metrics.CalculateCost(seqFallbackProvider, rr.Model, fallbackTokens, 0, 0)
 				base.recordUsageMetrics(int64(fallbackTokens), 0, seqFallbackCost.EstimatedUSD, 0, false)
 
