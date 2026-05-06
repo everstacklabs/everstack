@@ -72,7 +72,11 @@ func (s *Server) DeleteApiKey(ctx context.Context, req *connect.Request[api_keyp
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
-	cmd := api_keycmd.NewRevokeApiKeyCommand(req.Msg.GetId(), "", "")
+	orgID := contextkeys.GetTenantID(ctx)
+	if orgID == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
+	cmd := api_keycmd.NewRevokeApiKeyCommand(req.Msg.GetId(), orgID, "", "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -87,7 +91,11 @@ func (s *Server) GetApiKey(ctx context.Context, req *connect.Request[api_keypb.G
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
-	q := apikey.NewGetApiKeyByIDQuery(req.Msg.GetId(), "", "")
+	orgID := contextkeys.GetTenantID(ctx)
+	if orgID == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
+	q := apikey.NewGetApiKeyByIDQuery(req.Msg.GetId(), orgID, "")
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -131,13 +139,18 @@ func (s *Server) ListApiKeys(ctx context.Context, req *connect.Request[api_keypb
 
 	// Convert the request parameters
 	userID := req.Msg.GetUserId()
-	// Resolve org_id: prefer context, then EVS_ORG_ID env var, then request param
+	// org id comes from context only. The previous code fell back to
+	// req.Msg.GetOrgId() when context was empty, which let any caller
+	// list another tenant's API keys by setting `org_id` in the request
+	// body — the same body-trust pattern that produced the 2026-05-06
+	// cross-tenant leak. EVS_ORG_ID survives as a self-hosted single-tenant
+	// override only when context is empty.
 	orgID := contextkeys.GetTenantID(ctx)
 	if orgID == "" {
 		orgID = os.Getenv("EVS_ORG_ID")
 	}
 	if orgID == "" {
-		orgID = req.Msg.GetOrgId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	// Instance-level isolation: each managed instance only sees its own keys
 	instanceID := os.Getenv("EVS_INSTANCE_ID")

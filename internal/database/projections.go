@@ -607,9 +607,20 @@ func (pm *ProjectionManager) handleApiKeyRevoked(ctx context.Context, event Even
 	if pm.db == nil {
 		return nil
 	}
+	// Scope the UPDATE by org_id so a revoke event for one tenant cannot
+	// flip the revoked bit on a same-id row in another tenant's namespace.
+	// Older revoke events written before the command carried org_id will
+	// have an empty org_id in the payload; we skip them to avoid an
+	// unscoped UPDATE — a stale event re-applied during replay must not
+	// silently delete keys.
+	orgID, _ := payload["org_id"].(string)
+	if orgID == "" {
+		logger.Warnf("projections: api.key.revoked event missing org_id, skipping (id=%v)", payload["id"])
+		return nil
+	}
 	_, err := pm.db.ExecContext(ctx, `
-		UPDATE api_keys SET revoked=TRUE, revoked_at=$2::timestamptz, updated_at=$2::timestamptz WHERE id=$1
-	`, payload["id"], payload["revoked_at"])
+		UPDATE api_keys SET revoked=TRUE, revoked_at=$2::timestamptz, updated_at=$2::timestamptz WHERE id=$1 AND org_id=$3
+	`, payload["id"], payload["revoked_at"], orgID)
 	return err
 }
 

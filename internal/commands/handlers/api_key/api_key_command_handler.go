@@ -97,6 +97,7 @@ func (h *ApiKeyCommandHandler) handleRevoke(ctx context.Context, cmd *RevokeApiK
 
 	payload := map[string]interface{}{
 		"id":             cmd.KeyID,
+		"org_id":         cmd.OrgID,
 		"revoked":        true,
 		"revoked_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,

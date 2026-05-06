@@ -24,6 +24,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
+	"github.com/everstacklabs/everstack/internal/query"
 	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 )
@@ -34,9 +35,15 @@ const (
 	sessionCacheExpiration = 2 * time.Minute
 )
 
-// cacheEntry holds cached API key validation results
+// cacheEntry holds cached API key validation results, including the owning
+// organisation id so the caller can install it on the request context. Before
+// 2026-05-06 the cache only carried `valid` and the request was authenticated
+// without ever telling downstream handlers which tenant the key belonged to;
+// every tenant-scoped query then either ran without a filter or used a
+// fallback that produced cross-tenant reads.
 type cacheEntry struct {
 	valid     bool
+	orgID     string
 	expiresAt time.Time
 }
 
@@ -115,41 +122,34 @@ func (i *APIKeyConnectInterceptor) cleanupCache() {
 	}
 }
 
-// validateCached checks if a key hash is valid, using cache when available
-func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey string, hash string) bool {
-	// Fast-Path Auth Check (Bloom Filter + Lock-Free Cache)
-	// This bypasses hashing and local mutex map if possible.
+// validateCached checks if a key hash is valid and, on success, returns the
+// owning organisation id so the caller can scope the request to that tenant.
+// The fastpath bloom filter is consulted only for fast rejection; a "valid"
+// hit there still falls through to the cache/DB so we can always recover the
+// org id (the bloom filter has no payload). The cache layer stores the org id
+// alongside the validity bit, so warm-cache requests stay one map lookup.
+func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey string, hash string) (string, bool) {
 	if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
-		valid, definitelyInvalid := engine.ValidateAPIKey(apiKey)
-		if valid {
-			// Fast-path hit!
-			return true
-		}
+		_, definitelyInvalid := engine.ValidateAPIKey(apiKey)
 		if definitelyInvalid {
-			// Fast-path rejection (Bloom Filter says no)
-			return false
+			return "", false
 		}
-		// Fall through to DB validation if Bloom filter says "maybe"
 	}
 
-	// Check cache first
 	if cached, ok := i.cache.Load(hash); ok {
 		if entry, ok := cached.(cacheEntry); ok {
 			if time.Now().Before(entry.expiresAt) {
-				return entry.valid
+				return entry.orgID, entry.valid
 			}
-			// Expired, remove it
 			i.cache.Delete(hash)
 		}
 	}
 
-	// Cache miss or expired - validate from DB
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil || sys == nil {
-		return false
+		return "", false
 	}
 
-	// Use a bounded context so a slow/stuck DB doesn't block the entire request.
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
@@ -157,9 +157,17 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 	q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
 	resp, qerr := sys.QueryBus.Execute(queryCtx, q)
 
-	// Check if query succeeded and returned a valid API key
-	// The query handler returns APIKeyReadModel when found, nil when not found
 	valid := qerr == nil && resp != nil
+	orgID := ""
+	if valid {
+		if qr, ok := resp.(*query.Response); ok && qr.Data != nil {
+			if rm, ok := qr.Data.(apikeyq.APIKeyReadModel); ok && rm.OrgID != nil {
+				orgID = *rm.OrgID
+			}
+		} else if rm, ok := resp.(apikeyq.APIKeyReadModel); ok && rm.OrgID != nil {
+			orgID = *rm.OrgID
+		}
+	}
 
 	if !valid {
 		hashPrefix := hash
@@ -179,20 +187,19 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 		).Warn("apikey: not found or invalid")
 	}
 
-	// Cache the result
 	i.cache.Store(hash, cacheEntry{
 		valid:     valid,
+		orgID:     orgID,
 		expiresAt: time.Now().Add(cacheExpiration),
 	})
 
-	// Mark as valid in fast-path cache
 	if valid {
 		if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
 			engine.MarkAPIKeyValid(apiKey)
 		}
 	}
 
-	return valid
+	return orgID, valid
 }
 
 // validateAPIKey performs the complete API key validation flow. It returns a
@@ -281,7 +288,8 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	}
 
 	// Validate against DB with caching (pass both apiKey and hash for fast-path)
-	if !i.validateCached(ctx, key, hash) {
+	orgID, valid := i.validateCached(ctx, key, hash)
+	if !valid {
 		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
 			mferrors.CreateEverstackError(nil, "invalid API key", ""),
@@ -289,7 +297,14 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		)
 	}
 
-	return ctx, nil
+	// Install the key's owning org id as the request's tenant id. Without
+	// this every API-key authenticated call would reach handlers with no
+	// tenant in context — the same gap that produced the cross-tenant leak
+	// fixed on 2026-05-06 when handlers were trusting body-supplied ids.
+	if orgID != "" {
+		ctx = contextkeys.WithTenantID(ctx, orgID)
+	}
+	return contextkeys.WithTenantAuthenticated(ctx), nil
 }
 
 // applySessionContext validates a session cookie and, on success, returns a

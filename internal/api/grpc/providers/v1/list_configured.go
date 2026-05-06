@@ -2,14 +2,19 @@ package v1
 
 import (
 	"context"
+	"errors"
 
 	"connectrpc.com/connect"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/services/provider_config"
 	providerspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1"
 )
 
 // ListConfiguredProviders returns all providers with their status (configured and unconfigured)
 func (s *Server) ListConfiguredProviders(ctx context.Context, req *connect.Request[providerspb.ListConfiguredProvidersRequest]) (*connect.Response[providerspb.ListConfiguredProvidersResponse], error) {
+	if contextkeys.GetTenantID(ctx) == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
 	// Get list of providers with their status
 	var statuses []provider_config.ProviderStatus
 	var err error

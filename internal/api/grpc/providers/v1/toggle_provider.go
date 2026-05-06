@@ -2,16 +2,21 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"connectrpc.com/connect"
 	providerCmd "github.com/everstacklabs/everstack/internal/commands/provider"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	providerspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1"
 )
 
 // ToggleProvider activates or deactivates a provider
 func (s *Server) ToggleProvider(ctx context.Context, req *connect.Request[providerspb.ToggleProviderRequest]) (*connect.Response[providerspb.ToggleProviderResponse], error) {
+	if contextkeys.GetTenantID(ctx) == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
 	if req.Msg.ProviderName == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("provider_name is required"))
 	}

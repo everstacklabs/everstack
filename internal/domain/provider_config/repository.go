@@ -23,6 +23,7 @@ const (
 // Configuration represents a provider configuration stored in the database
 type Configuration struct {
 	ID              string            `db:"id"`
+	OrganizationID  *string           `db:"organization_id"` // Owning tenant; NULL for legacy rows pre 2026-05-06 migration.
 	ProviderName    string            `db:"provider_name"`
 	APIKeyEncrypted string            `db:"api_key_encrypted"`
 	APIKeySource    string            `db:"api_key_source"` // "yaml" or "ui"
@@ -69,7 +70,7 @@ func (r *Repository) GetDB() *sqlx.DB {
 // List returns all provider configurations
 func (r *Repository) List(ctx context.Context) ([]*Configuration, error) {
 	query := `
-		SELECT id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source, 
+		SELECT id, organization_id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source,
 		       enabled_models, custom_base_url, custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
 		       COALESCE(catalog_status, '') as catalog_status, 
 		       COALESCE(is_from_catalog, false) as is_from_catalog,
@@ -277,7 +278,7 @@ func (r *Repository) GetLastSyncTime(ctx context.Context, providerName string) (
 // ListActive returns only active provider configurations
 func (r *Repository) ListActive(ctx context.Context) ([]*Configuration, error) {
 	query := `
-		SELECT id, provider_name, api_key_encrypted, enabled_models, custom_base_url,
+		SELECT id, organization_id, provider_name, api_key_encrypted, enabled_models, custom_base_url,
 		       custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
 		       COALESCE(provider_type, 'static') as provider_type,
 		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
@@ -418,9 +419,9 @@ func (r *Repository) MarkDeprecated(ctx context.Context, providerName string) er
 // ListAllWithCatalogStatus returns all provider configurations with their catalog status
 func (r *Repository) ListAllWithCatalogStatus(ctx context.Context) ([]*Configuration, error) {
 	query := `
-		SELECT id, provider_name, api_key_encrypted, enabled_models, custom_base_url,
+		SELECT id, organization_id, provider_name, api_key_encrypted, enabled_models, custom_base_url,
 		       custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
-		       COALESCE(catalog_status, 'configured') as catalog_status, 
+		       COALESCE(catalog_status, 'configured') as catalog_status,
 		       COALESCE(is_from_catalog, false) as is_from_catalog,
 		       catalog_synced_at, deprecated_at,
 		       COALESCE(provider_type, 'static') as provider_type,
@@ -454,6 +455,182 @@ func (r *Repository) ListAllWithCatalogStatus(ctx context.Context) ([]*Configura
 	}
 
 	return configs, nil
+}
+
+// ListForOrg returns provider configurations owned by a specific tenant.
+// Pre-migration rows with NULL organization_id are intentionally excluded —
+// every multi-tenant deployment that runs the migration must reassign the
+// legacy row to a real owner before it appears in any tenant's UI again.
+func (r *Repository) ListForOrg(ctx context.Context, orgID string) ([]*Configuration, error) {
+	if orgID == "" {
+		return nil, fmt.Errorf("org id is required")
+	}
+	query := `
+		SELECT id, organization_id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source,
+		       enabled_models, custom_base_url, custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
+		       COALESCE(catalog_status, '') as catalog_status,
+		       COALESCE(is_from_catalog, false) as is_from_catalog,
+		       catalog_synced_at, deprecated_at,
+		       COALESCE(provider_type, 'static') as provider_type,
+		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
+		       discovery_api_endpoint,
+		       last_used_at
+		FROM provider_configurations
+		WHERE organization_id = $1
+		ORDER BY provider_name ASC
+	`
+	var rows []Configuration
+	if err := r.db.SelectContext(ctx, &rows, query, orgID); err != nil {
+		return nil, fmt.Errorf("failed to list provider configurations for org: %w", err)
+	}
+	configs := make([]*Configuration, 0, len(rows))
+	for i := range rows {
+		if err := rows[i].unmarshalJSONB(); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		}
+		configs = append(configs, &rows[i])
+	}
+	return configs, nil
+}
+
+// GetForOrg fetches a tenant's provider configuration by name.
+func (r *Repository) GetForOrg(ctx context.Context, orgID, providerName string) (*Configuration, error) {
+	if orgID == "" {
+		return nil, fmt.Errorf("org id is required")
+	}
+	query := `
+		SELECT id, organization_id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source,
+		       enabled_models, custom_base_url, custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
+		       COALESCE(catalog_status, '') as catalog_status,
+		       COALESCE(is_from_catalog, false) as is_from_catalog,
+		       catalog_synced_at, deprecated_at,
+		       COALESCE(provider_type, 'static') as provider_type,
+		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
+		       discovery_api_endpoint,
+		       last_used_at
+		FROM provider_configurations
+		WHERE organization_id = $1 AND provider_name = $2
+	`
+	var config Configuration
+	if err := r.db.GetContext(ctx, &config, query, orgID, providerName); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("provider configuration not found: %s", providerName)
+		}
+		return nil, fmt.Errorf("failed to get provider configuration: %w", err)
+	}
+	if err := config.unmarshalJSONB(); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal JSONB: %w", err)
+	}
+	return &config, nil
+}
+
+// ExistsForOrg reports whether a tenant has configured a given provider.
+func (r *Repository) ExistsForOrg(ctx context.Context, orgID, providerName string) (bool, error) {
+	if orgID == "" {
+		return false, fmt.Errorf("org id is required")
+	}
+	var exists bool
+	err := r.db.GetContext(ctx, &exists, `
+		SELECT EXISTS(
+			SELECT 1 FROM provider_configurations
+			WHERE organization_id = $1 AND provider_name = $2
+		)
+	`, orgID, providerName)
+	if err != nil {
+		return false, fmt.Errorf("failed to check provider existence: %w", err)
+	}
+	return exists, nil
+}
+
+// UpsertForOrg creates or updates a provider configuration, scoped to the
+// caller's tenant. The (organization_id, provider_name) pair is the unique
+// key — different tenants can each configure their own OpenAI / Anthropic /
+// etc. without colliding, and a tenant updating their existing row never
+// touches another tenant's row.
+func (r *Repository) UpsertForOrg(ctx context.Context, orgID string, config *Configuration) error {
+	if orgID == "" {
+		return fmt.Errorf("org id is required")
+	}
+	if config.ID == "" {
+		config.ID = uuid.New().String()
+	}
+	config.OrganizationID = &orgID
+	if err := config.marshalJSONB(); err != nil {
+		return fmt.Errorf("failed to marshal JSONB: %w", err)
+	}
+	now := time.Now()
+	if config.CreatedAt.IsZero() {
+		config.CreatedAt = now
+	}
+	config.UpdatedAt = now
+
+	query := `
+		INSERT INTO provider_configurations
+		(id, organization_id, provider_name, api_key_encrypted, api_key_source, enabled_models, custom_base_url,
+		 custom_settings, is_active, created_at, updated_at, last_used_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		ON CONFLICT (organization_id, provider_name)
+		DO UPDATE SET
+			api_key_encrypted = EXCLUDED.api_key_encrypted,
+			api_key_source    = EXCLUDED.api_key_source,
+			enabled_models    = EXCLUDED.enabled_models,
+			custom_base_url   = EXCLUDED.custom_base_url,
+			custom_settings   = EXCLUDED.custom_settings,
+			is_active         = EXCLUDED.is_active,
+			updated_at        = EXCLUDED.updated_at,
+			last_used_at      = COALESCE(EXCLUDED.last_used_at, provider_configurations.last_used_at)
+		RETURNING id, created_at, updated_at, last_used_at
+	`
+
+	var returned struct {
+		ID         string     `db:"id"`
+		CreatedAt  time.Time  `db:"created_at"`
+		UpdatedAt  time.Time  `db:"updated_at"`
+		LastUsedAt *time.Time `db:"last_used_at"`
+	}
+	err := r.db.GetContext(ctx, &returned, query,
+		config.ID,
+		orgID,
+		config.ProviderName,
+		config.APIKeyEncrypted,
+		config.APIKeySource,
+		config.EnabledModelsJSON,
+		config.CustomBaseURL,
+		config.CustomSettingsJSON,
+		config.IsActive,
+		config.CreatedAt,
+		config.UpdatedAt,
+		config.LastUsedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to upsert provider configuration: %w", err)
+	}
+	config.ID = returned.ID
+	config.CreatedAt = returned.CreatedAt
+	config.UpdatedAt = returned.UpdatedAt
+	config.LastUsedAt = returned.LastUsedAt
+	return nil
+}
+
+// DeleteForOrg removes a tenant's provider configuration.
+func (r *Repository) DeleteForOrg(ctx context.Context, orgID, providerName string) error {
+	if orgID == "" {
+		return fmt.Errorf("org id is required")
+	}
+	res, err := r.db.ExecContext(ctx,
+		`DELETE FROM provider_configurations WHERE organization_id = $1 AND provider_name = $2`,
+		orgID, providerName)
+	if err != nil {
+		return fmt.Errorf("failed to delete provider configuration: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("provider configuration not found: %s", providerName)
+	}
+	return nil
 }
 
 // UpdateLastUsedAt updates the last_used_at timestamp for a provider

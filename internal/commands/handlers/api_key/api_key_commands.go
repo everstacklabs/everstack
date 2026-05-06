@@ -48,13 +48,17 @@ func (c CreateApiKeyCommand) Validate() error {
 	return nil
 }
 
-// RevokeApiKeyCommand requests revocation of an API key record by id.
+// RevokeApiKeyCommand requests revocation of an API key record by id, scoped
+// to the caller's org. The OrgID is mandatory because the projection's UPDATE
+// filters on it — without that filter, a caller who guessed any key id could
+// revoke another tenant's key.
 type RevokeApiKeyCommand struct {
 	commands.BaseCommand
 	KeyID string `json:"key_id"`
+	OrgID string `json:"org_id"`
 }
 
-func NewRevokeApiKeyCommand(keyID, userID, traceID string) *RevokeApiKeyCommand {
+func NewRevokeApiKeyCommand(keyID, orgID, userID, traceID string) *RevokeApiKeyCommand {
 	return &RevokeApiKeyCommand{
 		BaseCommand: commands.BaseCommand{
 			ID:        uuid.New().String(),
@@ -63,6 +67,7 @@ func NewRevokeApiKeyCommand(keyID, userID, traceID string) *RevokeApiKeyCommand 
 			TraceID:   traceID,
 		},
 		KeyID: keyID,
+		OrgID: orgID,
 	}
 }
 
@@ -71,6 +76,9 @@ func (c RevokeApiKeyCommand) CommandType() string { return "RevokeApiKey" }
 func (c RevokeApiKeyCommand) Validate() error {
 	if c.KeyID == "" {
 		return fmt.Errorf("key_id cannot be empty")
+	}
+	if c.OrgID == "" {
+		return fmt.Errorf("org_id cannot be empty")
 	}
 	return nil
 }

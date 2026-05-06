@@ -2,15 +2,20 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"connectrpc.com/connect"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	providerspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1"
 )
 
 // DeleteProviderConfiguration removes a provider configuration
 func (s *Server) DeleteProviderConfiguration(ctx context.Context, req *connect.Request[providerspb.DeleteProviderConfigurationRequest]) (*connect.Response[providerspb.DeleteProviderConfigurationResponse], error) {
+	if contextkeys.GetTenantID(ctx) == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
 	if req.Msg.ProviderName == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("provider_name is required"))
 	}

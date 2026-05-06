@@ -11,17 +11,22 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 )
 
-// GetApiKeyByIDQuery retrieves an API key by its ID (Postgres only).
-// Note: API key plaintext is never stored; only hash is returned.
+// GetApiKeyByIDQuery retrieves an API key by its ID. Scoping to the caller's
+// org id is required: without it any tenant could read another tenant's key
+// metadata by guessing the id (small UUID space, predictable when keys are
+// created in batches). The handler enforces the predicate even if a caller
+// forgets, so this is defense-in-depth not just an API tweak.
 type GetApiKeyByIDQuery struct {
 	query.BaseQuery
-	ID string `json:"id"`
+	ID    string `json:"id"`
+	OrgID string `json:"org_id"`
 }
 
-func NewGetApiKeyByIDQuery(id, userID, traceID string) *GetApiKeyByIDQuery {
+func NewGetApiKeyByIDQuery(id, orgID, traceID string) *GetApiKeyByIDQuery {
 	return &GetApiKeyByIDQuery{
 		BaseQuery: query.BaseQuery{},
 		ID:        id,
+		OrgID:     orgID,
 	}
 }
 
@@ -30,6 +35,9 @@ func (q GetApiKeyByIDQuery) QueryType() string { return "GetApiKeyByID" }
 func (q GetApiKeyByIDQuery) Validate() error {
 	if q.ID == "" {
 		return fmt.Errorf("id cannot be empty")
+	}
+	if q.OrgID == "" {
+		return fmt.Errorf("org id is required")
 	}
 	return nil
 }
@@ -70,7 +78,7 @@ func (h *ApiKeyQueryHandler) Handle(ctx context.Context, q query.Query) (interfa
 	).Debug("executing get api key by id query")
 
 	var out APIKeyReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, created_at, updated_at FROM api_keys WHERE id = $1`, qry.ID)
+	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, created_at, updated_at FROM api_keys WHERE id = $1 AND org_id = $2`, qry.ID, qry.OrgID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil

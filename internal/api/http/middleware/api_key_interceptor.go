@@ -55,6 +55,7 @@ func NewAPIKeyInterceptor(allowMissing bool) *APIKeyInterceptor {
 
 type apiKeyCacheEntry struct {
 	valid     bool
+	orgID     string
 	expiresAt time.Time
 }
 
@@ -175,21 +176,18 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		extractStart := time.Now()
 		apiKey := extractAPIKeyFromHeaders(r.Header)
 
-		// Fast-Path Auth Check (Bloom Filter + Lock-Free Cache)
-		// This bypasses hashing and local mutex map if possible.
+		// Fast-path bloom filter is consulted only for fast rejection.
+		// "Valid" hits previously short-circuited the request without ever
+		// looking at which tenant the key belonged to — the bloom has no
+		// payload — so every API-key call entered downstream handlers with
+		// no tenant in context. We now always fall through to the cache/DB
+		// path so we can recover the org id and install it on the context.
 		if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
-			valid, definitelyInvalid := engine.ValidateAPIKey(apiKey)
-			if valid {
-				// Fast-path hit!
-				next.ServeHTTP(w, r)
-				return
-			}
+			_, definitelyInvalid := engine.ValidateAPIKey(apiKey)
 			if definitelyInvalid {
-				// Fast-path rejection (Bloom Filter says no)
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
-			// Fall through to DB validation if Bloom filter says "maybe"
 		}
 
 		// Prefer HMAC hash when configured; else fallback to legacy
@@ -203,7 +201,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 
 		// Cache fast-path
 		cacheStart := time.Now()
-		if valid, hit := i.lookupCache(hash); hit {
+		if orgID, valid, hit := i.lookupCache(hash); hit {
 			if valid {
 				cacheDuration := time.Since(cacheStart)
 				totalDuration := time.Since(start)
@@ -217,6 +215,9 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					"total_duration_us":    totalDuration.Microseconds(),
 					"cache_hit":            true,
 				}).Debug("API key validation profiling (cache hit)")
+				if orgID != "" {
+					r = r.WithContext(contextkeys.WithTenantID(r.Context(), orgID))
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -232,28 +233,35 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		resp, qerr := sys.QueryBus.Execute(queryCtx, q)
 		cancel()
 		if qerr != nil || resp == nil {
-			i.rememberCache(hash, false)
+			i.rememberCache(hash, false, "")
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
+		var resolvedOrgID string
 		if qr, ok := resp.(*query.Response); ok {
 			if qr.Data == nil {
-				i.rememberCache(hash, false)
+				i.rememberCache(hash, false, "")
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
-			i.rememberCache(hash, true)
+			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok && rm.OrgID != nil {
+				resolvedOrgID = *rm.OrgID
+			}
+			i.rememberCache(hash, true, resolvedOrgID)
 
 			// Mark as valid in fast-path cache
 			if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
 				engine.MarkAPIKeyValid(apiKey)
 			}
 		} else {
-			i.rememberCache(hash, false)
+			i.rememberCache(hash, false, "")
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
 		dbDuration := time.Since(dbStart)
+		if resolvedOrgID != "" {
+			r = r.WithContext(contextkeys.WithTenantID(r.Context(), resolvedOrgID))
+		}
 
 		totalDuration := time.Since(start)
 		logger.WithFields(map[string]interface{}{
@@ -332,21 +340,26 @@ func isSameOriginRequest(r *http.Request) bool {
 	return false
 }
 
-func (i *APIKeyInterceptor) lookupCache(hash string) (bool, bool) {
+// lookupCache returns (orgID, valid, hit). Carrying orgID in the cache lets
+// the wrapper install it on the request context after a warm-cache validation,
+// without re-querying the DB. Without that, every API-key authenticated
+// request would still need a follow-up lookup to know which tenant it
+// belongs to — or, worse, fall through with no tenant context at all.
+func (i *APIKeyInterceptor) lookupCache(hash string) (string, bool, bool) {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
 	if e, ok := i.cache[hash]; ok {
 		if time.Now().Before(e.expiresAt) {
-			return e.valid, true
+			return e.orgID, e.valid, true
 		}
 	}
-	return false, false
+	return "", false, false
 }
 
-func (i *APIKeyInterceptor) rememberCache(hash string, valid bool) {
+func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.cache[hash] = apiKeyCacheEntry{valid: valid, expiresAt: time.Now().Add(i.cacheTTL)}
+	i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, expiresAt: time.Now().Add(i.cacheTTL)}
 }
 
 func extractAPIKeyFromHeaders(h http.Header) string {
