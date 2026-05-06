@@ -1,4 +1,3 @@
-import { Iconify } from '@everstack/ui/icons'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 
 export const VaultLlmProvidersActions: ActionGroup[] = [
@@ -50,20 +49,6 @@ export const VaultLlmProvidersActions: ActionGroup[] = [
           { value: 'active', label: 'Active' },
           { value: 'expired', label: 'Expired' },
         ],
-      },
-    ],
-  },
-  {
-    actions: [
-      // Button actions
-      {
-        type: 'button',
-        key: 'create-llm-provider-keys',
-        label: 'Add Custom Provider',
-        icon: <Iconify.Icon icon="ri:apps-2-ai-line" className="w-6 h-6" />,
-        variant: 'default',
-        onClick: (setDialogOpen: (open: boolean) => void) => () =>
-          setDialogOpen(true),
       },
     ],
   },

@@ -4,7 +4,7 @@ import { Iconify } from '@everstack/ui/icons'
 import { useCatalogStatus } from '@/hooks/vault/use-catalog'
 import { ChangelogModal } from './changelog-dialog'
 
-const { Button, Card, CardContent } = ui
+const { Button } = ui
 
 export function CatalogUpdateBanner() {
     const { data: status } = useCatalogStatus()
@@ -15,35 +15,48 @@ export function CatalogUpdateBanner() {
     }
 
     const totalNewItems = (status.newModelsCount || 0) + (status.newProvidersCount || 0)
+    const summaryParts = [
+        status.newProvidersCount > 0
+            ? `${status.newProvidersCount} provider${status.newProvidersCount === 1 ? '' : 's'} added`
+            : '',
+        status.newModelsCount > 0
+            ? `${status.newModelsCount} model${status.newModelsCount === 1 ? '' : 's'} added`
+            : '',
+    ].filter(Boolean)
 
     return (
         <>
-            <Card className="bg-brand-secondary-50 dark:bg-blue-950/20 border-blue-200 rounded-sm dark:border-brand-secondary-800 py-1">
-                <CardContent className="flex items-center justify-between pl-2 pr-1">
-                    <div className="flex items-center gap-3">
-                        <Iconify.Icon icon="material-symbols:update" className="size-4 text-brand-secondary-600" />
-                        <div className="flex-1 mb-0.5">
-                            <span className="font-medium text-brand-secondary-800 text-xs dark:text-brand-secondary-200">
-                                {totalNewItems} new {totalNewItems === 1 ? 'item' : 'items'} available!
+            <div className="flex items-center justify-between gap-3 border border-brand-main-600 bg-brand-main-800/50 px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-brand-secondary-500/10 text-brand-secondary-300">
+                        <Iconify.Icon icon="material-symbols:update" className="size-4" />
+                    </span>
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                            <span className="text-xs font-medium text-white">
+                                Provider catalog updated
                             </span>
-                            <span className="text-xs text-brand-secondary-700 dark:text-brand-secondary-300 ml-2">
-                                {status.newModelsCount > 0 && `${status.newModelsCount} new models`}
-                                {status.newModelsCount > 0 && status.newProvidersCount > 0 && ', '}
-                                {status.newProvidersCount > 0 && `${status.newProvidersCount} new providers`}
+                            <span className="text-xs text-white/45">
+                                {totalNewItems} change{totalNewItems === 1 ? '' : 's'}
                             </span>
                         </div>
+                        {summaryParts.length > 0 && (
+                            <p className="mt-0.5 truncate text-xs text-white/55">
+                                {summaryParts.join(', ')}
+                            </p>
+                        )}
                     </div>
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setShowChangelog(true)}
-                        className="ml-4 text-xs px-2 rounded-xs"
-                    >
-                        <Iconify.Icon icon="material-symbols:history" className="size-4" />
-                        View Changes
-                    </Button>
-                </CardContent>
-            </Card>
+                </div>
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setShowChangelog(true)}
+                    className="h-7 shrink-0 rounded-xs px-2 text-xs text-white/75 hover:bg-brand-main-700 hover:text-white"
+                >
+                    <Iconify.Icon icon="material-symbols:history" className="size-4" />
+                    Changelog
+                </Button>
+            </div>
 
             <ChangelogModal
                 open={showChangelog}

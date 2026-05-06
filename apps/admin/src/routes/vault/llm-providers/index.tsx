@@ -141,31 +141,41 @@ function LLMProvidersPage() {
 
             {/* Content */}
             {!isLoading && !error && (
-                <div className='space-y-8'>
-                    {/* Header with Catalog Update Banner and Settings */}
-                    <CatalogUpdateBanner />
+                <div className='space-y-6'>
+                    <div className='space-y-2'>
+                        <CatalogUpdateBanner />
 
-                    {/* Sync Status Warning - Subtle */}
-                    {syncStatus && !syncStatus.inSync && (
-                        <div className='flex items-center gap-2 text-xs text-yellow-100 bg-yellow-700/40 border border-yellow-700 rounded px-3'>
-                            <Iconify.Icon icon='mdi:alert-circle' className='h-4 w-4' />
-                            <span>Config out of sync</span>
-                            <button
-                                onClick={async () => {
-                                    try {
-                                        await reloadMutation.mutateAsync()
-                                        toast.success('Config reloaded successfully')
-                                    } catch (error) {
-                                        toast.error(`Reload failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
-                                    }
-                                }}
-                                disabled={reloadMutation.isPending}
-                                className='underline hover:text-yellow-700 disabled:opacity-50 disabled:cursor-not-allowed'
-                            >
-                                {reloadMutation.isPending ? 'Reloading...' : 'Reload'}
-                            </button>
-                        </div>
-                    )}
+                        {/* YAML-to-database sync status */}
+                        {syncStatus && !syncStatus.inSync && (
+                            <div className='flex items-center justify-between gap-3 border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100'>
+                                <div className='flex min-w-0 items-center gap-2.5'>
+                                    <span className='flex size-6 shrink-0 items-center justify-center rounded-sm bg-amber-500/10 text-amber-200'>
+                                        <Iconify.Icon icon='mdi:file-refresh-outline' className='h-4 w-4' />
+                                    </span>
+                                    <div className='min-w-0'>
+                                        <p className='font-medium text-amber-100'>Provider config file changed</p>
+                                        <p className='mt-0.5 truncate text-amber-100/65'>
+                                            Reload to apply the latest YAML provider settings to the database.
+                                        </p>
+                                    </div>
+                                </div>
+                                <button
+                                    onClick={async () => {
+                                        try {
+                                            await reloadMutation.mutateAsync()
+                                            toast.success('Config reloaded successfully')
+                                        } catch (error) {
+                                            toast.error(`Reload failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
+                                        }
+                                    }}
+                                    disabled={reloadMutation.isPending}
+                                    className='shrink-0 rounded-xs border border-amber-400/25 px-2 py-1 text-amber-100 hover:bg-amber-400/10 disabled:cursor-not-allowed disabled:opacity-50'
+                                >
+                                    {reloadMutation.isPending ? 'Reloading...' : 'Reload config'}
+                                </button>
+                            </div>
+                        )}
+                    </div>
 
                     {/* Configured Providers Section */}
                     {configuredProviders.length > 0 && (

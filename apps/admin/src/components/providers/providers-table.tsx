@@ -2,7 +2,6 @@ import { ResponsiveTable, type ColumnConfig, type RowAction } from '@/ui/table'
 import dayjs from 'dayjs'
 import { type ProviderStatus } from '@/server/providers'
 import { ProviderDisplay } from './provider-icon'
-import { NewModelsIndicator } from '@/components/catalog'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { useProviderAPIKeys } from '@/hooks/vault'
@@ -58,7 +57,6 @@ export function ProvidersTable({
                             <span className="text-xs text-white/50 truncate">
                                 {provider.catalog?.name}
                             </span>
-                            <NewModelsIndicator providerName={provider.catalog?.name} />
                         </div>
                     </div>
                 </div>
