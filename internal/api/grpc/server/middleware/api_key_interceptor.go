@@ -46,7 +46,7 @@ type APIKeyConnectInterceptor struct {
 	policy       *apilic.Policy
 	cache        sync.Map // map[string]cacheEntry
 	sessionDB    *sqlx.DB // direct DB session validation for self-hosted mode (nil = disabled)
-	sessionCache sync.Map // map[token]cacheEntry (session validation cache)
+	sessionCache sync.Map // map[token]sessionAuth (session validation cache)
 }
 
 // NewAPIKeyInterceptor constructs an interceptor with API key validation and caching.
@@ -105,7 +105,7 @@ func (i *APIKeyConnectInterceptor) cleanupCache() {
 			return true
 		})
 		i.sessionCache.Range(func(key, value interface{}) bool {
-			if entry, ok := value.(cacheEntry); ok {
+			if entry, ok := value.(sessionAuth); ok {
 				if now.After(entry.expiresAt) {
 					i.sessionCache.Delete(key)
 				}
@@ -195,26 +195,31 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 	return valid
 }
 
-// validateAPIKey performs the complete API key validation flow
-func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.Header, proc string, correlationID string) error {
+// validateAPIKey performs the complete API key validation flow. It returns a
+// context that may have the user's tenant id installed when the request was
+// authenticated via a session cookie — without that, every tenant-scoped
+// handler downstream rejects the call with "tenant context missing", which
+// is the regression the body-trust removal exposed on 2026-05-06. For API
+// key and bypass paths we return ctx unchanged.
+func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.Header, proc string, correlationID string) (context.Context, error) {
 	// Managed/shared tenant requests are authenticated by tenant middleware.
 	if tenant.ConfigFromContext(ctx) != nil {
-		return nil
+		return ctx, nil
 	}
 	if contextkeys.IsTenantAuthenticated(ctx) {
-		return nil
+		return ctx, nil
 	}
 
 	// Check policy-based bypass (configured in services/config/config.yaml)
 	if i.policy != nil && i.policy.ShouldBypassProcedure(proc) {
 		logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation per policy")
-		return nil
+		return ctx, nil
 	}
 
 	// Reject Bearer tokens for non-CreateApiKey procedures — except CLIService
 	// which uses JWT tokens from the device authorization flow
 	if hasAuthBearer(hdr) && !strings.Contains(proc, "CLIService") {
-		return i.errorWithCorrelation(
+		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
 			mferrors.CreateEverstackError(nil, "Invalid authorization token; use "+common.EverstackApiKey, ""),
 			correlationID,
@@ -223,20 +228,28 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 
 	// CLIService with Bearer token — let it through, the handler validates the JWT
 	if hasAuthBearer(hdr) && strings.Contains(proc, "CLIService") {
-		return nil
+		return ctx, nil
 	}
 
-	// Allow same-origin requests without API key
+	// Same-origin: try to resolve tenant from the session cookie. Falls back
+	// to authenticated-only if no cookie or no membership.
 	if isSameOrigin(ctx, hdr) {
-		return nil
+		if i.sessionDB != nil {
+			if token := extractSessionCookie(hdr, "es_everstack_session"); token != "" {
+				if newCtx, ok := i.applySessionContext(ctx, token); ok {
+					return newCtx, nil
+				}
+			}
+		}
+		return ctx, nil
 	}
 
 	// Self-hosted session auth: validate session cookie directly against DB
 	if i.sessionDB != nil {
 		if token := extractSessionCookie(hdr, "es_everstack_session"); token != "" {
-			if i.validateSessionDB(ctx, token) {
+			if newCtx, ok := i.applySessionContext(ctx, token); ok {
 				logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Authenticated via self-hosted session cookie")
-				return nil
+				return newCtx, nil
 			}
 		}
 	}
@@ -245,13 +258,13 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	// M2M requests have either x-mf-service-token or x-mf-instance-id headers with a signature
 	if hasM2MAuth(hdr) {
 		logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Allowing M2M authenticated request")
-		return nil
+		return ctx, nil
 	}
 
 	// Extract and validate API key
 	key := strings.TrimSpace(hdr.Get(common.EverstackApiKey))
 	if key == "" {
-		return i.errorWithCorrelation(
+		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
 			correlationID,
 		)
@@ -260,7 +273,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	// Hash the key
 	hash, ok := apikeylib.Hash(key)
 	if !ok || strings.TrimSpace(hash) == "" {
-		return i.errorWithCorrelation(
+		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
 			mferrors.CreateEverstackError(nil, "invalid API key format", ""),
 			correlationID,
@@ -269,14 +282,42 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 
 	// Validate against DB with caching (pass both apiKey and hash for fast-path)
 	if !i.validateCached(ctx, key, hash) {
-		return i.errorWithCorrelation(
+		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
 			mferrors.CreateEverstackError(nil, "invalid API key", ""),
 			correlationID,
 		)
 	}
 
-	return nil
+	return ctx, nil
+}
+
+// applySessionContext validates a session cookie and, on success, returns a
+// context carrying the session's user id and primary tenant id along with
+// the WithTenantAuthenticated marker. Mirrors the HTTP middleware's
+// resolveSession + applySessionAuth pair so admin requests reach
+// tenant-scoped handlers with a real tenant in context regardless of which
+// transport they entered through.
+func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, token string) (context.Context, bool) {
+	auth := i.lookupSession(ctx, token)
+	if !auth.valid {
+		return ctx, false
+	}
+	if auth.userID != "" {
+		ctx = contextkeys.WithUserID(ctx, auth.userID)
+	}
+	if auth.tenantID != "" {
+		ctx = contextkeys.WithTenantID(ctx, auth.tenantID)
+	}
+	return contextkeys.WithTenantAuthenticated(ctx), true
+}
+
+// sessionAuth is the cached result of a session-cookie lookup.
+type sessionAuth struct {
+	valid     bool
+	userID    string
+	tenantID  string
+	expiresAt time.Time
 }
 
 // errorWithCorrelation creates a connect error with correlation ID
@@ -293,10 +334,12 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 		// Detect endpoint type from procedure and generate appropriate correlation ID
 		endpoint := correlation.DetectEndpointFromProcedure(proc)
 		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
-		// Validate API key
-		if err := i.validateAPIKey(ctx, req.Header(), proc, correlationID); err != nil {
+		// Validate API key — also installs session-derived tenant context.
+		newCtx, err := i.validateAPIKey(ctx, req.Header(), proc, correlationID)
+		if err != nil {
 			return nil, err
 		}
+		ctx = newCtx
 		// Call next handler
 		resp, err := next(ctx, req)
 
@@ -331,11 +374,12 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 		// Detect endpoint type from procedure and generate appropriate correlation ID
 		endpoint := correlation.DetectEndpointFromProcedure(proc)
 		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
-		// Validate API key
-		if err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID); err != nil {
+		// Validate API key — also installs session-derived tenant context.
+		newCtx, err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID)
+		if err != nil {
 			return err
 		}
-		return next(ctx, conn)
+		return next(newCtx, conn)
 	}
 }
 
@@ -357,49 +401,69 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 		endpoint := correlation.DetectEndpointFromProcedure(proc)
 		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
 
-		// Validate API key
-		if err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID); err != nil {
+		// Validate API key — also installs session-derived tenant context.
+		newCtx, err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID)
+		if err != nil {
 			return err
 		}
 
-		return next(ctx, conn)
+		return next(newCtx, conn)
 	}
 }
 
-// validateSessionDB validates a session token directly against the database (self-hosted mode).
-// Results are cached for sessionCacheExpiration to avoid hitting the DB on every request.
-func (i *APIKeyConnectInterceptor) validateSessionDB(ctx context.Context, token string) bool {
-	// Check session cache first
+// lookupSession validates a session token against the sessions table and
+// resolves the user's primary organisation id. Mirrors the HTTP middleware's
+// resolveSession; see that comment for the org-selection rationale.
+func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token string) sessionAuth {
 	if cached, ok := i.sessionCache.Load(token); ok {
-		if entry, ok := cached.(cacheEntry); ok {
+		if entry, ok := cached.(sessionAuth); ok {
 			if time.Now().Before(entry.expiresAt) {
-				return entry.valid
+				return entry
 			}
 			i.sessionCache.Delete(token)
 		}
 	}
 
-	// Query sessions table directly
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	var expiresAt time.Time
+	var (
+		userID         string
+		sessionExpires time.Time
+	)
 	err := i.sessionDB.QueryRowContext(queryCtx,
-		`SELECT expires_at FROM sessions WHERE token = $1`, token,
-	).Scan(&expiresAt)
-
-	valid := err == nil && !errors.Is(err, sql.ErrNoRows) && time.Now().Before(expiresAt)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.WithFields("error", err.Error()).Warn("apikey: self-hosted session DB lookup failed")
+		`SELECT user_id::text, expires_at FROM sessions WHERE token = $1`, token,
+	).Scan(&userID, &sessionExpires)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			logger.WithFields("error", err.Error()).Warn("apikey: self-hosted session DB lookup failed")
+		}
+		i.sessionCache.Store(token, sessionAuth{expiresAt: time.Now().Add(sessionCacheExpiration)})
+		return sessionAuth{}
+	}
+	if !time.Now().Before(sessionExpires) {
+		i.sessionCache.Store(token, sessionAuth{expiresAt: time.Now().Add(sessionCacheExpiration)})
+		return sessionAuth{}
 	}
 
-	// Cache result
-	i.sessionCache.Store(token, cacheEntry{
-		valid:     valid,
-		expiresAt: time.Now().Add(sessionCacheExpiration),
-	})
+	var tenantID string
+	if err := i.sessionDB.QueryRowContext(queryCtx,
+		`SELECT organization_id::text FROM organization_members
+		 WHERE user_id = $1
+		 ORDER BY joined_at ASC
+		 LIMIT 1`, userID,
+	).Scan(&tenantID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		logger.WithFields("error", err.Error(), "user_id", userID).Warn("apikey: org membership lookup failed")
+	}
 
-	return valid
+	auth := sessionAuth{
+		valid:     true,
+		userID:    userID,
+		tenantID:  tenantID,
+		expiresAt: time.Now().Add(sessionCacheExpiration),
+	}
+	i.sessionCache.Store(token, auth)
+	return auth
 }
 
 // extractSessionCookie extracts a specific cookie value from the Cookie header.

@@ -10,6 +10,7 @@ import {
     signOut as signOutApi,
 } from '@/server/auth'
 import { isCloudManaged } from '@/lib/cloud-mode'
+import { identifyUser, resetPostHog } from '@/lib/posthog'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
 
 // Refresh interval: 4 minutes (tokens typically expire in 5-15 minutes)
@@ -112,6 +113,21 @@ export function useSession() {
             useAgentSessionStore.getState().clearAll()
         }
     }, [query.data?.user?.organizations, queryClient])
+
+    useEffect(() => {
+        const user = query.data?.user?.user
+        const org = query.data?.user?.organizations?.[0]
+        if (query.data?.authenticated && user) {
+            identifyUser({
+                userId: user.id,
+                email: user.email,
+                name: user.name,
+                organizationId: org?.id,
+                organizationSlug: org?.slug,
+                organizationName: org?.name,
+            })
+        }
+    }, [query.data?.authenticated, query.data?.user?.user?.id, query.data?.user?.organizations])
 
     // Set up automatic token refresh when authenticated
     useEffect(() => {
@@ -245,6 +261,7 @@ export function useSignOut() {
             // never redirect through the cloud signout endpoint anymore —
             // that killed the cloud session and was wrong for the
             // instance-only logout flow.
+            resetPostHog()
             queryClient.clear()
             window.location.href = '/login'
         },

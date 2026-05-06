@@ -95,9 +95,17 @@ func NewSPAHandler() http.Handler {
 				host = r.Host
 			}
 			cloudURL := os.Getenv("EVS_CLOUD_URL")
+			posthogKey := os.Getenv("EVS_POSTHOG_KEY")
+			posthogHost := os.Getenv("EVS_POSTHOG_HOST")
 			envObj := fmt.Sprintf("{VITE_API_BASE_URL: '%s://%s'", scheme, host)
 			if cloudURL != "" {
 				envObj += fmt.Sprintf(", CLOUD_URL: '%s'", cloudURL)
+			}
+			if posthogKey != "" {
+				envObj += fmt.Sprintf(", POSTHOG_KEY: '%s'", posthogKey)
+			}
+			if posthogHost != "" {
+				envObj += fmt.Sprintf(", POSTHOG_HOST: '%s'", posthogHost)
 			}
 			envObj += "}"
 			inject := fmt.Sprintf("<script>window.__env=Object.assign(window.__env||{}, %s);</script>", envObj)

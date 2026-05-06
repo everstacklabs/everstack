@@ -49,6 +49,7 @@
     "monaco-themes": "^0.4.8",
     "monaco-yaml": "^5.4.0",
     "morphdom": "^2.7.8",
+    "posthog-js": "^1.372.9",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",

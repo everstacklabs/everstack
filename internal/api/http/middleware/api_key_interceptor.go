@@ -40,7 +40,7 @@ type APIKeyInterceptor struct {
 	mu           sync.RWMutex
 	cacheTTL     time.Duration
 	sessionDB    *sqlx.DB // direct DB session validation for self-hosted mode
-	sessionCache sync.Map // map[token]apiKeyCacheEntry
+	sessionCache sync.Map // map[token]sessionAuth
 }
 
 // NewAPIKeyInterceptor creates a new API key interceptor with policy loaded from global config
@@ -55,6 +55,19 @@ func NewAPIKeyInterceptor(allowMissing bool) *APIKeyInterceptor {
 
 type apiKeyCacheEntry struct {
 	valid     bool
+	expiresAt time.Time
+}
+
+// sessionAuth carries the bits of a validated session cookie that downstream
+// handlers need: the user id, and the user's primary organisation id (the
+// first org they joined). Both are stamped into the request context so
+// tenant-scoped handlers don't have to rediscover them — and so they can
+// stop trusting the request body for tenant id, which is what caused the
+// 2026-05-06 cross-tenant leak.
+type sessionAuth struct {
+	valid     bool
+	userID    string
+	tenantID  string
 	expiresAt time.Time
 }
 
@@ -99,8 +112,22 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 
-		// Allow missing API key when request is same-origin as the server (frontend served by this instance)
+		// Same-origin and allow-missing paths: still authenticated, but we
+		// also try to pull the user's tenant id off the session cookie so
+		// tenant-scoped handlers downstream see a real tenant context.
+		// Without this every admin UI page would 403 with "tenant context
+		// missing", which is exactly the regression we hit after locking
+		// down the body-supplied tenant id fallback on 2026-05-06.
 		if isSameOriginRequest(r) || i.allowMissing {
+			if i.sessionDB != nil {
+				if cookie, err := r.Cookie("es_everstack_session"); err == nil && cookie.Value != "" {
+					if auth := i.resolveSession(r.Context(), cookie.Value); auth.valid {
+						r = applySessionAuth(r, auth)
+						next.ServeHTTP(w, r)
+						return
+					}
+				}
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -108,7 +135,8 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Self-hosted session auth: validate session cookie directly against DB
 		if i.sessionDB != nil {
 			if cookie, err := r.Cookie("es_everstack_session"); err == nil && cookie.Value != "" {
-				if i.validateSessionDB(r.Context(), cookie.Value) {
+				if auth := i.resolveSession(r.Context(), cookie.Value); auth.valid {
+					r = applySessionAuth(r, auth)
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -387,42 +415,90 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, db *sqlx.DB) *APIKeyIn
 	}
 }
 
-// validateSessionDB validates a session token directly against the database (self-hosted mode).
-// Results are cached to avoid hitting the DB on every request.
-func (i *APIKeyInterceptor) validateSessionDB(ctx context.Context, token string) bool {
-	// Check session cache first
+// resolveSession validates a session token against the sessions table and
+// resolves the user's primary organisation id. The org id is the missing
+// piece that lets downstream handlers read tenant from context only — see
+// the comment on sessionAuth for the rationale. Results are cached for
+// cacheTTL because every admin UI request goes through here.
+//
+// Org selection: pick the user's earliest-joined organisation. The admin
+// UI today reads `session.user.organizations[0]`, which is also ordered by
+// joined_at. A future "active org" concept (header / cookie field) would
+// override this; until then we mirror what the FE already does.
+func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) sessionAuth {
+	// Cache hit?
 	if cached, ok := i.sessionCache.Load(token); ok {
-		if entry, ok := cached.(apiKeyCacheEntry); ok {
+		if entry, ok := cached.(sessionAuth); ok {
 			if time.Now().Before(entry.expiresAt) {
-				return entry.valid
+				return entry
 			}
 			i.sessionCache.Delete(token)
 		}
 	}
 
-	// Query sessions table directly
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	var expiresAt time.Time
+	var (
+		userID         string
+		sessionExpires time.Time
+	)
 	err := i.sessionDB.QueryRowContext(queryCtx,
-		`SELECT expires_at FROM sessions WHERE token = $1`, token,
-	).Scan(&expiresAt)
-
-	valid := err == nil && !errors.Is(err, sql.ErrNoRows) && time.Now().Before(expiresAt)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.WithFields(map[string]interface{}{
-			"error": err.Error(),
-		}).Warn("apikey: self-hosted session DB lookup failed")
+		`SELECT user_id::text, expires_at FROM sessions WHERE token = $1`, token,
+	).Scan(&userID, &sessionExpires)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			logger.WithFields(map[string]interface{}{
+				"error": err.Error(),
+			}).Warn("apikey: self-hosted session DB lookup failed")
+		}
+		i.sessionCache.Store(token, sessionAuth{expiresAt: time.Now().Add(i.cacheTTL)})
+		return sessionAuth{}
+	}
+	if !time.Now().Before(sessionExpires) {
+		i.sessionCache.Store(token, sessionAuth{expiresAt: time.Now().Add(i.cacheTTL)})
+		return sessionAuth{}
 	}
 
-	// Cache result
-	i.sessionCache.Store(token, apiKeyCacheEntry{
-		valid:     valid,
-		expiresAt: time.Now().Add(i.cacheTTL),
-	})
+	var tenantID string
+	if err := i.sessionDB.QueryRowContext(queryCtx,
+		`SELECT organization_id::text FROM organization_members
+		 WHERE user_id = $1
+		 ORDER BY joined_at ASC
+		 LIMIT 1`, userID,
+	).Scan(&tenantID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		logger.WithFields(map[string]interface{}{
+			"error":   err.Error(),
+			"user_id": userID,
+		}).Warn("apikey: org membership lookup failed")
+	}
 
-	return valid
+	auth := sessionAuth{
+		valid:     true,
+		userID:    userID,
+		tenantID:  tenantID,
+		expiresAt: time.Now().Add(i.cacheTTL),
+	}
+	i.sessionCache.Store(token, auth)
+	return auth
+}
+
+// applySessionAuth installs the validated session's user and tenant ids on
+// the request context. Returns the original request unchanged if the auth
+// is empty so callers can chain it without checking validity.
+func applySessionAuth(r *http.Request, auth sessionAuth) *http.Request {
+	if !auth.valid {
+		return r
+	}
+	ctx := r.Context()
+	if auth.userID != "" {
+		ctx = contextkeys.WithUserID(ctx, auth.userID)
+	}
+	if auth.tenantID != "" {
+		ctx = contextkeys.WithTenantID(ctx, auth.tenantID)
+	}
+	ctx = contextkeys.WithTenantAuthenticated(ctx)
+	return r.WithContext(ctx)
 }
 
 // WithAPIKeyValidation is a convenience function that creates an interceptor and wraps a handler

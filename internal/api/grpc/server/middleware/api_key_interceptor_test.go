@@ -18,7 +18,7 @@ func TestValidateAPIKey_BypassesForTenantContext(t *testing.T) {
 		SchemaName:     "inst_test_schema",
 	})
 
-	if err := interceptor.validateAPIKey(ctx, http.Header{}, "/everstack.gateway.v1.GatewayService/ListModels", "corr-test"); err != nil {
+	if _, err := interceptor.validateAPIKey(ctx, http.Header{}, "/everstack.gateway.v1.GatewayService/ListModels", "corr-test"); err != nil {
 		t.Fatalf("expected tenant-context request to bypass API key validation, got error: %v", err)
 	}
 }
@@ -27,7 +27,7 @@ func TestValidateAPIKey_BypassesForTenantAuthenticatedFlag(t *testing.T) {
 	interceptor := NewAPIKeyInterceptorWithPolicy(false, nil)
 
 	ctx := contextkeys.WithTenantAuthenticated(context.Background())
-	if err := interceptor.validateAPIKey(ctx, http.Header{}, "/everstack.agents.v1.AgentsService/ListAgents", "corr-test"); err != nil {
+	if _, err := interceptor.validateAPIKey(ctx, http.Header{}, "/everstack.agents.v1.AgentsService/ListAgents", "corr-test"); err != nil {
 		t.Fatalf("expected tenant-authenticated request to bypass API key validation, got error: %v", err)
 	}
 }
