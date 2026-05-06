@@ -5,7 +5,6 @@ import (
 
 	"connectrpc.com/connect"
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -16,12 +15,11 @@ func (s *Server) ListAgentMemories(ctx context.Context, req *connect.Request[age
 		return connect.NewResponse(&agentspb.ListAgentMemoriesResponse{}), nil
 	}
 
-	tenantID := req.Msg.GetTenantId()
-	if tenantID == "" {
-		if tid, ok := ctx.Value(contextkeys.TenantIDKey).(string); ok {
-			tenantID = tid
-		}
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
+		return nil, err
 	}
+	_ = req // tenant id comes from context only — request body is ignored
 
 	opts := agentmem.ListOptions{
 		AgentID:  req.Msg.GetAgentId(),
@@ -65,11 +63,9 @@ func (s *Server) CreateAgentMemory(ctx context.Context, req *connect.Request[age
 		return nil, connect.NewError(connect.CodeFailedPrecondition, ErrMemoryNotConfigured)
 	}
 
-	tenantID := req.Msg.GetTenantId()
-	if tenantID == "" {
-		if tid, ok := ctx.Value(contextkeys.TenantIDKey).(string); ok {
-			tenantID = tid
-		}
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
+		return nil, err
 	}
 
 	scope := agentmem.MemoryScope(req.Msg.GetScope())

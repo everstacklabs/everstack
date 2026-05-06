@@ -23,15 +23,27 @@ func (s *Server) requireBackend() error {
 	return nil
 }
 
+// requireTenantID returns the tenant ID set by the auth middleware. It never
+// consults request fields, because those are client-controlled and would let
+// any caller read another tenant's data. An empty result is treated as an
+// unauthenticated request.
+func requireTenantID(ctx context.Context) (string, error) {
+	tid := contextkeys.GetTenantID(ctx)
+	if tid != "" {
+		return tid, nil
+	}
+	return "", connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+}
+
 // CreateCollection implements the ConnectRPC handler.
 func (s *Server) CreateCollection(ctx context.Context, req *connect.Request[memorypb.CreateCollectionRequest]) (*connect.Response[memorypb.CreateCollectionResponse], error) {
 	start := time.Now()
 	if err := s.requireBackend(); err != nil {
 		return nil, err
 	}
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
 	}
 	if req.Msg.GetName() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("name is required"))
@@ -75,9 +87,9 @@ func (s *Server) GetCollection(ctx context.Context, req *connect.Request[memoryp
 	if err := s.requireBackend(); err != nil {
 		return nil, err
 	}
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	coll, err := s.store.GetCollection(ctx, tenantID, req.Msg.GetName())
@@ -98,9 +110,9 @@ func (s *Server) ListCollections(ctx context.Context, req *connect.Request[memor
 	if err := s.requireBackend(); err != nil {
 		return nil, err
 	}
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	colls, err := s.store.ListCollections(ctx, tenantID)
@@ -128,9 +140,9 @@ func (s *Server) DeleteCollection(ctx context.Context, req *connect.Request[memo
 	if err := s.requireBackend(); err != nil {
 		return nil, err
 	}
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := s.store.DeleteCollection(ctx, tenantID, req.Msg.GetName()); err != nil {
@@ -150,9 +162,9 @@ func (s *Server) AddDocuments(ctx context.Context, req *connect.Request[memorypb
 	if err := s.requireBackend(); err != nil {
 		return nil, err
 	}
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	collName := req.Msg.GetCollectionName()
@@ -237,8 +249,11 @@ func (s *Server) DeleteDocument(ctx context.Context, req *connect.Request[memory
 	if err := s.requireBackend(); err != nil {
 		return nil, err
 	}
-	tenantID := contextkeys.GetTenantID(ctx)
-	if err := s.store.DeleteDocument(ctx, req.Msg.GetDocumentId()); err != nil {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.DeleteDocument(ctx, tenantID, req.Msg.GetDocumentId()); err != nil {
 		s.logRequest(tenantID, "", req.Msg.GetCollectionName(), "delete_document", "admin", start, nil, nil, err.Error())
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
@@ -255,9 +270,9 @@ func (s *Server) QueryCollection(ctx context.Context, req *connect.Request[memor
 	if err := s.requireBackend(); err != nil {
 		return nil, err
 	}
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	collName := req.Msg.GetCollectionName()
@@ -335,9 +350,9 @@ func (s *Server) GetMemoryAnalytics(ctx context.Context, req *connect.Request[me
 	if s.DB == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("analytics not available"))
 	}
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
 	}
 	from, _ := time.Parse(time.RFC3339, req.Msg.GetFrom())
 	to, _ := time.Parse(time.RFC3339, req.Msg.GetTo())

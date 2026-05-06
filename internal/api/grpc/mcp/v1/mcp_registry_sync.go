@@ -31,13 +31,14 @@ func (s *Server) ensureServerRegistered(ctx context.Context, tenantID, serverID 
 
 	var (
 		name, serverURL, transportType, authType, authConfigJSON, headersJSON, stdioConfigJSON string
+		ownerTenantID                                                                          string
 		enabled                                                                                bool
 	)
 	err := s.db.QueryRowContext(ctx,
-		`SELECT name, url, transport_type, auth_type, auth_config, headers, stdio_config, enabled
-		 FROM mcp_servers WHERE id = $1 AND deleted_at IS NULL`,
-		serverIDInt,
-	).Scan(&name, &serverURL, &transportType, &authType, &authConfigJSON, &headersJSON, &stdioConfigJSON, &enabled)
+		`SELECT name, url, transport_type, auth_type, auth_config, headers, stdio_config, enabled, tenant_id
+		 FROM mcp_servers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
+		serverIDInt, tenantID,
+	).Scan(&name, &serverURL, &transportType, &authType, &authConfigJSON, &headersJSON, &stdioConfigJSON, &enabled, &ownerTenantID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return connect.NewError(connect.CodeNotFound, errors.New("mcp server not found"))
@@ -54,7 +55,7 @@ func (s *Server) ensureServerRegistered(ctx context.Context, tenantID, serverID 
 		return nil
 	}
 
-	cfg := buildServerConfig(serverID, name, serverURL, transportType, authType, authConfigJSON, headersJSON, stdioConfigJSON)
+	cfg := buildServerConfig(serverID, ownerTenantID, name, serverURL, transportType, authType, authConfigJSON, headersJSON, stdioConfigJSON)
 	if cfg.AuthConfig != nil && cfg.AuthConfig.Type == mcp.AuthTypeOAuth2 {
 		if cfg.AuthConfig.AccessToken == "" {
 			return connect.NewError(connect.CodeFailedPrecondition,

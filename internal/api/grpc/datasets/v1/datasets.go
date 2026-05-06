@@ -34,12 +34,15 @@ func (s *DatasetServer) getSys(ctx context.Context) (*cqrs.System, error) {
 	return sys, nil
 }
 
-func getTenantID(ctx context.Context, reqTenantID string) string {
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = reqTenantID
-	}
-	return tenantID
+// getTenantID returns the tenant id set by the auth middleware. The reqTenantID
+// argument is intentionally ignored — it is client-controlled and accepting it
+// would let any caller read another tenant's data, which is the cross-tenant
+// leak class this helper now actively guards against. The argument is kept on
+// the signature so existing call sites compile, but it is dropped on the floor
+// here. Empty result means "request is unauthenticated"; callers must treat
+// that as an error before issuing a query.
+func getTenantID(ctx context.Context, _ string) string {
+	return contextkeys.GetTenantID(ctx)
 }
 
 func ensureTenantSchema(ctx context.Context, tenantID string) context.Context {

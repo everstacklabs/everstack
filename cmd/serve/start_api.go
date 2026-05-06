@@ -2058,6 +2058,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if err := apis.RegisterService(ctx, mcpServer); err != nil {
 			return nil, err
 		}
+		// Expose federated MCP tools to the agents runtime.
+		agentsServer.SetMcpRegistry(mcpRegistry)
 		// Register OAuth REST endpoints via the API router for correct priority
 		apis.HandleFunc("/mcp/oauth/initiate", mcpServer.HandleOAuthInitiate())
 		apis.HandleFunc("/mcp/oauth/callback", mcpServer.HandleOAuthCallback())

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"connectrpc.com/connect"
 	agentdeploy "github.com/everstacklabs/everstack/internal/agents/deployment"
@@ -19,6 +20,7 @@ import (
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/mcp"
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -121,6 +123,24 @@ type Server struct {
 	// EVS_SANDBOX_RECONCILER_ENABLED is on. Powers the per-tenant
 	// /v1/sandboxes/events stream; nil disables the endpoint.
 	eventBus *sandboxlc.EventBus
+
+	// MCP gateway registry. When set, federated MCP tools are exposed to
+	// agents as synthetic tool handlers via NewMcpToolHandlers.
+	mcpRegistry *mcp.Registry
+
+	// Cached single-tenant fallback decision. resolveTenantID consults this
+	// when the auth context lacks a tenant id; the fallback only fires when
+	// there is exactly one organization in the database. See agents.go for
+	// the full rationale — this is the cross-tenant leak guard.
+	singleTenantCache atomic.Pointer[singleTenantCacheEntry]
+}
+
+// singleTenantCacheEntry is the cached result of "is this instance a
+// single-tenant deployment, and if so, which org id is it". `ok=false`
+// means there are zero or multiple orgs and the fallback must not fire.
+type singleTenantCacheEntry struct {
+	tenantID string
+	ok       bool
 }
 
 // GrpcServer wraps Server for classic gRPC compatibility.
@@ -235,6 +255,12 @@ func (s *Server) SetBranchStore(store *agentrt.BranchStore) {
 // Called during startup if trooper feature is enabled.
 func (s *Server) SetTrooperManager(mgr *trooper.Manager) {
 	s.trooperMgr = mgr
+}
+
+// SetMcpRegistry wires the MCP gateway registry so federated MCP tools are
+// exposed to agents as synthetic tool handlers during RunTurnStream.
+func (s *Server) SetMcpRegistry(registry *mcp.Registry) {
+	s.mcpRegistry = registry
 }
 
 // SetPortExposureConfig sets the base domain, TLS flag, and listen port for constructing port URLs.

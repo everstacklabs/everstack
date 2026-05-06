@@ -14,6 +14,7 @@ import (
 type NetworkConfig struct {
 	TapDevice    string
 	HostIP       string
+	HostIface    string
 	GuestIP      string
 	GuestMAC     string
 	SubnetMask   string
@@ -24,6 +25,11 @@ type NetworkConfig struct {
 
 // SetupNetwork creates a TAP device and configures iptables for the VM.
 func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, dnsServers []string) (*NetworkConfig, error) {
+	if len(dnsServers) == 0 {
+		dnsServers = []string{"8.8.8.8", "1.1.1.1"}
+	}
+	hostIface := defaultOutboundInterface()
+
 	// Generate unique TAP device name (max 15 chars for IFNAMSIZ)
 	tapName := fmt.Sprintf("tap-%s", vmID)
 	if len(tapName) > 15 {
@@ -39,6 +45,7 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 	cfg := &NetworkConfig{
 		TapDevice:    tapName,
 		HostIP:       hostIP,
+		HostIface:    hostIface,
 		GuestIP:      guestIP,
 		GuestMAC:     guestMAC,
 		SubnetMask:   "/30",
@@ -62,6 +69,14 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 	if err := runCmd("ip", "link", "set", tapName, "up"); err != nil {
 		cleanupTap(tapName)
 		return nil, fmt.Errorf("failed to bring up TAP: %w", err)
+	}
+
+	// Ensure the host forwards packets between the TAP interface and its
+	// outbound interface. This is usually enabled on Kubernetes nodes, but dev
+	// Firecracker hosts are often plain VMs where the kernel default is off.
+	if err := runCmd("sysctl", "-w", "net.ipv4.ip_forward=1"); err != nil {
+		cleanupTap(tapName)
+		return nil, fmt.Errorf("failed to enable IPv4 forwarding: %w", err)
 	}
 
 	// Configure iptables based on network mode
@@ -91,7 +106,11 @@ func configureIptables(cfg *NetworkConfig) error {
 	case sandbox.NetworkAllow:
 		// Allow all outbound, enable NAT
 		if err := runCmd("iptables", "-t", "nat", "-A", "POSTROUTING",
-			"-o", "eth0", "-s", cfg.GuestIP+"/30", "-j", "MASQUERADE"); err != nil {
+			"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE"); err != nil {
+			return err
+		}
+		if err := runCmd("iptables", "-A", "FORWARD", "-o", cfg.TapDevice,
+			"-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"); err != nil {
 			return err
 		}
 		return runCmd("iptables", "-A", "FORWARD", "-i", cfg.TapDevice, "-j", "ACCEPT")
@@ -99,7 +118,11 @@ func configureIptables(cfg *NetworkConfig) error {
 	case sandbox.NetworkWhitelist:
 		// Allow only specific hosts
 		if err := runCmd("iptables", "-t", "nat", "-A", "POSTROUTING",
-			"-o", "eth0", "-s", cfg.GuestIP+"/30", "-j", "MASQUERADE"); err != nil {
+			"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE"); err != nil {
+			return err
+		}
+		if err := runCmd("iptables", "-A", "FORWARD", "-o", cfg.TapDevice,
+			"-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"); err != nil {
 			return err
 		}
 
@@ -130,12 +153,16 @@ func cleanupIptables(cfg *NetworkConfig) {
 	switch cfg.Mode {
 	case sandbox.NetworkAllow:
 		_ = runCmd("iptables", "-t", "nat", "-D", "POSTROUTING",
-			"-o", "eth0", "-s", cfg.GuestIP+"/30", "-j", "MASQUERADE")
+			"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE")
+		_ = runCmd("iptables", "-D", "FORWARD", "-o", cfg.TapDevice,
+			"-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT")
 		_ = runCmd("iptables", "-D", "FORWARD", "-i", cfg.TapDevice, "-j", "ACCEPT")
 
 	case sandbox.NetworkWhitelist:
 		_ = runCmd("iptables", "-t", "nat", "-D", "POSTROUTING",
-			"-o", "eth0", "-s", cfg.GuestIP+"/30", "-j", "MASQUERADE")
+			"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE")
+		_ = runCmd("iptables", "-D", "FORWARD", "-o", cfg.TapDevice,
+			"-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT")
 		for _, dns := range cfg.DNSServers {
 			_ = runCmd("iptables", "-D", "FORWARD", "-i", cfg.TapDevice, "-d", dns, "-p", "udp", "--dport", "53", "-j", "ACCEPT")
 			_ = runCmd("iptables", "-D", "FORWARD", "-i", cfg.TapDevice, "-d", dns, "-p", "tcp", "--dport", "53", "-j", "ACCEPT")
@@ -159,6 +186,21 @@ func runCmd(name string, args ...string) error {
 		return fmt.Errorf("%s %s: %w (%s)", name, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 	}
 	return nil
+}
+
+func defaultOutboundInterface() string {
+	cmd := exec.Command("ip", "route", "show", "default")
+	output, err := cmd.Output()
+	if err != nil {
+		return "eth0"
+	}
+	fields := strings.Fields(string(output))
+	for i, f := range fields {
+		if f == "dev" && i+1 < len(fields) {
+			return fields[i+1]
+		}
+	}
+	return "eth0"
 }
 
 func generateMAC() string {

@@ -175,7 +175,11 @@ type AuthConfig struct {
 
 // ServerConfig holds all configuration needed to connect to an MCP server.
 type ServerConfig struct {
-	ID            string
+	ID string
+	// TenantID is the owning tenant. Required for tenant isolation in the
+	// registry; entries without TenantID can be enumerated by anyone via
+	// FederatedToolsForTenant.
+	TenantID      string
 	Name          string
 	URL           string
 	TransportType TransportType

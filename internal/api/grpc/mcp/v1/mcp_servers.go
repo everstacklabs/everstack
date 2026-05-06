@@ -51,6 +51,7 @@ func (s *Server) RegisterMcpServer(ctx context.Context, req *connect.Request[mcp
 	// Register in the live registry and discover tools
 	cfg := mcp.ServerConfig{
 		ID:            strconv.FormatInt(serverID, 10),
+		TenantID:      tenantID,
 		Name:          req.Msg.Name,
 		URL:           req.Msg.Url,
 		TransportType: mcp.TransportType(transportType),
@@ -605,9 +606,10 @@ func buildAuthConfig(authType string, authConfigStruct *structpb.Struct) *mcp.Au
 
 // buildServerConfig constructs a ServerConfig from DB-loaded fields. Used when
 // restoring servers from the database on startup.
-func buildServerConfig(id string, name, url, transportType, authType, authConfigJSON, headersJSON, stdioConfigJSON string) mcp.ServerConfig {
+func buildServerConfig(id, tenantID string, name, url, transportType, authType, authConfigJSON, headersJSON, stdioConfigJSON string) mcp.ServerConfig {
 	cfg := mcp.ServerConfig{
 		ID:            id,
+		TenantID:      tenantID,
 		Name:          name,
 		URL:           url,
 		TransportType: mcp.TransportType(transportType),

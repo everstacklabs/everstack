@@ -117,6 +117,11 @@ func (r *Registry) All() []*ServerEntry {
 }
 
 // FederatedTools returns all tools across all enabled servers.
+//
+// DEPRECATED for multi-tenant callers: this method does NOT filter by
+// tenant. Use FederatedToolsForTenant in any code path that runs on
+// behalf of a specific tenant (e.g. agent runtime). Kept for admin /
+// diagnostic surfaces.
 func (r *Registry) FederatedTools() []FederatedTool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -136,10 +141,61 @@ func (r *Registry) FederatedTools() []FederatedTool {
 	return result
 }
 
+// FederatedToolsForTenant returns tools only from servers owned by the given
+// tenant. Empty tenantID returns no results — fail-closed to prevent leaks
+// from callers that forgot to scope.
+func (r *Registry) FederatedToolsForTenant(tenantID string) []FederatedTool {
+	if tenantID == "" {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var result []FederatedTool
+	for _, entry := range r.servers {
+		if !entry.Enabled {
+			continue
+		}
+		if entry.Config.TenantID != tenantID {
+			continue
+		}
+		for _, tool := range entry.Tools {
+			result = append(result, FederatedTool{
+				ServerID:   entry.Config.ID,
+				ServerName: entry.Config.Name,
+				Tool:       tool,
+			})
+		}
+	}
+	return result
+}
+
 // CallTool routes a tool call to the appropriate server.
+//
+// DEPRECATED for multi-tenant callers: does not verify ownership. Use
+// CallToolForTenant in any code path acting on behalf of a tenant.
 func (r *Registry) CallTool(ctx context.Context, serverID, toolName string, args map[string]interface{}) (*ToolCallResult, error) {
 	entry, ok := r.Get(serverID)
 	if !ok {
+		return nil, fmt.Errorf("mcp registry: server %q not found", serverID)
+	}
+	if !entry.Enabled {
+		return nil, fmt.Errorf("mcp registry: server %q is disabled", serverID)
+	}
+	return entry.Client.CallTool(ctx, toolName, args)
+}
+
+// CallToolForTenant routes a tool call only when the server is owned by the
+// given tenant. Fails closed on missing tenantID, missing server, disabled
+// server, or tenant mismatch.
+func (r *Registry) CallToolForTenant(ctx context.Context, tenantID, serverID, toolName string, args map[string]interface{}) (*ToolCallResult, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("mcp registry: tenant id required")
+	}
+	entry, ok := r.Get(serverID)
+	if !ok {
+		return nil, fmt.Errorf("mcp registry: server %q not found", serverID)
+	}
+	if entry.Config.TenantID != tenantID {
 		return nil, fmt.Errorf("mcp registry: server %q not found", serverID)
 	}
 	if !entry.Enabled {

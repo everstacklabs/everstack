@@ -17,8 +17,8 @@ type VectorStore interface {
 	DeleteCollection(ctx context.Context, tenantID, name string) error
 	// AddDocuments adds documents to a collection, returning generated IDs.
 	AddDocuments(ctx context.Context, collectionID string, docs []Document) ([]string, error)
-	// DeleteDocument deletes a single document and its embeddings.
-	DeleteDocument(ctx context.Context, documentID string) error
+	// DeleteDocument deletes a single document and its embeddings, scoped by tenant.
+	DeleteDocument(ctx context.Context, tenantID, documentID string) error
 	// Store stores pre-computed embedding chunks into a collection.
 	Store(ctx context.Context, collectionID string, chunks []Chunk) error
 	// Query searches for similar vectors in a collection.

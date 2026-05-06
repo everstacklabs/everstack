@@ -259,7 +259,7 @@ func (s *QdrantStore) AddDocuments(ctx context.Context, collectionID string, doc
 	return ids, nil
 }
 
-func (s *QdrantStore) DeleteDocument(ctx context.Context, documentID string) error {
+func (s *QdrantStore) DeleteDocument(ctx context.Context, tenantID, documentID string) error {
 	// DeleteDocument removes all points with the given document_id payload value.
 	// We don't know which collection the document belongs to, so we need to search
 	// across all collections. This is a trade-off of not having a separate document table.

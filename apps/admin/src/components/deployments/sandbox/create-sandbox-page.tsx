@@ -54,7 +54,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     memoryMb: 512,
     diskMb: 1024,
     timeoutSeconds: 300,
-    networkMode: 'whitelist',
+    networkMode: 'allow',
     workDir: '/trooper',
   },
   {
@@ -69,7 +69,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     memoryMb: 512,
     diskMb: 1024,
     timeoutSeconds: 300,
-    networkMode: 'whitelist',
+    networkMode: 'allow',
     workDir: '/trooper',
   },
   {
@@ -84,7 +84,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     memoryMb: 512,
     diskMb: 1024,
     timeoutSeconds: 300,
-    networkMode: 'whitelist',
+    networkMode: 'allow',
     workDir: '/trooper',
   },
   {
@@ -99,7 +99,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     memoryMb: 1024,
     diskMb: 2048,
     timeoutSeconds: 600,
-    networkMode: 'whitelist',
+    networkMode: 'allow',
     workDir: '/trooper',
   },
   {
@@ -114,7 +114,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     memoryMb: 1024,
     diskMb: 2048,
     timeoutSeconds: 600,
-    networkMode: 'whitelist',
+    networkMode: 'allow',
     workDir: '/trooper',
   },
   {
@@ -129,7 +129,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     memoryMb: 512,
     diskMb: 1024,
     timeoutSeconds: 300,
-    networkMode: 'whitelist',
+    networkMode: 'allow',
     workDir: '/trooper',
   },
 ]
@@ -194,7 +194,7 @@ export function CreateSandboxPage() {
   const [memoryMb, setMemoryMb] = useState(512)
   const [diskMb, setDiskMb] = useState(1024)
   const [timeoutSeconds, setTimeoutSeconds] = useState(300)
-  const [networkMode, setNetworkMode] = useState('whitelist')
+  const [networkMode, setNetworkMode] = useState('allow')
   const [allowedHosts, setAllowedHosts] = useState<string[]>([])
   const [hostInput, setHostInput] = useState('')
   const [sshEnabled, setSshEnabled] = useState(false)

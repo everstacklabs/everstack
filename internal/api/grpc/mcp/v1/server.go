@@ -67,26 +67,22 @@ func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ s
 	return mcppb.RegisterMcpServiceHandlerServer(context.Background(), mux, &GrpcServer{base: s})
 }
 
-// resolveTenantID extracts the tenant ID from context or request.
-func (s *Server) resolveTenantID(ctx context.Context, requestTenantID string) (string, error) {
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = requestTenantID
+// resolveTenantID returns the tenant id set by the auth middleware. The
+// requestTenantID parameter is intentionally ignored — accepting it would
+// let any caller read another tenant's MCP servers, which is the
+// cross-tenant leak class this rewrite closes. The argument stays on the
+// signature so callers compile but is never consulted. The previous
+// "first organization in the database" fallback has been removed because in
+// any multi-tenant deployment it returned a stranger's id whenever the auth
+// context was empty for any reason.
+func (s *Server) resolveTenantID(ctx context.Context, _ string) (string, error) {
+	if tid := contextkeys.GetTenantID(ctx); tid != "" {
+		return tid, nil
 	}
-	if tenantID == "" {
-		tenantID = contextkeys.ExtractTenantID(ctx)
+	if tid := contextkeys.ExtractTenantID(ctx); tid != "" {
+		return tid, nil
 	}
-	if tenantID == "" && s.db != nil {
-		var orgID string
-		if err := s.db.GetContext(ctx, &orgID,
-			`SELECT id::text FROM organizations ORDER BY created_at ASC LIMIT 1`); err == nil && orgID != "" {
-			tenantID = orgID
-		}
-	}
-	if tenantID == "" {
-		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("tenant_id is required"))
-	}
-	return tenantID, nil
+	return "", connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 }
 
 // cqrsSystem extracts the CQRS system from the provided context.

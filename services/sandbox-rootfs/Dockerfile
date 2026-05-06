@@ -24,15 +24,23 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
 # --- Stage 2: Guest rootfs ---
 FROM ubuntu:22.04
 
-# Minimal set — keep the image small, VMs boot faster.
+# Base VM tooling. Users land as a normal sandbox user, with passwordless sudo
+# for package management and development workflows.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     systemd \
     systemd-sysv \
     ca-certificates \
     iproute2 \
+    iptables \
     curl \
+    git \
+    sudo \
     openssh-server \
+    docker.io \
+    nodejs \
+    npm \
     python3 \
+    python3-pip \
   && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 
 # Guest agent binary
@@ -66,20 +74,33 @@ vsock
 vmw_vsock_virtio_transport
 EOF
 
-# Workspace directory the agent writes to
-RUN mkdir -p /trooper && chmod 777 /trooper
+# Workspace directory and non-root login user.
+RUN useradd -m -s /bin/bash sandbox \
+  && usermod -aG sudo,docker sandbox \
+  && echo "sandbox ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-sandbox \
+  && chmod 0440 /etc/sudoers.d/90-sandbox \
+  && mkdir -p /trooper \
+  && chown sandbox:sandbox /trooper \
+  && chmod 775 /trooper
+
+COPY <<'EOF' /etc/ssh/sshd_config.d/everstack-sandbox.conf
+PermitRootLogin no
+PasswordAuthentication no
+PubkeyAuthentication yes
+AllowUsers sandbox
+EOF
 
 # Serial console for Firecracker
 RUN systemctl enable serial-getty@ttyS0.service
+
+# Docker is available for users that need it inside the VM.
+RUN systemctl enable docker.service
 
 # Disable some services we don't need inside a microVM
 RUN systemctl mask \
     apt-daily.service \
     apt-daily-upgrade.service \
     systemd-timesyncd.service
-
-# Root password for debug (remove in production)
-RUN echo "root:firecracker" | chpasswd
 
 # Marker so we can see what version is in the image
 ARG VERSION=dev

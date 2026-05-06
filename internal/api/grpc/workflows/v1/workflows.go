@@ -37,7 +37,7 @@ func (s *Server) CreateWorkflow(ctx context.Context, req *connect.Request[workfl
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	userID := contextkeys.GetUserID(ctx)
 
@@ -88,7 +88,7 @@ func (s *Server) GetWorkflow(ctx context.Context, req *connect.Request[workflows
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 
 	q := workflowsquery.NewGetWorkflowByIDQuery(req.Msg.GetId(), tenantID)
@@ -130,7 +130,7 @@ func (s *Server) ListWorkflows(ctx context.Context, req *connect.Request[workflo
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 
 	var enabled *bool
@@ -178,7 +178,7 @@ func (s *Server) UpdateWorkflow(ctx context.Context, req *connect.Request[workfl
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	userID := contextkeys.GetUserID(ctx)
 
@@ -254,7 +254,7 @@ func (s *Server) DeleteWorkflow(ctx context.Context, req *connect.Request[workfl
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	userID := contextkeys.GetUserID(ctx)
 
@@ -283,7 +283,7 @@ func (s *Server) SaveWorkflowDraft(ctx context.Context, req *connect.Request[wor
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	workflowID := req.Msg.GetId()
 	if workflowID == "" {
@@ -363,7 +363,7 @@ func (s *Server) PublishWorkflow(ctx context.Context, req *connect.Request[workf
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	workflowID := req.Msg.GetId()
 	if workflowID == "" {
@@ -448,7 +448,7 @@ func (s *Server) UnpublishWorkflow(ctx context.Context, req *connect.Request[wor
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	workflowID := req.Msg.GetId()
 	if workflowID == "" {
@@ -526,7 +526,7 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 
 	workflowID := req.Msg.GetWorkflowId()
@@ -808,7 +808,7 @@ func (s *Server) ListWorkflowExecutions(ctx context.Context, req *connect.Reques
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 
 	workflowID := req.Msg.GetWorkflowId()
@@ -942,7 +942,7 @@ func (s *Server) GetWorkflowExecution(ctx context.Context, req *connect.Request[
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 
 	executionID := req.Msg.GetExecutionId()
@@ -1067,7 +1067,7 @@ func (s *Server) replayWorkflowExecutionInternal(ctx context.Context, req *conne
 
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 
 	executionID := req.Msg.GetExecutionId()
@@ -1272,7 +1272,7 @@ func getFloatField(m map[string]interface{}, key string) float64 {
 func (s *Server) GetWorkflowVersionHistory(ctx context.Context, req *connect.Request[workflowspb.GetWorkflowVersionHistoryRequest]) (*connect.Response[workflowspb.GetWorkflowVersionHistoryResponse], error) {
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	workflowID := req.Msg.GetId()
 
@@ -1376,7 +1376,7 @@ func (s *Server) GetWorkflowVersionHistory(ctx context.Context, req *connect.Req
 func (s *Server) GetWorkflowAtVersion(ctx context.Context, req *connect.Request[workflowspb.GetWorkflowAtVersionRequest]) (*connect.Response[workflowspb.GetWorkflowAtVersionResponse], error) {
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 
 	version := req.Msg.GetVersion()

@@ -21,6 +21,9 @@ import {
   useDeleteAgentLink,
 } from '@/hooks/deployments/use-agents'
 import { useFunctions } from '@/hooks/deployments/use-functions'
+import { useFederatedTools, useMcpServers } from '@/hooks/gateway/use-mcp'
+import { mcpToolName } from './tool-catalog'
+import type { McpToolEntry } from './tools-tab-content'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import {
   useGitHubInstallations,
@@ -768,6 +771,25 @@ export function AgentFormDialog({
   const createMutation = useCreateAgent()
   const updateMutation = useUpdateAgent()
   const { data: functions = [] } = useFunctions()
+  const { data: mcpServersList = [] } = useMcpServers(true)
+  const { data: federatedMcpTools = [] } = useFederatedTools()
+  const mcpToolEntries = useMemo<McpToolEntry[]>(() => {
+    if (!federatedMcpTools.length) return []
+    const serverById = new Map(mcpServersList.map((s) => [s.id, s]))
+    return federatedMcpTools.flatMap((tool) => {
+      const server = serverById.get(tool.serverId)
+      if (!server) return []
+      return [
+        {
+          name: mcpToolName(server.name, tool.name),
+          toolName: tool.name,
+          serverId: tool.serverId,
+          serverName: server.name,
+          description: tool.description ?? '',
+        },
+      ]
+    })
+  }, [federatedMcpTools, mcpServersList])
   const { data: gatewayModels = [], isLoading: modelsLoading } =
     useGatewayModels()
   const {
@@ -2278,6 +2300,7 @@ export function AgentFormDialog({
                     memoryEnabled={memoryEnabled}
                     spawnEnabled={spawnEnabled}
                     functions={functions}
+                    mcpTools={mcpToolEntries}
                   />
                 </TabsContent>
 

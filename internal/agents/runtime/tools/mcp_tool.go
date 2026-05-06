@@ -20,6 +20,7 @@ import (
 // unaware they are proxied to external MCP servers.
 type McpToolHandler struct {
 	registry   *mcp.Registry
+	tenantID   string
 	serverID   string
 	serverName string
 	tool       mcp.ToolInfo
@@ -28,15 +29,19 @@ type McpToolHandler struct {
 	toolName string
 }
 
-// NewMcpToolHandlers creates SyntheticToolHandlers for all federated tools
-// currently available in the registry. Call this when setting up the
-// ToolInterceptor for an agent session.
-func NewMcpToolHandlers(registry *mcp.Registry) []SyntheticToolHandler {
-	federated := registry.FederatedTools()
+// NewMcpToolHandlers creates SyntheticToolHandlers for federated tools owned
+// by the given tenant. Empty tenantID returns no handlers (fail-closed).
+// Call this when setting up the ToolInterceptor for an agent session.
+func NewMcpToolHandlers(registry *mcp.Registry, tenantID string) []SyntheticToolHandler {
+	if tenantID == "" {
+		return nil
+	}
+	federated := registry.FederatedToolsForTenant(tenantID)
 	handlers := make([]SyntheticToolHandler, 0, len(federated))
 	for _, ft := range federated {
 		handlers = append(handlers, &McpToolHandler{
 			registry:   registry,
+			tenantID:   tenantID,
 			serverID:   ft.ServerID,
 			serverName: ft.ServerName,
 			tool:       ft.Tool,
@@ -81,7 +86,7 @@ func (h *McpToolHandler) Definition() gw.ToolDefinition {
 func (h *McpToolHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
 	logger.WithFields("tool", h.toolName, "server", h.serverName).Debug("executing MCP tool")
 
-	result, err := h.registry.CallTool(ctx, h.serverID, h.tool.Name, args)
+	result, err := h.registry.CallToolForTenant(ctx, h.tenantID, h.serverID, h.tool.Name, args)
 	if err != nil {
 		return "", fmt.Errorf("mcp tool %q: %w", h.toolName, err)
 	}

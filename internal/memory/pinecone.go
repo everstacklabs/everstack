@@ -255,7 +255,7 @@ func (s *PineconeStore) AddDocuments(ctx context.Context, collectionID string, d
 	return ids, nil
 }
 
-func (s *PineconeStore) DeleteDocument(ctx context.Context, documentID string) error {
+func (s *PineconeStore) DeleteDocument(ctx context.Context, tenantID, documentID string) error {
 	return fmt.Errorf("pinecone: DeleteDocument requires collection context — use the memory tools which provide collection info")
 }
 

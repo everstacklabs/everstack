@@ -262,8 +262,8 @@ func (s *Server) reRegisterServerWithAuth(ctx context.Context, serverID int64, t
 	)
 	err := s.db.QueryRowContext(ctx,
 		`SELECT name, url, transport_type, auth_type, auth_config, headers, stdio_config, enabled
-		 FROM mcp_servers WHERE id = $1 AND deleted_at IS NULL`,
-		serverID,
+		 FROM mcp_servers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
+		serverID, tenantID,
 	).Scan(&name, &serverURL, &transportType, &authType, &authConfigJSON, &headersJSON, &stdioConfigJSON, &enabled)
 	if err != nil {
 		logger.Error("failed to load server for re-registration", "error", err, "server_id", serverID)
@@ -279,7 +279,7 @@ func (s *Server) reRegisterServerWithAuth(ctx context.Context, serverID int64, t
 		return
 	}
 
-	cfg := buildServerConfig(id, name, serverURL, transportType, authType, authConfigJSON, headersJSON, stdioConfigJSON)
+	cfg := buildServerConfig(id, tenantID, name, serverURL, transportType, authType, authConfigJSON, headersJSON, stdioConfigJSON)
 
 	// Wire token update callback for OAuth2
 	if cfg.AuthConfig != nil && cfg.AuthConfig.Type == mcp.AuthTypeOAuth2 {

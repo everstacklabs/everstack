@@ -6,9 +6,18 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/memory"
 	memorypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1"
 )
+
+// tenantCtx returns a background context with the given tenant id installed
+// the way the auth middleware would. Tests use this everywhere they exercise
+// a handler — passing tenant id only in the proto body is no longer accepted
+// and would (correctly) fail with PermissionDenied.
+func tenantCtx(tid string) context.Context {
+	return contextkeys.WithTenantID(context.Background(), tid)
+}
 
 // ─── Mock VectorStore ──────────────────────────────────────────────
 
@@ -71,7 +80,7 @@ func (m *mockVectorStore) AddDocuments(_ context.Context, _ string, docs []memor
 	return ids, nil
 }
 
-func (m *mockVectorStore) DeleteDocument(_ context.Context, _ string) error { return nil }
+func (m *mockVectorStore) DeleteDocument(_ context.Context, _, _ string) error { return nil }
 
 func (m *mockVectorStore) Store(_ context.Context, _ string, chunks []memory.Chunk) error {
 	m.storedChunks = append(m.storedChunks, chunks...)
@@ -113,7 +122,7 @@ func newTestServer() (*Server, *mockVectorStore) {
 func TestCreateCollection_Success(t *testing.T) {
 	srv, store := newTestServer()
 
-	resp, err := srv.CreateCollection(context.Background(), connect.NewRequest(&memorypb.CreateCollectionRequest{
+	resp, err := srv.CreateCollection(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.CreateCollectionRequest{
 		TenantId: "tenant-1",
 		Name:     "my-collection",
 	}))
@@ -133,7 +142,7 @@ func TestCreateCollection_Success(t *testing.T) {
 func TestCreateCollection_MissingName(t *testing.T) {
 	srv, _ := newTestServer()
 
-	_, err := srv.CreateCollection(context.Background(), connect.NewRequest(&memorypb.CreateCollectionRequest{
+	_, err := srv.CreateCollection(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.CreateCollectionRequest{
 		TenantId: "tenant-1",
 	}))
 	if err == nil {
@@ -144,7 +153,7 @@ func TestCreateCollection_MissingName(t *testing.T) {
 func TestGetCollection_NotFound(t *testing.T) {
 	srv, _ := newTestServer()
 
-	_, err := srv.GetCollection(context.Background(), connect.NewRequest(&memorypb.GetCollectionRequest{
+	_, err := srv.GetCollection(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.GetCollectionRequest{
 		TenantId: "tenant-1",
 		Name:     "nonexistent",
 	}))
@@ -156,7 +165,7 @@ func TestGetCollection_NotFound(t *testing.T) {
 func TestListCollections_Empty(t *testing.T) {
 	srv, _ := newTestServer()
 
-	resp, err := srv.ListCollections(context.Background(), connect.NewRequest(&memorypb.ListCollectionsRequest{
+	resp, err := srv.ListCollections(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.ListCollectionsRequest{
 		TenantId: "tenant-1",
 	}))
 	if err != nil {
@@ -173,7 +182,7 @@ func TestListCollections_WithData(t *testing.T) {
 	store.collections["coll-a"] = &memory.Collection{ID: "1", Name: "coll-a", TenantID: "tenant-1"}
 	store.collections["coll-b"] = &memory.Collection{ID: "2", Name: "coll-b", TenantID: "tenant-1"}
 
-	resp, err := srv.ListCollections(context.Background(), connect.NewRequest(&memorypb.ListCollectionsRequest{
+	resp, err := srv.ListCollections(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.ListCollectionsRequest{
 		TenantId: "tenant-1",
 	}))
 	if err != nil {
@@ -189,7 +198,7 @@ func TestDeleteCollection_Success(t *testing.T) {
 
 	store.collections["to-delete"] = &memory.Collection{ID: "1", Name: "to-delete"}
 
-	resp, err := srv.DeleteCollection(context.Background(), connect.NewRequest(&memorypb.DeleteCollectionRequest{
+	resp, err := srv.DeleteCollection(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.DeleteCollectionRequest{
 		TenantId: "tenant-1",
 		Name:     "to-delete",
 	}))
@@ -213,7 +222,7 @@ func TestAddDocuments_Success(t *testing.T) {
 		EmbeddingModel: "test-model",
 	}
 
-	resp, err := srv.AddDocuments(context.Background(), connect.NewRequest(&memorypb.AddDocumentsRequest{
+	resp, err := srv.AddDocuments(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.AddDocumentsRequest{
 		TenantId:       "tenant-1",
 		CollectionName: "my-coll",
 		Documents: []*memorypb.Document{
@@ -247,7 +256,7 @@ func TestQueryCollection_Success(t *testing.T) {
 		{DocumentID: "doc-1", ChunkText: "relevant content", Score: 0.9},
 	}
 
-	resp, err := srv.QueryCollection(context.Background(), connect.NewRequest(&memorypb.QueryCollectionRequest{
+	resp, err := srv.QueryCollection(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.QueryCollectionRequest{
 		TenantId:       "tenant-1",
 		CollectionName: "my-coll",
 		Query:          "what is relevant?",
@@ -275,7 +284,7 @@ func TestQueryCollection_NoResults(t *testing.T) {
 	}
 	store.queryResults = nil
 
-	resp, err := srv.QueryCollection(context.Background(), connect.NewRequest(&memorypb.QueryCollectionRequest{
+	resp, err := srv.QueryCollection(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.QueryCollectionRequest{
 		TenantId:       "tenant-1",
 		CollectionName: "empty-coll",
 		Query:          "anything",
@@ -294,7 +303,7 @@ func TestQueryCollection_NoResults(t *testing.T) {
 func TestRequireBackend_NilStore(t *testing.T) {
 	srv := CreateServerWithDeps(context.Background(), nil, nil, "", 0)
 
-	_, err := srv.CreateCollection(context.Background(), connect.NewRequest(&memorypb.CreateCollectionRequest{
+	_, err := srv.CreateCollection(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.CreateCollectionRequest{
 		TenantId: "tenant-1",
 		Name:     "test",
 	}))
@@ -314,7 +323,7 @@ func TestRequireBackend_NilStore(t *testing.T) {
 func TestCreateCollection_DefaultMetric(t *testing.T) {
 	srv, store := newTestServer()
 
-	resp, err := srv.CreateCollection(context.Background(), connect.NewRequest(&memorypb.CreateCollectionRequest{
+	resp, err := srv.CreateCollection(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.CreateCollectionRequest{
 		TenantId: "tenant-1",
 		Name:     "default-metric",
 		// distance_metric intentionally omitted
@@ -338,7 +347,7 @@ func TestCreateCollection_DefaultMetric(t *testing.T) {
 func TestAddDocuments_CollectionNotFound(t *testing.T) {
 	srv, _ := newTestServer()
 
-	_, err := srv.AddDocuments(context.Background(), connect.NewRequest(&memorypb.AddDocumentsRequest{
+	_, err := srv.AddDocuments(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.AddDocumentsRequest{
 		TenantId:       "tenant-1",
 		CollectionName: "nonexistent",
 		Documents: []*memorypb.Document{
@@ -362,7 +371,7 @@ func TestGetMemoryAnalytics_NoDB(t *testing.T) {
 	srv, _ := newTestServer()
 	// DB is nil by default from newTestServer
 
-	_, err := srv.GetMemoryAnalytics(context.Background(), connect.NewRequest(&memorypb.GetMemoryAnalyticsRequest{
+	_, err := srv.GetMemoryAnalytics(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.GetMemoryAnalyticsRequest{
 		TenantId: "tenant-1",
 	}))
 	if err == nil {
@@ -381,7 +390,7 @@ func TestGetMemoryAnalytics_NoDB(t *testing.T) {
 func TestDeleteCollection_NotFound(t *testing.T) {
 	srv, _ := newTestServer()
 
-	_, err := srv.DeleteCollection(context.Background(), connect.NewRequest(&memorypb.DeleteCollectionRequest{
+	_, err := srv.DeleteCollection(tenantCtx("tenant-1"), connect.NewRequest(&memorypb.DeleteCollectionRequest{
 		TenantId: "tenant-1",
 		Name:     "nonexistent",
 	}))
@@ -395,6 +404,50 @@ func TestDeleteCollection_NotFound(t *testing.T) {
 	}
 	if connectErr.Code() != connect.CodeNotFound {
 		t.Fatalf("expected CodeNotFound, got %v", connectErr.Code())
+	}
+}
+
+// TestTenantIsolation_RejectsMissingContext exercises the regression that
+// caused the cross-tenant data leak: every handler must refuse to run when
+// the auth middleware did not set a tenant id, and must not fall back to a
+// client-supplied value in the request body.
+func TestTenantIsolation_RejectsMissingContext(t *testing.T) {
+	srv, store := newTestServer()
+	store.collections["a"] = &memory.Collection{ID: "1", Name: "a", TenantID: "tenant-a"}
+
+	calls := []struct {
+		name string
+		fn   func() error
+	}{
+		{"ListCollections", func() error {
+			_, err := srv.ListCollections(context.Background(), connect.NewRequest(&memorypb.ListCollectionsRequest{TenantId: "tenant-a"}))
+			return err
+		}},
+		{"GetCollection", func() error {
+			_, err := srv.GetCollection(context.Background(), connect.NewRequest(&memorypb.GetCollectionRequest{TenantId: "tenant-a", Name: "a"}))
+			return err
+		}},
+		{"DeleteCollection", func() error {
+			_, err := srv.DeleteCollection(context.Background(), connect.NewRequest(&memorypb.DeleteCollectionRequest{TenantId: "tenant-a", Name: "a"}))
+			return err
+		}},
+		{"CreateCollection", func() error {
+			_, err := srv.CreateCollection(context.Background(), connect.NewRequest(&memorypb.CreateCollectionRequest{TenantId: "tenant-a", Name: "x"}))
+			return err
+		}},
+	}
+
+	for _, c := range calls {
+		t.Run(c.name, func(t *testing.T) {
+			err := c.fn()
+			if err == nil {
+				t.Fatalf("%s: expected PermissionDenied when context lacks tenant id, got nil", c.name)
+			}
+			connectErr := new(connect.Error)
+			if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodePermissionDenied {
+				t.Fatalf("%s: expected PermissionDenied, got %v", c.name, err)
+			}
+		})
 	}
 }
 

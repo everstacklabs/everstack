@@ -56,14 +56,13 @@ export function ShellTerminal({ image, sessionId }: ShellTerminalProps) {
         terminalRef.current = terminal
         fitAddonRef.current = fitAddon
 
-        // Startup banner — matches the go-figure "standard" figlet font used
-        // by the server CLI in cmd/serve/config.go (showConfigSummary).
+        // Startup banner — Everstack wordmark in the figlet "standard" font.
         const banner = [
-            '  ____   ___  ____ _____  _    _     ___ ____  ',
-            ' |  _ \\ / _ \\|  _ \\_   _|/ \\  | |   |_ _/ ___| ',
-            ' | |_) | | | | |_) || | / _ \\ | |    | |\\___ \\ ',
-            ' |  __/| |_| |  _ < | |/ ___ \\| |___ | | ___) |',
-            ' |_|    \\___/|_| \\_\\|_/_/   \\_\\_____|___|____/ ',
+            '  _______     _______ ____  ____ _____  _    ____ _  __',
+            ' | ____\\ \\   / / ____|  _ \\/ ___|_   _|/ \\  / ___| |/ /',
+            ' |  _|  \\ \\ / /|  _| | |_) \\___ \\ | | / _ \\| |   | \' / ',
+            ' | |___  \\ V / | |___|  _ < ___) || |/ ___ \\ |___| . \\ ',
+            ' |_____|  \\_/  |_____|_| \\_\\____/ |_/_/   \\_\\____|_|\\_\\',
         ]
         terminal.write('\x1b[38;5;141m' + banner.join('\r\n') + '\x1b[0m\r\n')
         terminal.write('\r\n')

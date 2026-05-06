@@ -66,7 +66,7 @@ func (m *mockVectorStore) AddDocuments(_ context.Context, _ string, docs []memor
 	return ids, nil
 }
 
-func (m *mockVectorStore) DeleteDocument(_ context.Context, _ string) error { return nil }
+func (m *mockVectorStore) DeleteDocument(_ context.Context, _, _ string) error { return nil }
 
 func (m *mockVectorStore) Store(_ context.Context, _ string, chunks []memory.Chunk) error {
 	m.storedChunks = append(m.storedChunks, chunks...)

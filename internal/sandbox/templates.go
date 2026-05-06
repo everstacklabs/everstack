@@ -23,9 +23,8 @@ type Template struct {
 }
 
 // TemplateCatalog is the platform-defined set of sandbox templates.
-// Each template uses whitelisted network access so the agent can install
-// packages from the language's registry. Use network_mode override for
-// stricter isolation when needed.
+// Templates default to full outbound network access so sandboxes behave like
+// normal development VMs. Use network_mode override for stricter isolation.
 var TemplateCatalog = []Template{
 	{
 		ID:          "tpl_node",
@@ -39,12 +38,7 @@ var TemplateCatalog = []Template{
 		MemoryMB:    1024,
 		DiskMB:      1024,
 		TimeoutSecs: 300,
-		NetworkMode: "whitelist",
-		AllowedHosts: []string{
-			"registry.npmjs.org",
-			"*.npmjs.org",
-			"*.yarnpkg.com",
-		},
+		NetworkMode: "allow",
 		EnvVars: map[string]string{
 			"NPM_CONFIG_PREFIX": "/trooper/.npm-global",
 			"NPM_CONFIG_CACHE":  "/trooper/.npm-cache",
@@ -64,14 +58,9 @@ var TemplateCatalog = []Template{
 		MemoryMB:    1024,
 		DiskMB:      1024,
 		TimeoutSecs: 300,
-		NetworkMode: "whitelist",
-		AllowedHosts: []string{
-			"deno.land",
-			"esm.sh",
-			"cdn.jsdelivr.net",
-		},
-		WorkDir: "/trooper",
-		Tags:    []string{"typescript", "javascript", "runtime"},
+		NetworkMode: "allow",
+		WorkDir:     "/trooper",
+		Tags:        []string{"typescript", "javascript", "runtime"},
 	},
 	{
 		ID:          "tpl_python",
@@ -85,11 +74,7 @@ var TemplateCatalog = []Template{
 		MemoryMB:    1024,
 		DiskMB:      1024,
 		TimeoutSecs: 300,
-		NetworkMode: "whitelist",
-		AllowedHosts: []string{
-			"pypi.org",
-			"files.pythonhosted.org",
-		},
+		NetworkMode: "allow",
 		EnvVars: map[string]string{
 			"PIP_TARGET": "/trooper/.pip-packages",
 		},
@@ -108,11 +93,7 @@ var TemplateCatalog = []Template{
 		MemoryMB:    1024,
 		DiskMB:      2048,
 		TimeoutSecs: 600,
-		NetworkMode: "whitelist",
-		AllowedHosts: []string{
-			"proxy.golang.org",
-			"sum.golang.org",
-		},
+		NetworkMode: "allow",
 		EnvVars: map[string]string{
 			"GOPATH": "/trooper/.go",
 		},
@@ -131,12 +112,7 @@ var TemplateCatalog = []Template{
 		MemoryMB:    1024,
 		DiskMB:      2048,
 		TimeoutSecs: 600,
-		NetworkMode: "whitelist",
-		AllowedHosts: []string{
-			"crates.io",
-			"static.crates.io",
-			"index.crates.io",
-		},
+		NetworkMode: "allow",
 		EnvVars: map[string]string{
 			"CARGO_HOME": "/trooper/.cargo",
 		},
@@ -155,30 +131,9 @@ var TemplateCatalog = []Template{
 		MemoryMB:    1024,
 		DiskMB:      1024,
 		TimeoutSecs: 300,
-		NetworkMode: "whitelist",
-		AllowedHosts: []string{
-			// System
-			"archive.ubuntu.com",
-			"security.ubuntu.com",
-			// Node.js
-			"registry.npmjs.org",
-			"*.npmjs.org",
-			"*.yarnpkg.com",
-			// Python
-			"pypi.org",
-			"files.pythonhosted.org",
-			// Go
-			"proxy.golang.org",
-			"sum.golang.org",
-			// Rust
-			"crates.io",
-			"static.crates.io",
-			"index.crates.io",
-			// Ruby
-			"rubygems.org",
-		},
-		WorkDir: "/trooper",
-		Tags:    []string{"linux", "general"},
+		NetworkMode: "allow",
+		WorkDir:     "/trooper",
+		Tags:        []string{"linux", "general"},
 	},
 }
 
@@ -195,10 +150,10 @@ func init() {
 
 	// Keep backward-compatible aliases for old dev slugs (e.g., "node-dev" → "node")
 	aliases := map[string]string{
-		"node-dev":   "node",
-		"python-dev": "python",
-		"go-dev":     "go",
-		"rust-dev":   "rust",
+		"node-dev":       "node",
+		"python-dev":     "python",
+		"go-dev":         "go",
+		"rust-dev":       "rust",
 		"tpl_node_dev":   "node",
 		"tpl_python_dev": "python",
 		"tpl_go_dev":     "go",

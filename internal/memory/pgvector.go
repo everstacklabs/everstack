@@ -111,12 +111,15 @@ func (s *PgVectorStore) CreateCollection(ctx context.Context, tenantID string, o
 }
 
 func (s *PgVectorStore) GetCollection(ctx context.Context, tenantID, name string) (*Collection, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("tenant id is required")
+	}
 	var c collectionRow
 	err := s.db.GetContext(ctx, &c,
 		`SELECT id, tenant_id, name, description, embedding_model, embedding_dimension,
 		        distance_metric, metadata, document_count, created_at, updated_at
 		 FROM memory_collections
-		 WHERE name = $1`, name)
+		 WHERE tenant_id = $1 AND name = $2`, tenantID, name)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("collection %q not found", name)
@@ -127,12 +130,16 @@ func (s *PgVectorStore) GetCollection(ctx context.Context, tenantID, name string
 }
 
 func (s *PgVectorStore) ListCollections(ctx context.Context, tenantID string) ([]*Collection, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("tenant id is required")
+	}
 	var rows []collectionRow
 	err := s.db.SelectContext(ctx, &rows,
 		`SELECT id, tenant_id, name, description, embedding_model, embedding_dimension,
 		        distance_metric, metadata, document_count, created_at, updated_at
 		 FROM memory_collections
-		 ORDER BY created_at DESC`)
+		 WHERE tenant_id = $1
+		 ORDER BY created_at DESC`, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list collections: %w", err)
 	}
@@ -145,9 +152,12 @@ func (s *PgVectorStore) ListCollections(ctx context.Context, tenantID string) ([
 }
 
 func (s *PgVectorStore) DeleteCollection(ctx context.Context, tenantID, name string) error {
+	if tenantID == "" {
+		return fmt.Errorf("tenant id is required")
+	}
 	result, err := s.db.ExecContext(ctx,
-		`DELETE FROM memory_collections WHERE name = $1`,
-		name)
+		`DELETE FROM memory_collections WHERE tenant_id = $1 AND name = $2`,
+		tenantID, name)
 	if err != nil {
 		return fmt.Errorf("failed to delete collection: %w", err)
 	}
@@ -203,10 +213,13 @@ func (s *PgVectorStore) AddDocuments(ctx context.Context, collectionID string, d
 	return ids, nil
 }
 
-func (s *PgVectorStore) DeleteDocument(ctx context.Context, documentID string) error {
+func (s *PgVectorStore) DeleteDocument(ctx context.Context, tenantID, documentID string) error {
+	if tenantID == "" {
+		return fmt.Errorf("tenant id is required")
+	}
 	// Cascading delete handles embeddings via FK
 	result, err := s.db.ExecContext(ctx,
-		`DELETE FROM memory_documents WHERE id = $1`, documentID)
+		`DELETE FROM memory_documents WHERE tenant_id = $1 AND id = $2`, tenantID, documentID)
 	if err != nil {
 		return fmt.Errorf("failed to delete document: %w", err)
 	}

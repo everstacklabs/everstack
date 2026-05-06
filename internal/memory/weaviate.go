@@ -312,7 +312,7 @@ func (s *WeaviateStore) AddDocuments(ctx context.Context, collectionID string, d
 	return ids, nil
 }
 
-func (s *WeaviateStore) DeleteDocument(ctx context.Context, documentID string) error {
+func (s *WeaviateStore) DeleteDocument(ctx context.Context, tenantID, documentID string) error {
 	return fmt.Errorf("weaviate: DeleteDocument requires collection context — use the memory tools which provide collection info")
 }
 

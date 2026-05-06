@@ -47,7 +47,7 @@ func (s *Server) CreateFunction(ctx context.Context, req *connect.Request[functi
 	// Extract tenant ID from context (set by auth middleware) or fall back to request
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 
 	// Extract user ID from context
@@ -154,7 +154,7 @@ func (s *Server) GetFunction(ctx context.Context, req *connect.Request[functions
 	// Extract tenant ID from context or fall back to request
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 
 	q := functionsquery.NewGetFunctionByIDQuery(req.Msg.GetId(), tenantID)
@@ -194,7 +194,7 @@ func (s *Server) GetFunctionByName(ctx context.Context, req *connect.Request[fun
 	// Extract tenant ID from context or fall back to request
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 
 	q := functionsquery.NewGetFunctionByNameQuery(req.Msg.GetName(), tenantID)
@@ -234,7 +234,7 @@ func (s *Server) ListFunctions(ctx context.Context, req *connect.Request[functio
 	// Extract tenant ID from context or fall back to request
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 
 	// Convert optional filters
@@ -294,7 +294,7 @@ func (s *Server) UpdateFunction(ctx context.Context, req *connect.Request[functi
 	// Extract tenant ID and user ID from context
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	userID := contextkeys.GetUserID(ctx)
 
@@ -399,7 +399,7 @@ func (s *Server) DeleteFunction(ctx context.Context, req *connect.Request[functi
 	// Extract tenant ID and user ID from context
 	tenantID := contextkeys.GetTenantID(ctx)
 	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	userID := contextkeys.GetUserID(ctx)
 

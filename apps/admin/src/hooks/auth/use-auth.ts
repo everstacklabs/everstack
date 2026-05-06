@@ -10,6 +10,7 @@ import {
     signOut as signOutApi,
 } from '@/server/auth'
 import { isCloudManaged } from '@/lib/cloud-mode'
+import { useAgentSessionStore } from '@/stores/agent-session-store'
 
 // Refresh interval: 4 minutes (tokens typically expire in 5-15 minutes)
 const TOKEN_REFRESH_INTERVAL = 4 * 60 * 1000
@@ -76,6 +77,14 @@ export function useAuthMode() {
 export function useSession() {
     const queryClient = useQueryClient()
     const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null)
+    // Track the previously-seen org id so we can detect when the active
+    // organisation changes (e.g. user is added to a new org and the session
+    // refresh resorts the array, or a future UI exposes an org switcher).
+    // When it changes we have to wipe React Query and the agent session
+    // store — otherwise data fetched for org A would still be served to the
+    // UI viewing org B. This is the frontend half of the tenant-isolation
+    // fix; the SQL-level fix lives in the backend.
+    const previousOrgIdRef = useRef<string | null>(null)
 
     const query = useQuery({
         queryKey: ['auth', 'session'],
@@ -90,6 +99,19 @@ export function useSession() {
         retry: false,
         staleTime: 1000 * 60 * 5, // 5 minutes
     })
+
+    useEffect(() => {
+        const currentOrgId = query.data?.user?.organizations?.[0]?.id ?? null
+        const previousOrgId = previousOrgIdRef.current
+        previousOrgIdRef.current = currentOrgId
+        // Only act on a real transition between two non-null values; the
+        // initial null → orgId hop is a fresh login, not a switch, and
+        // clearing state then would just churn the cache.
+        if (previousOrgId && currentOrgId && previousOrgId !== currentOrgId) {
+            queryClient.clear()
+            useAgentSessionStore.getState().clearAll()
+        }
+    }, [query.data?.user?.organizations, queryClient])
 
     // Set up automatic token refresh when authenticated
     useEffect(() => {

@@ -243,9 +243,9 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	// Configure guest networking: write /etc/resolv.conf with DNS servers
 	// and bring up the network interface. Firecracker VMs don't have DHCP,
 	// so the guest network must be configured explicitly after boot.
-	if netCfg != nil && len(instanceCfg.DNSServers) > 0 {
+	if netCfg != nil {
 		var resolv strings.Builder
-		for _, ns := range instanceCfg.DNSServers {
+		for _, ns := range netCfg.DNSServers {
 			resolv.WriteString("nameserver " + ns + "\n")
 		}
 		if err := vsockClient.WriteFile(ctx, "/etc/resolv.conf", []byte(resolv.String())); err != nil {
@@ -317,12 +317,12 @@ func (vm *MicroVM) Destroy(ctx context.Context) error {
 // createRootfsOverlay creates a copy-on-write rootfs for the VM.
 //
 // Rootfs file selection:
-//   1. Parse the image tag (e.g. `ghcr.io/.../sandbox:node` → "node").
-//   2. Try `<rootfsDir>/<tag>.ext4`.
-//   3. If missing, fall back to `<rootfsDir>/base.ext4` so the sandbox
-//      still boots — the per-template rootfs build pipeline lags the
-//      template catalog, and erroring would silently downgrade UX (the
-//      user sees "create failed" with no path to recovery).
+//  1. Parse the image tag (e.g. `ghcr.io/.../sandbox:node` → "node").
+//  2. Try `<rootfsDir>/<tag>.ext4`.
+//  3. If missing, fall back to `<rootfsDir>/base.ext4` so the sandbox
+//     still boots — the per-template rootfs build pipeline lags the
+//     template catalog, and erroring would silently downgrade UX (the
+//     user sees "create failed" with no path to recovery).
 //
 // Tag identity stays on the row regardless of which file boots, so a
 // later `node.ext4` drop on the host is a zero-code change.

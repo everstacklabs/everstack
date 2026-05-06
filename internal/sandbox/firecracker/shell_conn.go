@@ -147,11 +147,7 @@ func (c *firecrackerShellConn) runCommand(cmd string) error {
 		return c.runCD(cmd)
 	}
 
-	result, err := c.backend.Exec(c.ctx, c.sandboxID, sandbox.ExecRequest{
-		Command: []string{"sh", "-lc", cmd},
-		WorkDir: c.getCWD(),
-		Timeout: 10 * time.Minute,
-	})
+	result, err := c.execShellCommand(cmd, 10*time.Minute)
 	if err != nil {
 		c.writeOutput("error: " + err.Error() + "\r\n")
 		c.writePrompt()
@@ -188,10 +184,17 @@ func (c *firecrackerShellConn) runCD(cmd string) error {
 	}
 
 	result, err := c.backend.Exec(c.ctx, c.sandboxID, sandbox.ExecRequest{
-		Command: []string{"sh", "-lc", `cd "$1" && pwd`, "sh", target},
+		Command: []string{"sudo", "-H", "-u", "sandbox", "--", "sh", "-lc", `cd "$1" && pwd`, "sh", target},
 		WorkDir: c.getCWD(),
 		Timeout: 15 * time.Second,
 	})
+	if err != nil || (result != nil && result.ExitCode == 127 && strings.Contains(result.Stderr, "sudo")) {
+		result, err = c.backend.Exec(c.ctx, c.sandboxID, sandbox.ExecRequest{
+			Command: []string{"sh", "-lc", `cd "$1" && pwd`, "sh", target},
+			WorkDir: c.getCWD(),
+			Timeout: 15 * time.Second,
+		})
+	}
 	if err != nil {
 		c.writeOutput("cd: " + err.Error() + "\r\n")
 		c.writePrompt()
@@ -215,6 +218,25 @@ func (c *firecrackerShellConn) runCD(cmd string) error {
 	}
 	c.writePrompt()
 	return nil
+}
+
+func (c *firecrackerShellConn) execShellCommand(cmd string, timeout time.Duration) (*sandbox.ExecResult, error) {
+	result, err := c.backend.Exec(c.ctx, c.sandboxID, sandbox.ExecRequest{
+		Command: []string{"sudo", "-H", "-u", "sandbox", "--", "sh", "-lc", cmd},
+		WorkDir: c.getCWD(),
+		Timeout: timeout,
+	})
+	if err == nil && !(result != nil && result.ExitCode == 127 && strings.Contains(result.Stderr, "sudo")) {
+		return result, nil
+	}
+
+	// Compatibility for already-running VMs that were booted from an older
+	// rootfs before the sandbox user/sudo layer existed.
+	return c.backend.Exec(c.ctx, c.sandboxID, sandbox.ExecRequest{
+		Command: []string{"sh", "-lc", cmd},
+		WorkDir: c.getCWD(),
+		Timeout: timeout,
+	})
 }
 
 func (c *firecrackerShellConn) writePrompt() {

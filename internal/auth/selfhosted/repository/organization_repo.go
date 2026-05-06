@@ -532,6 +532,41 @@ func (r *OrganizationRepository) ListWorkspaceMembers(ctx context.Context, wsID 
 	return members, nil
 }
 
+// UpdateWorkspaceMemberRole updates a workspace member's role. The orgID is
+// part of the predicate so a workspace id from another organization cannot
+// be used to mutate that organization's members.
+func (r *OrganizationRepository) UpdateWorkspaceMemberRole(ctx context.Context, orgID, wsID, userID uuid.UUID, role string) error {
+	query := `
+		UPDATE everstack.workspace_members
+		SET role = $1, updated_at = $2
+		WHERE organization_id = $3 AND workspace_id = $4 AND user_id = $5
+	`
+	res, err := r.db.ExecContext(ctx, query, role, time.Now(), orgID, wsID, userID)
+	if err != nil {
+		return err
+	}
+	rows, _ := res.RowsAffected()
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// RemoveWorkspaceMember removes a member from a workspace, scoped to the
+// owning organization.
+func (r *OrganizationRepository) RemoveWorkspaceMember(ctx context.Context, orgID, wsID, userID uuid.UUID) error {
+	query := `DELETE FROM everstack.workspace_members WHERE organization_id = $1 AND workspace_id = $2 AND user_id = $3`
+	res, err := r.db.ExecContext(ctx, query, orgID, wsID, userID)
+	if err != nil {
+		return err
+	}
+	rows, _ := res.RowsAffected()
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 // ListAvailableWorkspaceMembers lists org members not yet in this workspace
 // and not org owners/admins (who have implicit access)
 func (r *OrganizationRepository) ListAvailableWorkspaceMembers(ctx context.Context, wsID, orgID uuid.UUID) ([]domain.OrganizationMember, error) {

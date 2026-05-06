@@ -160,9 +160,8 @@ func ParsePeerConfig(config map[string]interface{}) PeerConfig {
 	return cfg
 }
 
-// defaultAllowedHosts is the set of package registries whitelisted by default.
-// Covers npm, pip, cargo, and Go modules so agents can install dependencies
-// out of the box without requiring explicit network configuration.
+// defaultAllowedHosts is retained for older configs that explicitly opt into
+// whitelist mode.
 var defaultAllowedHosts = []string{
 	// npm / yarn
 	"registry.npmjs.org",
@@ -180,10 +179,7 @@ var defaultAllowedHosts = []string{
 	"sum.golang.org",
 }
 
-// DefaultSandboxConfig returns a SandboxConfig with safe defaults.
-// Uses whitelist network mode with common package registries so agents
-// can install dependencies (npm install, pip install, etc.) without
-// explicit network configuration.
+// DefaultSandboxConfig returns a SandboxConfig with practical VM defaults.
 func DefaultSandboxConfig() SandboxConfig {
 	return SandboxConfig{
 		Enabled:        false,
@@ -191,8 +187,7 @@ func DefaultSandboxConfig() SandboxConfig {
 		MemoryMB:       512,
 		DiskMB:         1024,
 		TimeoutSeconds: 300,
-		NetworkMode:    "whitelist",
-		AllowedHosts:   defaultAllowedHosts,
+		NetworkMode:    "allow",
 	}
 }
 

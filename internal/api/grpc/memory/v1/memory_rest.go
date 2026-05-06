@@ -11,15 +11,29 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 )
 
-// resolveTenantID extracts tenant ID from request context or query parameter.
+// resolveTenantID extracts the tenant ID from the request context. The auth
+// middleware is the only trusted source of the tenant identity — the query
+// string and request body are never consulted, because both are
+// client-controlled and would let any caller read another tenant's data.
+// Callers should treat an empty return as "request is unauthenticated" and
+// reject with 401/403.
 func resolveTenantID(r *http.Request) string {
 	if tid := contextkeys.GetTenantID(r.Context()); tid != "" {
 		return tid
 	}
-	if tid := contextkeys.ExtractTenantID(r.Context()); tid != "" {
-		return tid
+	return contextkeys.ExtractTenantID(r.Context())
+}
+
+// requireTenantIDREST returns the request's tenant ID or writes a 403 and
+// returns false. Use at the top of every memory REST handler so a missing
+// tenant context can never silently fall through to a global query.
+func requireTenantIDREST(w http.ResponseWriter, r *http.Request) (string, bool) {
+	tid := resolveTenantID(r)
+	if tid == "" {
+		writeError(w, http.StatusForbidden, "tenant context missing")
+		return "", false
 	}
-	return r.URL.Query().Get("tenant_id")
+	return tid, true
 }
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
@@ -35,10 +49,12 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 // handleCreateCollection handles POST /v1/memory/collections.
 func (s *Server) handleCreateCollection(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 	start := time.Now()
-	tenantID := resolveTenantID(r)
+	tenantID, ok := requireTenantIDREST(w, r)
+	if !ok {
+		return
+	}
 
 	var body struct {
-		TenantID           string            `json:"tenant_id"`
 		Name               string            `json:"name"`
 		Description        string            `json:"description"`
 		EmbeddingModel     string            `json:"embedding_model"`
@@ -51,9 +67,6 @@ func (s *Server) handleCreateCollection(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	if body.TenantID != "" {
-		tenantID = body.TenantID
-	}
 	if body.Name == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
@@ -94,7 +107,10 @@ func (s *Server) handleCreateCollection(w http.ResponseWriter, r *http.Request, 
 // handleListCollections handles GET /v1/memory/collections.
 func (s *Server) handleListCollections(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 	start := time.Now()
-	tenantID := resolveTenantID(r)
+	tenantID, ok := requireTenantIDREST(w, r)
+	if !ok {
+		return
+	}
 
 	colls, err := s.store.ListCollections(r.Context(), tenantID)
 	if err != nil {
@@ -117,7 +133,10 @@ func (s *Server) handleListCollections(w http.ResponseWriter, r *http.Request, _
 // handleGetCollection handles GET /v1/memory/collections/{name}.
 func (s *Server) handleGetCollection(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
 	start := time.Now()
-	tenantID := resolveTenantID(r)
+	tenantID, ok := requireTenantIDREST(w, r)
+	if !ok {
+		return
+	}
 	name := pathParams["name"]
 
 	coll, err := s.store.GetCollection(r.Context(), tenantID, name)
@@ -134,7 +153,10 @@ func (s *Server) handleGetCollection(w http.ResponseWriter, r *http.Request, pat
 // handleDeleteCollection handles DELETE /v1/memory/collections/{name}.
 func (s *Server) handleDeleteCollection(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
 	start := time.Now()
-	tenantID := resolveTenantID(r)
+	tenantID, ok := requireTenantIDREST(w, r)
+	if !ok {
+		return
+	}
 	name := pathParams["name"]
 
 	if err := s.store.DeleteCollection(r.Context(), tenantID, name); err != nil {
@@ -150,11 +172,13 @@ func (s *Server) handleDeleteCollection(w http.ResponseWriter, r *http.Request, 
 // handleAddDocuments handles POST /v1/memory/collections/{name}/documents.
 func (s *Server) handleAddDocuments(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
 	start := time.Now()
-	tenantID := resolveTenantID(r)
+	tenantID, ok := requireTenantIDREST(w, r)
+	if !ok {
+		return
+	}
 	collectionName := pathParams["name"]
 
 	var body struct {
-		TenantID  string `json:"tenant_id"`
 		Documents []struct {
 			Content  string            `json:"content"`
 			Metadata map[string]string `json:"metadata"`
@@ -165,9 +189,6 @@ func (s *Server) handleAddDocuments(w http.ResponseWriter, r *http.Request, path
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
-	}
-	if body.TenantID != "" {
-		tenantID = body.TenantID
 	}
 
 	// Resolve collection
@@ -252,11 +273,14 @@ func (s *Server) handleAddDocuments(w http.ResponseWriter, r *http.Request, path
 // handleDeleteDocument handles DELETE /v1/memory/collections/{name}/documents/{document_id}.
 func (s *Server) handleDeleteDocument(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
 	start := time.Now()
-	tenantID := resolveTenantID(r)
+	tenantID, ok := requireTenantIDREST(w, r)
+	if !ok {
+		return
+	}
 	collectionName := pathParams["name"]
 	documentID := pathParams["document_id"]
 
-	if err := s.store.DeleteDocument(r.Context(), documentID); err != nil {
+	if err := s.store.DeleteDocument(r.Context(), tenantID, documentID); err != nil {
 		s.logRequest(tenantID, "", collectionName, "delete_document", "api", start, nil, nil, err.Error())
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -269,11 +293,13 @@ func (s *Server) handleDeleteDocument(w http.ResponseWriter, r *http.Request, pa
 // handleQueryCollection handles POST /v1/memory/collections/{name}/query.
 func (s *Server) handleQueryCollection(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
 	start := time.Now()
-	tenantID := resolveTenantID(r)
+	tenantID, ok := requireTenantIDREST(w, r)
+	if !ok {
+		return
+	}
 	collectionName := pathParams["name"]
 
 	var body struct {
-		TenantID       string            `json:"tenant_id"`
 		Query          string            `json:"query"`
 		TopK           int               `json:"top_k"`
 		MinScore       float32           `json:"min_score"`
@@ -282,9 +308,6 @@ func (s *Server) handleQueryCollection(w http.ResponseWriter, r *http.Request, p
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
-	}
-	if body.TenantID != "" {
-		tenantID = body.TenantID
 	}
 
 	if body.Query == "" {
@@ -353,19 +376,18 @@ func (s *Server) handleGetMemoryAnalytics(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	tenantID := resolveTenantID(r)
+	tenantID, ok := requireTenantIDREST(w, r)
+	if !ok {
+		return
+	}
 
 	var body struct {
-		TenantID string `json:"tenant_id"`
-		From     string `json:"from"`
-		To       string `json:"to"`
+		From string `json:"from"`
+		To   string `json:"to"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
-	}
-	if body.TenantID != "" {
-		tenantID = body.TenantID
 	}
 
 	to, _ := time.Parse(time.RFC3339, body.To)

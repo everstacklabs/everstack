@@ -584,6 +584,10 @@ func (s *OrganizationService) UpdateWorkspaceMemberRole(ctx context.Context, cur
 		return nil, fmt.Errorf("user is not an explicit workspace member")
 	}
 
+	if err := s.orgRepo.UpdateWorkspaceMemberRole(ctx, orgID, wsID, targetUserID, newRole); err != nil {
+		return nil, fmt.Errorf("failed to update role: %w", err)
+	}
+
 	return s.orgRepo.GetWorkspaceMember(ctx, wsID, targetUserID)
 }
 
@@ -623,6 +627,10 @@ func (s *OrganizationService) RemoveWorkspaceMember(ctx context.Context, current
 	}
 	if existing == nil {
 		return fmt.Errorf("user is not an explicit workspace member — implicit members must be removed at the org level")
+	}
+
+	if err := s.orgRepo.RemoveWorkspaceMember(ctx, orgID, wsID, targetUserID); err != nil {
+		return fmt.Errorf("failed to remove workspace member: %w", err)
 	}
 
 	logger.Infof("org: removed user %s from workspace %s by user %s", targetUserID, wsID, currentUserID)

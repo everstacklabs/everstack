@@ -87,36 +87,67 @@ func (s *Server) resolveUserID(ctx context.Context) string {
 	return userID
 }
 
-// resolveTenantID extracts the tenant ID from context, request, headers, or
-// the organizations table (self-hosted fallback). In self-hosted deployments
-// there is a single organization, so the user never needs to pass tenant_id.
-func (s *Server) resolveTenantID(ctx context.Context, requestTenantID string) (string, error) {
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = requestTenantID
+// resolveTenantID returns the tenant id for the current request.
+//
+// History: this function used to (1) fall back to a client-supplied
+// requestTenantID when the auth context was empty, and (2) fall back to the
+// first row of the organizations table in self-hosted deployments. In any
+// cloud deployment with more than one tenant, an unauthenticated request
+// would silently inherit either the caller-chosen tenant id or the oldest
+// organization's id, and every downstream query would run scoped to a
+// stranger's data. That is the cross-tenant leak this rewrite closes.
+//
+// New contract:
+//   - The auth middleware is the single trusted source. The tenant id is
+//     read from context only.
+//   - The requestTenantID parameter is intentionally ignored; it stays on
+//     the signature so callers compile but is never consulted.
+//   - The "first organization in the DB" fallback survives only when there
+//     is exactly one organization (genuinely single-tenant self-hosted).
+//     Any second org disengages the fallback for the lifetime of the
+//     process.
+func (s *Server) resolveTenantID(ctx context.Context, _ string) (string, error) {
+	if tid := contextkeys.GetTenantID(ctx); tid != "" {
+		return tid, nil
 	}
-	if tenantID == "" {
-		tenantID = contextkeys.ExtractTenantID(ctx)
+	if tid := contextkeys.ExtractTenantID(ctx); tid != "" {
+		return tid, nil
 	}
-	// Self-hosted fallback: resolve from the organizations table.
-	// Bound the lookup with a tight deadline. Every sandbox RPC routes
-	// through here; without a deadline a slow/wedged DB connection
-	// (saturated pool, replication lag) hangs every sandbox call —
-	// including the polling overview + list endpoints, which is what
-	// reads in the admin UI as "stuck on Loading sandbox overview…".
-	if tenantID == "" && s.db != nil {
-		fallbackCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
-		var orgID string
-		if err := s.db.GetContext(fallbackCtx, &orgID,
-			`SELECT id::text FROM organizations ORDER BY created_at ASC LIMIT 1`); err == nil && orgID != "" {
-			tenantID = orgID
+	if s.db != nil {
+		if tid, ok := s.singleTenantFallback(ctx); ok {
+			return tid, nil
 		}
-		cancel()
 	}
-	if tenantID == "" {
-		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("tenant_id is required"))
+	return "", connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+}
+
+// singleTenantFallback returns the only organization id in the database
+// when — and only when — there is exactly one. In a multi-tenant
+// deployment any other answer would mean serving foreign data, so we
+// refuse. The result is cached on the Server because every sandbox RPC
+// hits this path; a COUNT(*) on each call would be wasteful.
+func (s *Server) singleTenantFallback(ctx context.Context) (string, bool) {
+	if cached := s.singleTenantCache.Load(); cached != nil {
+		return cached.tenantID, cached.ok
 	}
-	return tenantID, nil
+	lookupCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
+	defer cancel()
+	var count int
+	if err := s.db.GetContext(lookupCtx, &count,
+		`SELECT COUNT(*) FROM organizations`); err != nil {
+		return "", false
+	}
+	if count != 1 {
+		s.singleTenantCache.Store(&singleTenantCacheEntry{ok: false})
+		return "", false
+	}
+	var orgID string
+	if err := s.db.GetContext(lookupCtx, &orgID,
+		`SELECT id::text FROM organizations LIMIT 1`); err != nil {
+		return "", false
+	}
+	s.singleTenantCache.Store(&singleTenantCacheEntry{tenantID: orgID, ok: true})
+	return orgID, true
 }
 
 func protoAgentModeToString(mode agentspb.AgentMode) string {
@@ -1871,12 +1902,8 @@ func (s *Server) CancelSession(ctx context.Context, req *connect.Request[agentsp
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
-	}
-	if tenantID == "" {
-		err := connect.NewError(connect.CodeInvalidArgument, errors.New("tenant_id is required"))
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
 		return nil, err
 	}
 
@@ -2691,6 +2718,34 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			}
 		}
 
+		// Register federated MCP tools from the MCP gateway registry. Each
+		// remote MCP tool is exposed as a synthetic tool with a namespaced
+		// name ("mcp__<server>__<tool>"). MCP tools are explicit opt-in:
+		// only registered when the user added the tool name to agent.Tools.
+		if s.mcpRegistry != nil {
+			explicitTools := make(map[string]struct{}, len(agent.Tools))
+			for _, t := range agent.Tools {
+				explicitTools[t] = struct{}{}
+			}
+			mcpHandlers := agenttools.NewMcpToolHandlers(s.mcpRegistry, tenantID)
+			registered := 0
+			for _, h := range mcpHandlers {
+				if _, ok := explicitTools[h.Name()]; !ok {
+					continue
+				}
+				if !isRuntimeToolEnabled(h.Name()) {
+					continue
+				}
+				interceptor.RegisterHandler(h)
+				registered++
+			}
+			logger.WithFields(
+				"session_id", swt.Session.ID,
+				"available", len(mcpHandlers),
+				"registered", registered,
+			).Debug("agents: registered MCP tool handlers")
+		}
+
 		// Phase 5: Register cross-agent messaging tools when peer config is enabled
 		if peerConfig.Enabled && s.messageBus != nil {
 			interceptor.RegisterHandler(&agenttools.SendMessageHandler{
@@ -3229,12 +3284,8 @@ func (s *Server) SteerSession(ctx context.Context, req *connect.Request[agentspb
 		return nil, err
 	}
 
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = req.Msg.GetTenantId()
-	}
-	if tenantID == "" {
-		err := connect.NewError(connect.CodeInvalidArgument, errors.New("tenant_id is required"))
+	tenantID, err := s.resolveTenantID(ctx, "")
+	if err != nil {
 		return nil, err
 	}
 

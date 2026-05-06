@@ -174,3 +174,13 @@ export const TOOL_CATALOG: ToolCategoryDef[] = [
 export const BUILTIN_TOOL_NAMES = new Set(
   TOOL_CATALOG.flatMap((cat) => cat.tools.map((t) => t.name)),
 )
+
+/**
+ * Build the namespaced tool name for a federated MCP tool. Mirrors
+ * `mcpToolName` in internal/agents/runtime/tools/mcp_tool.go — non-alphanumeric
+ * chars in the server name are replaced with underscores.
+ */
+export function mcpToolName(serverName: string, toolName: string): string {
+  const safe = serverName.replace(/[^a-zA-Z0-9_]/g, '_')
+  return `mcp__${safe}__${toolName}`
+}

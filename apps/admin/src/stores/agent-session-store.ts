@@ -177,6 +177,27 @@ function deleteSessionSnapshotFromIndexedDB(sessionId: string): void {
     })
 }
 
+// Wipe every cached session snapshot from IndexedDB. Called when the active
+// organisation changes, so a stale snapshot from the previous tenant cannot
+// be served to the new one. Session ids are UUIDs and unlikely to collide,
+// but this is a tenant-isolation defense — we don't want any cached payload
+// to outlive the org switch.
+function clearAllSessionSnapshotsFromIndexedDB(): void {
+  if (typeof window === 'undefined') return
+  for (const t of persistTimers.values()) {
+    window.clearTimeout(t)
+  }
+  persistTimers.clear()
+  void openSessionCacheDb()
+    .then((db) => {
+      const tx = db.transaction(SESSION_CACHE_STORE_NAME, 'readwrite')
+      tx.objectStore(SESSION_CACHE_STORE_NAME).clear()
+    })
+    .catch(() => {
+      // ignore browser storage failures
+    })
+}
+
 export interface ToolResultCacheEntry {
   toolResult?: string
   toolSuccess?: boolean
@@ -269,6 +290,10 @@ interface AgentSessionState {
     entries: Record<string, ToolResultCacheEntry>,
   ) => void
   removeSession: (sessionId: string) => void
+  /** Reset every in-memory session and wipe the IndexedDB snapshot store.
+   *  Called when the active organisation changes so cached state from the
+   *  previous tenant cannot leak into the new one. */
+  clearAll: () => void
   getActiveSessionIds: () => string[]
   toggleTTS: (sessionId: string) => void
   setVoiceProfile: (sessionId: string, profileId: string | null) => void
@@ -1137,6 +1162,17 @@ export const useAgentSessionStore = create<AgentSessionState>()(
           const { [sessionId]: _, ...rest } = s.sessions
           return { sessions: rest }
         })
+      },
+
+      clearAll: () => {
+        const sessions = get().sessions
+        for (const entry of Object.values(sessions)) {
+          entry.subscribeAbort?.abort()
+          entry.turnAbort?.abort()
+        }
+        seenEventsMap.clear()
+        clearAllSessionSnapshotsFromIndexedDB()
+        set({ sessions: {}, hydrationDone: {} })
       },
 
       getActiveSessionIds: () => {
