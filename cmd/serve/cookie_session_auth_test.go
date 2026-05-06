@@ -103,6 +103,93 @@ func TestCookieSessionAuth_SetsTenantAuthenticatedFlag(t *testing.T) {
 	}
 }
 
+// TestPickActiveOrg_Policy locks the post-P0 contract for tenant
+// resolution under cookie auth: never silently pick a tenant the
+// browser didn't ask for. The cases here mirror what the membership
+// query + `x-org-id` header combinations look like in production.
+func TestPickActiveOrg_Policy(t *testing.T) {
+	cases := []struct {
+		name         string
+		memberships  []string
+		headerOrg    string
+		wantOrg      string
+		wantResolved bool
+	}{
+		{
+			name:         "no memberships → fail closed",
+			memberships:  nil,
+			headerOrg:    "",
+			wantResolved: false,
+		},
+		{
+			name:         "no memberships, header present → still fail closed",
+			memberships:  nil,
+			headerOrg:    "org-a",
+			wantResolved: false,
+		},
+		{
+			name:         "single membership, no header → auto-resolve",
+			memberships:  []string{"org-a"},
+			headerOrg:    "",
+			wantOrg:      "org-a",
+			wantResolved: true,
+		},
+		{
+			name:         "single membership, whitespace header → treated as empty",
+			memberships:  []string{"org-a"},
+			headerOrg:    "   ",
+			wantOrg:      "org-a",
+			wantResolved: true,
+		},
+		{
+			name:         "single membership, matching header → use header",
+			memberships:  []string{"org-a"},
+			headerOrg:    "org-a",
+			wantOrg:      "org-a",
+			wantResolved: true,
+		},
+		{
+			name:         "single membership, mismatched header → fail closed",
+			memberships:  []string{"org-a"},
+			headerOrg:    "org-b",
+			wantResolved: false,
+		},
+		{
+			name:         "multi membership, no header → fail closed (no joined_at fallback)",
+			memberships:  []string{"org-a", "org-b"},
+			headerOrg:    "",
+			wantResolved: false,
+		},
+		{
+			name:         "multi membership, header matches → use matched",
+			memberships:  []string{"org-a", "org-b"},
+			headerOrg:    "org-b",
+			wantOrg:      "org-b",
+			wantResolved: true,
+		},
+		{
+			name:         "multi membership, header doesn't match → fail closed",
+			memberships:  []string{"org-a", "org-b"},
+			headerOrg:    "org-c",
+			wantResolved: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotOrg, gotOK := pickActiveOrg(tc.memberships, tc.headerOrg)
+			if gotOK != tc.wantResolved {
+				t.Fatalf("resolved: got %v, want %v (org=%q)", gotOK, tc.wantResolved, gotOrg)
+			}
+			if gotOK && gotOrg != tc.wantOrg {
+				t.Fatalf("org: got %q, want %q", gotOrg, tc.wantOrg)
+			}
+			if !gotOK && gotOrg != "" {
+				t.Fatalf("expected empty org when not resolved, got %q", gotOrg)
+			}
+		})
+	}
+}
+
 func TestReadSessionToken_ChecksAllAliases(t *testing.T) {
 	for _, name := range cookieSessionCookieAliases {
 		req := httptest.NewRequest("GET", "/", nil)

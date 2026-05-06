@@ -11,6 +11,7 @@ import {
 } from '@/server/auth'
 import { isCloudManaged } from '@/lib/cloud-mode'
 import { identifyUser, resetPostHog } from '@/lib/posthog'
+import { setActiveOrgId } from '@/lib/active-org'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
 
 // Refresh interval: 4 minutes (tokens typically expire in 5-15 minutes)
@@ -105,6 +106,11 @@ export function useSession() {
         const currentOrgId = query.data?.user?.organizations?.[0]?.id ?? null
         const previousOrgId = previousOrgIdRef.current
         previousOrgIdRef.current = currentOrgId
+        // Push the active org into the module-level holder consumed by
+        // the transport's `x-org-id` interceptor. Done on every effect
+        // pass (not just on transitions) so a fresh login also primes
+        // it before the first RPC fires.
+        setActiveOrgId(currentOrgId)
         // Only act on a real transition between two non-null values; the
         // initial null → orgId hop is a fresh login, not a switch, and
         // clearing state then would just churn the cache.
@@ -262,6 +268,7 @@ export function useSignOut() {
             // that killed the cloud session and was wrong for the
             // instance-only logout flow.
             resetPostHog()
+            setActiveOrgId(null)
             queryClient.clear()
             window.location.href = '/login'
         },
