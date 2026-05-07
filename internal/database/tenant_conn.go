@@ -25,15 +25,29 @@ func TenantConnFromContext(ctx context.Context) *sqlx.Conn {
 	return conn
 }
 
-// WithTenantSchema stores a tenant schema name in the context.
-// The pgxpool BeforeAcquire hook reads this to SET search_path per-query.
-// Delegates to pkg/database so the key type is shared across modules.
+// WithTenantSchema stores a tenant identifier (`inst_<uuid>` shaped)
+// in the context.
+//
+// **Misleading name, kept for backwards compatibility.** This used to
+// drive a tenant-aware driver that issued `SET search_path TO <schema>`
+// before each query so reads/writes resolved to a per-tenant Postgres
+// schema. That model was never fully adopted (per-tenant schemas got
+// migrations replayed into them but every projection / query handler
+// kept using unqualified table names that resolved to `everstack`),
+// and the search_path machinery was removed in the cleanup that
+// landed alongside the tenant-isolation hardening. The value flowing
+// through this key is now an opaque tenant identifier — same shape
+// as before for ClickHouse `tenant_id` data continuity.
+//
+// Tenant isolation is enforced via `WHERE tenant_id = $N` in every
+// handler. RLS policies on top of that are the durable defense in
+// depth.
 func WithTenantSchema(ctx context.Context, schema string) context.Context {
 	return pkgdb.WithTenantSchema(ctx, schema)
 }
 
-// TenantSchemaFromContext retrieves the tenant schema name from context, or "".
-// Delegates to pkg/database so the key type is shared across modules.
+// TenantSchemaFromContext retrieves the tenant identifier from context,
+// or "". See WithTenantSchema for naming history.
 func TenantSchemaFromContext(ctx context.Context) string {
 	return pkgdb.TenantSchemaFromContext(ctx)
 }
