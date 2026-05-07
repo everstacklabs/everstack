@@ -31,6 +31,10 @@ func (h *OutcomeTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 	}
 
 	tenantID := database.TenantSchemaFromContext(ctx)
+	if tenantID == "" {
+		// Fail closed — see metrics_dashboard.go for rationale.
+		return []MetricsTimeSeriesResult{}, nil
+	}
 
 	// Time bucket
 	var timeBucket string
@@ -62,14 +66,9 @@ func (h *OutcomeTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 		valueExpr = "CAST(ifNotFinite(avg(NumericValue), 0) AS Float64)"
 	}
 
-	// WHERE clause
-	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "Source = 'EVAL'", "Name = ?"}
-	args := []interface{}{tsq.StartTime, tsq.EndTime, tsq.ScoreName}
-
-	if tenantID != "" {
-		whereConditions = append(whereConditions, "Environment = ?")
-		args = append(args, tenantID)
-	}
+	// WHERE clause — tenant_id is mandatory (early-return above)
+	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "Source = 'EVAL'", "Name = ?", "Environment = ?"}
+	args := []interface{}{tsq.StartTime, tsq.EndTime, tsq.ScoreName, tenantID}
 
 	if tsq.AgentID != "" {
 		whereConditions = append(whereConditions, "ObservationId = ?")

@@ -45,20 +45,27 @@ func NewHandler(
 	}
 }
 
-// HandleConfigureProvider handles the configure provider command
+// HandleConfigureProvider handles the configure provider command. Every
+// repo call is tenant-scoped via *ForOrg variants. The legacy unscoped
+// Upsert/Get/List paths would write rows with organization_id NULL —
+// post-migration the partial unique index ignores NULL, so two tenants
+// configuring the same provider would write separate rows AND the
+// gateway boot's List would surface those NULL rows back to whichever
+// tenant's request triggered the bundle reload. That's the LLM-key
+// cross-tenant leak the user reported.
 func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.ConfigureProviderCommand) (*provider_config.Configuration, error) {
-	// Validate command
+	if cmd.TenantID == "" {
+		return nil, fmt.Errorf("tenant id is required")
+	}
 	if cmd.ProviderName == "" {
 		return nil, fmt.Errorf("provider_name is required")
 	}
 
-	// Get existing configuration (if any)
-	existingConfig, err := h.repo.Get(ctx, cmd.ProviderName)
+	existingConfig, err := h.repo.GetForOrg(ctx, cmd.TenantID, cmd.ProviderName)
 	if err != nil && !isNotFoundError(err) {
 		return nil, fmt.Errorf("failed to get existing configuration: %w", err)
 	}
 
-	// Determine API key to use (stored as plaintext)
 	var apiKey string
 	inputKey := strings.TrimSpace(cmd.APIKey)
 	if inputKey != "" && !isMaskedKeyPlaceholder(inputKey) {
@@ -69,46 +76,37 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 		return nil, fmt.Errorf("api_key is required for initial configuration")
 	}
 
-	// Auto-set as default if this is the first/only provider
 	if cmd.CustomSettings == nil || cmd.CustomSettings["default"] != "true" {
-		// Check if there are any other configured providers
-		allConfigs, err := h.repo.List(ctx)
+		allConfigs, err := h.repo.ListForOrg(ctx, cmd.TenantID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to check existing providers: %w", err)
 		}
-
-		// Count configured providers (excluding current one if it's an update)
 		configuredCount := 0
 		for _, cfg := range allConfigs {
 			if cfg.ProviderName != cmd.ProviderName && len(cfg.EnabledModels) > 0 {
 				configuredCount++
 			}
 		}
-
-		// If this is the first/only provider, auto-set as default
 		if configuredCount == 0 {
 			if cmd.CustomSettings == nil {
 				cmd.CustomSettings = make(map[string]string)
 			}
 			cmd.CustomSettings["default"] = "true"
-			// Unset other defaults (shouldn't be any, but be safe)
-			if err := h.unsetAllDefaultProviders(ctx); err != nil {
+			if err := h.unsetAllDefaultProviders(ctx, cmd.TenantID); err != nil {
 				return nil, fmt.Errorf("failed to unset other default providers: %w", err)
 			}
 		}
 	}
 
-	// If this provider is being set as default, unset all other defaults
 	if cmd.CustomSettings != nil && cmd.CustomSettings["default"] == "true" {
-		if err := h.unsetAllDefaultProviders(ctx); err != nil {
+		if err := h.unsetAllDefaultProviders(ctx, cmd.TenantID); err != nil {
 			return nil, fmt.Errorf("failed to unset other default providers: %w", err)
 		}
 	}
 
-	// Create or update configuration
 	config := &provider_config.Configuration{
 		ProviderName:    cmd.ProviderName,
-		APIKeyEncrypted: apiKey, // Actually plaintext (field name is legacy)
+		APIKeyEncrypted: apiKey,
 		EnabledModels:   cmd.EnabledModels,
 		CustomBaseURL:   cmd.CustomBaseURL,
 		CustomSettings:  cmd.CustomSettings,
@@ -121,7 +119,7 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 		config.ID = uuid.New().String()
 	}
 
-	if err := h.repo.Upsert(ctx, config); err != nil {
+	if err := h.repo.UpsertForOrg(ctx, cmd.TenantID, config); err != nil {
 		return nil, fmt.Errorf("failed to save configuration: %w", err)
 	}
 
@@ -358,13 +356,14 @@ func (h *Handler) HandleDeleteProviderAPIKey(ctx context.Context, cmd provider.D
 
 // HandleToggleProvider handles the toggle provider command
 func (h *Handler) HandleToggleProvider(ctx context.Context, cmd provider.ToggleProviderCommand) (*provider_config.Configuration, error) {
-	// Validate command
+	if cmd.TenantID == "" {
+		return nil, fmt.Errorf("tenant id is required")
+	}
 	if cmd.ProviderName == "" {
 		return nil, fmt.Errorf("provider_name is required")
 	}
 
-	// Get existing config
-	existingConfig, err := h.repo.Get(ctx, cmd.ProviderName)
+	existingConfig, err := h.repo.GetForOrg(ctx, cmd.TenantID, cmd.ProviderName)
 	if err != nil {
 		if isNotFoundError(err) {
 			return nil, fmt.Errorf("provider configuration not found")
@@ -372,13 +371,9 @@ func (h *Handler) HandleToggleProvider(ctx context.Context, cmd provider.ToggleP
 		return nil, fmt.Errorf("failed to get provider configuration: %w", err)
 	}
 
-	// Check if this is the default provider before updating
 	isDefault := existingConfig.CustomSettings != nil && existingConfig.CustomSettings["default"] == "true"
-
-	// Update is_active field
 	existingConfig.IsActive = cmd.IsActive
 
-	// If deactivating the default provider, remove its default status
 	if !cmd.IsActive && isDefault {
 		if existingConfig.CustomSettings == nil {
 			existingConfig.CustomSettings = make(map[string]string)
@@ -386,15 +381,12 @@ func (h *Handler) HandleToggleProvider(ctx context.Context, cmd provider.ToggleP
 		existingConfig.CustomSettings["default"] = "false"
 	}
 
-	// Save updated configuration
-	if err := h.repo.Upsert(ctx, existingConfig); err != nil {
+	if err := h.repo.UpsertForOrg(ctx, cmd.TenantID, existingConfig); err != nil {
 		return nil, fmt.Errorf("failed to update provider configuration: %w", err)
 	}
 
-	// If we deactivated the default provider, promote another active provider to default
 	if !cmd.IsActive && isDefault {
-		if err := h.promoteNewDefaultProvider(ctx); err != nil {
-			// Log error but don't fail toggle
+		if err := h.promoteNewDefaultProvider(ctx, cmd.TenantID); err != nil {
 			logger.Warnf("failed to promote new default provider: %v", err)
 		}
 	}
@@ -420,13 +412,14 @@ func (h *Handler) HandleToggleProvider(ctx context.Context, cmd provider.ToggleP
 
 // HandleDeleteProvider handles the delete provider command
 func (h *Handler) HandleDeleteProvider(ctx context.Context, cmd provider.DeleteProviderCommand) error {
-	// Validate command
+	if cmd.TenantID == "" {
+		return fmt.Errorf("tenant id is required")
+	}
 	if cmd.ProviderName == "" {
 		return fmt.Errorf("provider_name is required")
 	}
 
-	// Get existing config for event data
-	existingConfig, err := h.repo.Get(ctx, cmd.ProviderName)
+	existingConfig, err := h.repo.GetForOrg(ctx, cmd.TenantID, cmd.ProviderName)
 	if err != nil {
 		if isNotFoundError(err) {
 			return fmt.Errorf("provider configuration not found")
@@ -434,18 +427,14 @@ func (h *Handler) HandleDeleteProvider(ctx context.Context, cmd provider.DeleteP
 		return fmt.Errorf("failed to get provider configuration: %w", err)
 	}
 
-	// Check if this was the default provider
 	wasDefault := existingConfig.CustomSettings != nil && existingConfig.CustomSettings["default"] == "true"
 
-	// Delete configuration
-	if err := h.repo.Delete(ctx, cmd.ProviderName); err != nil {
+	if err := h.repo.DeleteForOrg(ctx, cmd.TenantID, cmd.ProviderName); err != nil {
 		return fmt.Errorf("failed to delete provider configuration: %w", err)
 	}
 
-	// If the deleted provider was the default, promote another provider to default
 	if wasDefault {
-		if err := h.promoteNewDefaultProvider(ctx); err != nil {
-			// Log error but don't fail deletion
+		if err := h.promoteNewDefaultProvider(ctx, cmd.TenantID); err != nil {
 			logger.Warnf("failed to promote new default provider: %v", err)
 		}
 	}
@@ -479,63 +468,51 @@ func isNotFoundError(err error) bool {
 		strings.Contains(errStr, "does not exist")
 }
 
-// unsetAllDefaultProviders removes the default flag from all providers
-func (h *Handler) unsetAllDefaultProviders(ctx context.Context) error {
-	// Get all configurations
-	configs, err := h.repo.List(ctx)
+// unsetAllDefaultProviders removes the default flag from this tenant's
+// providers. The earlier version called the unscoped List/Upsert pair
+// which would mutate other tenants' rows when they happened to be marked
+// default — and post-migration would fail outright because Upsert's
+// ON CONFLICT (provider_name) target no longer exists.
+func (h *Handler) unsetAllDefaultProviders(ctx context.Context, tenantID string) error {
+	configs, err := h.repo.ListForOrg(ctx, tenantID)
 	if err != nil {
 		return fmt.Errorf("failed to list configurations: %w", err)
 	}
-
-	// Unset default flag for each provider
 	for _, config := range configs {
 		if config.CustomSettings != nil && config.CustomSettings["default"] == "true" {
-			// Remove the default flag
 			delete(config.CustomSettings, "default")
-
-			// Update the configuration
-			if err := h.repo.Upsert(ctx, config); err != nil {
+			if err := h.repo.UpsertForOrg(ctx, tenantID, config); err != nil {
 				return fmt.Errorf("failed to update provider %s: %w", config.ProviderName, err)
 			}
 		}
 	}
-
 	return nil
 }
 
-// promoteNewDefaultProvider sets the first available provider as default
-// This is called after deleting the default provider to ensure there's always a default
-func (h *Handler) promoteNewDefaultProvider(ctx context.Context) error {
-	// Get all remaining configurations
-	configs, err := h.repo.List(ctx)
+// promoteNewDefaultProvider promotes the first available active provider
+// to default within the caller's tenant.
+func (h *Handler) promoteNewDefaultProvider(ctx context.Context, tenantID string) error {
+	configs, err := h.repo.ListForOrg(ctx, tenantID)
 	if err != nil {
 		return fmt.Errorf("failed to list configurations: %w", err)
 	}
-
-	// Filter for active providers with models
 	var candidates []*provider_config.Configuration
 	for _, config := range configs {
 		if config.IsActive && len(config.EnabledModels) > 0 {
 			candidates = append(candidates, config)
 		}
 	}
-
-	// If no candidates, nothing to promote
 	if len(candidates) == 0 {
 		return nil
 	}
-
-	// Promote the first candidate to default
 	newDefault := candidates[0]
 	if newDefault.CustomSettings == nil {
 		newDefault.CustomSettings = make(map[string]string)
 	}
 	newDefault.CustomSettings["default"] = "true"
-
-	if err := h.repo.Upsert(ctx, newDefault); err != nil {
+	if err := h.repo.UpsertForOrg(ctx, tenantID, newDefault); err != nil {
 		return fmt.Errorf("failed to promote %s to default: %w", newDefault.ProviderName, err)
 	}
-
 	logger.Infof("promoted provider '%s' to default after deletion", newDefault.ProviderName)
 	return nil
 }

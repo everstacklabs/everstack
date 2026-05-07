@@ -104,10 +104,17 @@ func (h *WorkflowsQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 	var out WorkflowReadModel
 	var err error
 
+	if qry.TenantID == "" {
+		// Pre-fix this fetched by id alone; combined with shared
+		// `everstack.workflows`, that meant any tenant could read
+		// any other tenant's workflow definition (nodes, edges,
+		// system prompts) by id.
+		return nil, nil
+	}
 	err = h.db.GetContext(ctx, &out, `
 		SELECT * FROM workflows
-		WHERE id = $1
-	`, qry.ID)
+		WHERE id = $1 AND tenant_id = $2
+	`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -146,13 +153,21 @@ func (h *ListWorkflowsQueryHandler) Handle(ctx context.Context, q query.Query) (
 		"correlation_id", correlationID,
 	).Debug("executing list workflows query")
 
+	// Pre-fix this handler ran `WHERE 1=1` and ignored qry.TenantID
+	// entirely — every tenant's workflows leaked into every studio
+	// page. Same Pattern B shape as the agents/sessions/approval
+	// review query handlers fixed in #44.
+	if qry.TenantID == "" {
+		return []WorkflowReadModel{}, nil
+	}
+
 	var queryStr string
 	var args []interface{}
 	var argIndex int
 
-	queryStr = `SELECT * FROM workflows WHERE 1=1`
-	args = []interface{}{}
-	argIndex = 1
+	queryStr = `SELECT * FROM workflows WHERE tenant_id = $1`
+	args = []interface{}{qry.TenantID}
+	argIndex = 2
 
 	if qry.Enabled != nil {
 		queryStr += fmt.Sprintf(" AND enabled = $%d", argIndex)

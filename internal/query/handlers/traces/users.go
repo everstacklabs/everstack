@@ -35,14 +35,13 @@ func (h *ListUsersHandler) Handle(ctx context.Context, q query.Query) (interface
 	}
 
 	tenantID := database.TenantSchemaFromContext(ctx)
-
-	whereConditions := []string{"1=1"}
-	args := []interface{}{}
-
-	if tenantID != "" {
-		whereConditions = append(whereConditions, "tenant_id = ?")
-		args = append(args, tenantID)
+	if tenantID == "" {
+		// Fail closed — see metrics_dashboard.go for rationale.
+		return UserListResult{Users: nil, TotalCount: 0}, nil
 	}
+
+	whereConditions := []string{"tenant_id = ?"}
+	args := []interface{}{tenantID}
 
 	if !listQuery.StartTime.IsZero() {
 		whereConditions = append(whereConditions, "last_seen >= ?")
@@ -178,14 +177,12 @@ func (h *GetUserHandler) Handle(ctx context.Context, q query.Query) (interface{}
 	}
 
 	tenantID := database.TenantSchemaFromContext(ctx)
-
-	whereConditions := []string{"user_id = ?"}
-	args := []interface{}{getQuery.TargetUserID}
-
-	if tenantID != "" {
-		whereConditions = append(whereConditions, "tenant_id = ?")
-		args = append(args, tenantID)
+	if tenantID == "" {
+		return nil, fmt.Errorf("user not found")
 	}
+
+	whereConditions := []string{"user_id = ?", "tenant_id = ?"}
+	args := []interface{}{getQuery.TargetUserID, tenantID}
 
 	sqlQuery := fmt.Sprintf(`
 		SELECT

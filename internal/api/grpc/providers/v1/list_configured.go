@@ -12,17 +12,17 @@ import (
 
 // ListConfiguredProviders returns all providers with their status (configured and unconfigured)
 func (s *Server) ListConfiguredProviders(ctx context.Context, req *connect.Request[providerspb.ListConfiguredProvidersRequest]) (*connect.Response[providerspb.ListConfiguredProvidersResponse], error) {
-	if contextkeys.GetTenantID(ctx) == "" {
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
-	// Get list of providers with their status
 	var statuses []provider_config.ProviderStatus
 	var err error
 
 	if req.Msg.ActiveOnly {
-		statuses, err = s.configService.ListActiveProviders(ctx)
+		statuses, err = s.configService.ListActiveProvidersForOrg(ctx, tenantID)
 	} else {
-		statuses, err = s.configService.ListAll(ctx)
+		statuses, err = s.configService.ListAllForOrg(ctx, tenantID)
 	}
 
 	if err != nil {

@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -343,14 +344,17 @@ func (s *Server) ListProviderAPIKeys(ctx context.Context, req *connect.Request[p
 
 // GetSyncStatus checks if YAML and DB are in sync
 func (s *Server) GetSyncStatus(ctx context.Context, req *connect.Request[providerspb.GetSyncStatusRequest]) (*connect.Response[providerspb.GetSyncStatusResponse], error) {
-	// Check YAML file modification time
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
+
 	yamlStat, err := os.Stat(s.configPath)
 	if err != nil {
 		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to stat YAML file: %w", err))
 	}
 
-	// Get all configurations from database
-	configs, err := s.configService.ListConfigurations(ctx)
+	configs, err := s.configService.ListConfigurationsForOrg(ctx, tenantID)
 	if err != nil {
 		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to list configurations: %w", err))
 	}

@@ -30,14 +30,13 @@ func (h *OutcomeDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 	}
 
 	tenantID := database.TenantSchemaFromContext(ctx)
-
-	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "Source = 'EVAL'"}
-	args := []interface{}{oq.StartTime, oq.EndTime}
-
-	if tenantID != "" {
-		whereConditions = append(whereConditions, "Environment = ?")
-		args = append(args, tenantID)
+	if tenantID == "" {
+		// Fail closed — see metrics_dashboard.go for rationale.
+		return OutcomeDashboardResult{}, nil
 	}
+
+	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "Source = 'EVAL'", "Environment = ?"}
+	args := []interface{}{oq.StartTime, oq.EndTime, tenantID}
 
 	if oq.AgentID != "" {
 		whereConditions = append(whereConditions, "ObservationId = ?")

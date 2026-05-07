@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/alerts"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	alertspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/alerts/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/alerts/v1/alertsconnect"
@@ -19,6 +21,17 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// requireTenantID extracts the tenant id from context. Every alerts
+// RPC was reading req.Msg.TenantId directly — Pattern A from the
+// 2026-05-06 P0. This helper enforces the post-fix contract: tenant
+// id from context only, PermissionDenied when missing.
+func requireTenantID(ctx context.Context) (string, error) {
+	if tid := contextkeys.GetTenantID(ctx); tid != "" {
+		return tid, nil
+	}
+	return "", connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+}
 
 // Server implements the AlertsService gRPC server.
 type Server struct {
@@ -54,6 +67,10 @@ func (s *Server) RegisterGateway(_ context.Context, _ *gwruntime.ServeMux, _ str
 // ─── AlertRule CRUD ──────────────────────────────────────────────────
 
 func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alertspb.CreateAlertRuleRequest]) (*connect.Response[alertspb.CreateAlertRuleResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 
 	filtersJSON := []byte("{}")
@@ -67,7 +84,7 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 
 	record := &alerts.AlertRuleRecord{
 		ID:              uuid.New().String(),
-		TenantID:        msg.TenantId,
+		TenantID:        tenantID,
 		Name:            msg.Name,
 		Description:     msg.Description,
 		Category:        categoryToString(msg.Category),
@@ -95,7 +112,11 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 }
 
 func (s *Server) GetAlertRule(ctx context.Context, req *connect.Request[alertspb.GetAlertRuleRequest]) (*connect.Response[alertspb.GetAlertRuleResponse], error) {
-	record, err := s.store.GetAlertRule(ctx, req.Msg.Id, req.Msg.TenantId)
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	record, err := s.store.GetAlertRule(ctx, req.Msg.Id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -107,8 +128,12 @@ func (s *Server) GetAlertRule(ctx context.Context, req *connect.Request[alertspb
 }
 
 func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alertspb.UpdateAlertRuleRequest]) (*connect.Response[alertspb.UpdateAlertRuleResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
-	existing, err := s.store.GetAlertRule(ctx, msg.Id, msg.TenantId)
+	existing, err := s.store.GetAlertRule(ctx, msg.Id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -166,13 +191,21 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 }
 
 func (s *Server) DeleteAlertRule(ctx context.Context, req *connect.Request[alertspb.DeleteAlertRuleRequest]) (*connect.Response[alertspb.DeleteAlertRuleResponse], error) {
-	if err := s.store.DeleteAlertRule(ctx, req.Msg.Id, req.Msg.TenantId); err != nil {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.DeleteAlertRule(ctx, req.Msg.Id, tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	return connect.NewResponse(&alertspb.DeleteAlertRuleResponse{}), nil
 }
 
 func (s *Server) ListAlertRules(ctx context.Context, req *connect.Request[alertspb.ListAlertRulesRequest]) (*connect.Response[alertspb.ListAlertRulesResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 	var category *string
 	if msg.Category != nil && *msg.Category != alertspb.AlertCategory_ALERT_CATEGORY_UNSPECIFIED {
@@ -184,7 +217,7 @@ func (s *Server) ListAlertRules(ctx context.Context, req *connect.Request[alerts
 		enabled = msg.Enabled
 	}
 
-	records, total, err := s.store.ListAlertRules(ctx, msg.TenantId, category, enabled, msg.Limit, msg.Offset)
+	records, total, err := s.store.ListAlertRules(ctx, tenantID, category, enabled, msg.Limit, msg.Offset)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -200,6 +233,10 @@ func (s *Server) ListAlertRules(ctx context.Context, req *connect.Request[alerts
 // ─── NotificationTarget CRUD ─────────────────────────────────────────
 
 func (s *Server) CreateNotificationTarget(ctx context.Context, req *connect.Request[alertspb.CreateNotificationTargetRequest]) (*connect.Response[alertspb.CreateNotificationTargetResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 
 	webhookHeaders := []byte("{}")
@@ -210,7 +247,7 @@ func (s *Server) CreateNotificationTarget(ctx context.Context, req *connect.Requ
 
 	record := &alerts.NotificationTargetRecord{
 		ID:                 uuid.New().String(),
-		TenantID:           msg.TenantId,
+		TenantID:           tenantID,
 		Name:               msg.Name,
 		TargetType:         targetTypeToString(msg.TargetType),
 		ChannelConfigID:    optionalStringToNullString(msg.ChannelConfigId),
@@ -231,7 +268,11 @@ func (s *Server) CreateNotificationTarget(ctx context.Context, req *connect.Requ
 }
 
 func (s *Server) GetNotificationTarget(ctx context.Context, req *connect.Request[alertspb.GetNotificationTargetRequest]) (*connect.Response[alertspb.GetNotificationTargetResponse], error) {
-	record, err := s.store.GetNotificationTarget(ctx, req.Msg.Id, req.Msg.TenantId)
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	record, err := s.store.GetNotificationTarget(ctx, req.Msg.Id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -242,8 +283,12 @@ func (s *Server) GetNotificationTarget(ctx context.Context, req *connect.Request
 }
 
 func (s *Server) UpdateNotificationTarget(ctx context.Context, req *connect.Request[alertspb.UpdateNotificationTargetRequest]) (*connect.Response[alertspb.UpdateNotificationTargetResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
-	existing, err := s.store.GetNotificationTarget(ctx, msg.Id, msg.TenantId)
+	existing, err := s.store.GetNotificationTarget(ctx, msg.Id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -288,13 +333,21 @@ func (s *Server) UpdateNotificationTarget(ctx context.Context, req *connect.Requ
 }
 
 func (s *Server) DeleteNotificationTarget(ctx context.Context, req *connect.Request[alertspb.DeleteNotificationTargetRequest]) (*connect.Response[alertspb.DeleteNotificationTargetResponse], error) {
-	if err := s.store.DeleteNotificationTarget(ctx, req.Msg.Id, req.Msg.TenantId); err != nil {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.DeleteNotificationTarget(ctx, req.Msg.Id, tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	return connect.NewResponse(&alertspb.DeleteNotificationTargetResponse{}), nil
 }
 
 func (s *Server) ListNotificationTargets(ctx context.Context, req *connect.Request[alertspb.ListNotificationTargetsRequest]) (*connect.Response[alertspb.ListNotificationTargetsResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 	var targetType *string
 	if msg.TargetType != nil && *msg.TargetType != alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_UNSPECIFIED {
@@ -302,7 +355,7 @@ func (s *Server) ListNotificationTargets(ctx context.Context, req *connect.Reque
 		targetType = &t
 	}
 
-	records, total, err := s.store.ListNotificationTargets(ctx, msg.TenantId, targetType, msg.Limit, msg.Offset)
+	records, total, err := s.store.ListNotificationTargets(ctx, tenantID, targetType, msg.Limit, msg.Offset)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -315,7 +368,11 @@ func (s *Server) ListNotificationTargets(ctx context.Context, req *connect.Reque
 }
 
 func (s *Server) TestNotificationTarget(ctx context.Context, req *connect.Request[alertspb.TestNotificationTargetRequest]) (*connect.Response[alertspb.TestNotificationTargetResponse], error) {
-	target, err := s.store.GetNotificationTarget(ctx, req.Msg.Id, req.Msg.TenantId)
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	target, err := s.store.GetNotificationTarget(ctx, req.Msg.Id, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -341,6 +398,10 @@ func (s *Server) TestNotificationTarget(ctx context.Context, req *connect.Reques
 // ─── AlertEvent Operations ───────────────────────────────────────────
 
 func (s *Server) ListAlertEvents(ctx context.Context, req *connect.Request[alertspb.ListAlertEventsRequest]) (*connect.Response[alertspb.ListAlertEventsResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	msg := req.Msg
 	var ruleID *string
 	if msg.AlertRuleId != nil && *msg.AlertRuleId != "" {
@@ -352,7 +413,7 @@ func (s *Server) ListAlertEvents(ctx context.Context, req *connect.Request[alert
 		status = &st
 	}
 
-	records, total, err := s.store.ListAlertEvents(ctx, msg.TenantId, ruleID, status, msg.Limit, msg.Offset)
+	records, total, err := s.store.ListAlertEvents(ctx, tenantID, ruleID, status, msg.Limit, msg.Offset)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -365,20 +426,14 @@ func (s *Server) ListAlertEvents(ctx context.Context, req *connect.Request[alert
 }
 
 func (s *Server) AcknowledgeAlert(ctx context.Context, req *connect.Request[alertspb.AcknowledgeAlertRequest]) (*connect.Response[alertspb.AcknowledgeAlertResponse], error) {
-	var event alerts.AlertEventRecord
-	query := `SELECT * FROM alert_events WHERE id = $1 AND tenant_id = $2`
-	// We need to get the event directly since we don't have a GetAlertEvent method
-	// Use the store's active event approach
-	events, _, err := s.store.ListAlertEvents(ctx, req.Msg.TenantId, nil, nil, 1, 0)
+	tenantID, err := requireTenantID(ctx)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
-	_ = events
-	_ = query
-	_ = event
-
-	// Simplified: find and acknowledge the event
-	allEvents, _, err := s.store.ListAlertEvents(ctx, req.Msg.TenantId, nil, nil, 250, 0)
+	// Simplified: find and acknowledge the event among the latest 250
+	// events for this tenant. The earlier dead-code branch with
+	// `_ = events / _ = query / _ = event` was an abandoned scaffold.
+	allEvents, _, err := s.store.ListAlertEvents(ctx, tenantID, nil, nil, 250, 0)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -407,7 +462,11 @@ func (s *Server) AcknowledgeAlert(ctx context.Context, req *connect.Request[aler
 }
 
 func (s *Server) ResolveAlert(ctx context.Context, req *connect.Request[alertspb.ResolveAlertRequest]) (*connect.Response[alertspb.ResolveAlertResponse], error) {
-	allEvents, _, err := s.store.ListAlertEvents(ctx, req.Msg.TenantId, nil, nil, 250, 0)
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	allEvents, _, err := s.store.ListAlertEvents(ctx, tenantID, nil, nil, 250, 0)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -437,16 +496,24 @@ func (s *Server) ResolveAlert(ctx context.Context, req *connect.Request[alertspb
 // ─── Builtin + Summary ──────────────────────────────────────────────
 
 func (s *Server) SeedBuiltinRules(ctx context.Context, req *connect.Request[alertspb.SeedBuiltinRulesRequest]) (*connect.Response[alertspb.SeedBuiltinRulesResponse], error) {
-	count, err := alerts.SeedBuiltinRules(ctx, s.store, req.Msg.TenantId)
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	count, err := alerts.SeedBuiltinRules(ctx, s.store, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("seed builtin rules: %w", err))
 	}
-	logger.WithFields("count", count, "tenant", req.Msg.TenantId).Info("alerts: seeded builtin rules")
+	logger.WithFields("count", count, "tenant", tenantID).Info("alerts: seeded builtin rules")
 	return connect.NewResponse(&alertspb.SeedBuiltinRulesResponse{SeededCount: count}), nil
 }
 
 func (s *Server) GetAlertsSummary(ctx context.Context, req *connect.Request[alertspb.GetAlertsSummaryRequest]) (*connect.Response[alertspb.GetAlertsSummaryResponse], error) {
-	summary, err := s.store.GetAlertsSummary(ctx, req.Msg.TenantId)
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	summary, err := s.store.GetAlertsSummary(ctx, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}

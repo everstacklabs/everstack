@@ -13,7 +13,8 @@ import (
 
 // GetProvider returns detailed information about a specific provider
 func (s *Server) GetProvider(ctx context.Context, req *connect.Request[providerspb.GetProviderRequest]) (*connect.Response[providerspb.GetProviderResponse], error) {
-	if contextkeys.GetTenantID(ctx) == "" {
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	providerName := req.Msg.ProviderName
@@ -21,8 +22,7 @@ func (s *Server) GetProvider(ctx context.Context, req *connect.Request[providers
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("provider_name is required"))
 	}
 
-	// Get provider status (catalog + configuration)
-	status, err := s.configService.GetProviderStatus(ctx, providerName)
+	status, err := s.configService.GetProviderStatusForOrg(ctx, tenantID, providerName)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			return nil, connect.NewError(connect.CodeNotFound, err)

@@ -28,11 +28,10 @@ func NewRichTraceQueryHandler(db *sql.DB) *RichTraceQueryHandler {
 // GetTraceByID retrieves a single trace with all observations and scores
 func (h *RichTraceQueryHandler) GetTraceByID(ctx context.Context, traceID string) (*EverstackTrace, error) {
 	tenantID := database.TenantSchemaFromContext(ctx)
-
-	tenantFilter := ""
-	if tenantID != "" {
-		tenantFilter = "AND SpanAttributes['tenant.id'] = ?"
+	if tenantID == "" {
+		return nil, fmt.Errorf("trace not found: %s", traceID)
 	}
+	tenantFilter := "AND SpanAttributes['tenant.id'] = ?"
 
 	// Query all spans for this trace
 	query := fmt.Sprintf(`
@@ -45,10 +44,7 @@ func (h *RichTraceQueryHandler) GetTraceByID(ctx context.Context, traceID string
 		ORDER BY Timestamp ASC
 	`, tenantFilter)
 
-	queryArgs := []interface{}{traceID}
-	if tenantID != "" {
-		queryArgs = append(queryArgs, tenantID)
-	}
+	queryArgs := []interface{}{traceID, tenantID}
 
 	rows, err := h.db.QueryContext(ctx, query, queryArgs...)
 	if err != nil {
@@ -103,6 +99,10 @@ func (h *RichTraceQueryHandler) GetTraceByID(ctx context.Context, traceID string
 // ListTraces retrieves traces with filtering
 func (h *RichTraceQueryHandler) ListTraces(ctx context.Context, filter TraceFilter) ([]EverstackTrace, error) {
 	tenantID := database.TenantSchemaFromContext(ctx)
+	if tenantID == "" {
+		// Fail closed — see metrics_dashboard.go for rationale.
+		return []EverstackTrace{}, nil
+	}
 
 	queryBuilder := strings.Builder{}
 	queryBuilder.WriteString(`
@@ -111,15 +111,10 @@ func (h *RichTraceQueryHandler) ListTraces(ctx context.Context, filter TraceFilt
 			ServiceName, toInt64(Duration) as Duration, StatusCode, StatusMessage,
 			SpanAttributes, ResourceAttributes
 		FROM otel_traces
-		WHERE 1=1
+		WHERE SpanAttributes['tenant.id'] = ?
 	`)
 
-	args := make([]interface{}, 0)
-
-	if tenantID != "" {
-		queryBuilder.WriteString(" AND SpanAttributes['tenant.id'] = ?")
-		args = append(args, tenantID)
-	}
+	args := []interface{}{tenantID}
 
 	// Apply filters
 	if len(filter.TraceIDs) > 0 {

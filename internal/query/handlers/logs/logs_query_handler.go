@@ -59,18 +59,24 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	hasTo := !to.IsZero()
 
 	// Resolve tenant ID for filtering. In shared mode this is the inst_{uuid}
-	// schema name; in self-hosted it is "" which matches all rows.
+	// schema name. Empty tenant context fails closed — pre-fix this comment
+	// claimed empty "matches all rows" in self-hosted, which is exactly the
+	// cross-tenant leak the user hit on cloud (tenant context didn't
+	// propagate; logs from every tenant streamed back). Self-hosted single-
+	// tenant deployments still work because their middleware sets a tenant
+	// schema; truly missing context is a bug, not a feature.
 	tenantID := database.TenantSchemaFromContext(ctx)
+	if tenantID == "" {
+		return []query.RequestLogReadModel{}, nil
+	}
 
-	// Build WHERE clause based on whether 'to' is provided
+	// Build WHERE clause based on whether 'to' is provided. Tenant
+	// predicate is mandatory.
 	whereClause := "WHERE Timestamp >= parseDateTimeBestEffort(?)"
 	if hasTo {
 		whereClause += " AND Timestamp <= parseDateTimeBestEffort(?)"
 	}
-	// Add tenant isolation filter when a tenant is in context
-	if tenantID != "" {
-		whereClause += " AND LogAttributes['tenant_id'] = ?"
-	}
+	whereClause += " AND LogAttributes['tenant_id'] = ?"
 
 	// ClickHouse query: group by correlation_id to get one log entry per request
 	querySQL := `
@@ -732,12 +738,14 @@ func (h *LogsQueryHandler) fetchFunctionExecutions(ctx context.Context, correlat
 	// Note: The function payload has keys with dots like "function.id", so we
 	// fetch the raw payload and parse it in Go.
 	// We check both 'log_payload'/'log_event' (logrus format) and 'payload'/'event' (normalized OTEL)
-	// Resolve tenant for filtering
+	// Resolve tenant for filtering. Same fail-closed contract as the
+	// top-level handler — without a tenant schema the function-execution
+	// joiner would otherwise return foreign tenants' rows.
 	funcTenantID := database.TenantSchemaFromContext(ctx)
-	tenantFilter := ""
-	if funcTenantID != "" {
-		tenantFilter = "AND LogAttributes['tenant_id'] = ? "
+	if funcTenantID == "" {
+		return map[string][]query.FunctionExecutionReadModel{}, nil
 	}
+	tenantFilter := "AND LogAttributes['tenant_id'] = ? "
 
 	querySQL := `
 	SELECT

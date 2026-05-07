@@ -79,14 +79,13 @@ func (h *WorkflowMetricsHandler) Handle(ctx context.Context, q query.Query) (int
 	}
 
 	tenantID := database.TenantSchemaFromContext(ctx)
-
-	whereConditions := []string{}
-	args := []interface{}{}
-
-	if tenantID != "" {
-		whereConditions = append(whereConditions, "t.SpanAttributes['tenant.id'] = ?")
-		args = append(args, tenantID)
+	if tenantID == "" {
+		// Fail closed — workflow metrics need a tenant scope.
+		return []WorkflowMetricsResult{}, nil
 	}
+
+	whereConditions := []string{"t.SpanAttributes['tenant.id'] = ?"}
+	args := []interface{}{tenantID}
 
 	if metricsQuery.WorkflowID != "" {
 		whereConditions = append(whereConditions, "wm.WorkflowId = ?")
@@ -200,11 +199,10 @@ func (h *WorkflowMetricsHandler) Handle(ctx context.Context, q query.Query) (int
 
 func (h *WorkflowMetricsHandler) queryStepMetrics(ctx context.Context, workflowID string) ([]StepMetrics, error) {
 	tenantID := database.TenantSchemaFromContext(ctx)
-
-	tenantFilter := ""
-	if tenantID != "" {
-		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
+	if tenantID == "" {
+		return []StepMetrics{}, nil
 	}
+	tenantFilter := "AND t.SpanAttributes['tenant.id'] = ?"
 
 	sqlQuery := fmt.Sprintf(`
 		SELECT
@@ -221,10 +219,7 @@ func (h *WorkflowMetricsHandler) queryStepMetrics(ctx context.Context, workflowI
 		ORDER BY t.StepNumber ASC
 	`, tenantFilter)
 
-	queryArgs := []interface{}{workflowID}
-	if tenantID != "" {
-		queryArgs = append(queryArgs, tenantID)
-	}
+	queryArgs := []interface{}{workflowID, tenantID}
 
 	rows, err := h.conn.Query(ctx, sqlQuery, queryArgs...)
 	if err != nil {

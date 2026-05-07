@@ -289,6 +289,122 @@ func (s *Service) DeleteConfiguration(ctx context.Context, providerName string) 
 	return s.repo.Delete(ctx, providerName)
 }
 
+// ListAllForOrg returns providers with their status, scoped to a tenant.
+// Use this from request-handling code; the unscoped ListAll is retained
+// for system paths (gateway boot, sync workers) that expect search_path
+// or no scoping.
+func (s *Service) ListAllForOrg(ctx context.Context, tenantID string) ([]ProviderStatus, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("tenant id is required")
+	}
+	catalogProviders := s.catalog.GetCatalog()
+	configs, err := s.repo.ListForOrg(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list configurations: %w", err)
+	}
+	configMap := make(map[string]*provider_config.Configuration)
+	for _, config := range configs {
+		configMap[strings.ToLower(config.ProviderName)] = config
+	}
+	statuses := make([]ProviderStatus, 0, len(catalogProviders))
+	for providerName, catalogEntry := range catalogProviders {
+		status := ProviderStatus{
+			Catalog:              catalogEntry,
+			AvailableModelsCount: len(catalogEntry.Models),
+		}
+		if config, exists := configMap[providerName]; exists {
+			status.Configuration = config
+			status.IsConfigured = len(config.EnabledModels) > 0
+			status.IsActive = config.IsActive && status.IsConfigured
+			status.ConfiguredModelsCount = len(config.EnabledModels)
+			status.CatalogStatus = config.CatalogStatus
+			status.IsFromCatalog = config.IsFromCatalog
+			if config.LastUsedAt != nil {
+				status.LastUsedAt = config.LastUsedAt.Format(time.RFC3339)
+			}
+			if status.CatalogStatus == "" {
+				if status.IsActive {
+					status.CatalogStatus = "active"
+				} else if status.IsConfigured {
+					status.CatalogStatus = "configured"
+				} else {
+					status.CatalogStatus = "available"
+				}
+			}
+		} else {
+			status.CatalogStatus = "available"
+			status.IsFromCatalog = false
+		}
+		statuses = append(statuses, status)
+	}
+	return statuses, nil
+}
+
+// ListActiveProvidersForOrg returns active providers for a tenant.
+func (s *Service) ListActiveProvidersForOrg(ctx context.Context, tenantID string) ([]ProviderStatus, error) {
+	all, err := s.ListAllForOrg(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ProviderStatus, 0, len(all))
+	for _, st := range all {
+		if st.IsActive {
+			out = append(out, st)
+		}
+	}
+	return out, nil
+}
+
+// GetProviderStatusForOrg returns the status for one provider scoped to a
+// tenant. The earlier GetProviderStatus called repo.Get, which (in
+// single-schema multi-tenant deployments) returned any tenant's row by
+// provider_name — that's how Tenant A's keys appeared when Tenant B
+// rendered a provider page.
+func (s *Service) GetProviderStatusForOrg(ctx context.Context, tenantID, providerName string) (*ProviderStatus, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("tenant id is required")
+	}
+	catalogEntry, exists := s.catalog.GetProvider(providerName)
+	if !exists {
+		return nil, fmt.Errorf("provider not found in catalog: %s", providerName)
+	}
+	status := &ProviderStatus{
+		Catalog:              catalogEntry,
+		AvailableModelsCount: len(catalogEntry.Models),
+	}
+	config, err := s.repo.GetForOrg(ctx, tenantID, providerName)
+	if err != nil {
+		if !strings.Contains(err.Error(), "not found") {
+			return nil, fmt.Errorf("failed to get configuration: %w", err)
+		}
+	} else {
+		status.Configuration = config
+		status.IsConfigured = len(config.EnabledModels) > 0
+		status.IsActive = config.IsActive && status.IsConfigured
+		status.ConfiguredModelsCount = len(config.EnabledModels)
+		if config.LastUsedAt != nil {
+			status.LastUsedAt = config.LastUsedAt.Format(time.RFC3339)
+		}
+	}
+	return status, nil
+}
+
+// DeleteConfigurationForOrg deletes a tenant's provider configuration.
+func (s *Service) DeleteConfigurationForOrg(ctx context.Context, tenantID, providerName string) error {
+	if tenantID == "" {
+		return fmt.Errorf("tenant id is required")
+	}
+	return s.repo.DeleteForOrg(ctx, tenantID, providerName)
+}
+
+// ListConfigurationsForOrg returns raw configurations for a tenant.
+func (s *Service) ListConfigurationsForOrg(ctx context.Context, tenantID string) ([]*provider_config.Configuration, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("tenant id is required")
+	}
+	return s.repo.ListForOrg(ctx, tenantID)
+}
+
 // isNotFoundError checks if an error is a "not found" error
 func isNotFoundError(err error) bool {
 	if err == nil {

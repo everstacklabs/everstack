@@ -324,12 +324,17 @@ func (s *Server) SaveWorkflowDraft(ctx context.Context, req *connect.Request[wor
 		argIdx++
 	}
 
-	// WHERE clause — schema isolation handles tenancy, so filter by id only.
-	args = append(args, workflowID)
+	// WHERE clause — `workflows` lives in the shared `everstack`
+	// schema, so filtering by id alone leaked: any tenant could
+	// overwrite another tenant's draft by guessing or harvesting an
+	// id. The "schema isolation handles tenancy" comment that used to
+	// be here was incorrect; same Pattern B as agent_definitions.
+	args = append(args, workflowID, tenantID)
 	query := fmt.Sprintf(
-		"UPDATE workflows SET %s WHERE id = $%d",
+		"UPDATE workflows SET %s WHERE id = $%d AND tenant_id = $%d",
 		joinStrings(setClauses, ", "),
 		argIdx,
+		argIdx+1,
 	)
 
 	if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
@@ -340,8 +345,8 @@ func (s *Server) SaveWorkflowDraft(ctx context.Context, req *connect.Request[wor
 	// Re-query to return updated workflow
 	var rm workflowsquery.WorkflowReadModel
 	err := s.db.GetContext(ctx, &rm,
-		"SELECT * FROM workflows WHERE id = $1",
-		workflowID,
+		"SELECT * FROM workflows WHERE id = $1 AND tenant_id = $2",
+		workflowID, tenantID,
 	)
 	if err != nil {
 		logger.WithFields("workflow_id", workflowID, "error", err.Error()).Warn("failed to re-query after draft save")
@@ -376,11 +381,13 @@ func (s *Server) PublishWorkflow(ctx context.Context, req *connect.Request[workf
 	}
 	defer tx.Rollback()
 
-	// Read current workflow state — schema isolation handles tenancy.
+	// Read current workflow state — tenant predicate is required
+	// because the `workflows` table is in the shared `everstack`
+	// schema, not per-tenant.
 	var rm workflowsquery.WorkflowReadModel
 	err = tx.GetContext(ctx, &rm,
-		"SELECT * FROM workflows WHERE id = $1 FOR UPDATE",
-		workflowID,
+		"SELECT * FROM workflows WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
+		workflowID, tenantID,
 	)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -389,12 +396,11 @@ func (s *Server) PublishWorkflow(ctx context.Context, req *connect.Request[workf
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to read workflow: %w", err))
 	}
 
-	// Increment version and enable — use the row's actual tenant_id
-	// to avoid mismatches with legacy placeholder values.
+	// Increment version and enable — tenant-scoped UPDATE.
 	newVersion := rm.Version + 1
 	_, err = tx.ExecContext(ctx,
-		"UPDATE workflows SET version = $1, enabled = true, updated_at = NOW() WHERE id = $2",
-		newVersion, workflowID,
+		"UPDATE workflows SET version = $1, enabled = true, updated_at = NOW() WHERE id = $2 AND tenant_id = $3",
+		newVersion, workflowID, tenantID,
 	)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update workflow: %w", err))
@@ -421,11 +427,11 @@ func (s *Server) PublishWorkflow(ctx context.Context, req *connect.Request[workf
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to commit: %w", err))
 	}
 
-	// Re-query to return updated workflow
+	// Re-query to return updated workflow (tenant-scoped)
 	var updated workflowsquery.WorkflowReadModel
 	if err := s.db.GetContext(ctx, &updated,
-		"SELECT * FROM workflows WHERE id = $1",
-		workflowID,
+		"SELECT * FROM workflows WHERE id = $1 AND tenant_id = $2",
+		workflowID, tenantID,
 	); err != nil {
 		logger.WithFields("workflow_id", workflowID, "error", err.Error()).Warn("failed to re-query after publish")
 		return connect.NewResponse(&workflowspb.PublishWorkflowResponse{
@@ -456,18 +462,18 @@ func (s *Server) UnpublishWorkflow(ctx context.Context, req *connect.Request[wor
 	}
 
 	_, err := s.db.ExecContext(ctx,
-		"UPDATE workflows SET enabled = false, updated_at = NOW() WHERE id = $1",
-		workflowID,
+		"UPDATE workflows SET enabled = false, updated_at = NOW() WHERE id = $1 AND tenant_id = $2",
+		workflowID, tenantID,
 	)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to unpublish workflow: %w", err))
 	}
 
-	// Re-query to return updated workflow
+	// Re-query to return updated workflow (tenant-scoped)
 	var rm workflowsquery.WorkflowReadModel
 	if err := s.db.GetContext(ctx, &rm,
-		"SELECT * FROM workflows WHERE id = $1",
-		workflowID,
+		"SELECT * FROM workflows WHERE id = $1 AND tenant_id = $2",
+		workflowID, tenantID,
 	); err != nil {
 		logger.WithFields("workflow_id", workflowID, "error", err.Error()).Warn("failed to re-query after unpublish")
 		return connect.NewResponse(&workflowspb.UnpublishWorkflowResponse{
@@ -826,9 +832,12 @@ func (s *Server) ListWorkflowExecutions(ctx context.Context, req *connect.Reques
 	}
 
 	// Build query with optional status filter
-	baseQuery := `FROM workflow_executions WHERE workflow_id = $1`
-	args := []interface{}{workflowID}
-	argIdx := 2
+	// Tenant predicate is mandatory — pre-fix, anyone with another
+	// tenant's workflow_id could list its executions because the SQL
+	// only filtered on workflow_id.
+	baseQuery := `FROM workflow_executions WHERE workflow_id = $1 AND tenant_id = $2`
+	args := []interface{}{workflowID, tenantID}
+	argIdx := 3
 
 	statusFilter := req.Msg.GetStatusFilter()
 	if statusFilter != "" {
@@ -974,13 +983,16 @@ func (s *Server) GetWorkflowExecution(ctx context.Context, req *connect.Request[
 	}
 
 	var row execRow
+	// Tenant predicate is mandatory — pre-fix, an execution_id alone
+	// could fetch a foreign tenant's row (and its events / ledger /
+	// input_messages, which contain prompt content).
 	err := s.db.GetContext(ctx, &row, `SELECT id, workflow_id, tenant_id, correlation_id, trigger_type, status,
 		input_messages, output_content, request_metadata, events, COALESCE(ledger, '[]'::jsonb) as ledger,
 		resolved_model, resolved_provider,
 		prompt_tokens, completion_tokens, total_tokens,
 		error_message, started_at, completed_at, duration_ms
-		FROM workflow_executions WHERE id = $1`,
-		executionID)
+		FROM workflow_executions WHERE id = $1 AND tenant_id = $2`,
+		executionID, tenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("execution not found"))
@@ -1083,8 +1095,10 @@ func (s *Server) replayWorkflowExecutionInternal(ctx context.Context, req *conne
 	}
 	var row execRow
 	err := s.db.GetContext(ctx, &row,
-		`SELECT workflow_id, input_messages, request_metadata FROM workflow_executions WHERE id = $1`,
-		executionID)
+		// Tenant predicate prevents replaying another tenant's
+		// execution (and reading its prompt content).
+		`SELECT workflow_id, input_messages, request_metadata FROM workflow_executions WHERE id = $1 AND tenant_id = $2`,
+		executionID, tenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return connect.NewError(connect.CodeNotFound, errors.New("execution not found"))
@@ -1289,12 +1303,14 @@ func (s *Server) GetWorkflowVersionHistory(ctx context.Context, req *connect.Req
 		}
 
 		var rows []versionRow
+		// Tenant predicate prevents history for another tenant's
+		// workflow from leaking via a guessed workflow_id.
 		err := s.db.SelectContext(ctx, &rows, `
 			SELECT version, name, description, nodes, edges, viewport, published_at
 			FROM workflow_versions
-			WHERE workflow_id = $1
+			WHERE workflow_id = $1 AND tenant_id = $2
 			ORDER BY version ASC
-		`, workflowID)
+		`, workflowID, tenantID)
 		if err != nil {
 			logger.WithFields("workflow_id", workflowID, "error", err.Error()).
 				Error("failed to query workflow_versions")
@@ -1404,8 +1420,8 @@ func (s *Server) GetWorkflowAtVersion(ctx context.Context, req *connect.Request[
 		err := s.db.GetContext(ctx, &row, `
 			SELECT workflow_id, tenant_id, version, name, description, nodes, edges, viewport, published_at
 			FROM workflow_versions
-			WHERE workflow_id = $1 AND version = $2
-		`, workflowID, version)
+			WHERE workflow_id = $1 AND version = $2 AND tenant_id = $3
+		`, workflowID, version, tenantID)
 		if err != nil {
 			if err == sql.ErrNoRows {
 				return nil, connect.NewError(connect.CodeNotFound, errors.New("version not found"))
@@ -1423,8 +1439,8 @@ func (s *Server) GetWorkflowAtVersion(ctx context.Context, req *connect.Request[
 		prevErr := s.db.GetContext(ctx, &prevRow, `
 			SELECT workflow_id, tenant_id, version, name, description, nodes, edges, viewport, published_at
 			FROM workflow_versions
-			WHERE workflow_id = $1 AND version = $2
-		`, workflowID, version-1)
+			WHERE workflow_id = $1 AND version = $2 AND tenant_id = $3
+		`, workflowID, version-1, tenantID)
 		if prevErr != nil {
 			// No previous version — this is the first publish
 			changes = []string{"Initial publish"}

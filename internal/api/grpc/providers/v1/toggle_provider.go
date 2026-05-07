@@ -14,30 +14,28 @@ import (
 
 // ToggleProvider activates or deactivates a provider
 func (s *Server) ToggleProvider(ctx context.Context, req *connect.Request[providerspb.ToggleProviderRequest]) (*connect.Response[providerspb.ToggleProviderResponse], error) {
-	if contextkeys.GetTenantID(ctx) == "" {
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
 	if req.Msg.ProviderName == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("provider_name is required"))
 	}
 
-	// Build command
 	cmd := providerCmd.ToggleProviderCommand{
+		TenantID:     tenantID,
 		ProviderName: req.Msg.ProviderName,
 		IsActive:     req.Msg.IsActive,
-		UserID:       "", // TODO: Extract from context
-		TraceID:      "", // TODO: Extract from context
+		UserID:       contextkeys.GetUserID(ctx),
+		TraceID:      "",
 		Timestamp:    time.Now(),
 	}
 
-	// Execute command via handler
-	_, err := s.providerHandler.HandleToggleProvider(ctx, cmd)
-	if err != nil {
+	if _, err := s.providerHandler.HandleToggleProvider(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
-	// Get provider status for response
-	status, err := s.configService.GetProviderStatus(ctx, req.Msg.ProviderName)
+	status, err := s.configService.GetProviderStatusForOrg(ctx, tenantID, req.Msg.ProviderName)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get provider status: %w", err))
 	}

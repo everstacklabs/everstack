@@ -35,12 +35,13 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 	}
 
 	tenantID := database.TenantSchemaFromContext(ctx)
-	tenantFilter := ""
-	queryArgs := []interface{}{traceQuery.TraceID}
-	if tenantID != "" {
-		tenantFilter = "AND SpanAttributes['tenant.id'] = ?"
-		queryArgs = append(queryArgs, tenantID)
+	if tenantID == "" {
+		// Fail closed — single-row trace lookup must be tenant-scoped
+		// or it will return foreign rows by trace_id collision.
+		return nil, fmt.Errorf("trace not found")
 	}
+	tenantFilter := "AND SpanAttributes['tenant.id'] = ?"
+	queryArgs := []interface{}{traceQuery.TraceID, tenantID}
 
 	sqlQuery := fmt.Sprintf(`
 		SELECT
@@ -125,19 +126,22 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		return nil, fmt.Errorf("invalid query type for ListTracesHandler")
 	}
 
-	// Build dynamic WHERE clause
-	whereConditions := []string{} // Aggregate all spans per trace
-	args := []interface{}{}
-
-	// Use tenant from context if not explicitly set in the query
+	// Use tenant from context if not explicitly set in the query.
+	// Fail closed when missing — a list query without tenant scoping
+	// returned every tenant's traces, which is what surfaced in the
+	// admin Logs page as "16 requests / 69.5K tokens" on a freshly
+	// created tenant.
 	tenantID := listQuery.TenantID
 	if tenantID == "" {
 		tenantID = database.TenantSchemaFromContext(ctx)
 	}
-	if tenantID != "" {
-		whereConditions = append(whereConditions, "SpanAttributes['tenant.id'] = ?")
-		args = append(args, tenantID)
+	if tenantID == "" {
+		return []query.TraceReadModel{}, nil
 	}
+
+	// Build dynamic WHERE clause — tenant predicate is mandatory.
+	whereConditions := []string{"SpanAttributes['tenant.id'] = ?"}
+	args := []interface{}{tenantID}
 
 	if !listQuery.StartTime.IsZero() {
 		whereConditions = append(whereConditions, "Timestamp >= ?")
@@ -363,6 +367,13 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		return nil, fmt.Errorf("invalid query type for GetTraceHandler")
 	}
 
+	// Tenant scope is mandatory. Without it, a single-trace lookup
+	// could match a foreign tenant's row by trace_id.
+	tenantID := database.TenantSchemaFromContext(ctx)
+	if tenantID == "" {
+		return nil, sql.ErrNoRows
+	}
+
 	// Use the same aggregation logic as ListTracesHandler but for a single trace
 	// PREWHERE is used for better index utilization with bloom filter on TraceId
 	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
@@ -389,11 +400,11 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
 		FROM otel_traces
-		WHERE TraceId = ?
+		WHERE TraceId = ? AND SpanAttributes['tenant.id'] = ?
 		GROUP BY TraceId
 	`
 
-	rows, err := h.conn.Query(ctx, sqlQuery, getTraceQuery.TraceID)
+	rows, err := h.conn.Query(ctx, sqlQuery, getTraceQuery.TraceID, tenantID)
 	if err != nil {
 		logger.WithFields(
 			"trace_id", getTraceQuery.TraceID,
@@ -462,14 +473,14 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 		return nil, fmt.Errorf("invalid query type for TraceTreeHandler")
 	}
 
-	// First, get all spans for the trace from otel_traces (includes events)
+	// First, get all spans for the trace from otel_traces (includes events).
+	// Tenant scope is mandatory — see GetTraceHandler for rationale.
 	treeTenantID := database.TenantSchemaFromContext(ctx)
-	treeTenantFilter := ""
-	treeArgs := []interface{}{treeQuery.TraceID}
-	if treeTenantID != "" {
-		treeTenantFilter = "AND SpanAttributes['tenant.id'] = ?"
-		treeArgs = append(treeArgs, treeTenantID)
+	if treeTenantID == "" {
+		return nil, sql.ErrNoRows
 	}
+	treeTenantFilter := "AND SpanAttributes['tenant.id'] = ?"
+	treeArgs := []interface{}{treeQuery.TraceID, treeTenantID}
 
 	sqlQuery := fmt.Sprintf(`
 		SELECT
@@ -621,19 +632,20 @@ func (h *TraceStatsHandler) Handle(ctx context.Context, q query.Query) (interfac
 		timeGroup = "toStartOfDay(StartTime)" // Default to day
 	}
 
-	// Build WHERE clause
-	whereConditions := []string{"1=1"}
-	args := []interface{}{}
-
-	// Use tenant from context if not explicitly set in the query
+	// Use tenant from context if not explicitly set in the query.
+	// Fail closed — stats query without tenant scoping aggregates
+	// every tenant's traces.
 	statsTenantID := statsQuery.TenantID
 	if statsTenantID == "" {
 		statsTenantID = database.TenantSchemaFromContext(ctx)
 	}
-	if statsTenantID != "" {
-		whereConditions = append(whereConditions, "TenantID = ?")
-		args = append(args, statsTenantID)
+	if statsTenantID == "" {
+		return []query.TraceStatsReadModel{}, nil
 	}
+
+	// Build WHERE clause — tenant predicate is mandatory.
+	whereConditions := []string{"TenantID = ?"}
+	args := []interface{}{statsTenantID}
 
 	if !statsQuery.StartTime.IsZero() {
 		whereConditions = append(whereConditions, "StartTime >= ?")

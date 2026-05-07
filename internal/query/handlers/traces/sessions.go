@@ -35,14 +35,13 @@ func (h *ListSessionsHandler) Handle(ctx context.Context, q query.Query) (interf
 	}
 
 	tenantID := database.TenantSchemaFromContext(ctx)
-
-	whereConditions := []string{"1=1"}
-	args := []interface{}{}
-
-	if tenantID != "" {
-		whereConditions = append(whereConditions, "tenant_id = ?")
-		args = append(args, tenantID)
+	if tenantID == "" {
+		// Fail closed — see metrics_dashboard.go for rationale.
+		return SessionListResult{Sessions: nil, TotalCount: 0}, nil
 	}
+
+	whereConditions := []string{"tenant_id = ?"}
+	args := []interface{}{tenantID}
 
 	if !listQuery.StartTime.IsZero() {
 		whereConditions = append(whereConditions, "last_trace_at >= ?")
@@ -190,14 +189,14 @@ func (h *GetSessionHandler) Handle(ctx context.Context, q query.Query) (interfac
 	}
 
 	tenantID := database.TenantSchemaFromContext(ctx)
-
-	whereConditions := []string{"session_id = ?"}
-	args := []interface{}{getQuery.SessionID}
-
-	if tenantID != "" {
-		whereConditions = append(whereConditions, "tenant_id = ?")
-		args = append(args, tenantID)
+	if tenantID == "" {
+		// Fail closed — return not-found rather than running an
+		// unscoped lookup that could match a foreign tenant's row.
+		return nil, fmt.Errorf("session not found")
 	}
+
+	whereConditions := []string{"session_id = ?", "tenant_id = ?"}
+	args := []interface{}{getQuery.SessionID, tenantID}
 
 	sqlQuery := fmt.Sprintf(`
 		SELECT

@@ -2,8 +2,14 @@ package provider
 
 import "time"
 
-// ConfigureProviderCommand represents a command to configure a provider
+// ConfigureProviderCommand represents a command to configure a provider.
+// TenantID is required: the row written by this command is keyed on
+// (organization_id, provider_name) since the 2026-05-06 migration. With
+// organization_id NULL the new partial unique index doesn't apply, and
+// the legacy ON CONFLICT (provider_name) target no longer exists — both
+// fixed by routing the write through UpsertForOrg.
 type ConfigureProviderCommand struct {
+	TenantID       string
 	ProviderName   string
 	APIKey         string
 	EnabledModels  []string
@@ -51,8 +57,10 @@ type DeleteProviderAPIKeyCommand struct {
 	Timestamp time.Time
 }
 
-// ToggleProviderCommand represents a command to activate/deactivate a provider
+// ToggleProviderCommand represents a command to activate/deactivate a
+// provider. TenantID is required so the write hits UpsertForOrg.
 type ToggleProviderCommand struct {
+	TenantID     string
 	ProviderName string
 	IsActive     bool
 	UserID       string
@@ -60,8 +68,11 @@ type ToggleProviderCommand struct {
 	Timestamp    time.Time
 }
 
-// DeleteProviderCommand represents a command to delete a provider configuration
+// DeleteProviderCommand represents a command to delete a provider
+// configuration. TenantID is required so DeleteForOrg removes only this
+// tenant's row.
 type DeleteProviderCommand struct {
+	TenantID     string
 	ProviderName string
 	UserID       string
 	TraceID      string

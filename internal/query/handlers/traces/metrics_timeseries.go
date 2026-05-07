@@ -31,6 +31,10 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 	}
 
 	tenantID := database.TenantSchemaFromContext(ctx)
+	if tenantID == "" {
+		// Fail closed — see metrics_dashboard.go for rationale.
+		return []MetricsTimeSeriesResult{}, nil
+	}
 
 	// Determine time bucket function.
 	// trace_metrics_hourly stores hourly periods; for sub-hour granularity the
@@ -85,14 +89,9 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 		hasLabel = false
 	}
 
-	// Build WHERE conditions
-	conditions := []string{"period >= toStartOfHour(?)", "period <= ?"}
-	args := []interface{}{tsQuery.StartTime, tsQuery.EndTime}
-
-	if tenantID != "" {
-		conditions = append(conditions, "tenant_id = ?")
-		args = append(args, tenantID)
-	}
+	// Build WHERE conditions — tenant_id is mandatory (early-return above)
+	conditions := []string{"period >= toStartOfHour(?)", "period <= ?", "tenant_id = ?"}
+	args := []interface{}{tsQuery.StartTime, tsQuery.EndTime, tenantID}
 
 	if len(tsQuery.Models) > 0 {
 		placeholders := buildPlaceholders(len(tsQuery.Models))

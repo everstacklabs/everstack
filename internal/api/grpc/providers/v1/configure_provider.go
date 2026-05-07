@@ -20,10 +20,10 @@ func (s *Server) ConfigureProvider(ctx context.Context, req *connect.Request[pro
 	// Per-tenant repository scoping (UpsertForOrg etc.) is a follow-up
 	// once the service layer threads orgID through; until then this gate
 	// at least refuses unauthenticated writes.
-	if contextkeys.GetTenantID(ctx) == "" {
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
-	// Validate request
 	if req.Msg.ProviderName == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("provider_name is required"))
 	}
@@ -31,34 +31,28 @@ func (s *Server) ConfigureProvider(ctx context.Context, req *connect.Request[pro
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("at least one model must be enabled"))
 	}
 
-	// API key is only required for initial configuration
-	// For updates, empty API key means "keep existing key"
-
-	// Build command
 	var customBaseURL *string
 	if req.Msg.CustomBaseUrl != "" {
 		customBaseURL = &req.Msg.CustomBaseUrl
 	}
 
 	cmd := providerCmd.ConfigureProviderCommand{
+		TenantID:       tenantID,
 		ProviderName:   req.Msg.ProviderName,
 		APIKey:         req.Msg.ApiKey,
 		EnabledModels:  req.Msg.EnabledModels,
 		CustomBaseURL:  customBaseURL,
 		CustomSettings: req.Msg.CustomSettings,
-		UserID:         "", // TODO: Extract from context
-		TraceID:        "", // TODO: Extract from context
+		UserID:         contextkeys.GetUserID(ctx),
+		TraceID:        "",
 		Timestamp:      time.Now(),
 	}
 
-	// Execute command via handler
-	_, err := s.providerHandler.HandleConfigureProvider(ctx, cmd)
-	if err != nil {
+	if _, err := s.providerHandler.HandleConfigureProvider(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
-	// Get provider status for response
-	status, err := s.configService.GetProviderStatus(ctx, req.Msg.ProviderName)
+	status, err := s.configService.GetProviderStatusForOrg(ctx, tenantID, req.Msg.ProviderName)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get provider status: %w", err))
 	}

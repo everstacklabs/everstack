@@ -29,16 +29,17 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 		return nil, fmt.Errorf("invalid query type for MetricsDashboardHandler")
 	}
 
+	// tenant_id from context is mandatory. Pre-fix this handler ran
+	// `if tenantID != ""` and silently skipped the WHERE clause when
+	// the schema was missing — every tenant's metrics flowed back to
+	// the caller. Same Pattern B leak shape as the postgres handlers.
 	tenantID := database.TenantSchemaFromContext(ctx)
-
-	// Build WHERE conditions for the pre-aggregated metrics table
-	conditions := []string{"period >= toStartOfHour(?)", "period <= ?"}
-	args := []interface{}{dashQuery.StartTime, dashQuery.EndTime}
-
-	if tenantID != "" {
-		conditions = append(conditions, "tenant_id = ?")
-		args = append(args, tenantID)
+	if tenantID == "" {
+		return MetricsDashboardResult{}, nil
 	}
+
+	conditions := []string{"period >= toStartOfHour(?)", "period <= ?", "tenant_id = ?"}
+	args := []interface{}{dashQuery.StartTime, dashQuery.EndTime, tenantID}
 
 	if len(dashQuery.Models) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Models))

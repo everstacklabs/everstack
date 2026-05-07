@@ -107,6 +107,10 @@ func (h *EnhancedObservationHandler) Handle(ctx context.Context, q query.Query) 
 	}
 
 	tenantID := database.TenantSchemaFromContext(ctx)
+	if tenantID == "" {
+		// Fail closed — see metrics_dashboard.go for rationale.
+		return nil, fmt.Errorf("trace not found")
+	}
 
 	// Build dynamic query based on what data is requested
 	selectClauses := []string{
@@ -125,13 +129,8 @@ func (h *EnhancedObservationHandler) Handle(ctx context.Context, q query.Query) 
 	}
 
 	joins := []string{}
-	whereConditions := []string{"t.TraceId = ?"}
-	args := []interface{}{enhancedQuery.TraceID}
-
-	if tenantID != "" {
-		whereConditions = append(whereConditions, "t.SpanAttributes['tenant.id'] = ?")
-		args = append(args, tenantID)
-	}
+	whereConditions := []string{"t.TraceId = ?", "t.SpanAttributes['tenant.id'] = ?"}
+	args := []interface{}{enhancedQuery.TraceID, tenantID}
 
 	// Add performance metrics if requested
 	if enhancedQuery.IncludePerf {
