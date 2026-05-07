@@ -71,9 +71,15 @@ func (s *BranchStore) SaveBranch(ctx context.Context, b *BranchRecord) error {
 	return err
 }
 
-// GetBranch retrieves a branch by ID.
-func (s *BranchStore) GetBranch(ctx context.Context, id string) (*BranchRecord, error) {
+// GetBranch retrieves a branch by ID, scoped to tenant. Empty
+// tenantID returns (nil, nil) — pre-fix this filtered by id alone,
+// which let any caller read another tenant's branch (full
+// conversation transcript) by guessing or harvesting an id.
+func (s *BranchStore) GetBranch(ctx context.Context, id, tenantID string) (*BranchRecord, error) {
 	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	if tenantID == "" {
 		return nil, nil
 	}
 	var b BranchRecord
@@ -81,17 +87,20 @@ func (s *BranchStore) GetBranch(ctx context.Context, id string) (*BranchRecord, 
 		SELECT id, session_id, batch_id, tenant_id, agent_id, source, instruction,
 		       conclusion, status, messages, tool_calls_count, prompt_tokens,
 		       completion_tokens, total_tokens, duration_ms, created_at, completed_at
-		FROM agent_branches WHERE id = $1
-	`, id)
+		FROM agent_branches WHERE id = $1 AND tenant_id = $2::uuid
+	`, id, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	return &b, nil
 }
 
-// ListBySession returns all branches for a session, ordered by creation time.
-func (s *BranchStore) ListBySession(ctx context.Context, sessionID string) ([]*BranchRecord, error) {
+// ListBySession returns all branches for a session, scoped to tenant.
+func (s *BranchStore) ListBySession(ctx context.Context, sessionID, tenantID string) ([]*BranchRecord, error) {
 	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	if tenantID == "" {
 		return nil, nil
 	}
 	var branches []*BranchRecord
@@ -99,14 +108,18 @@ func (s *BranchStore) ListBySession(ctx context.Context, sessionID string) ([]*B
 		SELECT id, session_id, batch_id, tenant_id, agent_id, source, instruction,
 		       conclusion, status, messages, tool_calls_count, prompt_tokens,
 		       completion_tokens, total_tokens, duration_ms, created_at, completed_at
-		FROM agent_branches WHERE session_id = $1 ORDER BY created_at
-	`, sessionID)
+		FROM agent_branches WHERE session_id = $1 AND tenant_id = $2::uuid ORDER BY created_at
+	`, sessionID, tenantID)
 	return branches, err
 }
 
-// ListByBatch returns all branches for a batch (parallel_tasks invocation).
-func (s *BranchStore) ListByBatch(ctx context.Context, batchID string) ([]*BranchRecord, error) {
+// ListByBatch returns all branches for a batch (parallel_tasks
+// invocation), scoped to tenant.
+func (s *BranchStore) ListByBatch(ctx context.Context, batchID, tenantID string) ([]*BranchRecord, error) {
 	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	if tenantID == "" {
 		return nil, nil
 	}
 	var branches []*BranchRecord
@@ -114,7 +127,7 @@ func (s *BranchStore) ListByBatch(ctx context.Context, batchID string) ([]*Branc
 		SELECT id, session_id, batch_id, tenant_id, agent_id, source, instruction,
 		       conclusion, status, messages, tool_calls_count, prompt_tokens,
 		       completion_tokens, total_tokens, duration_ms, created_at, completed_at
-		FROM agent_branches WHERE batch_id = $1::uuid ORDER BY created_at
-	`, batchID)
+		FROM agent_branches WHERE batch_id = $1::uuid AND tenant_id = $2::uuid ORDER BY created_at
+	`, batchID, tenantID)
 	return branches, err
 }

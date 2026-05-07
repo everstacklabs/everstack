@@ -861,9 +861,17 @@ func (m *SessionManager) handleApprovalRequest(ctx context.Context, req Approval
 // review is not pending or not on this instance.
 // The DB update (WHERE status='pending') is the linearization point, preventing
 // TOCTOU races and ensuring idempotency.
-func (m *SessionManager) SubmitReview(ctx context.Context, reviewID string, decision ApprovalDecision) error {
+//
+// tenantID is mandatory and included in the UPDATE / lookup WHERE
+// clauses. Pre-fix the queries ran by review id alone — any caller
+// could approve / deny / read the session for another tenant's
+// review by guessing or harvesting a review id.
+func (m *SessionManager) SubmitReview(ctx context.Context, reviewID, tenantID string, decision ApprovalDecision) error {
 	if m.db == nil {
 		return fmt.Errorf("approval reviews require a database connection")
+	}
+	if tenantID == "" {
+		return fmt.Errorf("review %s: tenant context required", reviewID)
 	}
 
 	// Step 1: DB gate — atomic update acts as linearization point
@@ -881,9 +889,9 @@ func (m *SessionManager) SubmitReview(ctx context.Context, reviewID string, deci
 		`UPDATE agent_approval_reviews
 		 SET status = $2, decisions = $3, resolved_at = NOW(),
 		     resolved_by = $4, resolution_reason = $5
-		 WHERE id = $1 AND status = 'pending'`,
+		 WHERE id = $1 AND tenant_id = $6 AND status = 'pending'`,
 		reviewID, statusVal, sql.NullString{String: string(decisionsJSON), Valid: len(decisionsJSON) > 0},
-		decision.ResolvedBy, decision.Reason)
+		decision.ResolvedBy, decision.Reason, tenantID)
 	if err != nil {
 		return fmt.Errorf("failed to update review: %w", err)
 	}
@@ -913,9 +921,11 @@ func (m *SessionManager) SubmitReview(ctx context.Context, reviewID string, deci
 
 	// Step 3: Cross-instance delivery via bridge.
 	// Look up which instance owns this session and publish to it.
+	// Tenant predicate prevents the lookup from returning a session id
+	// owned by a different tenant.
 	var sessionID string
 	if err := m.db.QueryRowContext(ctx,
-		`SELECT session_id FROM agent_approval_reviews WHERE id = $1`, reviewID).Scan(&sessionID); err != nil {
+		`SELECT session_id FROM agent_approval_reviews WHERE id = $1 AND tenant_id = $2`, reviewID, tenantID).Scan(&sessionID); err != nil {
 		return fmt.Errorf("review %s: failed to look up session: %w", reviewID, err)
 	}
 

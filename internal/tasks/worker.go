@@ -94,7 +94,7 @@ func (w *Worker) processTask(ctx context.Context, task *Task) {
 	w.mu.RUnlock()
 
 	if !ok {
-		w.queue.Fail(ctx, task.ID, fmt.Sprintf("no handler for task type: %s", task.Type))
+		w.queue.Fail(ctx, task.ID, task.TenantID, fmt.Sprintf("no handler for task type: %s", task.Type))
 		return
 	}
 
@@ -119,16 +119,16 @@ func (w *Worker) processTask(ctx context.Context, task *Task) {
 			task.RetryCount++
 			task.Status = TaskStatusPending
 			if requeueErr := w.queue.Enqueue(ctx, task); requeueErr != nil {
-				w.queue.Fail(ctx, task.ID, err.Error())
+				w.queue.Fail(ctx, task.ID, task.TenantID, err.Error())
 			}
 			return
 		}
 
-		w.queue.Fail(ctx, task.ID, err.Error())
+		w.queue.Fail(ctx, task.ID, task.TenantID, err.Error())
 		return
 	}
 
-	w.queue.Complete(ctx, task.ID, result)
+	w.queue.Complete(ctx, task.ID, task.TenantID, result)
 
 	// Handle callback URL if specified
 	if task.CallbackURL != "" {

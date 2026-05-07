@@ -2827,7 +2827,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			s.sessionMgr.SetDigestManager(dm)
 		}
 		dm.EnsureWorker(agent.ID, tenantID)
-		loopInput.DigestBulletin = dm.GetBulletin(agent.ID)
+		loopInput.DigestBulletin = dm.GetBulletin(agent.ID, tenantID)
 	}
 
 	// Phase 5 (Peer Messages): register agent session for cross-agent communication
@@ -3348,7 +3348,6 @@ func (s *Server) SubmitReview(ctx context.Context, req *connect.Request[agentspb
 	if err != nil {
 		return nil, err
 	}
-	_ = tenantID // used for future tenant validation on the review
 
 	action := "approve"
 	if req.Msg.GetAction() == agentspb.ApprovalAction_APPROVAL_ACTION_DENY {
@@ -3377,7 +3376,7 @@ func (s *Server) SubmitReview(ctx context.Context, req *connect.Request[agentspb
 		ResolvedBy: req.Msg.GetResolvedBy(),
 	}
 
-	if err := s.sessionMgr.SubmitReview(ctx, req.Msg.GetReviewId(), decision); err != nil {
+	if err := s.sessionMgr.SubmitReview(ctx, req.Msg.GetReviewId(), tenantID, decision); err != nil {
 		return connect.NewResponse(&agentspb.SubmitReviewResponse{
 			Accepted: false,
 			Message:  err.Error(),

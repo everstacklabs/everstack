@@ -88,7 +88,11 @@ func (q *RedisTaskQueue) Dequeue(ctx context.Context, taskType string) (*Task, e
 		}
 
 		taskID := result[1]
-		task, err := q.GetTask(ctx, taskID)
+		// Internal infra path — we don't yet know the tenant id (it's
+		// stored inside the Task struct we're about to load). Use the
+		// raw Get so Dequeue keeps working; once we have the Task we
+		// know its TenantID for any subsequent Complete/Fail call.
+		task, err := q.getTaskRaw(ctx, taskID)
 		if err != nil {
 			logger.WithFields("task_id", taskID, "error", err.Error()).
 				Warn("dequeue: failed to load task, skipping")
@@ -109,8 +113,8 @@ func (q *RedisTaskQueue) Dequeue(ctx context.Context, taskType string) (*Task, e
 	}
 }
 
-func (q *RedisTaskQueue) Complete(ctx context.Context, taskID string, result []byte) error {
-	task, err := q.GetTask(ctx, taskID)
+func (q *RedisTaskQueue) Complete(ctx context.Context, taskID, tenantID string, result []byte) error {
+	task, err := q.GetTask(ctx, taskID, tenantID)
 	if err != nil {
 		return err
 	}
@@ -134,8 +138,8 @@ func (q *RedisTaskQueue) Complete(ctx context.Context, taskID string, result []b
 	return nil
 }
 
-func (q *RedisTaskQueue) Fail(ctx context.Context, taskID string, errMsg string) error {
-	task, err := q.GetTask(ctx, taskID)
+func (q *RedisTaskQueue) Fail(ctx context.Context, taskID, tenantID, errMsg string) error {
+	task, err := q.GetTask(ctx, taskID, tenantID)
 	if err != nil {
 		return err
 	}
@@ -156,8 +160,8 @@ func (q *RedisTaskQueue) Fail(ctx context.Context, taskID string, errMsg string)
 	return nil
 }
 
-func (q *RedisTaskQueue) Cancel(ctx context.Context, taskID string) error {
-	task, err := q.GetTask(ctx, taskID)
+func (q *RedisTaskQueue) Cancel(ctx context.Context, taskID, tenantID string) error {
+	task, err := q.GetTask(ctx, taskID, tenantID)
 	if err != nil {
 		return err
 	}
@@ -176,7 +180,29 @@ func (q *RedisTaskQueue) Cancel(ctx context.Context, taskID string) error {
 	return nil
 }
 
-func (q *RedisTaskQueue) GetTask(ctx context.Context, taskID string) (*Task, error) {
+// GetTask reads a task by id and verifies its TenantID matches.
+// Pre-fix this returned the row by id alone, which let any caller
+// read another tenant's task payload / result.
+func (q *RedisTaskQueue) GetTask(ctx context.Context, taskID, tenantID string) (*Task, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("task %s not found", taskID)
+	}
+	task, err := q.getTaskRaw(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if task.TenantID != tenantID {
+		// Same shape as not-found so callers can't distinguish "wrong
+		// tenant" from "deleted".
+		return nil, fmt.Errorf("task %s not found", taskID)
+	}
+	return task, nil
+}
+
+// getTaskRaw reads a task by id without tenant verification. Internal
+// dispatch helper — Dequeue uses it because the tenant id only lives
+// inside the Task body. NOT exposed via the TaskQueue interface.
+func (q *RedisTaskQueue) getTaskRaw(ctx context.Context, taskID string) (*Task, error) {
 	taskKey := taskKeyPrefix + taskID
 	data, err := q.client.Get(ctx, taskKey).Bytes()
 	if err != nil {
@@ -190,11 +216,10 @@ func (q *RedisTaskQueue) GetTask(ctx context.Context, taskID string) (*Task, err
 	if err := json.Unmarshal(data, &task); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal task: %w", err)
 	}
-
 	return &task, nil
 }
 
-func (q *RedisTaskQueue) Subscribe(ctx context.Context, taskID string, callback func(*Task)) error {
+func (q *RedisTaskQueue) Subscribe(ctx context.Context, taskID, tenantID string, callback func(*Task)) error {
 	q.mu.Lock()
 	q.subscribers[taskID] = append(q.subscribers[taskID], callback)
 	q.mu.Unlock()
@@ -210,7 +235,7 @@ func (q *RedisTaskQueue) Subscribe(ctx context.Context, taskID string, callback 
 			case <-ctx.Done():
 				return
 			case <-ch:
-				task, err := q.GetTask(ctx, taskID)
+				task, err := q.GetTask(ctx, taskID, tenantID)
 				if err == nil {
 					callback(task)
 				}
@@ -223,6 +248,12 @@ func (q *RedisTaskQueue) Subscribe(ctx context.Context, taskID string, callback 
 }
 
 func (q *RedisTaskQueue) ListTasks(ctx context.Context, opts ListTasksOptions) ([]*Task, error) {
+	// Fail closed when no tenant scope. Pre-fix the filter only ran
+	// `if opts.TenantID != ""` — empty tenant returned every tenant's
+	// tasks. The interface now requires tenant_id.
+	if opts.TenantID == "" {
+		return nil, nil
+	}
 	// For listing, we scan keys. In production, consider a secondary index.
 	pattern := taskKeyPrefix + "*"
 	var tasks []*Task
@@ -239,8 +270,8 @@ func (q *RedisTaskQueue) ListTasks(ctx context.Context, opts ListTasksOptions) (
 			continue
 		}
 
-		// Apply filters
-		if opts.TenantID != "" && task.TenantID != opts.TenantID {
+		// Apply filters — tenant predicate is mandatory.
+		if task.TenantID != opts.TenantID {
 			continue
 		}
 		if opts.Type != "" && task.Type != opts.Type {

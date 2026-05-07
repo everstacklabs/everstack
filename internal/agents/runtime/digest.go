@@ -136,8 +136,11 @@ func (dm *DigestManager) EnsureWorker(agentID, tenantID string) {
 	logger.WithFields("agent_id", agentID).Info("digest_manager: started worker")
 }
 
-// GetBulletin returns the cached bulletin for an agent, or empty string if none.
-func (dm *DigestManager) GetBulletin(agentID string) string {
+// GetBulletin returns the cached bulletin for an agent, scoped to
+// tenant. Pre-fix the DB fallback ran `WHERE agent_id = $1` only —
+// any caller could pull another tenant's digest content (which
+// summarises conversation history) by guessing an agent id.
+func (dm *DigestManager) GetBulletin(agentID, tenantID string) string {
 	dm.mu.RLock()
 	defer dm.mu.RUnlock()
 
@@ -146,11 +149,11 @@ func (dm *DigestManager) GetBulletin(agentID string) string {
 	}
 
 	// Try loading from DB on first access
-	if dm.db != nil {
+	if dm.db != nil && tenantID != "" {
 		var content string
 		err := dm.db.QueryRow(
-			`SELECT content FROM agent_digests WHERE agent_id = $1 ORDER BY version DESC LIMIT 1`,
-			agentID,
+			`SELECT content FROM agent_digests WHERE agent_id = $1 AND tenant_id = $2 ORDER BY version DESC LIMIT 1`,
+			agentID, tenantID,
 		).Scan(&content)
 		if err == nil && content != "" {
 			dm.mu.RUnlock()

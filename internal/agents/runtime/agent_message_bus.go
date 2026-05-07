@@ -99,11 +99,14 @@ func (bus *AgentMessageBus) SendMessage(ctx context.Context, msg PeerMessage, re
 		return nil
 	}
 
-	// Auto-wake sleeping agents and retry delivery via primary session
-	if bus.waker != nil && bus.db != nil {
+	// Auto-wake sleeping agents and retry delivery via primary session.
+	// Tenant predicate is mandatory — agent_definitions is a shared
+	// table; without it any caller could read/mutate another tenant's
+	// agent lifecycle_status by guessing an agent id.
+	if bus.waker != nil && bus.db != nil && tenantID != "" {
 		var lifecycleStatus string
 		_ = bus.db.GetContext(ctx, &lifecycleStatus,
-			`SELECT lifecycle_status FROM agent_definitions WHERE id = $1`, recipientAgentID)
+			`SELECT lifecycle_status FROM agent_definitions WHERE id = $1 AND tenant_id = $2`, recipientAgentID, tenantID)
 		if lifecycleStatus == "sleeping" {
 			logger.WithFields("recipient_agent_id", recipientAgentID).
 				Info("agent_message_bus: auto-waking sleeping agent for message delivery")
@@ -112,7 +115,7 @@ func (bus *AgentMessageBus) SendMessage(ctx context.Context, msg PeerMessage, re
 					Warn("agent_message_bus: failed to auto-wake agent")
 			} else {
 				// Update lifecycle_status to idle after wake
-				bus.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1`, recipientAgentID)
+				bus.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, recipientAgentID, tenantID)
 			}
 		}
 	}
@@ -206,18 +209,19 @@ func (bus *AgentMessageBus) CheckMessages(ctx context.Context, agentID, tenantID
 		}
 	}
 
-	// Resolve sender names
+	// Resolve sender names (tenant-scoped)
 	for i := range messages {
-		messages[i].SenderName = bus.resolveAgentName(dbCtx, messages[i].SenderAgentID)
+		messages[i].SenderName = bus.resolveAgentName(dbCtx, messages[i].SenderAgentID, tenantID)
 	}
 
-	// Mark as read in background
+	// Mark as read in background — tenant predicate prevents a buggy
+	// caller from accidentally marking another tenant's messages.
 	go func() {
 		bgCtx := dbCtx
 		for _, id := range ids {
 			_, _ = bus.db.ExecContext(bgCtx, `
-				UPDATE agent_messages SET status = 'read', read_at = NOW() WHERE id = $1
-			`, id)
+				UPDATE agent_messages SET status = 'read', read_at = NOW() WHERE id = $1 AND tenant_id = $2
+			`, id, tenantID)
 		}
 	}()
 
@@ -225,21 +229,24 @@ func (bus *AgentMessageBus) CheckMessages(ctx context.Context, agentID, tenantID
 }
 
 func (bus *AgentMessageBus) markDelivered(tenantID, messageID string) {
-	ctx := context.Background()
-	if tenantID != "" {
-		ctx = database.WithTenantSchema(ctx, tenantID)
+	if tenantID == "" {
+		return
 	}
+	ctx := database.WithTenantSchema(context.Background(), tenantID)
 	_, _ = bus.db.ExecContext(ctx, `
-		UPDATE agent_messages SET status = 'delivered', delivered_at = NOW() WHERE id = $1
-	`, messageID)
+		UPDATE agent_messages SET status = 'delivered', delivered_at = NOW() WHERE id = $1 AND tenant_id = $2
+	`, messageID, tenantID)
 }
 
-func (bus *AgentMessageBus) resolveAgentName(ctx context.Context, agentID string) string {
+func (bus *AgentMessageBus) resolveAgentName(ctx context.Context, agentID, tenantID string) string {
 	if bus.db == nil {
 		return agentID
 	}
+	if tenantID == "" {
+		return agentID
+	}
 	var name string
-	err := bus.db.GetContext(ctx, &name, `SELECT name FROM agent_definitions WHERE id = $1`, agentID)
+	err := bus.db.GetContext(ctx, &name, `SELECT name FROM agent_definitions WHERE id = $1 AND tenant_id = $2`, agentID, tenantID)
 	if err != nil {
 		return agentID
 	}

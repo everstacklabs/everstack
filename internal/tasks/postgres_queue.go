@@ -93,17 +93,20 @@ func (q *PostgresTaskQueue) Dequeue(ctx context.Context, taskType string) (*Task
 	}
 }
 
-func (q *PostgresTaskQueue) Complete(ctx context.Context, taskID string, result []byte) error {
+func (q *PostgresTaskQueue) Complete(ctx context.Context, taskID, tenantID string, result []byte) error {
+	if tenantID == "" {
+		return fmt.Errorf("Complete: tenant id is required")
+	}
 	_, err := q.db.ExecContext(ctx,
-		`UPDATE agent_jobs SET status = 'completed', result = $1, completed_at = NOW() WHERE id = $2`,
-		result, taskID,
+		`UPDATE agent_jobs SET status = 'completed', result = $1, completed_at = NOW() WHERE id = $2 AND tenant_id = $3`,
+		result, taskID, tenantID,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to complete task: %w", err)
 	}
 
 	// Notify in-process subscribers
-	task, _ := q.GetTask(ctx, taskID)
+	task, _ := q.GetTask(ctx, taskID, tenantID)
 	if task != nil {
 		q.notifySubscribers(taskID, task)
 	}
@@ -111,16 +114,19 @@ func (q *PostgresTaskQueue) Complete(ctx context.Context, taskID string, result 
 	return nil
 }
 
-func (q *PostgresTaskQueue) Fail(ctx context.Context, taskID string, errMsg string) error {
+func (q *PostgresTaskQueue) Fail(ctx context.Context, taskID, tenantID, errMsg string) error {
+	if tenantID == "" {
+		return fmt.Errorf("Fail: tenant id is required")
+	}
 	_, err := q.db.ExecContext(ctx,
-		`UPDATE agent_jobs SET status = 'failed', error = $1, completed_at = NOW() WHERE id = $2`,
-		errMsg, taskID,
+		`UPDATE agent_jobs SET status = 'failed', error = $1, completed_at = NOW() WHERE id = $2 AND tenant_id = $3`,
+		errMsg, taskID, tenantID,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to mark task as failed: %w", err)
 	}
 
-	task, _ := q.GetTask(ctx, taskID)
+	task, _ := q.GetTask(ctx, taskID, tenantID)
 	if task != nil {
 		q.notifySubscribers(taskID, task)
 	}
@@ -128,10 +134,13 @@ func (q *PostgresTaskQueue) Fail(ctx context.Context, taskID string, errMsg stri
 	return nil
 }
 
-func (q *PostgresTaskQueue) Cancel(ctx context.Context, taskID string) error {
+func (q *PostgresTaskQueue) Cancel(ctx context.Context, taskID, tenantID string) error {
+	if tenantID == "" {
+		return fmt.Errorf("Cancel: tenant id is required")
+	}
 	_, err := q.db.ExecContext(ctx,
-		`UPDATE agent_jobs SET status = 'cancelled', completed_at = NOW() WHERE id = $1`,
-		taskID,
+		`UPDATE agent_jobs SET status = 'cancelled', completed_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+		taskID, tenantID,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to cancel task: %w", err)
@@ -139,13 +148,16 @@ func (q *PostgresTaskQueue) Cancel(ctx context.Context, taskID string) error {
 	return nil
 }
 
-func (q *PostgresTaskQueue) GetTask(ctx context.Context, taskID string) (*Task, error) {
+func (q *PostgresTaskQueue) GetTask(ctx context.Context, taskID, tenantID string) (*Task, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("task %s not found", taskID)
+	}
 	var row taskRow
 	err := q.db.GetContext(ctx, &row,
 		`SELECT id, type, tenant_id, status, payload, result, error, priority,
 		        max_retries, retry_count, timeout_seconds, callback_url, metadata,
 		        created_at, started_at, completed_at, worker_id
-		 FROM agent_jobs WHERE id = $1`, taskID)
+		 FROM agent_jobs WHERE id = $1 AND tenant_id = $2`, taskID, tenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("task %s not found", taskID)
@@ -155,7 +167,7 @@ func (q *PostgresTaskQueue) GetTask(ctx context.Context, taskID string) (*Task, 
 	return row.toTask(), nil
 }
 
-func (q *PostgresTaskQueue) Subscribe(ctx context.Context, taskID string, callback func(*Task)) error {
+func (q *PostgresTaskQueue) Subscribe(ctx context.Context, taskID, tenantID string, callback func(*Task)) error {
 	q.mu.Lock()
 	q.subscribers[taskID] = append(q.subscribers[taskID], callback)
 	q.mu.Unlock()
@@ -170,7 +182,7 @@ func (q *PostgresTaskQueue) Subscribe(ctx context.Context, taskID string, callba
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				task, err := q.GetTask(ctx, taskID)
+				task, err := q.GetTask(ctx, taskID, tenantID)
 				if err != nil {
 					continue
 				}
@@ -186,12 +198,17 @@ func (q *PostgresTaskQueue) Subscribe(ctx context.Context, taskID string, callba
 }
 
 func (q *PostgresTaskQueue) ListTasks(ctx context.Context, opts ListTasksOptions) ([]*Task, error) {
+	// Pre-fix this ran `WHERE 1=1` and ignored opts.TenantID — every
+	// tenant's jobs leaked through. Tenant scope is now mandatory.
+	if opts.TenantID == "" {
+		return nil, nil
+	}
 	query := `SELECT id, type, tenant_id, status, payload, result, error, priority,
 	                 max_retries, retry_count, timeout_seconds, callback_url, metadata,
 	                 created_at, started_at, completed_at, worker_id
-	          FROM agent_jobs WHERE 1=1`
-	args := []interface{}{}
-	argIdx := 1
+	          FROM agent_jobs WHERE tenant_id = $1`
+	args := []interface{}{opts.TenantID}
+	argIdx := 2
 
 	if opts.Type != "" {
 		query += fmt.Sprintf(" AND type = $%d", argIdx)
