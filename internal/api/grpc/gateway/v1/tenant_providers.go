@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -184,6 +185,24 @@ func (s *Server) invalidateBundle(key string) {
 		return
 	}
 	s.tenantBundles.bundles.Delete(key)
+}
+
+// listProviderConfigs returns provider configurations scoped to the tenant
+// in ctx when one is set, falling back to the unscoped repo list for
+// boot-time or single-tenant paths.
+//
+// Without this scoping the gateway runtime path
+// (bootstrapFromDatabase / failedKeyAndRotateProvider / ListModels) loads
+// EVERY tenant's provider rows into the per-tenant bundle and serves them
+// to whoever's request triggered the reload — that is the LLM-key
+// cross-tenant leak the schema-per-tenant rip-out (commit 853e9e93)
+// reopened. The bundles are still keyed by tenant, but the data feeding
+// them came from a global SELECT.
+func listProviderConfigs(ctx context.Context, repo *provider_config.Repository) ([]*provider_config.Configuration, error) {
+	if tid := contextkeys.GetTenantID(ctx); tid != "" {
+		return repo.ListForOrg(ctx, tid)
+	}
+	return repo.List(ctx)
 }
 
 // dropAllBundles is a debugging / test helper.

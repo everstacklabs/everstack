@@ -1108,13 +1108,15 @@ func (s *Server) selectOmittedModel(ctx context.Context) string {
 		return s.defaultModel()
 	}
 
-	// Get providers from database instead of config
+	// Get providers from database instead of config. Scope to the
+	// request's tenant via ctx — using s.ctx would leak choices across
+	// tenants because the server context has no per-request tenant id.
 	var configs []*provider_config.Configuration
 	if s.ctx != nil {
 		if providerRepoAny := s.ctx.Value(contextkeys.ProviderRepo); providerRepoAny != nil {
 			providerRepo := providerRepoAny.(*provider_config.Repository)
 			var err error
-			configs, err = providerRepo.List(s.ctx)
+			configs, err = listProviderConfigs(ctx, providerRepo)
 			if err != nil || len(configs) == 0 {
 				return s.defaultModel()
 			}

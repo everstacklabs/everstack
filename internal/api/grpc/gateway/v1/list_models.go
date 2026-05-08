@@ -15,12 +15,14 @@ import (
 func (s *Server) ListModels(ctx context.Context, _ *connect.Request[gatewaypb.ListModelsRequest]) (*connect.Response[gatewaypb.ListModelsResponse], error) {
 	resp := &gatewaypb.ListModelsResponse{}
 
-	// Try database first (source of truth when DB is available)
-	// Use request ctx (not s.ctx) so tenant-aware DB pool sets the correct search_path.
+	// Try database first (source of truth when DB is available). Scope to
+	// the request's tenant — without this the admin UI's "available
+	// models" list would surface every tenant's enabled models, which
+	// reveals which providers each tenant has configured.
 	if s.ctx != nil {
 		if providerRepoAny := s.ctx.Value(contextkeys.ProviderRepo); providerRepoAny != nil {
 			providerRepo := providerRepoAny.(*provider_config.Repository)
-			configs, err := providerRepo.List(ctx)
+			configs, err := listProviderConfigs(ctx, providerRepo)
 			if err == nil && len(configs) > 0 {
 				byProvider := make(map[string][]string)
 				for _, config := range configs {

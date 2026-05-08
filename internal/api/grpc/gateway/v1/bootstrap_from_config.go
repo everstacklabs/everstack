@@ -173,7 +173,12 @@ func (s *Server) samplingForModel(ctx context.Context, model string) gw.Sampling
 // Mutating Server pointers in here was what gave us the cross-tenant race;
 // now the function is purely a builder.
 func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provider_config.Repository, apiKeyRepo provider_api_keys.Repository) (*tenantBundle, error) {
-	configs, err := providerRepo.List(ctx)
+	// Scoped to ctx's tenant when one is set. The unscoped repo.List used
+	// to be safe under schema-per-tenant; once that plumbing was removed
+	// the same call started returning every tenant's rows, and the
+	// per-tenant bundle keyed by ctx would happily cache them under one
+	// tenant's key — the leak path.
+	configs, err := listProviderConfigs(ctx, providerRepo)
 	if err != nil {
 		return nil, err
 	}
@@ -573,8 +578,7 @@ func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rot
 	// Get provider name from route
 	providerName := route.ProviderName
 
-	// Get all provider configs to find matching one
-	configs, err := providerRepo.List(ctx)
+	configs, err := listProviderConfigs(ctx, providerRepo)
 	if err != nil {
 		logger.Warnf("gateway: failed to get provider configs for key rotation: %v", err)
 		return false, ""
