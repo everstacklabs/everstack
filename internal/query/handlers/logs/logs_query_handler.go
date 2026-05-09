@@ -138,12 +138,18 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	  )
 	GROUP BY correlation_id
 	HAVING (
-	    -- Show completed/errored requests, OR processing requests if they're recent (within last 60 seconds)
+	    -- Terminal events — always show.
 	    argMax(LogAttributes['event'], Timestamp) IN ('provider.response.received', 'command.completed', 'provider.error', 'gateway.error')
 	    OR argMax(SeverityText, Timestamp) IN ('ERROR', 'FATAL')
+	    -- In-flight requests within the last 5 minutes. Window was 60s
+	    -- which dropped any request that hung (long provider call, broken
+	    -- command bus, etc.) — those vanished from the UI even though the
+	    -- rows existed in ClickHouse. Also accept gateway.request.received
+	    -- so requests that never reached a provider still surface as
+	    -- "processing" instead of disappearing entirely.
 	    OR (
-	        argMax(LogAttributes['event'], Timestamp) = 'provider.request.issued'
-	        AND max(Timestamp) >= now() - INTERVAL 60 SECOND
+	        argMax(LogAttributes['event'], Timestamp) IN ('provider.request.issued', 'gateway.request.received')
+	        AND max(Timestamp) >= now() - INTERVAL 5 MINUTE
 	    )
 	  )
 	  AND (

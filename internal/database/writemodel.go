@@ -39,6 +39,35 @@ func (w *SQLWriter) Append(ctx context.Context, events ...Event) error {
 	// Self-hosted: empty string (matches DEFAULT '').
 	tenantID := TenantSchemaFromContext(ctx)
 
+	// Loud warning when ClickHouse writes go in without a tenant. The
+	// column has DEFAULT '' so the INSERT silently succeeds, and no tenant
+	// query (which all filter by tenant_id) ever sees the row again —
+	// that's how internal/system events become invisible "ghost" rows.
+	// We don't hard-fail because self-hosted single-tenant deployments
+	// intentionally have no tenant context, but this warn surfaces every
+	// missing call site so we can fix them.
+	if _, isClickHouse := w.d.(dialect.ClickHouse); isClickHouse && tenantID == "" && len(events) > 0 {
+		streams := make(map[string]struct{}, len(events))
+		types := make(map[string]struct{}, len(events))
+		for _, e := range events {
+			streams[e.Stream] = struct{}{}
+			types[e.Type] = struct{}{}
+		}
+		streamList := make([]string, 0, len(streams))
+		for s := range streams {
+			streamList = append(streamList, s)
+		}
+		typeList := make([]string, 0, len(types))
+		for t := range types {
+			typeList = append(typeList, t)
+		}
+		logger.WithFields(
+			"streams", streamList,
+			"event_types", typeList,
+			"event_count", len(events),
+		).Warn("event writer: ClickHouse insert with empty tenant_id — call site missing WithTenantSchema; rows will be invisible to tenant queries")
+	}
+
 	for _, e := range events {
 		// Defaults
 		payloadSize := len(e.Payload)
