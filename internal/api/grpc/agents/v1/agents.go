@@ -2723,6 +2723,23 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		// name ("mcp__<server>__<tool>"). MCP tools are explicit opt-in:
 		// only registered when the user added the tool name to agent.Tools.
 		if s.mcpRegistry != nil {
+			// Hydrate the in-memory registry from DB so this tenant's
+			// enabled MCP servers are present even if the gateway has
+			// restarted since the user last visited the MCP page.
+			// Without this, FederatedToolsForTenant returns an empty
+			// list and the agent reports "I don't have access to MCP
+			// servers" despite the user having configured plenty.
+			// Idempotent: already-registered servers are skipped.
+			if s.mcpHydrator != nil {
+				if err := s.mcpHydrator.HydrateRegistryForTenant(ctx, tenantID); err != nil {
+					logger.WithFields(
+						"session_id", swt.Session.ID,
+						"tenant_id", tenantID,
+						"error", err.Error(),
+					).Warn("agents: mcp registry hydration failed; continuing with whatever is already registered")
+				}
+			}
+
 			explicitTools := make(map[string]struct{}, len(agent.Tools))
 			for _, t := range agent.Tools {
 				explicitTools[t] = struct{}{}

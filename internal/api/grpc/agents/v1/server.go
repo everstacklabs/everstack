@@ -127,6 +127,10 @@ type Server struct {
 	// MCP gateway registry. When set, federated MCP tools are exposed to
 	// agents as synthetic tool handlers via NewMcpToolHandlers.
 	mcpRegistry *mcp.Registry
+	// MCP registry hydrator. When set, called before building MCP tool
+	// handlers for a session so the registry is repopulated from DB if the
+	// gateway has restarted since the tenant's servers were last registered.
+	mcpHydrator McpRegistryHydrator
 
 	// Cached single-tenant fallback decision. resolveTenantID consults this
 	// when the auth context lacks a tenant id; the fallback only fires when
@@ -261,6 +265,25 @@ func (s *Server) SetTrooperManager(mgr *trooper.Manager) {
 // exposed to agents as synthetic tool handlers during RunTurnStream.
 func (s *Server) SetMcpRegistry(registry *mcp.Registry) {
 	s.mcpRegistry = registry
+}
+
+// McpRegistryHydrator is the contract the MCP service satisfies so the
+// agents server can ask it to restore a tenant's enabled servers into the
+// in-memory registry on session start. This avoids a circular import
+// (agents → mcp service v1) and lets the agents server stay agnostic of
+// the persistence layer.
+type McpRegistryHydrator interface {
+	HydrateRegistryForTenant(ctx context.Context, tenantID string) error
+}
+
+// SetMcpRegistryHydrator wires a callback that the agents server invokes
+// before building MCP tool handlers for an agent session. The hydrator
+// reads enabled MCP servers for the tenant from DB and registers them in
+// the live registry — necessary because the registry is in-memory only
+// and would otherwise be empty after a gateway restart, leaving every
+// session with zero MCP tools.
+func (s *Server) SetMcpRegistryHydrator(h McpRegistryHydrator) {
+	s.mcpHydrator = h
 }
 
 // SetPortExposureConfig sets the base domain, TLS flag, and listen port for constructing port URLs.

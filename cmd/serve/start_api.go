@@ -2058,8 +2058,22 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if err := apis.RegisterService(ctx, mcpServer); err != nil {
 			return nil, err
 		}
-		// Expose federated MCP tools to the agents runtime.
+		// Expose federated MCP tools to the agents runtime, plus a
+		// hydrator so per-session top-up restores the tenant's servers
+		// from DB after a gateway restart (the registry is in-memory only).
 		agentsServer.SetMcpRegistry(mcpRegistry)
+		agentsServer.SetMcpRegistryHydrator(mcpServer)
+		// Boot-time hydration: restore every enabled MCP server across
+		// every tenant in the background so they're ready before the
+		// first session lands. Errors are non-fatal; per-session
+		// hydration is the safety net.
+		go func(srv *mcpsvc.Server, parentCtx context.Context) {
+			hydrateCtx, cancel := context.WithTimeout(parentCtx, 60*time.Second)
+			defer cancel()
+			if err := srv.HydrateRegistryAll(hydrateCtx); err != nil {
+				logger.WithError(err).Warn("mcp: boot-time registry hydration partially failed; per-session hydration will fill gaps")
+			}
+		}(mcpServer, ctx)
 		// Register OAuth REST endpoints via the API router for correct priority
 		apis.HandleFunc("/mcp/oauth/initiate", mcpServer.HandleOAuthInitiate())
 		apis.HandleFunc("/mcp/oauth/callback", mcpServer.HandleOAuthCallback())
