@@ -24,6 +24,16 @@
 -- automatically returns zero rows instead of leaking. The policies
 -- being already in place removes the friction of writing them on
 -- the same day as the activation migration.
+--
+-- Why the per-table to_regclass guard: services/cmd/serve.go calls
+-- migrations.Ensure(...) with dialect=postgres against the
+-- services-side database (license / billing / cloud), which only has
+-- a subset of these tables. A flat `CREATE POLICY ON foo` against a
+-- missing table aborts the whole migration with `relation "foo" does
+-- not exist`, leaving the services bundle in CrashLoopBackOff. The DO
+-- block creates each policy only when its target table exists in the
+-- current database, so the same migration runs cleanly against
+-- gateway-DB (creates everything) and services-DB (creates nothing).
 
 -- ---------------------------------------------------------------------------
 -- Helper function shared by every policy. Centralises the bypass check.
@@ -53,56 +63,89 @@ COMMENT ON FUNCTION everstack.tenant_matches(text) IS
 -- ---------------------------------------------------------------------------
 -- Policies. RLS is NOT enabled on these tables yet — these are
 -- inert until a follow-up migration calls ALTER TABLE … ENABLE ROW
--- LEVEL SECURITY per-table.
+-- LEVEL SECURITY per-table. Each entry is (table_name, tenant_column)
+-- so that voice_clone_profiles can use org_id while everything else
+-- uses tenant_id.
 -- ---------------------------------------------------------------------------
 
--- Agents
-CREATE POLICY tenant_isolation ON agent_definitions      FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON agent_sessions         FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON agent_approval_reviews FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON agent_branches         FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON agent_digests          FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON agent_messages         FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON agent_triggers         FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON agent_deployments      FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON agent_jobs             FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON agent_memory           FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
+DO $do$
+DECLARE
+    rec record;
+BEGIN
+    FOR rec IN
+        SELECT * FROM (VALUES
+            -- Agents
+            ('agent_definitions',      'tenant_id'),
+            ('agent_sessions',         'tenant_id'),
+            ('agent_approval_reviews', 'tenant_id'),
+            ('agent_branches',         'tenant_id'),
+            ('agent_digests',          'tenant_id'),
+            ('agent_messages',         'tenant_id'),
+            ('agent_triggers',         'tenant_id'),
+            ('agent_deployments',      'tenant_id'),
+            ('agent_jobs',             'tenant_id'),
+            ('agent_memory',           'tenant_id'),
 
--- Workflows
-CREATE POLICY tenant_isolation ON workflows              FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON workflow_executions    FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON workflow_versions      FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
+            -- Workflows
+            ('workflows',              'tenant_id'),
+            ('workflow_executions',    'tenant_id'),
+            ('workflow_versions',      'tenant_id'),
 
--- Functions
-CREATE POLICY tenant_isolation ON functions              FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
+            -- Functions
+            ('functions',              'tenant_id'),
 
--- Channels
-CREATE POLICY tenant_isolation ON channel_configs        FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
+            -- Channels
+            ('channel_configs',        'tenant_id'),
 
--- MCP
-CREATE POLICY tenant_isolation ON mcp_servers            FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON mcp_oauth_state        FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
+            -- MCP
+            ('mcp_servers',            'tenant_id'),
+            ('mcp_oauth_state',        'tenant_id'),
 
--- Alerts
-CREATE POLICY tenant_isolation ON alert_rules                 FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON alert_notification_targets  FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON alert_events                FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
+            -- Alerts
+            ('alert_rules',                'tenant_id'),
+            ('alert_notification_targets', 'tenant_id'),
+            ('alert_events',               'tenant_id'),
 
--- Voice
-CREATE POLICY tenant_isolation ON voice_clone_profiles   FOR ALL USING (everstack.tenant_matches(org_id::text)) WITH CHECK (everstack.tenant_matches(org_id::text));
+            -- Voice (org_id rather than tenant_id)
+            ('voice_clone_profiles',   'org_id'),
 
--- Memory / Datasets / Evals / Object storage
-CREATE POLICY tenant_isolation ON memory_stores          FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON memory_request_log     FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON datasets               FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON eval_runs              FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON object_storage_configs FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
+            -- Memory / Datasets / Evals / Object storage
+            ('memory_stores',          'tenant_id'),
+            ('memory_request_log',     'tenant_id'),
+            ('datasets',               'tenant_id'),
+            ('eval_runs',              'tenant_id'),
+            ('object_storage_configs', 'tenant_id'),
 
--- Sandbox
-CREATE POLICY tenant_isolation ON sandbox_events         FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON sandbox_git_source     FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON sandbox_usage_records  FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
-CREATE POLICY tenant_isolation ON billing_usage_records  FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
+            -- Sandbox
+            ('sandbox_events',         'tenant_id'),
+            ('sandbox_git_source',     'tenant_id'),
+            ('sandbox_usage_records',  'tenant_id'),
+            ('billing_usage_records',  'tenant_id'),
 
--- SSH / user-scoped
-CREATE POLICY tenant_isolation ON user_ssh_keys          FOR ALL USING (everstack.tenant_matches(tenant_id::text)) WITH CHECK (everstack.tenant_matches(tenant_id::text));
+            -- SSH / user-scoped
+            ('user_ssh_keys',          'tenant_id')
+        ) AS t(tablename, idcol)
+    LOOP
+        -- to_regclass returns NULL when the table is missing in the
+        -- current search_path, so we silently skip those entries.
+        IF to_regclass(rec.tablename) IS NULL THEN
+            CONTINUE;
+        END IF;
+
+        -- Idempotency: drop any pre-existing tenant_isolation policy on
+        -- this table before recreating, so re-runs don't fail with
+        -- "policy already exists" (Postgres < 15 has no
+        -- CREATE POLICY IF NOT EXISTS).
+        EXECUTE format(
+            'DROP POLICY IF EXISTS tenant_isolation ON %I',
+            rec.tablename
+        );
+        EXECUTE format(
+            'CREATE POLICY tenant_isolation ON %I FOR ALL '
+            || 'USING (everstack.tenant_matches(%I::text)) '
+            || 'WITH CHECK (everstack.tenant_matches(%I::text))',
+            rec.tablename, rec.idcol, rec.idcol
+        );
+    END LOOP;
+END
+$do$;
