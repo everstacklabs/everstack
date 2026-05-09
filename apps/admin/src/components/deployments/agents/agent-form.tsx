@@ -49,6 +49,7 @@ import { Iconify } from '@everstack/ui/icons'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { ConfigureProviderSheet } from '@/components/providers'
 import { ToolsTabContent } from './tools-tab-content'
+import { McpTabContent } from './mcp-tab-content'
 
 const {
   Sheet,
@@ -831,6 +832,23 @@ export function AgentFormDialog({
   const [selectedTools, setSelectedTools] = useState<string[]>(
     agent?.tools ?? [],
   )
+  const attachedMcpServerCount = useMemo(() => {
+    if (!mcpServersList.length || !mcpToolEntries.length) return 0
+    const selectedSet = new Set(selectedTools)
+    const byServer = new Map<string, McpToolEntry[]>()
+    for (const t of mcpToolEntries) {
+      const list = byServer.get(t.serverId)
+      if (list) list.push(t)
+      else byServer.set(t.serverId, [t])
+    }
+    let count = 0
+    for (const server of mcpServersList) {
+      const tools = byServer.get(server.id) ?? []
+      if (tools.length === 0) continue
+      if (tools.every((t) => selectedSet.has(t.name))) count++
+    }
+    return count
+  }, [mcpServersList, mcpToolEntries, selectedTools])
   const [apiType, setApiType] = useState(parseExistingAPIType(agent))
 
   const existingSpawn = parseExistingSpawnConfig(agent)
@@ -1836,6 +1854,17 @@ export function AgentFormDialog({
                   </TabsTrigger>
                   <TabsTrigger
                     className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                    value="mcp"
+                  >
+                    MCP
+                    {attachedMcpServerCount > 0 && (
+                      <span className="ml-1 text-[10px] bg-brand-secondary-600/40 text-brand-secondary-300 rounded-full px-1.5 py-0.5 leading-none tabular-nums">
+                        {attachedMcpServerCount}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                  <TabsTrigger
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
                     value="behavior"
                   >
                     Behavior
@@ -2300,7 +2329,20 @@ export function AgentFormDialog({
                     memoryEnabled={memoryEnabled}
                     spawnEnabled={spawnEnabled}
                     functions={functions}
+                  />
+                </TabsContent>
+
+                <TabsContent
+                  value="mcp"
+                  forceMount
+                  className="space-y-4 mt-0 flex-1 min-h-0 overflow-y-auto scrollbar-macos data-[state=inactive]:hidden"
+                >
+                  <McpTabContent
+                    mcpServers={mcpServersList}
                     mcpTools={mcpToolEntries}
+                    selectedTools={selectedTools}
+                    toggleTool={toggleTool}
+                    setSelectedTools={setSelectedTools}
                   />
                 </TabsContent>
 
@@ -2880,7 +2922,8 @@ export function AgentFormDialog({
                               )}
                               {(!runningSandboxes?.instances ||
                                 runningSandboxes.instances.length === 0) && (
-                                <SelectItem value="" disabled>
+                                // Sentinel value — Radix forbids "" but accepts any non-empty string.
+                                <SelectItem value="__none__" disabled>
                                   No running sandboxes
                                 </SelectItem>
                               )}

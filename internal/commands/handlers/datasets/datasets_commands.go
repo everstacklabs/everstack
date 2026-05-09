@@ -305,8 +305,11 @@ func (c CreateScoreConfigCommand) Validate() error {
 		return fmt.Errorf("name cannot be empty")
 	}
 	dt := strings.ToUpper(c.DataType)
-	if dt != "NUMERIC" && dt != "CATEGORICAL" && dt != "BOOLEAN" && dt != "CODE_SCORER" {
-		return fmt.Errorf("invalid data_type: %s (must be NUMERIC, CATEGORICAL, BOOLEAN, or CODE_SCORER)", c.DataType)
+	// LLM_JUDGE is the FE label for prompt-driven scorers (eval_prompt +
+	// eval_model fields); the runner already understands it (see
+	// internal/services/eval_runner/scorer.go).
+	if dt != "NUMERIC" && dt != "CATEGORICAL" && dt != "BOOLEAN" && dt != "CODE_SCORER" && dt != "LLM_JUDGE" {
+		return fmt.Errorf("invalid data_type: %s (must be NUMERIC, CATEGORICAL, BOOLEAN, CODE_SCORER, or LLM_JUDGE)", c.DataType)
 	}
 	return nil
 }
