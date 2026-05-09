@@ -25,11 +25,32 @@ type FeaturesConfig struct {
 
 	// MCP gateway feature flag
 	McpGateway McpGatewayFeaturesConfig `mapstructure:"mcp_gateway"`
+
+	// Compact configures gateway-side context compaction for chat
+	// completion requests. The middleware lives at
+	// internal/lib/handlers/gateway/compact and decorates every
+	// provider built through the factory. Defaults are sensible for
+	// most chat workloads — see CompactFeaturesConfig.
+	Compact CompactFeaturesConfig `mapstructure:"compact"`
 }
 
 // McpGatewayFeaturesConfig configures the MCP gateway feature.
 type McpGatewayFeaturesConfig struct {
 	Enabled bool `mapstructure:"enabled"`
+}
+
+// CompactFeaturesConfig mirrors the compact.Config knobs. Kept as its
+// own struct here (rather than embedding compact.Config directly) so
+// the validator package doesn't pull in handlers/gateway/compact and
+// we keep the import graph one-way.
+type CompactFeaturesConfig struct {
+	Enabled              bool     `mapstructure:"enabled"`
+	MaxContextTokens     int      `mapstructure:"max_context_tokens"`
+	BackgroundThreshold  float64  `mapstructure:"background_threshold"`
+	AggressiveThreshold  float64  `mapstructure:"aggressive_threshold"`
+	EmergencyThreshold   float64  `mapstructure:"emergency_threshold"`
+	SummarizationModel   string   `mapstructure:"summarization_model"`
+	EnabledForProviders  []string `mapstructure:"enabled_for_providers"`
 }
 
 // EdgeFeaturesConfig configures edge-distributed feature flags via Cloudflare KV

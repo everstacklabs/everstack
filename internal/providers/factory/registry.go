@@ -1,12 +1,25 @@
 package factory
 
 import (
+	"context"
 	"strings"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/compact"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 )
+
+// SummarizerResolver is a function the compaction middleware calls
+// the first time it needs to summarise — wrapping the gateway router
+// so the compactor can ask "give me a ChatProvider for model X".
+//
+// Why a closure rather than a direct router pointer: when a provider
+// factory runs, the router is mid-construction and can't resolve the
+// summarisation model yet. Caller wires this in start_api.go after the
+// router is fully built. nil is acceptable — the middleware will skip
+// summarisation tiers (truncation tier still fires).
+type SummarizerResolver func(ctx context.Context, model string) (gw.ChatProvider, error)
 
 // AggregatedInput is the combined configuration for a provider derived from
 // gateway.yaml entries. The factory should fill in defaults as needed and
@@ -19,6 +32,14 @@ type AggregatedInput struct {
 	Models       []string
 	StickyKey    string         // For sticky-hash key selection
 	CatalogCache *catalog.Cache // Model catalog for cost calculation
+	// CompactConfig configures the gateway-side compaction middleware
+	// that wraps every provider built through this factory. Disabled
+	// configs short-circuit at runtime so wrapping is cheap.
+	CompactConfig compact.Config
+	// SummarizerResolve is the lazy provider-resolution callback used
+	// by the compaction middleware to obtain the summarisation model.
+	// May be nil; see SummarizerResolver doc.
+	SummarizerResolve SummarizerResolver
 	// Original model blocks for advanced use (optional)
 	Raw []validator.ModelConfig
 }

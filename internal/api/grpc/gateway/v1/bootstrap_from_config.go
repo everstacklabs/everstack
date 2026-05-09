@@ -108,9 +108,16 @@ func (s *Server) bootstrapFromConfig() {
 		ctx := s.ctx
 		stickyKey := s.hashKeyFromContext(ctx)
 
+		// Compose compaction once for the whole batch — same config
+		// across every factory call.
+		compactCfg := compactConfigFromFeatures(s.feat)
+		summarizerResolve := factory.SummarizerResolver(s.makeCompactSummarizerResolver())
+
 		for prov, in := range aggregated {
-			in.StickyKey = stickyKey       // Set sticky key for each provider
-			in.CatalogCache = catalogCache // Pass catalog for cost calculation
+			in.StickyKey = stickyKey                 // Set sticky key for each provider
+			in.CatalogCache = catalogCache           // Pass catalog for cost calculation
+			in.CompactConfig = compactCfg            // Same compact policy for every provider
+			in.SummarizerResolve = summarizerResolve // Lazy resolver — captures the live router
 			if f, ok := factory.Default.Get(prov); ok {
 				if p, err := f(*in); err == nil && p != nil {
 					reg.Register(p)
@@ -336,10 +343,15 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	// Extract sticky key from context for consistent API key selection
 	stickyKey := s.hashKeyFromContext(ctx)
 
+	compactCfg := compactConfigFromFeatures(s.feat)
+	summarizerResolve := factory.SummarizerResolver(s.makeCompactSummarizerResolver())
+
 	// Build providers from aggregated inputs
 	for prov, in := range aggregated {
 		in.StickyKey = stickyKey
 		in.CatalogCache = catalogCache // Pass catalog for cost calculation
+		in.CompactConfig = compactCfg
+		in.SummarizerResolve = summarizerResolve
 		if f, ok := factory.Default.Get(prov); ok {
 			if p, err := f(*in); err == nil && p != nil {
 				reg.Register(p)
@@ -643,12 +655,14 @@ func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rot
 	}
 
 	aggInput := factory.AggregatedInput{
-		Provider:  matchingConfig.ProviderName,
-		Models:    matchingConfig.EnabledModels,
-		BaseURL:   baseURL,
-		APIKey:    "", // Not used with multi-key path
-		APIKeys:   apiKeys,
-		StickyKey: stickyKey,
+		Provider:          matchingConfig.ProviderName,
+		Models:            matchingConfig.EnabledModels,
+		BaseURL:           baseURL,
+		APIKey:            "", // Not used with multi-key path
+		APIKeys:           apiKeys,
+		StickyKey:         stickyKey,
+		CompactConfig:     compactConfigFromFeatures(s.feat),
+		SummarizerResolve: factory.SummarizerResolver(s.makeCompactSummarizerResolver()),
 	}
 
 	// Re-initialize this provider

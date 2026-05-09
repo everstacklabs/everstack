@@ -269,6 +269,29 @@ features:
     enable_request_logging: true
     enable_health_checks: true
     enable_sse: false
+  # Context compaction for chat completions. The gateway side
+  # automatically summarises the oldest portion of long transcripts
+  # before they hit the provider, so token bills don't grow
+  # unboundedly when a chat client re-sends the full history every
+  # turn — the same pattern Claude Code / Codex / Opencode use.
+  #
+  # Three tiers (utilization = prompt_tokens / max_context_tokens):
+  #   ≥ background_threshold (0.80): summarise oldest 30%.
+  #   ≥ aggressive_threshold (0.85): summarise oldest 60%.
+  #   ≥ emergency_threshold  (0.95): hard-truncate, no LLM call.
+  #
+  # Per-call opt-out: clients send `metadata.compact: "off"` to skip.
+  # Provider-scope opt-out: drop the provider from
+  # `enabled_for_providers` (default list covers the providers where
+  # compaction is most valuable).
+  compact:
+    enabled: true
+    max_context_tokens: 128000
+    background_threshold: 0.80
+    aggressive_threshold: 0.85
+    emergency_threshold: 0.95
+    summarization_model: "gpt-4o-mini"
+    enabled_for_providers: ["anthropic", "openai"]
 
 # =============================================================================
 # Alerts Configuration (disabled by default)

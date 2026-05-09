@@ -7,6 +7,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/compact"
 	"github.com/everstacklabs/everstack/internal/providers/factory"
 	"github.com/everstacklabs/everstack/internal/providers/logging"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
@@ -73,9 +74,12 @@ func init() {
 			tracedProvider = tracing.NewMiddleware(baseProvider)
 		}
 
+		// Wrap with compact middleware (between tracing and logging).
+		compacted := compact.NewMiddleware(tracedProvider, baseProvider.Name(), in.CompactConfig, compact.SummarizerResolver(in.SummarizerResolve))
+
 		// Wrap with logging middleware (outermost)
 		return logging.NewMiddleware(
-			tracedProvider,
+			compacted,
 			logging.SelectExtractor(baseProvider.Name()),
 		), nil
 	})
