@@ -36,24 +36,31 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 	// Add correlation ID to response headers if present in context
 	correlationID := correlation.GetCorrelationID(ctx)
 
-	// Extract user input from first user message
+	// Extract user input from the LATEST user message (the turn that
+	// triggered this request). The chat client sends the full transcript
+	// every turn, so req.Msg.Messages contains every prior user message;
+	// the right "input" for the trace/log is the most recent one. Walking
+	// from the front (the previous behaviour) recorded the oldest message
+	// in history — which is what made the Logs UI show "who is Trump"
+	// for a request whose actual latest user turn was "hi".
 	userInput := ""
 	if req.Msg != nil && len(req.Msg.Messages) > 0 {
-		for _, msg := range req.Msg.Messages {
-			if msg.Role == gatewaypb.Role_ROLE_USER && len(msg.Content) > 0 {
-				// Concatenate all text content
-				var textParts []string
-				for _, content := range msg.Content {
-					if content.Type == "text" {
-						if textContent := content.GetText(); textContent != "" {
-							textParts = append(textParts, textContent)
-						}
+		for i := len(req.Msg.Messages) - 1; i >= 0; i-- {
+			msg := req.Msg.Messages[i]
+			if msg.Role != gatewaypb.Role_ROLE_USER || len(msg.Content) == 0 {
+				continue
+			}
+			var textParts []string
+			for _, content := range msg.Content {
+				if content.Type == "text" {
+					if textContent := content.GetText(); textContent != "" {
+						textParts = append(textParts, textContent)
 					}
 				}
-				if len(textParts) > 0 {
-					userInput = strings.Join(textParts, " ")
-					break
-				}
+			}
+			if len(textParts) > 0 {
+				userInput = strings.Join(textParts, " ")
+				break
 			}
 		}
 	}

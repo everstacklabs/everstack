@@ -585,29 +585,38 @@ func summarizeEmbedding(embedding []float64) embeddingSummary {
 	return summary
 }
 
-// extractUserInput extracts the user's input text from the request
+// extractUserInput extracts the user's input text from the request.
+//
+// Walks the messages array IN REVERSE so we capture the LATEST user
+// turn — the one that triggered this provider call. The earlier
+// implementation took the first user message, which in a multi-turn
+// conversation is the OLDEST one in history. That's why the Logs UI
+// showed an unrelated old message ("who is Trump") for a request
+// whose latest turn was actually "hi" — the chat client sends the
+// full transcript every turn, so req.Messages contains every prior
+// user message; the right "input" for tracing is the most recent.
 func extractUserInput(req gw.ChatCompletionRequest) string {
 	var userInput string
 
-	// Extract user input from first user message
-	for _, msg := range req.Messages {
-		if msg.Role == gw.RoleUser && len(msg.Content) > 0 {
-			for _, content := range msg.Content {
-				if content.Type == "text" && content.Text != nil {
-					userInput = *content.Text
-					// Truncate to reasonable length for logging
-					if len(userInput) > 500 {
-						userInput = userInput[:500] + "..."
-					}
-					break
-				}
-			}
-			if userInput != "" {
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		msg := req.Messages[i]
+		if msg.Role != gw.RoleUser || len(msg.Content) == 0 {
+			continue
+		}
+		for _, content := range msg.Content {
+			if content.Type == "text" && content.Text != nil && *content.Text != "" {
+				userInput = *content.Text
 				break
 			}
 		}
+		if userInput != "" {
+			break
+		}
 	}
 
+	if len(userInput) > 500 {
+		userInput = userInput[:500] + "..."
+	}
 	return userInput
 }
 

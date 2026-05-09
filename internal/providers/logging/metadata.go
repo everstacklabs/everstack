@@ -45,23 +45,26 @@ type RequestMetadata struct {
 func ExtractRequestMetadata(req gw.ChatCompletionRequest, endpoint string) RequestMetadata {
 	var userInput string
 
-	// Extract user input from first user message
-	for _, msg := range req.Messages {
-		if msg.Role == gw.RoleUser && len(msg.Content) > 0 {
-			for _, content := range msg.Content {
-				if content.Type == "text" && content.Text != nil {
-					userInput = *content.Text
-					// Truncate to reasonable length for logging
-					if len(userInput) > 500 {
-						userInput = userInput[:500] + "..."
-					}
-					break
-				}
-			}
-			if userInput != "" {
+	// Latest user turn — see middleware.go extractUserInput for rationale.
+	// The chat client sends the full transcript; we want the most recent
+	// user message, not the oldest.
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		msg := req.Messages[i]
+		if msg.Role != gw.RoleUser || len(msg.Content) == 0 {
+			continue
+		}
+		for _, content := range msg.Content {
+			if content.Type == "text" && content.Text != nil && *content.Text != "" {
+				userInput = *content.Text
 				break
 			}
 		}
+		if userInput != "" {
+			break
+		}
+	}
+	if len(userInput) > 500 {
+		userInput = userInput[:500] + "..."
 	}
 
 	return RequestMetadata{
