@@ -2,7 +2,6 @@ package validator
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/everstacklabs/everstack/internal/config/network"
@@ -175,30 +174,12 @@ func LoadServerConfig(userConfig *Config, defaults *DefaultConfigs) (*ServerConf
 		}
 	}
 
-	// Merge catalog defaults if not provided by user (internal config)
-	// Automatically use local catalog in development mode
+	// Merge catalog defaults if not provided by user (internal config).
+	// Both dev and prod default to the remote GitHub manifest; opt into the
+	// local model-catalog by setting source: "local" explicitly (or via
+	// EVS_CATALOG_SOURCE=local).
 	if userConfig.Server.Catalog.Source == "" {
 		userConfig.Server.Catalog = defaultServerConfig.Catalog
-
-		// Auto-detect development environment
-		isDev := false
-		if env := os.Getenv("EVS_ENV"); env == "development" || env == "dev" {
-			isDev = true
-		} else if env := os.Getenv("GO_ENV"); env == "development" || env == "dev" {
-			isDev = true
-		} else if env := os.Getenv("NODE_ENV"); env == "development" {
-			isDev = true
-		} else if _, err := os.Stat("go.mod"); err == nil {
-			// If go.mod exists in current dir, likely development
-			isDev = true
-		}
-
-		// Use local catalog in development
-		if isDev {
-			userConfig.Server.Catalog.Source = "local"
-			userConfig.Server.Catalog.LocalPath = "model-catalog"
-			userConfig.Server.Catalog.EnableAutoSync = false
-		}
 	}
 
 	// Validate the user's server configuration

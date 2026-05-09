@@ -9,8 +9,10 @@ import {
 import { GatewayLockedBanner } from './gateway-locked-banner'
 import { SpendBlockedBanner } from './spend-blocked-banner'
 import { CommunityEditionBanner } from './community-edition-banner'
+import { VersionUpdateBanner } from './version-update-banner'
 import { OnboardingChecklist } from '@/components/onboarding/onboarding-checklist'
 import { useOnboarding } from '@/hooks/use-onboarding'
+import { useVersionCheck } from '@/hooks/use-version-check'
 import { UserMenu } from './user-menu'
 import { useFeatureSet, type FeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
@@ -470,7 +472,6 @@ export const AppSidebarNav = ({
         }
     }, [pathname])
     const featureSet = useFeatureSet()
-    const isCE = useIsCommunityEdition()
 
     // the original tab picks up the plan change when the user switches back.
     useEffect(() => {
