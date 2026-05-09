@@ -574,12 +574,21 @@ func (r *Repository) UpsertForOrg(ctx context.Context, orgID string, config *Con
 	}
 	config.UpdatedAt = now
 
+	// The unique index this matches is partial:
+	//   CREATE UNIQUE INDEX provider_configurations_org_provider_unique
+	//     ON provider_configurations (organization_id, provider_name)
+	//     WHERE organization_id IS NOT NULL
+	// Postgres requires the ON CONFLICT inference predicate to match the
+	// partial index's WHERE clause exactly; without it, the planner reports
+	// `there is no unique or exclusion constraint matching the ON CONFLICT
+	// specification` (SQLSTATE 42P10) and the API key save fails. orgID is
+	// validated non-empty above so the predicate is always satisfied here.
 	query := `
 		INSERT INTO provider_configurations
 		(id, organization_id, provider_name, api_key_encrypted, api_key_source, enabled_models, custom_base_url,
 		 custom_settings, is_active, created_at, updated_at, last_used_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		ON CONFLICT (organization_id, provider_name)
+		ON CONFLICT (organization_id, provider_name) WHERE organization_id IS NOT NULL
 		DO UPDATE SET
 			api_key_encrypted = EXCLUDED.api_key_encrypted,
 			api_key_source    = EXCLUDED.api_key_source,
