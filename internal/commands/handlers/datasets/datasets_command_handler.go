@@ -14,13 +14,27 @@ import (
 	"github.com/google/uuid"
 )
 
-const defaultTenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
+// errMissingTenant is returned by every dataset / score-config /
+// eval-run command handler when the request lacks a tenant id. The
+// previous version of resolveTenantID substituted a hardcoded synthetic
+// tenant ("a1b2c3d4-...") whenever cmd.TenantID was empty, which is the
+// exact "first org in DB" / hardcoded-fallback anti-pattern called out
+// in the post-2026-05-06 P0 retro: any unauthenticated or
+// tenant-context-less request would silently land its writes in a
+// shared synthetic tenant where nobody could ever read them, with the
+// added risk that two different requests could collide on the
+// synthetic id and cross-contaminate.
+//
+// Fail closed instead — the upstream handler is responsible for
+// propagating contextkeys.GetTenantID(ctx) into cmd.TenantID before
+// dispatching the command.
+var errMissingTenant = fmt.Errorf("tenant id is required (handler invoked without tenant context)")
 
-func resolveTenantID(tenantID string) string {
+func resolveTenantID(tenantID string) (string, error) {
 	if tenantID == "" {
-		return defaultTenantID
+		return "", errMissingTenant
 	}
-	return tenantID
+	return tenantID, nil
 }
 
 // DatasetsCommandHandler handles dataset, dataset item, and score config commands.
@@ -65,7 +79,10 @@ func (h *DatasetsCommandHandler) handleCreateDataset(ctx context.Context, cmd *C
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -102,7 +119,10 @@ func (h *DatasetsCommandHandler) handleUpdateDataset(ctx context.Context, cmd *U
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -144,7 +164,10 @@ func (h *DatasetsCommandHandler) handleDeleteDataset(ctx context.Context, cmd *D
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -177,7 +200,10 @@ func (h *DatasetsCommandHandler) handleCreateDatasetItem(ctx context.Context, cm
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -217,7 +243,10 @@ func (h *DatasetsCommandHandler) handleCreateDatasetItemBatch(ctx context.Contex
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -263,7 +292,10 @@ func (h *DatasetsCommandHandler) handleUpdateDatasetItem(ctx context.Context, cm
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -307,7 +339,10 @@ func (h *DatasetsCommandHandler) handleDeleteDatasetItem(ctx context.Context, cm
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -339,7 +374,10 @@ func (h *DatasetsCommandHandler) handleCreateScoreConfig(ctx context.Context, cm
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -391,7 +429,10 @@ func (h *DatasetsCommandHandler) handleUpdateScoreConfig(ctx context.Context, cm
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -456,7 +497,10 @@ func (h *DatasetsCommandHandler) handleDeleteScoreConfig(ctx context.Context, cm
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -510,7 +554,10 @@ func (h *EvalCommandHandler) handleCreateEvalRun(ctx context.Context, cmd *Creat
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -556,7 +603,10 @@ func (h *EvalCommandHandler) handleCancelEvalRun(ctx context.Context, cmd *Cance
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -589,7 +639,10 @@ func (h *EvalCommandHandler) handleDeleteEvalRun(ctx context.Context, cmd *Delet
 	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
-	tenantID := resolveTenantID(cmd.TenantID)
+	tenantID, err := resolveTenantID(cmd.TenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,

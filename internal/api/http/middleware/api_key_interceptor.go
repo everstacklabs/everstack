@@ -129,6 +129,17 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					}
 				}
 			}
+			ctx := contextkeys.WithTenantAuthenticated(r.Context())
+			// Service-to-service path (e.g. eval_runner calling /v1/chat/completions
+			// with Sec-Fetch-Site: same-origin and X-Tenant-Id: <run.tenant_id>):
+			// honor the header so downstream provider-config / metrics queries
+			// have a tenant. Same-origin gating means an external caller can't
+			// inject this — only callers running on the same host can set
+			// Sec-Fetch-Site=same-origin in a way that survives the proxy.
+			if tid := strings.TrimSpace(r.Header.Get("x-tenant-id")); tid != "" {
+				ctx = contextkeys.WithTenantID(ctx, tid)
+			}
+			r = r.WithContext(ctx)
 			next.ServeHTTP(w, r)
 			return
 		}

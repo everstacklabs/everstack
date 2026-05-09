@@ -788,6 +788,9 @@ func (s *EvalServer) RetryEvalRun(ctx context.Context, req *connect.Request[data
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	if tenantID == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
 	ctx = ensureTenantSchema(ctx, tenantID)
 	retryAll := req.Msg.GetRetryAll()
 
@@ -833,8 +836,8 @@ func (s *EvalServer) RetryEvalRun(ctx context.Context, req *connect.Request[data
 				error = '',
 				scores = '{}',
 				updated_at = NOW()
-			WHERE eval_run_id = $1
-		`, req.Msg.GetId())
+			WHERE eval_run_id = $1 AND tenant_id = $2
+		`, req.Msg.GetId(), tenantID)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
@@ -851,8 +854,8 @@ func (s *EvalServer) RetryEvalRun(ctx context.Context, req *connect.Request[data
 				error = '',
 				scores = '{}',
 				updated_at = NOW()
-			WHERE eval_run_id = $1 AND status = 'failed'
-		`, req.Msg.GetId())
+			WHERE eval_run_id = $1 AND tenant_id = $2 AND status = 'failed'
+		`, req.Msg.GetId(), tenantID)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
@@ -866,8 +869,8 @@ func (s *EvalServer) RetryEvalRun(ctx context.Context, req *connect.Request[data
 			COUNT(*) FILTER (WHERE status = 'completed') as completed,
 			COUNT(*) FILTER (WHERE status = 'failed') as failed
 		FROM eval_run_items
-		WHERE eval_run_id = $1
-	`, req.Msg.GetId()).Scan(&total, &completed, &failed); err != nil {
+		WHERE eval_run_id = $1 AND tenant_id = $2
+	`, req.Msg.GetId(), tenantID).Scan(&total, &completed, &failed); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -880,8 +883,8 @@ func (s *EvalServer) RetryEvalRun(ctx context.Context, req *connect.Request[data
 			started_at = NULL,
 			completed_at = NULL,
 			updated_at = NOW()
-		WHERE id = $1
-	`, req.Msg.GetId(), total, completed, failed); err != nil {
+		WHERE id = $1 AND tenant_id = $5
+	`, req.Msg.GetId(), total, completed, failed, tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 

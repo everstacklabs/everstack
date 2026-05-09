@@ -152,6 +152,13 @@ func (r *Runner) unmarkRunning(id string) {
 	delete(r.running, id)
 }
 
+// listActiveRuns is the runner's scheduler step — it intentionally
+// scans across every tenant because the runner is a single shared
+// service that processes pending/running runs cluster-wide. The select
+// itself is unscoped on purpose; tenant isolation is enforced
+// downstream by every per-run UPDATE/SELECT pairing on (id, tenant_id)
+// using run.TenantID from the row read here. Do NOT add a tenant filter
+// to this query — that would break cross-tenant scheduling.
 func (r *Runner) listActiveRuns(ctx context.Context) ([]evalRunRow, error) {
 	var runs []evalRunRow
 	err := r.db.SelectContext(ctx, &runs, `
@@ -165,7 +172,7 @@ func (r *Runner) listActiveRuns(ctx context.Context) ([]evalRunRow, error) {
 }
 
 func (r *Runner) processRun(ctx context.Context, run evalRunRow) error {
-	status, err := r.getRunStatus(ctx, run.ID)
+	status, err := r.getRunStatus(ctx, run.ID, run.TenantID)
 	if err != nil {
 		return err
 	}
@@ -173,7 +180,7 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow) error {
 		return nil
 	}
 	if status == "pending" {
-		if err := r.startRun(ctx, run.ID); err != nil {
+		if err := r.startRun(ctx, run.ID, run.TenantID); err != nil {
 			return err
 		}
 	}
@@ -183,7 +190,7 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow) error {
 	}
 
 	for {
-		status, err = r.getRunStatus(ctx, run.ID)
+		status, err = r.getRunStatus(ctx, run.ID, run.TenantID)
 		if err != nil {
 			return err
 		}
@@ -196,7 +203,7 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow) error {
 			return err
 		}
 		if len(items) == 0 {
-			return r.finalizeRun(ctx, run.ID)
+			return r.finalizeRun(ctx, run.ID, run.TenantID)
 		}
 
 		for _, item := range items {
@@ -205,24 +212,24 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow) error {
 			}
 		}
 
-		if err := r.updateRunStats(ctx, run.ID); err != nil {
+		if err := r.updateRunStats(ctx, run.ID, run.TenantID); err != nil {
 			return err
 		}
 	}
 }
 
-func (r *Runner) getRunStatus(ctx context.Context, runID string) (string, error) {
+func (r *Runner) getRunStatus(ctx context.Context, runID, tenantID string) (string, error) {
 	var status string
-	err := r.db.GetContext(ctx, &status, "SELECT status FROM eval_runs WHERE id = $1", runID)
+	err := r.db.GetContext(ctx, &status, "SELECT status FROM eval_runs WHERE id = $1 AND tenant_id = $2", runID, tenantID)
 	return status, err
 }
 
-func (r *Runner) startRun(ctx context.Context, runID string) error {
+func (r *Runner) startRun(ctx context.Context, runID, tenantID string) error {
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE eval_runs
 		SET status = 'running', started_at = NOW(), updated_at = NOW()
-		WHERE id = $1 AND status = 'pending'
-	`, runID)
+		WHERE id = $1 AND tenant_id = $2 AND status = 'pending'
+	`, runID, tenantID)
 	return err
 }
 
@@ -263,8 +270,8 @@ func (r *Runner) ensureRunItems(ctx context.Context, run evalRunRow) error {
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE eval_runs
 		SET total_items = $2, updated_at = NOW()
-		WHERE id = $1
-	`, run.ID, len(items))
+		WHERE id = $1 AND tenant_id = $3
+	`, run.ID, len(items), run.TenantID)
 	return err
 }
 
@@ -289,9 +296,15 @@ func (r *Runner) listPendingItems(ctx context.Context, runID string) ([]pendingI
 }
 
 func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingItemRow) error {
+	// Tenant filter is mandatory even though the (id) match is unique —
+	// it's the cheapest defense-in-depth against a hypothetical
+	// projection bug or RLS bypass that ever lets two rows share an id
+	// across tenants. Pairs with the runner's invariant that every row
+	// it processes was selected with run.TenantID known.
 	if _, err := r.db.ExecContext(ctx, `
-		UPDATE eval_run_items SET status = 'running', updated_at = NOW() WHERE id = $1
-	`, item.ID); err != nil {
+		UPDATE eval_run_items SET status = 'running', updated_at = NOW()
+		WHERE id = $1 AND tenant_id = $2
+	`, item.ID, run.TenantID); err != nil {
 		return err
 	}
 
@@ -458,8 +471,8 @@ func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingIt
 		UPDATE eval_run_items
 		SET status = $2, output = $3, trace_id = $4, latency_ms = $5, cost = $6,
 			token_usage = $7, error = $8, scores = $9, updated_at = NOW()
-		WHERE id = $1
-	`, item.ID, status, outputJSON, traceID, latencyMs, cost, tokenJSON, errMsg, scoresJSON)
+		WHERE id = $1 AND tenant_id = $10
+	`, item.ID, status, outputJSON, traceID, latencyMs, cost, tokenJSON, errMsg, scoresJSON, run.TenantID)
 	return err
 }
 
@@ -517,6 +530,15 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 		// The HTTP middleware accepts this and marks the request as TenantAuthenticated;
 		// the gRPC-gateway also forwards it so the Connect interceptor can accept it.
 		httpReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	}
+	// Always pass the run's tenant_id so the gateway's provider-config /
+	// metrics path resolves to the correct tenant. Without this, the
+	// downstream tenant-scoped lookups all hit "tenant context missing"
+	// even though the request authenticates fine. Honored by the HTTP
+	// api_key_interceptor only when paired with same-origin or a valid
+	// API key, so this header alone isn't a tenant-spoof vector.
+	if run.TenantID != "" {
+		httpReq.Header.Set("x-tenant-id", run.TenantID)
 	}
 
 	client := &http.Client{Timeout: 90 * time.Second}
@@ -697,7 +719,7 @@ func matchContentField(current bool, output interface{}, expected interface{}) b
 	return reflect.DeepEqual(oc, ec)
 }
 
-func (r *Runner) updateRunStats(ctx context.Context, runID string) error {
+func (r *Runner) updateRunStats(ctx context.Context, runID, tenantID string) error {
 	var total, completed, failed int
 	err := r.db.QueryRowContext(ctx, `
 		SELECT
@@ -705,8 +727,8 @@ func (r *Runner) updateRunStats(ctx context.Context, runID string) error {
 			COUNT(*) FILTER (WHERE status = 'completed') as completed,
 			COUNT(*) FILTER (WHERE status = 'failed') as failed
 		FROM eval_run_items
-		WHERE eval_run_id = $1
-	`, runID).Scan(&total, &completed, &failed)
+		WHERE eval_run_id = $1 AND tenant_id = $2
+	`, runID, tenantID).Scan(&total, &completed, &failed)
 	if err != nil {
 		return err
 	}
@@ -720,16 +742,17 @@ func (r *Runner) updateRunStats(ctx context.Context, runID string) error {
 		UPDATE eval_runs
 		SET total_items = $2, completed_items = $3, failed_items = $4,
 			score_summary = $5, updated_at = NOW()
-		WHERE id = $1
-	`, runID, total, completed, failed, scoreSummary)
+		WHERE id = $1 AND tenant_id = $6
+	`, runID, total, completed, failed, scoreSummary, tenantID)
 	return err
 }
 
-func (r *Runner) finalizeRun(ctx context.Context, runID string) error {
+func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string) error {
 	var pending int
 	if err := r.db.GetContext(ctx, &pending, `
-		SELECT COUNT(*) FROM eval_run_items WHERE eval_run_id = $1 AND status IN ('pending','running')
-	`, runID); err != nil {
+		SELECT COUNT(*) FROM eval_run_items
+		WHERE eval_run_id = $1 AND tenant_id = $2 AND status IN ('pending','running')
+	`, runID, tenantID); err != nil {
 		return err
 	}
 	if pending > 0 {
@@ -738,8 +761,9 @@ func (r *Runner) finalizeRun(ctx context.Context, runID string) error {
 
 	var failed int
 	if err := r.db.GetContext(ctx, &failed, `
-		SELECT COUNT(*) FROM eval_run_items WHERE eval_run_id = $1 AND status = 'failed'
-	`, runID); err != nil {
+		SELECT COUNT(*) FROM eval_run_items
+		WHERE eval_run_id = $1 AND tenant_id = $2 AND status = 'failed'
+	`, runID, tenantID); err != nil {
 		return err
 	}
 
@@ -756,8 +780,8 @@ func (r *Runner) finalizeRun(ctx context.Context, runID string) error {
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE eval_runs
 		SET status = $2, completed_at = NOW(), updated_at = NOW()
-		WHERE id = $1 AND status != 'cancelled'
-	`, runID, finalStatus)
+		WHERE id = $1 AND tenant_id = $3 AND status != 'cancelled'
+	`, runID, finalStatus, tenantID)
 	if err != nil {
 		return err
 	}

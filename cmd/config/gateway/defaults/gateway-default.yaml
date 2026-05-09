@@ -249,6 +249,17 @@ gateway:
 # =============================================================================
 
 features:
+  # Vector memory store. Defaulted on so the dashboard's "Add documents"
+  # flow works out of the box on every managed instance — previous
+  # default was off, which surfaced as "Memory service is currently
+  # unavailable" 503 errors on every AddDocuments call. Managed
+  # instances can still disable via override.
+  enable_memory: true
+  memory:
+    backend: pgvector
+    embedding_models:
+      - model: text-embedding-3-small
+        dimension: 1536
   gateway:
     enable_streaming: true
     enable_embeddings: true
