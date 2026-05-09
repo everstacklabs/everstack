@@ -100,6 +100,14 @@ export function useSession() {
         },
         retry: false,
         staleTime: 1000 * 60 * 5, // 5 minutes
+        // Re-poll every 60s so the SPA notices a server-side session
+        // deletion (cloud logout, admin-initiated revoke, expiry) within
+        // a minute instead of letting AuthGuard serve cached data for
+        // up to staleTime. Without this, logging out of app.everstack.ai
+        // in one tab leaves an instance UI in another tab fully rendered
+        // until the user makes an API call.
+        refetchInterval: 1000 * 60,
+        refetchIntervalInBackground: false,
     })
 
     useEffect(() => {
