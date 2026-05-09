@@ -6,6 +6,7 @@ status: "stable"
 cost:
   input_per_1k: 0.0011
   output_per_1k: 0.0044
+  cache_read_per_1k: 0.00055
 
 limits:
   max_tokens: 200000
@@ -14,6 +15,7 @@ limits:
 capabilities:
   - chat
   - function_calling
+  - reasoning
 
 modalities:
   input: ["text"]

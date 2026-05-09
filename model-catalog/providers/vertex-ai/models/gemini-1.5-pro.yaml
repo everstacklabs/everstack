@@ -4,8 +4,8 @@ family: "gemini"
 status: "stable"
 
 cost:
-  input_per_1k: 0.0035
-  output_per_1k: 0.0105
+  input_per_1k: 0.00125
+  output_per_1k: 0.005
 
 limits:
   max_tokens: 1048576

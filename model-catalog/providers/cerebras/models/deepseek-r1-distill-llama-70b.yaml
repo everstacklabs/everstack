@@ -1,7 +1,7 @@
 name: "deepseek-r1-distill-llama-70b"
 display_name: "DeepSeek R1 Distill Llama 70B"
 family: "deepseek"
-status: "stable"
+status: "deprecated"
 
 cost:
   input_per_1k: 0.0008

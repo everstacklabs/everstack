@@ -6,10 +6,11 @@ status: "stable"
 cost:
   input_per_1k: 0.0008
   output_per_1k: 0.0032
+  cache_read_per_1k: 0.0002
 
 limits:
   max_tokens: 300000
-  max_completion_tokens: 32000
+  max_completion_tokens: 8192
 
 capabilities:
   - chat

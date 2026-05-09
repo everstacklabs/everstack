@@ -1,7 +1,7 @@
 name: "deepseek-ai/DeepSeek-V3"
 display_name: "DeepSeek V3"
 family: "deepseek"
-status: "stable"
+status: "deprecated"
 
 cost:
   input_per_1k: 0.00125

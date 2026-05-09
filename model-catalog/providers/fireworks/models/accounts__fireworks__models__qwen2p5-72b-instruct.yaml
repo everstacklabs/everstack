@@ -1,7 +1,7 @@
 name: "accounts/fireworks/models/qwen2p5-72b-instruct"
 display_name: "Qwen 2.5 72B Instruct"
 family: "qwen"
-status: "stable"
+status: "deprecated"
 
 cost:
   input_per_1k: 0.0012

@@ -1,7 +1,7 @@
 name: "grok-3-fast-beta"
 display_name: "Grok 3 Fast Beta"
 family: "grok"
-status: "preview"
+status: "deprecated"
 
 cost:
   input_per_1k: 0.0015

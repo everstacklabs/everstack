@@ -4,12 +4,12 @@ family: mistral
 status: stable
 
 cost:
-  input_per_1k: 0.003
-  output_per_1k: 0.009
+  input_per_1k: 0.002
+  output_per_1k: 0.006
 
 limits:
-  max_tokens: 128000
-  max_completion_tokens: 32768
+  max_tokens: 131072
+  max_completion_tokens: 16384
 
 capabilities:
   - chat

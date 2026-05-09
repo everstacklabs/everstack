@@ -4,8 +4,9 @@ family: "gpt-4o"
 status: "stable"
 
 cost:
-  input_per_1k: 0.005
-  output_per_1k: 0.015
+  input_per_1k: 0.0025
+  output_per_1k: 0.01
+  cache_read_per_1k: 0.00125
 
 limits:
   max_tokens: 128000

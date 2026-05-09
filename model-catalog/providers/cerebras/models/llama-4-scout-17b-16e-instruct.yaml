@@ -1,7 +1,7 @@
 name: "llama-4-scout-17b-16e-instruct"
 display_name: "Llama 4 Scout 17B 16E Instruct"
 family: "llama"
-status: "preview"
+status: "deprecated"
 
 cost:
   input_per_1k: 0.0008

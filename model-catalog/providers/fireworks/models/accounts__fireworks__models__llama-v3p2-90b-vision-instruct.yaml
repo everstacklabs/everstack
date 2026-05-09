@@ -1,7 +1,7 @@
 name: "accounts/fireworks/models/llama-v3p2-90b-vision-instruct"
 display_name: "Llama v3.2 90B Vision Instruct"
 family: "llama"
-status: "stable"
+status: "deprecated"
 
 cost:
   input_per_1k: 0.00095

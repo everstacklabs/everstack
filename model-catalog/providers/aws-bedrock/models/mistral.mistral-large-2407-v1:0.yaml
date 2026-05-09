@@ -1,7 +1,7 @@
 name: "mistral.mistral-large-2407-v1:0"
 display_name: "Mistral Large 2407"
 family: "mistral"
-status: "stable"
+status: "deprecated"
 
 cost:
   input_per_1k: 0.003

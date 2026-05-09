@@ -4,12 +4,13 @@ family: gemini
 status: stable
 
 cost:
-  input_per_1k: 0.0003
-  output_per_1k: 0.0009
+  input_per_1k: 0.0001
+  output_per_1k: 0.0004
+  cache_read_per_1k: 0.000025
 
 limits:
   max_tokens: 1048576
-  max_completion_tokens: 32768
+  max_completion_tokens: 8192
 
 capabilities:
   - chat

@@ -1,7 +1,7 @@
 name: "Qwen/Qwen2.5-72B-Instruct-Turbo"
 display_name: "Qwen 2.5 72B Instruct Turbo"
 family: "qwen"
-status: "stable"
+status: "deprecated"
 
 cost:
   input_per_1k: 0.0012

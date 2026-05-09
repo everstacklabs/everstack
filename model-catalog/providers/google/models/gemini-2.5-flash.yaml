@@ -4,8 +4,9 @@ family: gemini
 status: stable
 
 cost:
-  input_per_1k: 0.00035
-  output_per_1k: 0.00105
+  input_per_1k: 0.0003
+  output_per_1k: 0.0025
+  cache_read_per_1k: 0.00003
 
 limits:
   max_tokens: 1048576
@@ -15,6 +16,7 @@ capabilities:
   - chat
   - vision
   - function_calling
+  - reasoning
 
 modalities:
   input: [text, image, audio, video]

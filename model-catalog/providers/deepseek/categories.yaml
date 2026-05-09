@@ -1,17 +1,22 @@
 chat:
-  - deepseek-v3
-  - deepseek-v3-0324
-  - deepseek-r1
   - deepseek-chat
   - deepseek-reasoner
+  - deepseek-v4-flash
+  - deepseek-v4-pro
 
 function_calling:
-  - deepseek-v3
-  - deepseek-v3-0324
-  - deepseek-r1
   - deepseek-chat
   - deepseek-reasoner
+  - deepseek-v4-flash
+  - deepseek-v4-pro
 
 reasoning:
-  - deepseek-r1
   - deepseek-reasoner
+  - deepseek-v4-flash
+  - deepseek-v4-pro
+
+long_context:
+  - deepseek-chat
+  - deepseek-reasoner
+  - deepseek-v4-flash
+  - deepseek-v4-pro

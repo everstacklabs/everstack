@@ -1,7 +1,7 @@
 name: "accounts/fireworks/models/llama-v3p3-70b-instruct"
 display_name: "Llama v3.3 70B Instruct"
 family: "llama"
-status: "stable"
+status: "deprecated"
 
 cost:
   input_per_1k: 0.0009

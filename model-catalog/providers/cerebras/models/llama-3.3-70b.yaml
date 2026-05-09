@@ -1,7 +1,7 @@
 name: "llama-3.3-70b"
 display_name: "Llama 3.3 70B"
 family: "llama"
-status: "stable"
+status: "deprecated"
 
 cost:
   input_per_1k: 0.0006

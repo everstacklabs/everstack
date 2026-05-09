@@ -1,7 +1,7 @@
 name: deepseek-r1
 display_name: DeepSeek R1
 family: deepseek-reasoning
-status: stable
+status: deprecated
 
 cost:
   input_per_1k: 0.002

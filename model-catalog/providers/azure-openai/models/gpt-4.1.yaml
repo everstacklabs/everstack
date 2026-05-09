@@ -6,6 +6,7 @@ status: "stable"
 cost:
   input_per_1k: 0.002
   output_per_1k: 0.008
+  cache_read_per_1k: 0.0005
 
 limits:
   max_tokens: 1047576
