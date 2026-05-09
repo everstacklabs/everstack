@@ -17,6 +17,7 @@ import (
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
@@ -137,7 +138,12 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			// inject this — only callers running on the same host can set
 			// Sec-Fetch-Site=same-origin in a way that survives the proxy.
 			if tid := strings.TrimSpace(r.Header.Get("x-tenant-id")); tid != "" {
+				// Set both tenant context keys (see cookie_session_auth.go for
+				// the longer rationale — emission and query paths read different
+				// keys, missing TenantSchema is why the Logs page came up empty
+				// in cloud mode).
 				ctx = contextkeys.WithTenantID(ctx, tid)
+				ctx = database.WithTenantSchema(ctx, tid)
 			}
 			r = r.WithContext(ctx)
 			next.ServeHTTP(w, r)
@@ -227,7 +233,9 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					"cache_hit":            true,
 				}).Debug("API key validation profiling (cache hit)")
 				if orgID != "" {
-					r = r.WithContext(contextkeys.WithTenantID(r.Context(), orgID))
+					ctx := contextkeys.WithTenantID(r.Context(), orgID)
+					ctx = database.WithTenantSchema(ctx, orgID)
+					r = r.WithContext(ctx)
 				}
 				next.ServeHTTP(w, r)
 				return
@@ -271,7 +279,9 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		}
 		dbDuration := time.Since(dbStart)
 		if resolvedOrgID != "" {
-			r = r.WithContext(contextkeys.WithTenantID(r.Context(), resolvedOrgID))
+			ctx := contextkeys.WithTenantID(r.Context(), resolvedOrgID)
+			ctx = database.WithTenantSchema(ctx, resolvedOrgID)
+			r = r.WithContext(ctx)
 		}
 
 		totalDuration := time.Since(start)
@@ -520,6 +530,7 @@ func applySessionAuth(r *http.Request, auth sessionAuth) *http.Request {
 	}
 	if auth.tenantID != "" {
 		ctx = contextkeys.WithTenantID(ctx, auth.tenantID)
+		ctx = database.WithTenantSchema(ctx, auth.tenantID)
 	}
 	ctx = contextkeys.WithTenantAuthenticated(ctx)
 	return r.WithContext(ctx)

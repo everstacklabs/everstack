@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/jmoiron/sqlx"
@@ -157,6 +158,7 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			ctx = contextkeys.WithTenantAuthenticated(ctx)
 			if tenantID != "" {
 				ctx = contextkeys.WithTenantID(ctx, tenantID)
+				ctx = database.WithTenantSchema(ctx, tenantID)
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

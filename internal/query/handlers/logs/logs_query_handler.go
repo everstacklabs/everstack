@@ -10,6 +10,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
@@ -58,14 +59,20 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	to := logsQuery.To
 	hasTo := !to.IsZero()
 
-	// Resolve tenant ID for filtering. In shared mode this is the inst_{uuid}
-	// schema name. Empty tenant context fails closed — pre-fix this comment
-	// claimed empty "matches all rows" in self-hosted, which is exactly the
-	// cross-tenant leak the user hit on cloud (tenant context didn't
-	// propagate; logs from every tenant streamed back). Self-hosted single-
-	// tenant deployments still work because their middleware sets a tenant
-	// schema; truly missing context is a bug, not a feature.
+	// Resolve tenant ID for filtering. After PR #48 ripped out
+	// schema-per-tenant, both context keys (TenantSchemaFromContext +
+	// contextkeys.GetTenantID) carry the same tenant id, but not every
+	// middleware sets both. The cookie session middleware on the
+	// gateway pod and the api_key interceptors historically set only
+	// contextkeys.GetTenantID, leaving TenantSchemaFromContext empty,
+	// which silently zeroed every Logs query in cloud mode (Traces
+	// kept working because that handler reads contextkeys directly).
+	// The middlewares now set both keys, but the read-side fallback
+	// stays here as defense-in-depth. Empty fails closed.
 	tenantID := database.TenantSchemaFromContext(ctx)
+	if tenantID == "" {
+		tenantID = contextkeys.GetTenantID(ctx)
+	}
 	if tenantID == "" {
 		return []query.RequestLogReadModel{}, nil
 	}

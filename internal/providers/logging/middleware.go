@@ -37,9 +37,21 @@ func (m *LoggingMiddleware) Unwrap() gw.Provider {
 }
 
 // tenantField returns a "tenant_id" logrus field pair from context for OTEL log isolation.
-// Returns nil if no tenant schema is set (self-hosted mode).
+// Returns nil if no tenant context is set (self-hosted mode).
+//
+// Reads TenantSchemaFromContext first for backwards compatibility, then
+// falls back to contextkeys.GetTenantID. After PR #48 the two carry the
+// same value, but auth paths that only set one (cookie session, api_key
+// interceptor) used to leave logs without a tenant_id attribute, which
+// silently dropped every operational log out of the dashboard's Logs
+// view. Falling back here is defense-in-depth alongside the middleware
+// fix that now sets both keys.
 func tenantField(ctx context.Context) []interface{} {
-	if tid := database.TenantSchemaFromContext(ctx); tid != "" {
+	tid := database.TenantSchemaFromContext(ctx)
+	if tid == "" {
+		tid = contextkeys.GetTenantID(ctx)
+	}
+	if tid != "" {
 		return []interface{}{"tenant_id", tid}
 	}
 	return nil

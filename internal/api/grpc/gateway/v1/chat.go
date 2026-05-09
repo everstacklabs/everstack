@@ -79,7 +79,16 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 			"procedure", "ChatCompletion",
 			"has_correlation_id", correlationID != "",
 		)
-	if tid := database.TenantSchemaFromContext(ctx); tid != "" {
+	// Fall back to contextkeys.GetTenantID when TenantSchema isn't set —
+	// see internal/providers/logging/middleware.go tenantField for the
+	// same fallback rationale. Without this, logs from API-key /
+	// cookie-auth paths (which historically only set the contextkeys
+	// flavor) emitted without tenant_id and never appeared in the UI.
+	tid := database.TenantSchemaFromContext(ctx)
+	if tid == "" {
+		tid = contextkeys.GetTenantID(ctx)
+	}
+	if tid != "" {
 		gwLogEntry = gwLogEntry.SetFields("tenant_id", tid)
 	}
 	gwLogEntry.Info("ChatCompletion correlation ID check")

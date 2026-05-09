@@ -18,6 +18,7 @@ import (
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
@@ -303,6 +304,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	// fixed on 2026-05-06 when handlers were trusting body-supplied ids.
 	if orgID != "" {
 		ctx = contextkeys.WithTenantID(ctx, orgID)
+		ctx = database.WithTenantSchema(ctx, orgID)
 	}
 	return contextkeys.WithTenantAuthenticated(ctx), nil
 }
@@ -323,6 +325,7 @@ func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, toke
 	}
 	if auth.tenantID != "" {
 		ctx = contextkeys.WithTenantID(ctx, auth.tenantID)
+		ctx = database.WithTenantSchema(ctx, auth.tenantID)
 	}
 	return contextkeys.WithTenantAuthenticated(ctx), true
 }
