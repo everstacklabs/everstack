@@ -155,17 +155,33 @@ function TokenBreakdownSection({ spans, inputTokens, outputTokens }: { spans: Sp
                 <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
                     <div className="flex items-center gap-2 mb-3">
                         <Zap className="h-4 w-4 text-brand-main-400" />
-                        <span className="font-medium text-sm text-zinc-200">Token Distribution</span>
+                        <span className="font-medium text-sm text-zinc-200">
+                            {cachedTokens > 0
+                                // When provider-side prompt caching kicks in, surface the
+                                // split inline so users see the saving without drilling
+                                // into the breakdown panel below.
+                                ? <>Token Distribution · <span className="text-amber-400">{formatTokens(cachedTokens)} cached</span> / <span className="text-sky-400">{formatTokens(totalInput - cachedTokens)} fresh</span> / <span className="text-emerald-400">{formatTokens(totalOutput)} completion</span></>
+                                : 'Token Distribution'}
+                        </span>
                     </div>
 
                     {/* Visual bar breakdown */}
                     <div className="h-8 rounded-full overflow-hidden flex bg-brand-main-700 mb-3">
+                        {cachedTokens > 0 && (
+                            <div
+                                className="bg-amber-500/80 flex items-center justify-center text-xs text-white font-medium"
+                                style={{ width: `${(cachedTokens / totalTokens) * 100}%` }}
+                                title={`Cached: ${cachedTokens} tokens (charged at provider's cache rate)`}
+                            >
+                                {cachedTokens > 50 ? `Cached (${formatTokens(cachedTokens)})` : ''}
+                            </div>
+                        )}
                         <div
                             className="bg-sky-500/80 flex items-center justify-center text-xs text-white font-medium"
-                            style={{ width: `${(totalInput / totalTokens) * 100}%` }}
-                            title={`Input: ${totalInput} tokens`}
+                            style={{ width: `${((totalInput - cachedTokens) / totalTokens) * 100}%` }}
+                            title={`Fresh input: ${totalInput - cachedTokens} tokens`}
                         >
-                            Input ({formatTokens(totalInput)})
+                            {cachedTokens > 0 ? `Fresh (${formatTokens(totalInput - cachedTokens)})` : `Input (${formatTokens(totalInput)})`}
                         </div>
                         <div
                             className="bg-emerald-500/80 flex items-center justify-center text-xs text-white font-medium"
@@ -176,12 +192,20 @@ function TokenBreakdownSection({ spans, inputTokens, outputTokens }: { spans: Sp
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-3 text-xs">
+                    <div className={`grid ${cachedTokens > 0 ? 'grid-cols-4' : 'grid-cols-3'} gap-3 text-xs`}>
+                        {cachedTokens > 0 && (
+                            <div className="flex items-center gap-2">
+                                <div className="w-3 h-3 rounded bg-amber-500/80" />
+                                <span className="text-zinc-400">Cached:</span>
+                                <span className="font-mono text-amber-400">{formatTokens(cachedTokens)}</span>
+                                <span className="text-zinc-500">({calculatePercentage(cachedTokens, totalTokens, 0)})</span>
+                            </div>
+                        )}
                         <div className="flex items-center gap-2">
                             <div className="w-3 h-3 rounded bg-sky-500/80" />
-                            <span className="text-zinc-400">Input:</span>
-                            <span className="font-mono text-sky-400">{formatTokens(totalInput)}</span>
-                            <span className="text-zinc-500">({calculatePercentage(totalInput, totalTokens, 0)})</span>
+                            <span className="text-zinc-400">{cachedTokens > 0 ? 'Fresh:' : 'Input:'}</span>
+                            <span className="font-mono text-sky-400">{formatTokens(totalInput - cachedTokens)}</span>
+                            <span className="text-zinc-500">({calculatePercentage(totalInput - cachedTokens, totalTokens, 0)})</span>
                         </div>
                         <div className="flex items-center gap-2">
                             <div className="w-3 h-3 rounded bg-emerald-500/80" />

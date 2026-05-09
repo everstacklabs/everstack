@@ -67,33 +67,54 @@ func (p *Provider) SupportsModel(model string) bool {
 
 // --- wire types ---
 
+// cacheControl marks a block as eligible for Anthropic prompt caching.
+// Stamping `cache_control: {"type": "ephemeral"}` on a content block,
+// tool definition, or message tells the API to cache everything up to
+// that point as a prefix; subsequent requests with the same prefix get
+// `cache_read_input_tokens` charged at ~10% the regular rate.
+//
+// Anthropic allows up to 4 cache breakpoints per request. We use three
+// in toClaude when the caller signals via req.Metadata["cache_control"]:
+//   - Last tool definition (caches all tool defs)
+//   - First user message's trailing content (caches system prompt that's
+//     merged-as-user in this client today)
+//   - Last assistant message's trailing content (caches conversation
+//     prefix up to the latest user turn)
+type cacheControl struct {
+	Type string `json:"type"` // "ephemeral"
+}
+
 type msg struct {
 	Role    string        `json:"role"`
 	Content []interface{} `json:"content"`
 }
 
 type claudeContent struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Type         string        `json:"type"`
+	Text         string        `json:"text,omitempty"`
+	CacheControl *cacheControl `json:"cache_control,omitempty"`
 }
 
 type claudeToolUseContent struct {
-	Type  string      `json:"type"` // "tool_use"
-	ID    string      `json:"id"`
-	Name  string      `json:"name"`
-	Input interface{} `json:"input"`
+	Type         string        `json:"type"` // "tool_use"
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Input        interface{}   `json:"input"`
+	CacheControl *cacheControl `json:"cache_control,omitempty"`
 }
 
 type claudeToolResultContent struct {
-	Type      string `json:"type"`        // "tool_result"
-	ToolUseID string `json:"tool_use_id"`
-	Content   string `json:"content"`
+	Type         string        `json:"type"` // "tool_result"
+	ToolUseID    string        `json:"tool_use_id"`
+	Content      string        `json:"content"`
+	CacheControl *cacheControl `json:"cache_control,omitempty"`
 }
 
 type claudeTool struct {
-	Name        string                 `json:"name"`
-	Description string                 `json:"description,omitempty"`
-	InputSchema map[string]interface{} `json:"input_schema"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description,omitempty"`
+	InputSchema  map[string]interface{} `json:"input_schema"`
+	CacheControl *cacheControl          `json:"cache_control,omitempty"`
 }
 
 type messagesReq struct {
@@ -263,7 +284,83 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 			}
 		}
 	}
+
+	// Apply cache_control breakpoints when the caller opts in via
+	// req.Metadata["cache_control"] = "ephemeral". Anthropic allows up
+	// to 4 breakpoints; we stamp three places where stable prefixes
+	// commonly live:
+	//   1. Last tool definition (caches every tool def as a prefix block).
+	//   2. First user message's trailing content (in this client, the
+	//      system prompt is merged into the first user message).
+	//   3. Last assistant message's trailing content (caches the
+	//      conversation history up through the most recent assistant turn).
+	// Each subsequent request with the same prefix gets the cached
+	// portion charged as cache_read_input_tokens at ~10% of fresh.
+	if cc, ok := req.Metadata["cache_control"]; ok {
+		ccStr, _ := cc.(string)
+		if ccStr == "ephemeral" {
+			applyCacheBreakpoints(&out)
+		}
+	}
 	return out, nil
+}
+
+// applyCacheBreakpoints stamps cache_control: ephemeral on the last
+// tool definition, the trailing block of the first user message, and
+// the trailing block of the last assistant message. Safe to call on
+// any messagesReq — no-ops if a section is empty.
+func applyCacheBreakpoints(out *messagesReq) {
+	mark := &cacheControl{Type: "ephemeral"}
+
+	// 1. Last tool definition.
+	if n := len(out.Tools); n > 0 {
+		out.Tools[n-1].CacheControl = mark
+	}
+
+	// 2. First user message's trailing content block. The system
+	// prompt is merged into the first user message in this client, so
+	// caching the trailing block of that message captures system +
+	// initial user setup as a single cache prefix.
+	for i := range out.Messages {
+		if out.Messages[i].Role != "user" {
+			continue
+		}
+		stampLastBlock(out.Messages[i].Content, mark)
+		break
+	}
+
+	// 3. Last assistant message's trailing content block. Caches the
+	// conversation history including the most recent assistant turn so
+	// the next user turn benefits from prefix caching.
+	for i := len(out.Messages) - 1; i >= 0; i-- {
+		if out.Messages[i].Role != "assistant" {
+			continue
+		}
+		stampLastBlock(out.Messages[i].Content, mark)
+		break
+	}
+}
+
+// stampLastBlock sets CacheControl on the last content block in a
+// slice, regardless of which concrete type that block is. The slice
+// elements are interface{} (claudeContent / claudeToolUseContent /
+// claudeToolResultContent) so we type-switch.
+func stampLastBlock(content []interface{}, mark *cacheControl) {
+	if len(content) == 0 {
+		return
+	}
+	idx := len(content) - 1
+	switch v := content[idx].(type) {
+	case claudeContent:
+		v.CacheControl = mark
+		content[idx] = v
+	case claudeToolUseContent:
+		v.CacheControl = mark
+		content[idx] = v
+	case claudeToolResultContent:
+		v.CacheControl = mark
+		content[idx] = v
+	}
 }
 
 func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
