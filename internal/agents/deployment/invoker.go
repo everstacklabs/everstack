@@ -335,11 +335,17 @@ func (inv *Invoker) InvokeSync(ctx context.Context, dep *Deployment, req *Invoke
 		loopInput.Interceptor = interceptor
 	}
 
-	// Build session runner config with conversation history
+	// Build session runner config with conversation history. Force terminal
+	// status so the SessionManager marks the session "completed" after the
+	// run — deployment invocations are discrete requests with no live
+	// runner waiting between them, and leaving the status at
+	// "waiting_for_input" causes the UI to open SSE subscribes that loop
+	// on 204 until the retry budget is exhausted.
 	runnerConfig := agentrt.SessionRunnerConfig{
 		LoopConfig: agentrt.LoopConfig{
 			MaxIterations: int32(cfg.maxTurns),
 		},
+		ForceTerminalStatus: true,
 	}
 
 	// For continuing sessions, inject prior conversation as InitialState
@@ -479,11 +485,17 @@ func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *Invo
 		loopInput.Interceptor = interceptor
 	}
 
-	// Build session runner config with conversation history
+	// Build session runner config with conversation history. Force terminal
+	// status so the SessionManager marks the session "completed" after the
+	// run — deployment invocations are discrete requests with no live
+	// runner waiting between them, and leaving the status at
+	// "waiting_for_input" causes the UI to open SSE subscribes that loop
+	// on 204 until the retry budget is exhausted.
 	runnerConfig := agentrt.SessionRunnerConfig{
 		LoopConfig: agentrt.LoopConfig{
 			MaxIterations: int32(cfg.maxTurns),
 		},
+		ForceTerminalStatus: true,
 	}
 
 	if !hist.isNewSession && len(hist.messages) > 0 {

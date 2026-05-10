@@ -412,14 +412,24 @@ func (m *SessionManager) LaunchSession(ctx context.Context, sessionID string, in
 		// Update session status based on finish reason
 		if m.db != nil {
 			var newStatus string
-			if isTerminalFinishReason(state.FinishReason) {
+			switch {
+			case runner.config.ForceTerminalStatus:
+				// Request/response callers (e.g. deployment invocations)
+				// don't have a runner waiting for input — force terminal
+				// so the UI doesn't try to live-subscribe.
+				if state.FinishReason == "error" {
+					newStatus = "failed"
+				} else {
+					newStatus = "completed"
+				}
+			case isTerminalFinishReason(state.FinishReason):
 				// Terminal states: error, max_iterations, max_tool_calls, timeout, cancelled, etc.
 				if state.FinishReason == "error" {
 					newStatus = "failed"
 				} else {
 					newStatus = "completed"
 				}
-			} else {
+			default:
 				// Normal turn completion (stop, end_turn) — session can continue
 				newStatus = "waiting_for_input"
 			}

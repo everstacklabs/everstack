@@ -18,6 +18,15 @@ type SessionRunnerConfig struct {
 	CheckpointFunc  func(ctx context.Context, state *LoopState) error
 	SteerBufferSize int        // default: 8
 	InitialState    *LoopState // optional; if nil a zero-value state is used
+
+	// ForceTerminalStatus forces the post-Done status update to a terminal
+	// state ("completed" / "failed") regardless of the loop's finish reason.
+	// Used by request/response callers (e.g. deployment invocations) where
+	// each run is a discrete request — without this the SessionManager
+	// leaves the session in "waiting_for_input" because finish_reason is
+	// "stop", and the UI then opens an SSE subscribe expecting a live
+	// runner that no longer exists, getting 204 in a retry loop.
+	ForceTerminalStatus bool
 }
 
 // SessionRunner manages the goroutine lifecycle for a single session.
