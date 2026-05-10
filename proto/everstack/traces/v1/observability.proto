@@ -26,6 +26,10 @@ message MetricsDashboard {
   // chat-completion latency. See migration metrics_split_kinds.
   int64 total_agent_turns = 10;
   double avg_agent_turn_ms = 11;
+  // Latency percentiles in ms, computed across span durations in window.
+  double p50_latency_ms = 12;
+  double p95_latency_ms = 13;
+  double p99_latency_ms = 14;
 }
 
 // MetricsFilter defines time range and dimension filters for metrics queries

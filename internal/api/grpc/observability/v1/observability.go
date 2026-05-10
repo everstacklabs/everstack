@@ -70,6 +70,9 @@ func (s *Server) GetMetricsDashboard(
 			UniqueProviders:   int32(dashboard.UniqueProviders),
 			TotalAgentTurns:   int64(dashboard.TotalAgentTurns),
 			AvgAgentTurnMs:    dashboard.AvgAgentTurnMs,
+			P50LatencyMs:      dashboard.P50LatencyMs,
+			P95LatencyMs:      dashboard.P95LatencyMs,
+			P99LatencyMs:      dashboard.P99LatencyMs,
 		},
 	}), nil
 }

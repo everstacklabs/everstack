@@ -155,12 +155,9 @@ export function TraceFilterBar() {
                     </div>
                     <div>
                         <label className="text-[10px] text-zinc-400 mb-1 block">Tags</label>
-                        <input
-                            type="text"
+                        <TagsChipInput
                             value={search.tags || ''}
-                            onChange={(e) => setFilter('tags', e.target.value)}
-                            placeholder="tag1, tag2..."
-                            className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                            onChange={(next) => setFilter('tags', next)}
                         />
                     </div>
                     <div>
@@ -208,6 +205,65 @@ export function TraceFilterBar() {
                     </div>
                 </div>
             )}
+        </div>
+    )
+}
+
+function TagsChipInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+    const tags = value ? value.split(',').map((t) => t.trim()).filter(Boolean) : []
+    const [draft, setDraft] = useState('')
+
+    const commitDraft = () => {
+        const t = draft.trim()
+        if (!t) return
+        if (tags.includes(t)) {
+            setDraft('')
+            return
+        }
+        onChange([...tags, t].join(','))
+        setDraft('')
+    }
+
+    const removeTag = (tag: string) => {
+        const next = tags.filter((t) => t !== tag)
+        onChange(next.join(','))
+    }
+
+    return (
+        <div className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1 border border-brand-main-500 focus-within:border-brand-secondary-500 flex flex-wrap items-center gap-1 min-h-[28px]">
+            {tags.map((tag) => (
+                <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 bg-brand-secondary-500/15 border border-brand-secondary-500/30 text-brand-secondary-300 rounded px-1.5 py-0.5 text-[10px]"
+                >
+                    {tag}
+                    <button
+                        type="button"
+                        onClick={() => removeTag(tag)}
+                        className="text-brand-secondary-300/60 hover:text-brand-secondary-200"
+                        aria-label={`Remove ${tag}`}
+                    >
+                        <X className="h-2.5 w-2.5" />
+                    </button>
+                </span>
+            ))}
+            <input
+                type="text"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',') {
+                        e.preventDefault()
+                        commitDraft()
+                    } else if (e.key === 'Backspace' && !draft && tags.length > 0) {
+                        e.preventDefault()
+                        removeTag(tags[tags.length - 1])
+                    }
+                }}
+                onBlur={commitDraft}
+                placeholder={tags.length === 0 ? 'Add tag…' : ''}
+                className="flex-1 min-w-[60px] bg-transparent outline-none text-zinc-200 placeholder:text-zinc-500"
+            />
         </div>
     )
 }

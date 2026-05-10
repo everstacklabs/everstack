@@ -830,8 +830,14 @@ function OverviewTab({
         />
         <MetricCard
           icon={<Clock className="h-4 w-4" />}
-          label="Latency"
+          label="Latency (avg)"
           value={formatLatency(dashboard?.avgLatencyMs ?? 0)}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Gauge className="h-4 w-4" />}
+          label="Latency P95"
+          value={formatLatency(dashboard?.p95LatencyMs ?? 0)}
           isLoading={isLoading}
         />
         <MetricCard
@@ -1244,11 +1250,29 @@ function PerformanceTab({
 
   return (
     <div className="p-3 space-y-3">
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
         <MetricCard
           icon={<Clock className="h-4 w-4" />}
           label="Avg Latency"
           value={formatLatency(dashboard?.avgLatencyMs ?? 0)}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Gauge className="h-4 w-4" />}
+          label="P50 Latency"
+          value={formatLatency(dashboard?.p50LatencyMs ?? 0)}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Gauge className="h-4 w-4" />}
+          label="P95 Latency"
+          value={formatLatency(dashboard?.p95LatencyMs ?? 0)}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Gauge className="h-4 w-4" />}
+          label="P99 Latency"
+          value={formatLatency(dashboard?.p99LatencyMs ?? 0)}
           isLoading={isLoading}
         />
         <MetricCard

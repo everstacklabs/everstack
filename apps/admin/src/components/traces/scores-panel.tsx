@@ -15,6 +15,17 @@ import {
 } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { getTraceScores, createScore, deleteScore } from '@/server/traces'
+import { listScoreConfigs } from '@/server/datasets'
+
+type ScoreConfigOption = {
+    id: string
+    name: string
+    dataType: 'NUMERIC' | 'CATEGORICAL' | 'BOOLEAN'
+    minValue?: number
+    maxValue?: number
+    categories: string[]
+    description: string
+}
 
 const { Badge, Button } = ui
 
@@ -43,6 +54,35 @@ export function ScoresPanel({ traceId }: ScoresPanelProps) {
         queryFn: () => getTraceScores(traceId),
         enabled: !!traceId,
     })
+
+    const { data: scoreConfigsData } = useQuery({
+        queryKey: ['score-configs'],
+        queryFn: () => listScoreConfigs(),
+        staleTime: 60_000,
+    })
+
+    const scoreConfigs: ScoreConfigOption[] = (scoreConfigsData?.scoreConfigs ?? [])
+        .filter((c) => !c.isArchived)
+        .map((c): ScoreConfigOption | null => {
+            const dt = c.dataType?.toLowerCase()
+            // Only manual-annotation-compatible types — skip llm_judge / code_scorer here
+            let mapped: 'NUMERIC' | 'CATEGORICAL' | 'BOOLEAN'
+            if (dt === 'numeric') mapped = 'NUMERIC'
+            else if (dt === 'categorical') mapped = 'CATEGORICAL'
+            else if (dt === 'boolean') mapped = 'BOOLEAN'
+            else return null
+            const cats = c.categories?.fields ?? {}
+            return {
+                id: c.id,
+                name: c.name,
+                dataType: mapped,
+                minValue: c.minValue,
+                maxValue: c.maxValue,
+                categories: Object.keys(cats),
+                description: c.description,
+            }
+        })
+        .filter((c): c is ScoreConfigOption => c !== null)
 
     const invalidateScores = () =>
         queryClient.invalidateQueries({ queryKey: ['trace-scores', traceId] })
@@ -113,6 +153,7 @@ export function ScoresPanel({ traceId }: ScoresPanelProps) {
             {showAddForm && (
                 <ScoreForm
                     traceId={traceId}
+                    scoreConfigs={scoreConfigs}
                     onSubmit={(params) => createMutation.mutate(params)}
                     onCancel={() => setShowAddForm(false)}
                     isSubmitting={createMutation.isPending}
@@ -151,6 +192,7 @@ export function ScoresPanel({ traceId }: ScoresPanelProps) {
                                         >
                                             <ScoreForm
                                                 traceId={traceId}
+                                                scoreConfigs={scoreConfigs}
                                                 initialValues={{
                                                     name: score.name,
                                                     dataType: score.dataType as 'NUMERIC' | 'CATEGORICAL' | 'BOOLEAN',
@@ -292,6 +334,7 @@ function ScoreCard({
 
 function ScoreForm({
     traceId,
+    scoreConfigs,
     initialValues,
     onSubmit,
     onCancel,
@@ -299,6 +342,7 @@ function ScoreForm({
     submitLabel = 'Save',
 }: {
     traceId: string
+    scoreConfigs: ScoreConfigOption[]
     initialValues?: {
         name: string
         dataType: 'NUMERIC' | 'CATEGORICAL' | 'BOOLEAN'
@@ -313,6 +357,13 @@ function ScoreForm({
     isSubmitting: boolean
     submitLabel?: string
 }) {
+    const isEdit = !!initialValues
+    const matchingConfig = initialValues
+        ? scoreConfigs.find((c) => c.name === initialValues.name && c.dataType === initialValues.dataType)
+        : undefined
+    const [selectedConfigId, setSelectedConfigId] = useState<string>(matchingConfig?.id ?? '')
+    const selectedConfig = scoreConfigs.find((c) => c.id === selectedConfigId)
+
     const [name, setName] = useState(initialValues?.name ?? '')
     const [dataType, setDataType] = useState<'NUMERIC' | 'CATEGORICAL' | 'BOOLEAN'>(
         initialValues?.dataType ?? 'NUMERIC'
@@ -323,10 +374,25 @@ function ScoreForm({
     const [stringValue, setStringValue] = useState(initialValues?.stringValue ?? '')
     const [booleanValue, setBooleanValue] = useState(initialValues?.booleanValue ?? true)
     const [comment, setComment] = useState(initialValues?.comment ?? '')
+    const [validationError, setValidationError] = useState<string | null>(null)
+
+    const onPickConfig = (configId: string) => {
+        setSelectedConfigId(configId)
+        setValidationError(null)
+        if (!configId) return
+        const cfg = scoreConfigs.find((c) => c.id === configId)
+        if (!cfg) return
+        setName(cfg.name)
+        setDataType(cfg.dataType)
+        if (cfg.dataType === 'CATEGORICAL' && cfg.categories.length > 0 && !cfg.categories.includes(stringValue)) {
+            setStringValue(cfg.categories[0])
+        }
+    }
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault()
         if (!name.trim()) return
+        setValidationError(null)
 
         const params: ScoreParams = {
             traceId,
@@ -336,8 +402,29 @@ function ScoreForm({
         }
 
         if (dataType === 'NUMERIC') {
-            params.numericValue = parseFloat(numericValue) || 0
+            const n = parseFloat(numericValue)
+            if (Number.isNaN(n)) {
+                setValidationError('Numeric value required')
+                return
+            }
+            if (selectedConfig?.minValue !== undefined && n < selectedConfig.minValue) {
+                setValidationError(`Min ${selectedConfig.minValue}`)
+                return
+            }
+            if (selectedConfig?.maxValue !== undefined && n > selectedConfig.maxValue) {
+                setValidationError(`Max ${selectedConfig.maxValue}`)
+                return
+            }
+            params.numericValue = n
         } else if (dataType === 'CATEGORICAL') {
+            if (!stringValue.trim()) {
+                setValidationError('Category required')
+                return
+            }
+            if (selectedConfig && selectedConfig.categories.length > 0 && !selectedConfig.categories.includes(stringValue)) {
+                setValidationError('Pick from allowed categories')
+                return
+            }
             params.stringValue = stringValue
         } else if (dataType === 'BOOLEAN') {
             params.booleanValue = booleanValue
@@ -353,8 +440,34 @@ function ScoreForm({
     const inputCls =
         'w-full bg-brand-main-700/50 text-xs text-white/90 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none transition-colors placeholder:text-white/20'
 
+    const locked = !!selectedConfig
+    const numericPlaceholder = selectedConfig?.dataType === 'NUMERIC'
+        ? `${selectedConfig.minValue ?? '–∞'} … ${selectedConfig.maxValue ?? '∞'}`
+        : '0.0'
+
     return (
         <form onSubmit={handleSubmit} className="space-y-2">
+            {scoreConfigs.length > 0 && !isEdit && (
+                <div className="space-y-1">
+                    <label className="text-[10px] text-white/30">Template (optional)</label>
+                    <select
+                        value={selectedConfigId}
+                        onChange={(e) => onPickConfig(e.target.value)}
+                        className={inputCls}
+                    >
+                        <option value="">— Custom —</option>
+                        {scoreConfigs.map((c) => (
+                            <option key={c.id} value={c.id}>
+                                {c.name} ({c.dataType})
+                            </option>
+                        ))}
+                    </select>
+                    {selectedConfig?.description && (
+                        <p className="text-[10px] text-white/30 leading-tight">{selectedConfig.description}</p>
+                    )}
+                </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
                     <label className="text-[10px] text-white/30">Name</label>
@@ -363,7 +476,8 @@ function ScoreForm({
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         placeholder="e.g., quality"
-                        className={inputCls}
+                        className={cn(inputCls, locked && 'opacity-60 cursor-not-allowed')}
+                        disabled={locked}
                     />
                 </div>
                 <div className="space-y-1">
@@ -371,7 +485,8 @@ function ScoreForm({
                     <select
                         value={dataType}
                         onChange={(e) => setDataType(e.target.value as typeof dataType)}
-                        className={inputCls}
+                        className={cn(inputCls, locked && 'opacity-60 cursor-not-allowed')}
+                        disabled={locked}
                     >
                         <option value="NUMERIC">Numeric</option>
                         <option value="CATEGORICAL">Categorical</option>
@@ -381,25 +496,52 @@ function ScoreForm({
             </div>
 
             <div className="space-y-1">
-                <label className="text-[10px] text-white/30">Value</label>
+                <label className="text-[10px] text-white/30">
+                    Value
+                    {selectedConfig?.dataType === 'NUMERIC' && (selectedConfig.minValue !== undefined || selectedConfig.maxValue !== undefined) && (
+                        <span className="ml-1 text-white/20">[{selectedConfig.minValue ?? '–∞'}, {selectedConfig.maxValue ?? '∞'}]</span>
+                    )}
+                </label>
                 {dataType === 'NUMERIC' && (
                     <input
                         type="number"
                         step="any"
+                        min={selectedConfig?.minValue}
+                        max={selectedConfig?.maxValue}
                         value={numericValue}
                         onChange={(e) => setNumericValue(e.target.value)}
-                        placeholder="0.0"
+                        placeholder={numericPlaceholder}
                         className={inputCls}
                     />
                 )}
                 {dataType === 'CATEGORICAL' && (
-                    <input
-                        type="text"
-                        value={stringValue}
-                        onChange={(e) => setStringValue(e.target.value)}
-                        placeholder="Category label"
-                        className={inputCls}
-                    />
+                    selectedConfig && selectedConfig.categories.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                            {selectedConfig.categories.map((cat) => (
+                                <button
+                                    key={cat}
+                                    type="button"
+                                    onClick={() => setStringValue(cat)}
+                                    className={cn(
+                                        'px-2 py-1 rounded text-[11px] border transition-colors',
+                                        stringValue === cat
+                                            ? 'bg-violet-500/15 border-violet-500/30 text-violet-300'
+                                            : 'bg-brand-main-700/50 border-brand-main-500 text-white/50 hover:text-white/80'
+                                    )}
+                                >
+                                    {cat}
+                                </button>
+                            ))}
+                        </div>
+                    ) : (
+                        <input
+                            type="text"
+                            value={stringValue}
+                            onChange={(e) => setStringValue(e.target.value)}
+                            placeholder="Category label"
+                            className={inputCls}
+                        />
+                    )
                 )}
                 {dataType === 'BOOLEAN' && (
                     <div className="flex gap-1.5">
@@ -428,6 +570,9 @@ function ScoreForm({
                             False
                         </button>
                     </div>
+                )}
+                {validationError && (
+                    <p className="text-[10px] text-rose-400">{validationError}</p>
                 )}
             </div>
 

@@ -91,6 +91,26 @@ function SessionsPage() {
             ),
         },
         {
+            id: 'errors',
+            header: 'Errors',
+            width: 80,
+            minWidth: 60,
+            render: (s: any) => (
+                <span className={`text-xs ${s.errorCount > 0 ? 'text-red-400' : 'text-brand-main-100/50'}`}>
+                    {s.errorCount ?? 0}
+                </span>
+            ),
+        },
+        {
+            id: 'environment',
+            header: 'Env',
+            width: 110,
+            minWidth: 80,
+            render: (s: any) => (
+                <span className="text-xs text-brand-main-100">{s.environment || '-'}</span>
+            ),
+        },
+        {
             id: 'lastActive',
             header: 'Last Active',
             width: 160,

@@ -762,6 +762,101 @@ func parseFloat64(s string) (float64, error) {
 	return val, err
 }
 
+// toProtoPerformanceMetrics converts internal PerformanceMetricsData to the proto type.
+func toProtoPerformanceMetrics(m *enhanced.PerformanceMetricsData) *tracespb.PerformanceMetrics {
+	if m == nil {
+		return nil
+	}
+	pb := &tracespb.PerformanceMetrics{}
+	if m.QueueTimeNs > 0 {
+		v := m.QueueTimeNs
+		pb.QueueTimeNs = &v
+	}
+	if m.ProcessingTimeNs > 0 {
+		v := m.ProcessingTimeNs
+		pb.ProcessingTimeNs = &v
+	}
+	if m.NetworkLatencyNs > 0 {
+		v := m.NetworkLatencyNs
+		pb.NetworkLatencyNs = &v
+	}
+	if m.SerializationTimeNs > 0 {
+		v := m.SerializationTimeNs
+		pb.SerializationTimeNs = &v
+	}
+	if m.DbQueryTimeNs > 0 {
+		v := m.DbQueryTimeNs
+		pb.DbQueryTimeNs = &v
+	}
+	if m.CacheLookupTimeNs > 0 {
+		v := m.CacheLookupTimeNs
+		pb.CacheLookupTimeNs = &v
+	}
+	if m.LlmTTFTNs > 0 {
+		v := m.LlmTTFTNs
+		pb.LlmTimeToFirstTokenNs = &v
+	}
+	if m.LlmTimePerTokenNs > 0 {
+		v := m.LlmTimePerTokenNs
+		pb.LlmTimePerTokenNs = &v
+	}
+	return pb
+}
+
+// toProtoPerformanceEntry converts a PerformanceEntry to its proto form.
+func toProtoPerformanceEntry(e *enhanced.PerformanceEntry) *tracespb.PerformanceBreakdownEntry {
+	if e == nil {
+		return nil
+	}
+	pb := &tracespb.PerformanceBreakdownEntry{
+		Metrics:           toProtoPerformanceMetrics(&e.Metrics),
+		PercentageOfTotal: e.PercentageOfTotal,
+	}
+	if e.Node != nil {
+		pb.Node = e.Node
+	}
+	if e.ObservationType != nil {
+		pb.ObservationType = e.ObservationType
+	}
+	if e.ObservationID != nil {
+		pb.ObservationId = e.ObservationID
+	}
+	return pb
+}
+
+// toProtoResourceMetrics converts internal ResourceMetricsData to the proto type.
+func toProtoResourceMetrics(m *traceshandler.ResourceMetricsData) *tracespb.ResourceMetrics {
+	if m == nil {
+		return nil
+	}
+	pb := &tracespb.ResourceMetrics{}
+	if m.MemoryUsedBytes != nil {
+		pb.MemoryUsedBytes = m.MemoryUsedBytes
+	}
+	if m.MemoryAllocatedBytes != nil {
+		pb.MemoryAllocatedBytes = m.MemoryAllocatedBytes
+	}
+	if m.CpuUsagePercent != nil {
+		pb.CpuUsagePercent = m.CpuUsagePercent
+	}
+	if m.NetworkBytesSent != nil {
+		pb.NetworkBytesSent = m.NetworkBytesSent
+	}
+	if m.NetworkBytesReceived != nil {
+		pb.NetworkBytesReceived = m.NetworkBytesReceived
+	}
+	if m.DiskReadBytes != nil {
+		pb.DiskReadBytes = m.DiskReadBytes
+	}
+	if m.DiskWriteBytes != nil {
+		pb.DiskWriteBytes = m.DiskWriteBytes
+	}
+	if m.ThreadCount != nil {
+		pb.ThreadCount = m.ThreadCount
+	}
+	return pb
+}
+
 // toProtoEnhancedObservation converts EnhancedObservationResult to protobuf message
 func toProtoEnhancedObservation(obs *enhanced.EnhancedObservationResult) *tracespb.EnhancedObservation {
 	pbObs := &tracespb.EnhancedObservation{
@@ -974,9 +1069,49 @@ func (s *Server) GetPerformanceBreakdown(
 	ctx context.Context,
 	req *connect.Request[tracespb.GetPerformanceBreakdownRequest],
 ) (*connect.Response[tracespb.GetPerformanceBreakdownResponse], error) {
-	// TODO: Implement PerformanceBreakdownHandler query
-	logger.Warn("GetPerformanceBreakdown not yet fully implemented")
-	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("GetPerformanceBreakdown not yet implemented"))
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	traceID := req.Msg.GetTraceId()
+	if traceID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("trace_id is required"))
+	}
+
+	q := &enhanced.PerformanceBreakdownQuery{
+		TraceID:       traceID,
+		ObservationID: req.Msg.GetObservationId(),
+		GroupByNode:   req.Msg.GetGroupByNode(),
+		GroupByType:   req.Msg.GetGroupByType(),
+	}
+
+	result, err := sys.QueryBus.Execute(ctx, q)
+	if err != nil {
+		logger.WithError(err).Error("failed to execute performance breakdown query")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+	br, ok := response.Data.(*enhanced.PerformanceBreakdownResult)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	pbResp := &tracespb.GetPerformanceBreakdownResponse{
+		TotalMetrics: toProtoPerformanceMetrics(&br.TotalMetrics),
+		Entries:      make([]*tracespb.PerformanceBreakdownEntry, 0, len(br.Entries)),
+	}
+	for _, e := range br.Entries {
+		pbResp.Entries = append(pbResp.Entries, toProtoPerformanceEntry(&e))
+	}
+	return connect.NewResponse(pbResp), nil
 }
 
 // GetResourceUtilization retrieves resource usage over time
@@ -984,9 +1119,59 @@ func (s *Server) GetResourceUtilization(
 	ctx context.Context,
 	req *connect.Request[tracespb.GetResourceUtilizationRequest],
 ) (*connect.Response[tracespb.GetResourceUtilizationResponse], error) {
-	// TODO: Query resource metrics over time
-	logger.Warn("GetResourceUtilization not yet fully implemented")
-	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("GetResourceUtilization not yet implemented"))
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	traceID := req.Msg.GetTraceId()
+	if traceID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("trace_id is required"))
+	}
+
+	q := &traceshandler.ResourceUtilizationQuery{
+		TraceID:       traceID,
+		GranularityMs: req.Msg.GetGranularityMs(),
+	}
+	if req.Msg.FromTime != nil {
+		from := req.Msg.FromTime.AsTime()
+		q.FromTime = &from
+	}
+	if req.Msg.ToTime != nil {
+		to := req.Msg.ToTime.AsTime()
+		q.ToTime = &to
+	}
+
+	result, err := sys.QueryBus.Execute(ctx, q)
+	if err != nil {
+		logger.WithError(err).Error("failed to execute resource utilization query")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+	ru, ok := response.Data.(*traceshandler.ResourceUtilizationResult)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	pbResp := &tracespb.GetResourceUtilizationResponse{
+		PeakUtilization:    toProtoResourceMetrics(&ru.Peak),
+		AverageUtilization: toProtoResourceMetrics(&ru.Average),
+		Points:             make([]*tracespb.ResourceUtilizationPoint, 0, len(ru.Points)),
+	}
+	for _, p := range ru.Points {
+		pbResp.Points = append(pbResp.Points, &tracespb.ResourceUtilizationPoint{
+			Timestamp:          timestamppb.New(p.Timestamp),
+			Metrics:            toProtoResourceMetrics(&p.Metrics),
+			ActiveObservations: p.ActiveObservations,
+		})
+	}
+	return connect.NewResponse(pbResp), nil
 }
 
 // ============================================================================

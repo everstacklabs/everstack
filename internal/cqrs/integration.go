@@ -338,6 +338,10 @@ func (s *System) RegisterTraceHandlers(conn clickhouse.Conn) error {
 
 	// Register enhanced observability handlers
 	s.QueryBus.RegisterHandler(enhancedHandler.NewEnhancedObservationHandler(conn))
+	s.QueryBus.RegisterHandler(enhancedHandler.NewPerformanceBreakdownHandler(conn))
+	s.QueryBus.RegisterHandler(enhancedHandler.NewBatchAnalyticsHandler(conn))
+	s.QueryBus.RegisterHandler(enhancedHandler.NewWorkflowMetricsHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewResourceUtilizationHandler(conn))
 
 	// Register observability metrics/sessions/users handlers (Phase 3)
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewMetricsDashboardHandler(conn))

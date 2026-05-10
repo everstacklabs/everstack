@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceUser } from '@/hooks/observability/use-users'
 import { ui } from '@everstack/ui'
 import { Icon } from '@iconify/react'
+import { LinkedTracesTable } from '@/components/observability/linked-traces-table'
 
 type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
 
@@ -9,6 +10,8 @@ const {
     Button,
     Card,
     CardContent,
+    CardHeader,
+    CardTitle,
 } = ui
 
 export const Route = createFileRoute('/observability/users_/$userId')({
@@ -100,6 +103,15 @@ function UserDetailPage() {
                         </CardContent>
                     </Card>
                 </div>
+
+                <Card className="border-brand-main-500 rounded-md">
+                    <CardHeader>
+                        <CardTitle className="text-white text-base">Traces by this user</CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-0">
+                        <LinkedTracesTable userId={userId} />
+                    </CardContent>
+                </Card>
             </div>
         </div>
     )

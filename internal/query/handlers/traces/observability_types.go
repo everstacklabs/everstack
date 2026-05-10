@@ -16,6 +16,10 @@ type MetricsDashboardResult struct {
 	// Agent loop counters split from gateway request counts.
 	TotalAgentTurns uint64  `json:"total_agent_turns"`
 	AvgAgentTurnMs  float64 `json:"avg_agent_turn_ms"`
+	// Latency percentiles in ms across span durations in window.
+	P50LatencyMs float64 `json:"p50_latency_ms"`
+	P95LatencyMs float64 `json:"p95_latency_ms"`
+	P99LatencyMs float64 `json:"p99_latency_ms"`
 }
 
 // TimeSeriesBucketResult represents a single time-series data point

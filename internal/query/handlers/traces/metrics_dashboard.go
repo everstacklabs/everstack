@@ -147,6 +147,60 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 		}
 	}
 
+	// Compute latency percentiles (ms) directly from otel_traces.
+	// trace_metrics_hourly only has sum_duration_ns, so quantiles must come
+	// from raw spans. This is the read-path; if it gets hot, add quantileState
+	// columns to the materialized view and switch over.
+	percentileConditions := []string{
+		"Timestamp >= ?",
+		"Timestamp <= ?",
+		"ResourceAttributes['tenant.id'] = ?",
+		"Duration > 0",
+	}
+	percentileArgs := []interface{}{dashQuery.StartTime, dashQuery.EndTime, tenantID}
+	if len(dashQuery.Models) > 0 {
+		placeholders := buildPlaceholders(len(dashQuery.Models))
+		percentileConditions = append(percentileConditions, fmt.Sprintf("SpanAttributes['llm.model'] IN (%s)", placeholders))
+		for _, m := range dashQuery.Models {
+			percentileArgs = append(percentileArgs, m)
+		}
+	}
+	if len(dashQuery.Providers) > 0 {
+		placeholders := buildPlaceholders(len(dashQuery.Providers))
+		percentileConditions = append(percentileConditions, fmt.Sprintf("SpanAttributes['llm.provider'] IN (%s)", placeholders))
+		for _, p := range dashQuery.Providers {
+			percentileArgs = append(percentileArgs, p)
+		}
+	}
+	if len(dashQuery.Environments) > 0 {
+		placeholders := buildPlaceholders(len(dashQuery.Environments))
+		percentileConditions = append(percentileConditions, fmt.Sprintf("ResourceAttributes['deployment.environment'] IN (%s)", placeholders))
+		for _, e := range dashQuery.Environments {
+			percentileArgs = append(percentileArgs, e)
+		}
+	}
+	percentileWhere := joinConditions(percentileConditions)
+	percentileSQL := fmt.Sprintf(`
+		SELECT
+			quantile(0.50)(Duration) / 1e6 as p50_ms,
+			quantile(0.95)(Duration) / 1e6 as p95_ms,
+			quantile(0.99)(Duration) / 1e6 as p99_ms
+		FROM otel_traces
+		WHERE %s
+	`, percentileWhere)
+
+	pRows, err := h.conn.Query(ctx, percentileSQL, percentileArgs...)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Warn("failed to query latency percentiles")
+	} else {
+		defer pRows.Close()
+		if pRows.Next() {
+			if err := pRows.Scan(&result.P50LatencyMs, &result.P95LatencyMs, &result.P99LatencyMs); err != nil {
+				logger.WithFields("error", err.Error()).Warn("failed to scan latency percentile row")
+			}
+		}
+	}
+
 	return result, nil
 }
 

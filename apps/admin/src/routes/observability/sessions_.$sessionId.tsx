@@ -1,6 +1,17 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceSession } from '@/hooks/observability/use-sessions'
+import { ui } from '@everstack/ui'
+import { Icon } from '@iconify/react'
+import { LinkedTracesTable } from '@/components/observability/linked-traces-table'
 
+const {
+    Button,
+    Card,
+    CardHeader,
+    CardTitle,
+    CardDescription,
+    CardContent,
+} = ui
 
 export const Route = createFileRoute('/observability/sessions_/$sessionId')({
     component: SessionDetailPage,
@@ -59,7 +70,7 @@ function SessionDetailPage() {
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
                     <Card className="border-brand-main-500 rounded-md">
                         <CardContent className="pt-4 pb-4">
                             <div className="text-white/60 text-sm">Traces</div>
@@ -84,6 +95,14 @@ function SessionDetailPage() {
                             <div className="text-2xl font-bold text-white mt-1">${session.totalCost?.toFixed(4) ?? '0.0000'}</div>
                         </CardContent>
                     </Card>
+                    <Card className="border-brand-main-500 rounded-md">
+                        <CardContent className="pt-4 pb-4">
+                            <div className="text-white/60 text-sm">Errors</div>
+                            <div className={`text-2xl font-bold mt-1 ${(session.errorCount ?? 0) > 0 ? 'text-red-400' : 'text-white'}`}>
+                                {session.errorCount ?? 0}
+                            </div>
+                        </CardContent>
+                    </Card>
                 </div>
 
                 <Card className="border-brand-main-500 rounded-md">
@@ -93,10 +112,14 @@ function SessionDetailPage() {
                             Models: {session.models?.join(', ') || 'N/A'} | Environment: {session.environment || 'N/A'}
                         </CardDescription>
                     </CardHeader>
-                    <CardContent>
-                        <div className="text-center py-6 text-white/30 text-sm">
-                            Navigate to Traces to view individual traces for this session.
-                        </div>
+                </Card>
+
+                <Card className="border-brand-main-500 rounded-md">
+                    <CardHeader>
+                        <CardTitle className="text-white text-base">Traces in this session</CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-0">
+                        <LinkedTracesTable sessionId={sessionId} />
                     </CardContent>
                 </Card>
             </div>

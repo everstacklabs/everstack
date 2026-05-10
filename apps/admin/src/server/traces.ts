@@ -10,6 +10,7 @@ import type {
 import type {
     ListTracesRequest,
     Score,
+    RichTrace,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import {
     GetTraceByIDRequestSchema,
@@ -18,6 +19,7 @@ import {
     GetTraceScoresRequestSchema,
     CreateScoreRequestSchema,
     DeleteScoreRequestSchema,
+    ListRichTracesRequestSchema,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
 const env = (
@@ -99,5 +101,34 @@ export async function createScore(params: {
 export async function deleteScore(scoreId: string, traceId: string): Promise<void> {
     const req = create(DeleteScoreRequestSchema, { scoreId, traceId })
     await tracesClient.deleteScore(req)
+}
+
+export type ListRichTracesParams = {
+    sessionId?: string
+    userId?: string
+    environment?: string
+    tags?: string[]
+    model?: string
+    provider?: string
+    limit?: number
+    offset?: number
+}
+
+export async function listRichTraces(
+    params: ListRichTracesParams = {},
+    opts?: { signal?: AbortSignal },
+): Promise<{ traces: RichTrace[]; totalCount: number }> {
+    const req = create(ListRichTracesRequestSchema, {
+        sessionId: params.sessionId,
+        userId: params.userId,
+        environment: params.environment,
+        tags: params.tags ?? [],
+        model: params.model,
+        provider: params.provider,
+        limit: params.limit ?? 50,
+        offset: params.offset ?? 0,
+    })
+    const response = await tracesClient.listRichTraces(req, { signal: opts?.signal })
+    return { traces: response.traces, totalCount: response.totalCount }
 }
 
