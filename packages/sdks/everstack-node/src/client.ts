@@ -29,6 +29,7 @@ import {
 } from "@everstack/proto/everstack/datasets/v1/datasets_service_pb.js";
 import { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
 import { ObservabilityService } from "@everstack/proto/everstack/traces/v1/observability_service_pb.js";
+import { TracesService } from "@everstack/proto/everstack/traces/v1/traces_service_pb.js";
 
 import { Agents } from "./resources/agents.js";
 import { Audio } from "./resources/audio.js";
@@ -42,6 +43,7 @@ import { Moderations } from "./resources/moderations.js";
 import { Observability } from "./resources/observability.js";
 import { Rerank } from "./resources/rerank.js";
 import { Responses } from "./resources/responses.js";
+import { Traces } from "./resources/traces.js";
 import { createTransport, type TransportOptions } from "./transport.js";
 import type { AllModels } from "./generated/models.js";
 import { EVERSTACK_GATEWAY_URL } from "./compat.js";
@@ -183,6 +185,12 @@ export class Everstack<TModels extends string = AllModels> {
    */
   readonly observability: Observability;
 
+  /**
+   * Traces resource (list/stream traces, span trees, rich traces,
+   * scores, performance breakdowns, resource utilization)
+   */
+  readonly traces: Traces;
+
   /** @internal The underlying Connect client */
   readonly _client: Client<typeof GatewayService>;
 
@@ -227,6 +235,7 @@ export class Everstack<TModels extends string = AllModels> {
     const datasetsClient = createClient(DatasetService, transport);
     const evaluationsClient = createClient(EvalService, transport);
     const observabilityClient = createClient(ObservabilityService, transport);
+    const tracesClient = createClient(TracesService, transport);
 
     // Initialize resources
     this.chat = new Chat<TModels>(this._client);
@@ -247,6 +256,7 @@ export class Everstack<TModels extends string = AllModels> {
     this.rerank = new Rerank(this._client);
     this.responses = new Responses(this._client);
     this.observability = new Observability(observabilityClient);
+    this.traces = new Traces(tracesClient);
   }
 
   /**

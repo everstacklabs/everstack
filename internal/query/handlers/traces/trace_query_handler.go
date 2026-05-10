@@ -156,12 +156,12 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	}
 
 	if listQuery.Model != "" {
-		whereConditions = append(whereConditions, "(SpanAttributes['model.requested'] = ? OR SpanAttributes['model.served'] = ? OR SpanAttributes['llm.model'] = ?)")
+		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['model.requested'] = ? OR SpanAttributes['model.served'] = ? OR %s = ?)", modelSQL()))
 		args = append(args, listQuery.Model, listQuery.Model, listQuery.Model)
 	}
 
 	if listQuery.Provider != "" {
-		whereConditions = append(whereConditions, "SpanAttributes['provider'] = ?")
+		whereConditions = append(whereConditions, fmt.Sprintf("%s = ?", providerSQL()))
 		args = append(args, listQuery.Provider)
 	}
 
@@ -181,6 +181,11 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	if listQuery.FilterSessionID != "" {
 		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE SpanAttributes['trace.session_id'] = ?)")
 		args = append(args, listQuery.FilterSessionID)
+	}
+
+	if listQuery.FilterThreadID != "" {
+		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE SpanAttributes['trace.thread_id'] = ?)")
+		args = append(args, listQuery.FilterThreadID)
 	}
 
 	if listQuery.Environment != "" {
@@ -239,15 +244,16 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
 			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
-			anyIf(SpanAttributes['llm.request.model'], SpanAttributes['llm.request.model'] != '') as llm_model,
-			anyIf(SpanAttributes['provider'], SpanAttributes['provider'] != '') as provider,
+			anyIf(%s, %s != '') as llm_model,
+			anyIf(%s, %s != '') as provider,
 			any(SpanAttributes['tenant.id']) as tenant_id,
 			count(*) as span_count,
-			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') as trace_input,
-			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') as trace_output,
+			maxIf(%s, ParentSpanId = '') as trace_input,
+			maxIf(%s, ParentSpanId = '') as trace_output,
 			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
 			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
-			sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) as total_cost,
+			maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = '') as thread_id,
+			sum(%s) as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
@@ -257,7 +263,13 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		%s
 		ORDER BY start_time DESC
 		LIMIT ?
-		OFFSET ?`, joinConditions(whereConditions), havingClause)
+		OFFSET ?`,
+		modelSQL(), modelSQL(),
+		providerSQL(), providerSQL(),
+		traceInputSQL(),
+		traceOutputSQL(),
+		costSQL(),
+		joinConditions(whereConditions), havingClause)
 
 	// Append HAVING args before LIMIT/OFFSET
 	args = append(args, havingArgs...)
@@ -309,6 +321,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			&trace.TraceOutput,
 			&trace.UserID,
 			&trace.SessionID,
+			&trace.ThreadID,
 			&trace.TotalCost,
 			&trace.TotalSavings,
 			&trace.TotalCarbonSaved,
@@ -390,22 +403,29 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
 			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
-			anyIf(SpanAttributes['llm.request.model'], SpanAttributes['llm.request.model'] != '') as llm_model,
-			anyIf(SpanAttributes['provider'], SpanAttributes['provider'] != '') as provider,
+			anyIf(%s, %s != '') as llm_model,
+			anyIf(%s, %s != '') as provider,
 			anyIf(SpanAttributes['tenant.id'], SpanAttributes['tenant.id'] != '') as tenant_id,
 			count(*) as span_count,
-			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') as trace_input,
-			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') as trace_output,
+			maxIf(%s, ParentSpanId = '') as trace_input,
+			maxIf(%s, ParentSpanId = '') as trace_output,
 			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
 			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
-			sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) as total_cost,
+			maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = '') as thread_id,
+			sum(%s) as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
 		FROM otel_traces
 		WHERE TraceId = ? AND %s
 		GROUP BY TraceId
-	`, getTraceTenantClause)
+	`,
+		modelSQL(), modelSQL(),
+		providerSQL(), providerSQL(),
+		traceInputSQL(),
+		traceOutputSQL(),
+		costSQL(),
+		getTraceTenantClause)
 
 	rows, err := h.conn.Query(ctx, sqlQuery, append([]interface{}{getTraceQuery.TraceID}, getTraceTenantArgs...)...)
 	if err != nil {
@@ -439,6 +459,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		&trace.TraceOutput,
 		&trace.UserID,
 		&trace.SessionID,
+		&trace.ThreadID,
 		&trace.TotalCost,
 		&trace.TotalSavings,
 		&trace.TotalCarbonSaved,

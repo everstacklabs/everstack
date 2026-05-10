@@ -230,6 +230,7 @@ type TraceReadModel struct {
 	TraceOutput      string  `json:"trace_output,omitempty" db:"TraceOutput"`
 	UserID           string  `json:"user_id,omitempty" db:"UserId"`
 	SessionID        string  `json:"session_id,omitempty" db:"SessionId"`
+	ThreadID         string  `json:"thread_id,omitempty" db:"ThreadId"`
 	TotalCost        float64 `json:"total_cost" db:"TotalCost"`
 	TotalSavings     float64 `json:"total_savings" db:"TotalSavings"`
 	TotalCarbonSaved float64 `json:"total_carbon_saved" db:"TotalCarbonSaved"`

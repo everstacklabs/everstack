@@ -15,6 +15,7 @@ export function TraceFilterBar() {
         search.statusCode && { key: 'statusCode', label: `Status: ${search.statusCode}` },
         search.userId && { key: 'userId', label: `User: ${search.userId}` },
         search.sessionId && { key: 'sessionId', label: `Session: ${search.sessionId}` },
+        search.threadId && { key: 'threadId', label: `Thread: ${search.threadId}` },
         search.environment && { key: 'environment', label: `Env: ${search.environment}` },
         search.tags && { key: 'tags', label: `Tags: ${search.tags}` },
         search.minCost && { key: 'minCost', label: `Cost >= $${search.minCost}` },
@@ -37,6 +38,7 @@ export function TraceFilterBar() {
                 statusCode: undefined,
                 userId: undefined,
                 sessionId: undefined,
+                threadId: undefined,
                 environment: undefined,
                 tags: undefined,
                 minCost: undefined,
@@ -140,6 +142,16 @@ export function TraceFilterBar() {
                             value={search.sessionId || ''}
                             onChange={(e) => setFilter('sessionId', e.target.value)}
                             placeholder="Filter by session..."
+                            className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-[10px] text-zinc-400 mb-1 block">Thread ID</label>
+                        <input
+                            type="text"
+                            value={search.threadId || ''}
+                            onChange={(e) => setFilter('threadId', e.target.value)}
+                            placeholder="Filter by thread..."
                             className="w-full bg-brand-main-700 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
                         />
                     </div>

@@ -89,15 +89,16 @@ func buildEverstackTrace(traceID string, spans []ClickHouseTrace, traceScores []
 		trace.Release = &release
 	}
 
-	// Parse input/output if present
-	if inputStr := getStringAttr(rootSpan.SpanAttributes, "trace.input"); inputStr != "" {
+	// Parse input/output if present (multi-semconv: Everstack `trace.input`,
+	// OpenInference `input.value`).
+	if inputStr := AttrFromMap(rootSpan.SpanAttributes, inputAttrs...); inputStr != "" {
 		var input interface{}
 		if err := json.Unmarshal([]byte(inputStr), &input); err == nil {
 			trace.Input = input
 		}
 	}
 
-	if outputStr := getStringAttr(rootSpan.SpanAttributes, "trace.output"); outputStr != "" {
+	if outputStr := AttrFromMap(rootSpan.SpanAttributes, outputAttrs...); outputStr != "" {
 		var output interface{}
 		if err := json.Unmarshal([]byte(outputStr), &output); err == nil {
 			trace.Output = output
@@ -181,8 +182,9 @@ func buildEverstackObservation(span *ClickHouseTrace) EverstackObservation {
 		obs.ParentObservationID = &span.ParentSpanID
 	}
 
-	// Extract model information
-	if model := getStringAttr(span.SpanAttributes, "llm.model"); model != "" {
+	// Extract model information (multi-semconv: Everstack `llm.model`, GenAI
+	// `gen_ai.{response,request}.model`, OpenInference `llm.model_name`).
+	if model := ModelFromAttrs(span.SpanAttributes); model != "" {
 		obs.Model = &model
 		obs.ModelID = &model
 	}

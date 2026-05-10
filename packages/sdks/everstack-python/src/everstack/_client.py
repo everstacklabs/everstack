@@ -17,6 +17,7 @@ from .resources.agents import Agents, AsyncAgents
 from .resources.datasets import Datasets, AsyncDatasets
 from .resources.evaluations import Evaluations, AsyncEvaluations
 from .resources.observability import Observability, AsyncObservability
+from .resources.traces import Traces, AsyncTraces
 
 
 class Everstack:
@@ -46,6 +47,7 @@ class Everstack:
     datasets: Datasets
     evaluations: Evaluations
     observability: Observability
+    traces: Traces
 
     def __init__(
         self,
@@ -81,6 +83,7 @@ class Everstack:
         self.datasets = Datasets(self._transport)
         self.evaluations = Evaluations(self._transport)
         self.observability = Observability(self._transport)
+        self.traces = Traces(self._transport)
 
     def close(self) -> None:
         """Close the underlying HTTP client."""
@@ -120,6 +123,7 @@ class AsyncEverstack:
     datasets: AsyncDatasets
     evaluations: AsyncEvaluations
     observability: AsyncObservability
+    traces: AsyncTraces
 
     def __init__(
         self,
@@ -155,6 +159,7 @@ class AsyncEverstack:
         self.datasets = AsyncDatasets(self._transport)
         self.evaluations = AsyncEvaluations(self._transport)
         self.observability = AsyncObservability(self._transport)
+        self.traces = AsyncTraces(self._transport)
 
     async def close(self) -> None:
         """Close the underlying HTTP client."""

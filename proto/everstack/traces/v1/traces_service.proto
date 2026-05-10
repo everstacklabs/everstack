@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package everstack.traces.v1;
 
+import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
 import "everstack/traces/v1/traces.proto";
 
@@ -12,57 +13,112 @@ option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/trace
 service TracesService {
   // ListTraces streams traces matching the filter criteria
   rpc ListTraces(ListTracesRequest) returns (stream Trace);
-  
+
   // GetTraceByID retrieves all spans for a specific trace
-  rpc GetTraceByID(GetTraceByIDRequest) returns (GetTraceByIDResponse);
-  
+  rpc GetTraceByID(GetTraceByIDRequest) returns (GetTraceByIDResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/spans"
+      body: "*"
+    };
+  }
+
   // GetTrace retrieves a single aggregated Trace by ID
-  rpc GetTrace(GetTraceRequest) returns (GetTraceResponse);
-  
+  rpc GetTrace(GetTraceRequest) returns (GetTraceResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/get"
+      body: "*"
+    };
+  }
+
   // GetTraceTree retrieves a trace in hierarchical tree structure
-  rpc GetTraceTree(GetTraceTreeRequest) returns (GetTraceTreeResponse);
-  
+  rpc GetTraceTree(GetTraceTreeRequest) returns (GetTraceTreeResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/tree"
+      body: "*"
+    };
+  }
+
   // GetRichTrace retrieves a Langfuse-compatible trace with full details
-  rpc GetRichTrace(GetRichTraceRequest) returns (GetRichTraceResponse);
-  
+  rpc GetRichTrace(GetRichTraceRequest) returns (GetRichTraceResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/rich/get"
+      body: "*"
+    };
+  }
+
   // ListRichTraces retrieves Langfuse-compatible traces with filtering
-  rpc ListRichTraces(ListRichTracesRequest) returns (ListRichTracesResponse);
-  
+  rpc ListRichTraces(ListRichTracesRequest) returns (ListRichTracesResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/rich/list"
+      body: "*"
+    };
+  }
+
   // Enhanced Observability RPCs
-  
+
   // StreamEnhancedObservations streams observations with workflow and performance data
   rpc StreamEnhancedObservations(StreamEnhancedObservationsRequest) returns (stream EnhancedObservation);
-  
+
   // GetWorkflowMetrics retrieves aggregated workflow performance metrics
   rpc GetWorkflowMetrics(GetWorkflowMetricsRequest) returns (GetWorkflowMetricsResponse);
-  
+
   // ListObservationsByStep retrieves observations ordered by execution step
   rpc ListObservationsByStep(ListObservationsByStepRequest) returns (ListObservationsByStepResponse);
-  
+
   // GetObservationIO retrieves input/output data for specific observations
   rpc GetObservationIO(GetObservationIORequest) returns (GetObservationIOResponse);
-  
+
   // Batch Analytics RPCs
-  
+
   // GetTraceAnalytics retrieves pre-aggregated trace statistics
-  rpc GetTraceAnalytics(GetTraceAnalyticsRequest) returns (GetTraceAnalyticsResponse);
-  
+  rpc GetTraceAnalytics(GetTraceAnalyticsRequest) returns (GetTraceAnalyticsResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/analytics"
+      body: "*"
+    };
+  }
+
   // GetPerformanceBreakdown retrieves detailed performance analysis
-  rpc GetPerformanceBreakdown(GetPerformanceBreakdownRequest) returns (GetPerformanceBreakdownResponse);
-  
+  rpc GetPerformanceBreakdown(GetPerformanceBreakdownRequest) returns (GetPerformanceBreakdownResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/performance"
+      body: "*"
+    };
+  }
+
   // GetResourceUtilization retrieves resource usage over time
-  rpc GetResourceUtilization(GetResourceUtilizationRequest) returns (GetResourceUtilizationResponse);
+  rpc GetResourceUtilization(GetResourceUtilizationRequest) returns (GetResourceUtilizationResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/resources"
+      body: "*"
+    };
+  }
 
   // Score management RPCs (P0.5)
 
   // GetTraceScores retrieves all scores for a trace
-  rpc GetTraceScores(GetTraceScoresRequest) returns (GetTraceScoresResponse);
+  rpc GetTraceScores(GetTraceScoresRequest) returns (GetTraceScoresResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/scores/list"
+      body: "*"
+    };
+  }
 
   // CreateScore creates a new score for a trace
-  rpc CreateScore(CreateScoreRequest) returns (CreateScoreResponse);
+  rpc CreateScore(CreateScoreRequest) returns (CreateScoreResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/scores"
+      body: "*"
+    };
+  }
 
   // DeleteScore deletes a score
-  rpc DeleteScore(DeleteScoreRequest) returns (DeleteScoreResponse);
+  rpc DeleteScore(DeleteScoreRequest) returns (DeleteScoreResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/scores/delete"
+      body: "*"
+    };
+  }
 }
 
 // ListTracesRequest filters traces by various criteria
@@ -86,6 +142,7 @@ message ListTracesRequest {
   optional double max_cost = 15;
   optional int64 min_duration_ns = 16;
   optional int64 max_duration_ns = 17;
+  optional string thread_id = 18;
 }
 
 // Score represents a quality/evaluation score for a trace or observation
@@ -186,6 +243,7 @@ message ListRichTracesRequest {
   optional google.protobuf.Timestamp to_time = 7;
   optional string model = 8;
   optional string provider = 9;
+  optional string thread_id = 12;
   int32 limit = 10;
   int32 offset = 11;
 }
@@ -208,6 +266,7 @@ message RichTrace {
   double latency = 9;        // in seconds
   double total_cost = 10;    // in USD
   repeated RichObservation observations = 11;
+  optional string thread_id = 12;
 }
 
 message RichObservation {

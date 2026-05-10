@@ -53,6 +53,7 @@ import (
 	workflows "github.com/everstacklabs/everstack/internal/api/grpc/workflows/v1"
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
+	otlphttp "github.com/everstacklabs/everstack/internal/api/http/otlp"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
@@ -476,6 +477,27 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// Start background observability aggregator (sessions + users)
 					obsAggregator := aggregator.New(chConn)
 					obsAggregator.Start(ctx)
+
+					// OTLP/HTTP receiver — Langfuse-compatible customer ingestion path.
+					// Mount at /api/public/otel/v1/traces (mirrors Langfuse's
+					// /api/public/otel/v1/traces) so existing OTel clients work
+					// without an Everstack-specific SDK. Tenant comes from
+					// the API-key middleware; clients cannot impersonate other
+					// tenants — the handler stamps the authenticated tenant on
+					// every received span before insert.
+					otlpHandler := otlphttp.NewTracesHandler(chConn)
+					router.Handle(
+						"/api/public/otel/v1/traces",
+						middleware.WithAPIKeyValidation(otlpHandler, false),
+					).Methods(http.MethodPost, http.MethodOptions)
+					// Common alternate path that some OTel SDKs default to —
+					// expose both so we don't surprise customers who set
+					// OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://api.everstack.ai/v1/traces.
+					router.Handle(
+						"/v1/traces",
+						middleware.WithAPIKeyValidation(otlpHandler, false),
+					).Methods(http.MethodPost, http.MethodOptions)
+					logger.Info("OTLP/HTTP traces receiver mounted at /api/public/otel/v1/traces")
 				}
 			}
 		}

@@ -106,6 +106,7 @@ export async function deleteScore(scoreId: string, traceId: string): Promise<voi
 export type ListRichTracesParams = {
     sessionId?: string
     userId?: string
+    threadId?: string
     environment?: string
     tags?: string[]
     model?: string
@@ -121,6 +122,7 @@ export async function listRichTraces(
     const req = create(ListRichTracesRequestSchema, {
         sessionId: params.sessionId,
         userId: params.userId,
+        threadId: params.threadId,
         environment: params.environment,
         tags: params.tags ?? [],
         model: params.model,

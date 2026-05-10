@@ -101,6 +101,7 @@ type TraceFilter struct {
 	TraceIDs    []string
 	SessionID   *string
 	UserID      *string
+	ThreadID    *string
 	Environment *string
 	Tags        []string
 	FromTime    *time.Time

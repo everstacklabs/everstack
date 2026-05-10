@@ -117,6 +117,9 @@ func (s *Server) ListTraces(
 	if req.Msg.SessionId != nil {
 		listQuery.FilterSessionID = *req.Msg.SessionId
 	}
+	if req.Msg.ThreadId != nil {
+		listQuery.FilterThreadID = *req.Msg.ThreadId
+	}
 	if req.Msg.Environment != nil {
 		listQuery.Environment = *req.Msg.Environment
 	}
@@ -397,6 +400,7 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		TraceOutput:     trace.TraceOutput,
 		UserId:          trace.UserID,
 		SessionId:       trace.SessionID,
+		ThreadId:        trace.ThreadID,
 		TotalCost:       trace.TotalCost,
 		ModelParameters: trace.ModelParameters,
 	}
@@ -549,6 +553,18 @@ func (s *Server) ListRichTraces(
 	)
 	listQuery.Limit = limit
 	listQuery.Offset = int(req.Msg.GetOffset())
+	if req.Msg.SessionId != nil {
+		listQuery.FilterSessionID = *req.Msg.SessionId
+	}
+	if req.Msg.ThreadId != nil {
+		listQuery.FilterThreadID = *req.Msg.ThreadId
+	}
+	if req.Msg.Environment != nil {
+		listQuery.Environment = *req.Msg.Environment
+	}
+	if len(req.Msg.Tags) > 0 {
+		listQuery.Tags = req.Msg.Tags
+	}
 
 	result, err := sys.QueryBus.Execute(ctx, listQuery)
 	if err != nil {
@@ -575,7 +591,19 @@ func (s *Server) ListRichTraces(
 			Id:        trace.TraceID,
 			Timestamp: timestamppb.New(trace.StartTime),
 			Latency:   float64(trace.TotalDuration) / 1e9, // Convert ns to seconds
-			TotalCost: 0.0,                                // TODO: Calculate from spans
+			TotalCost: trace.TotalCost,
+		}
+		if trace.UserID != "" {
+			userID := trace.UserID
+			richTrace.UserId = &userID
+		}
+		if trace.SessionID != "" {
+			sessionID := trace.SessionID
+			richTrace.SessionId = &sessionID
+		}
+		if trace.ThreadID != "" {
+			threadID := trace.ThreadID
+			richTrace.ThreadId = &threadID
 		}
 		richTraces = append(richTraces, richTrace)
 	}

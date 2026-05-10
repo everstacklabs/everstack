@@ -160,14 +160,14 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 	percentileArgs := []interface{}{dashQuery.StartTime, dashQuery.EndTime, tenantID}
 	if len(dashQuery.Models) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Models))
-		percentileConditions = append(percentileConditions, fmt.Sprintf("SpanAttributes['llm.model'] IN (%s)", placeholders))
+		percentileConditions = append(percentileConditions, fmt.Sprintf("%s IN (%s)", modelSQL(), placeholders))
 		for _, m := range dashQuery.Models {
 			percentileArgs = append(percentileArgs, m)
 		}
 	}
 	if len(dashQuery.Providers) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Providers))
-		percentileConditions = append(percentileConditions, fmt.Sprintf("SpanAttributes['llm.provider'] IN (%s)", placeholders))
+		percentileConditions = append(percentileConditions, fmt.Sprintf("%s IN (%s)", providerSQL(), placeholders))
 		for _, p := range dashQuery.Providers {
 			percentileArgs = append(percentileArgs, p)
 		}

@@ -64,6 +64,13 @@ message Trace {
   
   // Token breakdown
   optional TokenBreakdown token_breakdown = 20; // Detailed token usage breakdown
+
+  // Conversational thread id, distinct from session_id. A session is a
+  // product-level grouping (often a user-visible chat session); a thread is
+  // the conversational continuation within or across sessions. Langfuse
+  // conflates these via sessionId; we keep them separate so users can
+  // observe multi-turn flows independently of session boundaries.
+  string thread_id = 21;
 }
 
 // SpanTreeNode represents a span with its children in a hierarchical tree

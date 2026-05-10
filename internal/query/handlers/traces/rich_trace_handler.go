@@ -133,13 +133,18 @@ func (h *RichTraceQueryHandler) ListTraces(ctx context.Context, filter TraceFilt
 		args = append(args, *filter.SessionID)
 	}
 
+	if filter.ThreadID != nil {
+		queryBuilder.WriteString(" AND SpanAttributes['trace.thread_id'] = ?")
+		args = append(args, *filter.ThreadID)
+	}
+
 	if filter.UserID != nil {
 		queryBuilder.WriteString(" AND SpanAttributes['trace.user_id'] = ?")
 		args = append(args, *filter.UserID)
 	}
 
 	if filter.Model != nil {
-		queryBuilder.WriteString(" AND SpanAttributes['llm.model'] = ?")
+		queryBuilder.WriteString(" AND " + modelSQL() + " = ?")
 		args = append(args, *filter.Model)
 	}
 

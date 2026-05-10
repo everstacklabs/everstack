@@ -49,6 +49,7 @@ type ListTracesQuery struct {
 	// Multi-dimension filters (P0.3)
 	FilterUserID    string   `json:"filter_user_id,omitempty"`
 	FilterSessionID string   `json:"filter_session_id,omitempty"`
+	FilterThreadID  string   `json:"filter_thread_id,omitempty"`
 	Environment     string   `json:"environment,omitempty"`
 	Tags            []string `json:"tags,omitempty"`
 	MinCost         *float64 `json:"min_cost,omitempty"`

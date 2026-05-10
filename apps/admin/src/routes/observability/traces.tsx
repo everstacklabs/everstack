@@ -36,6 +36,7 @@ const tracesSearchSchema = z.object({
     statusCode: z.string().optional(), // OK, ERROR
     userId: z.string().optional(),
     sessionId: z.string().optional(),
+    threadId: z.string().optional(),
     environment: z.string().optional(),
     tags: z.string().optional(), // Comma-separated tags
     minCost: z.string().optional(),
@@ -159,13 +160,14 @@ function Traces() {
         statusCode: search.statusCode,
         userId: search.userId,
         sessionId: search.sessionId,
+        threadId: search.threadId,
         environment: search.environment,
         tags: search.tags,
         minCost: search.minCost,
         maxCost: search.maxCost,
         minDuration: search.minDuration,
         maxDuration: search.maxDuration,
-    }), [search.statusCode, search.userId, search.sessionId, search.environment, search.tags, search.minCost, search.maxCost, search.minDuration, search.maxDuration])
+    }), [search.statusCode, search.userId, search.sessionId, search.threadId, search.environment, search.tags, search.minCost, search.maxCost, search.minDuration, search.maxDuration])
 
     const { data: traces = [], isLoading, isFetching, error, refetch, fetchNextPage, hasMore, isFetchingMore } = useStreamingQuery<Trace>({
         queryKeyPrefix: 'traces',
@@ -198,6 +200,7 @@ function Traces() {
                 correlationId: '', // Don't filter by correlationId - fetch all traces in range
                 userId: search.userId || '',
                 sessionId: search.sessionId || '',
+                threadId: search.threadId || '',
                 environment: search.environment || '',
                 tags: search.tags ? search.tags.split(',').map(t => t.trim()).filter(Boolean) : [],
                 minCost: search.minCost ? parseFloat(search.minCost) : undefined,
