@@ -1,0 +1,236 @@
+import { useEffect, useState } from 'react'
+import { ui } from '@everstack/ui'
+import {
+    Bookmark,
+    BookmarkPlus,
+    Check,
+    Copy,
+    Link as LinkIcon,
+    Trash2,
+} from 'lucide-react'
+import { cn } from '@everstack/utils/functions/cn'
+
+const { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } = ui
+
+/**
+ * Saved-views UI for the traces page. Persisted to localStorage so it ships
+ * immediately and works offline. Cross-device sync via a `user_views`
+ * Postgres table is a planned follow-up — the public API surface here will
+ * stay the same when we swap the backing store.
+ */
+
+const STORAGE_KEY = 'everstack.traces.saved-views.v1'
+const MAX_VIEWS = 50
+
+export type SavedView = {
+    id: string
+    name: string
+    /** Path the view belongs to — currently always /observability/traces.
+     * Kept so we can reuse this for other observability pages later. */
+    path: string
+    /** Search params as a flat record. Saved exactly as Tanstack Router
+     * serialises them so restoration is lossless. */
+    search: Record<string, unknown>
+    createdAt: number
+}
+
+function loadViews(): SavedView[] {
+    if (typeof window === 'undefined') return []
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY)
+        if (!raw) return []
+        const parsed = JSON.parse(raw)
+        if (!Array.isArray(parsed)) return []
+        return parsed.filter(
+            (v): v is SavedView =>
+                v && typeof v.id === 'string' && typeof v.name === 'string' && v.search,
+        )
+    } catch {
+        return []
+    }
+}
+
+function persistViews(views: SavedView[]): void {
+    if (typeof window === 'undefined') return
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(views.slice(-MAX_VIEWS)))
+    } catch {
+        // localStorage quota exceeded or disabled — silently fall back to
+        // session-only state.
+    }
+}
+
+interface SavedViewsProps {
+    /** Current path the view belongs to. */
+    path: string
+    /** Current search params snapshot. */
+    search: Record<string, unknown>
+    /** Apply a saved view's search params back to the URL. */
+    onApply: (search: Record<string, unknown>) => void
+    className?: string
+}
+
+export function SavedViews({ path, search, onApply, className }: SavedViewsProps) {
+    const [views, setViews] = useState<SavedView[]>([])
+    const [pendingName, setPendingName] = useState('')
+    const [copied, setCopied] = useState(false)
+
+    useEffect(() => {
+        setViews(loadViews())
+    }, [])
+
+    const ownViews = views.filter((v) => v.path === path)
+
+    const save = () => {
+        const name = pendingName.trim()
+        if (!name) return
+        const view: SavedView = {
+            id: typeof crypto !== 'undefined' && 'randomUUID' in crypto
+                ? crypto.randomUUID()
+                : `view_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            name,
+            path,
+            search,
+            createdAt: Date.now(),
+        }
+        const next = [...views.filter((v) => !(v.path === path && v.name === name)), view]
+        setViews(next)
+        persistViews(next)
+        setPendingName('')
+    }
+
+    const remove = (id: string) => {
+        const next = views.filter((v) => v.id !== id)
+        setViews(next)
+        persistViews(next)
+    }
+
+    const copyLink = async () => {
+        if (typeof window === 'undefined') return
+        try {
+            await navigator.clipboard.writeText(window.location.href)
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+        } catch {
+            // ignore — clipboard may be unavailable in non-secure contexts
+        }
+    }
+
+    return (
+        <div className={cn('flex items-center gap-1', className)}>
+            <Tooltip content="Copy a shareable link to this view">
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    className="text-white/60 hover:text-white"
+                    onClick={copyLink}
+                >
+                    {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <LinkIcon className="h-3.5 w-3.5" />}
+                </Button>
+            </Tooltip>
+
+            <Popover>
+                <Tooltip content="Saved views">
+                    <PopoverTrigger asChild>
+                        <Button variant="ghost" size="icon" className="text-white/60 hover:text-white">
+                            <Bookmark className="h-3.5 w-3.5" />
+                        </Button>
+                    </PopoverTrigger>
+                </Tooltip>
+                <PopoverContent
+                    side="bottom"
+                    align="end"
+                    className="w-72 p-2 bg-brand-main-900 border-brand-main-500"
+                >
+                    <div className="flex items-center gap-2 mb-2 pb-2 border-b border-brand-main-700">
+                        <BookmarkPlus className="h-3.5 w-3.5 text-brand-main-200" />
+                        <span className="text-xs font-medium text-white">Save current view</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                        <input
+                            type="text"
+                            placeholder="View name"
+                            value={pendingName}
+                            onChange={(e) => setPendingName(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') save()
+                            }}
+                            className="flex-1 bg-brand-main-700/60 text-xs text-zinc-200 rounded px-2 py-1 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                        />
+                        <Button
+                            size="sm"
+                            className="h-6 text-[11px] px-2"
+                            disabled={!pendingName.trim()}
+                            onClick={save}
+                        >
+                            Save
+                        </Button>
+                    </div>
+
+                    <div className="mt-3 pt-2 border-t border-brand-main-700">
+                        <div className="text-[10px] text-white/40 uppercase tracking-wide mb-1.5">
+                            Saved ({ownViews.length})
+                        </div>
+                        {ownViews.length === 0 ? (
+                            <div className="text-xs text-white/30 py-2 text-center">No saved views yet.</div>
+                        ) : (
+                            <div className="space-y-0.5 max-h-60 overflow-auto">
+                                {ownViews
+                                    .slice()
+                                    .sort((a, b) => b.createdAt - a.createdAt)
+                                    .map((v) => (
+                                        <div
+                                            key={v.id}
+                                            className="group/view flex items-center justify-between gap-1 px-1.5 py-1 rounded hover:bg-brand-main-700/40"
+                                        >
+                                            <button
+                                                type="button"
+                                                onClick={() => onApply(v.search)}
+                                                className="flex-1 min-w-0 text-left text-xs text-white/80 hover:text-white truncate"
+                                                title={v.name}
+                                            >
+                                                {v.name}
+                                            </button>
+                                            <Tooltip content="Copy this view's link">
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation()
+                                                        const usp = new URLSearchParams()
+                                                        for (const [k, val] of Object.entries(v.search)) {
+                                                            if (val === undefined || val === null) continue
+                                                            usp.set(k, String(val))
+                                                        }
+                                                        const url = `${window.location.origin}${v.path}?${usp.toString()}`
+                                                        navigator.clipboard.writeText(url).catch(() => {})
+                                                    }}
+                                                    className="opacity-0 group-hover/view:opacity-100 transition-opacity text-white/40 hover:text-white"
+                                                >
+                                                    <Copy className="h-3 w-3" />
+                                                </button>
+                                            </Tooltip>
+                                            <Tooltip content="Delete">
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation()
+                                                        remove(v.id)
+                                                    }}
+                                                    className="opacity-0 group-hover/view:opacity-100 transition-opacity text-white/40 hover:text-rose-400"
+                                                >
+                                                    <Trash2 className="h-3 w-3" />
+                                                </button>
+                                            </Tooltip>
+                                        </div>
+                                    ))}
+                            </div>
+                        )}
+                    </div>
+                    <div className="mt-2 pt-2 border-t border-brand-main-700 text-[10px] text-white/30 leading-snug">
+                        Saved locally to this browser. Cross-device sync coming soon.
+                    </div>
+                </PopoverContent>
+            </Popover>
+        </div>
+    )
+}

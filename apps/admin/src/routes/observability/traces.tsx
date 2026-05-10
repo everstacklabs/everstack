@@ -3,6 +3,7 @@ import { useMemo, useEffect, useRef, useState } from 'react'
 import { streamTraces } from '@/server/traces'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { TracesControls } from '@/components/traces/traces-controls'
+import { SavedViews } from '@/components/traces/saved-views'
 import { TracesTable } from '@/components/traces/traces-table'
 import { TracesChart } from '@/components/traces/traces-chart'
 import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
@@ -31,7 +32,8 @@ const tracesSearchSchema = z.object({
     correlationId: z.string().optional(), // Filter by correlation_id
     panelCollapsed: z.string().optional(), // Left panel collapsed state
     treeExpanded: z.string().optional(), // Tree fully expanded state
-    timeline: z.string().optional(), // Show timeline view
+    timeline: z.string().optional(), // Show classic timeline view (legacy)
+    view: z.enum(['timeline', 'waterfall']).optional(), // Alternative right-panel view
     // Multi-dimension filters (P0.3)
     statusCode: z.string().optional(), // OK, ERROR
     userId: z.string().optional(),
@@ -342,9 +344,17 @@ function Traces() {
 
     return (
         <div className="flex flex-col h-full w-full">
-            <TracesControls isLoading={showLoading} onRefresh={() => {
-                refetch({ cancelRefetch: false })
-            }} />
+            <div className="flex items-center justify-between">
+                <TracesControls isLoading={showLoading} onRefresh={() => {
+                    refetch({ cancelRefetch: false })
+                }} />
+                <SavedViews
+                    path="/observability/traces"
+                    search={search as Record<string, unknown>}
+                    onApply={(s) => navigate({ search: () => s as any, replace: true })}
+                    className="px-2"
+                />
+            </div>
             <TraceFilterBar />
             {/* Traces chart accordion */}
             <div className="flex-1 min-h-0 h-full  overflow-hidden flex flex-col">

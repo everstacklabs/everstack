@@ -36,9 +36,11 @@ import {
     Gauge,
     Tag,
     Hash,
-    Radio
+    Radio,
+    GitCompare,
 } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 
 import { JsonViewer } from '@/ui/json-viewer'
 import Markdown from 'react-markdown'
@@ -54,6 +56,9 @@ import {
 } from '@/utils/trace-formatters'
 import { AttributeDisplay } from './attribute-display'
 import { ScoresPanel } from './scores-panel'
+import { TraceCostTreemap } from './trace-cost-treemap'
+import { GenerationPlayback, isPlaybackable } from './generation-playback'
+import { TokenHighlight, isTokenHighlightable } from './token-highlight'
 import {
     groupAttributes as groupAttributesByPrefix,
     getGroupDescription,
@@ -997,7 +1002,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                                 <p className="text-xs text-zinc-400 font-mono">{summary.model}</p>
                             </div>
                         </div>
-                        <div className="flex gap-2">
+                        <div className="flex gap-2 items-center">
                             {isEmbedding && (
                                 <Badge variant="outline" className="gap-1 text-violet-400 border-violet-500/30 bg-violet-500/10">
                                     <Database className="h-3 w-3" />
@@ -1008,6 +1013,16 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                                 <CheckCircle2 className="h-3 w-3" />
                                 {summary.status}
                             </Badge>
+                            <Tooltip content="Compare with another trace">
+                                <Link
+                                    to="/observability/traces/compare"
+                                    search={{ a: traceId }}
+                                    className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-white border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
+                                >
+                                    <GitCompare className="h-3 w-3" />
+                                    Compare
+                                </Link>
+                            </Tooltip>
                         </div>
                     </div>
 
@@ -1050,6 +1065,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                             <TabsTrigger className='rounded data-[state=active]:text-brand-secondary-800' value="io">Overview</TabsTrigger>
                             <TabsTrigger className='rounded data-[state=active]:text-brand-secondary-800' value="metadata">Metadata</TabsTrigger>
                             <TabsTrigger className='rounded data-[state=active]:text-brand-secondary-800' value="tokens">Token Details</TabsTrigger>
+                            <TabsTrigger className='rounded data-[state=active]:text-brand-secondary-800' value="cost">Cost</TabsTrigger>
                             <TabsTrigger className='rounded data-[state=active]:text-brand-secondary-800' value="scores">Scores</TabsTrigger>
                         </TabsList>
 
@@ -1332,6 +1348,20 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                             </div>
                         </TabsContent>
 
+                        <TabsContent value="cost" className="m-0 h-full overflow-auto">
+                            <div className="p-3">
+                                <TraceCostTreemap
+                                    spans={spans}
+                                    onSelectSpan={(spanId) =>
+                                        navigate({
+                                            search: (prev) => ({ ...prev, span: spanId }),
+                                            replace: true,
+                                        })
+                                    }
+                                />
+                            </div>
+                        </TabsContent>
+
                         <TabsContent value="scores" className="m-0 h-full overflow-auto">
                             <div className="p-4">
                                 <ScoresPanel traceId={traceId} />
@@ -1549,6 +1579,50 @@ function SpanDetailView({ span }: { span: Span }) {
                 {/* Error Deep-Dive Panel (P0.1) */}
                 <ErrorDeepDivePanel span={span} />
             </div>
+
+            {/* Re-run in playground link for generation spans */}
+            {(() => {
+                const isGen =
+                    getAttr(span, 'observation.type') === 'GENERATION' ||
+                    span.spanName?.startsWith('provider.')
+                if (!isGen) return null
+                const model = getAttr(span, 'llm.model') || getAttr(span, 'gen_ai.response.model')
+                const userPrompt =
+                    getAttr(span, 'trace.input') ||
+                    getAttr(span, 'llm.request.messages') ||
+                    ''
+                return (
+                    <div className="shrink-0 px-3 pt-2 flex items-center justify-end">
+                        <Link
+                            to="/evaluations/playground"
+                            search={{
+                                model,
+                                user: userPrompt,
+                                fromTrace: span.traceId,
+                                fromSpan: span.spanId,
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
+                        >
+                            <Play className="h-3 w-3" />
+                            Re-run in playground
+                        </Link>
+                    </div>
+                )
+            })()}
+
+            {/* Streaming playback (only shown when TTFT + per-token timings present) */}
+            {isPlaybackable(span) && (
+                <div className="shrink-0 px-3 pt-2">
+                    <GenerationPlayback span={span} />
+                </div>
+            )}
+
+            {/* Token-level confidence highlight (only shown when logprobs are present) */}
+            {isTokenHighlightable(span) && (
+                <div className="shrink-0 px-3 pt-2">
+                    <TokenHighlight span={span} />
+                </div>
+            )}
 
             {/* Tabs */}
             <Tabs defaultValue="attributes" className="flex-1 flex flex-col overflow-hidden">

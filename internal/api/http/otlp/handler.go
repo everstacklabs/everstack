@@ -197,6 +197,13 @@ func (h *TracesHandler) insertSpans(ctx context.Context, tenantID string, rss []
 				duration := int64(0)
 				if endNs > startNs {
 					duration = endNs - startNs
+				} else if startNs > 0 && endNs == 0 {
+					// Logfire-style pending span — the client sent the
+					// span at start time and will follow up at end time.
+					// Flag it so the read path renders a live progress bar
+					// (see trace-waterfall.tsx). Duration left at 0 so the
+					// UI can compute it from wall-clock-now minus startNs.
+					spanAttrs["span.pending"] = "true"
 				}
 				start := time.Unix(0, startNs)
 
