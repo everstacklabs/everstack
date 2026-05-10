@@ -52,6 +52,9 @@ type ListTracesQuery struct {
 	FilterThreadID  string   `json:"filter_thread_id,omitempty"`
 	Environment     string   `json:"environment,omitempty"`
 	Tags            []string `json:"tags,omitempty"`
+	FullTextQuery   string   `json:"full_text_query,omitempty"`
+	// Metadata predicates expressed as "key=value" strings.
+	Metadata []string `json:"metadata,omitempty"`
 	MinCost         *float64 `json:"min_cost,omitempty"`
 	MaxCost         *float64 `json:"max_cost,omitempty"`
 	MinDurationNs   *int64   `json:"min_duration_ns,omitempty"`

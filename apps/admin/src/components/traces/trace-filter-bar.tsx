@@ -18,6 +18,7 @@ export function TraceFilterBar() {
         search.threadId && { key: 'threadId', label: `Thread: ${search.threadId}` },
         search.environment && { key: 'environment', label: `Env: ${search.environment}` },
         search.tags && { key: 'tags', label: `Tags: ${search.tags}` },
+        search.metadata && { key: 'metadata', label: `Metadata: ${search.metadata}` },
         search.minCost && { key: 'minCost', label: `Cost >= $${search.minCost}` },
         search.maxCost && { key: 'maxCost', label: `Cost <= $${search.maxCost}` },
         search.minDuration && { key: 'minDuration', label: `Duration >= ${search.minDuration}ms` },
@@ -41,6 +42,7 @@ export function TraceFilterBar() {
                 threadId: undefined,
                 environment: undefined,
                 tags: undefined,
+                metadata: undefined,
                 minCost: undefined,
                 maxCost: undefined,
                 minDuration: undefined,
@@ -170,6 +172,15 @@ export function TraceFilterBar() {
                         <TagsChipInput
                             value={search.tags || ''}
                             onChange={(next) => setFilter('tags', next)}
+                        />
+                    </div>
+                    <div className="col-span-2">
+                        <label className="text-[10px] text-zinc-400 mb-1 block">
+                            Metadata <span className="text-zinc-500">(key=value, all must match)</span>
+                        </label>
+                        <TagsChipInput
+                            value={search.metadata || ''}
+                            onChange={(next) => setFilter('metadata', next)}
                         />
                     </div>
                     <div>

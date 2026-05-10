@@ -136,3 +136,19 @@ func ModelFromAttrs(attrs map[string]string) string {
 func ProviderFromAttrs(attrs map[string]string) string {
 	return AttrFromMap(attrs, providerAttrs...)
 }
+
+// splitMetadataPredicate parses a "key=value" string into key + value parts.
+// Returns ok=false if the predicate is malformed or empty.
+func splitMetadataPredicate(pred string) (key string, value string, ok bool) {
+	for i := 0; i < len(pred); i++ {
+		if pred[i] == '=' {
+			k := pred[:i]
+			v := pred[i+1:]
+			if k == "" {
+				return "", "", false
+			}
+			return k, v, true
+		}
+	}
+	return "", "", false
+}

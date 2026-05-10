@@ -41,6 +41,7 @@ const tracesSearchSchema = z.object({
     threadId: z.string().optional(),
     environment: z.string().optional(),
     tags: z.string().optional(), // Comma-separated tags
+    metadata: z.string().optional(), // Comma-separated "key=value" predicates
     minCost: z.string().optional(),
     maxCost: z.string().optional(),
     minDuration: z.string().optional(), // in ms
@@ -163,13 +164,15 @@ function Traces() {
         userId: search.userId,
         sessionId: search.sessionId,
         threadId: search.threadId,
+        query: search.query,
         environment: search.environment,
         tags: search.tags,
+        metadata: search.metadata,
         minCost: search.minCost,
         maxCost: search.maxCost,
         minDuration: search.minDuration,
         maxDuration: search.maxDuration,
-    }), [search.statusCode, search.userId, search.sessionId, search.threadId, search.environment, search.tags, search.minCost, search.maxCost, search.minDuration, search.maxDuration])
+    }), [search.statusCode, search.userId, search.sessionId, search.threadId, search.query, search.environment, search.tags, search.metadata, search.minCost, search.maxCost, search.minDuration, search.maxDuration])
 
     const { data: traces = [], isLoading, isFetching, error, refetch, fetchNextPage, hasMore, isFetchingMore } = useStreamingQuery<Trace>({
         queryKeyPrefix: 'traces',
@@ -203,8 +206,10 @@ function Traces() {
                 userId: search.userId || '',
                 sessionId: search.sessionId || '',
                 threadId: search.threadId || '',
+                query: search.query || '',
                 environment: search.environment || '',
                 tags: search.tags ? search.tags.split(',').map(t => t.trim()).filter(Boolean) : [],
+                metadata: search.metadata ? search.metadata.split(',').map(m => m.trim()).filter(Boolean) : [],
                 minCost: search.minCost ? parseFloat(search.minCost) : undefined,
                 maxCost: search.maxCost ? parseFloat(search.maxCost) : undefined,
                 minDurationNs: search.minDuration ? BigInt(Math.round(parseFloat(search.minDuration) * 1_000_000)) : undefined,

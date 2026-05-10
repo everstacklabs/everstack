@@ -188,6 +188,41 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		args = append(args, listQuery.FilterThreadID)
 	}
 
+	// Arbitrary span-attribute predicates. The mapKeys / mapValues
+	// bloom-filter skip indexes on otel_traces (idx_span_attr_key /
+	// idx_span_attr_value, see otel_telemetry_init_20251016000000) prune
+	// granules so this stays cheap even with several predicates.
+	for _, pred := range listQuery.Metadata {
+		k, v, ok := splitMetadataPredicate(pred)
+		if !ok {
+			continue
+		}
+		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE SpanAttributes[?] = ?)")
+		args = append(args, k, v)
+	}
+
+	if listQuery.FullTextQuery != "" {
+		// Full-text substring search across the IO payload columns.
+		// LIKE %substring% on a tokenbf_v1-indexed Map value column lets
+		// ClickHouse skip granules — confirmed against
+		// `idx_trace_input_tokens` etc. in
+		// trace_fulltext_indexes_20260511003437. Multi-semconv: cover the
+		// Everstack-native and OpenInference IO attributes plus the LLM
+		// request/response payload attributes.
+		whereConditions = append(whereConditions, `TraceId IN (
+			SELECT DISTINCT TraceId FROM otel_traces
+			WHERE SpanAttributes['trace.input']           LIKE concat('%', ?, '%')
+			   OR SpanAttributes['trace.output']          LIKE concat('%', ?, '%')
+			   OR SpanAttributes['input.value']           LIKE concat('%', ?, '%')
+			   OR SpanAttributes['output.value']          LIKE concat('%', ?, '%')
+			   OR SpanAttributes['llm.request.messages']  LIKE concat('%', ?, '%')
+			   OR SpanAttributes['llm.response.choices']  LIKE concat('%', ?, '%')
+		)`)
+		for i := 0; i < 6; i++ {
+			args = append(args, listQuery.FullTextQuery)
+		}
+	}
+
 	if listQuery.Environment != "" {
 		whereConditions = append(whereConditions, "ResourceAttributes['deployment.environment'] = ?")
 		args = append(args, listQuery.Environment)

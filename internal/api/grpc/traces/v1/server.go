@@ -120,6 +120,12 @@ func (s *Server) ListTraces(
 	if req.Msg.ThreadId != nil {
 		listQuery.FilterThreadID = *req.Msg.ThreadId
 	}
+	if req.Msg.Query != nil {
+		listQuery.FullTextQuery = *req.Msg.Query
+	}
+	if len(req.Msg.Metadata) > 0 {
+		listQuery.Metadata = req.Msg.Metadata
+	}
 	if req.Msg.Environment != nil {
 		listQuery.Environment = *req.Msg.Environment
 	}
@@ -558,6 +564,12 @@ func (s *Server) ListRichTraces(
 	}
 	if req.Msg.ThreadId != nil {
 		listQuery.FilterThreadID = *req.Msg.ThreadId
+	}
+	if req.Msg.Query != nil {
+		listQuery.FullTextQuery = *req.Msg.Query
+	}
+	if len(req.Msg.Metadata) > 0 {
+		listQuery.Metadata = req.Msg.Metadata
 	}
 	if req.Msg.Environment != nil {
 		listQuery.Environment = *req.Msg.Environment

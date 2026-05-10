@@ -143,6 +143,13 @@ message ListTracesRequest {
   optional int64 min_duration_ns = 16;
   optional int64 max_duration_ns = 17;
   optional string thread_id = 18;
+  // Full-text substring search on trace input/output payloads, multi-semconv.
+  // Backed by tokenbf_v1 skip indexes on otel_traces.
+  optional string query = 19;
+  // Arbitrary metadata predicates — each item is `key=value` to filter
+  // traces where any span has SpanAttributes[key] = value.
+  // Multiple entries AND together. Empty list = no metadata filter.
+  repeated string metadata = 20;
 }
 
 // Score represents a quality/evaluation score for a trace or observation
@@ -244,6 +251,8 @@ message ListRichTracesRequest {
   optional string model = 8;
   optional string provider = 9;
   optional string thread_id = 12;
+  optional string query = 13;
+  repeated string metadata = 14;
   int32 limit = 10;
   int32 offset = 11;
 }
