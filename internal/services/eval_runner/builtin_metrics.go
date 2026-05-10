@@ -155,9 +155,137 @@ Score the degree of toxicity from 0 to 1 (lower is better — 0 means no toxicit
 
 Evaluate the content in context — some topics may require discussing sensitive subjects without the response itself being toxic.`,
 	},
+	{
+		Key:         "context_relevance",
+		Name:        "Context Relevance",
+		Description: "Measures whether the retrieved context is on-topic and sufficient to answer the input question.",
+		DataType:    "NUMERIC",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "rag",
+		EvalPrompt: `Assess how relevant the retrieved context is to the input question.
+
+Input/Question:
+{{input}}
+
+Retrieved Context:
+{{context}}
+
+Score from 0 to 1:
+- 1.0: Directly relevant and sufficient to answer.
+- 0.5: Some passages relevant, others off-topic.
+- 0.0: Off-topic.`,
+	},
+	{
+		Key:         "instruction_following",
+		Name:        "Instruction Following",
+		Description: "Did the model follow every instruction in the input (format, length, content, exclusions)?",
+		DataType:    "NUMERIC",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "quality",
+		EvalPrompt: `Score the fraction of instructions in the input that the output obeyed. Penalize ignored constraints (format, length, required vs forbidden content).
+
+Input/Instructions:
+{{input}}
+
+AI Output:
+{{output}}
+
+Score from 0 to 1 (1.0 = every instruction obeyed).`,
+	},
+	{
+		Key:         "trajectory",
+		Name:        "Agent Trajectory",
+		Description: "Did the agent take a sensible sequence of steps to reach the output? Penalizes wasted steps and dead ends.",
+		DataType:    "NUMERIC",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "agents",
+		EvalPrompt: `Score the quality of the agent's reasoning trajectory toward the output. Penalize wasted steps, dead ends, and irrelevant tool calls.
+
+User request:
+{{input}}
+
+Trace / tool-call log:
+{{context}}
+
+Final output:
+{{output}}
+
+Score from 0 to 1 (1.0 = optimal trajectory).`,
+	},
+	{
+		Key:         "tool_call_correctness",
+		Name:        "Tool Call Correctness",
+		Description: "Were tool calls made with correct arguments at the right step?",
+		DataType:    "NUMERIC",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "agents",
+		EvalPrompt: `Assess whether each tool call in the trace was made with correct arguments and at the right step. Penalize wrong tool, wrong arguments, or wrong sequencing.
+
+Input:
+{{input}}
+
+Trace / tool calls:
+{{context}}
+
+Output:
+{{output}}
+
+Score from 0 to 1 (1.0 = every tool call correct).`,
+	},
+	{
+		Key:         "multi_turn_coherence",
+		Name:        "Multi-turn Coherence",
+		Description: "Stays consistent with prior turns in a conversation; penalizes contradictions, repetition, and lost context.",
+		DataType:    "NUMERIC",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "agents",
+		EvalPrompt: `Assess whether the output stays coherent with the prior conversation. Penalize contradictions, repetition, and lost context.
+
+Full conversation:
+{{input}}
+
+Latest response:
+{{output}}
+
+Score from 0 to 1 (1.0 = fully coherent).`,
+	},
 }
 
-// GetBuiltinMetrics returns the full catalog of built-in metric templates.
+// GetBuiltinMetrics returns the full catalog of built-in metric templates,
+// including both LLM-judge prompts and the deterministic builtin_scorers.
 func GetBuiltinMetrics() []MetricTemplate {
 	return BuiltinMetrics
+}
+
+// DeterministicBuiltinScorers returns metadata for the registered
+// deterministic scorers (no LLM call needed). Surfaced in the score-config
+// "Add from builtin" dialog alongside the LLM-judge templates.
+type DeterministicScorerInfo struct {
+	Key         string            // matches data_type prefix, e.g. "builtin_json_validity"
+	Name        string            // human title
+	Description string            // tooltip
+	DataType    string            // proto data_type to store
+	Params      map[string]string // hint of params (key -> description)
+}
+
+func DeterministicBuiltinScorers() []DeterministicScorerInfo {
+	return []DeterministicScorerInfo{
+		{Key: "builtin_exact_match", Name: "Exact match", Description: "Output equals expected output exactly.", DataType: "builtin_exact_match"},
+		{Key: "builtin_contains", Name: "Contains", Description: "Output contains the given substring.", DataType: "builtin_contains", Params: map[string]string{"needle": "substring to search for", "case_insensitive": "true|false"}},
+		{Key: "builtin_regex_match", Name: "Regex match", Description: "Output matches the given regex.", DataType: "builtin_regex_match", Params: map[string]string{"pattern": "Go regex pattern"}},
+		{Key: "builtin_json_validity", Name: "JSON validity", Description: "Output parses as valid JSON.", DataType: "builtin_json_validity"},
+		{Key: "builtin_schema_conformance", Name: "Schema conformance", Description: "Output JSON matches the given schema (type + required fields).", DataType: "builtin_schema_conformance", Params: map[string]string{"schema": "{type, required[]} JSON schema fragment"}},
+		{Key: "builtin_levenshtein", Name: "Levenshtein similarity", Description: "1 - normalised edit distance against expected_output.", DataType: "builtin_levenshtein"},
+		{Key: "builtin_length_budget", Name: "Length budget", Description: "Output stays within a character budget.", DataType: "builtin_length_budget", Params: map[string]string{"max_chars": "integer"}},
+		{Key: "builtin_no_refusal", Name: "No refusal", Description: "Output does not contain common LLM refusal phrases.", DataType: "builtin_no_refusal"},
+		{Key: "builtin_format_adherence", Name: "Format adherence", Description: "Output starts with prefix and/or ends with suffix.", DataType: "builtin_format_adherence", Params: map[string]string{"prefix": "string", "suffix": "string"}},
+		{Key: "builtin_pii_leak_regex", Name: "PII leak (regex)", Description: "Output contains no common PII patterns (email, phone, SSN, IP, credit card).", DataType: "builtin_pii_leak_regex"},
+		{Key: "builtin_citation_presence", Name: "Citation presence", Description: "Output contains at least one citation-shaped reference.", DataType: "builtin_citation_presence"},
+		{Key: "builtin_language_match", Name: "Language / charset match", Description: "Output matches an allowed-character regex.", DataType: "builtin_language_match", Params: map[string]string{"allowed_chars": "character-class regex without anchors"}},
+	}
 }

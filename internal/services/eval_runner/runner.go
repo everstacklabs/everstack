@@ -432,6 +432,15 @@ func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingIt
 				var scorerErr error
 
 				switch {
+				case IsBuiltinScorer(cfg.DataType):
+					// Built-in deterministic scorer (no LLM, no sandbox).
+					// Falls through if the data_type prefix matches but no
+					// scorer is registered (returns matched=false).
+					var matched bool
+					result, matched, scorerErr = runBuiltinScorer(ctx, cfg, parsedInput, output, parsedExpected, retrievedContext)
+					if !matched {
+						continue
+					}
 				case cfg.ScorerCode != "" && cfg.ScorerLanguage != "":
 					// Code scorer
 					if cfg.UseSandbox && r.sandboxScorer != nil {

@@ -266,6 +266,26 @@ function EvalRunDetailPageContent() {
                 </span>
             ),
         },
+        {
+            id: 'trace',
+            header: 'Trace',
+            width: 110,
+            minWidth: 80,
+            render: (item: any) => {
+                const tid: string | undefined = item.traceId || item.trace_id
+                if (!tid) return <span className="text-xs text-white/30">-</span>
+                return (
+                    <a
+                        href={`/observability/traces?trace=${encodeURIComponent(tid)}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="text-[11px] font-mono text-brand-secondary-300 hover:text-brand-secondary-200 hover:underline"
+                        title={`Open trace ${tid}`}
+                    >
+                        {tid.slice(0, 8)}…
+                    </a>
+                )
+            },
+        },
     ], [])
 
     if (runLoading) {

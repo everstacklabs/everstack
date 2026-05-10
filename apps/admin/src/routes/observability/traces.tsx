@@ -10,7 +10,7 @@ import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/t
 import { ui } from '@everstack/ui'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
-const { Accordion, AccordionItem, AccordionTrigger, AccordionContent } = ui
+const { Accordion, AccordionItem, AccordionTrigger, AccordionContent, TooltipProvider } = ui
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { timestampFromDate, create } from '@everstack/client'
@@ -348,6 +348,7 @@ function Traces() {
     }
 
     return (
+        <TooltipProvider>
         <div className="flex flex-col h-full w-full">
             <div className="flex items-center justify-between">
                 <TracesControls isLoading={showLoading} onRefresh={() => {
@@ -430,6 +431,7 @@ function Traces() {
                 </Accordion>
             </div>
         </div>
+        </TooltipProvider>
     )
 }
 

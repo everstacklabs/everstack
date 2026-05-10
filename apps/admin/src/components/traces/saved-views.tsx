@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 
-const { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } = ui
+const { Button, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider } = ui
 
 /**
  * Saved-views UI for the traces page. Persisted to localStorage so it ships
@@ -117,6 +117,7 @@ export function SavedViews({ path, search, onApply, className }: SavedViewsProps
     }
 
     return (
+        <TooltipProvider>
         <div className={cn('flex items-center gap-1', className)}>
             <Tooltip content="Copy a shareable link to this view">
                 <Button
@@ -232,5 +233,6 @@ export function SavedViews({ path, search, onApply, className }: SavedViewsProps
                 </PopoverContent>
             </Popover>
         </div>
+        </TooltipProvider>
     )
 }
