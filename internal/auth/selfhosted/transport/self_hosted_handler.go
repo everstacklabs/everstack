@@ -259,6 +259,33 @@ func (h *SelfHostedAuthHandler) VerifyMagicLink(ctx context.Context, req *connec
 
 }
 
+// errPasswordResetNotImplementedSelfHosted documents the gap: self-hosted has
+// no local-DB password-reset flow yet. Operators reset passwords via DB tooling
+// until this is implemented.
+//
+// TODO(self-hosted): implement local-DB password reset (token table + email
+// dispatch via Sender). See services/auth/internal/transport/connect/
+// cloud_handler.go for the BYOE pattern to mirror.
+var errPasswordResetNotImplementedSelfHosted = connect.NewError(
+	connect.CodeUnimplemented,
+	errors.New("password reset is not yet implemented in self-hosted mode; reset via DB admin tooling"),
+)
+
+// RequestPasswordReset is not implemented in self-hosted mode.
+func (h *SelfHostedAuthHandler) RequestPasswordReset(ctx context.Context, req *connect.Request[authv1.RequestPasswordResetRequest]) (*connect.Response[authv1.RequestPasswordResetResponse], error) {
+	return nil, errPasswordResetNotImplementedSelfHosted
+}
+
+// CompletePasswordReset is not implemented in self-hosted mode.
+func (h *SelfHostedAuthHandler) CompletePasswordReset(ctx context.Context, req *connect.Request[authv1.CompletePasswordResetRequest]) (*connect.Response[authv1.CompletePasswordResetResponse], error) {
+	return nil, errPasswordResetNotImplementedSelfHosted
+}
+
+// CompleteEmailVerification is intentionally not supported in self-hosted mode.
+func (h *SelfHostedAuthHandler) CompleteEmailVerification(ctx context.Context, req *connect.Request[authv1.CompleteEmailVerificationRequest]) (*connect.Response[authv1.CompleteEmailVerificationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("email verification is not used in self-hosted mode"))
+}
+
 // InviteTeamMember sends an invitation to join the team
 func (h *SelfHostedAuthHandler) InviteTeamMember(ctx context.Context, req *connect.Request[authv1.InviteTeamMemberRequest]) (*connect.Response[authv1.InviteTeamMemberResponse], error) {
 	// Get current user from session

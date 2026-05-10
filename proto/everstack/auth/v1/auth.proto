@@ -275,6 +275,43 @@ message VerifyMagicLinkResponse {
   string session_token = 3;
 }
 
+// RequestPasswordResetRequest - Initiate a password reset for the given email.
+// Anti-enumeration: the response is identical for known + unknown emails.
+message RequestPasswordResetRequest {
+  string email = 1;
+}
+
+message RequestPasswordResetResponse {
+  bool success = 1;
+  string message = 2;  // User-facing message (always generic for anti-enumeration)
+}
+
+// CompletePasswordResetRequest - Set a new password using a reset token from the email.
+message CompletePasswordResetRequest {
+  string token = 1;
+  string new_password = 2;
+}
+
+message CompletePasswordResetResponse {
+  bool success = 1;
+  UserWithOrganizations user = 2;
+  string session_token = 3;
+}
+
+// CompleteEmailVerificationRequest - Verify an email address using the
+// pending_authentication_token returned from a prior auth attempt and the
+// 6-digit code emailed to the user.
+message CompleteEmailVerificationRequest {
+  string pending_authentication_token = 1;
+  string code = 2;
+}
+
+message CompleteEmailVerificationResponse {
+  bool success = 1;
+  UserWithOrganizations user = 2;
+  string session_token = 3;
+}
+
 // ============================================
 // Team management messages
 // ============================================
