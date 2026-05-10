@@ -357,12 +357,18 @@ func (e *Evaluator) queryTraceMetricRaw(ctx context.Context, rule *AlertRuleReco
 	// loop doesn't push p95 over a customer's threshold and trigger a
 	// false page. Agent-turn percentiles get their own metric path
 	// when we add it.
+	// Tenant predicate uses the bridge form so historical spans emitted
+	// before internal/telemetry/tenant_span_processor.go was wired in
+	// (which only carry tenant.id on the resource) still match. The
+	// empty-string guard on SpanAttributes prevents cross-tenant matches
+	// when the gateway's resource happens to be a different tenant —
+	// see internal/query/handlers/traces/tenant_filter.go for rationale.
 	whereConditions := []string{
 		"Timestamp >= ?", "Timestamp <= ?",
 		"SpanName IN ('gateway.chat.completion', 'gateway.embeddings')",
-		"SpanAttributes['tenant.id'] = ?",
+		"(SpanAttributes['tenant.id'] = ? OR (SpanAttributes['tenant.id'] = '' AND ResourceAttributes['tenant.id'] = ?))",
 	}
-	args := []interface{}{start, now, rule.TenantID}
+	args := []interface{}{start, now, rule.TenantID, rule.TenantID}
 
 	if len(rule.Filters) > 0 {
 		var filters map[string]interface{}

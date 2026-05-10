@@ -40,8 +40,9 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 		// or it will return foreign rows by trace_id collision.
 		return nil, fmt.Errorf("trace not found")
 	}
-	tenantFilter := "AND SpanAttributes['tenant.id'] = ?"
-	queryArgs := []interface{}{traceQuery.TraceID, tenantID}
+	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
+	tenantFilter := "AND " + tenantClause
+	queryArgs := append([]interface{}{traceQuery.TraceID}, tenantArgs...)
 
 	sqlQuery := fmt.Sprintf(`
 		SELECT
@@ -140,8 +141,9 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	}
 
 	// Build dynamic WHERE clause — tenant predicate is mandatory.
-	whereConditions := []string{"SpanAttributes['tenant.id'] = ?"}
-	args := []interface{}{tenantID}
+	listTenantClause, listTenantArgs := tenantBridgeFilter(tenantID)
+	whereConditions := []string{listTenantClause}
+	args := append([]interface{}{}, listTenantArgs...)
 
 	if !listQuery.StartTime.IsZero() {
 		whereConditions = append(whereConditions, "Timestamp >= ?")
@@ -377,7 +379,8 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 	// Use the same aggregation logic as ListTracesHandler but for a single trace
 	// PREWHERE is used for better index utilization with bloom filter on TraceId
 	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
-	sqlQuery := `
+	getTraceTenantClause, getTraceTenantArgs := tenantBridgeFilter(tenantID)
+	sqlQuery := fmt.Sprintf(`
 		SELECT
 			TraceId,
 			min(Timestamp) as start_time,
@@ -389,7 +392,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
 			anyIf(SpanAttributes['llm.request.model'], SpanAttributes['llm.request.model'] != '') as llm_model,
 			anyIf(SpanAttributes['provider'], SpanAttributes['provider'] != '') as provider,
-			any(SpanAttributes['tenant.id']) as tenant_id,
+			anyIf(SpanAttributes['tenant.id'], SpanAttributes['tenant.id'] != '') as tenant_id,
 			count(*) as span_count,
 			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') as trace_input,
 			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') as trace_output,
@@ -400,11 +403,11 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
 		FROM otel_traces
-		WHERE TraceId = ? AND SpanAttributes['tenant.id'] = ?
+		WHERE TraceId = ? AND %s
 		GROUP BY TraceId
-	`
+	`, getTraceTenantClause)
 
-	rows, err := h.conn.Query(ctx, sqlQuery, getTraceQuery.TraceID, tenantID)
+	rows, err := h.conn.Query(ctx, sqlQuery, append([]interface{}{getTraceQuery.TraceID}, getTraceTenantArgs...)...)
 	if err != nil {
 		logger.WithFields(
 			"trace_id", getTraceQuery.TraceID,
@@ -479,8 +482,9 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 	if treeTenantID == "" {
 		return nil, sql.ErrNoRows
 	}
-	treeTenantFilter := "AND SpanAttributes['tenant.id'] = ?"
-	treeArgs := []interface{}{treeQuery.TraceID, treeTenantID}
+	treeTenantClause, treeTenantArgs := tenantBridgeFilter(treeTenantID)
+	treeTenantFilter := "AND " + treeTenantClause
+	treeArgs := append([]interface{}{treeQuery.TraceID}, treeTenantArgs...)
 
 	sqlQuery := fmt.Sprintf(`
 		SELECT

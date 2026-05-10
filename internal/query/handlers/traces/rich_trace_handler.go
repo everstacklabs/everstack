@@ -31,7 +31,8 @@ func (h *RichTraceQueryHandler) GetTraceByID(ctx context.Context, traceID string
 	if tenantID == "" {
 		return nil, fmt.Errorf("trace not found: %s", traceID)
 	}
-	tenantFilter := "AND SpanAttributes['tenant.id'] = ?"
+	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
+	tenantFilter := "AND " + tenantClause
 
 	// Query all spans for this trace
 	query := fmt.Sprintf(`
@@ -44,7 +45,7 @@ func (h *RichTraceQueryHandler) GetTraceByID(ctx context.Context, traceID string
 		ORDER BY Timestamp ASC
 	`, tenantFilter)
 
-	queryArgs := []interface{}{traceID, tenantID}
+	queryArgs := append([]interface{}{traceID}, tenantArgs...)
 
 	rows, err := h.db.QueryContext(ctx, query, queryArgs...)
 	if err != nil {
@@ -104,17 +105,18 @@ func (h *RichTraceQueryHandler) ListTraces(ctx context.Context, filter TraceFilt
 		return []EverstackTrace{}, nil
 	}
 
+	listTenantClause, listTenantArgs := tenantBridgeFilter(tenantID)
 	queryBuilder := strings.Builder{}
-	queryBuilder.WriteString(`
+	queryBuilder.WriteString(fmt.Sprintf(`
 		SELECT
 			Timestamp, TraceId, SpanId, ParentSpanId, SpanName, SpanKind,
 			ServiceName, toInt64(Duration) as Duration, StatusCode, StatusMessage,
 			SpanAttributes, ResourceAttributes
 		FROM otel_traces
-		WHERE SpanAttributes['tenant.id'] = ?
-	`)
+		WHERE %s
+	`, listTenantClause))
 
-	args := []interface{}{tenantID}
+	args := append([]interface{}{}, listTenantArgs...)
 
 	// Apply filters
 	if len(filter.TraceIDs) > 0 {

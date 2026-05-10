@@ -98,7 +98,14 @@ func (a *Aggregator) RunSessionAggregation(ctx context.Context) error {
 	sqlQuery := `
 		INSERT INTO trace_sessions
 		SELECT
-			anyIf(SpanAttributes['tenant.id'], SpanAttributes['tenant.id'] != '') as tenant_id,
+			-- Bridge: prefer the per-span tenant.id (canonical), fall back to
+			-- the resource-level one for spans emitted before the
+			-- tenantSpanProcessor was wired in. See
+			-- internal/query/handlers/traces/tenant_filter.go for rationale.
+			coalesce(
+				nullIf(anyIf(SpanAttributes['tenant.id'], SpanAttributes['tenant.id'] != ''), ''),
+				anyIf(ResourceAttributes['tenant.id'], ResourceAttributes['tenant.id'] != '')
+			) as tenant_id,
 			session_id,
 			anyIf(SpanAttributes['trace.user_id'], SpanAttributes['trace.user_id'] != '') as user_id,
 			min(Timestamp) as first_trace_at,
@@ -129,18 +136,38 @@ func (a *Aggregator) RunSessionAggregation(ctx context.Context) error {
 	return nil
 }
 
-// RunMetricsBackfill backfills trace_metrics_hourly from raw otel_traces for historical data
-// that was inserted before the materialized view was created. Uses the same logic as the MV:
-// root spans (gateway + agent turns) contribute request_count/error_count/latency,
-// provider spans contribute tokens/cost.
-// This is safe to re-run: SummingMergeTree will merge duplicates on the same key.
+// RunMetricsBackfill backfills trace_metrics_hourly from raw otel_traces.
+//
+// Mirrors the current mv_trace_metrics definition
+// (metrics_split_kinds_20260510010630/up.sql): request_count and
+// sum_duration_ns count gateway.chat.completion + gateway.embeddings only;
+// agent.turn.% feeds agent_turn_count + sum_agent_turn_duration_ns; tokens
+// and cost come from provider.% spans. Keep these in sync with the MV — if
+// they drift, backfilled hours will diverge from live ingest.
+//
+// tenant_id uses the bridge form to recover spans emitted before
+// internal/telemetry/tenant_span_processor.go was wired in (which only
+// carry tenant.id on the resource). The empty-string guard on the
+// SpanAttribute is mandatory: without it, a span deliberately stamped
+// for tenant A would also count toward tenant B in shared-mode
+// deployments where the resource happens to be B. See
+// internal/query/handlers/traces/tenant_filter.go for full rationale.
+//
+// Safe to re-run: SummingMergeTree merges duplicate keys.
+//
+// NOT called from runAll — only invoke as a one-time op when historical
+// metrics need recovery. Repeated automatic runs would multiply existing
+// values (sum on every backfill).
 func (a *Aggregator) RunMetricsBackfill(ctx context.Context) error {
 	lookback := time.Now().Add(-24 * time.Hour)
 
 	sqlQuery := `
 		INSERT INTO trace_metrics_hourly
 		SELECT
-			SpanAttributes['tenant.id'] as tenant_id,
+			coalesce(
+				nullIf(SpanAttributes['tenant.id'], ''),
+				ResourceAttributes['tenant.id']
+			) as tenant_id,
 			toStartOfHour(Timestamp) as period,
 			coalesce(
 				nullIf(SpanAttributes['model.served'], ''),
@@ -153,19 +180,20 @@ func (a *Aggregator) RunMetricsBackfill(ctx context.Context) error {
 			   SpanAttributes['provider'], '') as provider,
 			ResourceAttributes['deployment.environment'] as environment,
 
+			-- Gateway request count: only chat-completion + embeddings root spans.
 			toUInt64(if(
-				SpanName IN ('gateway.chat.completion', 'gateway.embeddings')
-				OR SpanName LIKE 'agent.turn.%',
+				SpanName IN ('gateway.chat.completion', 'gateway.embeddings'),
 				1, 0
 			)) as request_count,
 
+			-- Gateway error count: same set, gated on STATUS_CODE_ERROR.
 			toUInt64(if(
-				(SpanName IN ('gateway.chat.completion', 'gateway.embeddings')
-				 OR SpanName LIKE 'agent.turn.%')
+				SpanName IN ('gateway.chat.completion', 'gateway.embeddings')
 				AND StatusCode = 'STATUS_CODE_ERROR',
 				1, 0
 			)) as error_count,
 
+			-- Tokens: provider spans only.
 			toUInt64(if(SpanName LIKE 'provider.%',
 				toInt64OrZero(SpanAttributes['llm.tokens.input']), 0
 			)) as total_input_tokens,
@@ -174,6 +202,7 @@ func (a *Aggregator) RunMetricsBackfill(ctx context.Context) error {
 				toInt64OrZero(SpanAttributes['llm.tokens.output']), 0
 			)) as total_output_tokens,
 
+			-- Cost: provider spans only.
 			if(SpanName LIKE 'provider.%',
 				greatest(
 					toFloat64OrZero(SpanAttributes['cost.estimated_usd']),
@@ -181,11 +210,17 @@ func (a *Aggregator) RunMetricsBackfill(ctx context.Context) error {
 				), 0
 			) as total_cost,
 
+			-- Gateway latency: chat-completion + embeddings only.
 			toUInt64(if(
-				SpanName IN ('gateway.chat.completion', 'gateway.embeddings')
-				OR SpanName LIKE 'agent.turn.%',
+				SpanName IN ('gateway.chat.completion', 'gateway.embeddings'),
 				toInt64(Duration), 0
-			)) as sum_duration_ns
+			)) as sum_duration_ns,
+
+			-- Agent turn count: one row per agent loop turn.
+			toUInt64(if(SpanName LIKE 'agent.turn.%', 1, 0)) as agent_turn_count,
+
+			-- Agent turn latency: separate column to keep gateway latency clean.
+			toUInt64(if(SpanName LIKE 'agent.turn.%', toInt64(Duration), 0)) as sum_agent_turn_duration_ns
 
 		FROM otel_traces
 		WHERE Timestamp >= ?
@@ -209,7 +244,11 @@ func (a *Aggregator) RunUserAggregation(ctx context.Context) error {
 	sqlQuery := `
 		INSERT INTO trace_users
 		SELECT
-			anyIf(SpanAttributes['tenant.id'], SpanAttributes['tenant.id'] != '') as tenant_id,
+			-- Bridge: see RunSessionAggregation comment.
+			coalesce(
+				nullIf(anyIf(SpanAttributes['tenant.id'], SpanAttributes['tenant.id'] != ''), ''),
+				anyIf(ResourceAttributes['tenant.id'], ResourceAttributes['tenant.id'] != '')
+			) as tenant_id,
 			user_id,
 			min(Timestamp) as first_seen,
 			max(Timestamp) as last_seen,

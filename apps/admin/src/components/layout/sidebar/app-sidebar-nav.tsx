@@ -29,7 +29,6 @@ type SidebarNavData = {
     unreadMessagesCount?: number
     showConversionGuides?: boolean
     featureSet?: FeatureSet
-    isDevMode?: boolean
     auditLogsBadge?: ReactNode
     voiceBadge?: ReactNode
     evaluationsBadge?: ReactNode
@@ -278,7 +277,7 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         }
     },
 
-    observability: ({ showNews, isDevMode, alertsBadge, metricsBadge }) => ({
+    observability: ({ showNews, alertsBadge, metricsBadge }) => ({
         title: 'Observability',
         showNews,
         direction: 'left',
@@ -308,11 +307,12 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         icon: 'solar:chart-square-broken',
                         badge: metricsBadge,
                     },
-                    ...(isDevMode ? [{
+                    {
                         name: 'Outcomes',
                         href: '/observability/outcomes' as const,
                         icon: 'lucide:target',
-                    }] : []),
+                        badge: metricsBadge,
+                    },
                     {
                         name: 'Alerts',
                         href: '/observability/alerts',
@@ -489,8 +489,6 @@ export const AppSidebarNav = ({
 
 
 
-    const isDevMode = import.meta.env.VITE_EVS_DEV_MODE === 'true'
-
     const tierBadge = (featureKey: string, requiredTier: string) => {
         if (isDev) return undefined // dev mode: no badges
         if (isCE || !featureSet?.has(featureKey as any)) return requiredTier
@@ -508,7 +506,6 @@ export const AppSidebarNav = ({
         pathname,
         queryString: '',
         featureSet,
-        isDevMode,
         auditLogsBadge,
         voiceBadge,
         evaluationsBadge,

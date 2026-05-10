@@ -133,7 +133,8 @@ func (h *DetailedTraceHandler) Handle(ctx context.Context, q query.Query) (inter
 		// foreign tenant's spans by TraceId.
 		return nil, fmt.Errorf("trace not found")
 	}
-	tenantFilter := "AND SpanAttributes['tenant.id'] = ?"
+	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
+	tenantFilter := "AND " + tenantClause
 
 	// Query all spans for the trace
 	sqlQuery := fmt.Sprintf(`
@@ -153,7 +154,7 @@ func (h *DetailedTraceHandler) Handle(ctx context.Context, q query.Query) (inter
 		ORDER BY Timestamp ASC
 	`, tenantFilter)
 
-	args := []interface{}{detailedQuery.TraceID, tenantID}
+	args := append([]interface{}{detailedQuery.TraceID}, tenantArgs...)
 
 	rows, err := h.conn.Query(ctx, sqlQuery, args...)
 	if err != nil {

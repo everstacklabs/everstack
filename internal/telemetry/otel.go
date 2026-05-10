@@ -122,6 +122,10 @@ func initExternalOTEL(cfg Config) (*Telemetry, func(), error) {
 		traceProcessor := sdktrace.NewBatchSpanProcessor(traceExporter)
 		traceProvider = sdktrace.NewTracerProvider(
 			sdktrace.WithResource(res),
+			// Order matters: tenant stamp runs before the batch exporter sees
+			// the span, so every exported span carries tenant.id as a
+			// SpanAttribute (which is what every read-side handler filters on).
+			sdktrace.WithSpanProcessor(newTenantSpanProcessor(cfg.TenantID)),
 			sdktrace.WithSpanProcessor(traceProcessor),
 		)
 	} else {
@@ -233,6 +237,10 @@ func initEmbeddedOTEL(cfg Config) (*Telemetry, func(), error) {
 			traceProcessor := sdktrace.NewBatchSpanProcessor(traceExporter)
 			traceProvider = sdktrace.NewTracerProvider(
 				sdktrace.WithResource(res),
+				// See initExternalOTEL for rationale — tenant stamp must run
+				// before the batch exporter so every span carries tenant.id
+				// as a SpanAttribute, not just resource-level.
+				sdktrace.WithSpanProcessor(newTenantSpanProcessor(cfg.TenantID)),
 				sdktrace.WithSpanProcessor(traceProcessor),
 			)
 			logger.Info("OTLP trace exporter created successfully - traces will be exported to collector")
