@@ -619,6 +619,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var browserStreamHandler, browserStreamByIDHandler http.Handler
 	var userInputHandler, stopTurnHandler, agentCapabilitiesHandler http.Handler
 	var deployInvokeHandler, deployStreamHandler http.Handler
+	var deployInvoker *agentdeploy.Invoker
 	var triggerWebhookRouteHandler http.Handler
 	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
@@ -1337,7 +1338,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			cmdBus = agentsCqrsSystem.CommandBus
 			qryBus = agentsCqrsSystem.QueryBus
 		}
-		deployInvoker := agentdeploy.NewInvoker(agentsServer.GetSessionManager(), cmdBus, qryBus)
+		deployInvoker = agentdeploy.NewInvoker(agentsServer.GetSessionManager(), cmdBus, qryBus)
 		dh := agentdeploy.NewHandler(deployStore, deployInvoker)
 		deployInvokeHandler = http.HandlerFunc(dh.HandleInvoke)
 		deployStreamHandler = http.HandlerFunc(dh.HandleStream)
@@ -2063,6 +2064,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// from DB after a gateway restart (the registry is in-memory only).
 		agentsServer.SetMcpRegistry(mcpRegistry)
 		agentsServer.SetMcpRegistryHydrator(mcpServer)
+		// Mirror the MCP wiring into the deployment invoker so /v1/deploy/{id}/invoke
+		// also gets federated MCP tools — without this the agent answers "I don't
+		// have access to MCP" via the deployment URL even when configured.
+		if deployInvoker != nil {
+			deployInvoker.SetMcpRegistry(mcpRegistry)
+			deployInvoker.SetMcpRegistryHydrator(mcpServer)
+		}
 		// Boot-time hydration: restore every enabled MCP server across
 		// every tenant in the background so they're ready before the
 		// first session lands. Errors are non-fatal; per-session

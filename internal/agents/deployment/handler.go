@@ -71,7 +71,10 @@ func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 	}
 	defer h.concLimiter.Release(dep.ID)
 
-	// Record invocation
+	// Record invocation. Use a context detached from the request so a client
+	// disconnect does not abort the DB write — without this the row never
+	// lands and the Invocations tab shows "No invocations yet" even after
+	// successful runs.
 	inputPreview := req.Message
 	if len(inputPreview) > 500 {
 		inputPreview = inputPreview[:500]
@@ -85,15 +88,19 @@ func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 		ClientIP:     clientIP(r),
 		UserAgent:    truncate(r.UserAgent(), 500),
 	}
-	if err := h.store.RecordInvocation(r.Context(), inv); err != nil {
-		logger.WithFields("error", err.Error()).Warn("deployment: failed to record invocation")
+	recordCtx := context.WithoutCancel(r.Context())
+	if err := h.store.RecordInvocation(recordCtx, inv); err != nil {
+		logger.WithFields(
+			"deployment_id", dep.ID,
+			"tenant_id", dep.TenantID,
+			"error", err.Error(),
+		).Error("deployment: failed to record invocation")
 	}
 
 	// Invoke
 	resp, err := h.invoker.InvokeSync(r.Context(), dep, &req)
 	if err != nil {
-		// Complete invocation as failed
-		_ = h.store.CompleteInvocation(r.Context(), inv.ID, "", string(InvocationFailed), "", 0, 0, 0, 0)
+		_ = h.store.CompleteInvocation(recordCtx, inv.ID, "", string(InvocationFailed), "", 0, 0, 0, 0)
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -103,8 +110,14 @@ func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 	if len(outputPreview) > 500 {
 		outputPreview = outputPreview[:500]
 	}
-	_ = h.store.CompleteInvocation(r.Context(), inv.ID, resp.SessionID, resp.Status, outputPreview,
-		resp.Turns, resp.Tokens.Prompt, resp.Tokens.Completion, resp.DurationMs)
+	if err := h.store.CompleteInvocation(recordCtx, inv.ID, resp.SessionID, resp.Status, outputPreview,
+		resp.Turns, resp.Tokens.Prompt, resp.Tokens.Completion, resp.DurationMs); err != nil {
+		logger.WithFields(
+			"deployment_id", dep.ID,
+			"invocation_id", inv.ID,
+			"error", err.Error(),
+		).Error("deployment: failed to complete invocation")
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -149,7 +162,7 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 	}
 	defer h.concLimiter.Release(dep.ID)
 
-	// Record invocation
+	// Record invocation (detached from request ctx — see HandleInvoke).
 	inputPreview := req.Message
 	if len(inputPreview) > 500 {
 		inputPreview = inputPreview[:500]
@@ -163,15 +176,36 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 		ClientIP:     clientIP(r),
 		UserAgent:    truncate(r.UserAgent(), 500),
 	}
-	if err := h.store.RecordInvocation(r.Context(), inv); err != nil {
-		logger.WithFields("error", err.Error()).Warn("deployment: failed to record invocation")
+	recordCtx := context.WithoutCancel(r.Context())
+	if err := h.store.RecordInvocation(recordCtx, inv); err != nil {
+		logger.WithFields(
+			"deployment_id", dep.ID,
+			"tenant_id", dep.TenantID,
+			"error", err.Error(),
+		).Error("deployment: failed to record invocation")
 	}
 
-	// Stream
-	if err := h.invoker.InvokeStream(r.Context(), dep, &req, w); err != nil {
-		_ = h.store.CompleteInvocation(r.Context(), inv.ID, "", string(InvocationFailed), "", 0, 0, 0, 0)
-		// If headers already sent, we can't write an error status
+	// Stream — captures summary stats so we can complete the invocation
+	// record (previously stayed stuck in 'running' on stream success).
+	resp, err := h.invoker.InvokeStream(r.Context(), dep, &req, w)
+	if err != nil {
+		_ = h.store.CompleteInvocation(recordCtx, inv.ID, "", string(InvocationFailed), "", 0, 0, 0, 0)
 		logger.WithFields("error", err.Error()).Warn("deployment: stream invocation failed")
+		return
+	}
+	if resp != nil {
+		outputPreview := resp.Output
+		if len(outputPreview) > 500 {
+			outputPreview = outputPreview[:500]
+		}
+		if err := h.store.CompleteInvocation(recordCtx, inv.ID, resp.SessionID, resp.Status, outputPreview,
+			resp.Turns, resp.Tokens.Prompt, resp.Tokens.Completion, resp.DurationMs); err != nil {
+			logger.WithFields(
+				"deployment_id", dep.ID,
+				"invocation_id", inv.ID,
+				"error", err.Error(),
+			).Error("deployment: failed to complete stream invocation")
+		}
 	}
 }
 

@@ -5,17 +5,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	"github.com/everstacklabs/everstack/internal/commands"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/mcp"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/google/uuid"
 )
+
+// McpRegistryHydrator restores a tenant's MCP servers into the in-memory
+// registry. Mirrors the contract used by the gRPC agents server.
+type McpRegistryHydrator interface {
+	HydrateRegistryForTenant(ctx context.Context, tenantID string) error
+}
 
 // AgentConfig is the subset of agent definition fields we deserialize from the snapshot.
 type AgentConfig struct {
@@ -30,9 +39,11 @@ type AgentConfig struct {
 
 // Invoker wraps the agent runtime to handle API invocations.
 type Invoker struct {
-	sessionMgr *agentrt.SessionManager
-	commandBus commands.CommandBus
-	queryBus   query.QueryBus
+	sessionMgr  *agentrt.SessionManager
+	commandBus  commands.CommandBus
+	queryBus    query.QueryBus
+	mcpRegistry *mcp.Registry
+	mcpHydrator McpRegistryHydrator
 }
 
 // NewInvoker creates a new deployment invoker.
@@ -40,12 +51,66 @@ func NewInvoker(sessionMgr *agentrt.SessionManager, commandBus commands.CommandB
 	return &Invoker{sessionMgr: sessionMgr, commandBus: commandBus, queryBus: queryBus}
 }
 
+// SetMcpRegistry wires the federated MCP registry so deployment invocations
+// expose the same MCP tools the agent has in the chat path.
+func (inv *Invoker) SetMcpRegistry(r *mcp.Registry) { inv.mcpRegistry = r }
+
+// SetMcpRegistryHydrator wires a hydrator that restores the tenant's enabled
+// MCP servers into the in-memory registry on each invocation.
+func (inv *Invoker) SetMcpRegistryHydrator(h McpRegistryHydrator) { inv.mcpHydrator = h }
+
+// buildInterceptor mirrors the gRPC chat path's MCP wiring so deployment
+// invocations get the same federated MCP tool handlers. Returns nil when
+// no handlers were registered — callers must check before assigning to
+// LoopInput.Interceptor (a typed-nil pointer would become a non-nil interface).
+func (inv *Invoker) buildInterceptor(ctx context.Context, dep *Deployment, agentCfg *AgentConfig) *agenttools.ToolInterceptor {
+	if inv.mcpRegistry == nil || inv.sessionMgr == nil {
+		return nil
+	}
+	if inv.mcpHydrator != nil {
+		if err := inv.mcpHydrator.HydrateRegistryForTenant(ctx, dep.TenantID); err != nil {
+			logger.WithFields(
+				"deployment_id", dep.ID,
+				"tenant_id", dep.TenantID,
+				"error", err.Error(),
+			).Warn("deployment: mcp registry hydration failed; continuing")
+		}
+	}
+	explicit := make(map[string]struct{}, len(agentCfg.Tools))
+	for _, t := range agentCfg.Tools {
+		explicit[t] = struct{}{}
+	}
+	handlers := agenttools.NewMcpToolHandlers(inv.mcpRegistry, dep.TenantID)
+	if len(handlers) == 0 {
+		return nil
+	}
+	interceptor := agenttools.NewToolInterceptor(inv.sessionMgr.GetToolLoop())
+	registered := 0
+	for _, h := range handlers {
+		if _, ok := explicit[h.Name()]; !ok {
+			continue
+		}
+		interceptor.RegisterHandler(h)
+		registered++
+	}
+	logger.WithFields(
+		"deployment_id", dep.ID,
+		"tenant_id", dep.TenantID,
+		"available", len(handlers),
+		"registered", registered,
+	).Debug("deployment: registered MCP tool handlers")
+	if registered == 0 {
+		return nil
+	}
+	return interceptor
+}
+
 // sessionHistory holds loaded session state for continuing a conversation.
 type sessionHistory struct {
-	turnNumber    int32
-	totalTokens   int
-	messages      []gw.Message
-	isNewSession  bool
+	turnNumber   int32
+	totalTokens  int
+	messages     []gw.Message
+	isNewSession bool
 }
 
 // loadOrCreateSession loads an existing session's history or prepares a new one.
@@ -263,6 +328,13 @@ func (inv *Invoker) InvokeSync(ctx context.Context, dep *Deployment, req *Invoke
 		UserInput:    req.Message,
 	}
 
+	// Wire MCP tool handlers so the agent has the same federated tools here
+	// as it does in the chat path. Without this the LLM is called with no
+	// tool definitions and reports "I don't have access to MCP".
+	if interceptor := inv.buildInterceptor(ctx, dep, &agentCfg); interceptor != nil {
+		loopInput.Interceptor = interceptor
+	}
+
 	// Build session runner config with conversation history
 	runnerConfig := agentrt.SessionRunnerConfig{
 		LoopConfig: agentrt.LoopConfig{
@@ -359,11 +431,15 @@ done:
 	}, nil
 }
 
-// InvokeStream creates or continues a session and streams SSE events to the ResponseWriter.
-func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *InvokeRequest, w http.ResponseWriter) error {
+// InvokeStream creates or continues a session and streams SSE events to the
+// ResponseWriter. Returns a summary of the run (status, turns, tokens, output
+// preview) so the caller can complete the invocation record — without it,
+// streamed invocations would be stuck in 'running'.
+func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *InvokeRequest, w http.ResponseWriter) (*InvokeResponse, error) {
+	start := time.Now()
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		return fmt.Errorf("streaming not supported")
+		return nil, fmt.Errorf("streaming not supported")
 	}
 
 	// Set SSE headers
@@ -376,7 +452,7 @@ func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *Invo
 	// Deserialize agent config
 	var agentCfg AgentConfig
 	if err := json.Unmarshal(dep.AgentConfigSnapshot, &agentCfg); err != nil {
-		return fmt.Errorf("invalid agent config snapshot: %w", err)
+		return nil, fmt.Errorf("invalid agent config snapshot: %w", err)
 	}
 
 	cfg := resolveInvokeConfig(dep, &agentCfg, req)
@@ -385,7 +461,7 @@ func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *Invo
 	isExplicitSession := req.SessionID != ""
 	hist, sessionID, err := inv.loadOrCreateSession(ctx, dep, &agentCfg, req.SessionID, isExplicitSession)
 	if err != nil {
-		return fmt.Errorf("session setup: %w", err)
+		return nil, fmt.Errorf("session setup: %w", err)
 	}
 
 	// Build loop input
@@ -397,6 +473,10 @@ func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *Invo
 		SystemPrompt: agentCfg.SystemPrompt,
 		Tools:        agentCfg.Tools,
 		UserInput:    req.Message,
+	}
+
+	if interceptor := inv.buildInterceptor(ctx, dep, &agentCfg); interceptor != nil {
+		loopInput.Interceptor = interceptor
 	}
 
 	// Build session runner config with conversation history
@@ -416,10 +496,14 @@ func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *Invo
 
 	emitter, err := inv.sessionMgr.PrepareSession(ctx, sessionID, dep.AgentID, dep.TenantID, loopInput, runnerConfig)
 	if err != nil {
-		return fmt.Errorf("prepare session: %w", err)
+		return nil, fmt.Errorf("prepare session: %w", err)
 	}
 
-	// Stream events via SSE
+	// Track summary stats while streaming so the handler can complete the
+	// invocation record after the stream finishes.
+	summary := &InvokeResponse{SessionID: sessionID, Status: string(InvocationCompleted)}
+	var summaryMu sync.Mutex
+
 	doneCh := make(chan struct{})
 	emitter.AddSink(agentrt.EventSinkFunc(func(e agentrt.Event) error {
 		data, err := json.Marshal(e)
@@ -429,6 +513,25 @@ func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *Invo
 		}
 		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, data)
 		flusher.Flush()
+
+		summaryMu.Lock()
+		switch e.Type {
+		case agentrt.EventTurnEnd:
+			summary.Turns++
+			if text, ok := e.Data["assistant_text"].(string); ok && text != "" {
+				summary.Output = text
+			}
+			if e.Usage != nil {
+				summary.Tokens.Prompt += e.Usage.PromptTokens
+				summary.Tokens.Completion += e.Usage.CompletionTokens
+			}
+		case agentrt.EventSessionError:
+			summary.Status = string(InvocationFailed)
+			if msg, ok := e.Data["error"].(string); ok {
+				summary.Error = msg
+			}
+		}
+		summaryMu.Unlock()
 
 		if e.Type == agentrt.EventSessionEnd || e.Type == agentrt.EventSessionError {
 			select {
@@ -444,7 +547,7 @@ func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *Invo
 	defer cancel()
 
 	if err := inv.sessionMgr.LaunchSession(runCtx, sessionID, loopInput); err != nil {
-		return fmt.Errorf("launch session: %w", err)
+		return nil, fmt.Errorf("launch session: %w", err)
 	}
 
 	// Wait for completion or timeout
@@ -453,8 +556,15 @@ func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *Invo
 	case <-runCtx.Done():
 		fmt.Fprintf(w, "event: error\ndata: {\"error\":\"timeout\"}\n\n")
 		flusher.Flush()
+		summaryMu.Lock()
+		summary.Status = string(InvocationTimeout)
+		summary.Error = "invocation timed out"
+		summaryMu.Unlock()
 	}
 
-	return nil
+	summaryMu.Lock()
+	summary.DurationMs = int(time.Since(start).Milliseconds())
+	out := *summary
+	summaryMu.Unlock()
+	return &out, nil
 }
-
