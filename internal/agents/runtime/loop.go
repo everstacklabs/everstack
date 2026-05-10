@@ -719,6 +719,53 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		state.CumulativeUsage.CompletionTokens += resp.Usage.CompletionTokens
 		state.CumulativeUsage.TotalTokens += resp.Usage.TotalTokens
 
+		// Mirror provider response onto the agent turn span so the trace
+		// detail panel can render Output / response model / finish reason
+		// for the turn even when no provider span exists (provider hangs,
+		// tracing config not loaded, sampler dropped the child span, etc.).
+		// Without this, trace-summary.ts's per-span aggregation reads zeros
+		// from the agent turn span.
+		if turnSpan != nil && resp != nil {
+			attrs.SetLLMResponse(turnSpan, resp.Model, resp.ID, attrs.AnalyzeResponse(*resp))
+			attrs.SetLLMResponsePayload(turnSpan, resp.Choices)
+			attrs.SetLLMTokens(turnSpan,
+				int64(resp.Usage.PromptTokens),
+				int64(resp.Usage.CompletionTokens),
+				int64(resp.Usage.TotalTokens),
+			)
+			// Stamp model.served + provider so trace_metrics_hourly's
+			// (tenant, period, model, provider, ...) sort key on agent
+			// turn rows matches the provider span's row. Without this,
+			// agent traffic shows requests under provider='' and tokens
+			// under provider='openai' as two separate rows — when the
+			// metrics dashboard groups by provider it filters out empty
+			// providers, dropping the request count entirely.
+			if resp.Model != "" {
+				turnSpan.SetAttributes(attribute.String(attrs.ModelServed, resp.Model))
+			}
+			if named, ok := chatProvider.(interface{ Name() string }); ok {
+				if name := named.Name(); name != "" {
+					turnSpan.SetAttributes(attribute.String(attrs.Provider, name))
+				}
+			}
+			if resp.Usage.PromptDetails != nil || resp.Usage.CompletionDetails != nil {
+				var pd, cd *attrs.TokenBreakdown
+				if resp.Usage.PromptDetails != nil {
+					pd = &attrs.TokenBreakdown{
+						CachedTokens: int64(resp.Usage.PromptDetails.CachedTokens),
+						AudioTokens:  int64(resp.Usage.PromptDetails.AudioTokens),
+					}
+				}
+				if resp.Usage.CompletionDetails != nil {
+					cd = &attrs.TokenBreakdown{
+						ReasoningTokens: int64(resp.Usage.CompletionDetails.ReasoningTokens),
+						AudioTokens:     int64(resp.Usage.CompletionDetails.AudioTokens),
+					}
+				}
+				attrs.SetLLMTokenBreakdown(turnSpan, pd, cd, nil)
+			}
+		}
+
 		// Phase 3: Notify Monitor of token usage (non-blocking, runs in background)
 		if input.Monitor != nil {
 			go input.Monitor.ObserveTurnEnd(turnCtx, state.Messages, resp.Usage.PromptTokens)

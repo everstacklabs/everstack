@@ -137,7 +137,8 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	  AND LogAttributes['log_category'] = 'operational'
 	  AND (
 	    LogAttributes['event'] IN (
-	      'gateway.request.received', 'provider.request.issued', 'provider.response.received',
+	      'gateway.request.received', 'gateway.request.completed',
+	      'provider.request.issued', 'provider.response.received',
 	      'command.completed', 'provider.error', 'gateway.error',
 	      'function.execution.started', 'function.execution.completed', 'function.execution.error'
 	    )
@@ -145,8 +146,11 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	  )
 	GROUP BY correlation_id
 	HAVING (
-	    -- Terminal events — always show.
-	    argMax(LogAttributes['event'], Timestamp) IN ('provider.response.received', 'command.completed', 'provider.error', 'gateway.error')
+	    -- Terminal events — always show. gateway.request.completed is
+	    -- the guaranteed end-of-request emitter (see chat.go defer);
+	    -- it resolves PENDING rows even when the provider hung mid-stream
+	    -- or never emitted provider.response.received.
+	    argMax(LogAttributes['event'], Timestamp) IN ('gateway.request.completed', 'provider.response.received', 'command.completed', 'provider.error', 'gateway.error')
 	    OR argMax(SeverityText, Timestamp) IN ('ERROR', 'FATAL')
 	    -- In-flight requests within the last 5 minutes. Window was 60s
 	    -- which dropped any request that hung (long provider call, broken

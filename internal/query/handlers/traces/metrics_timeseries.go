@@ -71,6 +71,10 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 		valueExpr = "sum(total_input_tokens) * 1.0"
 	case "output_tokens":
 		valueExpr = "sum(total_output_tokens) * 1.0"
+	case "agent_turn_count":
+		valueExpr = "sum(agent_turn_count) * 1.0"
+	case "avg_agent_turn_ms":
+		valueExpr = "if(sum(agent_turn_count) > 0, sum(sum_agent_turn_duration_ns) * 1.0 / sum(agent_turn_count) / 1e6, 0.0)"
 	default:
 		valueExpr = "sum(request_count) * 1.0"
 	}

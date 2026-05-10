@@ -134,6 +134,16 @@ func (e *Evaluator) queryMetric(ctx context.Context, rule *AlertRuleRecord) (flo
 		return 0, fmt.Errorf("clickhouse connection not available")
 	}
 
+	// Fail closed on missing tenant. Each downstream query path gated
+	// the WHERE clause on `rule.TenantID != ""`, which silently dropped
+	// the tenant filter when empty — the rule then evaluated against
+	// every tenant's traffic and could fire on someone else's data.
+	// AlertRuleRecord.TenantID is required by the schema; if it's empty
+	// here, the rule was created malformed and we refuse to evaluate it.
+	if strings.TrimSpace(rule.TenantID) == "" {
+		return 0, fmt.Errorf("alert rule %s has empty tenant_id; refusing to evaluate cross-tenant", rule.ID)
+	}
+
 	// Route score-based metrics to otel_trace_scores table
 	if strings.HasPrefix(rule.Metric, "score.") {
 		return e.queryScoreMetric(ctx, rule)
@@ -154,14 +164,10 @@ func (e *Evaluator) queryTraceMetric(ctx context.Context, rule *AlertRuleRecord)
 	now := time.Now()
 	start := now.Add(-window)
 
-	whereConditions := []string{"period >= toStartOfHour(?)", "period <= ?"}
-	args := []interface{}{start, now}
-
-	// Add tenant filter
-	if rule.TenantID != "" {
-		whereConditions = append(whereConditions, "tenant_id = ?")
-		args = append(args, rule.TenantID)
-	}
+	// queryMetric guarantees non-empty tenant; bake it into the
+	// initial conditions unconditionally so it can never be dropped.
+	whereConditions := []string{"period >= toStartOfHour(?)", "period <= ?", "tenant_id = ?"}
+	args := []interface{}{start, now, rule.TenantID}
 
 	// Apply dimension filters from JSONB (model, provider, environment, etc.)
 	if len(rule.Filters) > 0 {
@@ -256,14 +262,10 @@ func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord)
 	now := time.Now()
 	start := now.Add(-window)
 
-	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "Name = ?", "Source = 'EVAL'"}
-	args := []interface{}{start, now, scoreName}
-
-	// Tenant filter uses Environment field (set by recorder)
-	if rule.TenantID != "" {
-		whereConditions = append(whereConditions, "Environment = ?")
-		args = append(args, rule.TenantID)
-	}
+	// queryMetric guarantees non-empty tenant. Tenant lives in the
+	// Environment column for otel_trace_scores (set by the recorder).
+	whereConditions := []string{"Timestamp >= ?", "Timestamp <= ?", "Name = ?", "Source = 'EVAL'", "Environment = ?"}
+	args := []interface{}{start, now, scoreName, rule.TenantID}
 
 	where := ""
 	for i, cond := range whereConditions {
@@ -347,16 +349,20 @@ func (e *Evaluator) queryTraceMetricRaw(ctx context.Context, rule *AlertRuleReco
 	now := time.Now()
 	start := now.Add(-window)
 
+	// queryMetric guarantees non-empty tenant; bake it into the
+	// initial conditions unconditionally.
+	//
+	// Latency/percentile alerts are user-facing — narrow the source set
+	// to chat-completion + embeddings so a long-running agent tool
+	// loop doesn't push p95 over a customer's threshold and trigger a
+	// false page. Agent-turn percentiles get their own metric path
+	// when we add it.
 	whereConditions := []string{
 		"Timestamp >= ?", "Timestamp <= ?",
-		"(SpanName IN ('gateway.chat.completion', 'gateway.embeddings') OR SpanName LIKE 'agent.turn.%')",
+		"SpanName IN ('gateway.chat.completion', 'gateway.embeddings')",
+		"SpanAttributes['tenant.id'] = ?",
 	}
-	args := []interface{}{start, now}
-
-	if rule.TenantID != "" {
-		whereConditions = append(whereConditions, "SpanAttributes['tenant.id'] = ?")
-		args = append(args, rule.TenantID)
-	}
+	args := []interface{}{start, now, rule.TenantID}
 
 	if len(rule.Filters) > 0 {
 		var filters map[string]interface{}

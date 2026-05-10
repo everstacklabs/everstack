@@ -21,6 +21,11 @@ message MetricsDashboard {
   int64 total_output_tokens = 7;
   int32 unique_models = 8;
   int32 unique_providers = 9;
+  // Agent-loop metrics, separated from gateway request_count /
+  // avg_latency_ms so a 30s tool loop doesn't skew the user-facing
+  // chat-completion latency. See migration metrics_split_kinds.
+  int64 total_agent_turns = 10;
+  double avg_agent_turn_ms = 11;
 }
 
 // MetricsFilter defines time range and dimension filters for metrics queries

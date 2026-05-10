@@ -68,6 +68,8 @@ func (s *Server) GetMetricsDashboard(
 			TotalOutputTokens: int64(dashboard.TotalOutputTokens),
 			UniqueModels:      int32(dashboard.UniqueModels),
 			UniqueProviders:   int32(dashboard.UniqueProviders),
+			TotalAgentTurns:   int64(dashboard.TotalAgentTurns),
+			AvgAgentTurnMs:    dashboard.AvgAgentTurnMs,
 		},
 	}), nil
 }

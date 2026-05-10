@@ -9,6 +9,10 @@ function isProviderSpan(span: Span): boolean {
   )
 }
 
+function isAgentTurnSpan(span: Span): boolean {
+  return span.spanName.startsWith('agent.turn.')
+}
+
 export interface TraceSummaryMetrics {
   inputTokens: number
   outputTokens: number
@@ -37,7 +41,16 @@ export function findPrimaryProviderSpan(spans: Span[]): Span | undefined {
   const providerSpans = spans.filter(isProviderSpan)
 
   if (providerSpans.length === 0) {
-    // Fallback to root span if no provider spans found
+    // Fallback: when no provider span exists (provider hang, sampler
+    // dropped it, tracing config missing), the agent turn span carries
+    // the same llm.response.* / llm.tokens.* / llm.cost.* attributes —
+    // see internal/agents/runtime/loop.go where they're mirrored.
+    const turnSpans = spans.filter(isAgentTurnSpan)
+    if (turnSpans.length > 0) {
+      return turnSpans[turnSpans.length - 1]
+    }
+
+    // Otherwise fall back to root span
     return spans.find(
       (s) => !s.parentSpanId || !spans.find((p) => p.spanId === s.parentSpanId),
     )
@@ -67,7 +80,16 @@ export function aggregateTraceMetrics(spans: Span[]): TraceSummaryMetrics {
   let totalCost = 0
   let maxEndTime = BigInt(0)
   let minStartTime = BigInt(Number.MAX_SAFE_INTEGER)
-  const tokenSpans = spans.filter(isProviderSpan)
+  // Prefer provider spans for token/cost aggregation. When none are
+  // present (provider hang, sampler drop, tracing config missing), fall
+  // back to agent turn spans which now mirror the same llm.tokens.* /
+  // llm.cost.* attributes (see loop.go). Never combine the two — agent
+  // turn spans are parents of provider spans and the values would
+  // double-count.
+  let tokenSpans = spans.filter(isProviderSpan)
+  if (tokenSpans.length === 0) {
+    tokenSpans = spans.filter(isAgentTurnSpan)
+  }
 
   for (const span of tokenSpans) {
     // Aggregate canonical provider token/cost metrics only.

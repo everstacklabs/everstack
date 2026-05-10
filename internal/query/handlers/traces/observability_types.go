@@ -4,15 +4,18 @@ import "time"
 
 // MetricsDashboardResult represents the aggregated KPIs for the dashboard
 type MetricsDashboardResult struct {
-	TotalRequests    uint64  `json:"total_requests"`
-	AvgLatencyMs     float64 `json:"avg_latency_ms"`
-	TotalCost        float64 `json:"total_cost"`
-	ErrorRate        float64 `json:"error_rate"`
-	TotalTokens      int64   `json:"total_tokens"`
-	TotalInputTokens int64   `json:"total_input_tokens"`
-	TotalOutputTokens int64  `json:"total_output_tokens"`
-	UniqueModels     uint64  `json:"unique_models"`
-	UniqueProviders  uint64  `json:"unique_providers"`
+	TotalRequests     uint64  `json:"total_requests"`
+	AvgLatencyMs      float64 `json:"avg_latency_ms"`
+	TotalCost         float64 `json:"total_cost"`
+	ErrorRate         float64 `json:"error_rate"`
+	TotalTokens       int64   `json:"total_tokens"`
+	TotalInputTokens  int64   `json:"total_input_tokens"`
+	TotalOutputTokens int64   `json:"total_output_tokens"`
+	UniqueModels      uint64  `json:"unique_models"`
+	UniqueProviders   uint64  `json:"unique_providers"`
+	// Agent loop counters split from gateway request counts.
+	TotalAgentTurns uint64  `json:"total_agent_turns"`
+	AvgAgentTurnMs  float64 `json:"avg_agent_turn_ms"`
 }
 
 // TimeSeriesBucketResult represents a single time-series data point

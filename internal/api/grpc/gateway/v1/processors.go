@@ -322,6 +322,20 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			len(fallbackSteps) > 0, // fallbackAvailable
 		)
 
+		// Stamp provider + resolved model on the outer gateway.chat.completion
+		// span as soon as resolution succeeds — before any provider call that
+		// might time out, hang, or error. The success paths below also set
+		// these (on the actual response model, which can differ from the
+		// resolved model on fallback) and will overwrite. Without setting
+		// here, error/timeout exits fall through to span.End() with no
+		// provider attribute, and trace_metrics_hourly groups those rows
+		// under provider='' — per-provider error rates undercount as a
+		// result.
+		span.SetAttributes(
+			attribute.String("provider", provider.Name()),
+			attribute.String("model.served", actualModel.ModelName),
+		)
+
 		resolveSpan.SetStatus(codes.Ok, "model resolved")
 		resolveSpan.End()
 	}

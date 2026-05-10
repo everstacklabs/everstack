@@ -31,6 +31,41 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 			status = 500
 		}
 		activity.TriggerGatewayResponse(ctx, "GatewayService", "ChatCompletion", status, time.Since(start))
+
+		// Emit a guaranteed terminal event for ListLogs so PENDING entries
+		// always resolve, even when the downstream provider hung mid-stream
+		// or never emitted provider.response.received. command.completed
+		// uses CategorySystem and is intentionally not forwarded to OTEL,
+		// so it can't be used as the terminal signal. We pick the event
+		// name based on outcome so mapEventToStatus resolves status
+		// correctly without depending on event ordering vs an upstream
+		// provider.error row.
+		event := logger.EventGatewayRequestCompleted
+		if retErr != nil {
+			event = logger.EventGatewayError
+		}
+		corrID := correlation.GetCorrelationID(ctx)
+		entry := logger.WithCategory(logger.CategoryOperational).
+			WithLogEvent(event).
+			SetFields(
+				"correlation_id", corrID,
+				"command_type", "ChatCompletion",
+				"procedure", "ChatCompletion",
+				"status_code", status,
+				"duration_ms", time.Since(start).Milliseconds(),
+			)
+		t := database.TenantSchemaFromContext(ctx)
+		if t == "" {
+			t = contextkeys.GetTenantID(ctx)
+		}
+		if t != "" {
+			entry = entry.SetFields("tenant_id", t)
+		}
+		if retErr != nil {
+			entry.WithError(retErr).Warn("ChatCompletion failed")
+		} else {
+			entry.Info("ChatCompletion completed")
+		}
 	}()
 
 	// Add correlation ID to response headers if present in context

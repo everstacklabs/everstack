@@ -78,7 +78,9 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 			if(total_requests > 0, total_errors / total_requests, 0) as error_rate,
 			total_in_tokens + total_out_tokens as total_tokens,
 			total_in_tokens,
-			total_out_tokens
+			total_out_tokens,
+			total_agent_turns,
+			if(total_agent_turns > 0, total_agent_turn_duration_ns / total_agent_turns / 1e6, 0) as avg_agent_turn_ms
 		FROM (
 			SELECT
 				sum(request_count) as total_requests,
@@ -86,7 +88,9 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 				sum(sum_duration_ns) as total_duration_ns,
 				sum(total_cost) as total_cost,
 				sum(total_input_tokens) as total_in_tokens,
-				sum(total_output_tokens) as total_out_tokens
+				sum(total_output_tokens) as total_out_tokens,
+				sum(agent_turn_count) as total_agent_turns,
+				sum(sum_agent_turn_duration_ns) as total_agent_turn_duration_ns
 			FROM trace_metrics_hourly
 			WHERE %s
 		)
@@ -110,6 +114,8 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 			&totalTokens,
 			&totalInTokens,
 			&totalOutTokens,
+			&result.TotalAgentTurns,
+			&result.AvgAgentTurnMs,
 		); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan metrics dashboard KPI row")
 			return nil, fmt.Errorf("failed to scan metrics dashboard: %w", err)

@@ -879,6 +879,19 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 		return errors.New("openai responses stream error: " + string(b))
 	}
 
+	// Bound the SSE read loop with an idle timeout. If no bytes arrive
+	// for streamIdleTimeout we close the body to unblock the blocking
+	// ReadString call and return an error. Without this, a hung
+	// /v1/responses connection prevents LoggingMiddleware from emitting
+	// provider.response.received and the tracing middleware's defer
+	// span.End() from firing — leaving dashboard rows stuck on PENDING
+	// and the provider span missing from traces.
+	const streamIdleTimeout = 60 * time.Second
+	idleTimer := time.AfterFunc(streamIdleTimeout, func() {
+		_ = resp.Body.Close()
+	})
+	defer idleTimer.Stop()
+
 	reader := bufio.NewReader(resp.Body)
 	var responseID string
 	var responseModel string
@@ -1350,6 +1363,11 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 
 	for {
 		line, err := reader.ReadString('\n')
+		// Reset idle deadline as soon as any data flows. Even SSE comment
+		// keepalives count as "still alive."
+		if len(line) > 0 {
+			idleTimer.Reset(streamIdleTimeout)
+		}
 		if len(line) > 0 {
 			s := strings.TrimRight(line, "\r\n")
 

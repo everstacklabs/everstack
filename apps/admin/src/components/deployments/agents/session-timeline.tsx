@@ -57,7 +57,10 @@ import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { ui } from '@everstack/ui'
 import { AgentMarkdown } from './agent-markdown'
 import { useAnimatedNumber } from '@/hooks/use-animated-number'
-import { useLiveTokenCount } from '@/hooks/use-live-token-count'
+import {
+  useLiveTokenCount,
+  useLatestPromptTokens,
+} from '@/hooks/use-live-token-count'
 import { Iconify } from '@everstack/ui/icons'
 import {
   extractMentionTokens,
@@ -807,6 +810,80 @@ function LiveTokenCounter({
   )
 }
 
+// Context-window utilization for persistent agents. Shows latest LLM
+// call's prompt tokens against the agent's max_context_tokens limit
+// (compaction kicks in at 80/85/95 — see compact/config.go). Tracks the
+// MOST RECENT prompt size, not a cumulative sum: each turn re-includes
+// the entire conversation, so the latest llm.end is what's actually in
+// the model's context window right now.
+function ContextWindowIndicator({
+  events,
+  orderedTurns,
+  maxContextTokens,
+}: {
+  events: AgentStreamEvent[]
+  orderedTurns: Array<{ promptTokens?: number | bigint }>
+  maxContextTokens: number
+}) {
+  const livePrompt = useLatestPromptTokens(events)
+
+  const latestPersisted = useMemo(() => {
+    for (let i = orderedTurns.length - 1; i >= 0; i--) {
+      const p = Number(orderedTurns[i]?.promptTokens ?? 0)
+      if (p > 0) return p
+    }
+    return 0
+  }, [orderedTurns])
+
+  const used = livePrompt > 0 ? livePrompt : latestPersisted
+  if (maxContextTokens <= 0) return null
+
+  const ratio = Math.max(0, Math.min(1, used / maxContextTokens))
+  const pct = ratio * 100
+
+  // 80% / 85% / 95% match the compactor tier thresholds. Reuse them
+  // here so the user sees the same colors that drive backend behavior.
+  const color =
+    ratio >= 0.95
+      ? { bar: 'bg-red-500', text: 'text-red-300', border: 'border-red-500/30' }
+      : ratio >= 0.85
+        ? { bar: 'bg-amber-500', text: 'text-amber-300', border: 'border-amber-500/30' }
+        : ratio >= 0.8
+          ? { bar: 'bg-yellow-500', text: 'text-yellow-300', border: 'border-yellow-500/30' }
+          : { bar: 'bg-emerald-500', text: 'text-white/60', border: 'border-brand-main-700/70' }
+
+  const usedLabel =
+    used >= 1000 ? `${(used / 1000).toFixed(1)}k` : String(used)
+  const maxLabel =
+    maxContextTokens >= 1000
+      ? `${(maxContextTokens / 1000).toFixed(0)}k`
+      : String(maxContextTokens)
+
+  return (
+    <div
+      className={`inline-flex items-center gap-2 h-7 rounded border ${color.border} bg-brand-main-900/55 px-2 text-[11px] ${color.text}`}
+      title={`${used.toLocaleString()} / ${maxContextTokens.toLocaleString()} tokens · ${pct.toFixed(0)}% of context window. Compaction triggers at 80% (background), 85% (aggressive), 95% (emergency).`}
+    >
+      <div className="flex flex-col gap-1 min-w-[88px]">
+        <div className="flex items-center justify-between gap-2 leading-none">
+          <span className="font-mono tabular-nums">
+            {usedLabel} / {maxLabel}
+          </span>
+          <span className="font-mono tabular-nums opacity-70">
+            {pct.toFixed(0)}%
+          </span>
+        </div>
+        <div className="relative h-1 w-full overflow-hidden rounded-full bg-brand-main-800">
+          <div
+            className={`absolute inset-y-0 left-0 ${color.bar} transition-[width] duration-300`}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function SessionTimeline({
   session,
   hideStatusBar,
@@ -1008,6 +1085,18 @@ export function SessionTimeline({
       localStorage.setItem(`chat:model:${session.id}`, newModel)
     }
   }, [session.id])
+
+  // Pull max_context_tokens off the agent config for the context indicator
+  // shown next to the model picker. Mirrors parseExistingMonitorConfig in
+  // agent-form.tsx — same default (128k) when the agent has no monitor
+  // block. agent.config is google.protobuf.Struct so values come through
+  // as plain JS objects.
+  const maxContextTokens = useMemo(() => {
+    const cfg = agent?.config as Record<string, any> | undefined
+    const mon = cfg?.monitor as Record<string, any> | undefined
+    const v = mon?.max_context_tokens
+    return typeof v === 'number' && v > 0 ? v : 128000
+  }, [agent])
   const [repoInput, setRepoInput] = useState('')
   const [branchInput, setBranchInput] = useState('')
   const [contextEditorOpen, setContextEditorOpen] = useState(false)
@@ -4198,6 +4287,11 @@ export function SessionTimeline({
                           for newline
                         </span>
                       )}
+                      <ContextWindowIndicator
+                        events={events}
+                        orderedTurns={orderedTurns}
+                        maxContextTokens={maxContextTokens}
+                      />
                       <ModelPicker
                         value={composerModel}
                         onChange={handleModelChange}

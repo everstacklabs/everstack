@@ -23,6 +23,8 @@ import {
   TrendingUp,
   Zap,
   Coins,
+  Repeat,
+  Timer,
 } from 'lucide-react'
 import dayjs from 'dayjs'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
@@ -874,6 +876,18 @@ function OverviewTab({
           value={String(dashboard?.uniqueProviders ?? 0)}
           isLoading={isLoading}
         />
+        <MetricCard
+          icon={<Repeat className="h-4 w-4" />}
+          label="Agent Turns"
+          value={formatNumber(Number(dashboard?.totalAgentTurns ?? 0))}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Timer className="h-4 w-4" />}
+          label="Avg Turn Latency"
+          value={formatLatency(dashboard?.avgAgentTurnMs ?? 0)}
+          isLoading={isLoading}
+        />
       </div>
 
       <Card className="border-brand-main-600 bg-brand-main-900/50">
@@ -1230,7 +1244,7 @@ function PerformanceTab({
 
   return (
     <div className="p-3 space-y-3">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2">
         <MetricCard
           icon={<Clock className="h-4 w-4" />}
           label="Avg Latency"
@@ -1247,6 +1261,18 @@ function PerformanceTab({
           icon={<AlertTriangle className="h-4 w-4" />}
           label="Max Latency"
           value={formatLatency(maxLatency)}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Repeat className="h-4 w-4" />}
+          label="Agent Turns"
+          value={formatNumber(Number(dashboard?.totalAgentTurns ?? 0))}
+          isLoading={isLoading}
+        />
+        <MetricCard
+          icon={<Timer className="h-4 w-4" />}
+          label="Avg Turn Latency"
+          value={formatLatency(dashboard?.avgAgentTurnMs ?? 0)}
           isLoading={isLoading}
         />
       </div>

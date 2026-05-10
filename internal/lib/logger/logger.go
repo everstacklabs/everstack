@@ -18,6 +18,7 @@ const (
 const (
 	EventGatewayRequestReceived   = "gateway.request.received"
 	EventGatewayRequestCompleted  = "gateway.request.completed"
+	EventGatewayError             = "gateway.error"
 	EventProviderRequestIssued    = "provider.request.issued"
 	EventProviderResponseReceived = "provider.response.received"
 	EventProviderError            = "provider.error"
