@@ -218,8 +218,30 @@ func (s *PostgresStore) ListInvocations(ctx context.Context, deploymentID string
 		return nil, 0, fmt.Errorf("count invocations: %w", err)
 	}
 
+	// Explicit column list with COALESCE for nullable text/int columns —
+	// SELECT * blew up scanning NULL into the struct's non-pointer string/int
+	// fields (output_preview, error_message, duration_ms are nullable in the
+	// migration but the struct uses plain string/int). The error then bubbles
+	// out of the gRPC handler and the UI renders "No invocations yet" — same
+	// branch as a genuinely empty result.
 	var invocations []*Invocation
-	q := `SELECT * FROM agent_deployment_invocations WHERE deployment_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`
+	q := `
+		SELECT
+			id, tenant_id, deployment_id, session_id, key_id, status,
+			COALESCE(input_preview, '')   AS input_preview,
+			COALESCE(output_preview, '')  AS output_preview,
+			COALESCE(turns, 0)            AS turns,
+			COALESCE(prompt_tokens, 0)    AS prompt_tokens,
+			COALESCE(completion_tokens, 0) AS completion_tokens,
+			COALESCE(duration_ms, 0)      AS duration_ms,
+			COALESCE(error_message, '')   AS error_message,
+			COALESCE(client_ip, '')       AS client_ip,
+			COALESCE(user_agent, '')      AS user_agent,
+			created_at, completed_at
+		FROM agent_deployment_invocations
+		WHERE deployment_id = $1
+		ORDER BY created_at DESC
+		LIMIT $2 OFFSET $3`
 	if err := s.db.SelectContext(ctx, &invocations, q, deploymentID, limit, offset); err != nil {
 		return nil, 0, fmt.Errorf("list invocations: %w", err)
 	}
