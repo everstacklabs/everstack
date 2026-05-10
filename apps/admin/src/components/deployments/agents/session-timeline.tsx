@@ -52,7 +52,7 @@ import {
   type ToolResultCacheEntry,
 } from '@/hooks/deployments/use-agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
-import { Button, TooltipProvider, toast } from '@everstack/ui/components'
+import { Button, Tooltip, TooltipProvider, toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { ui } from '@everstack/ui'
 import { AgentMarkdown } from './agent-markdown'
@@ -810,12 +810,16 @@ function LiveTokenCounter({
   )
 }
 
-// Context-window utilization for persistent agents. Shows latest LLM
-// call's prompt tokens against the agent's max_context_tokens limit
-// (compaction kicks in at 80/85/95 — see compact/config.go). Tracks the
-// MOST RECENT prompt size, not a cumulative sum: each turn re-includes
-// the entire conversation, so the latest llm.end is what's actually in
-// the model's context window right now.
+// Context-window utilization for persistent agents. Compact circular
+// ring beside the model picker; hover for the full breakdown.
+//
+// Tracks the LATEST llm.end's promptTokens, not a cumulative sum: each
+// turn re-includes the entire conversation, so what's actually in the
+// model's context window right now is the most recent prompt size.
+//
+// Colors at 80% / 85% / 95% match the backend compactor's tier
+// thresholds (see internal/lib/handlers/gateway/compact/config.go) so
+// the user sees the same signal that drives compaction.
 function ContextWindowIndicator({
   events,
   orderedTurns,
@@ -841,46 +845,144 @@ function ContextWindowIndicator({
   const ratio = Math.max(0, Math.min(1, used / maxContextTokens))
   const pct = ratio * 100
 
-  // 80% / 85% / 95% match the compactor tier thresholds. Reuse them
-  // here so the user sees the same colors that drive backend behavior.
-  const color =
+  const tier =
     ratio >= 0.95
-      ? { bar: 'bg-red-500', text: 'text-red-300', border: 'border-red-500/30' }
+      ? 'emergency'
       : ratio >= 0.85
-        ? { bar: 'bg-amber-500', text: 'text-amber-300', border: 'border-amber-500/30' }
+        ? 'aggressive'
         : ratio >= 0.8
-          ? { bar: 'bg-yellow-500', text: 'text-yellow-300', border: 'border-yellow-500/30' }
-          : { bar: 'bg-emerald-500', text: 'text-white/60', border: 'border-brand-main-700/70' }
+          ? 'background'
+          : 'ok'
 
-  const usedLabel =
-    used >= 1000 ? `${(used / 1000).toFixed(1)}k` : String(used)
-  const maxLabel =
-    maxContextTokens >= 1000
-      ? `${(maxContextTokens / 1000).toFixed(0)}k`
-      : String(maxContextTokens)
+  const ringStroke =
+    tier === 'emergency'
+      ? '#ef4444'
+      : tier === 'aggressive'
+        ? '#f59e0b'
+        : tier === 'background'
+          ? '#eab308'
+          : '#10b981'
+
+  const tierLabel =
+    tier === 'emergency'
+      ? 'Emergency · hard truncation imminent'
+      : tier === 'aggressive'
+        ? 'Aggressive · summarising 60% of history'
+        : tier === 'background'
+          ? 'Background · summarising 30% of history'
+          : 'Healthy · no compaction needed'
+
+  // 24px ring, stroke 3, radius 9 → circumference = 2π·9 ≈ 56.55
+  const SIZE = 24
+  const STROKE = 3
+  const R = (SIZE - STROKE) / 2
+  const C = 2 * Math.PI * R
+  const dash = C * ratio
+
+  const fmt = (n: number) =>
+    n >= 1_000_000
+      ? `${(n / 1_000_000).toFixed(1)}M`
+      : n >= 1000
+        ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k`
+        : String(n)
 
   return (
-    <div
-      className={`inline-flex items-center gap-2 h-7 rounded border ${color.border} bg-brand-main-900/55 px-2 text-[11px] ${color.text}`}
-      title={`${used.toLocaleString()} / ${maxContextTokens.toLocaleString()} tokens · ${pct.toFixed(0)}% of context window. Compaction triggers at 80% (background), 85% (aggressive), 95% (emergency).`}
+    <Tooltip
+      side="top"
+      delayDuration={150}
+      content={
+        <div className="w-72 p-3 text-xs text-white space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-medium">Context window</span>
+            <span className="font-mono tabular-nums" style={{ color: ringStroke }}>
+              {pct.toFixed(1)}%
+            </span>
+          </div>
+          <div className="space-y-1">
+            <div className="flex justify-between text-white/70">
+              <span>Used</span>
+              <span className="font-mono tabular-nums text-white">
+                {used.toLocaleString()} tokens
+              </span>
+            </div>
+            <div className="flex justify-between text-white/70">
+              <span>Limit</span>
+              <span className="font-mono tabular-nums text-white">
+                {maxContextTokens.toLocaleString()} tokens
+              </span>
+            </div>
+            <div className="flex justify-between text-white/70">
+              <span>Remaining</span>
+              <span className="font-mono tabular-nums text-white">
+                {Math.max(0, maxContextTokens - used).toLocaleString()} tokens
+              </span>
+            </div>
+          </div>
+          <div className="relative h-1 w-full overflow-hidden rounded-full bg-brand-main-800">
+            <div
+              className="absolute inset-y-0 left-0 transition-[width] duration-300"
+              style={{ width: `${pct}%`, backgroundColor: ringStroke }}
+            />
+            {/* Compaction tier markers */}
+            {[0.8, 0.85, 0.95].map((t) => (
+              <div
+                key={t}
+                className="absolute inset-y-0 w-px bg-white/30"
+                style={{ left: `${t * 100}%` }}
+              />
+            ))}
+          </div>
+          <div className="text-[10px] text-white/50">{tierLabel}</div>
+          <div className="border-t border-white/10 pt-2 text-[10px] text-white/40 leading-relaxed">
+            Compaction tiers: 80% background · 85% aggressive · 95% emergency.
+            Counts the most recent LLM call's prompt size, not cumulative
+            tokens.
+          </div>
+        </div>
+      }
     >
-      <div className="flex flex-col gap-1 min-w-[88px]">
-        <div className="flex items-center justify-between gap-2 leading-none">
-          <span className="font-mono tabular-nums">
-            {usedLabel} / {maxLabel}
-          </span>
-          <span className="font-mono tabular-nums opacity-70">
-            {pct.toFixed(0)}%
-          </span>
-        </div>
-        <div className="relative h-1 w-full overflow-hidden rounded-full bg-brand-main-800">
-          <div
-            className={`absolute inset-y-0 left-0 ${color.bar} transition-[width] duration-300`}
-            style={{ width: `${pct}%` }}
+      <button
+        type="button"
+        aria-label={`Context window ${pct.toFixed(0)}% used`}
+        className="relative inline-flex items-center justify-center h-7 w-7 shrink-0 rounded hover:bg-white/5 focus:outline-none focus:ring-1 focus:ring-white/20"
+      >
+        <svg
+          width={SIZE}
+          height={SIZE}
+          viewBox={`0 0 ${SIZE} ${SIZE}`}
+          className="-rotate-90"
+        >
+          <circle
+            cx={SIZE / 2}
+            cy={SIZE / 2}
+            r={R}
+            stroke="rgba(255,255,255,0.12)"
+            strokeWidth={STROKE}
+            fill="none"
           />
-        </div>
-      </div>
-    </div>
+          <circle
+            cx={SIZE / 2}
+            cy={SIZE / 2}
+            r={R}
+            stroke={ringStroke}
+            strokeWidth={STROKE}
+            fill="none"
+            strokeLinecap="round"
+            strokeDasharray={`${dash} ${C}`}
+            className="transition-[stroke-dasharray,stroke] duration-300"
+          />
+        </svg>
+        <span
+          className="absolute inset-0 flex items-center justify-center text-[8px] font-mono tabular-nums"
+          style={{ color: ringStroke }}
+        >
+          {pct >= 100 ? '!' : pct < 1 ? '·' : `${Math.round(pct)}`}
+        </span>
+        <span className="sr-only">
+          {fmt(used)} / {fmt(maxContextTokens)}
+        </span>
+      </button>
+    </Tooltip>
   )
 }
 
