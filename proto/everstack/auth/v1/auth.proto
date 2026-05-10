@@ -238,6 +238,7 @@ message RegisterResponse {
   bool success = 1;
   UserWithOrganizations user = 2;
   string session_token = 3;
+  bool requires_email_verification = 4;
 }
 
 // LoginRequest - Login with email and password
@@ -265,6 +266,7 @@ message RequestMagicLinkResponse {
 // VerifyMagicLinkRequest - Verify a magic link token
 message VerifyMagicLinkRequest {
   string token = 1;
+  string email = 2;
 }
 
 message VerifyMagicLinkResponse {

@@ -8,4 +8,8 @@ export { TimestampSchema, timestampDate, timestampFromDate, timestampFromMs, tim
 export type { Duration, Timestamp } from "@bufbuild/protobuf/wkt";
 export { createConnectTransport } from "@connectrpc/connect-web";
 export * as connectQuery from "@connectrpc/connect-query";
-export type { Client, Code, ConnectError } from "@connectrpc/connect";
+export type { Client } from "@connectrpc/connect";
+// Re-export Code (value enum) and ConnectError (value class) so consumers can
+// `instanceof ConnectError` and switch on `Code.X` without depending on
+// @connectrpc/connect directly.
+export { Code, ConnectError } from "@connectrpc/connect";
