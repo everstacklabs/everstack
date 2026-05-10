@@ -10,6 +10,7 @@ import {
   Download,
   MessageCircleQuestion,
   Clock,
+  Info,
 } from 'lucide-react'
 import type { AgentSessionTurn } from '@/server/agents'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
@@ -606,6 +607,56 @@ export function TurnCard({
                     </Tooltip>
                   </div>
                 )}
+                {turn.totalTokens > 0 && (
+                  <Tooltip
+                    side="top"
+                    delayDuration={150}
+                    content={
+                      <div className="w-60 p-3 text-xs text-white space-y-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="font-medium">Token usage</span>
+                          <span className="font-mono tabular-nums text-white/60">
+                            Turn {turn.turnNumber}
+                          </span>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-white/70">
+                            <span>Prompt</span>
+                            <span className="font-mono tabular-nums text-white">
+                              {turn.promptTokens.toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="flex justify-between text-white/70">
+                            <span>Completion</span>
+                            <span className="font-mono tabular-nums text-white">
+                              {turn.completionTokens.toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="flex justify-between border-t border-white/10 pt-1 text-white/70">
+                            <span>Total</span>
+                            <span className="font-mono tabular-nums text-white">
+                              {turn.totalTokens.toLocaleString()}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="border-t border-white/10 pt-2 text-[10px] text-white/40 leading-relaxed">
+                          Prompt tokens include the full conversation history
+                          sent to the model on this turn, so they grow with
+                          each turn. The context window indicator shows the
+                          most recent prompt size only.
+                        </div>
+                      </div>
+                    }
+                  >
+                    <button
+                      type="button"
+                      className="inline-flex items-center justify-center w-6 h-6 rounded text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 transition-colors"
+                      aria-label="Token usage breakdown"
+                    >
+                      <Info className="w-3 h-3" />
+                    </button>
+                  </Tooltip>
+                )}
               </div>
             )}
           </div>
@@ -688,12 +739,6 @@ export function TurnCard({
           <>
             <span className="text-white/10">·</span>
             <span>{model}</span>
-          </>
-        )}
-        {turn.totalTokens > 0 && (
-          <>
-            <span className="text-white/10">·</span>
-            <span>{turn.totalTokens.toLocaleString()} tokens</span>
           </>
         )}
         {latencyMs > 0 && (

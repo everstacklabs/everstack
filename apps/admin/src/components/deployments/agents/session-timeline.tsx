@@ -861,7 +861,7 @@ function ContextWindowIndicator({
         ? '#f59e0b'
         : tier === 'background'
           ? '#eab308'
-          : '#10b981'
+          : 'var(--color-brand-secondary-400)'
 
   const tierLabel =
     tier === 'emergency'
