@@ -91,7 +91,18 @@ export const Route = createFileRoute('/gateway/config')({
 // Sections that have a dedicated nav surface elsewhere or are not yet
 // configurable from this page. Filtered out of the tab list below.
 // MCP gateway is managed under its own /mcp section in the sidebar.
-const HIDDEN_SECTIONS = new Set<ConfigSectionName>(['mcp_gateway'])
+const HIDDEN_SECTIONS_BASE = new Set<ConfigSectionName>(['mcp_gateway'])
+
+// Sections that have no effect for managed-cloud tenants and would only
+// mislead them. Sandbox backend is picked once at gateway pod boot from
+// EVS_SANDBOX_BACKEND (set in our helm values to firecracker-agent for
+// every cloud pod) — there is no per-tenant override path. Showing the
+// tab lets a tenant click around resource limits and ports that nothing
+// reads, then hit Save and assume it took effect.
+const HIDDEN_SECTIONS_CLOUD = new Set<ConfigSectionName>([
+  ...HIDDEN_SECTIONS_BASE,
+  'sandbox',
+])
 
 const SECTION_ICONS: Record<ConfigSectionName, string> = {
   rate_limit: 'mdi:speedometer',
@@ -394,5 +405,19 @@ function GatewayConfigPage() {
   const sectionStates = useSectionStates()
   const { data: authMode } = useAuthMode()
   const isSelfHosted = authMode?.mode === 'self_hosted'
+  const hiddenSections = isSelfHosted ? HIDDEN_SECTIONS_BASE : HIDDEN_SECTIONS_CLOUD
+
+  // Bookmarked/external links to a now-hidden tab (e.g. ?tab=sandbox in
+  // cloud) would render a blank pane because TabsContent filters out the
+  // section. Redirect once on mount to the default tab.
+  useEffect(() => {
+    if (hiddenSections.has(tab)) {
+      navigate({
+        search: (prev) => ({ ...prev, tab: 'rate_limit' as ConfigSectionName }),
+        replace: true,
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, hiddenSections])
 
 }
