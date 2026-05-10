@@ -18,6 +18,7 @@ const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
 const CREATE_TABS = [
   'basics',
   'tools',
+  'mcp',
   'behavior',
   'sandbox',
   'memory',
