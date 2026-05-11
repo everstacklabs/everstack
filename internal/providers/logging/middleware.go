@@ -595,6 +595,17 @@ func summarizeEmbedding(embedding []float64) embeddingSummary {
 // whose latest turn was actually "hi" — the chat client sends the
 // full transcript every turn, so req.Messages contains every prior
 // user message; the right "input" for tracing is the most recent.
+//
+// No truncation: per the no-truncation retention policy
+// (docs/telemetry/RETENTION_POLICY.md) we store the full input
+// payload. A previous version capped at 500 chars + "…" which made
+// non-trivial prompts useless in the logs sheet. Per-tier IO caps
+// land at the ingest layer when we wire the retention policy
+// enforcement — not here.
+//
+// We do keep a very high safety belt at 100 KiB to avoid pathological
+// inputs (binary blobs accidentally pasted into a message). 100 KiB
+// is roughly 25 KB of text, well above any real chat prompt.
 func extractUserInput(req gw.ChatCompletionRequest) string {
 	var userInput string
 
@@ -603,19 +614,24 @@ func extractUserInput(req gw.ChatCompletionRequest) string {
 		if msg.Role != gw.RoleUser || len(msg.Content) == 0 {
 			continue
 		}
+		// Concatenate every text part on the message so multi-part
+		// content (e.g. text + image parts where the text holds the
+		// prompt) doesn't get clipped to just the first part.
+		var parts []string
 		for _, content := range msg.Content {
 			if content.Type == "text" && content.Text != nil && *content.Text != "" {
-				userInput = *content.Text
-				break
+				parts = append(parts, *content.Text)
 			}
 		}
-		if userInput != "" {
+		if len(parts) > 0 {
+			userInput = strings.Join(parts, "\n")
 			break
 		}
 	}
 
-	if len(userInput) > 500 {
-		userInput = userInput[:500] + "..."
+	const safetyBeltBytes = 100 * 1024
+	if len(userInput) > safetyBeltBytes {
+		userInput = userInput[:safetyBeltBytes] + "… [truncated by safety belt]"
 	}
 	return userInput
 }

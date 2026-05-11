@@ -106,6 +106,16 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		argMax(LogAttributes['payload'], Timestamp) as payload,
 		argMin(LogAttributes['payload'], Timestamp) as first_payload,
 		anyIf(LogAttributes['payload'], LogAttributes['event'] = 'provider.request.issued') as provider_request_payload,
+		-- Response payload lives on provider.response.received. The
+		-- terminal gateway.request.completed event emits no payload at all,
+		-- so pulling response from argMax(payload, Timestamp) got an
+		-- empty payload on every successful chat completion (the log
+		-- sheet stayed blank or fell back to error text). Surface it
+		-- explicitly and pair with provider.error / command.completed
+		-- for fallback paths.
+		anyIf(LogAttributes['payload'], LogAttributes['event'] = 'provider.response.received') as provider_response_payload,
+		anyIf(LogAttributes['payload'], LogAttributes['event'] = 'provider.error') as provider_error_payload,
+		anyIf(LogAttributes['payload'], LogAttributes['event'] = 'command.completed') as command_completed_payload,
 		-- Extract stream flag: check if any log in the group has stream='true'
 		countIf(LogAttributes['stream'] = 'true') > 0 as stream,
 		any(TraceId) as trace_id,
@@ -219,6 +229,7 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	for rows.Next() {
 		var log query.RequestLogReadModel
 		var payload, firstPayload, providerRequestPayload string
+		var providerResponsePayload, providerErrorPayload, commandCompletedPayload string
 		var streamInt uint8            // ClickHouse returns 0 or 1 as UInt8
 		var fallbackInt uint8          // ClickHouse returns 0 or 1 as UInt8
 		var attemptedModelsJSON string // ClickHouse array as JSON string
@@ -243,6 +254,9 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 			&payload,
 			&firstPayload,
 			&providerRequestPayload,
+			&providerResponsePayload,
+			&providerErrorPayload,
+			&commandCompletedPayload,
 			&streamInt,
 			&log.TraceID,
 			&log.SpanID,
@@ -376,6 +390,51 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 							// Fallback to gateway.request.input
 							inputText = input
 						}
+					}
+				}
+			}
+		}
+
+		// PRIMARY response source: provider.response.received payload.
+		// argMax(payload, Timestamp) gets the terminal event's payload,
+		// which is gateway.request.completed — and that event emits no
+		// payload, so the legacy read-path stayed blank for successful
+		// calls. Pull from dedicated event payloads in priority order:
+		// success → command summary → provider error → first-payload
+		// fallback.
+		extractResponseText := func(raw string) string {
+			if raw == "" {
+				return ""
+			}
+			var d map[string]interface{}
+			if err := json.Unmarshal([]byte(raw), &d); err != nil {
+				return ""
+			}
+			respRaw, ok := d["response"].(map[string]interface{})
+			if !ok {
+				return ""
+			}
+			if s, ok := respRaw["response_text"].(string); ok && s != "" {
+				return s
+			}
+			if s, ok := respRaw["chatbot_output"].(string); ok && s != "" {
+				return s
+			}
+			return ""
+		}
+		if v := extractResponseText(providerResponsePayload); v != "" {
+			responseText = v
+		} else if v := extractResponseText(commandCompletedPayload); v != "" {
+			responseText = v
+		}
+		// Provider error: surface partial_response_on_error when present;
+		// otherwise the error message itself populates responseText below.
+		if responseText == "" && providerErrorPayload != "" {
+			var ed map[string]interface{}
+			if err := json.Unmarshal([]byte(providerErrorPayload), &ed); err == nil {
+				if sm, ok := ed["streaming_metrics"].(map[string]interface{}); ok {
+					if pr, ok := sm["partial_response_on_error"].(string); ok && pr != "" {
+						responseText = pr
 					}
 				}
 			}
