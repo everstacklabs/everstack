@@ -10,12 +10,32 @@ interface LiveTokenCount {
 const ZERO_TOKENS: LiveTokenCount = { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
 
 /**
- * Returns the most-recent llm.end event's promptTokens — i.e. the size
- * of the conversation context at the latest LLM call. This is what to
- * compare against max_context_tokens to render a "context used" gauge.
+ * Returns the most recent llm.end event's promptTokens.
  *
- * Cumulative sums (see useLiveTokenCount) are wrong for that purpose
- * because each turn's prompt re-includes the entire history.
+ * This is the total input-token count the provider billed for the
+ * latest LLM call — i.e. the size of everything the model received
+ * as input on that request. Depending on provider/model that input
+ * may include:
+ *   - system / developer / instruction messages
+ *   - tool and function schemas
+ *   - prior user / assistant turns and tool results
+ *   - retrieved context (RAG snippets, attached files)
+ *   - cached prompt prefixes (still in the context window even when
+ *     billed at the cache-hit rate)
+ *   - any provider-specific request overhead that counts toward usage
+ *
+ * Note: providers differ on whether "input_tokens" / "prompt_tokens"
+ * includes the cached portion. OpenAI's prompt_tokens is the total
+ * (cached + fresh); Anthropic's input_tokens is fresh-only and the
+ * cached portion is in cache_read_input_tokens / cache_creation_input_tokens.
+ * The Anthropic adapter (see internal/providers/anthropic/client.go)
+ * normalises to the OpenAI convention so this value is the true
+ * total-input size across providers.
+ *
+ * Compare against max_context_tokens to render a "context used" gauge.
+ * Don't use cumulative sums of per-turn promptTokens for that purpose:
+ * each turn's prompt re-includes the prior conversation, so summing
+ * over-counts the actual context-window occupancy.
  *
  * Returns 0 if no llm.end event has fired yet.
  */

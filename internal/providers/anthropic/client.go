@@ -441,18 +441,30 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		Message:      gw.Message{Role: gw.RoleAssistant, Content: parts, ToolCalls: toolCalls},
 		FinishReason: finishReason,
 	}
+	// Anthropic's `input_tokens` field counts ONLY fresh, non-cached input
+	// for this call. The cached portion lands in `cache_read_input_tokens`
+	// + `cache_creation_input_tokens` but those tokens are still part of
+	// the prompt sent to the model and still consume context-window space.
+	//
+	// OpenAI's convention (which the gw.Usage struct follows) is that
+	// `prompt_tokens` is the TOTAL input — cached + fresh — with the
+	// cached subset reported separately under prompt_tokens_details.
+	// Normalise Anthropic to that shape so context-window gauges and
+	// cross-provider rollups match reality. Without this, sessions with
+	// cache_control: ephemeral (the default agent path) under-report
+	// prompt size by the cached portion, which can be most of the prompt.
+	cachedTokens := out.Usage.CacheReadInputTokens + out.Usage.CacheCreationInputTokens
+	totalInput := out.Usage.InputTokens + cachedTokens
 	usage := gw.Usage{
-		PromptTokens:     out.Usage.InputTokens,
+		PromptTokens:     totalInput,
 		CompletionTokens: out.Usage.OutputTokens,
-		TotalTokens:      out.Usage.InputTokens + out.Usage.OutputTokens,
+		TotalTokens:      totalInput + out.Usage.OutputTokens,
 	}
 
-	// Parse Anthropic's cache token details if available
-	cachedTokens := out.Usage.CacheReadInputTokens + out.Usage.CacheCreationInputTokens
 	if cachedTokens > 0 {
 		usage.PromptDetails = &gw.TokenDetails{
 			CachedTokens: cachedTokens,
-			TextTokens:   out.Usage.InputTokens - cachedTokens,
+			TextTokens:   out.Usage.InputTokens,
 		}
 	}
 
@@ -655,19 +667,24 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					return err
 				}
 
-				// Send a final chunk with usage data if available
+				// Send a final chunk with usage data if available.
+				// See the non-streaming branch above for why we add cached
+				// tokens into PromptTokens: Anthropic's input_tokens is the
+				// fresh-only count, but cached tokens still occupy the
+				// context window, so we normalise to OpenAI's "total input"
+				// semantic for cross-provider consistency.
 				if inputTokens > 0 || outputTokens > 0 {
-					usage := &gw.Usage{
-						PromptTokens:     inputTokens,
-						CompletionTokens: outputTokens,
-						TotalTokens:      inputTokens + outputTokens,
-					}
-					// Add cache token details if available
 					cachedTokens := cacheReadInputTokens + cacheCreationInputTokens
+					totalInput := inputTokens + cachedTokens
+					usage := &gw.Usage{
+						PromptTokens:     totalInput,
+						CompletionTokens: outputTokens,
+						TotalTokens:      totalInput + outputTokens,
+					}
 					if cachedTokens > 0 {
 						usage.PromptDetails = &gw.TokenDetails{
 							CachedTokens: cachedTokens,
-							TextTokens:   inputTokens - cachedTokens,
+							TextTokens:   inputTokens,
 						}
 					}
 					finalChunk := gw.ChatResponseChunk{
