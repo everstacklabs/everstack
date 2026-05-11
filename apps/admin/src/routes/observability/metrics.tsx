@@ -91,7 +91,11 @@ function formatCost(n: number): string {
   return `$${n.toFixed(2)}`
 }
 
-function formatLatency(ms: number): string {
+function formatLatency(ms: number | null | undefined): string {
+  // Defensive guard: a NaN/Infinity backend value (e.g. quantile() on an
+  // empty tenant window) would otherwise render "NaNms". Belt to the
+  // server-side ifNotFinite suspenders.
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—'
   if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
   return `${ms.toFixed(0)}ms`
 }

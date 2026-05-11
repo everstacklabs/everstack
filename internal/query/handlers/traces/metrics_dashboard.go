@@ -182,9 +182,13 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 	percentileWhere := joinConditions(percentileConditions)
 	percentileSQL := fmt.Sprintf(`
 		SELECT
-			quantile(0.50)(Duration) / 1e6 as p50_ms,
-			quantile(0.95)(Duration) / 1e6 as p95_ms,
-			quantile(0.99)(Duration) / 1e6 as p99_ms
+			-- ifNotFinite collapses NaN/Inf (which quantile() returns when
+			-- the window has zero matching rows) to 0. Without this, the
+			-- frontend renders "NaNms" on empty / new tenants. Mirrors the
+			-- pattern in outcome_dashboard.go.
+			ifNotFinite(quantile(0.50)(Duration) / 1e6, 0) as p50_ms,
+			ifNotFinite(quantile(0.95)(Duration) / 1e6, 0) as p95_ms,
+			ifNotFinite(quantile(0.99)(Duration) / 1e6, 0) as p99_ms
 		FROM otel_traces
 		WHERE %s
 	`, percentileWhere)
