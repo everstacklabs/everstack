@@ -28,9 +28,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -64,6 +67,8 @@ func main() {
 	switch os.Args[1] {
 	case "run":
 		os.Exit(runCmd(os.Args[2:]))
+	case "simulate":
+		os.Exit(simulateCmd(os.Args[2:]))
 	case "version", "-v", "--version":
 		fmt.Println("everstack-eval dev")
 		os.Exit(exitOK)
@@ -78,12 +83,13 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `everstack-eval — CI/CD score gating CLI
+	fmt.Fprintln(os.Stderr, `everstack-eval — CI/CD eval CLI
 
 Subcommands:
-  run    Trigger an eval run and gate on the result
+  run         Trigger an eval run and gate on the result
+  simulate    Run a multi-turn agent simulation against a target model
 
-Run "everstack-eval run --help" for run-specific flags.
+Run "everstack-eval <subcommand> --help" for flags.
 
 Environment:
   EVERSTACK_API_KEY    API key (alternative to --api-key)
@@ -352,6 +358,158 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// simulateCmd drives a multi-turn agent simulation against a target model.
+//
+// Persona model + target model both talk through the configured base URL
+// (default: production gateway). Auth comes from --api-key. Each turn lands
+// in /observability/traces with the scenario id stamped as metadata.
+func simulateCmd(args []string) int {
+	fs := flag.NewFlagSet("simulate", flag.ContinueOnError)
+	persona := fs.String("persona", "", "Persona prompt for the simulated user (required)")
+	initial := fs.String("initial", "", "Optional pre-seeded first message from the persona")
+	target := fs.String("target", "", "Target chat model the persona talks to, e.g. @openai/gpt-4o-mini (required)")
+	personaModel := fs.String("persona-model", "", "Model used to act as the persona (defaults to --target)")
+	maxTurns := fs.Int("max-turns", 5, "Maximum back-and-forth turns")
+	scenarioID := fs.String("id", "", "Scenario id (auto-generated if empty)")
+	apiKey := fs.String("api-key", os.Getenv("EVERSTACK_API_KEY"), "API key")
+	baseURL := fs.String("base-url", envOr("EVERSTACK_BASE_URL", "https://api.everstack.ai"), "Base URL of the gateway")
+	timeout := fs.Duration("timeout", 5*time.Minute, "Max wall-clock for the whole simulation")
+	quiet := fs.Bool("quiet", false, "Suppress per-turn streaming output")
+	if err := fs.Parse(args); err != nil {
+		return exitUsageOrServer
+	}
+	if *persona == "" || *target == "" || *apiKey == "" {
+		fs.Usage()
+		fmt.Fprintln(os.Stderr, "\n--persona, --target, --api-key (or EVERSTACK_API_KEY) are required.")
+		return exitUsageOrServer
+	}
+	if *personaModel == "" {
+		*personaModel = *target
+	}
+	if *scenarioID == "" {
+		*scenarioID = fmt.Sprintf("sim-%d", time.Now().UnixNano())
+	}
+
+	logf := func(format string, a ...interface{}) {
+		if !*quiet {
+			fmt.Fprintf(os.Stderr, format+"\n", a...)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+
+	personaSystem := *persona + "\n\nReply only as the user. When the conversation has reached a natural end, output [END] alone on a line."
+	personaHistory := []chatMsg{{Role: "system", Content: personaSystem}}
+	targetHistory := []chatMsg{}
+	nextPersonaText := *initial
+
+	logf("scenario %s · target %s · persona %s · max %d turns", *scenarioID, *target, *personaModel, *maxTurns)
+
+	for i := 0; i < *maxTurns; i++ {
+		// Persona turn
+		var personaText string
+		if nextPersonaText != "" {
+			personaText = nextPersonaText
+			nextPersonaText = ""
+		} else {
+			seed := "(start of conversation — initiate your role)"
+			for k := len(targetHistory) - 1; k >= 0; k-- {
+				if targetHistory[k].Role == "assistant" {
+					seed = targetHistory[k].Content
+					break
+				}
+			}
+			personaHistory = append(personaHistory, chatMsg{Role: "user", Content: seed})
+			out, err := cliChatCompletion(ctx, *baseURL, *apiKey, *personaModel, personaHistory, *scenarioID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "persona model failed: %v\n", err)
+				return exitUsageOrServer
+			}
+			personaText = out
+			personaHistory = append(personaHistory, chatMsg{Role: "assistant", Content: personaText})
+		}
+		logf("\nturn %d  USER: %s", i+1, truncate(personaText, 200))
+		if strings.Contains(strings.ToLower(personaText), "[end]") {
+			logf("(persona signalled [END])")
+			break
+		}
+
+		// Target turn
+		targetHistory = append(targetHistory, chatMsg{Role: "user", Content: personaText})
+		out, err := cliChatCompletion(ctx, *baseURL, *apiKey, *target, targetHistory, *scenarioID)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "target model failed: %v\n", err)
+			return exitUsageOrServer
+		}
+		targetHistory = append(targetHistory, chatMsg{Role: "assistant", Content: out})
+		logf("turn %d  AGENT: %s", i+1, truncate(out, 200))
+		if strings.Contains(strings.ToLower(out), "[end]") {
+			logf("(target signalled [END])")
+			break
+		}
+	}
+
+	logf("\nDone. Traces grouped under metadata.everstack.scenario_id=%s — view at %s/observability/traces?metadata=everstack.scenario_id=%s",
+		*scenarioID, *baseURL, *scenarioID)
+	return exitOK
+}
+
+type chatMsg struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+func cliChatCompletion(ctx context.Context, baseURL, apiKey, model string, messages []chatMsg, scenarioID string) (string, error) {
+	body, _ := json.Marshal(map[string]interface{}{
+		"model":    model,
+		"messages": messages,
+		"stream":   false,
+		"metadata": map[string]string{
+			"everstack.scenario_id": scenarioID,
+			"everstack.source":      "simulation",
+		},
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", apiKey)
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	rb, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("upstream %d: %s", resp.StatusCode, string(rb))
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal(rb, &m); err != nil {
+		return "", err
+	}
+	choices, _ := m["choices"].([]interface{})
+	if len(choices) == 0 {
+		return "", fmt.Errorf("empty choices")
+	}
+	first, _ := choices[0].(map[string]interface{})
+	msg, _ := first["message"].(map[string]interface{})
+	if msg == nil {
+		return "", fmt.Errorf("no message in choices")
+	}
+	s, _ := msg["content"].(string)
+	return s, nil
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
 }
 
 // headerRoundTripper injects auth headers on every outgoing request.

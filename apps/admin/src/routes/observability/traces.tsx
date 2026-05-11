@@ -32,8 +32,7 @@ const tracesSearchSchema = z.object({
     correlationId: z.string().optional(), // Filter by correlation_id
     panelCollapsed: z.string().optional(), // Left panel collapsed state
     treeExpanded: z.string().optional(), // Tree fully expanded state
-    timeline: z.string().optional(), // Show classic timeline view (legacy)
-    view: z.enum(['timeline', 'waterfall']).optional(), // Alternative right-panel view
+    timeline: z.string().optional(), // Show classic timeline (waterfall-style) view
     // Multi-dimension filters (P0.3)
     statusCode: z.string().optional(), // OK, ERROR
     userId: z.string().optional(),

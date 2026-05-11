@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Search } from 'lucide-react'
 import { TraceTreeView, type TraceTreeViewRef } from './trace-tree-view'
 import { TraceTimeline } from './trace-timeline'
-import { TraceWaterfall } from './trace-waterfall'
 import { TraceOverview } from './trace-overview'
 import { InputWithIcon } from '@everstack/ui/components'
 import { Route } from '@/routes/observability/traces'
@@ -37,9 +36,7 @@ export function TraceSheet({ trace }: TraceSheetProps) {
     const selectedSpanId = search.span as string | undefined
     const isCollapsed = search.panelCollapsed === 'true'
     const isAllExpanded = search.treeExpanded !== 'false' // Default to true
-    const view = (search.view as 'timeline' | 'waterfall' | undefined) ?? (search.timeline === 'true' ? 'timeline' : undefined)
-    const showTimeline = view === 'timeline'
-    const showWaterfall = view === 'waterfall'
+    const showTimeline = search.timeline === 'true'
     const { showMetadata, showDuration, setShowMetadata, setShowDuration } = useTracesStore()
     const leftPanelRef = useRef<HTMLDivElement | null>(null)
     const panelRef = useRef<ImperativePanelHandle>(null)
@@ -103,10 +100,10 @@ export function TraceSheet({ trace }: TraceSheetProps) {
 
     // Collapse left panel when timeline is shown
     useEffect(() => {
-        if ((showTimeline || showWaterfall) && panelRef.current) {
+        if (showTimeline && panelRef.current) {
             panelRef.current.collapse()
         }
-    }, [showTimeline, showWaterfall])
+    }, [showTimeline])
 
     return (
         <TooltipProvider>
@@ -214,8 +211,8 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                                                             navigate({
                                                                 search: (prev) => ({
                                                                     ...prev,
-                                                                    view: showTimeline ? undefined : 'timeline',
-                                                                    timeline: undefined,
+                                                                    timeline: showTimeline ? undefined : 'true',
+                                                                    view: undefined,
                                                                 }),
                                                                 replace: true,
                                                             })
@@ -224,27 +221,6 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                                                         <Iconify.Icon
                                                             icon='ic:round-view-timeline'
                                                             className={cn('w-6 h-6 transition-colors', showTimeline ? 'text-brand-secondary-400' : 'text-white/60')}
-                                                        />
-                                                    </Button>
-                                                </Tooltip>
-                                                <Tooltip content={showWaterfall ? "Hide Waterfall" : "Show Waterfall"}>
-                                                    <Button
-                                                        variant='ghost'
-                                                        size='icon'
-                                                        onClick={() => {
-                                                            navigate({
-                                                                search: (prev) => ({
-                                                                    ...prev,
-                                                                    view: showWaterfall ? undefined : 'waterfall',
-                                                                    timeline: undefined,
-                                                                }),
-                                                                replace: true,
-                                                            })
-                                                        }}
-                                                    >
-                                                        <Iconify.Icon
-                                                            icon='material-symbols:waterfall-chart-rounded'
-                                                            className={cn('w-6 h-6 transition-colors', showWaterfall ? 'text-brand-secondary-400' : 'text-white/60')}
                                                         />
                                                     </Button>
                                                 </Tooltip>
@@ -298,20 +274,6 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                         {showTimeline && (
                             <div className='px-2 overflow-auto'>
                                 <TraceTimeline traceId={trace.traceId} onSpanHover={setHoveredSpanId} selectedSpanId={selectedSpanId} />
-                            </div>
-                        )}
-                        {showWaterfall && (
-                            <div className='px-2 h-1/2 min-h-[280px] border-b border-brand-main-700 mb-2'>
-                                <TraceWaterfall
-                                    traceId={trace.traceId}
-                                    selectedSpanId={selectedSpanId}
-                                    onSelectSpan={(spanId) => {
-                                        navigate({
-                                            search: (prev) => ({ ...prev, span: spanId }),
-                                            replace: true,
-                                        })
-                                    }}
-                                />
                             </div>
                         )}
                         <TraceOverview trace={trace} selectedSpan={selectedSpan} allSpans={spans} />

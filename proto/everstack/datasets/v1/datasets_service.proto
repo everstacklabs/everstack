@@ -384,4 +384,34 @@ service EvalService {
     };
     option (google.api.http) = {delete: "/v1/eval-schedules/{id}"};
   }
+
+  // --- Sampling Eval Rules (online eval on production traces) ---
+
+  rpc CreateSamplingEvalRule(CreateSamplingEvalRuleRequest) returns (CreateSamplingEvalRuleResponse) {
+    option (google.api.http) = {post: "/v1/sampling-eval-rules" body: "*"};
+  }
+  rpc GetSamplingEvalRule(GetSamplingEvalRuleRequest) returns (GetSamplingEvalRuleResponse) {
+    option (google.api.http) = {get: "/v1/sampling-eval-rules/{id}"};
+  }
+  rpc ListSamplingEvalRules(ListSamplingEvalRulesRequest) returns (ListSamplingEvalRulesResponse) {
+    option (google.api.http) = {post: "/v1/sampling-eval-rules/list" body: "*"};
+  }
+  rpc UpdateSamplingEvalRule(UpdateSamplingEvalRuleRequest) returns (UpdateSamplingEvalRuleResponse) {
+    option (google.api.http) = {patch: "/v1/sampling-eval-rules/{id}" body: "*"};
+  }
+  rpc DeleteSamplingEvalRule(DeleteSamplingEvalRuleRequest) returns (DeleteSamplingEvalRuleResponse) {
+    option (google.api.http) = {delete: "/v1/sampling-eval-rules/{id}"};
+  }
+  rpc RunSamplingEvalRuleNow(RunSamplingEvalRuleNowRequest) returns (RunSamplingEvalRuleNowResponse) {
+    option (google.api.http) = {post: "/v1/sampling-eval-rules/{id}/run" body: "*"};
+  }
+
+  // --- AI-generated scorers ---
+
+  // GenerateScorer asks Claude to draft an LLM-judge prompt + rubric for
+  // the user's evaluation intent. Returns a draft scorer config the
+  // caller can edit and save via CreateScoreConfig.
+  rpc GenerateScorer(GenerateScorerRequest) returns (GenerateScorerResponse) {
+    option (google.api.http) = {post: "/v1/scorers/generate" body: "*"};
+  }
 }
