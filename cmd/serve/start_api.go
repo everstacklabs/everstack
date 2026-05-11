@@ -2227,6 +2227,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			tracesServer.SetScoreRecorder(scoreRecorder)
 			// Wire auto-scoring into agent turns
 			agentsServer.SetScoreRecorder(scoreRecorder)
+			// Wire the sampling-eval-rules runner so it can write to
+			// otel_trace_scores. Start the polling scheduler too —
+			// without it the rules sit dormant until manually triggered
+			// via RunSamplingEvalRuleNow.
+			if evalRunner != nil {
+				evalRunner.SetScoreRecorder(scoreRecorder)
+				evalrunner.StartSamplingScheduler(ctx, evalRunner)
+				logger.Info("sampling eval scheduler enabled (online eval on production traces)")
+			}
 			logger.Info("autoscorer: outcome scoring pipeline enabled for agent turns")
 		}
 	}
@@ -2266,6 +2275,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		"Evaluations",
 		enterprise.Edition(),
 	))
+	// Wire the sampling-rule runner so RunSamplingEvalRuleNow can
+	// actually execute. Without this the RPC returns Unavailable.
+	if evalRunner != nil {
+		evalServer.SetSamplingRunner(evalRunner)
+	}
 	if err := apis.RegisterService(ctx, evalServer); err != nil {
 		return nil, err
 	}

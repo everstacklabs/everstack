@@ -22,6 +22,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 )
 
 // RunnerOpts configures the eval runner with optional dependencies.
@@ -46,6 +47,7 @@ type Runner struct {
 	retriever      *EvalRetriever  // nil if no vector store
 	sandboxScorer  *SandboxScorer  // nil if no sandbox manager
 	regNotifier    RegressionNotifier // nil until set via SetRegressionNotifier
+	scoreRecorder  *scores.Recorder // nil until set via SetScoreRecorder (used by sampling runner)
 
 	mu      sync.Mutex
 	running map[string]struct{}

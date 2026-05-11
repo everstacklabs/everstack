@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	eval_runner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -36,6 +37,17 @@ type DatasetServer struct {
 type EvalServer struct {
 	ctx                 context.Context
 	serviceInterceptors []connect.Interceptor
+	// samplingRunner is optional; set via SetSamplingRunner from start_api
+	// once the eval_runner.Runner is constructed. Required for
+	// RunSamplingEvalRuleNow to actually execute (without it, the call
+	// returns a configuration error).
+	samplingRunner *eval_runner.Runner
+}
+
+// SetSamplingRunner wires the eval runner so RunSamplingEvalRuleNow can
+// execute. Called from start_api once the runner is built.
+func (s *EvalServer) SetSamplingRunner(r *eval_runner.Runner) {
+	s.samplingRunner = r
 }
 
 // DatasetGrpcServer wraps DatasetServer for classic gRPC

@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"connectrpc.com/connect"
 	eval_runner "github.com/everstacklabs/everstack/internal/services/eval_runner"
@@ -177,41 +178,38 @@ func (s *EvalServer) DeleteSamplingEvalRule(ctx context.Context, req *connect.Re
 	return connect.NewResponse(&datasetspb.DeleteSamplingEvalRuleResponse{Success: true}), nil
 }
 
-// RunSamplingEvalRuleNow is the manual trigger. Until the polling runner
-// lands, this is the only way to execute a rule — useful for one-off
-// scoring jobs and for testing rule predicates.
+// RunSamplingEvalRuleNow is the manual trigger — useful for one-off
+// scoring jobs and for testing rule predicates without waiting for the
+// polling scheduler tick.
 //
-// MVP scope: this records the run timestamp + trace count and returns
-// zeros for matched/sampled/scores. The actual sampling + scoring loop
-// lands in a follow-up where it integrates with the trace query path.
-// The endpoint exists today so the CLI / UI / tests can wire against it.
+// Delegates to the same eval_runner.Runner.ExecuteSamplingRule the
+// polling scheduler uses, so manual and automatic runs produce
+// identical output (same scorers, same sampling-hash decision, same
+// score-recorder path). Returns 503 if start_api hasn't wired the
+// runner (e.g. CE build without ClickHouse).
 func (s *EvalServer) RunSamplingEvalRuleNow(ctx context.Context, req *connect.Request[datasetspb.RunSamplingEvalRuleNowRequest]) (*connect.Response[datasetspb.RunSamplingEvalRuleNowResponse], error) {
-	sys, err := s.getSys(ctx)
-	if err != nil {
-		return nil, err
+	if s.samplingRunner == nil {
+		return nil, connect.NewError(connect.CodeUnavailable,
+			fmt.Errorf("sampling runner not configured — start_api must call SetSamplingRunner (likely missing ClickHouse connection)"))
 	}
+
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
 	ctx = ensureTenantSchema(ctx, tenantID)
-	db, err := getDBFromContext(ctx, sys)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+
+	summary, runErr := s.samplingRunner.ExecuteSamplingRule(ctx, tenantID, req.Msg.GetId())
+	if summary == nil {
+		summary = &eval_runner.SamplingRunSummary{}
+	}
+	if runErr != nil && summary.ErrorMessage == "" {
+		summary.ErrorMessage = runErr.Error()
 	}
 
-	rule, err := eval_runner.GetSamplingEvalRule(ctx, db, req.Msg.GetId(), tenantID)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, err)
-	}
-	_ = rule
-
-	// Stub run: record timestamp + zero counts. The actual sampling
-	// runner is a follow-up.
-	resp := &datasetspb.RunSamplingEvalRuleNowResponse{
-		TracesMatched: 0,
-		TracesSampled: 0,
-		ScoresRecorded: 0,
-		Error: "runner not yet wired — rule schema + endpoints land here; sampling loop is a follow-up",
-	}
-	return connect.NewResponse(resp), nil
+	return connect.NewResponse(&datasetspb.RunSamplingEvalRuleNowResponse{
+		TracesMatched:  int32(summary.TracesMatched),
+		TracesSampled:  int32(summary.TracesSampled),
+		ScoresRecorded: int32(summary.ScoresRecorded),
+		Error:          summary.ErrorMessage,
+	}), nil
 }
 
 func samplingRuleToProto(rec *eval_runner.SamplingEvalRuleRecord) *datasetspb.SamplingEvalRule {
