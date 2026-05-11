@@ -1,5 +1,5 @@
-import { useState, useCallback } from 'react'
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { useState, useCallback, useEffect, useRef } from 'react'
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import { Loader, Button } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { Clock, CheckCircle, SkipForward, ClipboardList } from 'lucide-react'
+import { Clock, CheckCircle, SkipForward, ClipboardList, ExternalLink, Timer, Keyboard } from 'lucide-react'
 
 const {
     Card,
@@ -89,6 +89,9 @@ function AnnotateTrooperPageContent() {
     const [scores, setScores] = useState<Record<string, number>>({})
     const [comment, setComment] = useState('')
     const [isSkipping, setIsSkipping] = useState(false)
+    const [timeOnItemMs, setTimeOnItemMs] = useState(0)
+    const itemStartedAtRef = useRef<number>(Date.now())
+    const commentRef = useRef<HTMLTextAreaElement | null>(null)
 
     // Fetch next item
     const { data: nextItemData, isLoading: loadingNext, refetch: refetchNext } = useQuery({
@@ -103,6 +106,23 @@ function AnnotateTrooperPageContent() {
     })
 
     const currentItem = (nextItemData as any)?.item
+
+    // Reset the time-on-item clock when a new item loads.
+    useEffect(() => {
+        if (currentItem?.id) {
+            itemStartedAtRef.current = Date.now()
+            setTimeOnItemMs(0)
+        }
+    }, [currentItem?.id])
+
+    // Wall-clock tick for the time-on-item indicator. Annotators care
+    // about "how long am I spending on this item" more than any absolute
+    // SLA — the number shows up in the metric strip.
+    useEffect(() => {
+        if (!currentItem) return
+        const id = setInterval(() => setTimeOnItemMs(Date.now() - itemStartedAtRef.current), 1000)
+        return () => clearInterval(id)
+    }, [currentItem])
 
     const handleScoreChange = useCallback((configId: string, value: number) => {
         setScores(prev => ({ ...prev, [configId]: value }))
@@ -144,6 +164,67 @@ function AnnotateTrooperPageContent() {
     const queueScoreConfigIds = (queue as any)?.scoreConfigIds ?? []
     const relevantConfigs = scoreConfigs?.filter((sc: any) => queueScoreConfigIds.includes(sc.id)) ?? []
 
+    // Keyboard shortcuts for high-volume annotators.
+    //   Enter / Cmd+Enter   submit
+    //   S                   skip
+    //   T                   open trace in new tab
+    //   1-9                 set first numeric scorer to N/10 (0.1..0.9)
+    //                       (Boolean scorers: 1 = Yes, 0 = No)
+    //   ?                   toggle help (TODO: surface as overlay)
+    //
+    // Skipped when the user is typing in the comment textarea.
+    useEffect(() => {
+        if (!currentItem) return
+        const onKey = (e: KeyboardEvent) => {
+            const target = e.target as HTMLElement | null
+            const isText = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement
+            // Allow Cmd/Ctrl+Enter to submit even from textarea.
+            const isSubmitCombo = e.key === 'Enter' && (e.metaKey || e.ctrlKey)
+
+            if (isText && !isSubmitCombo) return
+
+            if (isSubmitCombo) {
+                e.preventDefault()
+                handleSubmit()
+                return
+            }
+            switch (e.key) {
+                case 'Enter':
+                    e.preventDefault()
+                    handleSubmit()
+                    return
+                case 's':
+                case 'S':
+                    e.preventDefault()
+                    handleSkip()
+                    return
+                case 't':
+                case 'T':
+                    if (currentItem?.traceId) {
+                        e.preventDefault()
+                        window.open(`/observability/traces?trace=${encodeURIComponent(currentItem.traceId)}`, '_blank')
+                    }
+                    return
+            }
+            // 0-9: shortcut to set the first scorer's value.
+            if (e.key >= '0' && e.key <= '9' && relevantConfigs.length > 0) {
+                e.preventDefault()
+                const first = relevantConfigs[0] as any
+                const n = Number(e.key)
+                if (first.dataType === 'boolean') {
+                    handleScoreChange(first.id, n === 0 ? 0 : 1)
+                } else {
+                    const min = Number(first.minValue ?? 0)
+                    const max = Number(first.maxValue ?? 1)
+                    const v = min + ((max - min) * n) / 10
+                    handleScoreChange(first.id, Number(v.toFixed(3)))
+                }
+            }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+    }, [currentItem, relevantConfigs]) // eslint-disable-line react-hooks/exhaustive-deps
+
     const totalItems = (stats as any)?.totalItems ?? 0
     const pendingItems = (stats as any)?.pendingItems ?? 0
     const completedItems = (stats as any)?.completedItems ?? 0
@@ -153,7 +234,7 @@ function AnnotateTrooperPageContent() {
         <div className="flex flex-col h-full w-full overflow-hidden">
             {/* Stats bar */}
             <div className="flex-shrink-0 p-3 pb-0">
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
                     <MetricCard
                         icon={<ClipboardList className="h-4 w-4" />}
                         label="Total"
@@ -174,6 +255,24 @@ function AnnotateTrooperPageContent() {
                         label="Skipped"
                         value={skippedItems}
                     />
+                    <MetricCard
+                        icon={<Timer className="h-4 w-4" />}
+                        label="Time on item"
+                        value={
+                            currentItem
+                                ? `${Math.floor(timeOnItemMs / 1000)}s`
+                                : '—'
+                        }
+                    />
+                </div>
+                <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-white/30">
+                    <Keyboard className="h-3 w-3" />
+                    <span>
+                        <kbd className="font-mono">Enter</kbd> submit ·{' '}
+                        <kbd className="font-mono">S</kbd> skip ·{' '}
+                        <kbd className="font-mono">T</kbd> open trace ·{' '}
+                        <kbd className="font-mono">0-9</kbd> set first score
+                    </span>
                 </div>
             </div>
 
@@ -207,7 +306,15 @@ function AnnotateTrooperPageContent() {
                             <div className="flex items-center gap-4 text-xs">
                                 <div className="flex items-center gap-1.5">
                                     <span className="text-white/40">Trace ID</span>
-                                    <span className="font-mono text-white">{currentItem.traceId}</span>
+                                    <Link
+                                        to="/observability/traces"
+                                        search={{ trace: currentItem.traceId } as any}
+                                        target="_blank"
+                                        className="inline-flex items-center gap-1 font-mono text-brand-secondary-300 hover:text-brand-secondary-200 hover:underline"
+                                    >
+                                        {currentItem.traceId}
+                                        <ExternalLink className="h-3 w-3" />
+                                    </Link>
                                 </div>
                                 {currentItem.observationId && (
                                     <div className="flex items-center gap-1.5">
@@ -296,10 +403,11 @@ function AnnotateTrooperPageContent() {
                             <div className="space-y-2">
                                 <Label className="text-brand-main-100">Comment (optional)</Label>
                                 <Textarea
+                                    ref={commentRef}
                                     value={comment}
                                     onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setComment(e.target.value)}
                                     rows={3}
-                                    placeholder="Any additional notes..."
+                                    placeholder="Any additional notes... (Cmd+Enter to submit)"
                                     className="border-brand-main-700 bg-brand-main-900/60 text-white"
                                 />
                             </div>
