@@ -8,7 +8,7 @@
     "prebuild": "node --import tsx/esm scripts/generate-llms.mts",
     "build": "NODE_OPTIONS=--max-old-space-size=8192 vite build",
     "generate:llms": "node --import tsx/esm scripts/generate-llms.mts",
-    "start": "wrangler deploy",
+    "start": "wrangler deploy --config wrangler.toml --x-autoconfig=false",
     "types:check": "fumadocs-mdx && tsc --noEmit",
     "postinstall": "fumadocs-mdx",
     "lint": "biome check",
