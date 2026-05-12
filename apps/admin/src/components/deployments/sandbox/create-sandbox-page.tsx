@@ -6,6 +6,7 @@ import { toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import {
   useCreateSandbox,
+  useSandboxInstance,
   useSandboxTemplates,
 } from '@/hooks/deployments/use-sandbox'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
@@ -175,11 +176,34 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
-export function CreateSandboxPage() {
+export function CreateSandboxPage({
+  recreateFromSandboxId,
+}: { recreateFromSandboxId?: string } = {}) {
   const navigate = useNavigate()
   const createMutation = useCreateSandbox()
   const { data: apiTemplates } = useSandboxTemplates()
   const { data: featuresSection } = useRuntimeConfigSection('features')
+  // When recreating, pull the source sandbox so we can pre-fill the form.
+  // Sandboxes have no in-place update RPC, so editing means "create new
+  // with these tweaks" — the user can terminate the source from the
+  // sandboxes list once the new one is healthy.
+  const { data: sourceSandbox } = useSandboxInstance(recreateFromSandboxId)
+  const isRecreate = !!recreateFromSandboxId
+  const sourceConfig = (sourceSandbox?.config ?? {}) as Record<string, unknown>
+  const sourceNum = (key: string): number | undefined => {
+    const v = sourceConfig[key]
+    return typeof v === 'number' ? v : undefined
+  }
+  const sourceStr = (key: string): string | undefined => {
+    const v = sourceConfig[key]
+    return typeof v === 'string' ? v : undefined
+  }
+  const sourceStrArray = (key: string): string[] | undefined => {
+    const v = sourceConfig[key]
+    return Array.isArray(v) && v.every((x) => typeof x === 'string')
+      ? (v as string[])
+      : undefined
+  }
 
   // Use API templates when available, fall back to hardcoded list
   const templates =
@@ -258,6 +282,42 @@ export function CreateSandboxPage() {
       setNetworkMode(selectedTemplate.networkMode || 'deny')
     }
   }, [selectedTemplate])
+
+  // Pre-fill from a source sandbox when recreating. Runs once the source
+  // record arrives. The image-on-config can land under "image" (the column
+  // is normalized) or inside the JSONB config map for older rows — try
+  // both. Jumps straight to step 2 (the resource form) since the user is
+  // editing, not picking a template.
+  const recreatePrefillRef = useRef(false)
+  useEffect(() => {
+    if (!isRecreate || !sourceSandbox || recreatePrefillRef.current) return
+    recreatePrefillRef.current = true
+
+    const img = sourceSandbox.image || sourceStr('image') || ''
+    if (img) {
+      setSelectedId('custom')
+      setCustomImage(img)
+    }
+    if (sourceSandbox.name) {
+      setSandboxName(sourceSandbox.name + ' (edited)')
+    }
+    const cpu = sourceNum('cpu_limit') ?? sourceNum('cpuLimit')
+    if (cpu && cpu > 0) setCpuLimit(cpu)
+    const mem = sourceNum('memory_mb') ?? sourceNum('memoryMb')
+    if (mem && mem > 0) setMemoryMb(mem)
+    const disk = sourceNum('disk_mb') ?? sourceNum('diskMb')
+    if (disk && disk > 0) setDiskMb(disk)
+    const timeout = sourceNum('timeout_seconds') ?? sourceNum('timeoutSeconds')
+    if (timeout && timeout > 0) setTimeoutSeconds(timeout)
+    const nm = sourceStr('network_mode') ?? sourceStr('networkMode')
+    if (nm) setNetworkMode(nm)
+    const hosts =
+      sourceStrArray('allowed_hosts') ?? sourceStrArray('allowedHosts')
+    if (hosts && hosts.length > 0) setAllowedHosts(hosts)
+    if (sourceSandbox.sshEnabled != null) setSshEnabled(!!sourceSandbox.sshEnabled)
+
+    setStep(2)
+  }, [isRecreate, sourceSandbox])
 
   const selectedMachineProfile = useMemo(() => {
     const found = MACHINE_PROFILES.find(

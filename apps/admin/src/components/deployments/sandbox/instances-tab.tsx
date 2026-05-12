@@ -254,19 +254,24 @@ export function InstancesTab() {
 
                 const goShell: NavigateOptions = { to: '/deployments/sandboxes', search: { tab: 'shell', sessionId: inst.sessionId } }
                 const goLogs: NavigateOptions = { to: '/deployments/sandboxes', search: { tab: 'logs', sessionId: inst.sessionId } }
-                // Sandbox config lives on the owning agent's read model. Send the
-                // user to the Environment panel of that agent so they can edit
-                // image, network mode, allowed hosts, etc. in one place — the
-                // sandbox page itself doesn't own the config record.
-                const goEditConfig: NavigateOptions | null = inst.agentId
+                // Sandbox config lives on the owning agent's read model for
+                // agent-owned sandboxes (single source of truth), but orphan
+                // sandboxes have no agent to route to. There's no in-place
+                // update RPC either, so for orphans we send the user to the
+                // create page in "recreate from" mode — it pre-fills the form
+                // from this sandbox's config. Either way, "Edit configuration"
+                // always lands the user somewhere they can change the shape.
+                const goEditConfig: NavigateOptions = inst.agentId
                     ? { to: '/deployments/agents/$agentId/settings', params: { agentId: inst.agentId }, search: { section: 'environment' } }
-                    : null
+                    : { to: '/deployments/sandboxes/new', search: { from: inst.id } }
 
                 const showShell = isRunning
                 // Logs work live for running and historically for stopped/failed/terminated
                 // (stream may be empty for terminated; the events tab covers history).
                 const showLogs = isRunning || isStopped || isFailed || isTerminated
-                const showEditConfig = !!goEditConfig
+                // Edit configuration only makes sense for sandboxes that still
+                // exist server-side — terminated rows have no live config to edit.
+                const showEditConfig = !isTerminated
                 const showStop = isRunning
                 const showRevive = isStopped
                 // Recreate spawns a new sandbox from the stored config — works for any
@@ -325,7 +330,7 @@ export function InstancesTab() {
                                         View logs
                                     </DropdownMenuItem>
                                 )}
-                                {showEditConfig && goEditConfig && (
+                                {showEditConfig && (
                                     <DropdownMenuItem
                                         onSelect={() => navigate(goEditConfig)}
                                         className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"

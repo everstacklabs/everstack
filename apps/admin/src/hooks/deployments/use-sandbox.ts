@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query'
 import {
   getSandboxOverview,
+  getSandboxInstance,
   listSandboxInstances,
   destroySandbox,
   createSandbox,
@@ -143,6 +144,21 @@ export function useSandboxInstances(opts?: {
       )
       return hasPending ? 1500 : 5000
     },
+  })
+}
+
+// useSandboxInstance fetches a single sandbox by ID. Used by the create
+// page when recreating from an existing sandbox (`?from=<id>`), so the
+// form can pre-fill resource and network fields from the source.
+export function useSandboxInstance(
+  sandboxId: string | undefined,
+): UseQueryResult<SandboxInstance, Error> {
+  const orgId = useOrganizationId()
+  return useQuery({
+    queryKey: ['sandbox-instance', orgId, sandboxId ?? null],
+    queryFn: () => getSandboxInstance(orgId, sandboxId!),
+    enabled: !!sandboxId,
+    staleTime: 30_000,
   })
 }
 
