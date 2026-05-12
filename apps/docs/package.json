@@ -6,14 +6,16 @@
   "scripts": {
     "dev": "vite dev --port 3002",
     "prebuild": "node --import tsx/esm scripts/generate-llms.mts",
-    "build": "vite build",
+    "build": "NODE_OPTIONS=--max-old-space-size=8192 vite build",
     "generate:llms": "node --import tsx/esm scripts/generate-llms.mts",
     "start": "node .output/server/index.mjs",
     "types:check": "fumadocs-mdx && tsc --noEmit",
     "postinstall": "fumadocs-mdx",
     "lint": "biome check",
     "format": "biome format --write",
-    "generate:api": "node --import tsx/esm scripts/generate-api-docs.mts"
+    "generate:api": "node --import tsx/esm scripts/generate-api-docs.mts",
+    "deploy": "pnpm build && wrangler deploy",
+    "deploy:preview": "pnpm build && wrangler versions upload"
   },
   "dependencies": {
     "@tanstack/react-router": "1.161.3",
@@ -43,6 +45,7 @@
     "tailwindcss": "^4.1.18",
     "tsx": "^4.19.3",
     "typescript": "^5.9.3",
-    "vite-tsconfig-paths": "^6.0.4"
+    "vite-tsconfig-paths": "^6.0.4",
+    "wrangler": "^4.0.0"
   }
 }
