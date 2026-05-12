@@ -6,7 +6,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 const CONTENT_DIR = resolve(ROOT, 'content/docs');
 const PUBLIC_DIR = resolve(ROOT, 'public');
-const SITE_URL = process.env.DOCS_SITE_URL?.replace(/\/$/, '') ?? 'https://everstack.ai';
+const SITE_URL = process.env.DOCS_SITE_URL?.replace(/\/$/, '') ?? 'https://docs.everstack.ai';
 
 interface Frontmatter {
   title?: string;
@@ -58,8 +58,8 @@ function fileToUrl(file: string): string {
   const rel = relative(CONTENT_DIR, file).replace(/\\/g, '/');
   const noExt = rel.replace(/\.mdx$/, '');
   const noIndex = noExt.replace(/\/index$/, '');
-  if (noIndex === 'index' || noIndex === '') return '/docs';
-  return `/docs/${noIndex}`;
+  if (noIndex === 'index' || noIndex === '') return '/';
+  return `/${noIndex}`;
 }
 
 async function readMeta(dir: string): Promise<MetaJson | null> {
@@ -92,8 +92,8 @@ async function loadPages(): Promise<Page[]> {
 function groupBySection(pages: Page[]): Record<string, Page[]> {
   const groups: Record<string, Page[]> = {};
   for (const p of pages) {
-    if (p.url === '/docs') continue;
-    const segs = p.url.replace(/^\/docs\//, '').split('/');
+    if (p.url === '/') continue;
+    const segs = p.url.replace(/^\//, '').split('/');
     const section = segs[0] ?? '';
     (groups[section] ??= []).push(p);
   }
@@ -108,7 +108,7 @@ async function sectionTitle(section: string): Promise<string> {
 async function generate() {
   const pages = await loadPages();
   const rootMeta = await readMeta(CONTENT_DIR);
-  const rootPage = pages.find((p) => p.url === '/docs');
+  const rootPage = pages.find((p) => p.url === '/');
   const siteTitle = rootMeta?.title ?? 'Everstack Documentation';
   const siteDescription = rootMeta?.description ?? rootPage?.description ?? '';
 
