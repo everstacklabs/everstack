@@ -245,7 +245,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	// so the guest network must be configured explicitly after boot.
 	if netCfg != nil {
 		var resolv strings.Builder
-		for _, ns := range netCfg.DNSServers {
+		for _, ns := range netCfg.GuestResolvers() {
 			resolv.WriteString("nameserver " + ns + "\n")
 		}
 		if err := vsockClient.WriteFile(ctx, "/etc/resolv.conf", []byte(resolv.String())); err != nil {
