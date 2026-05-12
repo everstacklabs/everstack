@@ -759,6 +759,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				if partial.Usage.PromptTokensDetails != nil {
 					chunk.Usage.PromptDetails = &gw.TokenDetails{
 						CachedTokens:    partial.Usage.PromptTokensDetails.CachedTokens,
+						CacheReadTokens: partial.Usage.PromptTokensDetails.CachedTokens,
 						ReasoningTokens: partial.Usage.PromptTokensDetails.ReasoningTokens,
 						AudioTokens:     partial.Usage.PromptTokensDetails.AudioTokens,
 						TextTokens:      partial.Usage.PromptTokensDetails.TextTokens,
@@ -1503,10 +1504,15 @@ func (p *Provider) toGatewayChatResponse(oa oaChatResponse) gw.ChatCompletionRes
 		TotalTokens:      oa.Usage.TotalTokens,
 	}
 
-	// Parse detailed token breakdown if available
+	// Parse detailed token breakdown if available.
+	// OpenAI's `prompt_tokens_details.cached_tokens` is the cache-hit count.
+	// OpenAI has no separate cache-write concept (caching is automatic), so
+	// CacheWriteTokens stays 0 and CacheReadTokens carries the full cached
+	// portion. PromptTokens is already inclusive of cached on OpenAI.
 	if oa.Usage.PromptTokensDetails != nil {
 		usage.PromptDetails = &gw.TokenDetails{
 			CachedTokens:    oa.Usage.PromptTokensDetails.CachedTokens,
+			CacheReadTokens: oa.Usage.PromptTokensDetails.CachedTokens,
 			ReasoningTokens: oa.Usage.PromptTokensDetails.ReasoningTokens,
 			AudioTokens:     oa.Usage.PromptTokensDetails.AudioTokens,
 			TextTokens:      oa.Usage.PromptTokensDetails.TextTokens,

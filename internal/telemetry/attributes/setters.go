@@ -268,13 +268,20 @@ func SetAgentTokens(span trace.Span, inputTokens, outputTokens, totalTokens int6
 	)
 }
 
-// TokenBreakdown represents detailed token breakdown from provider responses
+// TokenBreakdown represents detailed token breakdown from provider responses.
+//
+// CachedTokens is the aggregate (CacheReadTokens + CacheWriteTokens),
+// kept for back-compat with consumers reading the legacy field.
+// CacheReadTokens and CacheWriteTokens are non-overlapping subsets of
+// the inclusive prompt total.
 type TokenBreakdown struct {
-	CachedTokens    int64 `json:"cached_tokens,omitempty"`
-	ReasoningTokens int64 `json:"reasoning_tokens,omitempty"`
-	AudioTokens     int64 `json:"audio_tokens,omitempty"`
-	ImageTokens     int64 `json:"image_tokens,omitempty"`
-	TextTokens      int64 `json:"text_tokens,omitempty"`
+	CachedTokens     int64 `json:"cached_tokens,omitempty"`
+	CacheReadTokens  int64 `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
+	ReasoningTokens  int64 `json:"reasoning_tokens,omitempty"`
+	AudioTokens      int64 `json:"audio_tokens,omitempty"`
+	ImageTokens      int64 `json:"image_tokens,omitempty"`
+	TextTokens       int64 `json:"text_tokens,omitempty"`
 }
 
 // SetLLMTokenBreakdown sets detailed token breakdown attributes on a span
@@ -286,6 +293,12 @@ func SetLLMTokenBreakdown(span trace.Span, promptDetails, completionDetails *Tok
 	if promptDetails != nil {
 		if promptDetails.CachedTokens > 0 {
 			attrs = append(attrs, attribute.Int64(LLMTokensCached, promptDetails.CachedTokens))
+		}
+		if promptDetails.CacheReadTokens > 0 {
+			attrs = append(attrs, attribute.Int64(LLMTokensCacheRead, promptDetails.CacheReadTokens))
+		}
+		if promptDetails.CacheWriteTokens > 0 {
+			attrs = append(attrs, attribute.Int64(LLMTokensCacheWrite, promptDetails.CacheWriteTokens))
 		}
 		// Serialize full prompt details as JSON
 		promptDetailsJSON := SerializeToJSON(promptDetails)

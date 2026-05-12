@@ -463,8 +463,9 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	if cachedTokens > 0 {
 		usage.PromptDetails = &gw.TokenDetails{
-			CachedTokens: cachedTokens,
-			TextTokens:   out.Usage.InputTokens,
+			CachedTokens:     cachedTokens,
+			CacheReadTokens:  out.Usage.CacheReadInputTokens,
+			CacheWriteTokens: out.Usage.CacheCreationInputTokens,
 		}
 	}
 
@@ -683,8 +684,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					}
 					if cachedTokens > 0 {
 						usage.PromptDetails = &gw.TokenDetails{
-							CachedTokens: cachedTokens,
-							TextTokens:   inputTokens,
+							CachedTokens:     cachedTokens,
+							CacheReadTokens:  cacheReadInputTokens,
+							CacheWriteTokens: cacheCreationInputTokens,
 						}
 					}
 					finalChunk := gw.ChatResponseChunk{

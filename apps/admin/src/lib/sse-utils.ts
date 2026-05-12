@@ -14,6 +14,8 @@ export interface AgentStreamEvent {
     promptTokens: number
     completionTokens: number
     totalTokens: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
     reviewId: string
     approvalAction: string
     pendingToolCalls: Array<{ toolCallId: string; toolName: string; toolArgs: string }>

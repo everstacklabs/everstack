@@ -511,21 +511,23 @@ func (h *AgentsCommandHandler) handleCompleteTurn(_ context.Context, cmd *Comple
 	}
 
 	turnPayload := map[string]interface{}{
-		"id":                   uuid.New().String(),
-		"session_id":           cmd.SessionID,
-		"turn_number":          cmd.TurnNumber,
-		"expected_turn_count":  cmd.ExpectedTurnCount,
-		"status":               turnStatus,
-		"user_input":           cmd.UserInput,
-		"assistant_output":     cmd.AssistantOutput,
-		"tool_calls":           json.RawMessage(cmd.ToolCalls),
-		"prompt_tokens":        cmd.PromptTokens,
-		"completion_tokens":    cmd.CompletionTokens,
-		"total_tokens":         cmd.TotalTokens,
-		"latency_ms":           cmd.LatencyMs,
-		"error":                cmd.Error,
-		"created_at":           now.Format(time.RFC3339),
-		"completed_at":         now.Format(time.RFC3339),
+		"id":                       uuid.New().String(),
+		"session_id":               cmd.SessionID,
+		"turn_number":              cmd.TurnNumber,
+		"expected_turn_count":      cmd.ExpectedTurnCount,
+		"status":                   turnStatus,
+		"user_input":               cmd.UserInput,
+		"assistant_output":         cmd.AssistantOutput,
+		"tool_calls":               json.RawMessage(cmd.ToolCalls),
+		"prompt_tokens":            cmd.PromptTokens,
+		"completion_tokens":        cmd.CompletionTokens,
+		"total_tokens":             cmd.TotalTokens,
+		"cache_read_input_tokens":  cmd.CacheReadInputTokens,
+		"cache_write_input_tokens": cmd.CacheWriteInputTokens,
+		"latency_ms":               cmd.LatencyMs,
+		"error":                    cmd.Error,
+		"created_at":               now.Format(time.RFC3339),
+		"completed_at":             now.Format(time.RFC3339),
 	}
 
 	turnData, _ := json.Marshal(turnPayload)

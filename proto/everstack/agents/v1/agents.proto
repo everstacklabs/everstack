@@ -214,6 +214,12 @@ message AgentSessionTurn {
   string user_input = 5;
   string assistant_output = 6;
   string tool_calls = 7; // JSON-encoded tool calls
+  // prompt_tokens is the inclusive input total (cached + fresh). The
+  // cache_*_input_tokens fields below are non-overlapping subsets so
+  // consumers can compute the fresh portion as
+  //   prompt_tokens − cache_read_input_tokens − cache_write_input_tokens
+  // and apply per-bucket billing rates. See gw.TokenDetails for the
+  // dual-track design rationale.
   int32 prompt_tokens = 8;
   int32 completion_tokens = 9;
   int32 total_tokens = 10;
@@ -221,6 +227,8 @@ message AgentSessionTurn {
   string error = 12;
   google.protobuf.Timestamp created_at = 13;
   google.protobuf.Timestamp completed_at = 14;
+  int32 cache_read_input_tokens = 15;
+  int32 cache_write_input_tokens = 16;
 }
 
 // ToolCallResult is the result of executing a tool call.
@@ -475,6 +483,11 @@ message AgentEvent {
 
   // User input (ask_user) fields
   string user_input_id = 26;
+
+  // Cache token breakdown — non-overlapping subsets of prompt_tokens.
+  // Consumers compute fresh = prompt_tokens − cache_read_tokens − cache_write_tokens.
+  int32 cache_read_tokens = 27;
+  int32 cache_write_tokens = 28;
 }
 
 message SteerSessionRequest {

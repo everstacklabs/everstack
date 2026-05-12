@@ -94,21 +94,27 @@ type AgentSessionReadModel struct {
 }
 
 // AgentSessionTurnReadModel maps to agent_session_turns table.
+//
+// PromptTokens is the inclusive input total; CacheReadInputTokens and
+// CacheWriteInputTokens are non-overlapping subsets so the UI can split
+// fresh / cache_read / cache_write for billing display.
 type AgentSessionTurnReadModel struct {
-	ID               string         `db:"id" json:"id"`
-	SessionID        string         `db:"session_id" json:"session_id"`
-	TurnNumber       int32          `db:"turn_number" json:"turn_number"`
-	Status           string         `db:"status" json:"status"`
-	UserInput        sql.NullString `db:"user_input" json:"user_input"`
-	AssistantOutput  sql.NullString `db:"assistant_output" json:"assistant_output"`
-	ToolCalls        []byte         `db:"tool_calls" json:"tool_calls"`
-	PromptTokens     int32          `db:"prompt_tokens" json:"prompt_tokens"`
-	CompletionTokens int32          `db:"completion_tokens" json:"completion_tokens"`
-	TotalTokens      int32          `db:"total_tokens" json:"total_tokens"`
-	LatencyMs        int64          `db:"latency_ms" json:"latency_ms"`
-	Error            sql.NullString `db:"error" json:"error"`
-	CreatedAt        string         `db:"created_at" json:"created_at"`
-	CompletedAt      sql.NullString `db:"completed_at" json:"completed_at"`
+	ID                    string         `db:"id" json:"id"`
+	SessionID             string         `db:"session_id" json:"session_id"`
+	TurnNumber            int32          `db:"turn_number" json:"turn_number"`
+	Status                string         `db:"status" json:"status"`
+	UserInput             sql.NullString `db:"user_input" json:"user_input"`
+	AssistantOutput       sql.NullString `db:"assistant_output" json:"assistant_output"`
+	ToolCalls             []byte         `db:"tool_calls" json:"tool_calls"`
+	PromptTokens          int32          `db:"prompt_tokens" json:"prompt_tokens"`
+	CompletionTokens      int32          `db:"completion_tokens" json:"completion_tokens"`
+	TotalTokens           int32          `db:"total_tokens" json:"total_tokens"`
+	CacheReadInputTokens  int32          `db:"cache_read_input_tokens" json:"cache_read_input_tokens"`
+	CacheWriteInputTokens int32          `db:"cache_write_input_tokens" json:"cache_write_input_tokens"`
+	LatencyMs             int64          `db:"latency_ms" json:"latency_ms"`
+	Error                 sql.NullString `db:"error" json:"error"`
+	CreatedAt             string         `db:"created_at" json:"created_at"`
+	CompletedAt           sql.NullString `db:"completed_at" json:"completed_at"`
 }
 
 // ApprovalReviewReadModel maps to agent_approval_reviews table.

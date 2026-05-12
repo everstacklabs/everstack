@@ -336,20 +336,27 @@ func (c CancelSessionCommand) Validate() error {
 }
 
 // CompleteTurnCommand records a completed turn (used internally by the runtime engine).
+//
+// PromptTokens is inclusive of cached input (matching gw.Usage semantics).
+// CacheReadInputTokens and CacheWriteInputTokens are non-overlapping
+// subsets of PromptTokens so consumers can show the fresh / cache-read /
+// cache-write breakdown and apply per-bucket billing rates.
 type CompleteTurnCommand struct {
 	commands.BaseCommand
-	SessionID         string `json:"session_id"`
-	TurnNumber        int32  `json:"turn_number"`
-	ExpectedTurnCount int32  `json:"expected_turn_count"` // Optimistic concurrency: expected session turn_count before this turn
-	UserInput         string `json:"user_input"`
-	AssistantOutput   string `json:"assistant_output"`
-	ToolCalls         string `json:"tool_calls"` // JSON
-	PromptTokens      int32  `json:"prompt_tokens"`
-	CompletionTokens  int32  `json:"completion_tokens"`
-	TotalTokens       int32  `json:"total_tokens"`
-	LatencyMs         int64  `json:"latency_ms"`
-	Error             string `json:"error"`
-	SessionStatus     string `json:"session_status"`
+	SessionID             string `json:"session_id"`
+	TurnNumber            int32  `json:"turn_number"`
+	ExpectedTurnCount     int32  `json:"expected_turn_count"` // Optimistic concurrency: expected session turn_count before this turn
+	UserInput             string `json:"user_input"`
+	AssistantOutput       string `json:"assistant_output"`
+	ToolCalls             string `json:"tool_calls"` // JSON
+	PromptTokens          int32  `json:"prompt_tokens"`
+	CompletionTokens      int32  `json:"completion_tokens"`
+	TotalTokens           int32  `json:"total_tokens"`
+	CacheReadInputTokens  int32  `json:"cache_read_input_tokens"`
+	CacheWriteInputTokens int32  `json:"cache_write_input_tokens"`
+	LatencyMs             int64  `json:"latency_ms"`
+	Error                 string `json:"error"`
+	SessionStatus         string `json:"session_status"`
 }
 
 func NewCompleteTurnCommand(sessionID string, turnNumber, expectedTurnCount int32, userInput, assistantOutput, toolCalls string,

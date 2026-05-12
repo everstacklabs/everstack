@@ -129,6 +129,8 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 			errMsg,
 			sessionStatus,
 		)
+		cmd.CacheReadInputTokens = int32(state.TurnUsage.CacheReadTokens)
+		cmd.CacheWriteInputTokens = int32(state.TurnUsage.CacheWriteTokens)
 
 		if err := b.sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 			logger.WithFields(

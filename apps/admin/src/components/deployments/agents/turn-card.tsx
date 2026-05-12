@@ -607,56 +607,87 @@ export function TurnCard({
                     </Tooltip>
                   </div>
                 )}
-                {turn.totalTokens > 0 && (
-                  <Tooltip
-                    side="top"
-                    delayDuration={150}
-                    content={
-                      <div className="w-60 p-3 text-xs text-white space-y-2">
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="font-medium">Token usage</span>
-                          <span className="font-mono tabular-nums text-white/60">
-                            Turn {turn.turnNumber}
-                          </span>
-                        </div>
-                        <div className="space-y-1">
-                          <div className="flex justify-between text-white/70">
-                            <span>Prompt</span>
-                            <span className="font-mono tabular-nums text-white">
-                              {turn.promptTokens.toLocaleString()}
+                {turn.totalTokens > 0 && (() => {
+                  const cacheRead = turn.cacheReadInputTokens ?? 0
+                  const cacheWrite = turn.cacheWriteInputTokens ?? 0
+                  const fresh = Math.max(turn.promptTokens - cacheRead - cacheWrite, 0)
+                  const hasCacheBreakdown = cacheRead > 0 || cacheWrite > 0
+                  return (
+                    <Tooltip
+                      side="top"
+                      delayDuration={150}
+                      content={
+                        <div className="w-72 p-3 text-xs text-white space-y-2">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="font-medium">Token usage</span>
+                            <span className="font-mono tabular-nums text-white/60">
+                              Turn {turn.turnNumber}
                             </span>
                           </div>
-                          <div className="flex justify-between text-white/70">
-                            <span>Completion</span>
-                            <span className="font-mono tabular-nums text-white">
-                              {turn.completionTokens.toLocaleString()}
-                            </span>
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-white/70">
+                              <span>Prompt</span>
+                              <span className="font-mono tabular-nums text-white">
+                                {turn.promptTokens.toLocaleString()}
+                              </span>
+                            </div>
+                            {hasCacheBreakdown && (
+                              <>
+                                <div className="flex justify-between pl-3 text-white/55">
+                                  <span>· Fresh</span>
+                                  <span className="font-mono tabular-nums text-white/85">
+                                    {fresh.toLocaleString()}
+                                  </span>
+                                </div>
+                                {cacheRead > 0 && (
+                                  <div className="flex justify-between pl-3 text-white/55">
+                                    <span>· Cache read</span>
+                                    <span className="font-mono tabular-nums text-white/85">
+                                      {cacheRead.toLocaleString()}
+                                    </span>
+                                  </div>
+                                )}
+                                {cacheWrite > 0 && (
+                                  <div className="flex justify-between pl-3 text-white/55">
+                                    <span>· Cache write</span>
+                                    <span className="font-mono tabular-nums text-white/85">
+                                      {cacheWrite.toLocaleString()}
+                                    </span>
+                                  </div>
+                                )}
+                              </>
+                            )}
+                            <div className="flex justify-between text-white/70">
+                              <span>Completion</span>
+                              <span className="font-mono tabular-nums text-white">
+                                {turn.completionTokens.toLocaleString()}
+                              </span>
+                            </div>
+                            <div className="flex justify-between border-t border-white/10 pt-1 text-white/70">
+                              <span>Total</span>
+                              <span className="font-mono tabular-nums text-white">
+                                {turn.totalTokens.toLocaleString()}
+                              </span>
+                            </div>
                           </div>
-                          <div className="flex justify-between border-t border-white/10 pt-1 text-white/70">
-                            <span>Total</span>
-                            <span className="font-mono tabular-nums text-white">
-                              {turn.totalTokens.toLocaleString()}
-                            </span>
+                          <div className="border-t border-white/10 pt-2 text-[10px] text-white/40 leading-relaxed">
+                            {hasCacheBreakdown
+                              ? 'Cache reads are billed at ~10% the fresh rate; cache writes at ~125% (Anthropic). The context-window indicator counts all three as occupancy.'
+                              : 'Prompt tokens include the full conversation history sent to the model on this turn, so they grow with each turn. The context window indicator shows the most recent prompt size.'}
                           </div>
                         </div>
-                        <div className="border-t border-white/10 pt-2 text-[10px] text-white/40 leading-relaxed">
-                          Prompt tokens include the full conversation history
-                          sent to the model on this turn, so they grow with
-                          each turn. The context window indicator shows the
-                          most recent prompt size only.
-                        </div>
-                      </div>
-                    }
-                  >
-                    <button
-                      type="button"
-                      className="inline-flex items-center justify-center w-6 h-6 rounded text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 transition-colors"
-                      aria-label="Token usage breakdown"
+                      }
                     >
-                      <Info className="w-3 h-3" />
-                    </button>
-                  </Tooltip>
-                )}
+                      <button
+                        type="button"
+                        className="inline-flex items-center justify-center w-6 h-6 rounded text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 transition-colors"
+                        aria-label="Token usage breakdown"
+                      >
+                        <Info className="w-3 h-3" />
+                      </button>
+                    </Tooltip>
+                  )
+                })()}
               </div>
             )}
           </div>

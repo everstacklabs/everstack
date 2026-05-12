@@ -92,7 +92,9 @@ const (
 	AgentTokensTotal  = "agent.tokens.total"
 
 	// LLM token breakdown attributes (detailed per-type breakdown)
-	LLMTokensCached            = "llm.tokens.cached"             // Prompt tokens served from cache (OpenAI/Anthropic)
+	LLMTokensCached            = "llm.tokens.cached"             // Aggregate cache_read + cache_write (legacy; kept for back-compat)
+	LLMTokensCacheRead         = "llm.tokens.cache_read"         // Cache hits — re-using a prior request's cached prefix
+	LLMTokensCacheWrite        = "llm.tokens.cache_write"        // Cache writes — tokens written into cache (Anthropic only)
 	LLMTokensReasoning         = "llm.tokens.reasoning"          // Reasoning tokens (o1/o3 models, Gemini Thinking)
 	LLMTokensAudio             = "llm.tokens.audio"              // Audio tokens (multimodal)
 	LLMTokensImage             = "llm.tokens.image"              // Image tokens (vision models)

@@ -36,12 +36,19 @@ type TurnHistory struct {
 }
 
 // TurnResult contains the output of a single turn execution.
+//
+// PromptTokens is inclusive (cached + fresh). CacheReadTokens and
+// CacheWriteTokens are non-overlapping subsets so callers can compute
+// fresh = PromptTokens − CacheReadTokens − CacheWriteTokens for the
+// cost breakdown.
 type TurnResult struct {
 	AssistantOutput  string          `json:"assistant_output"`
 	ToolCalls        json.RawMessage `json:"tool_calls"`
 	PromptTokens     int32           `json:"prompt_tokens"`
 	CompletionTokens int32           `json:"completion_tokens"`
 	TotalTokens      int32           `json:"total_tokens"`
+	CacheReadTokens  int32           `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int32           `json:"cache_write_tokens,omitempty"`
 	LatencyMs        int64           `json:"latency_ms"`
 	FinishReason     string          `json:"finish_reason"`
 	Error            string          `json:"error,omitempty"`
@@ -179,6 +186,10 @@ func (e *Engine) ExecuteTurn(ctx context.Context, input *TurnInput) (*TurnResult
 		TotalTokens:      int32(resp.Usage.TotalTokens),
 		LatencyMs:        latency,
 		ToolCalls:        []byte("[]"),
+	}
+	if resp.Usage.PromptDetails != nil {
+		result.CacheReadTokens = int32(resp.Usage.PromptDetails.CacheReadTokens)
+		result.CacheWriteTokens = int32(resp.Usage.PromptDetails.CacheWriteTokens)
 	}
 
 	// Extract assistant output from first choice
@@ -356,6 +367,8 @@ func (e *Engine) ExecuteTurnWithToolLoop(ctx context.Context, input *TurnInput) 
 	result.PromptTokens = int32(finalState.TurnUsage.PromptTokens)
 	result.CompletionTokens = int32(finalState.TurnUsage.CompletionTokens)
 	result.TotalTokens = int32(finalState.TurnUsage.TotalTokens)
+	result.CacheReadTokens = int32(finalState.TurnUsage.CacheReadTokens)
+	result.CacheWriteTokens = int32(finalState.TurnUsage.CacheWriteTokens)
 
 	// Extract tool calls from the final state
 	if len(finalState.Messages) > 0 {

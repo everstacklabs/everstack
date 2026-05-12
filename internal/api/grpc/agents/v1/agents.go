@@ -1844,6 +1844,8 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		result.Error,
 		sessionStatus,
 	)
+	completeTurnCmd.CacheReadInputTokens = result.CacheReadTokens
+	completeTurnCmd.CacheWriteInputTokens = result.CacheWriteTokens
 
 	if err := sys.CommandBus.Dispatch(ctx, completeTurnCmd); err != nil {
 		telemetry.RecordError(span, err)
@@ -3519,6 +3521,8 @@ func runtimeEventToProto(e *agentrt.Event) *agentspb.AgentEvent {
 		proto.PromptTokens = int32(e.Usage.PromptTokens)
 		proto.CompletionTokens = int32(e.Usage.CompletionTokens)
 		proto.TotalTokens = int32(e.Usage.TotalTokens)
+		proto.CacheReadTokens = int32(e.Usage.CacheReadTokens)
+		proto.CacheWriteTokens = int32(e.Usage.CacheWriteTokens)
 	}
 
 	// Populate spawn-specific fields in the proto Data
@@ -3987,15 +3991,17 @@ func sessionReadModelToProto(rm *agentsquery.AgentSessionReadModel) *agentspb.Ag
 
 func turnReadModelToProto(rm *agentsquery.AgentSessionTurnReadModel) *agentspb.AgentSessionTurn {
 	turn := &agentspb.AgentSessionTurn{
-		Id:               rm.ID,
-		SessionId:        rm.SessionID,
-		TurnNumber:       rm.TurnNumber,
-		Status:           stringToTurnStatus(rm.Status),
-		PromptTokens:     rm.PromptTokens,
-		CompletionTokens: rm.CompletionTokens,
-		TotalTokens:      rm.TotalTokens,
-		LatencyMs:        rm.LatencyMs,
-		CreatedAt:        utils.ParseTimestamp(rm.CreatedAt),
+		Id:                    rm.ID,
+		SessionId:             rm.SessionID,
+		TurnNumber:            rm.TurnNumber,
+		Status:                stringToTurnStatus(rm.Status),
+		PromptTokens:          rm.PromptTokens,
+		CompletionTokens:      rm.CompletionTokens,
+		TotalTokens:           rm.TotalTokens,
+		CacheReadInputTokens:  rm.CacheReadInputTokens,
+		CacheWriteInputTokens: rm.CacheWriteInputTokens,
+		LatencyMs:             rm.LatencyMs,
+		CreatedAt:             utils.ParseTimestamp(rm.CreatedAt),
 	}
 
 	if rm.UserInput.Valid {

@@ -711,13 +711,24 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			return state, fmt.Errorf("LLM call failed: %w", err)
 		}
 
-		// Accumulate usage
+		// Accumulate usage. Cache buckets (read/write) live on PromptDetails
+		// and are accumulated separately so the turn-level breakdown survives
+		// multi-call turns.
+		var callCacheRead, callCacheWrite int
+		if resp.Usage.PromptDetails != nil {
+			callCacheRead = resp.Usage.PromptDetails.CacheReadTokens
+			callCacheWrite = resp.Usage.PromptDetails.CacheWriteTokens
+		}
 		state.TurnUsage.PromptTokens += resp.Usage.PromptTokens
 		state.TurnUsage.CompletionTokens += resp.Usage.CompletionTokens
 		state.TurnUsage.TotalTokens += resp.Usage.TotalTokens
+		state.TurnUsage.CacheReadTokens += callCacheRead
+		state.TurnUsage.CacheWriteTokens += callCacheWrite
 		state.CumulativeUsage.PromptTokens += resp.Usage.PromptTokens
 		state.CumulativeUsage.CompletionTokens += resp.Usage.CompletionTokens
 		state.CumulativeUsage.TotalTokens += resp.Usage.TotalTokens
+		state.CumulativeUsage.CacheReadTokens += callCacheRead
+		state.CumulativeUsage.CacheWriteTokens += callCacheWrite
 
 		// Mirror provider response onto the agent turn span so the trace
 		// detail panel can render Output / response model / finish reason
@@ -752,8 +763,10 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 				var pd, cd *attrs.TokenBreakdown
 				if resp.Usage.PromptDetails != nil {
 					pd = &attrs.TokenBreakdown{
-						CachedTokens: int64(resp.Usage.PromptDetails.CachedTokens),
-						AudioTokens:  int64(resp.Usage.PromptDetails.AudioTokens),
+						CachedTokens:     int64(resp.Usage.PromptDetails.CachedTokens),
+						CacheReadTokens:  int64(resp.Usage.PromptDetails.CacheReadTokens),
+						CacheWriteTokens: int64(resp.Usage.PromptDetails.CacheWriteTokens),
+						AudioTokens:      int64(resp.Usage.PromptDetails.AudioTokens),
 					}
 				}
 				if resp.Usage.CompletionDetails != nil {
@@ -780,6 +793,8 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 				PromptTokens:     resp.Usage.PromptTokens,
 				CompletionTokens: resp.Usage.CompletionTokens,
 				TotalTokens:      resp.Usage.TotalTokens,
+				CacheReadTokens:  callCacheRead,
+				CacheWriteTokens: callCacheWrite,
 			},
 			Data: map[string]interface{}{
 				"latency_ms": llmDuration,

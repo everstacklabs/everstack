@@ -144,8 +144,16 @@ type Event struct {
 }
 
 // UsageDelta tracks token usage for a single LLM call.
+//
+// PromptTokens is inclusive of cached tokens (cached + fresh = prompt),
+// matching the gateway Usage convention. CacheReadTokens and
+// CacheWriteTokens are non-overlapping subsets of PromptTokens so
+// consumers can compute the fresh portion (PromptTokens − CacheReadTokens
+// − CacheWriteTokens) and apply per-bucket billing rates.
 type UsageDelta struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
+	CacheReadTokens  int `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
 }

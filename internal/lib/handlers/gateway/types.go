@@ -58,12 +58,29 @@ type SamplingParams struct {
 
 // TokenDetails provides detailed breakdown of token usage.
 // Different providers expose different subsets of these fields.
+//
+// Cache accounting follows the opencode "dual-track" pattern: the
+// inclusive Usage.PromptTokens covers cached + fresh, while the
+// per-bucket fields here are non-overlapping. The invariant is:
+//
+//	PromptTokens = (fresh, non-cached) + CacheReadTokens + CacheWriteTokens
+//
+// Consumers compute the fresh portion as
+// PromptTokens − CacheReadTokens − CacheWriteTokens — that subtraction
+// is the right shape for billing because each bucket has its own rate
+// (Anthropic: ~10% cache read, ~125% cache write, 100% fresh).
+//
+// Surfaces that care about *context-window occupancy* use the
+// inclusive PromptTokens. Surfaces that care about *billable cost*
+// read the buckets and apply per-bucket pricing.
 type TokenDetails struct {
-	CachedTokens    int `json:"cached_tokens,omitempty"`    // OpenAI/Anthropic prompt caching
-	ReasoningTokens int `json:"reasoning_tokens,omitempty"` // o1/o3 reasoning models
-	AudioTokens     int `json:"audio_tokens,omitempty"`     // Multimodal audio input/output
-	TextTokens      int `json:"text_tokens,omitempty"`      // Text-only tokens (when audio is separate)
-	ImageTokens     int `json:"image_tokens,omitempty"`     // Vision model image tokens
+	CachedTokens     int `json:"cached_tokens,omitempty"`      // CacheReadTokens + CacheWriteTokens (legacy aggregate; kept for back-compat)
+	CacheReadTokens  int `json:"cache_read_tokens,omitempty"`  // Cache hits — re-using a prior request's cached prefix
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"` // Cache writes — tokens written into the cache this call (Anthropic only)
+	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`   // o1/o3 reasoning models
+	AudioTokens      int `json:"audio_tokens,omitempty"`       // Multimodal audio input/output
+	TextTokens       int `json:"text_tokens,omitempty"`        // Text tokens (when separated from audio); not used for cache split
+	ImageTokens      int `json:"image_tokens,omitempty"`       // Vision model image tokens
 }
 
 // Usage describes token usage for a request.
