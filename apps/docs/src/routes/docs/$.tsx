@@ -237,27 +237,17 @@ export function DocsRouteContent({ data }: { data: any }) {
           tabs: {
             transform(option) {
               const url = normalizeDocsUrl(option.url);
+              const iconClass =
+                "w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5";
               const icons: Record<string, React.ReactNode> = {
-                "/docs": (
-                  <BookOpen className="w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5" />
-                ),
-                "/docs/getting-started": (
-                  <BookOpen className="w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5" />
-                ),
-                "/docs/sdks": (
-                  <Boxes className="w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5" />
-                ),
-                "/docs/deployment": (
-                  <Rocket className="w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5" />
-                ),
-                "/docs/api-reference": (
-                  <Code className="w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5" />
-                ),
-                "/docs/cli": (
-                  <Terminal className="w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5" />
-                ),
+                "getting-started": <BookOpen className={iconClass} />,
+                sdks: <Boxes className={iconClass} />,
+                deployment: <Rocket className={iconClass} />,
+                "api-reference": <Code className={iconClass} />,
+                cli: <Terminal className={iconClass} />,
               };
-              return { ...option, url, icon: icons[url] ?? option.icon };
+              const segment = url.split("/").filter(Boolean).pop() ?? "";
+              return { ...option, url, icon: icons[segment] ?? option.icon };
             },
           },
           components: {
