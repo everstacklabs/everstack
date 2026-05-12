@@ -254,11 +254,19 @@ export function InstancesTab() {
 
                 const goShell: NavigateOptions = { to: '/deployments/sandboxes', search: { tab: 'shell', sessionId: inst.sessionId } }
                 const goLogs: NavigateOptions = { to: '/deployments/sandboxes', search: { tab: 'logs', sessionId: inst.sessionId } }
+                // Sandbox config lives on the owning agent's read model. Send the
+                // user to the Environment panel of that agent so they can edit
+                // image, network mode, allowed hosts, etc. in one place — the
+                // sandbox page itself doesn't own the config record.
+                const goEditConfig: NavigateOptions | null = inst.agentId
+                    ? { to: '/deployments/agents/$agentId/settings', params: { agentId: inst.agentId }, search: { section: 'environment' } }
+                    : null
 
                 const showShell = isRunning
                 // Logs work live for running and historically for stopped/failed/terminated
                 // (stream may be empty for terminated; the events tab covers history).
                 const showLogs = isRunning || isStopped || isFailed || isTerminated
+                const showEditConfig = !!goEditConfig
                 const showStop = isRunning
                 const showRevive = isStopped
                 // Recreate spawns a new sandbox from the stored config — works for any
@@ -271,7 +279,7 @@ export function InstancesTab() {
                 const showTerminate = isRunning || isStopped || isFailed
                 const showDelete = isTerminated
 
-                const hasViewActions = showShell || showLogs
+                const hasViewActions = showShell || showLogs || showEditConfig
                 const hasLifecycleActions = showStop || showRevive || showRecreate
                 const hasDestructive = showTerminate || showDelete
                 const hasAny = hasViewActions || hasLifecycleActions || hasDestructive
@@ -315,6 +323,15 @@ export function InstancesTab() {
                                     >
                                         <Iconify.Icon icon="heroicons:document-text" className="size-4" />
                                         View logs
+                                    </DropdownMenuItem>
+                                )}
+                                {showEditConfig && goEditConfig && (
+                                    <DropdownMenuItem
+                                        onSelect={() => navigate(goEditConfig)}
+                                        className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                                    >
+                                        <Iconify.Icon icon="heroicons:cog-6-tooth" className="size-4" />
+                                        Edit configuration
                                     </DropdownMenuItem>
                                 )}
                                 {hasViewActions && hasLifecycleActions && (
