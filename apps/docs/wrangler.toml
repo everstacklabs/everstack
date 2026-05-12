@@ -1,8 +1,5 @@
 name = "es-core"
-compatibility_date = "2025-05-01"
+compatibility_date = "2026-05-12"
 
 [assets]
 directory = "./dist/client"
-# Every valid path is prerendered to its own index.html, so unknown
-# paths get a plain 404 (default). Add a custom 404.html later if needed.
-not_found_handling = "none"

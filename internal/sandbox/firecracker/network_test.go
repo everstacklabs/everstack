@@ -56,3 +56,24 @@ func TestGuestResolvers(t *testing.T) {
 		})
 	}
 }
+
+func TestVMChainName(t *testing.T) {
+	// iptables chain names are capped at 28 chars. TAP names are <=15 chars,
+	// so "EVS-<tap>" must always fit.
+	cases := []struct {
+		tap  string
+		want string
+	}{
+		{"tap-abc123", "EVS-tap-abc123"},
+		{"tap-0123456789a", "EVS-tap-0123456789a"},
+	}
+	for _, tc := range cases {
+		got := vmChainName(tc.tap)
+		if got != tc.want {
+			t.Fatalf("vmChainName(%q): got %q, want %q", tc.tap, got, tc.want)
+		}
+		if len(got) > 28 {
+			t.Fatalf("chain name %q exceeds iptables 28-char limit", got)
+		}
+	}
+}

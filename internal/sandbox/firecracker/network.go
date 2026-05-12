@@ -190,19 +190,49 @@ func CleanupNetwork(cfg *NetworkConfig) {
 	cleanupTap(cfg.TapDevice)
 }
 
+// vmChainName returns the per-VM iptables chain name. All FORWARD rules for
+// a given VM live inside this chain, and FORWARD jumps to it at position 1
+// so CNI / default-DROP rules above us cannot preempt egress.
+func vmChainName(tapDevice string) string {
+	// iptables caps chain names at 28 chars; tap names are <=15, so
+	// "EVS-<tap>" stays well under the limit.
+	return "EVS-" + tapDevice
+}
+
 func configureIptables(cfg *NetworkConfig) error {
+	if cfg.Mode == sandbox.NetworkDeny {
+		return nil // no rules needed
+	}
+
+	chain := vmChainName(cfg.TapDevice)
+
+	// Build the per-VM chain up front, then jump into it from FORWARD at
+	// position 1. Doing the inner rules inside our own chain means we don't
+	// have to fight for position against CNI rules that live in FORWORD —
+	// they get one shot at a packet (the jump) and our chain owns the
+	// decision from there.
+	//
+	// If a previous instance with the same TAP name crashed without cleanup,
+	// the chain may already exist. Flushing first keeps us idempotent.
+	_ = runCmd("iptables", "-F", chain)
+	_ = runCmd("iptables", "-X", chain)
+	if err := runCmd("iptables", "-N", chain); err != nil {
+		return fmt.Errorf("create chain %s: %w", chain, err)
+	}
+
+	// Return traffic for established connections is always allowed (both
+	// directions of an existing flow).
+	if err := runCmd("iptables", "-A", chain,
+		"-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"); err != nil {
+		return err
+	}
+
 	switch cfg.Mode {
 	case sandbox.NetworkAllow:
-		// Allow all outbound, enable NAT
-		if err := runCmd("iptables", "-t", "nat", "-A", "POSTROUTING",
-			"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE"); err != nil {
+		// Unrestricted egress for the guest.
+		if err := runCmd("iptables", "-A", chain, "-i", cfg.TapDevice, "-j", "ACCEPT"); err != nil {
 			return err
 		}
-		if err := runCmd("iptables", "-A", "FORWARD", "-o", cfg.TapDevice,
-			"-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"); err != nil {
-			return err
-		}
-		return runCmd("iptables", "-A", "FORWARD", "-i", cfg.TapDevice, "-j", "ACCEPT")
 
 	case sandbox.NetworkWhitelist:
 		// Whitelist mode is enforced at the DNS layer by the per-VM proxy
@@ -217,74 +247,93 @@ func configureIptables(cfg *NetworkConfig) error {
 		// which only resolved the hostname once at rule-insertion time. CDN
 		// rotations and wildcard entries silently failed and the trailing
 		// DROP rule killed all egress — that was the user-visible bug.
-		if err := runCmd("iptables", "-t", "nat", "-A", "POSTROUTING",
-			"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE"); err != nil {
-			return err
-		}
-		if err := runCmd("iptables", "-A", "FORWARD", "-o", cfg.TapDevice,
-			"-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"); err != nil {
-			return err
-		}
-
-		// Accept DNS queries from the guest destined for the host TAP IP
-		// (where our proxy listens). Required when the INPUT chain's
-		// default policy is anything stricter than ACCEPT.
-		_ = runCmd("iptables", "-A", "INPUT", "-i", cfg.TapDevice, "-d", cfg.HostIP,
-			"-p", "udp", "--dport", "53", "-j", "ACCEPT")
-		_ = runCmd("iptables", "-A", "INPUT", "-i", cfg.TapDevice, "-d", cfg.HostIP,
-			"-p", "tcp", "--dport", "53", "-j", "ACCEPT")
 
 		// Force the guest through the proxy: drop any DNS traffic that's
 		// going somewhere other than our host IP, so a misconfigured guest
 		// or a malicious one can't bypass the allowlist by hard-coding
 		// 8.8.8.8. The proxy itself uses cfg.DNSServers as upstream from
 		// the host network, so legitimate lookups still succeed.
-		if err := runCmd("iptables", "-A", "FORWARD", "-i", cfg.TapDevice,
+		if err := runCmd("iptables", "-A", chain, "-i", cfg.TapDevice,
 			"!", "-d", cfg.HostIP, "-p", "udp", "--dport", "53", "-j", "DROP"); err != nil {
 			return err
 		}
-		if err := runCmd("iptables", "-A", "FORWARD", "-i", cfg.TapDevice,
+		if err := runCmd("iptables", "-A", chain, "-i", cfg.TapDevice,
 			"!", "-d", cfg.HostIP, "-p", "tcp", "--dport", "53", "-j", "DROP"); err != nil {
 			return err
 		}
 
 		// All other egress is allowed; the DNS layer is what limits which
 		// hosts the guest can reach.
+		if err := runCmd("iptables", "-A", chain, "-i", cfg.TapDevice, "-j", "ACCEPT"); err != nil {
+			return err
+		}
+
+		// Accept DNS queries from the guest destined for the host TAP IP
+		// (where our proxy listens). Inserted at position 1 of INPUT so a
+		// stricter default policy can't block us.
+		if err := runCmd("iptables", "-I", "INPUT", "1", "-i", cfg.TapDevice, "-d", cfg.HostIP,
+			"-p", "udp", "--dport", "53", "-j", "ACCEPT"); err != nil {
+			return err
+		}
+		if err := runCmd("iptables", "-I", "INPUT", "1", "-i", cfg.TapDevice, "-d", cfg.HostIP,
+			"-p", "tcp", "--dport", "53", "-j", "ACCEPT"); err != nil {
+			return err
+		}
+
 		if len(cfg.AllowedHosts) > 0 {
 			logger.WithFields("tap", cfg.TapDevice, "allowed_hosts", len(cfg.AllowedHosts)).
 				Debug("firecracker_network: whitelist gated at DNS proxy, allowing MASQUERADEd egress")
 		}
-		return runCmd("iptables", "-A", "FORWARD", "-i", cfg.TapDevice, "-j", "ACCEPT")
-
-	default: // NetworkDeny - no rules needed, no NAT
-		return nil
 	}
+
+	// Jump into the per-VM chain at the very top of FORWARD for both
+	// directions. Position 1 is essential — hosts running CNI (k3s/k8s,
+	// flannel, calico) often have DROP rules above us, and `-A FORWARD`
+	// would put our jumps at the bottom where they never see a packet.
+	// That's why "allow" mode appeared to give no network despite the
+	// MASQUERADE being in place.
+	if err := runCmd("iptables", "-I", "FORWARD", "1", "-i", cfg.TapDevice, "-j", chain); err != nil {
+		return err
+	}
+	if err := runCmd("iptables", "-I", "FORWARD", "1", "-o", cfg.TapDevice, "-j", chain); err != nil {
+		return err
+	}
+
+	// Source-NAT for outbound traffic. Same logic — insert at the top of
+	// POSTROUTING so we run before any CNI MASQUERADE that might rewrite
+	// our packets onto a different interface than we expect.
+	if err := runCmd("iptables", "-t", "nat", "-I", "POSTROUTING", "1",
+		"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE"); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func cleanupIptables(cfg *NetworkConfig) {
-	switch cfg.Mode {
-	case sandbox.NetworkAllow:
-		_ = runCmd("iptables", "-t", "nat", "-D", "POSTROUTING",
-			"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE")
-		_ = runCmd("iptables", "-D", "FORWARD", "-o", cfg.TapDevice,
-			"-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT")
-		_ = runCmd("iptables", "-D", "FORWARD", "-i", cfg.TapDevice, "-j", "ACCEPT")
+	if cfg.Mode == sandbox.NetworkDeny {
+		return
+	}
 
-	case sandbox.NetworkWhitelist:
-		_ = runCmd("iptables", "-t", "nat", "-D", "POSTROUTING",
-			"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE")
-		_ = runCmd("iptables", "-D", "FORWARD", "-o", cfg.TapDevice,
-			"-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT")
+	chain := vmChainName(cfg.TapDevice)
+
+	// Remove the FORWARD jumps before flushing the chain — iptables
+	// refuses to delete a chain that's still referenced.
+	_ = runCmd("iptables", "-D", "FORWARD", "-i", cfg.TapDevice, "-j", chain)
+	_ = runCmd("iptables", "-D", "FORWARD", "-o", cfg.TapDevice, "-j", chain)
+
+	if cfg.Mode == sandbox.NetworkWhitelist {
 		_ = runCmd("iptables", "-D", "INPUT", "-i", cfg.TapDevice, "-d", cfg.HostIP,
 			"-p", "udp", "--dport", "53", "-j", "ACCEPT")
 		_ = runCmd("iptables", "-D", "INPUT", "-i", cfg.TapDevice, "-d", cfg.HostIP,
 			"-p", "tcp", "--dport", "53", "-j", "ACCEPT")
-		_ = runCmd("iptables", "-D", "FORWARD", "-i", cfg.TapDevice,
-			"!", "-d", cfg.HostIP, "-p", "udp", "--dport", "53", "-j", "DROP")
-		_ = runCmd("iptables", "-D", "FORWARD", "-i", cfg.TapDevice,
-			"!", "-d", cfg.HostIP, "-p", "tcp", "--dport", "53", "-j", "DROP")
-		_ = runCmd("iptables", "-D", "FORWARD", "-i", cfg.TapDevice, "-j", "ACCEPT")
 	}
+
+	_ = runCmd("iptables", "-t", "nat", "-D", "POSTROUTING",
+		"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE")
+
+	_ = runCmd("iptables", "-F", chain)
+	_ = runCmd("iptables", "-X", chain)
 }
 
 func cleanupTap(tapName string) {
