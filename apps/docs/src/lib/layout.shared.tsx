@@ -6,9 +6,9 @@ export function baseOptions(): BaseLayoutProps {
       title: (
         <>
           <img
-            src={import.meta.env.BASE_URL + 'everstack-logo.svg'}
-            alt=""
-            className="h-5 w-5"
+            src={import.meta.env.BASE_URL + 'everstack-logo-small.svg'}
+            alt="Everstack"
+            className="h-7 w-7 shrink-0"
           />
           <span>Everstack</span>
         </>
