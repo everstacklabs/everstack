@@ -56,6 +56,11 @@ Use webhooks when an external system should trigger work inside the sandbox.
 
 Good fits include:
 
+- GitHub push or PR handlers
+- Stripe billing callbacks
+- custom SaaS event processing
+- inbound file-processing triggers
+- internal platform hooks
 
 Each webhook can run a command in response to an HTTP request, with:
 
@@ -103,7 +108,7 @@ These features can also be combined. For example, a sandbox might expose a statu
 
 ## Related pages
 
-- [Sandboxes Overview](/docs/documentation/sandboxes/overview)
-- [Networking](/docs/documentation/sandboxes/networking)
-- [Shell & Files](/docs/documentation/sandboxes/shell-and-files)
+- [Sandboxes Overview](/docs/getting-started/sandboxes/overview)
+- [Networking](/docs/getting-started/sandboxes/networking)
+- [Shell & Files](/docs/getting-started/sandboxes/shell-and-files)
 - [Sandbox API](/docs/api-reference/sandbox)

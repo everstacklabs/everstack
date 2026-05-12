@@ -172,6 +172,7 @@ export const clientLoader = browserCollections.docs.createClientLoader({
     const rootIndexUrls = [
       "/docs",
       "/docs/index",
+      "/docs/getting-started",
       "/docs/sdks",
       "/docs/deployment",
       "/docs/api-reference",
@@ -240,7 +241,7 @@ export function DocsRouteContent({ data }: { data: any }) {
                 "/docs": (
                   <BookOpen className="w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5" />
                 ),
-                "/docs/documentation": (
+                "/docs/getting-started": (
                   <BookOpen className="w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5" />
                 ),
                 "/docs/sdks": (

@@ -12,6 +12,67 @@ This page describes how the system is designed and how its components fit togeth
 
 Everstack is composed of seven subsystems. All share the same authentication, observability, and governance layer — there are no separate auth flows or siloed telemetry.
 
+```mermaid
+graph TB
+    subgraph clients [" "]
+        direction LR
+        SDK["SDKs<br/><small>Go · Python · Node · Rust · Java · Kotlin</small>"]
+        COMPAT["OpenAI-compatible API"]
+        GRPC["Native gRPC"]
+    end
+
+    subgraph everstack ["Everstack"]
+        direction TB
+
+        subgraph gateway ["Gateway"]
+            direction LR
+            AUTH["Auth"]
+            RATE["Rate Limit"]
+            CACHE["Cache"]
+            ROUTE["Route"]
+            PROVIDER["Provider Call"]
+            AUTH --> RATE --> CACHE --> ROUTE --> PROVIDER
+        end
+
+        subgraph services ["Application Services"]
+            direction LR
+            AGENTS["Agents<br/><small>Tools · Sandbox · HITL<br/>Multi-agent collaboration</small>"]
+            WORKFLOWS["Workflows<br/><small>Visual DAG builder<br/>15 node types</small>"]
+            MEMORY["Memory<br/><small>Vector search · RAG<br/>4 backends</small>"]
+            FUNCTIONS["Functions<br/><small>Isolated serverless<br/>execution</small>"]
+        end
+
+        subgraph platform ["Shared Platform"]
+            direction LR
+            OTEL["Observability"]
+            CQRS["Event Bus"]
+            CONFIG["Config"]
+            LICENSE["Licensing"]
+        end
+    end
+
+    subgraph providers ["AI Providers"]
+        direction LR
+        OPENAI["OpenAI"]
+        ANTHROPIC["Anthropic"]
+        GOOGLE["Google"]
+        OTHERS["Mistral · Cohere · DeepSeek · Ollama · ..."]
+    end
+
+    subgraph storage ["Data Layer"]
+        direction LR
+        PG["PostgreSQL<br/><small>State</small>"]
+        CH["ClickHouse<br/><small>Telemetry</small>"]
+        REDIS["Redis<br/><small>Cache</small>"]
+        VECTOR["Vector Store<br/><small>Embeddings</small>"]
+    end
+
+    clients --> gateway
+    gateway --> providers
+    services --> platform
+    gateway --> platform
+    platform --> storage
+```
 
 ### Why This Shape
 
@@ -27,6 +88,27 @@ Everstack is composed of seven subsystems. All share the same authentication, ob
 
 The gateway is the primary API surface. It accepts OpenAI-compatible requests and routes them to one of 17+ upstream LLM providers.
 
+```mermaid
+flowchart LR
+    REQ["Request"] --> A
+
+    subgraph pipeline ["Gateway Pipeline"]
+        direction LR
+        A["Auth<br/><small>API key · license<br/>access policy</small>"]
+        B["Guard<br/><small>Rate limit<br/>spend cap</small>"]
+        C{"Cache"}
+        D["Route<br/><small>Model resolution<br/>weighted key selection</small>"]
+        E["Execute<br/><small>Provider call<br/>fallback chain</small>"]
+
+        A --> B --> C
+        C -- "HIT" --> HIT["Return cached"]
+        C -- "MISS" --> D --> E
+    end
+
+    E --> T["Telemetry<br/><small>Trace · tokens · cost</small>"]
+    E --> RES["Response"]
+    HIT --> RES
+```
 
 **Provider routing** — Each provider registers through a factory. At request time, the gateway selects a provider and API key based on model config, key weights, and real-time rate-limit state from Redis. If the primary provider fails, the fallback chain is evaluated automatically.
 
@@ -153,6 +235,17 @@ Beyond standard OTEL signals, Everstack adds:
 
 ## Security and Governance
 
+| Layer                  | Mechanism                                                                                       |
+| ---------------------- | ----------------------------------------------------------------------------------------------- |
+| **Authentication**     | API key validation on every request. Keys support rotation, revocation, and scoped permissions. |
+| **Machine-to-machine** | Internal service calls are signed with device fingerprints and anti-replay nonces.              |
+| **Spend control**      | Real-time budget enforcement. Spend limits and token caps are checked before any provider call. |
+| **Rate limiting**      | Per-key, per-model, and global rate limits with state in Redis.                                 |
+| **Encryption**         | API keys encrypted at rest. TLS for all traffic.                                                |
+| **Data residency**     | Self-hosted mode: all data in your databases, nothing leaves your network.                      |
+| **Payload privacy**    | Request/response bodies are never stored unless you opt in. Retention is configurable.          |
+| **Audit**              | Every action is logged with user, timestamp, and correlation ID.                                |
+| **License gating**     | Features are enforced per license tier. Unauthorized access is blocked at the middleware layer. |
 
 ---
 
@@ -171,6 +264,10 @@ You can run PostgreSQL alone for simpler deployments. Add ClickHouse when you ne
 
 ## Deployment
 
+| Model           | What you run                                                       | Data location                      |
+| --------------- | ------------------------------------------------------------------ | ---------------------------------- |
+| **Self-hosted** | Single binary or Docker container + your databases                 | Everything on your infrastructure  |
+| **Cloud**       | Managed by Everstack with multi-tenant isolation, SSO, and billing | Hosted with configurable retention |
 
 Both modes use the same core binary. Configuration is via YAML files and environment variables (prefixed `EVS_`). Config changes are hot-reloaded without restarts.
 
@@ -178,12 +275,12 @@ Both modes use the same core binary. Configuration is via YAML files and environ
 
 ## Where to Go Next
 
-- [Quickstart](/docs/documentation/quickstart) — Get running in minutes
-- [Configuration](/docs/documentation/configuration) — Config reference and environment variables
-- [Providers](/docs/documentation/providers) — Connect your LLM providers
-- [Gateway](/docs/documentation/gateway/overview) — Routing, caching, and rate limiting
-- [Agents](/docs/documentation/agents/overview) — Build and manage autonomous agents
-- [Studio](/docs/documentation/studio/overview) — Visual workflow builder
-- [Memory](/docs/documentation/memory/overview) — Vector search and RAG
-- [Observability](/docs/documentation/observability/overview) — Traces, logs, and metrics
-- [Authentication](/docs/documentation/authentication) — Auth and access control
+- [Quickstart](/docs/getting-started/quickstart) — Get running in minutes
+- [Configuration](/docs/getting-started/configuration) — Config reference and environment variables
+- [Providers](/docs/getting-started/providers) — Connect your LLM providers
+- [Gateway](/docs/getting-started/gateway/overview) — Routing, caching, and rate limiting
+- [Agents](/docs/getting-started/agents/overview) — Build and manage autonomous agents
+- [Studio](/docs/getting-started/studio/overview) — Visual workflow builder
+- [Memory](/docs/getting-started/memory/overview) — Vector search and RAG
+- [Observability](/docs/getting-started/observability/overview) — Traces, logs, and metrics
+- [Authentication](/docs/getting-started/authentication) — Auth and access control

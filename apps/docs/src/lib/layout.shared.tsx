@@ -10,12 +10,12 @@ export function baseOptions(): BaseLayoutProps {
       {
         type: 'menu',
         text: 'Documentation',
-        url: '/docs',
+        url: '/docs/getting-started',
         items: [
           {
-            text: 'Documentation',
-            url: '/docs',
-            description: 'Guides, concepts, and features',
+            text: 'Getting Started',
+            url: '/docs/getting-started',
+            description: 'Install, configure, and run Everstack',
           },
           {
             text: 'SDKs',

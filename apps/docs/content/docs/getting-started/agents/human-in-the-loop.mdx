@@ -22,6 +22,11 @@ Use approval gates when an action is valuable to automate up to the decision poi
 
 Common cases include:
 
+- production deploys or restarts
+- destructive mutations such as delete, terminate, revoke, or drop
+- billing or subscription changes
+- outbound emails, webhooks, Slack messages, or other external communication
+- actions involving secrets, credentials, admin operations, or regulated data
 
 ## How it works at a high level
 
@@ -48,7 +53,7 @@ Reviewers can:
 - leave reviewer notes
 - see resolved history for audit and debugging
 
-For a full walkthrough of that interface, see [Approvals Center](/docs/documentation/agents/approvals-center).
+For a full walkthrough of that interface, see [Approvals Center](/docs/getting-started/agents/approvals-center).
 
 ## Session state and events
 

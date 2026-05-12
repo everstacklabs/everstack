@@ -8,6 +8,12 @@ icon: Lock
 
 Everstack uses different authentication strategies depending on your deployment mode:
 
+| Deployment      | Auth Method                | How It Works                                            |
+| --------------- | -------------------------- | ------------------------------------------------------- |
+| **Self-hosted** | Email/password, magic link | Built-in auth with sessions stored in PostgreSQL        |
+| **Cloud**       | OAuth / SSO via WorkOS     | Google, Microsoft, GitHub, or enterprise SSO            |
+| **Both**        | Same-origin bypass         | Automatic when dashboard is served by the same instance |
+| **Both**        | API key                    | `x-mf-api-key` header for programmatic access           |
 
 ## Authentication Flow
 
@@ -83,6 +89,7 @@ The instance owner and admins can invite team members:
 - **Remove** — owners can remove members; owners cannot remove themselves
 - **Revoke** — cancel a pending invitation before it's accepted
 
+Team member limits are enforced by your license. The `seatLimit` is checked when sending invitations.
 
 ### Session Management
 
@@ -119,16 +126,34 @@ If `SameSite=None` is configured but `Secure` is relaxed, it's automatically dow
 
 ## Cloud Authentication
 
+Cloud-managed instances authenticate through [WorkOS](https://workos.com), which provides OAuth and enterprise SSO.
 
 ### Supported Providers
 
+| Provider       | Identifier          |
+| -------------- | ------------------- |
+| Google         | `GoogleOAuth`       |
+| Microsoft      | `MicrosoftOAuth`    |
+| GitHub         | `GitHubOAuth`       |
+| WorkOS AuthKit | `authkit`           |
+| Enterprise SSO | Via `connection_id` |
 
 ### OAuth Flow
 
+1. The dashboard calls `GetAuthURL` with the desired provider
+2. The user is redirected to the provider's login page
+3. After authentication, the provider redirects back with an authorization code
+4. Everstack exchanges the code with WorkOS for user information and tokens
+5. A session is created with the WorkOS access token and refresh token stored
+6. The `es_everstack_session` cookie is set
 
 ### Token Management
 
+Cloud sessions store WorkOS OAuth tokens alongside the session:
 
+- **Access token** — short-lived JWT used for WorkOS API calls
+- **Refresh token** — used to obtain new access tokens when they expire
+- **Token expiry** — parsed from the JWT `exp` claim, capped at 24 hours for security
 
 Token refresh happens automatically when the `RefreshSession` endpoint is called and the access token is within 30 seconds of expiry.
 
@@ -147,7 +172,7 @@ This allows users to log in once on the cloud dashboard and seamlessly access an
 
 ## API Key Authentication
 
-For programmatic access (scripts, CI/CD, SDKs), use API keys. See [API Keys](/docs/documentation/vault/api-keys) for creating and using API keys.
+For programmatic access (scripts, CI/CD, SDKs), use API keys. See [API Keys](/docs/getting-started/vault/api-keys) for creating and using API keys.
 
 API keys are passed via the `x-mf-api-key` header:
 

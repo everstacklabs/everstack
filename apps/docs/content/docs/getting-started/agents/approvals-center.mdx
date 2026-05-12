@@ -38,6 +38,12 @@ The page is split into two main areas.
 
 The left side shows a list of approval reviews with:
 
+- status
+- agent name
+- turn number
+- a short summary of the action the agent wants to take
+- request and expiry timing
+- inferred risk badges such as destructive, production, external, billing, or sensitive
 
 Pending reviews are sorted by expiry so urgent actions surface first.
 
@@ -103,6 +109,11 @@ The Approvals Center is useful for actions where autonomy is helpful but fully a
 
 Common examples:
 
+- deployment or production changes
+- destructive file or infrastructure operations
+- billing or customer-impacting actions
+- sending external communications
+- anything involving secrets, credentials, or admin access
 
 ## Good mental model
 
@@ -112,6 +123,6 @@ The model can still reason, plan, and prepare the exact action. The human stays 
 
 ## Related pages
 
-- [Human-in-the-Loop](/docs/documentation/agents/human-in-the-loop)
-- [Sessions](/docs/documentation/agents/sessions)
-- [Tools](/docs/documentation/agents/tools)
+- [Human-in-the-Loop](/docs/getting-started/agents/human-in-the-loop)
+- [Sessions](/docs/getting-started/agents/sessions)
+- [Tools](/docs/getting-started/agents/tools)

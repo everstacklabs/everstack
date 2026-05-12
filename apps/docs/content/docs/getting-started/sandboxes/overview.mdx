@@ -74,6 +74,7 @@ Create a Python sandbox, install your dependencies, and add a cron to pull data 
 
 ### Webhook-driven worker
 
+Create a sandbox that accepts incoming webhooks, verifies the signature, and runs a command such as `python process_event.py`. This is a good fit for GitHub, Stripe, or internal event handlers.
 
 ### Safe agent execution
 
@@ -117,7 +118,7 @@ Read [Functions vs Sandboxes](/docs/functions-vs-sandboxes) for the full compari
 
 ## Next steps
 
-- Use [Automation](/docs/documentation/sandboxes/automation) to design cron-driven and webhook-driven workers.
-- Use [Networking](/docs/documentation/sandboxes/networking) to expose ports and understand egress policy.
-- Use [Shell & Files](/docs/documentation/sandboxes/shell-and-files) to work interactively inside a sandbox.
+- Use [Automation](/docs/getting-started/sandboxes/automation) to design cron-driven and webhook-driven workers.
+- Use [Networking](/docs/getting-started/sandboxes/networking) to expose ports and understand egress policy.
+- Use [Shell & Files](/docs/getting-started/sandboxes/shell-and-files) to work interactively inside a sandbox.
 - Use the [Sandbox API](/docs/api-reference/sandbox) to automate lifecycle, ports, events, crons, and webhooks.

@@ -8,6 +8,74 @@ Everstack ships with a built-in **model catalog** containing 22 LLM providers an
 
 ## Supported Providers
 
+<Cards>
+  <Card title="OpenAI" href="https://platform.openai.com">
+    GPT-4o, GPT-4o-mini, o3-mini, text-embedding-3-small, and more. Chat, vision, function calling, embeddings, fine-tuning.
+  </Card>
+  <Card title="Anthropic" href="https://console.anthropic.com">
+    Claude Opus 4.6, Claude Sonnet 4.5, Claude Haiku 4.5. Chat, vision, function calling, streaming.
+  </Card>
+  <Card title="Google" href="https://ai.google.dev">
+    Gemini 2.5 Pro, Gemini 2.0 Flash, and more. Chat, vision, function calling, embeddings.
+  </Card>
+  <Card title="Azure OpenAI" href="https://azure.microsoft.com/en-us/products/ai-services/openai-service">
+    OpenAI models hosted on Azure with deployment-based routing and Azure AD auth.
+  </Card>
+  <Card title="AWS Bedrock" href="https://aws.amazon.com/bedrock">
+    Claude, Titan, Llama, and more via AWS Bedrock. Uses AWS SigV4 authentication.
+  </Card>
+  <Card title="Vertex AI" href="https://cloud.google.com/vertex-ai">
+    Google Cloud-hosted models with OAuth2 authentication and project-based routing.
+  </Card>
+  <Card title="Groq" href="https://console.groq.com">
+    Ultra-fast inference for Llama, Mixtral, and Gemma models on Groq LPU hardware.
+  </Card>
+  <Card title="Together AI" href="https://www.together.ai">
+    Open-source models — Llama, Mixtral, CodeLlama, Qwen, and more. Chat, embeddings, function calling.
+  </Card>
+  <Card title="Fireworks AI" href="https://fireworks.ai">
+    High-performance inference for open-source models with function calling and streaming.
+  </Card>
+  <Card title="DeepSeek" href="https://platform.deepseek.com">
+    DeepSeek-V3, DeepSeek-R1, and Coder models. Chat, function calling, streaming.
+  </Card>
+  <Card title="Mistral" href="https://console.mistral.ai">
+    Mistral Large, Medium, Small, Codestral, and embedding models.
+  </Card>
+  <Card title="Cohere" href="https://dashboard.cohere.com">
+    Command R+, Command R, and Embed models. Chat, embeddings, RAG-optimized.
+  </Card>
+  <Card title="xAI" href="https://console.x.ai">
+    Grok models with chat, vision, and function calling support.
+  </Card>
+  <Card title="Perplexity" href="https://docs.perplexity.ai">
+    Sonar models optimized for search-augmented generation.
+  </Card>
+  <Card title="Cerebras" href="https://cloud.cerebras.ai">
+    Ultra-fast inference on Cerebras wafer-scale hardware.
+  </Card>
+  <Card title="NVIDIA NIM" href="https://build.nvidia.com">
+    NVIDIA-optimized models via the NIM inference microservice.
+  </Card>
+  <Card title="OpenRouter" href="https://openrouter.ai">
+    Meta-provider routing to 200+ models across multiple providers.
+  </Card>
+  <Card title="Ollama" href="https://ollama.com">
+    Run open-source models locally. Auto-discovers installed models.
+  </Card>
+  <Card title="HuggingFace" href="https://huggingface.co">
+    Inference API access to thousands of open-source models.
+  </Card>
+  <Card title="Qwen" href="https://www.alibabacloud.com/solutions/generative-ai/qwen">
+    Alibaba's Qwen family — chat, vision, and code models.
+  </Card>
+  <Card title="Minimax" href="https://www.minimax.chat">
+    Minimax chat and generation models.
+  </Card>
+  <Card title="Moonshot" href="https://www.moonshot.cn">
+    Moonshot AI models with long-context support.
+  </Card>
+</Cards>
 
 ## Configuring a Provider
 
@@ -30,14 +98,14 @@ gateway:
       model:
         - gpt-4o
         - gpt-4o-mini
-      api_key: YOUR_PROVIDER_API_KEY
+      api_key: sk-your-openai-key
       default: true
 
     - provider: anthropic
       model:
         - claude-sonnet-4-6
         - claude-haiku-4-5-20251001
-      api_key: YOUR_PROVIDER_API_KEY
+      api_key: sk-ant-your-anthropic-key
 
     - provider: google
       model:
@@ -249,7 +317,7 @@ Most providers use API key authentication, but some require different auth mecha
 
 ## Next Steps
 
-- [Configuration](/docs/documentation/configuration) — full config file reference
-- [Gateway Overview](/docs/documentation/gateway/overview) — routing, load balancing, and fallbacks
-- [Provider Keys](/docs/documentation/vault/provider-keys) — key management and rotation
-- [Quick Start](/docs/documentation/quickstart) — configure your first provider and send a request
+- [Configuration](/docs/getting-started/configuration) — full config file reference
+- [Gateway Overview](/docs/getting-started/gateway/overview) — routing, load balancing, and fallbacks
+- [Provider Keys](/docs/getting-started/vault/provider-keys) — key management and rotation
+- [Quick Start](/docs/getting-started/quickstart) — configure your first provider and send a request
