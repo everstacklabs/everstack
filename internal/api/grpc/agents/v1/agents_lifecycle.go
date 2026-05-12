@@ -47,6 +47,27 @@ func persistentSandboxID(agentID string) string {
 	return fmt.Sprintf("wks_%s", agentID)
 }
 
+// linkedSessionIDFromAgentConfig returns the linked sandbox session ID stored
+// at config.sandbox.linked_session_id, or "" if the agent is not linked.
+// All provision paths must consult this before creating a new sandbox so a
+// linked agent does not get a fresh sandbox provisioned alongside the one
+// it is meant to share.
+func linkedSessionIDFromAgentConfig(rawConfig []byte) string {
+	if len(rawConfig) == 0 {
+		return ""
+	}
+	var cfg map[string]interface{}
+	if err := json.Unmarshal(rawConfig, &cfg); err != nil {
+		return ""
+	}
+	sbx, ok := cfg["sandbox"].(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	lsid, _ := sbx["linked_session_id"].(string)
+	return lsid
+}
+
 func (s *Server) agentSandboxStillProvisioning(ctx context.Context, agentID string) bool {
 	if s.sandboxMgr == nil {
 		return false
@@ -243,17 +264,7 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 	}
 
 	// Check if the agent config specifies a linked sandbox (skip provisioning a new one)
-	var linkedSessionID string
-	if len(rm.Config) > 0 {
-		var agentCfg map[string]interface{}
-		if err := json.Unmarshal(rm.Config, &agentCfg); err == nil {
-			if sbx, ok := agentCfg["sandbox"].(map[string]interface{}); ok {
-				if lsid, ok := sbx["linked_session_id"].(string); ok && lsid != "" {
-					linkedSessionID = lsid
-				}
-			}
-		}
-	}
+	linkedSessionID := linkedSessionIDFromAgentConfig(rm.Config)
 
 	if linkedSessionID != "" {
 		// Link to existing sandbox: verify it exists and belongs to same tenant
@@ -1091,6 +1102,45 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 		return
 	}
 
+	// If the agent is linked to an existing sandbox, re-link rather than
+	// provisioning a new one. Destroying and recreating would tear down a
+	// sandbox that the agent does not own and replace it with an unrelated
+	// fresh one — exactly the symptom users have reported as "use existing
+	// generated a new sandbox of the same resource config."
+	if linkedSessionID := linkedSessionIDFromAgentConfig(rm.Config); linkedSessionID != "" {
+		if s.sandboxMgr == nil {
+			logger.WithFields("agent_id", agentID, "linked_session_id", linkedSessionID).
+				Error("agents: cannot re-link sandbox: sandbox manager not available")
+			resetStatus("created")
+			return
+		}
+		inst, linkErr := s.sandboxMgr.GetLinked(ctx, linkedSessionID, "trp-"+rm.ID, tenantID)
+		if linkErr != nil {
+			logger.WithFields("agent_id", agentID, "linked_session_id", linkedSessionID, "error", linkErr.Error()).
+				Error("agents: failed to re-link sandbox during reprovision")
+			resetStatus("created")
+			return
+		}
+		primarySessionID := s.ensurePrimarySession(ctx, tenantID, agentID, rm.PrimarySessionID.String)
+		bgCtx := context.Background()
+		if primarySessionID != "" {
+			s.db.ExecContext(bgCtx, `
+				UPDATE agent_definitions
+				SET sandbox_id = $2, primary_session_id = $3, lifecycle_status = 'idle', updated_at = NOW()
+				WHERE id = $1
+			`, agentID, inst.ID, primarySessionID)
+		} else {
+			s.db.ExecContext(bgCtx, `
+				UPDATE agent_definitions
+				SET sandbox_id = $2, lifecycle_status = 'idle', updated_at = NOW()
+				WHERE id = $1
+			`, agentID, inst.ID)
+		}
+		logger.WithFields("agent_id", agentID, "linked_session_id", linkedSessionID, "sandbox_id", inst.ID).
+			Info("agents: re-linked persistent agent to existing sandbox")
+		return
+	}
+
 	// Destroy old sandboxes (stopped/orphaned) before creating a new one.
 	// This prevents the K8s backend from hanging on waitForPodDeletion.
 	//
@@ -1328,6 +1378,18 @@ func (s *Server) maybeReprovisionAgent(ctx context.Context, rm *agentsquery.Agen
 
 	if !infraChanged && !identityChanged {
 		return
+	}
+
+	// Linked agents share another session's sandbox; we must never destroy
+	// it to apply this agent's resource changes. Resource-shaped updates do
+	// not apply to a linked sandbox — log and skip the infra branch. Identity
+	// sync below still runs against the shared sandbox.
+	if linkedSessionID := linkedSessionIDFromAgentConfig(rm.Config); linkedSessionID != "" {
+		if infraChanged {
+			logger.WithFields("agent_id", rm.ID, "linked_session_id", linkedSessionID).
+				Info("agents: skipping reprovision on update — agent is linked to an existing sandbox; resource changes do not apply")
+		}
+		infraChanged = false
 	}
 
 	if infraChanged {
