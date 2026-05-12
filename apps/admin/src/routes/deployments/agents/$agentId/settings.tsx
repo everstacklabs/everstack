@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { z } from 'zod'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   Brain,
@@ -9,6 +9,7 @@ import {
   Link2,
   Loader2,
   Pencil,
+  RotateCcw,
   ScrollText,
   ShieldCheck,
   SlidersHorizontal,
@@ -40,6 +41,7 @@ import {
   useAgentMemories,
   useDeactivateAgentMemory,
 } from '@/hooks/deployments/use-agent-memories'
+import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
 import {
   IdentityEditor,
   type IdentityKey,
@@ -49,6 +51,14 @@ import { LifecycleStatusBadge } from '@/components/deployments/agents/lifecycle-
 import { Loader } from '@everstack/ui/components'
 
 const {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Badge,
   Button,
   Input,
@@ -59,6 +69,7 @@ const {
   SelectTrigger,
   SelectValue,
   Switch,
+  Textarea,
 } = ui
 
 const settingsSearchSchema = z.object({
@@ -625,6 +636,8 @@ function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
   )
 }
 
+type SandboxMode = 'new' | 'existing'
+
 function EnvironmentPanel({
   agent,
   onEdit,
@@ -634,12 +647,166 @@ function EnvironmentPanel({
 }) {
   const sandbox = agent.sandboxConfig
   const envVarCount = Object.keys(sandbox?.envVars ?? {}).length
+  const updateMutation = useUpdateAgent()
+  const runningSandboxesOpts = useMemo(
+    () => ({ status: 'running' as const, limit: 100 }),
+    [],
+  )
+  const { data: runningSandboxes } = useSandboxInstances(runningSandboxesOpts)
+
+  // Seed staged state from the agent's current sandbox config. Edits stay
+  // local until the user confirms via the Apply & restart flow.
+  const initialMode: SandboxMode = sandbox?.linkedSessionId
+    ? 'existing'
+    : 'new'
+  const [mode, setMode] = useState<SandboxMode>(initialMode)
+  const [linkedSessionId, setLinkedSessionId] = useState(
+    sandbox?.linkedSessionId ?? '',
+  )
+  const [image, setImage] = useState(sandbox?.image ?? '')
+  const [cpuLimit, setCpuLimit] = useState(
+    sandbox?.cpuLimit ? String(sandbox.cpuLimit) : '',
+  )
+  const [memoryMb, setMemoryMb] = useState(
+    sandbox?.memoryMb ? sandbox.memoryMb.toString() : '',
+  )
+  const [diskMb, setDiskMb] = useState(
+    sandbox?.diskMb ? sandbox.diskMb.toString() : '',
+  )
+  const [timeoutSeconds, setTimeoutSeconds] = useState(
+    sandbox?.timeoutSeconds ? String(sandbox.timeoutSeconds) : '',
+  )
+  const [networkMode, setNetworkMode] = useState(
+    sandbox?.networkMode || 'whitelist',
+  )
+  const [allowedHosts, setAllowedHosts] = useState(
+    (sandbox?.allowedHosts ?? []).join('\n'),
+  )
+  const [gitRepoUrl, setGitRepoUrl] = useState(sandbox?.gitRepoUrl ?? '')
+  const [gitBranch, setGitBranch] = useState(sandbox?.gitBranch ?? '')
+  const [sshEnabled, setSshEnabled] = useState(sandbox?.sshEnabled ?? false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+
+  // Re-seed when the underlying agent record changes (e.g. read-model
+  // refetch after a successful save). Without this the staged fields keep
+  // their pre-save snapshot and look "dirty" forever.
+  useEffect(() => {
+    setMode(sandbox?.linkedSessionId ? 'existing' : 'new')
+    setLinkedSessionId(sandbox?.linkedSessionId ?? '')
+    setImage(sandbox?.image ?? '')
+    setCpuLimit(sandbox?.cpuLimit ? String(sandbox.cpuLimit) : '')
+    setMemoryMb(sandbox?.memoryMb ? sandbox.memoryMb.toString() : '')
+    setDiskMb(sandbox?.diskMb ? sandbox.diskMb.toString() : '')
+    setTimeoutSeconds(
+      sandbox?.timeoutSeconds ? String(sandbox.timeoutSeconds) : '',
+    )
+    setNetworkMode(sandbox?.networkMode || 'whitelist')
+    setAllowedHosts((sandbox?.allowedHosts ?? []).join('\n'))
+    setGitRepoUrl(sandbox?.gitRepoUrl ?? '')
+    setGitBranch(sandbox?.gitBranch ?? '')
+    setSshEnabled(sandbox?.sshEnabled ?? false)
+  }, [
+    sandbox?.linkedSessionId,
+    sandbox?.image,
+    sandbox?.cpuLimit,
+    sandbox?.memoryMb,
+    sandbox?.diskMb,
+    sandbox?.timeoutSeconds,
+    sandbox?.networkMode,
+    sandbox?.allowedHosts,
+    sandbox?.gitRepoUrl,
+    sandbox?.gitBranch,
+    sandbox?.sshEnabled,
+  ])
+
+  const parsedAllowedHosts = useMemo(
+    () =>
+      allowedHosts
+        .split(/[\n,]/)
+        .map((h) => h.trim())
+        .filter(Boolean),
+    [allowedHosts],
+  )
+
+  const dirty = useMemo(() => {
+    if (mode !== initialMode) return true
+    if (mode === 'existing') {
+      return linkedSessionId !== (sandbox?.linkedSessionId ?? '')
+    }
+    return (
+      image !== (sandbox?.image ?? '') ||
+      cpuLimit !== (sandbox?.cpuLimit ? String(sandbox.cpuLimit) : '') ||
+      memoryMb !== (sandbox?.memoryMb ? sandbox.memoryMb.toString() : '') ||
+      diskMb !== (sandbox?.diskMb ? sandbox.diskMb.toString() : '') ||
+      timeoutSeconds !==
+        (sandbox?.timeoutSeconds ? String(sandbox.timeoutSeconds) : '') ||
+      networkMode !== (sandbox?.networkMode || 'whitelist') ||
+      parsedAllowedHosts.join(',') !==
+        (sandbox?.allowedHosts ?? []).join(',') ||
+      gitRepoUrl !== (sandbox?.gitRepoUrl ?? '') ||
+      gitBranch !== (sandbox?.gitBranch ?? '') ||
+      sshEnabled !== (sandbox?.sshEnabled ?? false)
+    )
+  }, [
+    mode,
+    initialMode,
+    linkedSessionId,
+    image,
+    cpuLimit,
+    memoryMb,
+    diskMb,
+    timeoutSeconds,
+    networkMode,
+    parsedAllowedHosts,
+    gitRepoUrl,
+    gitBranch,
+    sshEnabled,
+    sandbox,
+  ])
+
+  const handleConfirm = async () => {
+    setConfirmOpen(false)
+    const params: Parameters<typeof updateMutation.mutateAsync>[0] =
+      mode === 'existing' && linkedSessionId
+        ? { id: agent.id, sandboxConfig: { linkedSessionId } }
+        : {
+            id: agent.id,
+            sandboxConfig: {
+              image: image.trim() || undefined,
+              cpuLimit: parseNumber(cpuLimit),
+              memoryMb: parseNumber(memoryMb),
+              diskMb: parseNumber(diskMb),
+              timeoutSeconds: parseNumber(timeoutSeconds),
+              networkMode,
+              allowedHosts:
+                networkMode === 'whitelist' && parsedAllowedHosts.length > 0
+                  ? parsedAllowedHosts
+                  : [],
+              gitRepoUrl: gitRepoUrl.trim() || undefined,
+              gitBranch: gitBranch.trim() || undefined,
+              sshEnabled,
+            },
+          }
+
+    try {
+      await updateMutation.mutateAsync(params)
+      toast.success(
+        'Sandbox config saved — the runtime will restart the sandbox if infra fields changed.',
+      )
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? `Failed to update sandbox config: ${error.message}`
+          : 'Failed to update sandbox config',
+      )
+    }
+  }
 
   return (
     <SettingsScroll>
       <PanelHeader
         title="Environment"
-        description="A production view of the sandbox and network context. Deep edits stay in the existing Edit panel."
+        description="Edit the sandbox shape, source binding, and egress posture inline. Changes are staged until you click Apply & restart."
       />
       <div className="grid gap-3 lg:grid-cols-2">
         <SettingsCard
@@ -662,98 +829,295 @@ function EnvironmentPanel({
               ['Lifecycle', lifecycleStatusLabel(agent.lifecycleStatus)],
               ['Mode', lifecycleModeLabel(agent.lifecycleMode)],
               ['Primary session', agent.primarySessionId || 'Not assigned'],
+              ['Env vars', `${envVarCount} configured`],
             ]}
           />
         </SettingsCard>
 
         <SettingsCard
-          title="Resources"
-          description="Configured sandbox envelope"
+          title="Sandbox source"
+          description="Provision a new sandbox or share an existing one"
         >
-          <SummaryList
-            rows={[
-              ['Image', sandbox?.image || 'Default sandbox image'],
-              [
-                'CPU',
-                sandbox?.cpuLimit ? `${sandbox.cpuLimit} vCPU` : 'Default',
-              ],
-              [
-                'Memory',
-                sandbox?.memoryMb
-                  ? `${sandbox.memoryMb.toString()} MB`
-                  : 'Default',
-              ],
-              [
-                'Disk',
-                sandbox?.diskMb ? `${sandbox.diskMb.toString()} MB` : 'Default',
-              ],
-              [
-                'Timeout',
-                sandbox?.timeoutSeconds
-                  ? `${sandbox.timeoutSeconds}s`
-                  : 'Default',
-              ],
-            ]}
-          />
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('new')
+                setLinkedSessionId('')
+              }}
+              className={modeButtonClass(mode === 'new')}
+            >
+              New sandbox
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('existing')}
+              className={modeButtonClass(mode === 'existing')}
+            >
+              Use existing
+            </button>
+          </div>
+          {mode === 'existing' ? (
+            <div className="space-y-2">
+              <Label className="text-xs text-white/60">Running sandbox</Label>
+              <Select
+                value={linkedSessionId}
+                onValueChange={setLinkedSessionId}
+              >
+                <SelectTrigger className={selectTriggerClass}>
+                  <SelectValue placeholder="Select a running sandbox…" />
+                </SelectTrigger>
+                <SelectContent className={selectContentClass}>
+                  {(runningSandboxes?.instances ?? []).map((inst) => (
+                    <SelectItem key={inst.sessionId} value={inst.sessionId}>
+                      {inst.name || inst.sessionId} — {inst.image}
+                    </SelectItem>
+                  ))}
+                  {(!runningSandboxes?.instances ||
+                    runningSandboxes.instances.length === 0) && (
+                    <SelectItem value="__none__" disabled>
+                      No running sandboxes
+                    </SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] leading-relaxed text-white/40">
+                The agent will share this sandbox instead of creating its own.
+                Resource fields are ignored while linked.
+              </p>
+            </div>
+          ) : (
+            <p className="text-[11px] leading-relaxed text-white/40">
+              The agent gets a dedicated sandbox with the resource and network
+              shape you configure below.
+            </p>
+          )}
         </SettingsCard>
 
-        <SettingsCard title="Source control" description="Repository context">
-          <SummaryList
-            rows={[
-              ['Git repo', sandbox?.gitRepoUrl || 'Not linked'],
-              ['Branch', sandbox?.gitBranch || 'Default branch'],
-              [
-                'Linked session',
-                sandbox?.linkedSessionId || 'Dedicated sandbox',
-              ],
-            ]}
-          />
-        </SettingsCard>
+        {mode === 'new' && (
+          <SettingsCard
+            title="Resources"
+            description="Configured sandbox envelope"
+          >
+            <div className="space-y-2">
+              <Label className="text-xs text-white/60">Image</Label>
+              <Input
+                value={image}
+                onChange={(event) => setImage(event.target.value)}
+                placeholder="ghcr.io/everstacklabs/sandbox:base"
+                className={inputClass}
+              />
+            </div>
+            <FieldGrid>
+              <NumberField
+                label="CPU (vCPU)"
+                value={cpuLimit}
+                onChange={setCpuLimit}
+                placeholder="1"
+              />
+              <NumberField
+                label="Memory (MB)"
+                value={memoryMb}
+                onChange={setMemoryMb}
+                placeholder="512"
+              />
+              <NumberField
+                label="Disk (MB)"
+                value={diskMb}
+                onChange={setDiskMb}
+                placeholder="1024"
+              />
+              <NumberField
+                label="Timeout (sec)"
+                value={timeoutSeconds}
+                onChange={setTimeoutSeconds}
+                placeholder="300"
+              />
+            </FieldGrid>
+          </SettingsCard>
+        )}
 
-        <SettingsCard
-          title="Network and secrets"
-          description="Egress posture and injected environment"
-        >
-          <SummaryList
-            rows={[
-              ['Network mode', sandbox?.networkMode || 'Default'],
-              [
-                'Allowed hosts',
-                sandbox?.allowedHosts?.length
-                  ? sandbox.allowedHosts.join(', ')
-                  : 'No explicit allowlist',
-              ],
-              ['Environment variables', `${envVarCount} configured`],
-              ['SSH', sandbox?.sshEnabled ? 'Enabled' : 'Disabled'],
-            ]}
-          />
-        </SettingsCard>
+        {mode === 'new' && (
+          <SettingsCard
+            title="Source control"
+            description="Optional repository pre-mounted at /repo"
+          >
+            <div className="space-y-2">
+              <Label className="text-xs text-white/60">Repo URL</Label>
+              <Input
+                value={gitRepoUrl}
+                onChange={(event) => setGitRepoUrl(event.target.value)}
+                placeholder="https://github.com/owner/repo.git"
+                className={inputClass}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs text-white/60">Branch</Label>
+              <Input
+                value={gitBranch}
+                onChange={(event) => setGitBranch(event.target.value)}
+                placeholder="main"
+                className={inputClass}
+              />
+            </div>
+            <ToggleRow
+              title="SSH access"
+              description="Allow operators to SSH into the sandbox for diagnostics."
+              checked={sshEnabled}
+              onCheckedChange={setSshEnabled}
+            />
+          </SettingsCard>
+        )}
+
+        {mode === 'new' && (
+          <SettingsCard
+            title="Network"
+            description="Egress mode and allowed hosts"
+          >
+            <div className="space-y-2">
+              <Label className="text-xs text-white/60">Network mode</Label>
+              <Select value={networkMode} onValueChange={setNetworkMode}>
+                <SelectTrigger className={selectTriggerClass}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className={selectContentClass}>
+                  <SelectItem value="allow">
+                    Allow — unrestricted egress
+                  </SelectItem>
+                  <SelectItem value="whitelist">
+                    Whitelist — gated via DNS allowlist
+                  </SelectItem>
+                  <SelectItem value="deny">Deny — no outbound</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {networkMode === 'whitelist' && (
+              <div className="space-y-2">
+                <Label className="text-xs text-white/60">Allowed hosts</Label>
+                <Textarea
+                  value={allowedHosts}
+                  onChange={(event) => setAllowedHosts(event.target.value)}
+                  placeholder={
+                    'registry.npmjs.org\n*.pypi.org\ngithub.com'
+                  }
+                  rows={5}
+                  className={`${inputClass} font-mono text-xs`}
+                />
+                <p className="text-[11px] leading-relaxed text-white/40">
+                  One host per line. Wildcards like <code>*.example.com</code>{' '}
+                  are matched at the DNS proxy.
+                </p>
+              </div>
+            )}
+          </SettingsCard>
+        )}
       </div>
+
       <div
-        className={`${panelClass} mt-3 flex items-center justify-between gap-3 p-3`}
+        className={`${panelClass} mt-3 flex flex-wrap items-center justify-between gap-3 p-3`}
       >
-        <div>
-          <p className="text-sm font-medium text-white">
-            Need to change the environment?
-          </p>
-          <p className="mt-1 text-xs text-white/50">
-            Sandbox shape, repo binding, and core setup remain in the Edit panel
-            so they are not duplicated here.
-          </p>
+        <div className="flex items-start gap-2">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400/80" />
+          <div>
+            <p className="text-sm font-medium text-white">
+              Changes restart the sandbox
+            </p>
+            <p className="mt-1 text-xs text-white/50">
+              Applying a new resource shape, network mode, repo binding, or
+              source toggle recreates the sandbox. In-flight session work may
+              be interrupted. Environment variables are still managed in the
+              full Edit panel.
+            </p>
+          </div>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onEdit}
-          className={brandActionButtonClass}
-        >
-          <Pencil className="size-3.5" />
-          Edit environment
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onEdit}
+            className={brandActionButtonClass}
+          >
+            <Pencil className="size-3.5" />
+            Env vars & advanced
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={
+              !dirty ||
+              updateMutation.isPending ||
+              (mode === 'existing' && !linkedSessionId)
+            }
+            onClick={() => setConfirmOpen(true)}
+            className={brandPrimaryButtonClass}
+          >
+            {updateMutation.isPending && (
+              <Loader2 className="size-3.5 animate-spin" />
+            )}
+            Apply & restart
+          </Button>
+        </div>
       </div>
+
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent className="bg-brand-main-900 border border-brand-main-700 text-brand-main-100 p-0 gap-0 sm:max-w-md shadow-2xl shadow-black/60">
+          <AlertDialogHeader className="p-5 pb-4 sm:text-left">
+            <div className="flex items-start gap-3">
+              <div className="shrink-0 size-9 rounded-md bg-amber-500/10 border border-amber-500/25 flex items-center justify-center">
+                <AlertTriangle size={18} className="text-amber-400" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <AlertDialogTitle className="text-white text-[15px] font-semibold leading-tight">
+                  Restart the sandbox?
+                </AlertDialogTitle>
+                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 leading-relaxed">
+                  Saving these changes recreates the agent's sandbox with the
+                  new shape. Any in-flight session work running inside the
+                  sandbox will be lost. Linked sandboxes are re-attached
+                  without restart.
+                </AlertDialogDescription>
+              </div>
+            </div>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="px-5 py-3 border-t border-brand-main-700 bg-brand-main-950/40 sm:justify-end gap-2">
+            <AlertDialogCancel
+              disabled={updateMutation.isPending}
+              className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 hover:bg-brand-main-800 hover:text-white"
+            >
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={updateMutation.isPending}
+              onClick={(event) => {
+                event.preventDefault()
+                handleConfirm()
+              }}
+              className="h-8 px-3.5 text-sm bg-amber-500/90 hover:bg-amber-500 text-white border-0 inline-flex items-center gap-1.5 shadow-sm shadow-amber-900/30"
+            >
+              <RotateCcw size={14} />
+              {updateMutation.isPending ? 'Applying…' : 'Apply & restart'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </SettingsScroll>
   )
+}
+
+function modeButtonClass(active: boolean) {
+  return `inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs transition-colors ${
+    active
+      ? 'border-brand-secondary-500 bg-brand-secondary-500/15 text-brand-secondary-400'
+      : 'border-brand-main-700 bg-brand-main-900/60 text-zinc-400 hover:border-brand-main-500 hover:text-zinc-200'
+  }`
+}
+
+function parseNumber(value: string): number | undefined {
+  const trimmed = value.trim()
+  if (trimmed === '') return undefined
+  const n = Number(trimmed)
+  return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
 function CollaborationPanel({ agent }: { agent: AgentDefinition }) {
