@@ -89,10 +89,30 @@ export function LogsTab() {
                             </div>
                         </div>
                         <h3 className="text-base font-medium text-white mb-2">
-                            {activeSessionId ? 'No logs yet' : 'No session selected'}
+                            {!activeSessionId
+                                ? 'No session selected'
+                                : isStreaming
+                                    ? 'Streaming — waiting for activity'
+                                    : 'Stream not connected'}
                         </h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
-                            {activeSessionId ? 'Click Stream to start collecting logs.' : 'Select a session to view logs.'}
+                        <p className="text-sm text-white/50 max-w-md text-center leading-relaxed">
+                            {!activeSessionId ? (
+                                'Select a session to view logs.'
+                            ) : isStreaming ? (
+                                <>
+                                    Logs capture commands run via the Exec API and the
+                                    interactive Shell. Run a command in the
+                                    {' '}<span className="text-white/75">Shell</span> tab,
+                                    or trigger an agent tool, to see entries appear here.
+                                </>
+                            ) : (
+                                <>
+                                    Click <span className="text-white/75">Stream</span> to
+                                    start collecting logs. The stream auto-attaches when a
+                                    session is selected; if it failed silently, retrying
+                                    here reopens the connection.
+                                </>
+                            )}
                         </p>
                     </div>
                 ) : (

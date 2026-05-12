@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
 )
 
 // firecrackerShellConn provides a line-oriented shell over vsock exec calls.
@@ -42,6 +43,14 @@ func newFirecrackerShellConn(parent context.Context, backend *FirecrackerBackend
 		pw:        pw,
 		cwd:       "/trooper",
 	}
+	// Note the shell session in the per-sandbox log buffer so the Logs tab
+	// shows *something* the moment a user opens the shell — without this,
+	// a manual sandbox with no Exec activity reads as "no logs yet" forever.
+	backend.getOrCreateLogs(sandboxID).Append(logbuffer.Entry{
+		Timestamp: time.Now(),
+		Stream:    "system",
+		Line:      "shell session opened",
+	})
 	go func() {
 		<-ctx.Done()
 		_ = c.Close()
@@ -138,6 +147,15 @@ func (c *firecrackerShellConn) runCommand(cmd string) error {
 		c.writePrompt()
 		return nil
 	}
+	// Capture the user-typed command in the shared log buffer so the Logs
+	// tab reflects interactive shell activity, not just agent Exec calls.
+	// Exec also logs (verbosely, with the sudo wrapper) — this entry is
+	// the clean operator-facing trace of what the human ran.
+	c.backend.getOrCreateLogs(c.sandboxID).Append(logbuffer.Entry{
+		Timestamp: time.Now(),
+		Stream:    "shell",
+		Line:      "$ " + cmd,
+	})
 	if cmd == "exit" || cmd == "logout" {
 		c.writeOutput("logout\r\n")
 		return c.Close()
