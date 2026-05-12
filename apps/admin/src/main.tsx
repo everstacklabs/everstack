@@ -59,6 +59,30 @@ if (typeof window !== 'undefined') {
   }
 }
 
+// Recover from stale-tab chunk-load failures after a deploy. Vite emits
+// `vite:preloadError` when a dynamic import (e.g. shell-terminal.tsx) maps
+// to a hashed chunk filename that no longer exists on the CDN — the server
+// then falls back to index.html and the browser refuses to execute HTML
+// as a module. Force a single reload to pick up the new chunk manifest.
+// sessionStorage gate prevents a reload loop if the chunk is genuinely
+// missing (build artifact problem rather than a deploy race).
+if (typeof window !== 'undefined') {
+  const RELOAD_KEY = 'evs:chunk-reload-at'
+  const RELOAD_WINDOW_MS = 10_000
+  window.addEventListener('vite:preloadError', (event) => {
+    const last = Number(sessionStorage.getItem(RELOAD_KEY) ?? '0')
+    if (Date.now() - last < RELOAD_WINDOW_MS) {
+      // We already reloaded recently; the chunk really is missing.
+      // Let React's error boundary surface the failure instead of
+      // looping.
+      console.error('chunk preload failed twice in a row, not reloading', event)
+      return
+    }
+    sessionStorage.setItem(RELOAD_KEY, String(Date.now()))
+    window.location.reload()
+  })
+}
+
 // Register the router instance for type safety
 declare module '@tanstack/react-router' {
   interface Register {
