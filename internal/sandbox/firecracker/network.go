@@ -1,8 +1,10 @@
 package firecracker
 
 import (
+	"context"
 	"fmt"
 	"math/rand"
+	"net"
 	"os/exec"
 	"strings"
 	"time"
@@ -121,7 +123,82 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 		return nil, fmt.Errorf("failed to configure iptables: %w", err)
 	}
 
+	// Dump the resulting state so operators have evidence in the logs
+	// when "the sandbox has no network" reports come in. Past incidents
+	// have been a mix of CNI rules above ours, missing iptables modules
+	// in the agent container, and pod-egress NetworkPolicy — all of
+	// which look identical from inside the guest. The snapshot tells
+	// us where the gap actually is.
+	logNetworkDiagnostics(cfg)
+
 	return cfg, nil
+}
+
+// logNetworkDiagnostics logs the iptables and routing state after the
+// per-VM chain is installed, plus an upstream DNS reachability probe from
+// the fcagent's netns. Best-effort and never fails the create — its only
+// job is to make troubleshooting possible without shelling into the node.
+func logNetworkDiagnostics(cfg *NetworkConfig) {
+	if cfg == nil {
+		return
+	}
+	chain := vmChainName(cfg.TapDevice)
+
+	dump := func(args ...string) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, args[0], args[1:]...).CombinedOutput()
+		if err != nil {
+			return fmt.Sprintf("ERR: %s (%s)", err.Error(), strings.TrimSpace(string(out)))
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	logger.WithFields(
+		"tap", cfg.TapDevice,
+		"host_ip", cfg.HostIP,
+		"guest_ip", cfg.GuestIP,
+		"host_iface", cfg.HostIface,
+		"mode", string(cfg.Mode),
+		"chain_rules", dump("iptables", "-S", chain),
+		"forward_jumps", dump("sh", "-c", fmt.Sprintf("iptables -S FORWARD | grep -E '%s' || true", chain)),
+		"nat_postrouting", dump("sh", "-c", fmt.Sprintf("iptables -t nat -S POSTROUTING | grep -E '%s/' || true", cfg.GuestIP)),
+		"forward_policy", dump("sh", "-c", "iptables -S FORWARD | head -n1"),
+		"ip_route", dump("ip", "route"),
+		"tap_state", dump("ip", "-br", "addr", "show", cfg.TapDevice),
+		"ip_forward_sysctl", dump("sysctl", "-n", "net.ipv4.ip_forward"),
+	).Info("firecracker_network: applied per-VM iptables state")
+
+	// DNS reachability probe — does the fcagent's own netns reach the
+	// configured upstream resolver? If this fails the guest never had a
+	// chance, and the user gets a clean "egress blocked at the pod /
+	// node, not at the VM" signal instead of a 20-second timeout inside
+	// the VM. Uses the first dns server; falls back to 8.8.8.8.
+	upstream := "8.8.8.8:53"
+	if len(cfg.DNSServers) > 0 {
+		s := strings.TrimSpace(cfg.DNSServers[0])
+		if s != "" {
+			if !strings.Contains(s, ":") {
+				s = s + ":53"
+			}
+			upstream = s
+		}
+	}
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer probeCancel()
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(probeCtx, "udp", upstream)
+	if err != nil {
+		logger.WithFields(
+			"tap", cfg.TapDevice,
+			"upstream", upstream,
+			"error", err.Error(),
+		).Warn("firecracker_network: pod-netns cannot reach upstream DNS — egress is blocked above us (NetworkPolicy, node firewall, or missing kernel modules); guest will time out resolving names")
+		return
+	}
+	_ = conn.Close()
+	logger.WithFields("tap", cfg.TapDevice, "upstream", upstream).
+		Info("firecracker_network: pod-netns can reach upstream DNS")
 }
 
 // startWhitelistDNSProxy spins up an egress DNSProxy bound to the host TAP IP

@@ -145,8 +145,30 @@ export function NetworkTab() {
                                     </div>
                                 </div>
                                 <h3 className="text-base font-medium text-white mb-2">No egress events</h3>
-                                <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
-                                    DNS queries will appear as the sandbox makes outbound requests.
+                                <p className="text-sm text-white/50 max-w-md text-center leading-relaxed">
+                                    {egressPolicy?.mode === 'allow' ? (
+                                        <>
+                                            Network mode is <span className="text-white/80">allow</span> &mdash;
+                                            all outbound traffic is unrestricted, so no per-domain decisions are
+                                            logged. Audit events appear here when the sandbox runs in
+                                            <span className="text-white/80"> whitelist</span> mode and the
+                                            per-VM DNS proxy gates each lookup.
+                                        </>
+                                    ) : egressPolicy?.mode === 'deny' ? (
+                                        <>
+                                            Network mode is <span className="text-white/80">deny</span> &mdash;
+                                            the sandbox has no outbound network and the egress controller is not
+                                            engaged.
+                                        </>
+                                    ) : (
+                                        <>
+                                            DNS queries will appear here as the sandbox makes outbound requests.
+                                            If you expected events but see none, check the sandbox events tab
+                                            for <span className="font-mono text-white/70">network.config</span>
+                                            entries from the firecracker agent &mdash; they show whether the
+                                            per-VM iptables and DNS proxy actually came up.
+                                        </>
+                                    )}
                                 </p>
                             </div>
                         ) : (
