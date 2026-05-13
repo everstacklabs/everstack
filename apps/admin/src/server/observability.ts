@@ -235,6 +235,7 @@ export async function getTraceUser(
 export type OutcomeDashboardParams = {
   filter: MetricsFilter
   agentId?: string
+  groupBy?: string[]
 }
 
 export async function getOutcomeDashboard(params: OutcomeDashboardParams) {
@@ -248,6 +249,7 @@ export async function getOutcomeDashboard(params: OutcomeDashboardParams) {
         : undefined,
     },
     agentId: params.agentId ?? '',
+    groupBy: params.groupBy ?? [],
   })
   return observabilityClient.getOutcomeDashboard(req)
 }

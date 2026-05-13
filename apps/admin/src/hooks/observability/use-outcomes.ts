@@ -13,6 +13,7 @@ export type OutcomeFilterOptions = {
   endTime?: string
   agentId?: string
   interval?: string
+  groupBy?: string[]
 }
 
 function toFilter(opts: OutcomeFilterOptions): MetricsFilter {
@@ -29,6 +30,7 @@ export function useOutcomeDashboard(filters: OutcomeFilterOptions = {}) {
       getOutcomeDashboard({
         filter: toFilter(filters),
         agentId: filters.agentId,
+        groupBy: filters.groupBy,
       }),
     refetchOnWindowFocus: false,
     staleTime: 30_000,
