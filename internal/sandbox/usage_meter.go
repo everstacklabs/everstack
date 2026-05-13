@@ -42,6 +42,9 @@ func (m *SandboxManager) recordUsageSnapshot(
 	if !pricing.Enabled {
 	}
 
+	if mul, ok := pricing.TierMultipliers[tier]; ok && mul > 0 {
+	}
+
 	pricingSnapshot := map[string]interface{}{
 		"enabled":                   pricing.Enabled,
 		"currency":                  pricing.Currency,
@@ -50,7 +53,12 @@ func (m *SandboxManager) recordUsageSnapshot(
 		"disk_gb_per_hour_usd":      diskRate,
 		"platform_fee_per_hour_usd": platformRate,
 		"tier_multipliers":          pricing.TierMultipliers,
-		"cost_breakdown":            cost,
+		// New fields — the resolved tier and applied multiplier are
+		// recorded explicitly so a future audit can answer "why was
+		// this tenant charged $X" without re-running the resolver.
+		"tier":            tier,
+		"tier_multiplier": tierMultiplier,
+		"cost_breakdown":  cost,
 	}
 	pricingJSON, err := json.Marshal(pricingSnapshot)
 	if err != nil {

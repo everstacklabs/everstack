@@ -1432,6 +1432,26 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 			})
 		}
+
+		// Per-tenant plan tier resolver — billing uses this to apply
+		// the configured SandboxPricingConfig.TierMultipliers discount.
+		// Source of truth is everstack.organizations.plan_tier (same
+		// field the auth and control-plane code paths consult). For
+		// gateways without a DB the resolver returns "" and the
+		// manager defaults to "free" / multiplier 1.0 — no behaviour
+		// change.
+		if agentsDB != nil {
+			tdb := agentsDB
+			sandboxMgr.SetTenantTierResolver(func(tenantID string) string {
+				if tenantID == "" {
+					return ""
+				}
+				lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+				var tier string
+				return tier
+			})
+		}
 		agentsServer.SetSandboxManager(sandboxMgr)
 		if cliServer != nil {
 			cliServer.SetSandboxManager(sandboxMgr)

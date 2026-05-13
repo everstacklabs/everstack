@@ -68,6 +68,16 @@ type SandboxManager struct {
 	// tries to RLock the same mutex blocks forever and the runtime
 	// does not detect it.
 	tenantCapResolver atomic.Pointer[func(tenantID string) GlobalSandboxConfig]
+
+	// tenantTierResolver returns the plan tier ("free", "basic", "pro",
+	// "enterprise") for a tenant. Used by recordUsageSnapshot to apply
+	// the configured TierMultipliers to the billed cost — without this,
+	// pro/enterprise customers are charged list price even though
+	// SandboxPricingConfig.TierMultipliers promises a discount. Nil
+	// resolver means "treat every tenant as free", which is the safe
+	// no-op default for self-hosted deployments where tiers aren't a
+	// concept.
+	tenantTierResolver atomic.Pointer[func(tenantID string) string]
 }
 
 // NewManager creates a new SandboxManager with the given backend and global config.
@@ -1868,6 +1878,33 @@ func (m *SandboxManager) SetTenantCapResolver(fn func(tenantID string) GlobalSan
 		return
 	}
 	m.tenantCapResolver.Store(&fn)
+}
+
+// SetTenantTierResolver installs a function that returns the plan tier for
+// a tenant ("free", "basic", "pro", "enterprise"). recordUsageSnapshot
+// uses this to apply the TierMultipliers discount to billed cost. Nil
+// resolver leaves every tenant at the "free" / 1.0 multiplier.
+func (m *SandboxManager) SetTenantTierResolver(fn func(tenantID string) string) {
+	if fn == nil {
+		m.tenantTierResolver.Store(nil)
+		return
+	}
+	m.tenantTierResolver.Store(&fn)
+}
+
+// resolveTenantTier returns the plan tier for the given tenant, or "free"
+// when no resolver is installed or the resolver returns an empty string.
+func (m *SandboxManager) resolveTenantTier(tenantID string) string {
+	ptr := m.tenantTierResolver.Load()
+	if ptr == nil || tenantID == "" {
+		return "free"
+	}
+	resolver := *ptr
+	tier := resolver(tenantID)
+	if tier == "" {
+		return "free"
+	}
+	return tier
 }
 
 // effectiveCaps returns the caps that should apply for a given tenant.
