@@ -2,6 +2,8 @@ package firecracker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math/rand"
 	"net"
@@ -53,11 +55,7 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 	}
 	hostIface := defaultOutboundInterface()
 
-	// Generate unique TAP device name (max 15 chars for IFNAMSIZ)
-	tapName := fmt.Sprintf("tap-%s", vmID)
-	if len(tapName) > 15 {
-		tapName = tapName[:15]
-	}
+	tapName := tapNameForVM(vmID)
 
 	// Allocate subnet: 10.0.{random}.0/30
 	subnet := rand.Intn(254) + 1
@@ -265,6 +263,23 @@ func CleanupNetwork(cfg *NetworkConfig) {
 
 	// Remove TAP device
 	cleanupTap(cfg.TapDevice)
+}
+
+// tapNameForVM returns a per-VM TAP device name that fits in IFNAMSIZ (15
+// usable chars). The previous scheme — `tap-<vmID>` left-truncated to 15 —
+// silently collided whenever the truncation window cut before the unique
+// suffix: `tap-sbx_manual_a…` and `tap-sbx_manual_b…` both became
+// `tap-sbx_manual_`, and the second `ip tuntap add` failed with "File
+// exists." That left the VM running with no network and a misleading
+// "failed to setup network, continuing without" warning.
+//
+// We hash the full vmID instead so the suffix is unique regardless of how
+// much shared prefix the IDs carry. 11 hex chars (44 bits) is enough that
+// a collision among the thousands of sandboxes a node ever sees is
+// astronomically unlikely.
+func tapNameForVM(vmID string) string {
+	sum := sha256.Sum256([]byte(vmID))
+	return "tap-" + hex.EncodeToString(sum[:])[:11]
 }
 
 // vmChainName returns the per-VM iptables chain name. All FORWARD rules for
