@@ -80,6 +80,12 @@ class TraceSpan:
         self.options["tags"] = tags
 
 
+# Canonical fix-attempt verdict values. Server-side validation rejects any
+# value outside this set when the score name is FIX_ATTEMPT_VERDICT_NAME.
+FIX_ATTEMPT_VERDICT_NAME = "fix_attempt_verdict"
+FixAttemptVerdict = str  # "win" | "fail" | "draw" | "no_change"
+
+
 class _Scores:
     """Score CRUD on a trace."""
 
@@ -119,6 +125,39 @@ class _Scores:
         if observation_id is not None:
             body["observationId"] = observation_id
         return self._t.request("POST", "/v1/traces/scores", json_body=body)
+
+    def verdict(
+        self,
+        *,
+        trace_id: str,
+        verdict: FixAttemptVerdict,
+        source: str = "API",
+        observation_id: Optional[str] = None,
+        comment: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """One-line helper to label a trace with the canonical fix-attempt
+        verdict (``win`` | ``fail`` | ``draw`` | ``no_change``). Wraps
+        :meth:`create` with the reserved score name and ``CATEGORICAL``
+        data type so the server validator accepts it.
+
+        Example::
+
+            # After running your test suite against the agent's output:
+            client.traces.scores.verdict(
+                trace_id=trace_id,
+                verdict="win" if tests_pass else "fail",
+                comment="ci-run #4821",
+            )
+        """
+        return self.create(
+            trace_id=trace_id,
+            name=FIX_ATTEMPT_VERDICT_NAME,
+            source=source,
+            data_type="CATEGORICAL",
+            string_value=verdict,
+            observation_id=observation_id,
+            comment=comment,
+        )
 
     def delete(self, *, score_id: str, trace_id: str) -> Dict[str, Any]:
         return self._t.request(
@@ -466,6 +505,26 @@ class _AsyncScores:
         if observation_id is not None:
             body["observationId"] = observation_id
         return await self._t.request("POST", "/v1/traces/scores", json_body=body)
+
+    async def verdict(
+        self,
+        *,
+        trace_id: str,
+        verdict: FixAttemptVerdict,
+        source: str = "API",
+        observation_id: Optional[str] = None,
+        comment: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Async counterpart of :meth:`_Scores.verdict`."""
+        return await self.create(
+            trace_id=trace_id,
+            name=FIX_ATTEMPT_VERDICT_NAME,
+            source=source,
+            data_type="CATEGORICAL",
+            string_value=verdict,
+            observation_id=observation_id,
+            comment=comment,
+        )
 
     async def delete(self, *, score_id: str, trace_id: str) -> Dict[str, Any]:
         return await self._t.request(
