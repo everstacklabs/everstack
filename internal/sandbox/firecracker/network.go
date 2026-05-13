@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"math/rand"
 	"net"
+	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +17,23 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/egress"
 )
+
+// vmMTUSafetyBuffer is subtracted from the pod's outbound interface MTU when
+// sizing the TAP and the guest's eth0. K8s clusters commonly carry pod
+// traffic over VXLAN (Flannel: 50 bytes), Wireguard (60 bytes), or other
+// encapsulation. If the guest sends a packet at the pod's nominal MTU,
+// it can fail to fit once encapsulated, get silently dropped, and the
+// "fragmentation needed" ICMP often doesn't make it back to the originator
+// — producing the classic black hole where TCP handshakes succeed but
+// data packets stall (curl reports "SSL connection timeout"). 50 bytes is
+// the largest encapsulation overhead we expect to see in practice; cuts
+// the MTU enough that any reasonable encap fits.
+const vmMTUSafetyBuffer = 50
+
+// vmFallbackMTU is what we use when /sys/class/net/<iface>/mtu can't be
+// read. 1400 is the empirical sweet spot for VXLAN-backed K8s networks
+// and is the same value most cloud providers' overlay networks settle on.
+const vmFallbackMTU = 1400
 
 // NetworkConfig holds the network configuration for a Firecracker VM.
 type NetworkConfig struct {
@@ -27,6 +46,12 @@ type NetworkConfig struct {
 	AllowedHosts []string
 	DNSServers   []string
 	Mode         sandbox.NetworkMode
+
+	// MTU is the maximum transmission unit applied to both the TAP and
+	// the guest's eth0. Sized below the pod's outbound interface MTU so
+	// VXLAN / IPIP / Wireguard encapsulation on the K8s overlay never
+	// causes a "small packet works, big packet vanishes" black hole.
+	MTU int
 
 	// DNSProxy runs on the host TAP IP and gates DNS resolution for the
 	// guest in whitelist mode. Nil for allow/deny modes. We keep a handle
@@ -63,6 +88,8 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 	guestIP := fmt.Sprintf("10.0.%d.2", subnet)
 	guestMAC := generateMAC()
 
+	mtu := computeVMMTU(hostIface)
+
 	cfg := &NetworkConfig{
 		TapDevice:    tapName,
 		HostIP:       hostIP,
@@ -73,6 +100,7 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 		AllowedHosts: allowedHosts,
 		DNSServers:   dnsServers,
 		Mode:         mode,
+		MTU:          mtu,
 	}
 
 	// Create TAP device
@@ -84,6 +112,14 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 	if err := runCmd("ip", "addr", "add", hostIP+"/30", "dev", tapName); err != nil {
 		cleanupTap(tapName)
 		return nil, fmt.Errorf("failed to assign IP: %w", err)
+	}
+
+	// Pin the TAP MTU below the pod's outbound MTU so VXLAN/IPIP/Wireguard
+	// encapsulation on the K8s overlay can't black-hole large packets.
+	// See computeVMMTU and the vmMTUSafetyBuffer comment for the why.
+	if err := runCmd("ip", "link", "set", tapName, "mtu", strconv.Itoa(mtu)); err != nil {
+		cleanupTap(tapName)
+		return nil, fmt.Errorf("failed to set TAP MTU=%d: %w", mtu, err)
 	}
 
 	// Bring up
@@ -319,6 +355,22 @@ func configureIptables(cfg *NetworkConfig) error {
 		return err
 	}
 
+	// MSS clamping for the VM's TCP traffic — belt-and-braces alongside
+	// the explicit MTU. Rewrites the MSS option in TCP SYNs traversing
+	// FORWARD so neither end ever advertises a segment size larger than
+	// the path can carry. Best-effort: needs xt_TCPMSS to be available
+	// in the agent's iptables build; skip on error rather than fail
+	// the whole network setup.
+	if cfg.MTU > 0 {
+		mss := cfg.MTU - 40 // 20 IP + 20 TCP header
+		_ = runCmd("iptables", "-t", "mangle", "-A", "FORWARD",
+			"-o", cfg.TapDevice, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN",
+			"-j", "TCPMSS", "--set-mss", strconv.Itoa(mss))
+		_ = runCmd("iptables", "-t", "mangle", "-A", "FORWARD",
+			"-i", cfg.TapDevice, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN",
+			"-j", "TCPMSS", "--set-mss", strconv.Itoa(mss))
+	}
+
 	switch cfg.Mode {
 	case sandbox.NetworkAllow:
 		// Unrestricted egress for the guest.
@@ -424,6 +476,16 @@ func cleanupIptables(cfg *NetworkConfig) {
 	_ = runCmd("iptables", "-t", "nat", "-D", "POSTROUTING",
 		"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE")
 
+	if cfg.MTU > 0 {
+		mss := cfg.MTU - 40
+		_ = runCmd("iptables", "-t", "mangle", "-D", "FORWARD",
+			"-o", cfg.TapDevice, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN",
+			"-j", "TCPMSS", "--set-mss", strconv.Itoa(mss))
+		_ = runCmd("iptables", "-t", "mangle", "-D", "FORWARD",
+			"-i", cfg.TapDevice, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN",
+			"-j", "TCPMSS", "--set-mss", strconv.Itoa(mss))
+	}
+
 	_ = runCmd("iptables", "-F", chain)
 	_ = runCmd("iptables", "-X", chain)
 }
@@ -439,6 +501,34 @@ func runCmd(name string, args ...string) error {
 		return fmt.Errorf("%s %s: %w (%s)", name, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 	}
 	return nil
+}
+
+// computeVMMTU returns the MTU to use for the TAP and the guest's eth0,
+// derived from the pod's outbound interface MTU minus a safety buffer for
+// overlay-network encapsulation overhead. Without this, a guest sending at
+// 1500-byte MTU into a 1450-byte VXLAN pod network produces the textbook
+// black hole: TCP three-way handshake completes on small packets, then
+// the first large server response (e.g. a TLS cert payload) gets dropped
+// silently and curl reports "SSL connection timeout".
+func computeVMMTU(hostIface string) int {
+	if hostIface == "" {
+		return vmFallbackMTU
+	}
+	raw, err := os.ReadFile(fmt.Sprintf("/sys/class/net/%s/mtu", hostIface))
+	if err != nil {
+		return vmFallbackMTU
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || n <= 0 {
+		return vmFallbackMTU
+	}
+	mtu := n - vmMTUSafetyBuffer
+	// Don't go below the IPv6 minimum — anything that low and we have
+	// bigger problems than MTU.
+	if mtu < 1280 {
+		mtu = 1280
+	}
+	return mtu
 }
 
 func defaultOutboundInterface() string {

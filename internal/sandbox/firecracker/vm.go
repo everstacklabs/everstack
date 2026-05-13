@@ -253,9 +253,21 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 				Warn("firecracker_vm: failed to write /etc/resolv.conf")
 		}
 
-		// Configure guest IP, default route, and bring up the interface
-		netCmd := fmt.Sprintf("ip addr add %s/30 dev eth0 && ip link set eth0 up && ip route add default via %s",
-			netCfg.GuestIP, netCfg.HostIP)
+		// Configure guest IP, default route, and bring up the interface.
+		// Pin the guest's eth0 MTU to the same value we put on the TAP so
+		// the kernel inside the VM doesn't emit 1500-byte packets into an
+		// overlay path that can only carry ~1450. Without this, TCP
+		// handshakes succeed (small packets) but data transfer stalls
+		// (TLS cert response gets black-holed). Curl reports this as
+		// "SSL connection timeout" against any TLS server.
+		mtu := netCfg.MTU
+		if mtu <= 0 {
+			mtu = 1400
+		}
+		netCmd := fmt.Sprintf(
+			"ip addr add %s/30 dev eth0 && ip link set eth0 mtu %d && ip link set eth0 up && ip route add default via %s",
+			netCfg.GuestIP, mtu, netCfg.HostIP,
+		)
 		if _, err := vsockClient.Exec(ctx, ExecCommand{
 			ID:      "net-setup",
 			Command: []string{"sh", "-c", netCmd},

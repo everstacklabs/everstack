@@ -93,6 +93,17 @@ func TestTapNameForVM(t *testing.T) {
 	}
 }
 
+func TestComputeVMMTU(t *testing.T) {
+	// Empty iface name → fallback. Verifies the safety branch.
+	if got := computeVMMTU(""); got != vmFallbackMTU {
+		t.Fatalf("empty iface should return fallback %d, got %d", vmFallbackMTU, got)
+	}
+	// Non-existent iface should also hit the fallback rather than panic.
+	if got := computeVMMTU("no-such-iface-xyz"); got != vmFallbackMTU {
+		t.Fatalf("missing iface should return fallback %d, got %d", vmFallbackMTU, got)
+	}
+}
+
 func TestVMChainName(t *testing.T) {
 	// iptables chain names are capped at 28 chars. TAP names are <=15 chars,
 	// so "EVS-<tap>" must always fit.
