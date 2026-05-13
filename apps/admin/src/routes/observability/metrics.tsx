@@ -15,6 +15,7 @@ import {
   type MetricsFilterOptions,
 } from '@/hooks/observability/use-metrics'
 import { useProviderKeyNames } from '@/hooks/observability/use-provider-key-names'
+import { useOutcomeDashboard } from '@/hooks/observability/use-outcomes'
 import {
   MetricsBoard,
   BOARD_GRAPHS,
@@ -38,7 +39,7 @@ import {
   Zap,
   Coins,
   Repeat,
-  Timer,
+  Trophy,
 } from 'lucide-react'
 
 type ProtoTimestamp = {
@@ -388,6 +389,16 @@ function MetricsDashboardPageContent() {
     isLoading,
     dataUpdatedAt: dashboardUpdatedAt,
   } = useMetricsDashboard(filters)
+  const { data: outcomeResp } = useOutcomeDashboard({
+    startTime: filters.startTime,
+    endTime: filters.endTime,
+  })
+  const verdictRates = outcomeResp?.verdictRates
+  const verdictSampleSize = verdictRates ? Number(verdictRates.sampleSize) : 0
+  const winRate =
+    verdictRates && verdictSampleSize > 0
+      ? `${(verdictRates.winRate * 100).toFixed(1)}%`
+      : '-'
   const { data: timeseriesResp, dataUpdatedAt: timeseriesUpdatedAt } =
     useMetricsTimeSeries(filters)
   const { data: ttftResp, dataUpdatedAt: ttftUpdatedAt } =
@@ -651,6 +662,8 @@ function MetricsDashboardPageContent() {
             findSeries={findSeries}
             dashboard={dashboard}
             filters={filters}
+            winRate={winRate}
+            verdictSampleSize={verdictSampleSize}
           />
         )}
         {activeTab === 'costs' && (
@@ -753,11 +766,15 @@ function PerformanceTab({
   findSeries,
   dashboard,
   filters,
+  winRate,
+  verdictSampleSize,
 }: {
   isLoading: boolean
   findSeries: (name: string) => Array<{ timestamp: number; value: number }>
   dashboard?: any
   filters: MetricsFilterOptions
+  winRate: string
+  verdictSampleSize: number
 }) {
   const latencyData = findSeries('avg_latency_ms')
   const minLatency =
@@ -824,9 +841,13 @@ function PerformanceTab({
           isLoading={isLoading}
         />
         <MetricCard
-          icon={<Timer className="h-4 w-4" />}
-          label="Avg Turn Latency"
-          value={formatLatency(dashboard?.avgAgentTurnMs ?? 0)}
+          icon={<Trophy className="h-4 w-4" />}
+          label={
+            verdictSampleSize > 0
+              ? `Win Rate (n=${verdictSampleSize})`
+              : 'Win Rate'
+          }
+          value={winRate}
           isLoading={isLoading}
         />
       </div>
