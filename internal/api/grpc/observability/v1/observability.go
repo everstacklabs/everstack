@@ -500,7 +500,11 @@ func (s *Server) GetOutcomeDashboard(
 	filter := req.Msg.GetFilter()
 	startTime, endTime := parseFilterTimes(filter)
 
-	dashQuery := traceshandler.NewOutcomeDashboardQuery(startTime, endTime, req.Msg.GetAgentId())
+	dashQuery := traceshandler.NewOutcomeDashboardQuery(
+		startTime, endTime,
+		req.Msg.GetAgentId(),
+		req.Msg.GetGroupBy()...,
+	)
 
 	result, err := sys.QueryBus.Execute(ctx, dashQuery)
 	if err != nil {
@@ -533,6 +537,21 @@ func (s *Server) GetOutcomeDashboard(
 		})
 	}
 
+	pbBreakdowns := make([]*tracespb.VerdictBreakdown, 0, len(dashboard.VerdictBreakdowns))
+	for _, bd := range dashboard.VerdictBreakdowns {
+		entries := make([]*tracespb.VerdictBreakdownEntry, 0, len(bd.Entries))
+		for _, e := range bd.Entries {
+			entries = append(entries, &tracespb.VerdictBreakdownEntry{
+				GroupKey: e.GroupKey,
+				Rates:    toProtoVerdictRates(e.Rates),
+			})
+		}
+		pbBreakdowns = append(pbBreakdowns, &tracespb.VerdictBreakdown{
+			Dimension: bd.Dimension,
+			Entries:   entries,
+		})
+	}
+
 	return connect.NewResponse(&tracespb.GetOutcomeDashboardResponse{
 		Dashboard: &tracespb.OutcomeDashboard{
 			TaskCompletionRate:   dashboard.TaskCompletionRate,
@@ -544,8 +563,20 @@ func (s *Server) GetOutcomeDashboard(
 			TotalEvaluations:     int64(dashboard.TotalEvaluations),
 			UniqueSessions:       int64(dashboard.UniqueSessions),
 		},
-		Scores: pbScores,
+		Scores:            pbScores,
+		VerdictRates:      toProtoVerdictRates(dashboard.VerdictRates),
+		VerdictBreakdowns: pbBreakdowns,
 	}), nil
+}
+
+func toProtoVerdictRates(r traceshandler.VerdictRates) *tracespb.VerdictRates {
+	return &tracespb.VerdictRates{
+		WinRate:      r.WinRate,
+		FailRate:     r.FailRate,
+		DrawRate:     r.DrawRate,
+		NoChangeRate: r.NoChangeRate,
+		SampleSize:   int64(r.SampleSize),
+	}
 }
 
 // ============================================================================
@@ -580,6 +611,7 @@ func (s *Server) GetOutcomeTimeSeries(
 		startTime, endTime,
 		scoreName, aggregation, granularity,
 		req.Msg.GetAgentId(),
+		req.Msg.GetGroupBy(),
 	)
 
 	result, err := sys.QueryBus.Execute(ctx, tsQuery)

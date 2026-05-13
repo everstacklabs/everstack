@@ -349,9 +349,23 @@ type OutcomeDashboardQuery struct {
 	StartTime time.Time `json:"start_time"`
 	EndTime   time.Time `json:"end_time"`
 	AgentID   string    `json:"agent_id,omitempty"`
+	// GroupBy slices verdict_rates by one or more of the canonical dimensions:
+	// "model", "provider", "prompt_template_id", "prompt_version", "tool_name".
+	// Empty = overall only.
+	GroupBy []string `json:"group_by,omitempty"`
 }
 
-func NewOutcomeDashboardQuery(startTime, endTime time.Time, agentID string) *OutcomeDashboardQuery {
+// OutcomeGroupByDimensions is the canonical set of dimensions accepted by
+// OutcomeDashboardQuery.GroupBy and OutcomeTimeSeriesQuery.GroupBy.
+var OutcomeGroupByDimensions = map[string]bool{
+	"model":              true,
+	"provider":           true,
+	"prompt_template_id": true,
+	"prompt_version":     true,
+	"tool_name":          true,
+}
+
+func NewOutcomeDashboardQuery(startTime, endTime time.Time, agentID string, groupBy ...string) *OutcomeDashboardQuery {
 	return &OutcomeDashboardQuery{
 		BaseQuery: query.BaseQuery{
 			ID:        uuid.New().String(),
@@ -360,6 +374,7 @@ func NewOutcomeDashboardQuery(startTime, endTime time.Time, agentID string) *Out
 		StartTime: startTime,
 		EndTime:   endTime,
 		AgentID:   agentID,
+		GroupBy:   groupBy,
 	}
 }
 
@@ -371,6 +386,11 @@ func (q OutcomeDashboardQuery) Validate() error {
 	}
 	if q.StartTime.After(q.EndTime) {
 		return fmt.Errorf("start_time cannot be after end_time")
+	}
+	for _, d := range q.GroupBy {
+		if !OutcomeGroupByDimensions[d] {
+			return fmt.Errorf("invalid group_by dimension: %s", d)
+		}
 	}
 	return nil
 }
@@ -388,9 +408,12 @@ type OutcomeTimeSeriesQuery struct {
 	Aggregation string    `json:"aggregation"` // "avg", "rate_true", "rate_false", "count"
 	Granularity string    `json:"granularity"` // "minute", "hour", "day"
 	AgentID     string    `json:"agent_id,omitempty"`
+	// GroupBy splits the time series by one of the canonical dimensions
+	// (see OutcomeGroupByDimensions). Empty = single series.
+	GroupBy string `json:"group_by,omitempty"`
 }
 
-func NewOutcomeTimeSeriesQuery(startTime, endTime time.Time, scoreName, aggregation, granularity, agentID string) *OutcomeTimeSeriesQuery {
+func NewOutcomeTimeSeriesQuery(startTime, endTime time.Time, scoreName, aggregation, granularity, agentID, groupBy string) *OutcomeTimeSeriesQuery {
 	return &OutcomeTimeSeriesQuery{
 		BaseQuery: query.BaseQuery{
 			ID:        uuid.New().String(),
@@ -402,6 +425,7 @@ func NewOutcomeTimeSeriesQuery(startTime, endTime time.Time, scoreName, aggregat
 		Aggregation: aggregation,
 		Granularity: granularity,
 		AgentID:     agentID,
+		GroupBy:     groupBy,
 	}
 }
 
@@ -424,6 +448,9 @@ func (q OutcomeTimeSeriesQuery) Validate() error {
 	validGranularities := map[string]bool{"": true, "minute": true, "5minute": true, "hour": true, "6hour": true, "day": true}
 	if !validGranularities[q.Granularity] {
 		return fmt.Errorf("invalid granularity: %s", q.Granularity)
+	}
+	if q.GroupBy != "" && !OutcomeGroupByDimensions[q.GroupBy] {
+		return fmt.Errorf("invalid group_by dimension: %s", q.GroupBy)
 	}
 	return nil
 }
