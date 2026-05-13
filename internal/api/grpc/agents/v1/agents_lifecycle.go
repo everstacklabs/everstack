@@ -1288,6 +1288,25 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 	if rm.SandboxNetworkMode.Valid && rm.SandboxNetworkMode.String != "" {
 		networkMode = rm.SandboxNetworkMode.String
 	}
+
+	// Build the allowlist from the read-model column. Until now this
+	// function returned a ProvisionConfig with AllowedHosts = nil — every
+	// persistent agent's trooper sandbox was provisioned with an empty
+	// allowlist regardless of what the operator typed into the form. With
+	// network_mode = whitelist that means the per-VM DNS proxy NXDOMAINs
+	// every lookup. Indistinguishable from a real network bug, which is
+	// what we spent three days chasing.
+	var allowedHosts []string
+	if len(rm.SandboxAllowedHosts) > 0 {
+		allowedHosts = append(allowedHosts, []string(rm.SandboxAllowedHosts)...)
+	}
+	// Mirror the ParseSandboxConfig behaviour: in whitelist mode with no
+	// explicit hosts, fall back to the package-registry defaults so the
+	// admin form's "always included" promise is real.
+	if networkMode == "whitelist" && len(allowedHosts) == 0 {
+		allowedHosts = sandbox.DefaultAllowedHosts()
+	}
+
 	sshEnabled := false
 	if rm.SandboxSSHEnabled.Valid {
 		sshEnabled = rm.SandboxSSHEnabled.Bool
@@ -1343,6 +1362,7 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 		MemoryMB:       memoryMB,
 		DiskMB:         diskMB,
 		NetworkMode:    networkMode,
+		AllowedHosts:   allowedHosts,
 		EnvVars:        envVars,
 		SSHEnabled:     sshEnabled,
 		GitRepoURL:     gitURL,

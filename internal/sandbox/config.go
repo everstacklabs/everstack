@@ -160,6 +160,15 @@ func ParsePeerConfig(config map[string]interface{}) PeerConfig {
 	return cfg
 }
 
+// DefaultAllowedHosts returns the package-registry hosts that whitelist mode
+// falls back to when no explicit allowlist is supplied. Exposed so the
+// persistent-agent provisioning path (which bypasses ParseSandboxConfig)
+// can apply the same default. Returns a fresh slice each call so callers
+// can append without aliasing the package-level value.
+func DefaultAllowedHosts() []string {
+	return append([]string(nil), defaultAllowedHosts...)
+}
+
 // defaultAllowedHosts is retained for older configs that explicitly opt into
 // whitelist mode.
 var defaultAllowedHosts = []string{
