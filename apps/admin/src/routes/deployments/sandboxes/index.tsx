@@ -53,7 +53,16 @@ function SandboxPage() {
                         <TabsContent value="events" className="h-full overflow-hidden flex flex-col">
                             <EventsTab />
                         </TabsContent>
-                        <TabsContent value="shell" className="h-full overflow-hidden flex flex-col">
+                        {/* forceMount keeps the xterm Terminal instance and its
+                            WebSocket alive when the user switches to another
+                            tab — otherwise every tab swap tears down the shell
+                            and the user comes back to a fresh prompt with no
+                            scrollback. Radix sets `hidden` on inactive content,
+                            so the DOM stays out of layout while the React tree
+                            survives. (Cross-route navigation still discards
+                            state — that needs a sandbox-scoped store above the
+                            route boundary; tracking separately.) */}
+                        <TabsContent forceMount value="shell" className="h-full overflow-hidden flex-col data-[state=active]:flex data-[state=inactive]:hidden">
                             <ShellTab />
                         </TabsContent>
                         <TabsContent value="logs" className="h-full overflow-hidden flex flex-col">
