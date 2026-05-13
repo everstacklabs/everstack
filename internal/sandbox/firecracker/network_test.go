@@ -93,6 +93,56 @@ func TestTapNameForVM(t *testing.T) {
 	}
 }
 
+func TestReadHostNameserversParse(t *testing.T) {
+	// Indirect: we can't easily inject /etc/resolv.conf. Verify the
+	// parsing logic against synthetic input that mirrors what the
+	// fcagent pod's resolv.conf typically looks like.
+	cases := []struct {
+		name    string
+		content string
+		want    []string
+	}{
+		{
+			name: "k3s cluster default",
+			content: `search default.svc.cluster.local svc.cluster.local cluster.local
+nameserver 10.43.0.10
+options ndots:5`,
+			want: []string{"10.43.0.10"},
+		},
+		{
+			name: "multiple resolvers",
+			content: `nameserver 10.43.0.10
+nameserver 1.1.1.1`,
+			want: []string{"10.43.0.10", "1.1.1.1"},
+		},
+		{
+			name: "ipv6 entries skipped",
+			content: `nameserver 10.43.0.10
+nameserver fd00::1
+nameserver 1.1.1.1`,
+			want: []string{"10.43.0.10", "1.1.1.1"},
+		},
+		{
+			name:    "empty",
+			content: "",
+			want:    nil,
+		},
+		{
+			name:    "comments and blank lines",
+			content: "# host resolv\n\nnameserver  10.43.0.10\n",
+			want:    []string{"10.43.0.10"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseResolverContent(tc.content)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestComputeVMMTU(t *testing.T) {
 	// Empty iface name → fallback. Verifies the safety branch.
 	if got := computeVMMTU(""); got != vmFallbackMTU {

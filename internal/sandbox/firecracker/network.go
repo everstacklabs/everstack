@@ -76,7 +76,20 @@ func (c *NetworkConfig) GuestResolvers() []string {
 // SetupNetwork creates a TAP device and configures iptables for the VM.
 func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, dnsServers []string) (*NetworkConfig, error) {
 	if len(dnsServers) == 0 {
-		dnsServers = []string{"8.8.8.8", "1.1.1.1"}
+		// Prefer the fcagent pod's own resolvers (cluster CoreDNS) over
+		// hard-coding 8.8.8.8 — managed K8s clusters frequently block
+		// outbound UDP/53 to external resolvers as a hardening measure
+		// (DNS amplification, exfil prevention). The CoreDNS service IP
+		// is reachable from any pod, kube-proxy DNATs it transparently,
+		// and our MASQUERADEd VM traffic looks identical to pod traffic
+		// from kube-proxy's POV — so DNS queries from the VM get the
+		// same forwarding the pod itself uses. Without this, every fix
+		// to MTU / iptables / MASQUERADE still leaves the VM unable to
+		// resolve names because the queries never get an answer back.
+		dnsServers = readHostNameservers()
+		if len(dnsServers) == 0 {
+			dnsServers = []string{"8.8.8.8", "1.1.1.1"}
+		}
 	}
 	hostIface := defaultOutboundInterface()
 
@@ -501,6 +514,38 @@ func runCmd(name string, args ...string) error {
 		return fmt.Errorf("%s %s: %w (%s)", name, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 	}
 	return nil
+}
+
+func readHostNameservers() []string {
+	data, err := os.ReadFile("/etc/resolv.conf")
+	if err != nil {
+		return nil
+	}
+	return parseResolverContent(string(data))
+}
+
+// parseResolverContent extracts IPv4 nameserver entries from a resolv.conf
+// blob. Kept separate so tests can exercise it without touching /etc/.
+func parseResolverContent(content string) []string {
+	var servers []string
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "nameserver") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		ns := strings.TrimSpace(fields[1])
+		// IPv4 only — IPv6 cluster-DNS rarely works in dev clusters
+		// and the guest resolver will fall through to v4 anyway.
+		if ns == "" || strings.Contains(ns, ":") {
+			continue
+		}
+		servers = append(servers, ns)
+	}
+	return servers
 }
 
 // computeVMMTU returns the MTU to use for the TAP and the guest's eth0,
