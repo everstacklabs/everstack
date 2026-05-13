@@ -568,6 +568,14 @@ function parseExistingSandboxConfig(agent?: AgentDefinition | null) {
     const cfg = agent?.config as Record<string, any> | undefined
     const sb = cfg?.sandbox as Record<string, any> | undefined
     if (!sb) {
+      // Default new agents to unrestricted egress. The previous default
+      // ('whitelist' with allowed_hosts=[]) was a footgun: the DNS proxy
+      // correctly enforces the policy and NXDOMAINs every lookup, but
+      // users read the symptom as "the sandbox has no internet" and we
+      // burned cycles debugging plumbing that was working perfectly.
+      // `allow` matches the "VM I can install packages in" mental model;
+      // operators can opt into whitelist + curate the list when they
+      // need it.
       return {
         enabled: false,
         image: '',
@@ -575,7 +583,7 @@ function parseExistingSandboxConfig(agent?: AgentDefinition | null) {
         memoryMb: 512,
         diskMb: 1024,
         timeoutSeconds: 300,
-        networkMode: 'whitelist',
+        networkMode: 'allow',
         allowedHosts: [] as string[],
         gitRepoUrl: '',
         gitBranch: '',

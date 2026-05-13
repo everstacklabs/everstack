@@ -254,6 +254,16 @@ func ParseSandboxConfig(config map[string]interface{}) SandboxConfig {
 			}
 		}
 	}
+
+	// If the agent picked whitelist but didn't supply any hosts, fall back
+	// to the package-registry defaults instead of "block everything." The
+	// admin form has promised "npm, PyPI, cargo, Go are always included by
+	// default" — this is what makes that true. Empty-by-explicit-omission
+	// is treated as "use defaults"; if a user really wants "whitelist with
+	// nothing reachable" they can switch to deny.
+	if cfg.NetworkMode == "whitelist" && len(cfg.AllowedHosts) == 0 {
+		cfg.AllowedHosts = append([]string(nil), defaultAllowedHosts...)
+	}
 	if envRaw, ok := sandboxMap["env_vars"].(map[string]interface{}); ok {
 		cfg.EnvVars = make(map[string]string, len(envRaw))
 		for k, v := range envRaw {
