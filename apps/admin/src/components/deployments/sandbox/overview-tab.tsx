@@ -9,14 +9,41 @@ import { isSandboxRunning, isSandboxStopped, sandboxLifecycle, sandboxStatusLabe
 const DEFAULT_MEM_MB = 4096
 const DEFAULT_DISK_MB = 4096
 
-// A sandbox is billable only while it's actually running. Pending /
-// provisioning / creating / reviving represent work in progress where no
-// the gateway's own provisioning latency. Stopped / terminated / failed are
-// obviously not billable. Reachability is still irrelevant: a running but
-// unreachable container is allocated and billable; lifecycle stays "running"
-// until the manager records a real transition.
+// A sandbox is *currently* billable only while it's actually running.
+// Pending / provisioning / creating / reviving represent work in progress
+// over-charge for the gateway's own provisioning latency. Stopped /
+// terminated / failed aren't *currently* billable but their *past*
+// lifetime cost is still owed; see `instanceLifetimeCost` for the
+// always-include sum that powers the "Cost so far" tile.
 function isBillable(inst: SandboxInstance): boolean {
     return sandboxLifecycle(inst) === 'running'
+}
+
+// instanceBillablePeriod returns the [start, end] window over which this
+// sandbox should be charged.
+//
+// - Running: [createdAt, now] — actively burning compute right now.
+// - Stopped / terminated / failed: [createdAt, stoppedAt] — billed for
+//   the full duration the VM was holding a node slot before the user
+//   tore it down. Without using `stoppedAt`, terminating a sandbox
+//   would silently zero its contribution to the "Cost so far" tile —
+//   even though the server-side ledger (sandbox_usage_records) has
+//   already captured the immutable charge.
+// - No usable timestamps: zero window, contributes nothing.
+function instanceBillablePeriod(inst: SandboxInstance, nowMs: number): [number, number] | null {
+    const startMs = new Date(inst.createdAt || '').getTime()
+    if (!Number.isFinite(startMs) || startMs <= 0) return null
+    if (isBillable(inst)) {
+        return [startMs, nowMs]
+    }
+    // Sandbox is no longer running — bill up to the moment it stopped.
+    // Falls back to lastUsedAt then to createdAt (zero window) when no
+    // explicit stop time was recorded.
+    const stoppedRaw = inst.stoppedAt || inst.lastUsedAt || inst.createdAt
+    const endMs = new Date(stoppedRaw || '').getTime()
+    if (!Number.isFinite(endMs) || endMs <= 0) return null
+    if (endMs < startMs) return [startMs, startMs]
+    return [startMs, endMs]
 }
 
 function configNumber(inst: SandboxInstance, key: string): number | undefined {
@@ -43,21 +70,38 @@ function formatRelative(value?: string): string {
     return `${Math.floor(hours / 24)}d ago`
 }
 
-function billableUsage(instances: SandboxInstance[]): { seconds: number; costUsd: number; count: number } {
+// billableUsage returns two parallel views of the sandbox bill:
+//
+//     now* — sum over running sandboxes only, using elapsed time from
+//     their creation. Drives the "Billable now" tile.
+//   - `lifetimeCostUsd` is the cumulative cost across every sandbox
+//     listed, terminated or not, computed from each one's actual
+//     billable period. Drives the "Cost so far" tile, which previously
+//     dropped to $0 the moment a sandbox was terminated — the screen
+//     reset and operators reasonably read it as "the bill vanished."
+//     This calc instead matches the immutable server-side
+//     never rewinds.
+function billableUsage(instances: SandboxInstance[]): {
+    currentSeconds: number
+    currentCount: number
+    lifetimeCostUsd: number
+} {
     const now = Date.now()
-    let seconds = 0
-    let costUsd = 0
-    let count = 0
+    let currentSeconds = 0
+    let currentCount = 0
+    let lifetimeCostUsd = 0
     for (const inst of instances) {
-        if (!isBillable(inst)) continue
-        const start = new Date(inst.createdAt || '').getTime()
-        if (!Number.isFinite(start)) continue
-        const elapsed = Math.max(0, Math.floor((now - start) / 1000))
-        seconds += elapsed
-        costUsd += (elapsed / 3600) * instanceHourlyUsd(inst)
-        count += 1
+        const period = instanceBillablePeriod(inst, now)
+        if (!period) continue
+        const [startMs, endMs] = period
+        const elapsedSec = Math.max(0, Math.floor((endMs - startMs) / 1000))
+        lifetimeCostUsd += (elapsedSec / 3600) * instanceHourlyUsd(inst)
+        if (isBillable(inst)) {
+            currentSeconds += elapsedSec
+            currentCount += 1
+        }
     }
-    return { seconds, costUsd, count }
+    return { currentSeconds, currentCount, lifetimeCostUsd }
 }
 
 function formatDuration(seconds: number): string {
@@ -131,15 +175,15 @@ export function OverviewTab() {
                 <SummaryTile label="Sleeping" value={`${sleeping.length}`} subtitle="Snapshot retained, no compute billed" tone="quiet" />
                 <SummaryTile
                     label="Billable now"
-                    value={formatDuration(billable.seconds)}
-                    subtitle={`${billable.count} running sandbox${billable.count === 1 ? '' : 'es'}`}
-                    tone={billable.seconds > 0 ? 'warn' : 'quiet'}
+                    value={formatDuration(billable.currentSeconds)}
+                    subtitle={`${billable.currentCount} running sandbox${billable.currentCount === 1 ? '' : 'es'}`}
+                    tone={billable.currentSeconds > 0 ? 'warn' : 'quiet'}
                 />
                 <SummaryTile
                     label="Cost so far"
-                    value={formatUsd(billable.costUsd)}
-                    subtitle="Estimated, billed per second"
-                    tone={billable.costUsd > 0 ? 'warn' : 'quiet'}
+                    value={formatUsd(billable.lifetimeCostUsd)}
+                    subtitle="Across all sandboxes — terminated time stays charged"
+                    tone={billable.lifetimeCostUsd > 0 ? 'warn' : 'quiet'}
                 />
             </div>
 
