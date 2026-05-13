@@ -28,6 +28,11 @@ type BranchRecord struct {
 	DurationMs       int64           `db:"duration_ms"`
 	CreatedAt        time.Time       `db:"created_at"`
 	CompletedAt      *time.Time      `db:"completed_at"`
+	// ParentAttemptID points to the agent_branches row this attempt was
+	// retried/forked from. Nil for first attempts. Phase 3a — used by
+	// verdict-rate dashboards to follow fix lineages and by Phase 3d CI
+	// gating to surface attempts that flipped vs the baseline run.
+	ParentAttemptID *string `db:"parent_attempt_id"`
 }
 
 // BranchStore persists conversation branches to the database.
@@ -58,12 +63,13 @@ func (s *BranchStore) SaveBranch(ctx context.Context, b *BranchRecord) error {
 		INSERT INTO agent_branches
 			(id, session_id, batch_id, tenant_id, agent_id, source, instruction,
 			 conclusion, status, messages, tool_calls_count, prompt_tokens,
-			 completion_tokens, total_tokens, duration_ms, completed_at)
-		VALUES ($1, $2, $3::uuid, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			 completion_tokens, total_tokens, duration_ms, completed_at,
+			 parent_attempt_id)
+		VALUES ($1, $2, $3::uuid, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::uuid)
 	`, b.ID, b.SessionID, b.BatchID, b.TenantID, b.AgentID, b.Source,
 		b.Instruction, b.Conclusion, b.Status, b.Messages,
 		b.ToolCallsCount, b.PromptTokens, b.CompletionTokens, b.TotalTokens,
-		b.DurationMs, b.CompletedAt)
+		b.DurationMs, b.CompletedAt, b.ParentAttemptID)
 	if err != nil {
 		logger.WithFields("error", err.Error(), "branch_id", b.ID, "source", b.Source).
 			Warn("branch_store: failed to save branch")
@@ -86,7 +92,8 @@ func (s *BranchStore) GetBranch(ctx context.Context, id, tenantID string) (*Bran
 	err := s.db.GetContext(ctx, &b, `
 		SELECT id, session_id, batch_id, tenant_id, agent_id, source, instruction,
 		       conclusion, status, messages, tool_calls_count, prompt_tokens,
-		       completion_tokens, total_tokens, duration_ms, created_at, completed_at
+		       completion_tokens, total_tokens, duration_ms, created_at, completed_at,
+		       parent_attempt_id
 		FROM agent_branches WHERE id = $1 AND tenant_id = $2::uuid
 	`, id, tenantID)
 	if err != nil {
@@ -107,7 +114,8 @@ func (s *BranchStore) ListBySession(ctx context.Context, sessionID, tenantID str
 	err := s.db.SelectContext(ctx, &branches, `
 		SELECT id, session_id, batch_id, tenant_id, agent_id, source, instruction,
 		       conclusion, status, messages, tool_calls_count, prompt_tokens,
-		       completion_tokens, total_tokens, duration_ms, created_at, completed_at
+		       completion_tokens, total_tokens, duration_ms, created_at, completed_at,
+		       parent_attempt_id
 		FROM agent_branches WHERE session_id = $1 AND tenant_id = $2::uuid ORDER BY created_at
 	`, sessionID, tenantID)
 	return branches, err
@@ -126,7 +134,8 @@ func (s *BranchStore) ListByBatch(ctx context.Context, batchID, tenantID string)
 	err := s.db.SelectContext(ctx, &branches, `
 		SELECT id, session_id, batch_id, tenant_id, agent_id, source, instruction,
 		       conclusion, status, messages, tool_calls_count, prompt_tokens,
-		       completion_tokens, total_tokens, duration_ms, created_at, completed_at
+		       completion_tokens, total_tokens, duration_ms, created_at, completed_at,
+		       parent_attempt_id
 		FROM agent_branches WHERE batch_id = $1::uuid AND tenant_id = $2::uuid ORDER BY created_at
 	`, batchID, tenantID)
 	return branches, err
