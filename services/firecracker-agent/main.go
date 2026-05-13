@@ -204,6 +204,22 @@ func runPreflight(
 		log.Printf("firecracker-agent: preflight passed but backend init failed: %v", err)
 		return
 	}
+
+	// Re-attach to any firecracker processes left running from the
+	// previous instance of this agent. Pod restart used to wipe every
+	// active sandbox because b.vms is in-memory and the user-visible
+	// shells / Exec / Logs RPCs all key off it. With hostPID=true the
+	// VMs survive the restart; Recover reads <workdir>/<id>/state.json
+	// for each one and rebuilds b.vms before the gRPC server starts
+	// taking requests. Best-effort: failures get logged, the agent
+	// still serves; worst case is the same VM-loss behaviour as
+	// before this fix.
+	recoverCtx, recoverCancel := context.WithTimeout(ctx, 30*time.Second)
+	if err := backend.Recover(recoverCtx); err != nil {
+		log.Printf("firecracker-agent: recovery scan failed: %v", err)
+	}
+	recoverCancel()
+
 	agentServer.SetBackend(backend)
 
 	// Replaces the cluster-side firecracker-vm-cleanup CronJob's

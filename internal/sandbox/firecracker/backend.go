@@ -198,6 +198,18 @@ func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandb
 		Line:      fmt.Sprintf("sandbox created (backend=firecracker, vcpus=%d, memory_mb=%d)", vm.VCPUs, vm.MemoryMB),
 	})
 
+	// Persist the VM's metadata so a future agent restart can re-attach
+	// to this still-running firecracker process. Without this, an agent
+	// restart loses every active VM — the firecracker children survive
+	// (thanks to hostPID=true on the DaemonSet) but the new agent has
+	// no record of them and shell/exec/logs all fail with "VM not found."
+	// Best-effort: log the error but don't fail Create — the VM is alive
+	// and the user can still use it for this agent's lifetime.
+	if err := writeVMState(vm); err != nil {
+		logger.WithFields("sandbox_id", id, "error", err.Error()).
+			Warn("firecracker_sandbox: failed to persist VM state; agent restart will lose this VM")
+	}
+
 	return &sandbox.Instance{
 		ID:          id,
 		ContainerID: fmt.Sprintf("fc-%s", vm.ID),

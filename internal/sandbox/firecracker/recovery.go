@@ -1,0 +1,251 @@
+package firecracker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
+)
+
+// vmState is the on-disk snapshot of a MicroVM, persisted to
+// <workDir>/<id>/state.json after Create. The agent reads these files
+// on startup and rehydrates b.vms so an agent restart doesn't orphan
+// every running sandbox.
+//
+// Field-for-field with the runtime MicroVM struct minus the live
+// process handle (re-resolved via os.FindProcess) and vsock client
+// (reconstructed from CID + path).
+type vmState struct {
+	ID         string                 `json:"id"`
+	SocketPath string                 `json:"socket_path"`
+	VsockPath  string                 `json:"vsock_path"`
+	GuestCID   uint32                 `json:"guest_cid"`
+	RootfsPath string                 `json:"rootfs_path"`
+	PID        int                    `json:"pid"`
+	Config     sandbox.InstanceConfig `json:"config"`
+	CreatedAt  time.Time              `json:"created_at"`
+	ExpiresAt  time.Time              `json:"expires_at"`
+	VCPUs      int                    `json:"vcpus"`
+	MemoryMB   int64                  `json:"memory_mb"`
+	Network    *NetworkConfig         `json:"network,omitempty"`
+	WorkDir    string                 `json:"work_dir"`
+}
+
+func stateFilePath(workDir string) string {
+	return filepath.Join(workDir, "state.json")
+}
+
+// writeVMState serialises the live MicroVM into <workDir>/state.json.
+// Called from Create after the VM is fully initialised; idempotent so
+// future state changes (e.g. ExpiresAt extension) can re-snapshot.
+func writeVMState(vm *MicroVM) error {
+	if vm == nil || vm.workDir == "" {
+		return errors.New("writeVMState: vm has no workdir")
+	}
+	s := vmState{
+		ID:         vm.ID,
+		SocketPath: vm.SocketPath,
+		VsockPath:  vm.VsockPath,
+		RootfsPath: vm.RootfsPath,
+		Config:     vm.Config,
+		CreatedAt:  vm.CreatedAt,
+		ExpiresAt:  vm.ExpiresAt,
+		VCPUs:      vm.VCPUs,
+		MemoryMB:   vm.MemoryMB,
+		Network:    vm.Network,
+		WorkDir:    vm.workDir,
+	}
+	if vm.Process != nil {
+		s.PID = vm.Process.Pid
+	}
+	if vm.Vsock != nil {
+		s.GuestCID = vm.Vsock.GuestCID()
+	}
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal vmState: %w", err)
+	}
+	// Atomic write: tmp + rename, so a crash mid-write doesn't leave a
+	// truncated state.json that the next startup would reject.
+	tmp := stateFilePath(vm.workDir) + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return fmt.Errorf("write tmp state: %w", err)
+	}
+	return os.Rename(tmp, stateFilePath(vm.workDir))
+}
+
+// processAlive returns true if the given PID still maps to a running
+// process. Uses signal-0 (no-op signal) — succeeds when the process
+// exists, fails with ESRCH when it doesn't. Requires hostPID=true on
+// the container so PIDs outside our isolated PID namespace are visible.
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	return proc.Signal(syscall.Signal(0)) == nil
+}
+
+// Recover walks the agent's work directory, finds every <id>/state.json,
+// and either rehydrates a live VM into b.vms or cleans up the leftovers
+// of a dead one. Called from main.go before the gRPC server starts
+// accepting requests, so by the time Shell/Exec/Logs lookups happen
+// the map is consistent with the actual host state.
+//
+// Liveness check has two stages:
+//  1. signal-0 to the recorded PID (kernel says "is this process still
+//     here"). Cheap and necessary — if the firecracker process died
+//     during the agent's downtime there's nothing to recover.
+//  2. vsock probe via the guest agent's WaitReady. Catches the case
+//     where firecracker is alive but the guest kernel hung. Only run
+//     for processes that pass stage 1.
+//
+// Dead VMs get their network state cleaned (TAP, iptables rules) and
+// their work directory removed so a future provision of the same ID
+// starts clean.
+func (b *FirecrackerBackend) Recover(ctx context.Context) error {
+	workRoot := b.config.WorkDir
+	if workRoot == "" {
+		logger.Info("firecracker_recover: WorkDir empty, nothing to recover")
+		return nil
+	}
+
+	entries, err := os.ReadDir(workRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			logger.WithFields("dir", workRoot).Info("firecracker_recover: work dir missing, nothing to recover")
+			return nil
+		}
+		return fmt.Errorf("read workdir %s: %w", workRoot, err)
+	}
+
+	var recovered, cleaned, skipped int
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		id := e.Name()
+		vmDir := filepath.Join(workRoot, id)
+		statePath := stateFilePath(vmDir)
+
+		raw, err := os.ReadFile(statePath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				// Workdir without state.json — probably a half-created
+				// sandbox from a crash mid-Create. Clean it up.
+				logger.WithFields("dir", vmDir).
+					Info("firecracker_recover: no state.json, removing orphan workdir")
+				_ = os.RemoveAll(vmDir)
+				cleaned++
+				continue
+			}
+			logger.WithFields("dir", vmDir, "error", err.Error()).
+				Warn("firecracker_recover: state.json unreadable, skipping")
+			skipped++
+			continue
+		}
+
+		var s vmState
+		if err := json.Unmarshal(raw, &s); err != nil {
+			logger.WithFields("dir", vmDir, "error", err.Error()).
+				Warn("firecracker_recover: state.json corrupt, removing")
+			_ = os.RemoveAll(vmDir)
+			cleaned++
+			continue
+		}
+
+		if !processAlive(s.PID) {
+			logger.WithFields("sandbox_id", id, "pid", s.PID).
+				Info("firecracker_recover: firecracker process gone, cleaning up")
+			CleanupNetwork(s.Network)
+			_ = os.RemoveAll(vmDir)
+			cleaned++
+			continue
+		}
+
+		// Process is alive. Confirm the guest agent is responsive via
+		// vsock — firecracker can be "running" with a wedged guest.
+		vsockClient := NewVsockClient(s.GuestCID, s.VsockPath)
+		probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err = vsockClient.WaitReady(probeCtx, 3*time.Second)
+		cancel()
+		if err != nil {
+			logger.WithFields("sandbox_id", id, "pid", s.PID, "error", err.Error()).
+				Warn("firecracker_recover: vsock unresponsive; killing wedged VM and cleaning up")
+			if proc, ferr := os.FindProcess(s.PID); ferr == nil {
+				_ = proc.Kill()
+			}
+			CleanupNetwork(s.Network)
+			_ = os.RemoveAll(vmDir)
+			cleaned++
+			continue
+		}
+
+		// Everything checks out. Rebuild the MicroVM and put it in the
+		// map. We don't re-Wait() the process — we didn't fork it this
+		// time around, so cmd.Wait semantics don't apply. Kill() works
+		// regardless of parentage for cleanup later.
+		proc, _ := os.FindProcess(s.PID)
+		vm := &MicroVM{
+			ID:         s.ID,
+			SocketPath: s.SocketPath,
+			Process:    proc,
+			VsockPath:  s.VsockPath,
+			RootfsPath: s.RootfsPath,
+			Status:     sandbox.StatusRunning,
+			Config:     s.Config,
+			CreatedAt:  s.CreatedAt,
+			ExpiresAt:  s.ExpiresAt,
+			VCPUs:      s.VCPUs,
+			MemoryMB:   s.MemoryMB,
+			Vsock:      vsockClient,
+			Network:    s.Network,
+			workDir:    s.WorkDir,
+		}
+
+		// Whitelist-mode VMs depend on a per-VM DNS proxy listening on
+		// the TAP's host IP. The iptables rules survived the restart
+		// (they're host-kernel state) and still direct DNS at hostIP:53
+		// — we just need to put the listener back. AllowedHosts and
+		// DNSServers were persisted; reconstruct from those.
+		if s.Network != nil && s.Network.Mode == sandbox.NetworkWhitelist {
+			proxy, perr := startWhitelistDNSProxy(s.ID, s.Network.HostIP, s.Network.AllowedHosts, s.Network.DNSServers)
+			if perr != nil {
+				logger.WithFields("sandbox_id", id, "error", perr.Error()).
+					Warn("firecracker_recover: failed to restart DNS proxy — whitelist DNS will fail until next reprovision")
+			} else if vm.Network != nil {
+				vm.Network.DNSProxy = proxy
+			}
+		}
+
+		b.mu.Lock()
+		b.vms[id] = vm
+		b.mu.Unlock()
+
+		// Surface the recovery in the per-VM log so operators viewing
+		// the sandbox can see when the agent reattached.
+		b.getOrCreateLogs(id).Append(logbuffer.Entry{
+			Timestamp: time.Now(),
+			Stream:    "system",
+			Line:      "agent restarted; sandbox state recovered from disk",
+		})
+		logger.WithFields("sandbox_id", id, "pid", s.PID).
+			Info("firecracker_recover: VM rehydrated")
+		recovered++
+	}
+
+	logger.WithFields("recovered", recovered, "cleaned", cleaned, "skipped", skipped).
+		Info("firecracker_recover: complete")
+	return nil
+}

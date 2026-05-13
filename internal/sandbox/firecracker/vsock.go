@@ -21,6 +21,11 @@ type VsockClient struct {
 	udsPath  string // Unix domain socket path for vsock
 }
 
+// GuestCID returns the firecracker-side CID for this VM. Exposed so the
+// backend's state.json persistence can record it for recovery after an
+// agent restart.
+func (c *VsockClient) GuestCID() uint32 { return c.guestCID }
+
 // JSON-RPC message types for host↔guest communication.
 
 // ExecCommand requests the guest agent to execute a command.

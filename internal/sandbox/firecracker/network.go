@@ -55,8 +55,10 @@ type NetworkConfig struct {
 
 	// DNSProxy runs on the host TAP IP and gates DNS resolution for the
 	// guest in whitelist mode. Nil for allow/deny modes. We keep a handle
-	// so CleanupNetwork can stop it when the VM is torn down.
-	DNSProxy *egress.DNSProxy
+	// so CleanupNetwork can stop it when the VM is torn down. Excluded
+	// from JSON because it owns a live net.Conn — state recovery
+	// restarts the proxy from scratch using the persisted AllowedHosts.
+	DNSProxy *egress.DNSProxy `json:"-"`
 }
 
 // GuestResolvers returns the list of nameservers the guest should write into
