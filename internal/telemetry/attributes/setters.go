@@ -1436,6 +1436,48 @@ func SetAgentTurnToolSummary(span trace.Span, toolCalls, sandboxToolCalls, nonSa
 	)
 }
 
+// AgentTurnSnapshot is the "moment of decision" record attached to every
+// agent turn span. The verdict-rates breakdown queries (Phase 0c) use these
+// fields to slice outcomes by prompt template version and context size.
+// Empty fields are skipped so spans missing optional inputs aren't tagged
+// with empty attribute values (which would surface as "" group keys).
+type AgentTurnSnapshot struct {
+	PromptTemplateID    string
+	PromptVersion       string
+	ReasoningTextHash   string
+	ContextBytesAtStart int64
+	// ToolResultSummary is a compact "ok=N err=M" string per tool name,
+	// computed from the turn's emitted tool spans.
+	ToolResultSummary string
+}
+
+// SetAgentTurnSnapshot writes the per-turn outcome snapshot to a turn span.
+// Safe to call with a zero-value snapshot — every field is conditionally set.
+func SetAgentTurnSnapshot(span trace.Span, s AgentTurnSnapshot) {
+	if span == nil {
+		return
+	}
+	kvs := make([]attribute.KeyValue, 0, 5)
+	if s.PromptTemplateID != "" {
+		kvs = append(kvs, attribute.String(AgentTurnPromptTemplateID, s.PromptTemplateID))
+	}
+	if s.PromptVersion != "" {
+		kvs = append(kvs, attribute.String(AgentTurnPromptVersion, s.PromptVersion))
+	}
+	if s.ReasoningTextHash != "" {
+		kvs = append(kvs, attribute.String(AgentTurnReasoningTextHash, s.ReasoningTextHash))
+	}
+	if s.ContextBytesAtStart > 0 {
+		kvs = append(kvs, attribute.Int64(AgentTurnContextBytesAtStart, s.ContextBytesAtStart))
+	}
+	if s.ToolResultSummary != "" {
+		kvs = append(kvs, attribute.String(AgentTurnToolResultSummary, s.ToolResultSummary))
+	}
+	if len(kvs) > 0 {
+		span.SetAttributes(kvs...)
+	}
+}
+
 // SetAgentToolCallResult sets result attributes on an agent tool call span.
 func SetAgentToolCallResult(span trace.Span, success bool, durationMs int64, resultSize int) {
 	attrs := []attribute.KeyValue{
