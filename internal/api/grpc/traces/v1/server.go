@@ -1295,6 +1295,10 @@ func (s *Server) CreateScore(
 		score.Comment = *req.Msg.Comment
 	}
 
+	if err := scores.ValidateFixAttemptVerdict(score); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+
 	if err := s.scoreRecorder.Record(ctx, score); err != nil {
 		logger.WithFields("trace_id", traceID, "error", err.Error()).Error("failed to create score")
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create score: %w", err))
