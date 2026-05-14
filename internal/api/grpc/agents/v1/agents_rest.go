@@ -1495,3 +1495,116 @@ func (s *Server) handleGetEgressPolicy(w http.ResponseWriter, r *http.Request, _
 		"allowed_hosts": allowedHosts,
 	})
 }
+
+// handleSubscribeAgentLifecycle streams per-agent lifecycle transitions
+// (provisioning, idle, recovery_pending, …) over SSE so the UI can render
+// status badges live instead of polling agent_definitions.lifecycle_status.
+// The subscription is tenant-scoped: we verify the agent belongs to the
+// authenticated tenant before opening the stream. Subscribers receive
+// every event published on agents:lifecycle:{agent_id} until they
+// disconnect or the request context is cancelled.
+func (s *Server) handleSubscribeAgentLifecycle(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+	agentID := pathParams["agent_id"]
+	if agentID == "" {
+		http.Error(w, `{"error":"agent_id is required"}`, http.StatusBadRequest)
+		return
+	}
+	if s.lifecycleBus == nil {
+		http.Error(w, `{"error":"lifecycle bus not initialized"}`, http.StatusServiceUnavailable)
+		return
+	}
+
+	tenantID, err := s.resolveTenantID(r.Context(), r.URL.Query().Get("tenant_id"))
+	if err != nil || tenantID == "" {
+		http.Error(w, `{"error":"invalid tenant"}`, http.StatusBadRequest)
+		return
+	}
+
+	// Verify the agent belongs to this tenant. Without this, anyone with a
+	// valid session could subscribe to another tenant's agent lifecycle
+	// channel — Redis Pub/Sub does not enforce isolation.
+	if s.db != nil {
+		var owned bool
+		checkCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		err := s.db.GetContext(checkCtx, &owned,
+			`SELECT EXISTS(SELECT 1 FROM agent_definitions
+			               WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL)`,
+			agentID, tenantID)
+		cancel()
+		if err != nil {
+			logger.WithFields("agent_id", agentID, "error", err.Error()).
+				Warn("subscribe_lifecycle: ownership check failed")
+			http.Error(w, `{"error":"server error"}`, http.StatusInternalServerError)
+			return
+		}
+		if !owned {
+			http.Error(w, `{"error":"agent not found"}`, http.StatusNotFound)
+			return
+		}
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, `{"error":"streaming not supported"}`, http.StatusInternalServerError)
+		return
+	}
+
+	subCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	eventCh, err := s.lifecycleBus.Subscribe(subCtx, agentID)
+	if err != nil {
+		logger.WithFields("agent_id", agentID, "error", err.Error()).
+			Warn("subscribe_lifecycle: subscribe failed")
+		http.Error(w, `{"error":"subscribe failed"}`, http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher.Flush()
+
+	// Send an initial "ready" event so the client knows the stream is open
+	// and any proxies between the gateway and the browser flush the headers.
+	fmt.Fprintf(w, "event: ready\ndata: {\"agent_id\":%q}\n\n", agentID)
+	flusher.Flush()
+
+	// Heartbeat every 25s — long enough to be cheap, short enough that
+	// most idle-connection timeouts (load balancers, browsers) don't trip.
+	heartbeat := time.NewTicker(25 * time.Second)
+	defer heartbeat.Stop()
+
+	for {
+		select {
+		case <-subCtx.Done():
+			return
+		case <-heartbeat.C:
+			if _, err := fmt.Fprintf(w, ": heartbeat\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case evt, ok := <-eventCh:
+			if !ok {
+				return
+			}
+			// Skip events that don't belong to the authenticated tenant.
+			// publishLifecycle always sets TenantID, but be defensive — a
+			// channel collision (unlikely with UUIDs) could otherwise leak.
+			if evt.TenantID != "" && evt.TenantID != tenantID {
+				continue
+			}
+			payload, marshalErr := json.Marshal(evt)
+			if marshalErr != nil {
+				logger.WithFields("agent_id", agentID, "error", marshalErr.Error()).
+					Warn("subscribe_lifecycle: marshal failed")
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "event: lifecycle\ndata: %s\n\n", payload); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}

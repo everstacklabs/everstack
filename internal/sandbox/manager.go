@@ -78,6 +78,13 @@ type SandboxManager struct {
 	// no-op default for self-hosted deployments where tiers aren't a
 	// concept.
 	tenantTierResolver atomic.Pointer[func(tenantID string) string]
+
+	// registry is the shared cross-replica metadata store for sandbox
+	// routing/recovery. Writes are best-effort (logged on failure, do
+	// not fail the operation). Reads provide fast lookups before the
+	// Postgres fallback. Defaults to a no-op LocalRegistry; replaced
+	// with a RedisRegistry via SetRegistry when Redis is configured.
+	registry Registry
 }
 
 // NewManager creates a new SandboxManager with the given backend and global config.
@@ -97,6 +104,7 @@ func NewManager(backend Backend, config GlobalSandboxConfig) *SandboxManager {
 		repoLocks:          make(map[string]*sync.Mutex),
 		eventCh:            make(chan eventEnvelope, 256),
 		createSem:          semaphore.NewWeighted(int64(maxCreates)),
+		registry:           NewLocalRegistry(),
 	}
 
 	m.restoreInstances()
@@ -113,6 +121,62 @@ func NewManager(backend Backend, config GlobalSandboxConfig) *SandboxManager {
 		Info("sandbox_manager: started")
 
 	return m
+}
+
+// SetRegistry replaces the default no-op registry with a shared
+// (typically Redis-backed) implementation. Safe to call once during
+// startup before the manager handles traffic. Subsequent writes
+// (create, status change, terminate) and reads (GetLinked fallback)
+// will route through the new registry.
+func (m *SandboxManager) SetRegistry(r Registry) {
+	if r == nil {
+		r = NewLocalRegistry()
+	}
+	m.registry = r
+}
+
+// registryPut writes an Instance projection to the shared registry on
+// a short timeout so Redis hiccups never stall a sandbox lifecycle
+// step. Failures are logged at debug level — Postgres remains the
+// durable source of truth.
+func (m *SandboxManager) registryPut(parent context.Context, inst *Instance) {
+	if m.registry == nil || inst == nil || inst.ID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
+	defer cancel()
+	if err := m.registry.Put(ctx, EntryFromInstance(inst)); err != nil {
+		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
+			Debug("sandbox_manager: registry put failed")
+	}
+}
+
+// registryDelete drops the registry entry for a destroyed sandbox.
+// Best-effort — Postgres row is the canonical terminated record.
+func (m *SandboxManager) registryDelete(parent context.Context, sandboxID string) {
+	if m.registry == nil || sandboxID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
+	defer cancel()
+	if err := m.registry.Delete(ctx, sandboxID); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Debug("sandbox_manager: registry delete failed")
+	}
+}
+
+// registryLinkSession publishes an additional session_id → sandbox_id
+// mapping. Used when a caller links to an existing sandbox.
+func (m *SandboxManager) registryLinkSession(parent context.Context, sessionID, sandboxID string) {
+	if m.registry == nil || sessionID == "" || sandboxID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
+	defer cancel()
+	if err := m.registry.LinkSession(ctx, sessionID, sandboxID); err != nil {
+		logger.WithFields("session_id", sessionID, "sandbox_id", sandboxID, "error", err.Error()).
+			Debug("sandbox_manager: registry link-session failed")
+	}
 }
 
 // SetDB sets the database connection for persisting sandbox instance records.
@@ -882,13 +946,29 @@ func (m *SandboxManager) restoreInstances() {
 // the caller's session as an additional consumer. This allows multiple agents
 // to share the same sandbox instance (e.g. when an agent links to a
 // pre-existing sandbox created from the Sandboxes page).
+//
+// Lookup falls through three layers so a control-plane restart doesn't
+// break linked agents whose sandbox is still alive on the host:
+//  1. In-memory map (fastest, hot path)
+//  2. Shared registry (Redis when configured) — survives process restart
+//     and is shared across replicas.
+//  3. Postgres `sandbox_instances` — durable source of truth.
+//
+// When layers 2 or 3 hit, the in-process Instance handle is reconstituted
+// and re-registered in the in-memory map so subsequent calls are fast.
+// Only when *all three* misses do we fail — that means the linked sandbox
+// truly does not exist.
 func (m *SandboxManager) GetLinked(ctx context.Context, linkedSessionID, callerSessionID, callerTenantID string) (*Instance, error) {
 	m.mu.RLock()
 	inst, ok := m.instances[linkedSessionID]
 	m.mu.RUnlock()
 
 	if !ok || inst.Status != StatusRunning {
-		return nil, fmt.Errorf("no running sandbox for linked session %s", linkedSessionID)
+		rehydrated, err := m.rehydrateLinkedSandbox(ctx, linkedSessionID, callerTenantID)
+		if err != nil {
+			return nil, err
+		}
+		inst = rehydrated
 	}
 
 	// Tenant isolation check
@@ -901,8 +981,179 @@ func (m *SandboxManager) GetLinked(ctx context.Context, linkedSessionID, callerS
 	m.instances[callerSessionID] = inst
 	m.mu.Unlock()
 
+	m.registryLinkSession(ctx, callerSessionID, inst.ID)
 	m.touchLastUsed(callerSessionID)
 	return inst, nil
+}
+
+// rehydrateLinkedSandbox attempts to rebuild an in-process Instance handle
+// for a linked sandbox whose owning session is no longer in the in-memory
+// map. Tries the shared registry first, then falls back to Postgres. If
+// either source has a row, the backend is probed to confirm the sandbox
+// is still alive before the Instance is reconstituted and re-registered.
+//
+// Returns an error only when the sandbox is truly gone (all three layers
+// agree). Callers (notably the persistent-agent reconciler) treat this as
+// a recoverable-but-loud condition, not a silent reset.
+func (m *SandboxManager) rehydrateLinkedSandbox(ctx context.Context, linkedSessionID, callerTenantID string) (*Instance, error) {
+	// Layer 2: shared registry.
+	if m.registry != nil {
+		regCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		entry, err := m.registry.GetBySessionID(regCtx, linkedSessionID)
+		cancel()
+		if err == nil && entry != nil {
+			if entry.TenantID != "" && entry.TenantID != callerTenantID {
+				return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
+			}
+			if inst, ok := m.adoptFromBackend(ctx, entry.SandboxID, linkedSessionID, entry); ok {
+				return inst, nil
+			}
+		} else if err != nil && !errors.Is(err, ErrRegistryMiss) {
+			logger.WithFields("linked_session_id", linkedSessionID, "error", err.Error()).
+				Debug("sandbox_manager: registry lookup failed, falling back to DB")
+		}
+	}
+
+	// Layer 3: Postgres.
+	if m.db != nil {
+		row, err := m.loadInstanceRowBySessionID(ctx, linkedSessionID)
+		if err == nil && row != nil {
+			if row.TenantID != "" && row.TenantID != callerTenantID {
+				return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
+			}
+			if inst, ok := m.adoptFromBackend(ctx, row.SandboxID, linkedSessionID, row); ok {
+				return inst, nil
+			}
+		} else if err != nil {
+			logger.WithFields("linked_session_id", linkedSessionID, "error", err.Error()).
+				Debug("sandbox_manager: DB rehydrate lookup failed")
+		}
+	}
+
+	return nil, fmt.Errorf("no running sandbox for linked session %s", linkedSessionID)
+}
+
+// adoptFromBackend probes the backend for sandboxID, and if it reports
+// running, reconstitutes an Instance from the entry projection plus the
+// backend's authoritative status, registers it under linkedSessionID,
+// seeds the route table for fcagent, and writes back to the registry.
+// Returns (instance, true) on success.
+func (m *SandboxManager) adoptFromBackend(parent context.Context, sandboxID, linkedSessionID string, entry *RegistryEntry) (*Instance, bool) {
+	if sandboxID == "" {
+		return nil, false
+	}
+	if entry != nil && entry.AgentTarget != "" {
+		m.SeedRoute(sandboxID, entry.AgentTarget)
+	}
+	probeCtx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	inst, err := m.backend.Status(probeCtx, sandboxID)
+	if err != nil || inst == nil {
+		if err != nil {
+			logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+				Debug("sandbox_manager: backend probe during rehydrate failed")
+		}
+		return nil, false
+	}
+	if inst.Status != StatusRunning {
+		return nil, false
+	}
+	// Backfill the projection fields that Status may not include.
+	if entry != nil {
+		if inst.ID == "" {
+			inst.ID = sandboxID
+		}
+		if inst.Config.TenantID == "" {
+			inst.Config.TenantID = entry.TenantID
+		}
+		if inst.Config.SessionID == "" {
+			inst.Config.SessionID = entry.SessionID
+		}
+		if inst.AgentTarget == "" {
+			inst.AgentTarget = entry.AgentTarget
+		}
+		if inst.AgentID == "" {
+			inst.AgentID = entry.AgentID
+		}
+		if inst.Backend == "" {
+			inst.Backend = entry.BackendType
+		}
+		if inst.ShortCode == "" {
+			inst.ShortCode = entry.ShortCode
+		}
+	}
+	if inst.LastUsedAt.IsZero() {
+		inst.LastUsedAt = time.Now()
+	}
+
+	m.mu.Lock()
+	m.instances[linkedSessionID] = inst
+	m.instancesBySandbox[inst.ID] = inst
+	if inst.Persistent && inst.AgentID != "" {
+		m.troopers[inst.AgentID] = inst
+	}
+	m.mu.Unlock()
+
+	m.registryPut(parent, inst)
+	logger.WithFields(
+		"sandbox_id", sandboxID,
+		"linked_session_id", linkedSessionID,
+		"backend", inst.Backend,
+		"agent_target", inst.AgentTarget,
+	).Info("sandbox_manager: rehydrated linked sandbox from registry/DB")
+	return inst, true
+}
+
+// loadInstanceRowBySessionID fetches the routing-subset columns of the
+// most recent live sandbox_instances row for the given session. Returns
+// nil with no error when no row matches. Returns a RegistryEntry-shaped
+// struct so adoptFromBackend can treat registry and DB results uniformly.
+func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, sessionID string) (*RegistryEntry, error) {
+	if m.db == nil {
+		return nil, nil
+	}
+	type row struct {
+		ID          string         `db:"id"`
+		TenantID    string         `db:"tenant_id"`
+		AgentID     sql.NullString `db:"agent_id"`
+		Backend     string         `db:"backend"`
+		AgentTarget sql.NullString `db:"agent_target"`
+		Image       sql.NullString `db:"image"`
+		Status      string         `db:"status"`
+	}
+	const q = `
+		SELECT id, tenant_id, agent_id, backend, agent_target, image, COALESCE(status, '') AS status
+		FROM sandbox_instances
+		WHERE session_id = $1
+		  AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
+		ORDER BY created_at DESC
+		LIMIT 1`
+	qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var r row
+	if err := m.db.GetContext(qCtx, &r, q, sessionID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	entry := &RegistryEntry{
+		SandboxID:   r.ID,
+		TenantID:    r.TenantID,
+		BackendType: r.Backend,
+		SessionID:   sessionID,
+		Status:      r.Status,
+	}
+	if r.AgentID.Valid {
+		entry.AgentID = r.AgentID.String
+	}
+	if r.AgentTarget.Valid {
+		entry.AgentTarget = r.AgentTarget.String
+	}
+	if r.Image.Valid {
+		entry.Image = r.Image.String
+	}
+	return entry, nil
 }
 
 // GetOrCreate returns an existing sandbox for the session, or creates a new
@@ -1216,6 +1467,7 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 	m.mu.Unlock()
 
 	m.persistInstance(inst)
+	m.registryPut(ctx, inst)
 
 	m.recordEvent(sandboxID, sessionID, tenantID, EventReady, "Sandbox ready", map[string]interface{}{"image": image, "backend": inst.Backend}, &createDuration, "")
 
@@ -1648,6 +1900,7 @@ func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
 	}
 
 	m.markDestroyed(inst.ID, err)
+	m.registryDelete(ctx, inst.ID)
 	m.closeAllPortMappings(inst.ID)
 	m.disableCronsWebhooks(inst.ID)
 

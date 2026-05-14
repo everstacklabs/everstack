@@ -10,6 +10,7 @@ import {
   useCompleteSession,
 } from '@/hooks/deployments/use-agents'
 import { useAgentChatSession } from '@/hooks/deployments/use-agent-chat-session'
+import { useAgentLifecycleStream } from '@/hooks/deployments/use-agent-lifecycle-stream'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
 import {
   AgentLifecycleMode,
@@ -261,6 +262,13 @@ function AgentDetailLayout() {
   const { data: agent, isLoading, error } = useAgent(agentId)
   const matchRoute = useMatchRoute()
   const queryClient = useQueryClient()
+  const { data: session } = useSession()
+  const orgId = session?.user?.organizations?.[0]?.id ?? ''
+
+  // Subscribe to backend-emitted lifecycle transitions so status badges
+  // and recovery messages update live (no 30s polling delay) when the
+  // reconciler attempts/finishes a recovery, sleeps the sandbox, etc.
+  useAgentLifecycleStream(agentId, orgId, { enabled: !!agentId && !!orgId })
 
   const isPersistent = agent?.lifecycleMode === AgentLifecycleMode.PERSISTENT
   const isProvisioning =

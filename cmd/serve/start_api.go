@@ -1457,6 +1457,22 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			cliServer.SetSandboxManager(sandboxMgr)
 		}
 
+		// Wire the shared Redis-backed sandbox registry so GetLinked and
+		// the persistent-agent reconciler can recover linked sandboxes
+		// across process restarts and across control-plane replicas
+		// without losing user state.
+		if agentsRedis != nil {
+			sandboxMgr.SetRegistry(sandbox.NewRedisRegistry(agentsRedis))
+			logger.Info("sandbox_manager: redis-backed registry enabled")
+
+			// Wire the Redis lifecycle bus so the agents server broadcasts
+			// status transitions (recovery, idle, provisioning) to per-agent
+			// channels. The UI subscribes via /v1/agents/{id}/lifecycle/events
+			// to render live status badges instead of polling.
+			agentsServer.SetLifecycleBus(agentrt.NewRedisLifecycleBus(agentsRedis))
+			logger.Info("agents: redis lifecycle bus enabled")
+		}
+
 		// Sandbox lifecycle reconciler — phase 1 + phase 2.
 		// Flag-gated by EVS_SANDBOX_RECONCILER_ENABLED. When enabled,
 		// CreateSandbox writes a pending row and returns in <50ms; a

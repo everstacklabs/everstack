@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"connectrpc.com/connect"
 	agentdeploy "github.com/everstacklabs/everstack/internal/agents/deployment"
@@ -109,6 +110,12 @@ type Server struct {
 	// Phase 5: Cross-agent message bus (may be nil if not configured)
 	messageBus *agentrt.AgentMessageBus
 
+	// lifecycleBus publishes per-agent lifecycle transitions (provisioning,
+	// idle, recovery_pending, etc.) so the UI can render status changes
+	// live instead of polling. Defaults to a no-op; replaced with a
+	// RedisLifecycleBus when Redis is configured. See lifecycle_bus.go.
+	lifecycleBus agentrt.LifecycleBus
+
 	// Auto-scoring pipeline for outcome observability (may be nil)
 	scoreRecorder autoscorer.ScoreRecorder
 
@@ -173,7 +180,43 @@ func CreateServerWithContext(ctx context.Context) *Server {
 func CreateServerWithDeps(ctx context.Context, registry *gw.Registry, router *gw.Router, tl *toolloop.LoopManager, sys *cqrs.System, db *sqlx.DB, redisClient ...*redis.Client) *Server {
 	engine := agentrt.NewEngine(registry, router, tl)
 	sessionMgr := agentrt.NewSessionManager(engine, tl, sys, db, redisClient...)
-	return &Server{ctx: ctx, engine: engine, sessionMgr: sessionMgr, db: db}
+	return &Server{
+		ctx:          ctx,
+		engine:       engine,
+		sessionMgr:   sessionMgr,
+		db:           db,
+		lifecycleBus: agentrt.NewLocalLifecycleBus(),
+	}
+}
+
+// SetLifecycleBus replaces the default no-op lifecycle bus with a
+// (typically Redis-backed) implementation. Safe to call once during
+// startup before the server handles traffic. When the Redis variant
+// is wired, lifecycle transitions broadcast to per-agent channels
+// so the UI receives live status updates instead of polling.
+func (s *Server) SetLifecycleBus(bus agentrt.LifecycleBus) {
+	if bus == nil {
+		bus = agentrt.NewLocalLifecycleBus()
+	}
+	s.lifecycleBus = bus
+}
+
+// publishLifecycle emits a single lifecycle transition on a short
+// timeout so a Redis hiccup never stalls a reconciler step. Failures
+// are logged at debug — the UI degrades to polling.
+func (s *Server) publishLifecycle(evt agentrt.LifecycleEvent) {
+	if s.lifecycleBus == nil || evt.AgentID == "" {
+		return
+	}
+	if evt.Timestamp.IsZero() {
+		evt.Timestamp = time.Now()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if err := s.lifecycleBus.Publish(ctx, evt); err != nil {
+		logger.WithFields("agent_id", evt.AgentID, "new_status", evt.NewStatus, "error", err.Error()).
+			Debug("agents: lifecycle publish failed")
+	}
 }
 
 // SetProviderRefresher wires the shared gateway provider refresher so agent
@@ -395,6 +438,9 @@ func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ s
 	}
 
 	// Subscribe to events for an already-running session (late join / reconnect).
+	if err := mux.HandlePath("GET", "/v1/agents/{agent_id}/lifecycle/subscribe", s.handleSubscribeAgentLifecycle); err != nil {
+		return fmt.Errorf("failed to register agent lifecycle subscribe handler: %w", err)
+	}
 	if err := mux.HandlePath("GET", "/v1/agents/sessions/{session_id}/events/subscribe", s.handleSubscribeSessionEvents); err != nil {
 		return err
 	}

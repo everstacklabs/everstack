@@ -18,6 +18,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -1093,6 +1094,12 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 			Error("agents: failed to set provisioning status during auto-reprovision")
 		return
 	}
+	s.publishLifecycle(agentrt.LifecycleEvent{
+		AgentID:   agentID,
+		TenantID:  tenantID,
+		NewStatus: "provisioning",
+		Reason:    "auto_reprovision_started",
+	})
 
 	rm := s.reloadAgentReadModel(ctx, agentID, tenantID)
 	if rm == nil {
@@ -1116,9 +1123,32 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 		}
 		inst, linkErr := s.sandboxMgr.GetLinked(ctx, linkedSessionID, "trp-"+rm.ID, tenantID)
 		if linkErr != nil {
-			logger.WithFields("agent_id", agentID, "linked_session_id", linkedSessionID, "error", linkErr.Error()).
-				Error("agents: failed to re-link sandbox during reprovision")
-			resetStatus("created")
+			// Do NOT resetStatus("created"): that would silently unlink the
+			// agent from its sandbox and tear the user's work off it. Leave
+			// the agent in 'provisioning' so the reconciler's 4-min grace
+			// (agents_lifecycle.go reconcile query) skips it briefly and
+			// retries on the next sweep — GetLinked now falls through
+			// in-memory → Redis registry → Postgres → backend probe, so
+			// recovery happens naturally as soon as the host is reachable.
+			//
+			// When all three layers truly miss, this is a recoverable-but-
+			// loud condition: log at error level and bump updated_at so the
+			// grace resets cleanly. Phase 2 (R2 snapshot restore) will hook
+			// in here to attempt a snapshot-based revive before giving up.
+			logger.WithFields(
+				"agent_id", agentID,
+				"linked_session_id", linkedSessionID,
+				"error", linkErr.Error(),
+			).Error("agents: linked sandbox recovery pending — reconciler will retry; user state preserved")
+			s.db.ExecContext(context.Background(),
+				`UPDATE agent_definitions SET updated_at = NOW() WHERE id = $1`, agentID)
+			s.publishLifecycle(agentrt.LifecycleEvent{
+				AgentID:   agentID,
+				TenantID:  tenantID,
+				NewStatus: "provisioning",
+				Reason:    "recovery_pending",
+				Detail:    linkErr.Error(),
+			})
 			return
 		}
 		primarySessionID := s.ensurePrimarySession(ctx, tenantID, agentID, rm.PrimarySessionID.String)
@@ -1138,6 +1168,13 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 		}
 		logger.WithFields("agent_id", agentID, "linked_session_id", linkedSessionID, "sandbox_id", inst.ID).
 			Info("agents: re-linked persistent agent to existing sandbox")
+		s.publishLifecycle(agentrt.LifecycleEvent{
+			AgentID:   agentID,
+			TenantID:  tenantID,
+			NewStatus: "idle",
+			SandboxID: inst.ID,
+			Reason:    "relink_recovered",
+		})
 		return
 	}
 
@@ -1199,11 +1236,24 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 			logger.WithFields("agent_id", agentID).
 				Warn("agents: reprovision timed out but sandbox is still provisioning; leaving agent in provisioning state")
 			resetStatus("provisioning")
+			s.publishLifecycle(agentrt.LifecycleEvent{
+				AgentID:   agentID,
+				TenantID:  tenantID,
+				NewStatus: "provisioning",
+				Reason:    "provision_still_running",
+			})
 			return
 		}
 		logger.WithFields("agent_id", agentID, "error", provisionErr.Error()).
 			Error("agents: auto-reprovision failed after retries")
 		resetStatus("created")
+		s.publishLifecycle(agentrt.LifecycleEvent{
+			AgentID:   agentID,
+			TenantID:  tenantID,
+			NewStatus: "created",
+			Reason:    "provision_failed",
+			Detail:    provisionErr.Error(),
+		})
 		return
 	}
 
@@ -1261,6 +1311,13 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 		"agent_id", agentID,
 		"new_sandbox_id", newSandboxID,
 	).Info("agents: auto-reprovisioned persistent agent sandbox")
+	s.publishLifecycle(agentrt.LifecycleEvent{
+		AgentID:   agentID,
+		TenantID:  tenantID,
+		NewStatus: "idle",
+		SandboxID: newSandboxID,
+		Reason:    "auto_reprovision_succeeded",
+	})
 }
 
 // ─── Shared Provision Helpers ─────────────────────────────────────────────
