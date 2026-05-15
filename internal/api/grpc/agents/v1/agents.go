@@ -4209,6 +4209,9 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 			overview.AvgExecutionDurationMs = execStats.AvgMs
 		}
 		statsCancel()
+
+		billingCtx, billingCancel := context.WithTimeout(ctx, 2*time.Second)
+		billingCancel()
 	}
 
 	return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{

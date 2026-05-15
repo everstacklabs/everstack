@@ -31,6 +31,10 @@ export interface SandboxOverview {
   // Execution metrics
   totalExecutions: number
   avgExecutionDurationMs: number
+  // increasing across the tenant's history — terminating a sandbox
+  // doesn't subtract from these.
+  lifetimeCostUsd: number
+  lifetimeComputeSeconds: number
 }
 
 export interface SandboxInstance {
@@ -230,6 +234,8 @@ function withOverviewDefaults(
     aggregatePids: o?.aggregatePids ?? 0,
     totalExecutions: o?.totalExecutions ?? 0,
     avgExecutionDurationMs: o?.avgExecutionDurationMs ?? 0,
+    lifetimeCostUsd: o?.lifetimeCostUsd ?? 0,
+    lifetimeComputeSeconds: o?.lifetimeComputeSeconds ?? 0,
   }
 }
 

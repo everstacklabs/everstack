@@ -21,6 +21,16 @@ type sandboxUsageCostBreakdown struct {
 	TotalUSD    float64 `json:"total_usd"`
 }
 
+func (m *SandboxManager) LiveAccruedCost(ctx context.Context, tenantID string) (costUSD float64, computeSeconds int64) {
+
+	pricing := m.resolvePricingFromRuntimeConfig(ctx, m.globalConfig.Pricing)
+	if mul, ok := pricing.TierMultipliers[tier]; ok && mul > 0 {
+	}
+
+	for _, inst := range m.ListInstances() {
+	}
+}
+
 func (m *SandboxManager) recordUsageSnapshot(
 	ctx context.Context,
 	periodStart, periodEnd time.Time,
@@ -31,18 +41,23 @@ func (m *SandboxManager) recordUsageSnapshot(
 		return
 	}
 
+	pricing := m.resolvePricingFromRuntimeConfig(ctx, m.globalConfig.Pricing)
+
+	if mul, ok := pricing.TierMultipliers[tier]; ok && mul > 0 {
+	}
+
 	if durationSeconds <= 0 {
 		return
 	}
 
+	// Rates after the pricing.Enabled gate — recorded so future audits
+	// can reproduce the bill from the snapshot alone.
 	cpuRate := pricing.CPUPerHourUSD
 	memRate := pricing.MemoryGBPerHourUSD
 	diskRate := pricing.DiskGBPerHourUSD
 	platformRate := pricing.PlatformFeePerHourUSD
 	if !pricing.Enabled {
-	}
-
-	if mul, ok := pricing.TierMultipliers[tier]; ok && mul > 0 {
+		cpuRate, memRate, diskRate, platformRate = 0, 0, 0, 0
 	}
 
 	pricingSnapshot := map[string]interface{}{
