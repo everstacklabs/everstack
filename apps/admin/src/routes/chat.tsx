@@ -1,17 +1,18 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { ArrowRight, Loader2 } from 'lucide-react'
+import { ArrowRight, Loader2, ChevronDown, Bot, AlertTriangle } from 'lucide-react'
 import { Iconify } from '@everstack/ui/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { create } from '@everstack/client'
 import { getOrCreatePlatformAgent } from '@/server/platform-agent'
 import { createSession } from '@/server/agents'
-import { useSession_ } from '@/hooks/deployments/use-agents'
+import { useSession_, useAgents } from '@/hooks/deployments/use-agents'
 import { useSession } from '@/hooks/auth/use-auth'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
 import {
   SessionStatus,
   AgentSessionSchema,
+  type AgentDefinition,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { SessionTimeline } from '@/components/deployments/agents/session-timeline'
 import {
@@ -21,6 +22,7 @@ import {
 import { Button } from '@everstack/ui/components'
 import { ContextSelector } from '@/components/home/context-selector'
 import { ModelPicker } from '@/components/providers/model-picker'
+import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/chat')({
   component: ChatPage,
@@ -30,28 +32,31 @@ export const Route = createFileRoute('/chat')({
   }),
 })
 
-const PLATFORM_AGENT_KEY = ['platform-agent']
-
 const LAST_SESSION_KEY = 'platform-chat:last-session'
 
 function ChatPage() {
   const { session: activeSessionId, model: urlModel } = Route.useSearch()
   const navigate = useNavigate()
-  const { data: authSession } = useSession()
+  const { data: authSession, isLoading: isAuthLoading } = useSession()
   const orgId = authSession?.user?.organizations?.[0]?.id ?? ''
 
-  // Resolve platform agent
+  // Resolve platform agent. Gated on orgId so the request never fires
+  // before `setActiveOrgId` primes the `x-org-id` interceptor — the
+  // gateway requires that header for cookie-authed users post-2026-05-06.
+  // Key includes orgId so a multi-org switch refetches per tenant.
+  // Failure is non-fatal: NewChatView falls back to a user-agent picker.
   const {
     data: platformAgent,
     isLoading: isAgentLoading,
     error: agentError,
   } = useQuery({
-    queryKey: PLATFORM_AGENT_KEY,
+    queryKey: ['platform-agent', orgId],
     queryFn: getOrCreatePlatformAgent,
+    enabled: !!orgId,
     staleTime: Infinity,
     retry: 2,
   })
-  const agentId = platformAgent?.id ?? ''
+  const platformAgentId = platformAgent?.id ?? ''
 
   // Persist last active session
   useEffect(() => {
@@ -71,7 +76,8 @@ function ChatPage() {
     }
   }, [activeSessionId, navigate])
 
-  if (isAgentLoading) {
+  // Wait only on auth — platform-agent init never blocks the UI.
+  if (isAuthLoading || (!orgId && !authSession)) {
     return (
       <div className="flex h-full items-center justify-center">
         <Loader2 className="size-6 text-brand-secondary-400 animate-spin" />
@@ -79,29 +85,22 @@ function ChatPage() {
     )
   }
 
-  if (agentError || !platformAgent) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <p className="text-sm text-red-400">
-          Failed to initialize platform agent. Please refresh.
-        </p>
-      </div>
-    )
+  // Session in URL — load independently of platform agent state.
+  if (activeSessionId) {
+    return <SessionView key={activeSessionId} sessionId={activeSessionId} agentId={platformAgentId} initialModel={urlModel} />
   }
 
-  // No session in URL — show new chat empty state
-  if (!activeSessionId) {
-    return (
-      <NewChatView
-        agentId={agentId}
-        orgId={orgId}
-        onSessionCreated={(id, selectedModel) => navigate({ to: '/chat', search: { session: id, model: selectedModel || undefined }, replace: true })}
-      />
-    )
-  }
-
-  // Session in URL — show it
-  return <SessionView key={activeSessionId} sessionId={activeSessionId} agentId={agentId} initialModel={urlModel} />
+  // Empty state — composer with agent picker. Picker defaults to platform
+  // agent when available; otherwise lets the user pick any of their agents.
+  return (
+    <NewChatView
+      platformAgentId={platformAgentId}
+      isPlatformAgentLoading={isAgentLoading}
+      platformAgentError={agentError instanceof Error ? agentError : null}
+      orgId={orgId}
+      onSessionCreated={(id, selectedModel) => navigate({ to: '/chat', search: { session: id, model: selectedModel || undefined }, replace: true })}
+    />
+  )
 }
 
 /**
@@ -190,11 +189,15 @@ const QUICK_TOPICS = [
 ]
 
 function NewChatView({
-  agentId,
+  platformAgentId,
+  isPlatformAgentLoading,
+  platformAgentError,
   orgId,
   onSessionCreated,
 }: {
-  agentId: string
+  platformAgentId: string
+  isPlatformAgentLoading: boolean
+  platformAgentError: Error | null
   orgId: string
   onSessionCreated: (sessionId: string, model: string) => void
 }) {
@@ -202,17 +205,27 @@ function NewChatView({
   const [context, setContext] = useState('auto')
   const [model, setModel] = useState('')
   const [sending, setSending] = useState(false)
+  const [selectedAgentId, setSelectedAgentId] = useState<string>('')
   const composerRef = useRef<MentionComposerInputHandle>(null)
   const queryClient = useQueryClient()
 
+  // User agents fallback list. Hidden agents excluded so __platform__
+  // doesn't double up when the platform agent loads via its own query.
+  const { data: userAgents = [], isLoading: isUserAgentsLoading } = useAgents()
+
+  // Resolve the effective agent id. Honors explicit selection; otherwise
+  // prefers platform agent; otherwise falls back to the first user agent.
+  const effectiveAgentId =
+    selectedAgentId || platformAgentId || userAgents[0]?.id || ''
+
   const handleSend = useCallback(async () => {
     const text = userInput.trim()
-    if (!text || sending || !agentId) return
+    if (!text || sending || !effectiveAgentId) return
     setUserInput('')
     setSending(true)
 
     try {
-      const resp = await createSession({ tenantId: orgId, agentId })
+      const resp = await createSession({ tenantId: orgId, agentId: effectiveAgentId })
       const newSessionId = resp.session?.id
       if (!newSessionId) return
 
@@ -233,7 +246,7 @@ function NewChatView({
     } finally {
       setSending(false)
     }
-  }, [userInput, sending, agentId, orgId, model, onSessionCreated, queryClient])
+  }, [userInput, sending, effectiveAgentId, orgId, model, onSessionCreated, queryClient])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -272,13 +285,20 @@ function NewChatView({
           <div className="flex items-center justify-between px-3 pb-2.5">
             <div className="flex items-center gap-1.5">
               <ContextSelector value={context} onChange={setContext} />
+              <AgentPicker
+                value={effectiveAgentId}
+                onChange={setSelectedAgentId}
+                platformAgentId={platformAgentId}
+                userAgents={userAgents}
+                isLoading={isPlatformAgentLoading || isUserAgentsLoading}
+              />
             </div>
             <div className="flex items-center gap-1.5">
               <ModelPicker value={model} onChange={setModel} variant="compact" />
               <Button
                 variant={userInput.trim() ? 'default' : 'ghost'}
                 onClick={handleSend}
-                disabled={!userInput.trim() || sending}
+                disabled={!userInput.trim() || sending || !effectiveAgentId}
                 className="h-6 w-6"
               >
                 {sending ? (
@@ -290,6 +310,23 @@ function NewChatView({
             </div>
           </div>
         </div>
+
+        {platformAgentError && !platformAgentId ? (
+          <div className="flex items-start gap-2 rounded border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-200/80">
+            <AlertTriangle className="size-3.5 shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-medium text-amber-200">Platform agent unavailable.</p>
+              <p className="text-amber-200/60 break-words">{platformAgentError.message}</p>
+              <p className="text-amber-200/50">Pick one of your agents above to keep going.</p>
+            </div>
+          </div>
+        ) : null}
+
+        {!effectiveAgentId && !isPlatformAgentLoading && !isUserAgentsLoading ? (
+          <div className="rounded border border-brand-main-600 bg-brand-main-800/40 px-3 py-2 text-xs text-white/50 text-center">
+            No agents available yet. Create one in Agents to start chatting.
+          </div>
+        ) : null}
 
         {/* Quick topic pills */}
         <div className="flex flex-wrap items-center justify-center gap-2">
@@ -308,6 +345,81 @@ function NewChatView({
           ))}
         </div>
       </div>
+    </div>
+  )
+}
+
+function AgentPicker({
+  value,
+  onChange,
+  platformAgentId,
+  userAgents,
+  isLoading,
+}: {
+  value: string
+  onChange: (id: string) => void
+  platformAgentId: string
+  userAgents: AgentDefinition[]
+  isLoading: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [])
+
+  // Build picker options. Platform agent gets a friendly label so users
+  // don't see the internal `__platform__` name.
+  const options: { id: string; label: string; sublabel?: string }[] = []
+  if (platformAgentId) {
+    options.push({ id: platformAgentId, label: 'Platform assistant', sublabel: 'default' })
+  }
+  for (const a of userAgents) {
+    if (a.id === platformAgentId) continue
+    options.push({ id: a.id, label: a.name || 'Untitled agent', sublabel: a.model })
+  }
+
+  const selected = options.find((o) => o.id === value)
+  const label = selected?.label ?? (isLoading ? 'Loading…' : 'No agents')
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen(!open)}
+        disabled={!options.length}
+        className="flex items-center gap-1.5 h-7 rounded px-2 text-[11px] font-medium border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 transition-colors hover:text-white/90 hover:border-brand-main-600 disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        <Bot className="size-3.5" />
+        <span className="max-w-[140px] truncate">{label}</span>
+        <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} />
+      </button>
+
+      {open && options.length > 0 && (
+        <div className="absolute bottom-full left-0 mb-1 w-56 rounded border border-brand-main-600 bg-brand-main-800 py-1 shadow-xl z-50 p-1 max-h-72 overflow-y-auto scrollbar-macos">
+          {options.map((option) => (
+            <button
+              key={option.id}
+              onClick={() => {
+                onChange(option.id)
+                setOpen(false)
+              }}
+              className={cn(
+                'flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-left transition-colors',
+              )}
+            >
+              <span className="text-xs font-medium truncate">{option.label}</span>
+              {option.sublabel ? (
+                <span className="text-[10px] text-white/40 truncate shrink-0 max-w-[80px]">{option.sublabel}</span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

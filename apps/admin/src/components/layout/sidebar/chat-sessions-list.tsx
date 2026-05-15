@@ -4,13 +4,13 @@ import { useNavigate, useSearch } from '@tanstack/react-router'
 import { Plus, Loader2, MoreHorizontal, ExternalLink, Link2, Trash2 } from 'lucide-react'
 import { listSessions } from '@/server/agents'
 import { getOrCreatePlatformAgent } from '@/server/platform-agent'
+import { useSession } from '@/hooks/auth/use-auth'
 import { cn } from '@/lib/utils'
 import { Button } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 
 const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } = ui
 
-const PLATFORM_AGENT_KEY = ['platform-agent']
 const PLATFORM_SESSIONS_KEY = ['platform-sessions']
 
 export function ChatSessionsList() {
@@ -19,9 +19,16 @@ export function ChatSessionsList() {
   const activeSessionId = search?.session
   const activeModel = search?.model
 
+  // Gate on orgId so the request never fires before `setActiveOrgId`
+  // primes the `x-org-id` interceptor. Key per-org so a multi-org switch
+  // doesn't serve another tenant's cached row.
+  const { data: authSession } = useSession()
+  const orgId = authSession?.user?.organizations?.[0]?.id ?? ''
+
   const { data: platformAgent } = useQuery({
-    queryKey: PLATFORM_AGENT_KEY,
+    queryKey: ['platform-agent', orgId],
     queryFn: getOrCreatePlatformAgent,
+    enabled: !!orgId,
     staleTime: Infinity,
   })
 
