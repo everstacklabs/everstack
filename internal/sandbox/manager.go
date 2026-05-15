@@ -17,6 +17,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	"github.com/jmoiron/sqlx"
 	"golang.org/x/sync/semaphore"
 )
@@ -85,6 +86,17 @@ type SandboxManager struct {
 	// Postgres fallback. Defaults to a no-op LocalRegistry; replaced
 	// with a RedisRegistry via SetRegistry when Redis is configured.
 	registry Registry
+
+	// r2Snapshots is the object-storage snapshot store (R2/S3/MinIO)
+	// used for host-loss-survival. Mutex guards the pointer + the
+	// scheduler's cancel func; the store implementations themselves
+	// are safe for concurrent use. Defaults to a Disabled no-op; the
+	// SetSnapshotStore call (during startup, when R2 is configured)
+	// swaps in a real store and starts the periodic scheduler.
+	r2Snapshots      snapshot.Store
+	r2SnapshotCancel context.CancelFunc
+	snapshotGCCancel context.CancelFunc
+	r2SnapshotMu     sync.RWMutex
 }
 
 // NewManager creates a new SandboxManager with the given backend and global config.
@@ -1928,6 +1940,11 @@ func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 
 	// Stop event writer first so buffered events drain before shutdown.
 	m.stopEventWriter()
+
+	// Stop periodic R2 snapshot loop before draining instances. Any
+	// in-flight snapshot will continue to completion via its own ctx;
+	// new sweeps won't start.
+	m.StopSnapshotScheduler()
 
 	if m.reaper != nil {
 		m.reaper.Stop()

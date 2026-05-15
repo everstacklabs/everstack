@@ -1057,6 +1057,50 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 	logger.Info("agents: persistent agent reconciliation complete")
 }
 
+// tryR2Restore is the Phase 2 last-resort recovery step. Resolves the
+// linked session's sandbox_id from sandbox_instances, then asks the
+// SandboxManager to rehydrate it from R2 (or whatever object store is
+// wired) onto this host. Returns the restored *sandbox.Instance on
+// success and nil for every other case so callers can naturally fall
+// through to recovery_pending.
+//
+// No-op cases (all return nil with no log):
+//   - SandboxManager isn't wired
+//   - No DB row for the linked_session_id
+//   - Snapshot store is Disabled (R2 not configured)
+//   - Backend doesn't implement VMRestorer (docker/k8s/fcagent today)
+//   - No manifest exists for the sandbox in the store
+func (s *Server) tryR2Restore(ctx context.Context, linkedSessionID, agentID, tenantID string) *sandbox.Instance {
+	if s.sandboxMgr == nil || s.db == nil || linkedSessionID == "" {
+		return nil
+	}
+	type row struct {
+		ID string `db:"id"`
+	}
+	var r row
+	qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	err := s.db.GetContext(qCtx, &r,
+		`SELECT id FROM sandbox_instances
+		 WHERE session_id = $1 AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
+		 ORDER BY created_at DESC LIMIT 1`,
+		linkedSessionID)
+	if err != nil || r.ID == "" {
+		return nil
+	}
+	callerSession := "trp-" + agentID
+	inst, restoreErr := s.sandboxMgr.RestoreFromR2Snapshot(ctx, r.ID, callerSession, tenantID, agentID)
+	if restoreErr != nil {
+		logger.WithFields(
+			"agent_id", agentID,
+			"sandbox_id", r.ID,
+			"error", restoreErr.Error(),
+		).Warn("agents: R2 snapshot restore failed; falling through to recovery_pending")
+		return nil
+	}
+	return inst
+}
+
 // reprovisionOrphanedAgent re-provisions a persistent agent whose sandbox
 // was lost (e.g. after server restart). It loads the full agent read model,
 // builds a provision config, and creates a new sandbox.
@@ -1123,33 +1167,39 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 		}
 		inst, linkErr := s.sandboxMgr.GetLinked(ctx, linkedSessionID, "trp-"+rm.ID, tenantID)
 		if linkErr != nil {
-			// Do NOT resetStatus("created"): that would silently unlink the
-			// agent from its sandbox and tear the user's work off it. Leave
-			// the agent in 'provisioning' so the reconciler's 4-min grace
-			// (agents_lifecycle.go reconcile query) skips it briefly and
-			// retries on the next sweep — GetLinked now falls through
-			// in-memory → Redis registry → Postgres → backend probe, so
-			// recovery happens naturally as soon as the host is reachable.
-			//
-			// When all three layers truly miss, this is a recoverable-but-
-			// loud condition: log at error level and bump updated_at so the
-			// grace resets cleanly. Phase 2 (R2 snapshot restore) will hook
-			// in here to attempt a snapshot-based revive before giving up.
-			logger.WithFields(
-				"agent_id", agentID,
-				"linked_session_id", linkedSessionID,
-				"error", linkErr.Error(),
-			).Error("agents: linked sandbox recovery pending — reconciler will retry; user state preserved")
-			s.db.ExecContext(context.Background(),
-				`UPDATE agent_definitions SET updated_at = NOW() WHERE id = $1`, agentID)
-			s.publishLifecycle(agentrt.LifecycleEvent{
-				AgentID:   agentID,
-				TenantID:  tenantID,
-				NewStatus: "provisioning",
-				Reason:    "recovery_pending",
-				Detail:    linkErr.Error(),
-			})
-			return
+			// All three GetLinked layers (in-memory, Redis, Postgres+probe)
+			// missed. Before declaring recovery_pending, try the Phase 2
+			// last-resort: rehydrate the VM from an R2 snapshot. This is a
+			// no-op when the feature isn't configured, no snapshot exists,
+			// or the backend doesn't support VM restore.
+			if restored := s.tryR2Restore(ctx, linkedSessionID, agentID, tenantID); restored != nil {
+				inst = restored
+				logger.WithFields(
+					"agent_id", agentID,
+					"sandbox_id", restored.ID,
+				).Info("agents: relinked persistent agent via R2 snapshot restore")
+				// Fall through to the existing success-path DB update + event.
+			} else {
+				// Do NOT resetStatus("created"): that would silently unlink
+				// the agent from its sandbox and tear the user's work off it.
+				// Leave the agent in 'provisioning' so the reconciler's
+				// 4-min grace skips it briefly and retries on the next sweep.
+				logger.WithFields(
+					"agent_id", agentID,
+					"linked_session_id", linkedSessionID,
+					"error", linkErr.Error(),
+				).Error("agents: linked sandbox recovery pending — reconciler will retry; user state preserved")
+				s.db.ExecContext(context.Background(),
+					`UPDATE agent_definitions SET updated_at = NOW() WHERE id = $1`, agentID)
+				s.publishLifecycle(agentrt.LifecycleEvent{
+					AgentID:   agentID,
+					TenantID:  tenantID,
+					NewStatus: "provisioning",
+					Reason:    "recovery_pending",
+					Detail:    linkErr.Error(),
+				})
+				return
+			}
 		}
 		primarySessionID := s.ensurePrimarySession(ctx, tenantID, agentID, rm.PrimarySessionID.String)
 		bgCtx := context.Background()

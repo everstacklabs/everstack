@@ -91,11 +91,13 @@ import (
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
+	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	evalrunner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
+	s3pkg "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	"github.com/everstacklabs/everstack/internal/telemetry/aggregator"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
@@ -1471,6 +1473,34 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// to render live status badges instead of polling.
 			agentsServer.SetLifecycleBus(agentrt.NewRedisLifecycleBus(agentsRedis))
 			logger.Info("agents: redis lifecycle bus enabled")
+		}
+
+		// Phase 2: R2-backed snapshot/restore for host-loss survival.
+		// Env-driven config keeps the schema change small for the first
+		// ship — YAML/validator wiring lands when we promote this out
+		// of "experimental" status.
+		if endpoint := os.Getenv("EVS_SANDBOX_R2_ENDPOINT"); endpoint != "" {
+			bucket := os.Getenv("EVS_SANDBOX_R2_BUCKET")
+			accessKey := os.Getenv("EVS_SANDBOX_R2_ACCESS_KEY")
+			secretKey := os.Getenv("EVS_SANDBOX_R2_SECRET_KEY")
+			if bucket == "" || accessKey == "" || secretKey == "" {
+				logger.Warn("sandbox: EVS_SANDBOX_R2_ENDPOINT set but bucket/access_key/secret_key missing; snapshots disabled")
+			} else {
+				objectStore, err := s3pkg.New(ctx, s3pkg.Config{
+					Endpoint:        endpoint,
+					Region:          os.Getenv("EVS_SANDBOX_R2_REGION"), // "auto" for R2
+					Bucket:          bucket,
+					AccessKeyID:     accessKey,
+					SecretAccessKey: secretKey,
+				})
+				if err != nil {
+					logger.WithError(err).Warn("sandbox: failed to construct R2 client; snapshots disabled")
+				} else {
+					sandboxMgr.SetSnapshotStore(snapshot.NewFromObjectStore(objectStore, bucket))
+					sandboxMgr.StartSnapshotGC()
+					logger.WithFields("bucket", bucket).Info("sandbox: R2 snapshot store enabled")
+				}
+			}
 		}
 
 		// Sandbox lifecycle reconciler — phase 1 + phase 2.

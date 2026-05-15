@@ -56,12 +56,23 @@ func newVMAPIClient(socketPath string) *vmAPIClient {
 }
 
 func (c *vmAPIClient) put(ctx context.Context, path string, body interface{}) error {
+	return c.do(ctx, "PUT", path, body)
+}
+
+// patch sends a PATCH request to the Firecracker API. Used for VM
+// state transitions (Paused/Resumed) and machine-config edits — the
+// Firecracker spec uses PATCH for these so we can't reuse PUT.
+func (c *vmAPIClient) patch(ctx context.Context, path string, body interface{}) error {
+	return c.do(ctx, "PATCH", path, body)
+}
+
+func (c *vmAPIClient) do(ctx context.Context, method, path string, body interface{}) error {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("failed to marshal request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "PUT", "http://localhost"+path, strings.NewReader(string(data)))
+	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+path, strings.NewReader(string(data)))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -75,7 +86,7 @@ func (c *vmAPIClient) put(ctx context.Context, path string, body interface{}) er
 
 	if resp.StatusCode >= 400 {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("API PUT %s returned %d: %s", path, resp.StatusCode, bytes.TrimSpace(respBody))
+		return fmt.Errorf("API %s %s returned %d: %s", method, path, resp.StatusCode, bytes.TrimSpace(respBody))
 	}
 	return nil
 }

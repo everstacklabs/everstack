@@ -175,6 +175,17 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		return fmt.Errorf("snapshot failed: %w", snapshotErr)
 	}
 
+	// Phase 2a.5: R2 full-VM snapshot (host-loss survival). Best-
+	// effort — a failure here does not block the stop. If R2 isn't
+	// configured or the backend doesn't support VM snapshots, this
+	// is a fast no-op. Runs AFTER the /trooper tarball so we don't
+	// double-pause the VM, and BEFORE Destroy so the VM is still
+	// alive to be snapshotted.
+	if _, err := m.SaveR2Snapshot(ctx, sandboxID, "sleep"); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Warn("sandbox_manager: R2 snapshot on sleep failed; continuing stop")
+	}
+
 	// Phase 2b: Destroy the Docker container
 	if err := m.backend.Destroy(ctx, sandboxID); err != nil {
 		// Container destroy failed but snapshot exists — retry destroy

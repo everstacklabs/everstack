@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 )
 
 // ErrSandboxNotRunning is returned when the sandbox container/VM has died or
@@ -281,6 +283,31 @@ type Snapshotter interface {
 	Snapshot(ctx context.Context, id string, srcPath string, destPath string) error
 	// Restore extracts a tar.gz snapshot into destPath inside the sandbox.
 	Restore(ctx context.Context, id string, srcPath string, destPath string) error
+}
+
+// VMSnapshotter is an optional interface implemented by backends that can
+// produce a full-VM snapshot (memory + state + rootfs) to an object-storage
+// snapshot.Store. Distinct from Snapshotter, which is only the /trooper
+// workspace tarball. Firecracker implements this; docker / k8s / fcagent-
+// gateway-side do not (the latter would proxy through to its remote agent).
+//
+// Implementations are responsible for the per-backend dance of pausing,
+// capturing, uploading, and resuming. The manager simply dispatches.
+type VMSnapshotter interface {
+	SaveVMSnapshot(ctx context.Context, sandboxID, tenantID, agentID string, store snapshot.Store, trigger string) (*snapshot.Manifest, error)
+}
+
+// VMRestorer is the inverse of VMSnapshotter: implemented by backends
+// that can rehydrate a microVM on this host from an object-storage
+// snapshot. The returned Instance is fully booted (memory loaded,
+// network reattached, process running) and ready to register in the
+// manager's in-memory maps.
+//
+// Returns an Instance with Status = StatusRunning on success. Errors
+// from a missing snapshot bubble up as snapshot.ErrSnapshotMissing
+// so callers can distinguish "no work to do" from real failures.
+type VMRestorer interface {
+	RestoreVMSnapshot(ctx context.Context, sandboxID, tenantID, agentID string, store snapshot.Store) (*Instance, error)
 }
 
 // BackendTargeter is an optional interface that backends can implement to
