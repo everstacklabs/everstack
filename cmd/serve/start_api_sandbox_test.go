@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
 func TestResolveSandboxBackendType(t *testing.T) {
@@ -70,5 +71,97 @@ func TestResolveSandboxBackendType(t *testing.T) {
 				t.Fatalf("resolveSandboxBackendType() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestApplySandboxPricingOverridesKeepsDefaultsWhenPricingOmitted(t *testing.T) {
+	pricing := sandbox.DefaultGlobalSandboxConfig().Pricing
+	original := pricing
+
+	applySandboxPricingOverrides(&pricing, validator.SandboxPricingConfig{})
+
+	if pricing.Enabled != original.Enabled {
+		t.Fatalf("enabled = %v, want %v", pricing.Enabled, original.Enabled)
+	}
+	if pricing.MemoryGBPerHourUSD != original.MemoryGBPerHourUSD {
+		t.Fatalf("memory rate = %v, want %v", pricing.MemoryGBPerHourUSD, original.MemoryGBPerHourUSD)
+	}
+	if pricing.DiskGBPerHourUSD != original.DiskGBPerHourUSD {
+		t.Fatalf("disk rate = %v, want %v", pricing.DiskGBPerHourUSD, original.DiskGBPerHourUSD)
+	}
+}
+
+func TestApplySandboxPricingFromPlans(t *testing.T) {
+	pricing := sandbox.SandboxPricingConfig{}
+
+	if err := applySandboxPricingFromPlans(&pricing, sandboxPlansConfigPath()); err != nil {
+		t.Fatalf("applySandboxPricingFromPlans() error = %v", err)
+	}
+
+	if !pricing.Enabled {
+		t.Fatal("enabled = false, want true")
+	}
+	if pricing.Currency != "USD" {
+		t.Fatalf("currency = %q, want USD", pricing.Currency)
+	}
+	if pricing.CPUPerHourUSD != 0 {
+		t.Fatalf("cpu rate = %v, want 0", pricing.CPUPerHourUSD)
+	}
+	if pricing.MemoryGBPerHourUSD != 0.0414 {
+		t.Fatalf("memory rate = %v, want 0.0414", pricing.MemoryGBPerHourUSD)
+	}
+	if pricing.DiskGBPerHourUSD != 0.000166644 {
+		t.Fatalf("disk rate = %v, want 0.000166644", pricing.DiskGBPerHourUSD)
+	}
+	if pricing.PlatformFeePerHourUSD != 0 {
+		t.Fatalf("platform rate = %v, want 0", pricing.PlatformFeePerHourUSD)
+	}
+}
+
+func TestApplySandboxPricingOverridesAppliesExplicitPricing(t *testing.T) {
+	pricing := sandbox.DefaultGlobalSandboxConfig().Pricing
+
+	applySandboxPricingOverrides(&pricing, validator.SandboxPricingConfig{
+		Enabled:               true,
+		Currency:              "EUR",
+		MemoryGBPerHourUSD:    0.05,
+		DiskGBPerHourUSD:      0.002,
+		PlatformFeePerHourUSD: 0.01,
+		TierMultipliers:       map[string]float64{"pro": 0.9},
+	})
+
+	if !pricing.Enabled {
+		t.Fatal("enabled = false, want true")
+	}
+	if pricing.Currency != "EUR" {
+		t.Fatalf("currency = %q, want EUR", pricing.Currency)
+	}
+	if pricing.MemoryGBPerHourUSD != 0.05 {
+		t.Fatalf("memory rate = %v, want 0.05", pricing.MemoryGBPerHourUSD)
+	}
+	if pricing.DiskGBPerHourUSD != 0.002 {
+		t.Fatalf("disk rate = %v, want 0.002", pricing.DiskGBPerHourUSD)
+	}
+	if pricing.PlatformFeePerHourUSD != 0.01 {
+		t.Fatalf("platform rate = %v, want 0.01", pricing.PlatformFeePerHourUSD)
+	}
+	if pricing.TierMultipliers["pro"] != 0.9 {
+		t.Fatalf("pro multiplier = %v, want 0.9", pricing.TierMultipliers["pro"])
+	}
+}
+
+func TestApplySandboxPricingOverridesAllowsExplicitDisable(t *testing.T) {
+	pricing := sandbox.DefaultGlobalSandboxConfig().Pricing
+
+	applySandboxPricingOverrides(&pricing, validator.SandboxPricingConfig{
+		Enabled:  false,
+		Currency: "USD",
+	})
+
+	if pricing.Enabled {
+		t.Fatal("enabled = true, want false")
+	}
+	if pricing.MemoryGBPerHourUSD == 0 {
+		t.Fatal("memory rate was zeroed when only disabling pricing")
 	}
 }

@@ -62,6 +62,7 @@ import (
 	telegrampkg "github.com/everstacklabs/everstack/internal/channels/telegram"
 	"github.com/everstacklabs/everstack/internal/commands"
 	catalogCmdHandler "github.com/everstacklabs/everstack/internal/commands/handlers/catalog"
+	internalcfg "github.com/everstacklabs/everstack/internal/config"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
@@ -3154,6 +3155,9 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 	}
 
 	globalCfg := sandbox.DefaultGlobalSandboxConfig()
+	if err := applySandboxPricingFromPlans(&globalCfg.Pricing, sandboxPlansConfigPath()); err != nil {
+		log.Printf("[sandbox] failed to load sandbox pricing from plans.json: %v", err)
+	}
 	globalCfg.Enabled = true
 	globalCfg.Backend = backendType
 	if dataDir := strings.TrimSpace(os.Getenv("EVS_SANDBOX_DATA_DIR")); dataDir != "" {
@@ -3196,9 +3200,85 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 		if cfg.MaxConcurrentCreates > 0 {
 			globalCfg.MaxConcurrentCreates = cfg.MaxConcurrentCreates
 		}
+		applySandboxPricingOverrides(&globalCfg.Pricing, cfg.Pricing)
 	}
 
 	mgr := sandbox.NewManager(backend, globalCfg)
 	log.Printf("[sandbox] Sandbox manager initialized (backend=%s, max=%d)", backendType, globalCfg.MaxSandboxes)
 	return mgr
+}
+
+func sandboxPlansConfigPath() string {
+	if path := strings.TrimSpace(os.Getenv("EVS_PLANS_CONFIG_PATH")); path != "" {
+		return path
+	}
+	for _, path := range []string{} {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+}
+
+func applySandboxPricingFromPlans(dst *sandbox.SandboxPricingConfig, plansPath string) error {
+	if dst == nil {
+		return nil
+	}
+	plans, err := internalcfg.LoadPlansConfig(plansPath)
+	if err != nil {
+		return err
+	}
+	pricing := plans.SandboxComputePricing
+	if pricing == nil {
+		return fmt.Errorf("sandbox_compute_pricing missing from %s", plansPath)
+	}
+
+	dst.Enabled = true
+	if currency := strings.TrimSpace(pricing.Currency); currency != "" {
+		dst.Currency = currency
+	}
+	dst.CPUPerHourUSD = pricing.CPUPerVCPUHour
+	dst.MemoryGBPerHourUSD = pricing.MemoryPerGiBHour
+	dst.DiskGBPerHourUSD = pricing.DiskPerGiBHour
+	dst.PlatformFeePerHourUSD = pricing.PlatformPerSandboxHour
+	return nil
+}
+
+func applySandboxPricingOverrides(dst *sandbox.SandboxPricingConfig, src validator.SandboxPricingConfig) {
+	if dst == nil || !sandboxPricingConfigPresent(src) {
+		return
+	}
+
+	// validator.SandboxPricingConfig uses zero values, so an omitted
+	// pricing block looks like "disabled with all rates set to zero".
+	// Only merge after sandboxPricingConfigPresent proves the operator
+	// actually configured pricing.
+	dst.Enabled = src.Enabled
+	if currency := strings.TrimSpace(src.Currency); currency != "" {
+		dst.Currency = currency
+	}
+	if src.CPUPerHourUSD > 0 {
+		dst.CPUPerHourUSD = src.CPUPerHourUSD
+	}
+	if src.MemoryGBPerHourUSD > 0 {
+		dst.MemoryGBPerHourUSD = src.MemoryGBPerHourUSD
+	}
+	if src.DiskGBPerHourUSD > 0 {
+		dst.DiskGBPerHourUSD = src.DiskGBPerHourUSD
+	}
+	if src.PlatformFeePerHourUSD > 0 {
+		dst.PlatformFeePerHourUSD = src.PlatformFeePerHourUSD
+	}
+	if len(src.TierMultipliers) > 0 {
+		dst.TierMultipliers = src.TierMultipliers
+	}
+}
+
+func sandboxPricingConfigPresent(src validator.SandboxPricingConfig) bool {
+	return src.Enabled ||
+		strings.TrimSpace(src.Currency) != "" ||
+		src.CPUPerHourUSD != 0 ||
+		src.MemoryGBPerHourUSD != 0 ||
+		src.DiskGBPerHourUSD != 0 ||
+		src.PlatformFeePerHourUSD != 0 ||
+		len(src.TierMultipliers) > 0
 }
