@@ -560,26 +560,47 @@ func (b *FirecrackerBackend) Stats(ctx context.Context, id string) (*sandbox.Con
 	}, nil
 }
 
-// Shell opens an interactive shell session over vsock using line-oriented execution.
+// Shell opens an interactive shell session inside the microVM. The
+// guest sandbox-agent allocates a real PTY, forks an interactive bash
+// onto its slave, and streams bytes over vsock using the shellframe
+// binary protocol. The returned ShellSession exposes the bytes pipe
+// and a working Resize callback that forwards TIOCSWINSZ to the guest.
+//
+// cmd is currently ignored — the guest always spawns `bash -l` for
+// the sandbox user. Per-command exec lives on backend.Exec(); this
+// path is exclusively for interactive sessions.
 func (b *FirecrackerBackend) Shell(ctx context.Context, id string, cmd []string) (*sandbox.ShellSession, error) {
 	b.mu.RLock()
-	_, ok := b.vms[id]
+	vm, ok := b.vms[id]
 	b.mu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("VM not found for sandbox %s", id)
 	}
 
-	conn := newFirecrackerShellConn(ctx, b, id)
-	// start() writes the banner + first prompt to an unbuffered io.Pipe and
-	// blocks until the consumer reads. The consumer (fcagent server's read
-	// goroutine) only starts after this Shell() call returns, so running
-	// start() inline deadlocks the call. Run it asynchronously.
-	go conn.start(cmd)
+	// Initial working directory comes from the sandbox config — agents
+	// and templates set this per their own convention (e.g. /repo for a
+	// git-imported sandbox, /workspace for some templates). Falling back
+	// to /trooper only when nothing is configured matches the behavior
+	// the user lands in for a manual sandbox. Once the PTY is open the
+	// user can `cd` anywhere; bash tracks its own cwd from there on.
+	workDir := vm.Config.WorkDir
+	if workDir == "" {
+		workDir = "/trooper"
+	}
+	conn, err := vm.Vsock.OpenShell(ctx, ShellOpenParams{
+		User:    "sandbox",
+		WorkDir: workDir,
+		Rows:    24,
+		Cols:    80,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open guest shell: %w", err)
+	}
+
+	sc := newFirecrackerShellConn(ctx, b, id, conn)
 	return &sandbox.ShellSession{
-		Conn: conn,
-		Resize: func(rows, cols uint16) error {
-			return nil
-		},
+		Conn:   sc,
+		Resize: sc.Resize,
 	}, nil
 }
 

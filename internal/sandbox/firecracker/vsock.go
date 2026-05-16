@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"time"
@@ -187,6 +188,95 @@ func (c *VsockClient) ReadFile(ctx context.Context, path string) ([]byte, error)
 	}
 
 	return content, nil
+}
+
+// ShellOpenParams matches the guest-side struct of the same name —
+// kept in sync by hand because the guest agent and the host live in
+// the same module but talk JSON-RPC over vsock (no shared schema).
+type ShellOpenParams struct {
+	User    string            `json:"user,omitempty"`
+	WorkDir string            `json:"work_dir,omitempty"`
+	Rows    uint16            `json:"rows,omitempty"`
+	Cols    uint16            `json:"cols,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Shell   string            `json:"shell,omitempty"`
+}
+
+// OpenShell starts a PTY-backed interactive shell in the guest and
+// returns the raw vsock conn. After the JSON-RPC init handshake the
+// conn carries shellframe binary frames in both directions — callers
+// should construct a firecrackerShellConn around it rather than read
+// from it directly.
+//
+// The returned conn is owned by the caller. Closing it tears the
+// session down on both sides.
+func (c *VsockClient) OpenShell(ctx context.Context, params ShellOpenParams) (net.Conn, error) {
+	conn, err := c.connect(5 * time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("vsock connect: %w", err)
+	}
+
+	// The init exchange uses the same JSON-RPC envelope as every other
+	// method — guest dispatches on req.Method == "shell_open". A
+	// successful response means the guest has the PTY allocated and
+	// will start emitting TypeStdout frames; from this point the conn
+	// is binary.
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	}
+	enc := json.NewEncoder(conn)
+	if err := enc.Encode(rpcRequest{Method: "shell_open", Params: params}); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("vsock shell_open send: %w", err)
+	}
+	dec := json.NewDecoder(conn)
+	var resp rpcResponse
+	if err := dec.Decode(&resp); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("vsock shell_open recv: %w", err)
+	}
+	if resp.Error != "" {
+		conn.Close()
+		return nil, fmt.Errorf("guest shell_open: %s", resp.Error)
+	}
+	// Clear the deadline before handing the conn back — interactive
+	// shells legitimately sit idle for minutes, and the read pump must
+	// not get aborted by the handshake deadline.
+	_ = conn.SetDeadline(time.Time{})
+
+	// json.Decoder may have buffered bytes past the response object.
+	// In practice this is just the trailing newline (json.Encoder always
+	// writes one) which we want to discard before reading binary frames.
+	// Drain any buffered bytes; anything that survives is whitespace.
+	if buffered := dec.Buffered(); buffered != nil {
+		drainJSONTrailer(buffered)
+	}
+	return conn, nil
+}
+
+// drainJSONTrailer reads from r until it hits non-whitespace or EOF.
+// Used to flush the LF that json.Encoder writes after every object so
+// that subsequent binary frame reads aren't preceded by a stray 0x0a.
+func drainJSONTrailer(r io.Reader) {
+	buf := make([]byte, 1)
+	for {
+		n, err := r.Read(buf)
+		if err != nil || n == 0 {
+			return
+		}
+		switch buf[0] {
+		case ' ', '\t', '\r', '\n':
+			continue
+		default:
+			// Non-whitespace — guest sent a binary frame eagerly.
+			// We can't push the byte back into the underlying conn,
+			// but in practice the encoder/decoder ordering guarantees
+			// this branch is unreachable.
+			return
+		}
+	}
 }
 
 // ListFiles lists directory contents in the guest VM.

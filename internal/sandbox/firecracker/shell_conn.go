@@ -2,55 +2,89 @@ package firecracker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
-	"strings"
+	"net"
 	"sync"
 	"time"
 
-	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/firecracker/shellframe"
 	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
 )
 
-// firecrackerShellConn provides a line-oriented shell over vsock exec calls.
-// It is not a full PTY, but supports common shell workflows from the UI/SSH.
+// firecrackerShellConn is a thin adapter that exposes the
+// gateway-facing io.ReadWriteCloser contract on top of a vsock conn
+// running the shellframe binary protocol.
+//
+// Why this is just a pipe now: the previous implementation parsed
+// xterm bytes on the host (splitting on \r, handling backspace, etc.)
+// and synthesized one-shot exec calls per command. That broke pasting,
+// killed TUIs, made `cd` a hack, and dropped all PTY semantics. The
+// real shell now runs in a guest-side PTY and we just shovel bytes.
+//
+// The adapter handles three things only:
+//
+//   - Read: surfaces TypeStdout frame payloads to whoever's reading
+//     the gateway side (xterm via the fcagent grpc stream).
+//   - Write: wraps incoming xterm bytes in TypeStdin frames.
+//   - Resize: encodes window size into a TypeResize control frame.
+//
+// All shell semantics — line editing, history, signals, TUIs — live
+// in the guest, exactly like ssh.
 type firecrackerShellConn struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	backend   *FirecrackerBackend
 	sandboxID string
 
-	pr *io.PipeReader
-	pw *io.PipeWriter
+	conn net.Conn
 
-	mu     sync.Mutex
-	closed bool
-	input  []byte
-	cwd    string
-	prevCR bool
+	// readPipe surfaces stdout-frame payloads to the consumer. We
+	// write to readPipeW from the reader goroutine and the gateway
+	// reads from readPipeR. An io.Pipe gives us back-pressure for
+	// free: if the gateway is slow, the reader goroutine blocks
+	// instead of buffering unbounded.
+	readPipeR *io.PipeReader
+	readPipeW *io.PipeWriter
+
+	// writeMu serializes writes to conn. Stdin frames (gateway →
+	// guest) and resize frames (control) both write; without the mutex
+	// their frames could interleave on the wire and produce garbage.
+	writeMu sync.Mutex
+
+	closeOnce sync.Once
 }
 
-func newFirecrackerShellConn(parent context.Context, backend *FirecrackerBackend, sandboxID string) *firecrackerShellConn {
+func newFirecrackerShellConn(
+	parent context.Context,
+	backend *FirecrackerBackend,
+	sandboxID string,
+	conn net.Conn,
+) *firecrackerShellConn {
 	ctx, cancel := context.WithCancel(parent)
-	pr, pw := io.Pipe()
+	r, w := io.Pipe()
 	c := &firecrackerShellConn{
 		ctx:       ctx,
 		cancel:    cancel,
 		backend:   backend,
 		sandboxID: sandboxID,
-		pr:        pr,
-		pw:        pw,
-		cwd:       "/trooper",
+		conn:      conn,
+		readPipeR: r,
+		readPipeW: w,
 	}
-	// Note the shell session in the per-sandbox log buffer so the Logs tab
-	// shows *something* the moment a user opens the shell — without this,
-	// a manual sandbox with no Exec activity reads as "no logs yet" forever.
+
+	// Note the shell session in the per-sandbox log buffer so the Logs
+	// tab shows *something* the moment a user opens the shell — without
+	// this, a manual sandbox with no Exec activity reads as "no logs
+	// yet" forever.
 	backend.getOrCreateLogs(sandboxID).Append(logbuffer.Entry{
 		Timestamp: time.Now(),
 		Stream:    "system",
 		Line:      "shell session opened",
 	})
+
+	go c.readLoop()
 	go func() {
 		<-ctx.Done()
 		_ = c.Close()
@@ -58,229 +92,127 @@ func newFirecrackerShellConn(parent context.Context, backend *FirecrackerBackend
 	return c
 }
 
-func (c *firecrackerShellConn) start(cmd []string) {
-	c.writeOutput("Connected to Firecracker sandbox\r\n")
-	if len(cmd) > 0 && !(len(cmd) == 1 && (cmd[0] == "/bin/sh" || cmd[0] == "sh")) {
-		c.runCommand(strings.Join(cmd, " "))
-		return
-	}
-	c.writePrompt()
-}
-
+// Read returns bytes from the guest PTY (xterm display path).
 func (c *firecrackerShellConn) Read(p []byte) (int, error) {
-	return c.pr.Read(p)
+	return c.readPipeR.Read(p)
 }
 
+// Write sends bytes to the guest PTY's master (xterm keystrokes path).
 func (c *firecrackerShellConn) Write(p []byte) (int, error) {
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
+	if c.ctx.Err() != nil {
 		return 0, io.EOF
 	}
-
-	var commands []string
-	for _, b := range p {
-		switch b {
-		case '\r':
-			cmd := strings.TrimSpace(string(c.input))
-			c.input = c.input[:0]
-			c.writeOutputLocked("\r\n")
-			commands = append(commands, cmd)
-			c.prevCR = true
-		case '\n':
-			if c.prevCR {
-				c.prevCR = false
-				continue
-			}
-			cmd := strings.TrimSpace(string(c.input))
-			c.input = c.input[:0]
-			c.writeOutputLocked("\r\n")
-			commands = append(commands, cmd)
-		case 0x03: // Ctrl-C
-			c.input = c.input[:0]
-			c.writeOutputLocked("^C\r\n")
-			commands = append(commands, "")
-			c.prevCR = false
-		case 0x7f, '\b':
-			if len(c.input) > 0 {
-				c.input = c.input[:len(c.input)-1]
-				c.writeOutputLocked("\b \b")
-			}
-			c.prevCR = false
-		default:
-			if b >= 0x20 || b == '\t' {
-				c.input = append(c.input, b)
-				c.writeOutputLocked(string([]byte{b}))
-			}
-			c.prevCR = false
-		}
-	}
-	c.mu.Unlock()
-
-	for _, cmd := range commands {
-		if err := c.runCommand(cmd); err != nil {
-			return len(p), err
-		}
+	if err := c.writeFrame(shellframe.TypeStdin, p); err != nil {
+		return 0, err
 	}
 	return len(p), nil
 }
 
-func (c *firecrackerShellConn) Close() error {
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return nil
-	}
-	c.closed = true
-	c.mu.Unlock()
-
-	c.cancel()
-	_ = c.pw.Close()
-	return c.pr.Close()
-}
-
-func (c *firecrackerShellConn) runCommand(cmd string) error {
+// Resize forwards a window-size change to the guest. Errors are
+// non-fatal — a missed resize is a redraw issue, not a session-killer.
+func (c *firecrackerShellConn) Resize(rows, cols uint16) error {
 	if c.ctx.Err() != nil {
 		return io.EOF
 	}
-	if cmd == "" {
-		c.writePrompt()
-		return nil
-	}
-	// Capture the user-typed command in the shared log buffer so the Logs
-	// tab reflects interactive shell activity, not just agent Exec calls.
-	// Exec also logs (verbosely, with the sudo wrapper) — this entry is
-	// the clean operator-facing trace of what the human ran.
-	c.backend.getOrCreateLogs(c.sandboxID).Append(logbuffer.Entry{
-		Timestamp: time.Now(),
-		Stream:    "shell",
-		Line:      "$ " + cmd,
+	return c.writeFrame(shellframe.TypeResize, shellframe.EncodeResize(rows, cols))
+}
+
+// Close tears down both directions. Idempotent — the gateway may
+// call this on its own cancel path, and the read loop may call it on
+// guest EOF; we want exactly one cleanup.
+func (c *firecrackerShellConn) Close() error {
+	c.closeOnce.Do(func() {
+		c.cancel()
+		_ = c.conn.Close()
+		_ = c.readPipeW.Close()
+		_ = c.readPipeR.Close()
 	})
-	if cmd == "exit" || cmd == "logout" {
-		c.writeOutput("logout\r\n")
-		return c.Close()
-	}
-
-	if strings.HasPrefix(cmd, "cd ") || cmd == "cd" {
-		return c.runCD(cmd)
-	}
-
-	result, err := c.execShellCommand(cmd, 10*time.Minute)
-	if err != nil {
-		c.writeOutput("error: " + err.Error() + "\r\n")
-		c.writePrompt()
-		return nil
-	}
-
-	if result.Stdout != "" {
-		c.writeOutput(toCRLF(result.Stdout))
-		if !strings.HasSuffix(result.Stdout, "\n") {
-			c.writeOutput("\r\n")
-		}
-	}
-	if result.Stderr != "" {
-		c.writeOutput(toCRLF(result.Stderr))
-		if !strings.HasSuffix(result.Stderr, "\n") {
-			c.writeOutput("\r\n")
-		}
-	}
-	if result.ExitCode != 0 && result.Stderr == "" {
-		c.writeOutput(fmt.Sprintf("exit status %d\r\n", result.ExitCode))
-	}
-
-	c.writePrompt()
 	return nil
 }
 
-func (c *firecrackerShellConn) runCD(cmd string) error {
-	target := strings.TrimSpace(strings.TrimPrefix(cmd, "cd"))
-	if target == "" || target == "~" {
-		target = "/trooper"
+func (c *firecrackerShellConn) writeFrame(t shellframe.Type, payload []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.ctx.Err() != nil {
+		return io.EOF
 	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Clean(filepath.Join(c.getCWD(), target))
-	}
+	return shellframe.WriteFrame(c.conn, t, payload)
+}
 
-	result, err := c.backend.Exec(c.ctx, c.sandboxID, sandbox.ExecRequest{
-		Command: []string{"sudo", "-H", "-u", "sandbox", "--", "sh", "-lc", `cd "$1" && pwd`, "sh", target},
-		WorkDir: c.getCWD(),
-		Timeout: 15 * time.Second,
-	})
-	if err != nil || (result != nil && result.ExitCode == 127 && strings.Contains(result.Stderr, "sudo")) {
-		result, err = c.backend.Exec(c.ctx, c.sandboxID, sandbox.ExecRequest{
-			Command: []string{"sh", "-lc", `cd "$1" && pwd`, "sh", target},
-			WorkDir: c.getCWD(),
-			Timeout: 15 * time.Second,
-		})
-	}
-	if err != nil {
-		c.writeOutput("cd: " + err.Error() + "\r\n")
-		c.writePrompt()
-		return nil
-	}
-	if result.ExitCode != 0 {
-		msg := strings.TrimSpace(result.Stderr)
-		if msg == "" {
-			msg = "failed to change directory"
+// readLoop pumps guest → gateway. Each TypeStdout frame's payload is
+// written verbatim to readPipe; each TypeExit frame's payload is
+// logged and the session is closed.
+func (c *firecrackerShellConn) readLoop() {
+	defer c.Close()
+	for {
+		f, err := shellframe.ReadFrame(c.conn)
+		if err != nil {
+			if !errors.Is(err, io.EOF) && c.ctx.Err() == nil {
+				c.backend.getOrCreateLogs(c.sandboxID).Append(logbuffer.Entry{
+					Timestamp: time.Now(),
+					Stream:    "system",
+					Line:      fmt.Sprintf("shell read: %v", err),
+				})
+			}
+			return
 		}
-		c.writeOutput("cd: " + msg + "\r\n")
-		c.writePrompt()
-		return nil
+		switch f.Type {
+		case shellframe.TypeStdout:
+			if _, err := c.readPipeW.Write(f.Payload); err != nil {
+				return
+			}
+			// Tee the guest's PTY output into the per-sandbox log buffer
+			// so the Logs tab reflects shell activity in (near) real time.
+			// We don't try to split lines — the buffer's consumer handles
+			// presentation; we just want the bytes to be there.
+			if len(f.Payload) > 0 {
+				c.backend.getOrCreateLogs(c.sandboxID).Append(logbuffer.Entry{
+					Timestamp: time.Now(),
+					Stream:    "shell",
+					Line:      stripControl(f.Payload),
+				})
+			}
+		case shellframe.TypeExit:
+			code, _ := shellframe.DecodeExit(f.Payload)
+			c.backend.getOrCreateLogs(c.sandboxID).Append(logbuffer.Entry{
+				Timestamp: time.Now(),
+				Stream:    "system",
+				Line:      fmt.Sprintf("shell session ended (exit %d)", code),
+			})
+			return
+		default:
+			// Unknown frame type from the guest. A future-version guest
+			// might add new types; drop unknown frames silently so we
+			// don't break the session.
+		}
 	}
+}
 
-	newCWD := strings.TrimSpace(result.Stdout)
-	if newCWD != "" {
-		c.mu.Lock()
-		c.cwd = newCWD
-		c.mu.Unlock()
+// stripControl produces a printable-friendly approximation of PTY
+// bytes for the log buffer. We keep newlines (so each emitted line in
+// logs looks like an actual line) but drop the rest of the ANSI/CSI
+// noise that would otherwise junk up the Logs tab with terminal
+// escape sequences. The shell itself still gets the raw bytes.
+func stripControl(b []byte) string {
+	out := make([]byte, 0, len(b))
+	skip := 0
+	for _, r := range b {
+		if skip > 0 {
+			skip--
+			continue
+		}
+		switch {
+		case r == 0x1b: // ESC — skip the next byte (most CSIs are 2-byte intros)
+			skip = 1
+		case r == '\r' || r == '\n':
+			out = append(out, r)
+		case r < 0x20: // other C0 controls
+			continue
+		case r == 0x7f:
+			continue
+		default:
+			out = append(out, r)
+		}
 	}
-	c.writePrompt()
-	return nil
-}
-
-func (c *firecrackerShellConn) execShellCommand(cmd string, timeout time.Duration) (*sandbox.ExecResult, error) {
-	result, err := c.backend.Exec(c.ctx, c.sandboxID, sandbox.ExecRequest{
-		Command: []string{"sudo", "-H", "-u", "sandbox", "--", "sh", "-lc", cmd},
-		WorkDir: c.getCWD(),
-		Timeout: timeout,
-	})
-	if err == nil && !(result != nil && result.ExitCode == 127 && strings.Contains(result.Stderr, "sudo")) {
-		return result, nil
-	}
-
-	// Compatibility for already-running VMs that were booted from an older
-	// rootfs before the sandbox user/sudo layer existed.
-	return c.backend.Exec(c.ctx, c.sandboxID, sandbox.ExecRequest{
-		Command: []string{"sh", "-lc", cmd},
-		WorkDir: c.getCWD(),
-		Timeout: timeout,
-	})
-}
-
-func (c *firecrackerShellConn) writePrompt() {
-	c.writeOutput(fmt.Sprintf("◆ %s $ ", c.getCWD()))
-}
-
-func (c *firecrackerShellConn) getCWD() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.cwd
-}
-
-func (c *firecrackerShellConn) writeOutput(s string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.writeOutputLocked(s)
-}
-
-func (c *firecrackerShellConn) writeOutputLocked(s string) {
-	if c.closed || s == "" {
-		return
-	}
-	_, _ = c.pw.Write([]byte(s))
-}
-
-func toCRLF(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	return strings.ReplaceAll(s, "\n", "\r\n")
+	return string(out)
 }

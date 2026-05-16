@@ -132,6 +132,17 @@ func handleConnection(conn net.Conn) {
 		return
 	}
 
+	// shell_open is a streaming method — after the JSON handshake the
+	// conn carries shellframe binary frames and the normal request/
+	// response flow doesn't apply. Decoder.Buffered() yields any bytes
+	// the host queued after its request (typically none, but we route
+	// through MultiReader so the shell pump can't drop them).
+	if req.Method == "shell_open" {
+		postInit := io.MultiReader(decoder.Buffered(), conn)
+		handleShellOpen(conn, postInit, encoder, req.Params)
+		return
+	}
+
 	resp := handleRequest(req)
 	encoder.Encode(resp)
 }
