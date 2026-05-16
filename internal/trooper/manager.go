@@ -41,23 +41,29 @@ type DatabaseConfig struct {
 
 // ProvisionConfig holds all configuration needed to provision a trooper sandbox.
 type ProvisionConfig struct {
-	TrooperID       string
-	TenantID          string
-	Name              string
-	Image             string
-	CPULimit          float64
-	MemoryMB          int64
-	DiskMB            int64
-	TimeoutSeconds    int
-	NetworkMode       string
-	AllowedHosts      []string
-	EnvVars           map[string]string
-	SSHEnabled        bool
-	GitRepoURL        string
-	GitBranch         string
-	BrowserSidecar    *sandbox.BrowserSidecarConfig
-	Identity          IdentityFiles
-	Databases         DatabaseConfig
+	TrooperID      string
+	TenantID       string
+	Name           string
+	Image          string
+	CPULimit       float64
+	MemoryMB       int64
+	DiskMB         int64
+	TimeoutSeconds int
+	NetworkMode    string
+	AllowedHosts   []string
+	EnvVars        map[string]string
+	SSHEnabled     bool
+	GitRepoURL     string
+	GitBranch      string
+	BrowserSidecar *sandbox.BrowserSidecarConfig
+	Identity       IdentityFiles
+	Databases      DatabaseConfig
+	// WorkDir is the workspace path inside the sandbox — typically
+	// /trooper, but the agent composer's "Working Directory" field
+	// can override it. Empty means "use the sandbox manager's default"
+	// (which currently resolves to /trooper) so existing callers that
+	// don't set this stay on the old behavior.
+	WorkDir string
 }
 
 // Provision creates a persistent sandbox for a trooper, writes identity files, and initializes database directories.
@@ -90,6 +96,7 @@ func (m *Manager) Provision(ctx context.Context, cfg ProvisionConfig) (string, e
 		Persistent:     true,
 		Name:           cfg.Name,
 		AgentID:        cfg.TrooperID,
+		WorkDir:        cfg.WorkDir,
 	}
 
 	// Use trooper ID as session ID and provision through the persistent trooper path.

@@ -1,5 +1,7 @@
 package sandbox
 
+import "strings"
+
 // DefaultImageBase is the GHCR image prefix for all sandbox images.
 // Used as the single source of truth for image references across the codebase.
 const DefaultImageBase = "ghcr.io/everstacklabs/sandbox"
@@ -44,6 +46,14 @@ type SandboxConfig struct {
 	IdleRetentionSeconds int `json:"idle_retention_seconds"`
 	// Name is an optional friendly name for the sandbox instance.
 	Name string `json:"name"`
+
+	// WorkDir is where the agent stores its workspace files — repo
+	// clones, scratch data, generated artifacts. Surfaced in the
+	// composer's "Working Directory" field. Plumbed all the way down
+	// to InstanceConfig.WorkDir, which the firecracker shell uses as
+	// the initial cwd and which sandbox_file_tools uses for path
+	// validation. Empty → backend falls back to /trooper.
+	WorkDir string `json:"work_dir,omitempty"`
 
 	// Git import fields
 	GitRepoURL        string `json:"git_repo_url"`
@@ -158,6 +168,25 @@ func ParsePeerConfig(config map[string]interface{}) PeerConfig {
 		}
 	}
 	return cfg
+}
+
+// DefaultWorkDir is where a sandbox's interactive shell, agent file
+// tools, and persistent workspace land when the user hasn't picked a
+// different path. Used as the single fallback for every provisioning
+// path so adding a new backend / template can't accidentally invent
+// a divergent default.
+const DefaultWorkDir = "/trooper"
+
+// resolveWorkDir returns the workdir to use on an InstanceConfig:
+// the configured path if set, the canonical default otherwise. Kept
+// in this package (not inline at each call site) so future changes
+// to the fallback only have to happen in one place — and so calls in
+// `manager.go` read as a clear intent rather than a magic string.
+func resolveWorkDir(configured string) string {
+	if wd := strings.TrimSpace(configured); wd != "" {
+		return wd
+	}
+	return DefaultWorkDir
 }
 
 // DefaultAllowedHosts returns the package-registry hosts that whitelist mode
@@ -293,6 +322,18 @@ func ParseSandboxConfig(config map[string]interface{}) SandboxConfig {
 	}
 	if name, ok := sandboxMap["name"].(string); ok {
 		cfg.Name = name
+	}
+	// WorkDir resolution order, highest precedence first:
+	//   1. sandbox.work_dir — explicit override inside the sandbox section
+	//   2. working_directory — top-level agent setting (the composer's
+	//      "Working Directory" input writes here)
+	// This matches the existing engine.go convention (which already reads
+	// the top-level working_directory for path validation) and gives
+	// templates / per-agent overrides a clear precedence.
+	if wd, ok := sandboxMap["work_dir"].(string); ok && strings.TrimSpace(wd) != "" {
+		cfg.WorkDir = strings.TrimSpace(wd)
+	} else if wd, ok := config["working_directory"].(string); ok && strings.TrimSpace(wd) != "" {
+		cfg.WorkDir = strings.TrimSpace(wd)
 	}
 	if gitRepoURL, ok := sandboxMap["git_repo_url"].(string); ok {
 		cfg.GitRepoURL = gitRepoURL

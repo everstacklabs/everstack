@@ -1460,6 +1460,16 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 		}
 	}
 
+	// Composer's "Working Directory" field lives on agents.working_directory.
+	// Empty / unset → trooper.Provision lets the sandbox manager fall back
+	// to the canonical default (/trooper); a non-empty value flows all the
+	// way through to InstanceConfig.WorkDir and becomes the shell's landing
+	// dir + the agent file tools' validation root.
+	workDir := ""
+	if rm.WorkingDirectory.Valid {
+		workDir = strings.TrimSpace(rm.WorkingDirectory.String)
+	}
+
 	return trooper.ProvisionConfig{
 		TrooperID:      rm.ID,
 		TenantID:       tenantID,
@@ -1475,6 +1485,7 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 		GitRepoURL:     gitURL,
 		GitBranch:      gitBranch,
 		BrowserSidecar: browserSidecar,
+		WorkDir:        workDir,
 		Identity: trooper.IdentityFiles{
 			SoulMD:     rm.SoulMD,
 			IdentityMD: rm.IdentityMD,
