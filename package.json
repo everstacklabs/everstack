@@ -12,8 +12,8 @@
     "prepare": "husky"
   },
   "devDependencies": {
-    "husky": "^9.1.7",
     "@everstack/eslint-config": "workspace:*",
+    "husky": "^9.1.7",
     "lint-staged": "^16.2.3",
     "prettier": "^3.6.2",
     "prettier-plugin-tailwindcss": "^0.6.11",
@@ -34,5 +34,8 @@
   "packageManager": "pnpm@10.5.2",
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "@lobehub/icons": "^5.8.0"
   }
 }
