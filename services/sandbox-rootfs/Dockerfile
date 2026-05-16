@@ -26,6 +26,13 @@ FROM ubuntu:22.04
 
 # Base VM tooling. Users land as a normal sandbox user, with passwordless sudo
 # for package management and development workflows.
+#
+# The network-debug bundle (wget, iputils-ping, iputils-tracepath, dnsutils,
+# netcat-openbsd, jq) is here because every debug session that *doesn't*
+# have these turns into a five-minute apt detour — and the line-based shell
+# makes pasting multi-step install sequences flaky. Cost: ~10MB on a rootfs
+# that's already hundreds of MB. The win is that "curl/ping/dig/nc just work"
+# is the documented contract.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     systemd \
     systemd-sysv \
@@ -33,6 +40,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iproute2 \
     iptables \
     curl \
+    wget \
+    iputils-ping \
+    iputils-tracepath \
+    dnsutils \
+    netcat-openbsd \
+    jq \
     git \
     sudo \
     openssh-server \
