@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from '@everstack/ui/components'
 import {
     getAuthMode as getAuthModeApi,
     getSession as getSessionApi,
@@ -239,42 +240,42 @@ export function useSignOut() {
 
     return useMutation({
         mutationFn: async () => {
-            // Instance-side signout: the gateway clears the tenant cookie
-            // and ends the local shadow session row. Cloud session is left
-            // intact on purpose — signing out of an instance must NOT log
-            // the user out of app.everstack.ai. They land on
-            // {instance_host}/login still authenticated to the cloud.
+            // Instance-side signout: the gateway marks the tenant session
+            // row ended and clears the cookie. The cloud session is left
+            // intact on purpose — instance and cloud lifecycles are
+            // decoupled (logging out of an app does not log you out of the
+            // IdP). "Sign out everywhere" would be a separate, explicit
+            // feature.
             //
             // Falls back to the legacy ConnectRPC SignOut for self-hosted
             // builds where there is no cloud relay.
             if (isCloudManaged()) {
-                try {
-                    await fetch('/auth/instance-signout', {
-                        method: 'POST',
-                        credentials: 'include',
-                    })
-                } catch {
-                    // Fall through to client-side cleanup; cookie may still
-                    // clear via the browser-managed Set-Cookie path even on
-                    // a network blip, and the redirect will land them on
-                    // /login regardless.
+                // keepalive: true so the request still completes if the
+                // user closes the tab during signout. We still require a
+                // 2xx before clearing client-side state — a failed signout
+                // must not present as a successful logout.
+                const res = await fetch('/auth/instance-signout', {
+                    method: 'POST',
+                    credentials: 'include',
+                    keepalive: true,
+                })
+                if (!res.ok) {
+                    throw new Error(`signout failed: HTTP ${res.status}`)
                 }
                 return
             }
             await signOutApi()
         },
-        onMutate: () => {
-            // Immediately clear session data to trigger AuthGuard redirect
-            queryClient.setQueryData(['auth', 'session'], {
-                authenticated: false,
-                user: undefined,
-            })
+        onError: (err) => {
+            // Do NOT clear queryClient or navigate. Surfacing the failure
+            // is the correct behavior — a silent "logout" that leaves the
+            // server session alive is exactly the bug pattern this hook is
+            // designed to avoid.
+            const msg = err instanceof Error ? err.message : 'sign out failed'
+            toast.error(`Could not sign out: ${msg}. Please try again.`)
         },
-        onSettled: () => {
-            // Clear all cached queries and bounce to the local /login. We
-            // never redirect through the cloud signout endpoint anymore —
-            // that killed the cloud session and was wrong for the
-            // instance-only logout flow.
+        onSuccess: () => {
+            // Only on confirmed success: clear local state and navigate.
             resetPostHog()
             setActiveOrgId(null)
             queryClient.clear()
