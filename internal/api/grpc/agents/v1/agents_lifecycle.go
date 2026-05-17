@@ -1504,15 +1504,46 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 // sandbox-infrastructure fields on a provisioned persistent agent, and if so,
 // terminates the old sandbox and provisions a new one. If only identity files
 // changed, it syncs them to the running sandbox without full reprovision.
+// Workdir changes get a third lighter-still path: live update on the
+// running sandbox so the next Shell/Exec lands in the new directory
+// without any reprovision or restart.
 func (s *Server) maybeReprovisionAgent(ctx context.Context, rm *agentsquery.AgentDefinitionReadModel, cmd *agentscmd.UpdateAgentCommand) {
 	infraChanged := s.detectInfraChanges(rm, cmd)
 	identityChanged := s.detectIdentityChanges(rm, cmd)
+	workDirChanged := s.detectWorkDirChange(rm, cmd)
 
 	logger.WithFields(
 		"agent_id", rm.ID,
 		"infra_changed", infraChanged,
 		"identity_changed", identityChanged,
+		"workdir_changed", workDirChanged,
 	).Info("agents: maybeReprovisionAgent check")
+
+	// Workdir lives on the agent definition (not in the sandbox config blob
+	// the way image/cpu/mem do), so it has its own short-circuit. Done before
+	// the early return so a workdir-only update isn't a no-op.
+	if workDirChanged && rm.SandboxID.Valid && rm.SandboxID.String != "" {
+		newDir := ""
+		if cmd.WorkingDirectory != nil {
+			newDir = strings.TrimSpace(*cmd.WorkingDirectory)
+		}
+		if newDir != "" && s.sandboxMgr != nil {
+			if err := s.sandboxMgr.UpdateInstanceWorkDir(ctx, rm.SandboxID.String, newDir); err != nil {
+				logger.WithFields(
+					"agent_id", rm.ID,
+					"sandbox_id", rm.SandboxID.String,
+					"new_workdir", newDir,
+					"error", err.Error(),
+				).Warn("agents: failed to propagate workdir to live sandbox; next session will still pick it up from DB")
+			} else {
+				logger.WithFields(
+					"agent_id", rm.ID,
+					"sandbox_id", rm.SandboxID.String,
+					"new_workdir", newDir,
+				).Info("agents: live workdir propagated to running sandbox")
+			}
+		}
+	}
 
 	if !infraChanged && !identityChanged {
 		return
@@ -1679,6 +1710,23 @@ func (s *Server) detectInfraChanges(rm *agentsquery.AgentDefinitionReadModel, cm
 		}
 	}
 	return false
+}
+
+// detectWorkDirChange returns true if the update command sets a new
+// working directory that differs from the agent's currently-persisted
+// value. Treats nil (no field in the update) as "no change" and any
+// whitespace-only string as equivalent to its trimmed form so a stray
+// space doesn't tear down a live sandbox path.
+func (s *Server) detectWorkDirChange(rm *agentsquery.AgentDefinitionReadModel, cmd *agentscmd.UpdateAgentCommand) bool {
+	if cmd.WorkingDirectory == nil {
+		return false
+	}
+	newDir := strings.TrimSpace(*cmd.WorkingDirectory)
+	currentDir := ""
+	if rm.WorkingDirectory.Valid {
+		currentDir = strings.TrimSpace(rm.WorkingDirectory.String)
+	}
+	return newDir != currentDir
 }
 
 // detectIdentityChanges returns true if the update command changes any

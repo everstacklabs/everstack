@@ -2835,6 +2835,73 @@ func (m *SandboxManager) PatchInstanceConfig(ctx context.Context, sandboxID stri
 	return err
 }
 
+// instanceWorkDirUpdater is the optional capability a backend can
+// implement to propagate a workdir change to its live VM/container
+// state. Only backends that hold their own copy of InstanceConfig
+// (firecracker captures it on the VM struct, for instance) need this;
+// the rest happily re-read from sandbox_instances.config on demand
+// and have nothing to update in memory.
+type instanceWorkDirUpdater interface {
+	UpdateInstanceWorkDir(id, newWorkDir string)
+}
+
+// UpdateInstanceWorkDir propagates a WorkDir change to a live sandbox
+// in three places that all have to agree for the change to be visible:
+//
+//   - the manager's in-memory Instance (used by subsequent
+//     Shell/Exec resolution paths),
+//   - the backend's own copy of InstanceConfig if it keeps one
+//     (firecracker's VM struct does — without this, the next Shell()
+//     would still land in the stale directory),
+//   - the sandbox_instances.config row in Postgres so the change
+//     survives gateway restart / fcagent recovery.
+//
+// What this does NOT do: force-cd into already-open shells. Bash
+// inside an open PTY tracks its own cwd; barging in with `cd /new`
+// would interrupt whatever the user is typing. Open shells stay
+// where they are; the user can `cd $NEW` themselves or close/reopen
+// to land in the new dir.
+//
+// Returns nil on success, or when sandboxID isn't tracked locally
+// (the call is a no-op in that case — typical for cross-fcagent
+// scenarios where the gateway updates DB and the owning fcagent
+// will pick up the change on the next config reload).
+func (m *SandboxManager) UpdateInstanceWorkDir(ctx context.Context, sandboxID, newWorkDir string) error {
+	newWorkDir = strings.TrimSpace(newWorkDir)
+	if newWorkDir == "" {
+		// Empty / whitespace is treated as "leave it alone" rather than
+		// silently resetting to /trooper — operators editing the field
+		// in the UI can clear it accidentally and we shouldn't punish
+		// them for it.
+		return nil
+	}
+
+	m.mu.Lock()
+	inst, ok := m.instancesBySandbox[sandboxID]
+	if ok {
+		inst.Config.WorkDir = newWorkDir
+	}
+	m.mu.Unlock()
+
+	if updater, ok := m.backend.(instanceWorkDirUpdater); ok {
+		updater.UpdateInstanceWorkDir(sandboxID, newWorkDir)
+	}
+
+	// Persist to sandbox_instances.config so the change survives a
+	// restart. Done outside the manager lock so the DB write doesn't
+	// stall concurrent reads. If the in-memory update succeeded but
+	// the DB write fails, the running sandbox is correct but a future
+	// reconcile will overwrite — caller logs and moves on.
+	if m.db != nil {
+		if err := m.PatchInstanceConfig(ctx, sandboxID, func(cfg *InstanceConfig) {
+			cfg.WorkDir = newWorkDir
+		}); err != nil {
+			return fmt.Errorf("persist workdir update: %w", err)
+		}
+	}
+	return nil
+}
+
 // AggregateStats collects resource usage stats from all running instances and
 // returns the sum. Instances that fail to report stats are silently skipped.
 func (m *SandboxManager) AggregateStats(ctx context.Context) *ContainerStats {

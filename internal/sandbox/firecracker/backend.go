@@ -560,6 +560,32 @@ func (b *FirecrackerBackend) Stats(ctx context.Context, id string) (*sandbox.Con
 	}, nil
 }
 
+// UpdateInstanceWorkDir updates the WorkDir on the live VM struct so
+// subsequent Shell() and Exec() calls land in the new directory.
+//
+// vm.Config is captured at CreateVM time — updating
+// sandbox_instances.config in the DB alone isn't enough to affect a
+// running VM's behavior. This method bridges that gap. The SandboxManager
+// calls it from UpdateInstanceWorkDir when the composer's "Working
+// Directory" field is edited on an agent that has a running sandbox.
+//
+// Returns silently when the VM isn't tracked on this backend — that's
+// the expected case on fcagents that don't own the sandbox, and on a
+// gateway with no fcagent route resolved yet.
+func (b *FirecrackerBackend) UpdateInstanceWorkDir(id, newWorkDir string) {
+	if newWorkDir == "" {
+		return
+	}
+	b.mu.Lock()
+	vm, ok := b.vms[id]
+	if !ok {
+		b.mu.Unlock()
+		return
+	}
+	vm.Config.WorkDir = newWorkDir
+	b.mu.Unlock()
+}
+
 // Shell opens an interactive shell session inside the microVM. The
 // guest sandbox-agent allocates a real PTY, forks an interactive bash
 // onto its slave, and streams bytes over vsock using the shellframe
