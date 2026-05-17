@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -543,15 +544,36 @@ func (s *AgentServer) Restore(stream grpc.ClientStreamingServer[fcpb.RestoreChun
 
 // cleanupInVMArchive removes a temporary archive from inside the VM.
 // Best-effort; failures are logged but never returned to the caller.
+//
+// We swallow EOF / connection-closed errors silently because the
+// snapshot-on-stop flow races this goroutine against VM teardown:
+// the gateway snapshots, the cleanup fires async, the gateway
+// destroys the VM, and the half-finished rm hits a dead vsock. The
+// archive lives in the VM's ephemeral rootfs (/tmp), so when the VM
+// dies the file dies with it — same effective outcome as a
+// successful rm. Surfacing the error just spams the agent log with
+// one line per snapshot.
 func (s *AgentServer) cleanupInVMArchive(sandboxID, path string) {
 	cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := s.backend.Exec(cleanCtx, sandboxID, sandbox.ExecRequest{
+	_, err := s.backend.Exec(cleanCtx, sandboxID, sandbox.ExecRequest{
 		Command: []string{"rm", "-f", path},
 		Timeout: 5 * time.Second,
-	}); err != nil {
-		log.Printf("snapshot: cleanup in-VM archive %s failed: %v", path, err)
+	})
+	if err == nil {
+		return
 	}
+	msg := err.Error()
+	// Match the vsock client's error wrapping ("failed to read
+	// response: EOF") and the manager's "vm not found" path —
+	// both mean "VM is gone, file is gone too."
+	if strings.Contains(msg, "EOF") ||
+		strings.Contains(msg, "use of closed network connection") ||
+		strings.Contains(msg, "VM not found") ||
+		strings.Contains(msg, "vm not found") {
+		return
+	}
+	log.Printf("snapshot: cleanup in-VM archive %s failed: %v", path, err)
 }
 
 // sandboxRelPath strips a single leading '/' so `tar -C /` can use the
