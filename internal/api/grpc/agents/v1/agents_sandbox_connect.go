@@ -9,7 +9,6 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
@@ -328,12 +327,16 @@ func backendNameOrEmpty(m *sandbox.SandboxManager) string {
 // RecreateSandbox implements AgentsServiceHandler.RecreateSandbox via ConnectRPC.
 func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agentspb.RecreateSandboxRequest]) (*connect.Response[agentspb.CreateSandboxResponse], error) {
 	msg := req.Msg
-	tenantID := msg.GetTenantId()
-	if tenantID == "" {
-		tenantID = contextkeys.GetTenantID(ctx)
-	}
-	if tenantID == "" {
-		tenantID = contextkeys.ExtractTenantID(ctx)
+	// Tenant id comes from context, not the request body. The earlier shape
+	// here ("prefer body, fall back to context") let a caller recreate a
+	// sandbox belonging to another tenant by setting tenant_id in the
+	// request — the same body-trust pattern that produced the 2026-05-06
+	// cross-tenant incident. resolveTenantID drops the body arg on the floor
+	// and refuses to fall back unless there is exactly one organization in
+	// the entire DB (genuinely single-tenant self-hosted).
+	tenantID, err := s.resolveTenantID(ctx, msg.GetTenantId())
+	if err != nil {
+		return nil, err
 	}
 
 	sessionID := msg.GetSessionId()

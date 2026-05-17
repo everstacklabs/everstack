@@ -34,12 +34,16 @@ func (s *Server) getSys(ctx context.Context) (*cqrs.System, error) {
 	return sys, nil
 }
 
-func (s *Server) getTenantID(ctx context.Context, reqTenantID string) string {
-	tenantID := contextkeys.GetTenantID(ctx)
-	if tenantID == "" {
-		tenantID = reqTenantID
-	}
-	return tenantID
+// getTenantID returns the tenant id from request context only. The
+// reqTenantID argument is intentionally ignored — accepting it would let any
+// caller read or write another tenant's storage by putting an org id in the
+// request body. That's the same body-trust shape behind the 2026-05-06
+// cross-tenant incident, already closed in datasets/annotations/api_keys.
+// The argument is kept on the signature so existing call sites compile.
+// Empty result means "request is unauthenticated"; callers must reject with
+// a clean error rather than fall through and query unscoped.
+func (s *Server) getTenantID(ctx context.Context, _ string) string {
+	return contextkeys.GetTenantID(ctx)
 }
 
 func (s *Server) getStoreForConfig(ctx context.Context, configID, tenantID string) (storagepkg.ObjectStore, *storagequery.StorageConfigReadModel, error) {

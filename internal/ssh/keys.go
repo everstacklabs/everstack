@@ -131,13 +131,18 @@ func (s *KeyStore) AddKey(ctx context.Context, userID, tenantID, name, publicKey
 }
 
 // ListKeys returns all SSH keys for a user within a tenant.
+//
+// The same cloud user can belong to multiple orgs/tenants and add SSH keys
+// in each; without the tenant filter this would return the user's keys
+// across every tenant they're a member of, leaking sandbox-access metadata
+// (key names, fingerprints, last_used timestamps) between tenants.
 func (s *KeyStore) ListKeys(ctx context.Context, userID, tenantID string) ([]UserSSHKey, error) {
 	var keys []UserSSHKey
 	err := s.db.SelectContext(ctx, &keys, `
 		SELECT id, user_id, tenant_id, name, public_key, fingerprint, key_type, last_used_at, created_at
 		FROM user_ssh_keys
-		WHERE user_id = $1
-		ORDER BY created_at DESC`, userID)
+		WHERE user_id = $1 AND tenant_id = $2
+		ORDER BY created_at DESC`, userID, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list SSH keys: %w", err)
 	}
@@ -145,23 +150,34 @@ func (s *KeyStore) ListKeys(ctx context.Context, userID, tenantID string) ([]Use
 }
 
 // ListKeysByTenant returns all SSH keys within a tenant regardless of user.
+//
+// The WHERE tenant_id = $1 filter is belt-and-suspenders: the user_ssh_keys
+// table is per-tenant-schema (the migration is not in tenantExcludedPrefixes)
+// and the tenant-aware DB pool sets search_path from request context, so the
+// unqualified table name resolves into the calling tenant's schema. The
+// explicit filter makes the safety property survive a context misconfiguration
+// or a future caller using a non-tenant-aware DB handle.
 func (s *KeyStore) ListKeysByTenant(ctx context.Context, tenantID string) ([]UserSSHKey, error) {
 	var keys []UserSSHKey
 	err := s.db.SelectContext(ctx, &keys, `
 		SELECT id, user_id, tenant_id, name, public_key, fingerprint, key_type, last_used_at, created_at
 		FROM user_ssh_keys
-		ORDER BY created_at DESC`)
+		WHERE tenant_id = $1
+		ORDER BY created_at DESC`, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list SSH keys by tenant: %w", err)
 	}
 	return keys, nil
 }
 
-// DeleteKey removes an SSH key by ID, scoped to tenant and owner.
+// DeleteKey removes an SSH key by ID, scoped to tenant and owner. Both
+// scopes are checked in SQL: id-only or user-only would let one tenant
+// delete another tenant's key by id collision, or let an admin-style
+// caller cross tenants by passing the right user_id.
 func (s *KeyStore) DeleteKey(ctx context.Context, keyID int64, tenantID, userID string) error {
 	result, err := s.db.ExecContext(ctx, `
 		DELETE FROM user_ssh_keys
-		WHERE id = $1 AND user_id = $2`, keyID, userID)
+		WHERE id = $1 AND user_id = $2 AND tenant_id = $3`, keyID, userID, tenantID)
 	if err != nil {
 		return fmt.Errorf("failed to delete SSH key: %w", err)
 	}
@@ -174,10 +190,13 @@ func (s *KeyStore) DeleteKey(ctx context.Context, keyID int64, tenantID, userID 
 
 // DeleteKeyByTenant removes an SSH key by ID scoped to tenant only.
 // Any authenticated user within the tenant can delete any key in that tenant.
+//
+// Same defensive note as ListKeysByTenant: per-tenant schema isolation is the
+// primary safety, the explicit WHERE clause is the backup.
 func (s *KeyStore) DeleteKeyByTenant(ctx context.Context, keyID int64, tenantID string) error {
 	result, err := s.db.ExecContext(ctx, `
 		DELETE FROM user_ssh_keys
-		WHERE id = $1`, keyID)
+		WHERE id = $1 AND tenant_id = $2`, keyID, tenantID)
 	if err != nil {
 		return fmt.Errorf("failed to delete SSH key: %w", err)
 	}
@@ -188,13 +207,19 @@ func (s *KeyStore) DeleteKeyByTenant(ctx context.Context, keyID int64, tenantID 
 	return nil
 }
 
-// LookupKeyByFingerprint finds a key by fingerprint within a tenant.
+// LookupKeyByFingerprint finds a key by fingerprint within a tenant. The
+// (tenant_id, fingerprint) unique index makes this an exact-match lookup
+// scoped to the calling tenant; without the tenant filter, a fingerprint
+// collision between tenants — or a malicious caller probing for known
+// fingerprints — would return another tenant's key row, leaking user_id and
+// public_key plus enabling cross-tenant authentication on shared SSH
+// surfaces.
 func (s *KeyStore) LookupKeyByFingerprint(ctx context.Context, tenantID, fingerprint string) (*UserSSHKey, error) {
 	var key UserSSHKey
 	err := s.db.QueryRowxContext(ctx, `
 		SELECT id, user_id, tenant_id, name, public_key, fingerprint, key_type, last_used_at, created_at
 		FROM user_ssh_keys
-		WHERE fingerprint = $1`, fingerprint).StructScan(&key)
+		WHERE tenant_id = $1 AND fingerprint = $2`, tenantID, fingerprint).StructScan(&key)
 	if err != nil {
 		return nil, err
 	}
@@ -202,6 +227,11 @@ func (s *KeyStore) LookupKeyByFingerprint(ctx context.Context, tenantID, fingerp
 }
 
 // TouchKeyLastUsed updates the last_used_at timestamp for a key.
+//
+// Caller must have validated tenant ownership before invoking — the id-only
+// WHERE is safe because (a) ids are tenant-schema-scoped (BIGSERIAL per
+// tenant schema) and (b) any caller path here has already passed
+// LookupKeyByFingerprint or similar tenant-scoped resolution.
 func (s *KeyStore) TouchKeyLastUsed(ctx context.Context, keyID int64) {
 	_, _ = s.db.ExecContext(ctx, `
 		UPDATE user_ssh_keys SET last_used_at = NOW() WHERE id = $1`, keyID)
@@ -226,8 +256,8 @@ func (s *KeyStore) GrantAccess(ctx context.Context, sandboxID, userID, tenantID,
 func (s *KeyStore) RevokeAccess(ctx context.Context, sandboxID, userID, tenantID string) error {
 	result, err := s.db.ExecContext(ctx, `
 		DELETE FROM sandbox_ssh_access
-		WHERE sandbox_id = $1 AND user_id = $2`,
-		sandboxID, userID)
+		WHERE sandbox_id = $1 AND user_id = $2 AND tenant_id = $3`,
+		sandboxID, userID, tenantID)
 	if err != nil {
 		return fmt.Errorf("failed to revoke SSH access: %w", err)
 	}
@@ -238,13 +268,18 @@ func (s *KeyStore) RevokeAccess(ctx context.Context, sandboxID, userID, tenantID
 	return nil
 }
 
-// CheckAccess checks if a user has SSH access to a sandbox.
+// CheckAccess checks if a user has SSH access to a sandbox. This is the
+// authoritative gate at SSH-connection time — without the tenant filter, a
+// matching (sandbox_id, user_id) pair from a different tenant would grant
+// access. Sandbox IDs are unique enough that cross-tenant collision is
+// unlikely in practice, but unlikely is not the same as impossible, and
+// "auth says yes when it shouldn't" is the worst class of bug.
 func (s *KeyStore) CheckAccess(ctx context.Context, sandboxID, userID, tenantID string) (bool, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM sandbox_ssh_access
-		WHERE sandbox_id = $1 AND user_id = $2`,
-		sandboxID, userID).Scan(&count)
+		WHERE sandbox_id = $1 AND user_id = $2 AND tenant_id = $3`,
+		sandboxID, userID, tenantID).Scan(&count)
 	if err != nil {
 		return false, err
 	}
@@ -252,13 +287,15 @@ func (s *KeyStore) CheckAccess(ctx context.Context, sandboxID, userID, tenantID 
 }
 
 // ListAccessBySandbox returns all access grants for a sandbox.
-func (s *KeyStore) ListAccessBySandbox(ctx context.Context, sandboxID string) ([]SSHAccess, error) {
+// The tenant filter prevents leaking grant rows (user_id, granted_by) from
+// a sandbox in another tenant that happens to share an id.
+func (s *KeyStore) ListAccessBySandbox(ctx context.Context, sandboxID, tenantID string) ([]SSHAccess, error) {
 	var grants []SSHAccess
 	err := s.db.SelectContext(ctx, &grants, `
 		SELECT id, sandbox_id, user_id, tenant_id, granted_by, created_at
 		FROM sandbox_ssh_access
-		WHERE sandbox_id = $1
-		ORDER BY created_at`, sandboxID)
+		WHERE sandbox_id = $1 AND tenant_id = $2
+		ORDER BY created_at`, sandboxID, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list access grants: %w", err)
 	}
