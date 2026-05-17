@@ -116,6 +116,20 @@ RUN systemctl mask \
     apt-daily-upgrade.service \
     systemd-timesyncd.service
 
-# Marker so we can see what version is in the image
+# Marker used both for human-readable provenance ("what version is this?")
+# and — more importantly — as the idempotency key for the rootfs-converter
+# init container that turns this tree into a Firecracker ext4. The
+# converter skips its rebuild when the marker matches the previous run.
+#
+# REVISION is required here because VERSION on its own resolves to the
+# contents of .github/version, which is bumped manually per release and
+# stays static across all the master commits in between. Two master
+# pushes without a version bump would both produce images stamped with
+# the same VERSION, the converter would see identical markers, skip the
+# ext4 rebuild, and every VM would keep booting whichever sandbox-agent
+# binary was first baked into the ext4. Symptom: code changes ship, the
+# image ships, the daemonset pulls it, but VMs still run the old binary.
+# Suffixing with the build SHA makes every commit produce a unique marker.
 ARG VERSION=dev
-RUN echo "$VERSION" > /etc/everstack-rootfs-version
+ARG REVISION=unknown
+RUN echo "$VERSION-$REVISION" > /etc/everstack-rootfs-version
