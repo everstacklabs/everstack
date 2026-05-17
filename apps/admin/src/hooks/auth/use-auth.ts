@@ -239,13 +239,21 @@ export function useSignOut() {
     const queryClient = useQueryClient()
 
     return useMutation({
-        mutationFn: async () => {
+        mutationFn: async (): Promise<string | undefined> => {
             // Instance-side signout: the gateway marks the tenant session
             // row ended and clears the cookie. The cloud session is left
             // intact on purpose — instance and cloud lifecycles are
             // decoupled (logging out of an app does not log you out of the
             // IdP). "Sign out everywhere" would be a separate, explicit
             // feature.
+            //
+            // The backend returns `{ redirect_to: "<cloud_app_url>" }`
+            // because navigating to `/login` on the instance host triggers
+            // the relay loop: the tenant middleware sees no cookie, 302s
+            // to the cloud login, and the cloud — still authed — relays
+            // the user straight back into the instance with a fresh
+            // cookie, making signout a no-op from the user's POV. Landing
+            // on the cloud breaks the loop.
             //
             // Falls back to the legacy ConnectRPC SignOut for self-hosted
             // builds where there is no cloud relay.
@@ -262,9 +270,13 @@ export function useSignOut() {
                 if (!res.ok) {
                     throw new Error(`signout failed: HTTP ${res.status}`)
                 }
-                return
+                const body = (await res
+                    .json()
+                    .catch(() => ({}))) as { redirect_to?: string }
+                return body.redirect_to
             }
             await signOutApi()
+            return undefined
         },
         onError: (err) => {
             // Do NOT clear queryClient or navigate. Surfacing the failure
@@ -274,12 +286,16 @@ export function useSignOut() {
             const msg = err instanceof Error ? err.message : 'sign out failed'
             toast.error(`Could not sign out: ${msg}. Please try again.`)
         },
-        onSuccess: () => {
+        onSuccess: (redirectTo) => {
             // Only on confirmed success: clear local state and navigate.
+            // Land where the backend told us (cloud) so navigating back to
+            // /login on the instance can't immediately auto-relay the user
+            // back in. Fall back to /login for self-hosted, which doesn't
+            // have a relay loop to worry about.
             resetPostHog()
             setActiveOrgId(null)
             queryClient.clear()
-            window.location.href = '/login'
+            window.location.href = redirectTo || '/login'
         },
     })
 }
