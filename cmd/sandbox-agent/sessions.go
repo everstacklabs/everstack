@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 const (
@@ -33,14 +34,25 @@ type sessionCreateResponse struct {
 
 type sessionListResponse struct {
 	Sessions []sessionInfo `json:"sessions"`
+	// NowUnix is the guest's wall-clock time at the moment the
+	// response was assembled. The host uses this together with each
+	// session's LastActivityUnix to compute idle duration entirely in
+	// guest-clock terms, sidestepping host/guest clock skew that long-
+	// running Firecracker VMs can accumulate.
+	NowUnix int64 `json:"now_unix"`
 }
 
 type sessionInfo struct {
 	ID       string `json:"id"`
 	Attached bool   `json:"attached"`
 	// CreatedUnix is the tmux session creation time as a Unix
-	// timestamp. Useful for the host's idle-cleanup background job.
+	// timestamp.
 	CreatedUnix int64 `json:"created_unix"`
+	// LastActivityUnix is tmux's record of the last time any pane in
+	// the session received input or wrote output. Used by the host's
+	// idle-cleanup reaper. Zero means "guest tmux didn't report a
+	// value" — reaper treats that as fail-safe (do not kill).
+	LastActivityUnix int64 `json:"last_activity_unix"`
 }
 
 type sessionKillParams struct {
@@ -156,17 +168,23 @@ func sessionCreate(params sessionCreateParams) (sessionCreateResponse, error) {
 // yet — that's the steady state for a freshly booted VM nobody has
 // shelled into.
 func sessionList() (sessionListResponse, error) {
+	// Capture the guest's wall clock once per call. Sending it back
+	// alongside the per-session last_activity lets the host compute
+	// "idle duration" in pure guest-clock arithmetic without needing
+	// to trust either side's drift.
+	nowUnix := time.Now().Unix()
+
 	if _, err := os.Stat(tmuxSocketPath); os.IsNotExist(err) {
-		return sessionListResponse{Sessions: []sessionInfo{}}, nil
+		return sessionListResponse{Sessions: []sessionInfo{}, NowUnix: nowUnix}, nil
 	}
-	out, err := tmuxAs("list-sessions", "-F", "#{session_name}|#{session_attached}|#{session_created}")
+	out, err := tmuxAs("list-sessions", "-F", "#{session_name}|#{session_attached}|#{session_created}|#{session_activity}")
 	if err != nil {
 		// tmux returns "no server running" with a non-zero exit when
 		// the socket exists but the server has been kill-server'd. We
 		// treat that the same as "no sessions" rather than bubbling
 		// the error up — the host doesn't care about the distinction.
 		if strings.Contains(string(out), "no server running") {
-			return sessionListResponse{Sessions: []sessionInfo{}}, nil
+			return sessionListResponse{Sessions: []sessionInfo{}, NowUnix: nowUnix}, nil
 		}
 		return sessionListResponse{}, fmt.Errorf("tmux list-sessions: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -176,19 +194,27 @@ func sessionList() (sessionListResponse, error) {
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "|", 3)
-		if len(parts) != 3 {
+		parts := strings.SplitN(line, "|", 4)
+		// Tolerate old guests that only emit three fields — extending
+		// the format spec is forward-compatible only because we read
+		// the missing field as zero, which the reaper treats as
+		// "unknown, do not kill."
+		if len(parts) < 3 {
 			continue
 		}
-		var created int64
+		var created, activity int64
 		_, _ = fmt.Sscanf(parts[2], "%d", &created)
+		if len(parts) == 4 {
+			_, _ = fmt.Sscanf(parts[3], "%d", &activity)
+		}
 		sessions = append(sessions, sessionInfo{
-			ID:          parts[0],
-			Attached:    parts[1] != "0",
-			CreatedUnix: created,
+			ID:               parts[0],
+			Attached:         parts[1] != "0",
+			CreatedUnix:      created,
+			LastActivityUnix: activity,
 		})
 	}
-	return sessionListResponse{Sessions: sessions}, nil
+	return sessionListResponse{Sessions: sessions, NowUnix: nowUnix}, nil
 }
 
 // sessionKill terminates a tmux session. Idempotent — killing a

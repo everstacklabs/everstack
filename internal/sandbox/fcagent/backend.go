@@ -488,10 +488,19 @@ func (b *FCAgentBackend) ListShellSessions(ctx context.Context, id string) ([]sa
 	}
 	out := make([]sandbox.ShellSessionInfo, 0, len(resp.Sessions))
 	for _, s := range resp.Sessions {
+		idle := int64(-1)
+		if resp.NowUnix > 0 && s.LastActivityUnix > 0 {
+			idle = resp.NowUnix - s.LastActivityUnix
+			if idle < 0 {
+				idle = 0
+			}
+		}
 		out = append(out, sandbox.ShellSessionInfo{
-			ID:              s.SessionId,
-			AttachedClients: int(s.AttachedClients),
-			CreatedUnix:     s.CreatedUnix,
+			ID:               s.SessionId,
+			AttachedClients:  int(s.AttachedClients),
+			CreatedUnix:      s.CreatedUnix,
+			LastActivityUnix: s.LastActivityUnix,
+			IdleSeconds:      idle,
 		})
 	}
 	return out, nil

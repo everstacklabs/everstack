@@ -2348,6 +2348,25 @@ func (m *SandboxManager) Stats(ctx context.Context, sessionID string) (*Containe
 	return m.backend.Stats(ctx, inst.ID)
 }
 
+// snapshotInstancesForReap returns a copy of the manager's instance
+// map so the session reaper can iterate without holding the manager
+// lock for the full sweep. Pending placeholders are skipped — they
+// have no live VM to query yet. Sleeping instances are included so
+// the reaper can read their lifecycle state and skip vsock calls
+// itself (rather than this method silently dropping them).
+func (m *SandboxManager) snapshotInstancesForReap() []*Instance {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]*Instance, 0, len(m.instances))
+	for _, inst := range m.instances {
+		if inst == nil || inst.Status == StatusPending {
+			continue
+		}
+		out = append(out, inst)
+	}
+	return out
+}
+
 // Shell opens an interactive shell for the sandbox in the given session.
 // shellSessionID is optional — when set the backend reattaches to that
 // persistent shell session (so a client reconnect resumes the same

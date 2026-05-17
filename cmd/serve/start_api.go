@@ -630,6 +630,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
+	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler http.Handler
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -700,6 +701,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
+
+	router.HandleFunc("/v1/sandbox/{session_id}/shell-sessions", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxShellSessionsHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{session_id}/shell-sessions/{shell_session_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxKillShellSessionHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
 
 	// Sandbox SSH info — registered directly on the gorilla mux to bypass
 	// API key validation middleware (CLI requests don't have same-origin headers).
@@ -1460,6 +1476,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			cliServer.SetSandboxManager(sandboxMgr)
 		}
 
+		// Start the persistent-shell idle reaper. The reaper walks
+		// every running sandbox once per Interval, asks the fcagent
+		// for its tmux sessions, and kills any that have been idle
+		// (zero attached clients, no activity) past IdleTTL. Without
+		// this, agents and forgotten browser tabs accumulate tmux
+		// sessions indefinitely. Env knobs:
+		//   EVERSTACK_SHELL_SESSION_IDLE_TTL          (default 24h)
+		//   EVERSTACK_SHELL_SESSION_REAPER_INTERVAL   (default 1h)
+		//   EVERSTACK_SHELL_SESSION_REAPER_ENABLED    (default true)
+		go sandbox.NewShellSessionReaper(sandboxMgr, sandbox.NewShellSessionReaperFromEnv()).Run(ctx)
+
 		// Wire the shared Redis-backed sandbox registry so GetLinked and
 		// the persistent-agent reconciler can recover linked sandboxes
 		// across process restarts and across control-plane replicas
@@ -1626,6 +1653,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxFilesHandler = http.HandlerFunc(agentsServer.HandleSandboxFilesHTTP)
 		sandboxFileSearchHandler = http.HandlerFunc(agentsServer.HandleSearchSandboxFilesHTTP)
 		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
+		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
+		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
 

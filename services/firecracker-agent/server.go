@@ -342,20 +342,26 @@ func (s *AgentServer) Shell(stream grpc.BidiStreamingServer[fcpb.ShellClientMess
 }
 
 // ListSessions enumerates persistent shell sessions inside a sandbox.
+// The response carries the guest's wall-clock time so callers can
+// compute "last active 3m ago" without trusting their own clock.
 func (s *AgentServer) ListSessions(ctx context.Context, req *fcpb.ListSessionsRequest) (*fcpb.ListSessionsResponse, error) {
 	if req == nil {
 		return nil, fmt.Errorf("list_sessions: request is nil")
 	}
-	infos, err := s.backend.ListShellSessions(ctx, req.SandboxId)
+	infos, nowUnix, err := s.backend.ListShellSessionsWithClock(ctx, req.SandboxId)
 	if err != nil {
 		return nil, err
 	}
-	out := &fcpb.ListSessionsResponse{Sessions: make([]*fcpb.SessionInfo, 0, len(infos))}
+	out := &fcpb.ListSessionsResponse{
+		Sessions: make([]*fcpb.SessionInfo, 0, len(infos)),
+		NowUnix:  nowUnix,
+	}
 	for _, i := range infos {
 		out.Sessions = append(out.Sessions, &fcpb.SessionInfo{
-			SessionId:       i.ID,
-			AttachedClients: uint32(i.AttachedClients),
-			CreatedUnix:     i.CreatedUnix,
+			SessionId:        i.ID,
+			AttachedClients:  uint32(i.AttachedClients),
+			CreatedUnix:      i.CreatedUnix,
+			LastActivityUnix: i.LastActivityUnix,
 		})
 	}
 	return out, nil

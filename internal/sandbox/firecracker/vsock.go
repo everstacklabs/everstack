@@ -225,14 +225,20 @@ var ErrSessionGone = fmt.Errorf("shell session is gone")
 // registry on fcagent restart and to render the admin UI's session
 // list per sandbox.
 type SessionInfo struct {
-	ID          string `json:"id"`
-	Attached    bool   `json:"attached"`
-	CreatedUnix int64  `json:"created_unix"`
+	ID               string `json:"id"`
+	Attached         bool   `json:"attached"`
+	CreatedUnix      int64  `json:"created_unix"`
+	LastActivityUnix int64  `json:"last_activity_unix"`
 }
 
 // SessionListResponse is the guest agent's response to session_list.
 type SessionListResponse struct {
 	Sessions []SessionInfo `json:"sessions"`
+	// NowUnix is the guest's wall-clock time at the moment the
+	// response was assembled. Pair with each session's
+	// LastActivityUnix to compute idle duration in guest-clock terms
+	// (avoids host/guest drift on long-running VMs).
+	NowUnix int64 `json:"now_unix"`
 }
 
 // SessionKillCommand is the host's request to terminate a session.
@@ -321,17 +327,30 @@ func (c *VsockClient) OpenShell(ctx context.Context, params ShellOpenParams) (ne
 
 // ListSessions returns the persistent shell sessions alive inside the
 // guest VM. fcagent calls this on startup to repopulate its session
-// registry by walking each known VM.
+// registry by walking each known VM. The full response (including
+// the guest's reported NowUnix) is available via ListSessionsRaw.
 func (c *VsockClient) ListSessions(ctx context.Context) ([]SessionInfo, error) {
-	raw, err := c.call(ctx, "session_list", struct{}{})
+	resp, err := c.ListSessionsRaw(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return resp.Sessions, nil
+}
+
+// ListSessionsRaw is like ListSessions but exposes the full response
+// envelope, including NowUnix. The session reaper uses NowUnix to
+// compute idle duration in guest-clock terms — avoids the long-tail
+// host/guest skew that accumulates on multi-day VMs.
+func (c *VsockClient) ListSessionsRaw(ctx context.Context) (SessionListResponse, error) {
+	raw, err := c.call(ctx, "session_list", struct{}{})
+	if err != nil {
+		return SessionListResponse{}, err
+	}
 	var resp SessionListResponse
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, fmt.Errorf("decode session_list: %w", err)
+		return SessionListResponse{}, fmt.Errorf("decode session_list: %w", err)
 	}
-	return resp.Sessions, nil
+	return resp, nil
 }
 
 // KillSession terminates a persistent shell session inside the guest.

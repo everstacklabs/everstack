@@ -3,6 +3,7 @@ import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { Loader } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { isSandboxRunning } from './lifecycle'
+import { ShellSessionsPanel } from './shell-sessions-panel'
 
 // Lazy-load xterm to save ~200KB from the main bundle
 const XTerminal = lazy(() => import('./shell-terminal').then((mod) => ({ default: mod.ShellTerminal })))
@@ -22,7 +23,19 @@ export function ShellTab() {
             <div className="flex-1 min-h-0 overflow-hidden">
                 {activeSessionId ? (
                     <Suspense fallback={<div className="flex items-center justify-center h-full"><Loader loaderText="Loading terminal..." /></div>}>
-                        <XTerminal image={runningInstances.find((i) => i.sessionId === activeSessionId)?.image ?? ''} sessionId={activeSessionId} />
+                        <div className="flex h-full">
+                            <div className="flex-1 min-w-0">
+                                <XTerminal image={runningInstances.find((i) => i.sessionId === activeSessionId)?.image ?? ''} sessionId={activeSessionId} />
+                            </div>
+                            {/* Sessions panel sits alongside the terminal so
+                                operators can see/kill orphaned tmux sessions
+                                without leaving the shell view. Narrow gutter
+                                so it doesn't dominate at typical viewport
+                                widths. */}
+                            <aside className="w-72 shrink-0 border-l border-brand-main-700 p-3 overflow-y-auto">
+                                <ShellSessionsPanel sessionId={activeSessionId} />
+                            </aside>
+                        </div>
                     </Suspense>
                 ) : (
                     <div className="flex flex-col items-center justify-center h-full pb-16">

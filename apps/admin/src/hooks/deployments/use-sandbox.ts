@@ -1297,3 +1297,114 @@ export function useSandboxShell(sessionId: string | undefined) {
     reattached,
   }
 }
+
+// ─── Persistent shell sessions ───────────────────────────────────────
+
+export type ShellSessionRow = {
+  id: string
+  attached_clients: number
+  created_unix: number
+  // Negative value means the guest didn't report idle time — the
+  // panel renders this as "unknown" rather than treating it as 0.
+  idle_seconds: number
+}
+
+type ShellSessionsResponse = {
+  sessions: ShellSessionRow[]
+}
+
+const shellSessionsQueryKey = (sessionId: string) =>
+  ['sandbox', sessionId, 'shell-sessions'] as const
+
+// useSandboxShellSessions polls the persistent shell sessions for a
+// sandbox every 15s while the page is visible — matches the existing
+// sandbox-stats cadence so we're not introducing a new noisy poller.
+// React Query handles the visibility-pause and dedupes the request
+// across multiple consumers (panel + status hints in the shell tab).
+export function useSandboxShellSessions(sessionId: string | undefined) {
+  return useQuery({
+    queryKey: sessionId ? shellSessionsQueryKey(sessionId) : ['shell-sessions', 'idle'],
+    enabled: Boolean(sessionId),
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+    queryFn: async (): Promise<ShellSessionRow[]> => {
+      if (!sessionId) return []
+      const baseUrl = getApiBaseUrl()
+      const resp = await fetch(
+        `${baseUrl}/v1/sandbox/${encodeURIComponent(sessionId)}/shell-sessions`,
+        { credentials: 'include' },
+      )
+      if (!resp.ok) {
+        // The session-list endpoint is also load-bearing for the
+        // tab's "you have N sessions" hint. Surface the error so
+        // react-query can retry, but don't crash the panel — keep
+        // any previously-fetched list visible via keepPreviousData
+        // (controlled at consumer level via placeholderData when
+        // wanted).
+        throw new Error(`HTTP ${resp.status}`)
+      }
+      const body = (await resp.json()) as ShellSessionsResponse
+      return body.sessions ?? []
+    },
+  })
+}
+
+// useKillShellSession is the mutation that backs the panel's "Kill"
+// button. Optimistically removes the row from the cached list so the
+// UI feels instant; rolls back on error.
+export function useKillShellSession(
+  sessionId: string | undefined,
+): UseMutationResult<void, Error, string> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (shellSessionId: string) => {
+      if (!sessionId) throw new Error('sessionId is required')
+      const baseUrl = getApiBaseUrl()
+      const resp = await fetch(
+        `${baseUrl}/v1/sandbox/${encodeURIComponent(sessionId)}/shell-sessions/${encodeURIComponent(shellSessionId)}`,
+        {
+          method: 'DELETE',
+          credentials: 'include',
+        },
+      )
+      if (!resp.ok && resp.status !== 204) {
+        throw new Error(`HTTP ${resp.status}`)
+      }
+    },
+    onMutate: async (shellSessionId) => {
+      if (!sessionId) return { previous: undefined as ShellSessionRow[] | undefined }
+      await queryClient.cancelQueries({ queryKey: shellSessionsQueryKey(sessionId) })
+      const previous = queryClient.getQueryData<ShellSessionRow[]>(shellSessionsQueryKey(sessionId))
+      if (previous) {
+        queryClient.setQueryData<ShellSessionRow[]>(
+          shellSessionsQueryKey(sessionId),
+          previous.filter((s) => s.id !== shellSessionId),
+        )
+      }
+      return { previous }
+    },
+    onError: (_err, _shellSessionId, ctx) => {
+      if (!sessionId) return
+      const previous = (ctx as { previous?: ShellSessionRow[] } | undefined)?.previous
+      if (previous) {
+        queryClient.setQueryData(shellSessionsQueryKey(sessionId), previous)
+      }
+    },
+    onSettled: () => {
+      if (!sessionId) return
+      queryClient.invalidateQueries({ queryKey: shellSessionsQueryKey(sessionId) })
+    },
+  })
+}
+
+// Helper used by the panel to surface the current tab's shell
+// session ID (the one the user's WebSocket attached to). Stored in
+// sessionStorage by useSandboxShell — keep both in sync.
+export function readCurrentShellSessionId(sessionId: string | undefined): string {
+  if (!sessionId) return ''
+  try {
+    return sessionStorage.getItem(`everstack:shell-session:${sessionId}`) ?? ''
+  } catch {
+    return ''
+  }
+}

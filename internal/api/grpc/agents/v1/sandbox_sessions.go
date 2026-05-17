@@ -1,0 +1,173 @@
+package v1
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gorilla/mux"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+)
+
+// shellSessionAPI is the JSON shape returned by the list endpoint and
+// rendered by the admin UI. We don't reuse the proto type here so the
+// API surface can evolve independently of the wire format between
+// gateway and fcagent.
+type shellSessionAPI struct {
+	ID              string `json:"id"`
+	AttachedClients int    `json:"attached_clients"`
+	CreatedUnix     int64  `json:"created_unix"`
+	// IdleSeconds is how long the session has been idle, computed
+	// against the guest's wall clock (not the gateway's). -1 means
+	// "the guest didn't report enough info to know" — UIs should
+	// render this as "unknown" rather than e.g. "1969-12-31".
+	IdleSeconds int64 `json:"idle_seconds"`
+}
+
+type listShellSessionsResponse struct {
+	Sessions []shellSessionAPI `json:"sessions"`
+}
+
+// HandleListSandboxShellSessions returns the list of persistent shell
+// sessions inside a sandbox. The session_id in the URL is the SANDBOX
+// session ID — same shape the existing /v1/sandbox/{session_id}/shell
+// route uses. Per-session IDs are returned in the body.
+//
+// GET /v1/sandbox/{session_id}/shell-sessions
+func (s *Server) HandleListSandboxShellSessions(w http.ResponseWriter, r *http.Request) {
+	sessionID := sandboxSessionIDFromRequest(r)
+	if sessionID == "" {
+		writeJSONError(w, http.StatusBadRequest, "session_id is required")
+		return
+	}
+	if s.sandboxMgr == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "sandbox feature is not enabled")
+		return
+	}
+
+	inst, err := s.resolveSandboxInstance(r.Context(), sessionID)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "no sandbox for this session")
+		return
+	}
+
+	// Same auth path the shell WebSocket uses — same-origin or signed
+	// SSH key. Keeps the admin UI's cookie-auth working while still
+	// allowing the CLI to inspect sessions over signed requests.
+	if err := s.authenticateShellRequest(r, inst.ID, inst.TenantID); err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized: "+err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	infos, err := s.sandboxMgr.ListShellSessions(ctx, inst.ID)
+	if err != nil {
+		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
+			Warn("list_shell_sessions: backend error")
+		writeJSONError(w, http.StatusBadGateway, "failed to list sessions: "+err.Error())
+		return
+	}
+
+	out := listShellSessionsResponse{Sessions: make([]shellSessionAPI, 0, len(infos))}
+	for _, i := range infos {
+		out.Sessions = append(out.Sessions, shellSessionAPI{
+			ID:              i.ID,
+			AttachedClients: i.AttachedClients,
+			CreatedUnix:     i.CreatedUnix,
+			IdleSeconds:     i.IdleSeconds,
+		})
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// HandleKillSandboxShellSession terminates a persistent shell session.
+// Idempotent — killing a missing session is treated as success so the
+// admin UI doesn't have to special-case a race with the reaper.
+//
+// DELETE /v1/sandbox/{session_id}/shell-sessions/{shell_session_id}
+func (s *Server) HandleKillSandboxShellSession(w http.ResponseWriter, r *http.Request) {
+	sessionID := sandboxSessionIDFromRequest(r)
+	shellSessionID := mux.Vars(r)["shell_session_id"]
+	if sessionID == "" || shellSessionID == "" {
+		writeJSONError(w, http.StatusBadRequest, "session_id and shell_session_id are required")
+		return
+	}
+	if s.sandboxMgr == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "sandbox feature is not enabled")
+		return
+	}
+
+	inst, err := s.resolveSandboxInstance(r.Context(), sessionID)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "no sandbox for this session")
+		return
+	}
+
+	if err := s.authenticateShellRequest(r, inst.ID, inst.TenantID); err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized: "+err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	if err := s.sandboxMgr.KillShellSession(ctx, inst.ID, shellSessionID); err != nil {
+		logger.WithFields("sandbox_id", inst.ID, "shell_session_id", shellSessionID, "error", err.Error()).
+			Warn("kill_shell_session: backend error")
+		writeJSONError(w, http.StatusBadGateway, "failed to kill session: "+err.Error())
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// resolveSandboxInstance mirrors the lookup path used by the shell
+// WebSocket handler: in-memory cache first, fall back to the DB so
+// the endpoints survive a gateway pod restart even when this pod
+// didn't directly create the sandbox.
+func (s *Server) resolveSandboxInstance(ctx context.Context, sessionID string) (instanceRef, error) {
+	if inst, ok := s.sandboxMgr.GetInstance(sessionID); ok {
+		return instanceRef{ID: inst.ID, TenantID: inst.Config.TenantID}, nil
+	}
+	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	dbInst, err := s.sandboxMgr.LookupInstanceBySession(dbCtx, sessionID)
+	if err != nil {
+		return instanceRef{}, err
+	}
+	return instanceRef{ID: dbInst.ID, TenantID: dbInst.Config.TenantID}, nil
+}
+
+// instanceRef is the small slice of sandbox.Instance that the session
+// endpoints actually need — keeps the function signature obvious and
+// avoids passing a pointer that might tempt callers to mutate manager
+// state through it.
+type instanceRef struct {
+	ID       string
+	TenantID string
+}
+
+// sandboxSessionIDFromRequest pulls the sandbox session_id from the
+// URL. Mirrors the dual-lookup approach already in
+// HandleSandboxShell — gorilla mux vars first, fall back to manual
+// path parsing for the grpc-gateway path.
+func sandboxSessionIDFromRequest(r *http.Request) string {
+	if v := mux.Vars(r)["session_id"]; v != "" {
+		return v
+	}
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	for i, p := range parts {
+		if p == "sandbox" && i+1 < len(parts) {
+			return parts[i+1]
+		}
+	}
+	return ""
+}

@@ -269,6 +269,17 @@ type ShellSessionInfo struct {
 	ID              string
 	AttachedClients int
 	CreatedUnix     int64
+	// LastActivityUnix is when the guest's tmux last saw input or
+	// output in this session. Used by the idle-session reaper. Zero
+	// when the guest didn't supply a value — treat as "unknown, do
+	// not act on this session" rather than as "ancient."
+	LastActivityUnix int64
+	// IdleSeconds is how long the session has been idle, computed
+	// against the GUEST's clock (not the host's). Backends that
+	// support persistent sessions populate this; if the guest didn't
+	// report last-activity or now, this stays at -1 to signal
+	// "unknown."
+	IdleSeconds int64
 }
 
 // FileInfo describes a file or directory inside a sandbox.

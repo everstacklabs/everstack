@@ -648,18 +648,29 @@ func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSess
 // than an error — the admin UI uses this to render "no sessions yet"
 // without having to special-case missing sandboxes.
 func (b *FirecrackerBackend) ListShellSessions(ctx context.Context, id string) ([]sandbox.ShellSessionInfo, error) {
+	sessions, _, err := b.ListShellSessionsWithClock(ctx, id)
+	return sessions, err
+}
+
+// ListShellSessionsWithClock is the firecracker-specific extension
+// that also returns the guest's wall-clock time at response-assembly.
+// The agent gRPC server uses this to populate the proto's top-level
+// NowUnix so the gateway can carry the raw clock through to UIs that
+// want to render "last active 3m ago" without re-deriving it from
+// the precomputed IdleSeconds (which loses the absolute timestamp).
+func (b *FirecrackerBackend) ListShellSessionsWithClock(ctx context.Context, id string) ([]sandbox.ShellSessionInfo, int64, error) {
 	b.mu.RLock()
 	vm, ok := b.vms[id]
 	b.mu.RUnlock()
 	if !ok {
-		return nil, fmt.Errorf("VM not found for sandbox %s", id)
+		return nil, 0, fmt.Errorf("VM not found for sandbox %s", id)
 	}
-	infos, err := vm.Vsock.ListSessions(ctx)
+	resp, err := vm.Vsock.ListSessionsRaw(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	out := make([]sandbox.ShellSessionInfo, 0, len(infos))
-	for _, s := range infos {
+	out := make([]sandbox.ShellSessionInfo, 0, len(resp.Sessions))
+	for _, s := range resp.Sessions {
 		attached := 0
 		if s.Attached {
 			// The guest agent reports a bool (any clients attached vs.
@@ -668,13 +679,25 @@ func (b *FirecrackerBackend) ListShellSessions(ctx context.Context, id string) (
 			// the exact number.
 			attached = 1
 		}
+		idle := int64(-1)
+		if resp.NowUnix > 0 && s.LastActivityUnix > 0 {
+			idle = resp.NowUnix - s.LastActivityUnix
+			if idle < 0 {
+				// Clock weirdness (last_activity in the future).
+				// Treat as "just active" rather than as a huge
+				// negative number that would confuse the reaper.
+				idle = 0
+			}
+		}
 		out = append(out, sandbox.ShellSessionInfo{
-			ID:              s.ID,
-			AttachedClients: attached,
-			CreatedUnix:     s.CreatedUnix,
+			ID:               s.ID,
+			AttachedClients:  attached,
+			CreatedUnix:      s.CreatedUnix,
+			LastActivityUnix: s.LastActivityUnix,
+			IdleSeconds:      idle,
 		})
 	}
-	return out, nil
+	return out, resp.NowUnix, nil
 }
 
 // KillShellSession terminates a persistent shell session inside a
