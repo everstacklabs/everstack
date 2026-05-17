@@ -1,7 +1,7 @@
 import { createFileRoute, Navigate } from '@tanstack/react-router'
 import { LoginForm } from '@/components/auth'
 import { AuthLayout } from '@/components/layout/auth-layout'
-import { useAuthMode, useSession } from '@/hooks/auth'
+import { useAuthMode } from '@/hooks/auth'
 
 export const Route = createFileRoute('/login')({
     component: LoginPage,
@@ -9,9 +9,8 @@ export const Route = createFileRoute('/login')({
 
 function LoginPage() {
     const { data: authMode, isLoading: authModeLoading } = useAuthMode()
-    const { data: session, isLoading: sessionLoading } = useSession()
 
-    if (authModeLoading || sessionLoading) {
+    if (authModeLoading) {
         return (
             <AuthLayout>
                 <div className="text-zinc-400">Loading...</div>
@@ -19,22 +18,25 @@ function LoginPage() {
         )
     }
 
-    if (session?.authenticated) {
-        return <Navigate to="/" />
-    }
-
     if (authMode?.mode === 'self_hosted' && !authMode?.hasUsers) {
         return <Navigate to="/register" />
     }
 
-    // Cloud-managed instance: don't auto-redirect through /api/auth/signin.
-    // The user's cloud session is still valid (we explicitly preserve it on
-    // instance signout), and an auto-redirect would mint a fresh launch
-    // code immediately and bounce the user right back into the instance —
-    // making the just-clicked Sign Out feel like a no-op.
+    // Cloud-managed instance: this page is the signed-out landing target
+    // for the instance. It is always rendered as the "sign in to this
+    // instance" page regardless of any cloud session the browser may still
+    // be carrying, because:
     //
-    // Instead show an explicit "Sign in" button. The user clicks it when
-    // they actually want to come back in.
+    //   - Cloud and instance sessions are independent (the Sentry/Zitadel
+    //     model). The cloud being signed in does not mean this instance is
+    //     signed in.
+    //   - The proxied AuthService/GetSession on the instance can return
+    //     `authenticated: true` based on the parent-domain cloud cookie
+    //     even when there is no instance session — relying on it here
+    //     would auto-navigate the user back to `/` and trigger the relay
+    //     loop, defeating signout entirely.
+    //   - Users explicitly click "Continue with Everstack" to consent to
+    //     re-entering this instance, even if they're already cloud-authed.
     if (authMode?.mode === 'cloud') {
         return (
             <AuthLayout>
