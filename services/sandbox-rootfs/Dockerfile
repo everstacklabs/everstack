@@ -49,6 +49,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     sudo \
     openssh-server \
+    tmux \
     docker.io \
     nodejs \
     npm \

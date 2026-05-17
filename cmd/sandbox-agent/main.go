@@ -159,6 +159,12 @@ func handleRequest(req rpcRequest) rpcResponse {
 		return handleReadFile(req.Params)
 	case "list_files":
 		return handleListFiles(req.Params)
+	case "session_create":
+		return handleSessionCreate(req.Params)
+	case "session_list":
+		return handleSessionList(req.Params)
+	case "session_kill":
+		return handleSessionKill(req.Params)
 	default:
 		return rpcResponse{Error: fmt.Sprintf("unknown method: %s", req.Method)}
 	}

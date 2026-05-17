@@ -97,8 +97,24 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 
 	tapName := tapNameForVM(vmID)
 
-	// Allocate subnet: 10.0.{random}.0/30
-	subnet := rand.Intn(254) + 1
+	// Allocate a /30 subnet from the per-host pool. Fail loudly when
+	// the pool is exhausted rather than picking a colliding slot —
+	// silently re-allocating a busy subnet was the root cause of
+	// "sandbox networking randomly breaks when N other sandboxes are
+	// running."
+	subnet, allocErr := AllocateSubnet()
+	if allocErr != nil {
+		return nil, allocErr
+	}
+	// Release the subnet on any error return so a failed setup
+	// doesn't leak the slot. The success path clears the deferred
+	// release at the bottom of this function.
+	setupOK := false
+	defer func() {
+		if !setupOK {
+			ReleaseSubnet(subnet)
+		}
+	}()
 	hostIP := fmt.Sprintf("10.0.%d.1", subnet)
 	guestIP := fmt.Sprintf("10.0.%d.2", subnet)
 	guestMAC := generateMAC()
@@ -180,6 +196,7 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 	// us where the gap actually is.
 	logNetworkDiagnostics(cfg)
 
+	setupOK = true
 	return cfg, nil
 }
 
@@ -314,6 +331,14 @@ func CleanupNetwork(cfg *NetworkConfig) {
 
 	// Remove TAP device
 	cleanupTap(cfg.TapDevice)
+
+	// Return the subnet slot to the allocator. Derive the third
+	// octet from HostIP so we don't have to thread it through the
+	// NetworkConfig struct (and risk an old persisted state.json
+	// missing a new field).
+	if n, err := subnetFromHostIP(cfg.HostIP); err == nil {
+		ReleaseSubnet(n)
+	}
 }
 
 // tapNameForVM returns a per-VM TAP device name that fits in IFNAMSIZ (15

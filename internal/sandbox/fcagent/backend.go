@@ -414,8 +414,17 @@ func (b *FCAgentBackend) Stats(ctx context.Context, id string) (*sandbox.Contain
 	}, nil
 }
 
-// Shell opens a bidirectional shell session via the agent.
+// Shell opens a bidirectional shell session via the agent. Creates a
+// fresh persistent session each time; for reattach, callers should
+// use ShellWithSession instead.
 func (b *FCAgentBackend) Shell(ctx context.Context, id string, cmd []string) (*sandbox.ShellSession, error) {
+	return b.ShellWithSession(ctx, id, "", cmd)
+}
+
+// ShellWithSession is the session-aware variant. shellSessionID
+// reattaches to a known persistent session; empty creates a new one
+// and returns the assigned ID via ShellSession.ShellSessionID.
+func (b *FCAgentBackend) ShellWithSession(ctx context.Context, id, shellSessionID string, cmd []string) (*sandbox.ShellSession, error) {
 	streamCtx, cancel := context.WithCancel(ctx)
 	stream, err := withRoute(b, streamCtx, id, func(cli fcpb.FirecrackerAgentClient) (grpc.BidiStreamingClient[fcpb.ShellClientMessage, fcpb.ShellServerMessage], error) {
 		return cli.Shell(streamCtx)
@@ -425,16 +434,78 @@ func (b *FCAgentBackend) Shell(ctx context.Context, id string, cmd []string) (*s
 		return nil, err
 	}
 	if err := stream.Send(&fcpb.ShellClientMessage{
-		Msg: &fcpb.ShellClientMessage_Init{Init: &fcpb.ShellInit{SandboxId: id, Command: cmd}},
+		Msg: &fcpb.ShellClientMessage_Init{Init: &fcpb.ShellInit{
+			SandboxId: id,
+			Command:   cmd,
+			SessionId: shellSessionID,
+		}},
 	}); err != nil {
 		cancel()
 		return nil, fmt.Errorf("fcagent: shell init: %w", err)
 	}
+
+	// The remote agent sends a ShellSession message as the first
+	// server message on a new stream so the client learns the
+	// assigned session_id. Read one message up-front to capture it
+	// before handing the stream off to shellConn. If the first
+	// message is stdout instead (server doesn't support sessions
+	// yet, or we're reattaching and the assignment is already
+	// known), pass it through.
+	first, err := stream.Recv()
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("fcagent: shell first recv: %w", err)
+	}
 	conn := newShellConn(stream, cancel)
+	var assigned string
+	var reattached bool
+	switch m := first.Msg.(type) {
+	case *fcpb.ShellServerMessage_Session:
+		assigned = m.Session.SessionId
+		reattached = m.Session.Reattached
+	default:
+		// Buffer the first message back into the conn so the caller
+		// sees it. shellConn has an internal queue for this exact
+		// case — see queueServerMessage.
+		conn.queueServerMessage(first)
+	}
 	return &sandbox.ShellSession{
-		Conn:   conn,
-		Resize: conn.resize,
+		Conn:           conn,
+		Resize:         conn.resize,
+		ShellSessionID: assigned,
+		Reattached:     reattached,
 	}, nil
+}
+
+// ListShellSessions queries the remote agent for the persistent
+// sessions alive inside a sandbox VM.
+func (b *FCAgentBackend) ListShellSessions(ctx context.Context, id string) ([]sandbox.ShellSessionInfo, error) {
+	resp, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.ListSessionsResponse, error) {
+		return cli.ListSessions(ctx, &fcpb.ListSessionsRequest{SandboxId: id})
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]sandbox.ShellSessionInfo, 0, len(resp.Sessions))
+	for _, s := range resp.Sessions {
+		out = append(out, sandbox.ShellSessionInfo{
+			ID:              s.SessionId,
+			AttachedClients: int(s.AttachedClients),
+			CreatedUnix:     s.CreatedUnix,
+		})
+	}
+	return out, nil
+}
+
+// KillShellSession asks the remote agent to terminate a session.
+func (b *FCAgentBackend) KillShellSession(ctx context.Context, id, shellSessionID string) error {
+	_, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.Empty, error) {
+		return cli.KillSession(ctx, &fcpb.KillSessionRequest{
+			SandboxId: id,
+			SessionId: shellSessionID,
+		})
+	})
+	return err
 }
 
 // List aggregates sandboxes across all discovered agents.

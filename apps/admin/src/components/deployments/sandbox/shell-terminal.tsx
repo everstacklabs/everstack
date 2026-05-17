@@ -14,21 +14,32 @@ export function ShellTerminal({ image, sessionId }: ShellTerminalProps) {
     const termRef = useRef<HTMLDivElement>(null)
     const terminalRef = useRef<Terminal | null>(null)
     const fitAddonRef = useRef<FitAddon | null>(null)
-    const { connect, send, resize, disconnect, isConnected } = useSandboxShell(sessionId)
+    const {
+        connect,
+        send,
+        resize,
+        disconnect,
+        isConnected,
+        isReconnecting,
+        reattached,
+    } = useSandboxShell(sessionId)
 
+    // The hook auto-reconnects on drop with exponential backoff and
+    // preserves the persistent shell session, so the manual button
+    // mostly exists as an escape hatch when the user explicitly
+    // wants a fresh attempt without waiting out the backoff. We keep
+    // the xterm buffer untouched so reconnect feels seamless: the
+    // server replays scrollback via tmux when the new attach lands.
     const handleReconnect = useCallback(() => {
         disconnect()
-        if (terminalRef.current) {
-            terminalRef.current.clear()
-            terminalRef.current.write('\r\nReconnecting...\r\n')
-        }
+        terminalRef.current?.write('\r\n\x1b[2m↻ reconnecting…\x1b[0m\r\n')
         setTimeout(() => {
             connect(
                 (data) => terminalRef.current?.write(data),
-                () => terminalRef.current?.write('\r\n\x1b[31m[Connection closed]\x1b[0m\r\n')
+                () => terminalRef.current?.write('\r\n\x1b[2m[connection dropped]\x1b[0m\r\n')
             )
             terminalRef.current?.focus()
-        }, 500)
+        }, 200)
     }, [connect, disconnect])
 
     useEffect(() => {
@@ -90,8 +101,11 @@ export function ShellTerminal({ image, sessionId }: ShellTerminalProps) {
         terminal.onData((data) => send(data))
         terminal.onResize(({ rows, cols }) => resize(rows, cols))
 
-        // Connect WebSocket — on first data received, send the current terminal
-        // dimensions so the Docker exec shell knows the correct window size.
+        // Connect WebSocket. On every successful open (including
+        // auto-reconnects under the hood) we resend the current
+        // terminal dimensions so the just-attached tmux pane knows
+        // the geometry — without this a reattach lands on the
+        // session's last-known size, not the user's current viewport.
         let sentInitialResize = false
         connect(
             (data) => {
@@ -101,7 +115,7 @@ export function ShellTerminal({ image, sessionId }: ShellTerminalProps) {
                     resize(terminal.rows, terminal.cols)
                 }
             },
-            () => terminal.write('\r\n\x1b[41m[Connection closed]\x1b[0m\r\n')
+            () => terminal.write('\r\n\x1b[2m[connection dropped — attempting to reconnect…]\x1b[0m\r\n')
         )
 
         // Handle container resize
@@ -127,11 +141,25 @@ export function ShellTerminal({ image, sessionId }: ShellTerminalProps) {
         <div className="flex flex-col h-full">
             {/* Connection status bar */}
             <div className="flex items-center gap-2 px-4 py-1 bg-brand-main-900 border-b border-brand-main-700">
-                <div className={`w-2 h-2 rounded-full ${isConnected ? 'bg-green-500' : 'bg-red-500'}`} />
+                <div
+                    className={`w-2 h-2 rounded-full ${
+                        isConnected
+                            ? 'bg-green-500'
+                            : isReconnecting
+                              ? 'bg-yellow-500 animate-pulse'
+                              : 'bg-red-500'
+                    }`}
+                />
                 <span className="text-xs text-white/60">
-                    {isConnected ? 'Connected' : 'Disconnected'}
+                    {isConnected
+                        ? reattached
+                            ? 'Reconnected — resumed previous session'
+                            : 'Connected'
+                        : isReconnecting
+                          ? 'Reconnecting…'
+                          : 'Disconnected'}
                 </span>
-                {!isConnected && (
+                {!isConnected && !isReconnecting && (
                     <button
                         onClick={handleReconnect}
                         className="text-xs text-brand-secondary-400 hover:text-brand-secondary-300 ml-2"

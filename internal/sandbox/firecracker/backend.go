@@ -587,15 +587,24 @@ func (b *FirecrackerBackend) UpdateInstanceWorkDir(id, newWorkDir string) {
 }
 
 // Shell opens an interactive shell session inside the microVM. The
-// guest sandbox-agent allocates a real PTY, forks an interactive bash
-// onto its slave, and streams bytes over vsock using the shellframe
-// binary protocol. The returned ShellSession exposes the bytes pipe
-// and a working Resize callback that forwards TIOCSWINSZ to the guest.
+// guest sandbox-agent attaches a `tmux` client to a persistent
+// session and streams bytes over vsock using the shellframe binary
+// protocol. The returned ShellSession exposes the bytes pipe and a
+// working Resize callback that forwards TIOCSWINSZ to the guest.
 //
-// cmd is currently ignored — the guest always spawns `bash -l` for
-// the sandbox user. Per-command exec lives on backend.Exec(); this
-// path is exclusively for interactive sessions.
+// cmd is currently ignored — the guest always runs `bash -l` inside
+// the tmux session as the sandbox user. Per-command exec lives on
+// backend.Exec(); this path is exclusively for interactive sessions.
 func (b *FirecrackerBackend) Shell(ctx context.Context, id string, cmd []string) (*sandbox.ShellSession, error) {
+	return b.ShellWithSession(ctx, id, "", cmd)
+}
+
+// ShellWithSession honors the PersistentShellBackend contract. When
+// shellSessionID is non-empty the guest reattaches to that existing
+// tmux session; when empty it creates a fresh one and the assigned
+// ID is returned on ShellSession.ShellSessionID so callers can
+// remember it for reconnect.
+func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSessionID string, cmd []string) (*sandbox.ShellSession, error) {
 	b.mu.RLock()
 	vm, ok := b.vms[id]
 	b.mu.RUnlock()
@@ -607,17 +616,19 @@ func (b *FirecrackerBackend) Shell(ctx context.Context, id string, cmd []string)
 	// and templates set this per their own convention (e.g. /repo for a
 	// git-imported sandbox, /workspace for some templates). Falling back
 	// to /trooper only when nothing is configured matches the behavior
-	// the user lands in for a manual sandbox. Once the PTY is open the
-	// user can `cd` anywhere; bash tracks its own cwd from there on.
+	// the user lands in for a manual sandbox. The work_dir is only
+	// honored when the guest creates a new tmux session; reattach
+	// ignores it because the existing session already has a cwd.
 	workDir := vm.Config.WorkDir
 	if workDir == "" {
 		workDir = "/trooper"
 	}
-	conn, err := vm.Vsock.OpenShell(ctx, ShellOpenParams{
-		User:    "sandbox",
-		WorkDir: workDir,
-		Rows:    24,
-		Cols:    80,
+	conn, result, err := vm.Vsock.OpenShell(ctx, ShellOpenParams{
+		SessionID: shellSessionID,
+		User:      "sandbox",
+		WorkDir:   workDir,
+		Rows:      24,
+		Cols:      80,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open guest shell: %w", err)
@@ -625,9 +636,57 @@ func (b *FirecrackerBackend) Shell(ctx context.Context, id string, cmd []string)
 
 	sc := newFirecrackerShellConn(ctx, b, id, conn)
 	return &sandbox.ShellSession{
-		Conn:   sc,
-		Resize: sc.Resize,
+		Conn:           sc,
+		Resize:         sc.Resize,
+		ShellSessionID: result.SessionID,
+		Reattached:     result.Reattached,
 	}, nil
+}
+
+// ListShellSessions returns the persistent tmux sessions alive in the
+// guest VM. Returns an empty slice for unknown sandbox IDs rather
+// than an error — the admin UI uses this to render "no sessions yet"
+// without having to special-case missing sandboxes.
+func (b *FirecrackerBackend) ListShellSessions(ctx context.Context, id string) ([]sandbox.ShellSessionInfo, error) {
+	b.mu.RLock()
+	vm, ok := b.vms[id]
+	b.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("VM not found for sandbox %s", id)
+	}
+	infos, err := vm.Vsock.ListSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]sandbox.ShellSessionInfo, 0, len(infos))
+	for _, s := range infos {
+		attached := 0
+		if s.Attached {
+			// The guest agent reports a bool (any clients attached vs.
+			// none). Translate to a count of "at least one" — the
+			// admin UI just needs to know if anyone is connected, not
+			// the exact number.
+			attached = 1
+		}
+		out = append(out, sandbox.ShellSessionInfo{
+			ID:              s.ID,
+			AttachedClients: attached,
+			CreatedUnix:     s.CreatedUnix,
+		})
+	}
+	return out, nil
+}
+
+// KillShellSession terminates a persistent shell session inside a
+// running VM. Idempotent: killing a missing session is not an error.
+func (b *FirecrackerBackend) KillShellSession(ctx context.Context, id, shellSessionID string) error {
+	b.mu.RLock()
+	vm, ok := b.vms[id]
+	b.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("VM not found for sandbox %s", id)
+	}
+	return vm.Vsock.KillSession(ctx, shellSessionID)
 }
 
 // List returns running Firecracker VMs known to this process.

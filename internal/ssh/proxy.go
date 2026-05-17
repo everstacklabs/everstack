@@ -403,7 +403,11 @@ func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh
 			}
 			shellStarted = true
 
-			sess, err := p.config.SandboxManager.ShellBySandboxID(ctx, sandboxID, []string{"/bin/sh"})
+			// SSH sessions don't carry a known shell session ID — let
+			// the backend create a fresh one. A future revision can
+			// pipe a per-SSH-key session map so reconnects land back
+			// in the same tmux session.
+			sess, err := p.config.SandboxManager.ShellBySandboxID(ctx, sandboxID, []string{"/bin/sh"}, "")
 			if err != nil {
 				logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).Warn("ssh proxy: failed to open shell")
 				if req.WantReply {

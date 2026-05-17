@@ -118,17 +118,61 @@ func DecodeResize(payload []byte) (rows, cols uint16, err error) {
 	return rows, cols, nil
 }
 
-// EncodeExit returns the 4-byte payload for a TypeExit frame.
+// ExitFlagSessionTerminated indicates the underlying tmux session is
+// gone (not just the attach client). When clear, the host knows it
+// can retry-attach to the same session_id; when set, the host should
+// surface "your session ended" and start a new one if the user
+// reconnects. Lives in the low bit of the optional flags byte (byte
+// 4 of an extended TypeExit payload).
+const ExitFlagSessionTerminated byte = 0x01
+
+// EncodeExit returns the 4-byte payload for a TypeExit frame. Kept
+// for callers that don't care about session-terminated semantics
+// (e.g. unit tests, legacy paths). New code should prefer
+// EncodeExitWithFlags so the host can distinguish "client detached"
+// from "session is gone."
 func EncodeExit(code int32) []byte {
 	var buf [4]byte
 	binary.BigEndian.PutUint32(buf[:], uint32(code))
 	return buf[:]
 }
 
-// DecodeExit parses a TypeExit payload.
-func DecodeExit(payload []byte) (int32, error) {
-	if len(payload) != 4 {
-		return 0, fmt.Errorf("shellframe: exit payload len=%d, want 4", len(payload))
+// EncodeExitWithFlags returns a 5-byte payload: 4 bytes of exit code
+// followed by a single flags byte. Wire-compatible with EncodeExit
+// because DecodeExit accepts both lengths — old hosts ignore the
+// flags byte transparently.
+func EncodeExitWithFlags(code int32, sessionTerminated bool) []byte {
+	var flags byte
+	if sessionTerminated {
+		flags |= ExitFlagSessionTerminated
 	}
-	return int32(binary.BigEndian.Uint32(payload)), nil
+	var buf [5]byte
+	binary.BigEndian.PutUint32(buf[0:4], uint32(code))
+	buf[4] = flags
+	return buf[:]
+}
+
+// DecodeExit parses a TypeExit payload. Accepts the legacy 4-byte
+// form (no flags) and the extended 5-byte form (with one flags
+// byte). Anything else is malformed.
+func DecodeExit(payload []byte) (int32, error) {
+	if len(payload) != 4 && len(payload) != 5 {
+		return 0, fmt.Errorf("shellframe: exit payload len=%d, want 4 or 5", len(payload))
+	}
+	return int32(binary.BigEndian.Uint32(payload[0:4])), nil
+}
+
+// DecodeExitWithFlags returns the exit code plus the flags byte.
+// Falls back to flags=0 when given a legacy 4-byte payload so
+// callers can use this everywhere without first checking the length.
+func DecodeExitWithFlags(payload []byte) (int32, byte, error) {
+	if len(payload) != 4 && len(payload) != 5 {
+		return 0, 0, fmt.Errorf("shellframe: exit payload len=%d, want 4 or 5", len(payload))
+	}
+	code := int32(binary.BigEndian.Uint32(payload[0:4]))
+	var flags byte
+	if len(payload) == 5 {
+		flags = payload[4]
+	}
+	return code, flags, nil
 }

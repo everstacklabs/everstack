@@ -65,6 +65,17 @@ service FirecrackerAgent {
   // frames carry only data. Server pipes the bytes into `tar -xzf -` and
   // returns a single response with the tar exit code.
   rpc Restore(stream RestoreChunk) returns (RestoreResponse);
+
+  // ListSessions enumerates persistent shell sessions inside a microVM.
+  // Used by the admin UI to render "sessions for this sandbox" and by
+  // fcagent itself on startup to repopulate its in-memory registry by
+  // walking each known VM.
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+
+  // KillSession terminates a persistent shell session. The underlying
+  // VM and other sessions are unaffected. Idempotent — killing a
+  // non-existent session is not an error.
+  rpc KillSession(KillSessionRequest) returns (Empty);
 }
 
 message Empty {}
@@ -216,6 +227,15 @@ message ShellClientMessage {
 message ShellInit {
   string sandbox_id = 1;
   repeated string command = 2;
+  // SessionID reattaches to an existing persistent shell session.
+  // Empty creates a new session and the server sends the assigned ID
+  // back in the first ShellServerMessage. Clients should remember the
+  // ID across reconnects so a brief network drop or fcagent restart
+  // doesn't lose the user's working shell. An unknown SessionID is a
+  // hard error (returned as ShellExit with session_terminated=true and
+  // an "session_gone" error string) so the host never silently swaps
+  // in a fresh shell when the user thought they were resuming.
+  string session_id = 3;
 }
 
 message ShellStdin {
@@ -233,7 +253,21 @@ message ShellServerMessage {
   oneof msg {
     ShellStdout stdout = 1;
     ShellExit exit = 2;
+    // ShellSession is sent as the first server message on a new
+    // shell stream so the client knows which session_id it landed
+    // on. Empty on reattach (the client already knows). Optional —
+    // older clients that ignore it still work, they just can't
+    // reconnect.
+    ShellSession session = 3;
   }
+}
+
+message ShellSession {
+  // Server-assigned session ID. Stable across attach/detach cycles.
+  string session_id = 1;
+  // True when this stream attached to a pre-existing session (rather
+  // than created a fresh one). Informational only.
+  bool reattached = 2;
 }
 
 message ShellStdout {
@@ -243,6 +277,36 @@ message ShellStdout {
 message ShellExit {
   int32 code = 1;
   string error = 2;
+  // SessionTerminated is true when the underlying persistent session
+  // is gone (e.g. session_kill, shell exited cleanly, VM rebooted).
+  // When false, the client can retry-attach with the same session_id
+  // and land back in the same shell. When true, the client should
+  // surface "your session ended" and start fresh.
+  bool session_terminated = 3;
+}
+
+// --- Session management ---
+
+message ListSessionsRequest {
+  string sandbox_id = 1;
+}
+
+message ListSessionsResponse {
+  repeated SessionInfo sessions = 1;
+}
+
+message SessionInfo {
+  string session_id = 1;
+  // Number of clients currently attached. >1 means multiple browsers
+  // or an SSH client + UI client are sharing the session.
+  uint32 attached_clients = 2;
+  // Session creation time as a Unix timestamp.
+  int64 created_unix = 3;
+}
+
+message KillSessionRequest {
+  string sandbox_id = 1;
+  string session_id = 2;
 }
 
 // --- Snapshot / Restore (streaming) ---

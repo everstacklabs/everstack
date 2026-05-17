@@ -2349,7 +2349,12 @@ func (m *SandboxManager) Stats(ctx context.Context, sessionID string) (*Containe
 }
 
 // Shell opens an interactive shell for the sandbox in the given session.
-func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []string) (*ShellSession, error) {
+// shellSessionID is optional — when set the backend reattaches to that
+// persistent shell session (so a client reconnect resumes the same
+// shell with cwd/jobs/scrollback intact); when empty a new persistent
+// session is created and its ID comes back on the returned
+// ShellSession.ShellSessionID.
+func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []string, shellSessionID string) (*ShellSession, error) {
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
 	m.mu.RUnlock()
@@ -2368,7 +2373,7 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened", nil, nil, "")
 
 	m.TouchActivity(sessionID, "shell_open")
-	sess, err := m.backend.Shell(ctx, inst.ID, cmd)
+	sess, err := m.openShell(ctx, inst.ID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -2382,7 +2387,8 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 }
 
 // ShellBySandboxID opens an interactive shell using the sandbox ID (not session ID).
-func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string, cmd []string) (*ShellSession, error) {
+// shellSessionID is optional — see Shell for semantics.
+func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string, cmd []string, shellSessionID string) (*ShellSession, error) {
 	inst, ok := m.GetBySandboxID(sandboxID)
 	if !ok {
 		return nil, fmt.Errorf("no sandbox with id %s", sandboxID)
@@ -2391,7 +2397,7 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 	m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
 
 	m.TouchActivity(inst.Config.SessionID, "ssh_shell_open")
-	sess, err := m.backend.Shell(ctx, sandboxID, cmd)
+	sess, err := m.openShell(ctx, sandboxID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -2402,6 +2408,40 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 		},
 	}
 	return sess, nil
+}
+
+// openShell routes to the persistent-session path when the backend
+// supports it; falls back to the legacy Shell call otherwise so
+// Docker / Kubernetes backends keep working unchanged.
+func (m *SandboxManager) openShell(ctx context.Context, sandboxID, shellSessionID string, cmd []string) (*ShellSession, error) {
+	if psb, ok := m.backend.(PersistentShellBackend); ok {
+		return psb.ShellWithSession(ctx, sandboxID, shellSessionID, cmd)
+	}
+	if shellSessionID != "" {
+		// Caller asked for reattach but backend doesn't know about
+		// sessions. Bubble up as an error rather than silently
+		// starting a fresh shell — otherwise the user would think
+		// they resumed when they didn't.
+		return nil, fmt.Errorf("backend does not support persistent shell sessions")
+	}
+	return m.backend.Shell(ctx, sandboxID, cmd)
+}
+
+// ListShellSessions returns the persistent shell sessions for a sandbox.
+// Returns an empty slice when the backend doesn't support sessions.
+func (m *SandboxManager) ListShellSessions(ctx context.Context, sandboxID string) ([]ShellSessionInfo, error) {
+	if psb, ok := m.backend.(PersistentShellBackend); ok {
+		return psb.ListShellSessions(ctx, sandboxID)
+	}
+	return []ShellSessionInfo{}, nil
+}
+
+// KillShellSession terminates a persistent shell session.
+func (m *SandboxManager) KillShellSession(ctx context.Context, sandboxID, shellSessionID string) error {
+	if psb, ok := m.backend.(PersistentShellBackend); ok {
+		return psb.KillShellSession(ctx, sandboxID, shellSessionID)
+	}
+	return nil
 }
 
 type activityConn struct {

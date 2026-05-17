@@ -218,7 +218,10 @@ func (s *AgentServer) Logs(req *fcpb.LogsRequest, stream grpc.ServerStreamingSer
 	}
 }
 
-// Shell proxies a bidirectional interactive shell session.
+// Shell proxies a bidirectional interactive shell session. Honors
+// init.SessionId for reattach when the underlying backend implements
+// PersistentShellBackend; falls back to the legacy "new shell each
+// call" behavior for backends that don't.
 func (s *AgentServer) Shell(stream grpc.BidiStreamingServer[fcpb.ShellClientMessage, fcpb.ShellServerMessage]) error {
 	first, err := stream.Recv()
 	if err != nil {
@@ -229,11 +232,41 @@ func (s *AgentServer) Shell(stream grpc.BidiStreamingServer[fcpb.ShellClientMess
 		return fmt.Errorf("shell: first message must be init")
 	}
 
-	sess, err := s.backend.Shell(stream.Context(), init.SandboxId, init.Command)
+	// s.backend is the concrete *FirecrackerBackend, which always
+	// implements PersistentShellBackend — no interface assertion
+	// needed here.
+	sess, err := s.backend.ShellWithSession(stream.Context(), init.SandboxId, init.SessionId, init.Command)
 	if err != nil {
+		// Translate ErrSessionGone into the typed "session_terminated"
+		// exit frame so the gateway can present a clean message to
+		// the user rather than a stack-trace-shaped string.
+		if errors.Is(err, firecracker.ErrSessionGone) {
+			_ = stream.Send(&fcpb.ShellServerMessage{
+				Msg: &fcpb.ShellServerMessage_Exit{Exit: &fcpb.ShellExit{
+					Code:               -1,
+					Error:              "session_gone",
+					SessionTerminated:  true,
+				}},
+			})
+			return nil
+		}
 		return err
 	}
 	defer sess.Conn.Close()
+
+	// Send the session metadata as the first server message so the
+	// gateway / client knows which session_id it landed on. Older
+	// clients ignore unknown oneofs gracefully.
+	if sess.ShellSessionID != "" {
+		if sendErr := stream.Send(&fcpb.ShellServerMessage{
+			Msg: &fcpb.ShellServerMessage_Session{Session: &fcpb.ShellSession{
+				SessionId:  sess.ShellSessionID,
+				Reattached: sess.Reattached,
+			}},
+		}); sendErr != nil {
+			return fmt.Errorf("shell: send session metadata: %w", sendErr)
+		}
+	}
 
 	// server → client: forward stdout bytes
 	errCh := make(chan error, 2)
@@ -306,6 +339,37 @@ func (s *AgentServer) Shell(stream grpc.BidiStreamingServer[fcpb.ShellClientMess
 	return stream.Send(&fcpb.ShellServerMessage{
 		Msg: &fcpb.ShellServerMessage_Exit{Exit: &fcpb.ShellExit{Code: 0}},
 	})
+}
+
+// ListSessions enumerates persistent shell sessions inside a sandbox.
+func (s *AgentServer) ListSessions(ctx context.Context, req *fcpb.ListSessionsRequest) (*fcpb.ListSessionsResponse, error) {
+	if req == nil {
+		return nil, fmt.Errorf("list_sessions: request is nil")
+	}
+	infos, err := s.backend.ListShellSessions(ctx, req.SandboxId)
+	if err != nil {
+		return nil, err
+	}
+	out := &fcpb.ListSessionsResponse{Sessions: make([]*fcpb.SessionInfo, 0, len(infos))}
+	for _, i := range infos {
+		out.Sessions = append(out.Sessions, &fcpb.SessionInfo{
+			SessionId:       i.ID,
+			AttachedClients: uint32(i.AttachedClients),
+			CreatedUnix:     i.CreatedUnix,
+		})
+	}
+	return out, nil
+}
+
+// KillSession terminates a persistent shell session.
+func (s *AgentServer) KillSession(ctx context.Context, req *fcpb.KillSessionRequest) (*fcpb.Empty, error) {
+	if req == nil {
+		return nil, fmt.Errorf("kill_session: request is nil")
+	}
+	if err := s.backend.KillShellSession(ctx, req.SandboxId, req.SessionId); err != nil {
+		return nil, err
+	}
+	return &fcpb.Empty{}, nil
 }
 
 // --- Snapshot / Restore (streaming) ---

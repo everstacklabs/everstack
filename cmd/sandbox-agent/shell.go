@@ -20,13 +20,19 @@ import (
 // for method "shell_open". After the JSON response is written back the
 // connection switches to the binary frame protocol.
 type shellOpenParams struct {
+	// SessionID, if set, reattaches to an existing tmux session. If
+	// empty the agent creates a new session and returns its ID in the
+	// shell_open response — clients should remember that ID and pass
+	// it back on reconnect.
+	SessionID string `json:"session_id"`
 	// Login user. Empty / "sandbox" → spawn through `sudo -H -u sandbox`
 	// so the user lands in a normal interactive shell with their own
 	// $HOME, PATH, etc. Empty → root (only used as the legacy fallback
 	// for rootfs builds before the sandbox user existed).
 	User string `json:"user"`
 	// Working directory for the spawned shell. Falls back to $HOME / "/"
-	// inside the guest if empty or unusable.
+	// inside the guest if empty or unusable. Only honored on session
+	// creation (no-op on reattach — tmux already has a working dir).
 	WorkDir string `json:"work_dir"`
 	// Initial PTY size. Host will send a TypeResize frame on every
 	// xterm.js resize event, but we set the initial size up-front so the
@@ -34,21 +40,44 @@ type shellOpenParams struct {
 	Rows uint16 `json:"rows"`
 	Cols uint16 `json:"cols"`
 	// Extra env vars. Merged on top of the inherited environment.
+	// Only applied on session creation.
 	Env map[string]string `json:"env"`
 	// Shell binary. Defaults to /bin/bash (login shell). Override is here
 	// for future flexibility; the host doesn't currently set it.
 	Shell string `json:"shell"`
 }
 
+// shellOpenResponse is returned in the JSON-RPC envelope after a
+// successful shell_open. The host stores SessionID so it can pass it
+// back on reconnect.
+type shellOpenResponse struct {
+	SessionID string `json:"session_id"`
+	// Reattached is true when the host requested a known session_id
+	// and we attached to an existing one. False when we created a new
+	// session. Mostly useful for telemetry / UI banners.
+	Reattached bool `json:"reattached"`
+}
+
+// shellOpenErrSessionGone is the canonical error string the host
+// matches against to surface "your session is gone, please start a
+// new one" cleanly. Keep this in sync with the constant of the same
+// name on the host side.
+const shellOpenErrSessionGone = "session_gone"
+
 // handleShellOpen takes over the vsock conn after the initial JSON
-// handshake. It spawns an interactive shell attached to a PTY, then
-// pumps:
+// handshake. It resolves (or creates) the target tmux session, then
+// pumps a `tmux attach` client's stdio between the host's vsock conn
+// and the session's PTY:
 //
-//	conn → frame decode → PTY master (stdin)
-//	PTY master → frame encode → conn (stdout)
+//	conn → frame decode → tmux attach stdin (== session stdin)
+//	tmux attach stdout (== session output) → frame encode → conn
 //
-// On shell exit, sends one TypeExit frame and returns. The conn is
-// closed by the outer handleConnection's defer.
+// When the host closes the conn, only the `tmux attach` client is
+// killed via SIGHUP — the underlying tmux session keeps running so a
+// future shell_open with the same session_id can reattach to the
+// same shell with its history, cwd, jobs, and foreground TUI intact.
+// This is the central guarantee that distinguishes today's
+// disconnect-equals-shell-death behavior from the persistent model.
 //
 // Concurrency: the write side is serialized via a mutex so the stdout
 // pump and the (unused but possible) post-exit drain can't interleave
@@ -62,37 +91,55 @@ func handleShellOpen(conn net.Conn, postInit io.Reader, encoder *json.Encoder, r
 		}
 	}
 
-	shellCmd, err := buildShellCommand(params)
+	if err := ensureSocketDir(); err != nil {
+		_ = encoder.Encode(rpcResponse{Error: "ensure socket dir: " + err.Error()})
+		return
+	}
+
+	resolved, err := resolveOrCreateSession(params)
 	if err != nil {
 		_ = encoder.Encode(rpcResponse{Error: err.Error()})
 		return
 	}
 
-	ptmx, err := pty.StartWithSize(shellCmd, &pty.Winsize{
+	attachCmd, err := buildTmuxAttachCommand(resolved.SessionID)
+	if err != nil {
+		_ = encoder.Encode(rpcResponse{Error: err.Error()})
+		return
+	}
+
+	ptmx, err := pty.StartWithSize(attachCmd, &pty.Winsize{
 		Rows: nonZeroOrDefault(params.Rows, 24),
 		Cols: nonZeroOrDefault(params.Cols, 80),
 	})
 	if err != nil {
-		_ = encoder.Encode(rpcResponse{Error: "pty start: " + err.Error()})
+		_ = encoder.Encode(rpcResponse{Error: "pty start (tmux attach): " + err.Error()})
 		return
 	}
 	defer func() { _ = ptmx.Close() }()
 
-	// Send the JSON "ok" response. From this point on the conn carries
-	// shellframe binary frames in both directions. Any bytes the host
-	// queued after its shell_open request are still in postInit (the
-	// json.Decoder's leftover buffer) — read frames from postInit, not
-	// directly from conn, so we don't lose them.
-	if err := encoder.Encode(rpcResponse{Result: "ok"}); err != nil {
+	// Send the JSON response with session metadata. From this point
+	// on the conn carries shellframe binary frames in both directions.
+	// Any bytes the host queued after its shell_open request are
+	// still in postInit (the json.Decoder's leftover buffer) — read
+	// frames from postInit, not directly from conn, so we don't lose
+	// them.
+	if err := encoder.Encode(rpcResponse{Result: shellOpenResponse{
+		SessionID:  resolved.SessionID,
+		Reattached: resolved.Reattached,
+	}}); err != nil {
 		return
 	}
 
-	// Wait-for-exit channel. The reaper goroutine reports the exit code
-	// once Wait() returns. We send the TypeExit frame from the main
-	// goroutine so its write doesn't race with the stdout pump.
+	// Wait-for-exit channel. The reaper goroutine reports the attach
+	// client's exit code once Wait() returns. Note that the tmux
+	// attach client exiting does NOT mean the session terminated —
+	// it just means this particular attachment ended (detach,
+	// SIGHUP, or session_kill). The session itself may or may not
+	// still exist; we re-check via sessionExists below.
 	exitCh := make(chan int32, 1)
 	go func() {
-		err := shellCmd.Wait()
+		err := attachCmd.Wait()
 		var code int32
 		if err != nil {
 			if ee, ok := err.(*exec.ExitError); ok {
@@ -115,8 +162,8 @@ func handleShellOpen(conn net.Conn, postInit io.Reader, encoder *json.Encoder, r
 	}
 
 	// Pump PTY master → conn as TypeStdout frames. Exits cleanly on
-	// ptmx EOF (which happens when the shell exits and the kernel
-	// closes the master).
+	// ptmx EOF (which happens when the tmux attach client exits and
+	// the kernel closes the master).
 	pumpDone := make(chan struct{})
 	go func() {
 		defer close(pumpDone)
@@ -139,16 +186,16 @@ func handleShellOpen(conn net.Conn, postInit io.Reader, encoder *json.Encoder, r
 	// already a MultiReader(decoder.Buffered(), conn), and the
 	// json.Decoder leftover bytes are typically a few stray whitespace
 	// chars that we need to drain before the first real frame.
-	readErr := pumpInputFrames(postInit, ptmx, shellCmd.Process)
+	readErr := pumpInputFrames(postInit, ptmx, attachCmd.Process)
 
 	// At this point either the host closed (readErr != nil), or the
-	// shell exited (pumpDone closed because PTY hit EOF). Make sure
-	// the child is reaped — sending SIGHUP unsticks shells stuck on a
-	// blocked syscall (e.g. waiting on a half-broken TCP conn from a
-	// failed curl). Then wait for the exit code and emit one TypeExit
-	// frame so the host can show "[exit 0]" in xterm.
-	if shellCmd.Process != nil {
-		_ = shellCmd.Process.Signal(syscall.SIGHUP)
+	// attach client exited (pumpDone closed because PTY hit EOF).
+	// SIGHUP the attach client to ensure it tears down — the tmux
+	// session itself is unaffected and remains running for future
+	// reattach. The host can call session_kill explicitly if it wants
+	// the session gone.
+	if attachCmd.Process != nil {
+		_ = attachCmd.Process.Signal(syscall.SIGHUP)
 	}
 	<-pumpDone
 
@@ -157,14 +204,86 @@ func handleShellOpen(conn net.Conn, postInit io.Reader, encoder *json.Encoder, r
 	case code = <-exitCh:
 	default:
 		// Reaper hasn't fired yet — wait briefly, but don't hang the
-		// vsock conn forever if the shell is genuinely wedged.
+		// vsock conn forever if the attach is genuinely wedged.
 		code = <-exitCh
 	}
-	_ = writeFrame(shellframe.TypeExit, shellframe.EncodeExit(code))
+
+	// Distinguish "client detached" from "session terminated" so the
+	// host can decide whether to retry-attach or surface a fresh
+	// shell prompt. The session_terminated flag piggybacks on the
+	// existing TypeExit frame via the shellframe encoding.
+	terminated := !sessionExists(resolved.SessionID)
+	_ = writeFrame(shellframe.TypeExit, shellframe.EncodeExitWithFlags(code, terminated))
 
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		fmt.Fprintf(os.Stderr, "sandbox-agent: shell read pump: %v\n", readErr)
 	}
+}
+
+// resolvedSession is the outcome of resolveOrCreateSession.
+type resolvedSession struct {
+	SessionID  string
+	Reattached bool
+}
+
+// resolveOrCreateSession honors an explicit session_id when provided
+// and exists; falls through to creation otherwise. A non-empty
+// session_id that doesn't exist is a hard error — we do NOT silently
+// create a different session under the host's nose, because the host
+// would then think it had reattached to the user's old workspace
+// when in fact it was a fresh shell. The host surface uses this to
+// show "your session is gone" before deciding to start anew.
+func resolveOrCreateSession(p shellOpenParams) (resolvedSession, error) {
+	if p.SessionID != "" {
+		if sessionExists(p.SessionID) {
+			return resolvedSession{SessionID: p.SessionID, Reattached: true}, nil
+		}
+		return resolvedSession{}, errors.New(shellOpenErrSessionGone)
+	}
+
+	resp, err := sessionCreate(sessionCreateParams{
+		WorkDir: p.WorkDir,
+		Rows:    p.Rows,
+		Cols:    p.Cols,
+		Env:     p.Env,
+		Shell:   p.Shell,
+	})
+	if err != nil {
+		return resolvedSession{}, fmt.Errorf("create session: %w", err)
+	}
+	return resolvedSession{SessionID: resp.SessionID, Reattached: false}, nil
+}
+
+// buildTmuxAttachCommand returns a `tmux attach -t <id>` command
+// running as the sandbox user, mirroring the privilege model used by
+// the rest of the session manager. The attach client gets a fresh
+// PTY (allocated by pty.StartWithSize) and inherits terminal
+// capabilities from the env we set explicitly.
+func buildTmuxAttachCommand(sessionID string) (*exec.Cmd, error) {
+	tmuxArgs := []string{"-S", tmuxSocketPath, "attach-session", "-t", sessionID}
+
+	var cmd *exec.Cmd
+	if _, err := exec.LookPath("sudo"); err == nil {
+		sudoArgs := append([]string{"-H", "-u", sessionUser, "--", "tmux"}, tmuxArgs...)
+		cmd = exec.Command("sudo", sudoArgs...)
+	} else {
+		cmd = exec.Command("tmux", tmuxArgs...)
+	}
+
+	cmd.Env = append(os.Environ(),
+		// TERM=xterm-256color is what every modern terminal expects;
+		// without it tools like less and vim fall back to dumb mode and
+		// look broken.
+		"TERM=xterm-256color",
+		"COLORTERM=truecolor",
+	)
+
+	// Run the child in a new session so SIGHUP from us only affects the
+	// tmux attach client process group, not the whole sandbox-agent.
+	// The tmux server keeps running because it's daemonized and not
+	// part of this process group at all.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd, nil
 }
 
 // pumpInputFrames is the conn → PTY direction. Returns nil when the
@@ -186,9 +305,9 @@ func pumpInputFrames(r io.Reader, ptmx *os.File, proc *os.Process) error {
 				return err
 			}
 			// TIOCSWINSZ on the master delivers SIGWINCH to the
-			// foreground process group inside the PTY — the shell and
-			// any TUI redraw automatically. Ignoring the error matches
-			// what xterm does locally; the resize is best-effort.
+			// tmux attach client, which forwards the resize to the
+			// session. With aggressive-resize on, the underlying
+			// pane snaps to the new size immediately.
 			_ = pty.Setsize(ptmx, &pty.Winsize{Rows: rows, Cols: cols})
 		case shellframe.TypeStdout, shellframe.TypeExit:
 			// These are host-receive-only types. A misbehaving peer
@@ -201,60 +320,6 @@ func pumpInputFrames(r io.Reader, ptmx *os.File, proc *os.Process) error {
 		}
 		_ = proc // referenced for clarity; signal handling happens via the wait goroutine
 	}
-}
-
-// buildShellCommand assembles the *exec.Cmd we'll attach to the PTY.
-// The choice of `sudo -H -u sandbox -- bash -l` over a direct `bash -l`
-// matters: it gives the user their own $HOME, runs profile/bashrc, and
-// keeps interactive features (history, completion) working out of the
-// box. The legacy fallback for older rootfs builds (no sandbox user,
-// no sudo) just spawns the shell directly.
-func buildShellCommand(p shellOpenParams) (*exec.Cmd, error) {
-	shellBin := p.Shell
-	if shellBin == "" {
-		shellBin = "/bin/bash"
-	}
-	if _, err := os.Stat(shellBin); err != nil {
-		// Defensive: an image where /bin/bash is missing is unusual,
-		// but /bin/sh always exists.
-		shellBin = "/bin/sh"
-	}
-
-	user := p.User
-	if user == "" {
-		user = "sandbox"
-	}
-
-	var cmd *exec.Cmd
-	if _, err := exec.LookPath("sudo"); err == nil && user != "root" {
-		cmd = exec.Command("sudo", "-H", "-u", user, "--", shellBin, "-l")
-	} else {
-		cmd = exec.Command(shellBin, "-l")
-	}
-
-	if p.WorkDir != "" {
-		// Validate the dir up-front: an invalid cwd is the most common
-		// shell_open failure and the user can't see /var/log/messages.
-		if info, err := os.Stat(p.WorkDir); err == nil && info.IsDir() {
-			cmd.Dir = p.WorkDir
-		}
-	}
-
-	cmd.Env = append(os.Environ(),
-		// TERM=xterm-256color is what every modern terminal expects;
-		// without it tools like less and vim fall back to dumb mode and
-		// look broken.
-		"TERM=xterm-256color",
-		"COLORTERM=truecolor",
-	)
-	for k, v := range p.Env {
-		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
-	}
-
-	// Run the child in a new session so SIGHUP from us only affects the
-	// shell process group, not the whole sandbox-agent.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return cmd, nil
 }
 
 func nonZeroOrDefault(v, def uint16) uint16 {

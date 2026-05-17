@@ -194,26 +194,69 @@ func (c *VsockClient) ReadFile(ctx context.Context, path string) ([]byte, error)
 // kept in sync by hand because the guest agent and the host live in
 // the same module but talk JSON-RPC over vsock (no shared schema).
 type ShellOpenParams struct {
-	User    string            `json:"user,omitempty"`
-	WorkDir string            `json:"work_dir,omitempty"`
-	Rows    uint16            `json:"rows,omitempty"`
-	Cols    uint16            `json:"cols,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	Shell   string            `json:"shell,omitempty"`
+	// SessionID, if set, reattaches to an existing tmux session in
+	// the guest. Empty creates a new session and the guest returns
+	// its ID in ShellOpenResult.
+	SessionID string            `json:"session_id,omitempty"`
+	User      string            `json:"user,omitempty"`
+	WorkDir   string            `json:"work_dir,omitempty"`
+	Rows      uint16            `json:"rows,omitempty"`
+	Cols      uint16            `json:"cols,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	Shell     string            `json:"shell,omitempty"`
+}
+
+// ShellOpenResult is what the guest returns in the JSON-RPC handshake
+// response before the conn switches to binary frames.
+type ShellOpenResult struct {
+	SessionID  string `json:"session_id"`
+	Reattached bool   `json:"reattached"`
+}
+
+// ErrSessionGone is returned by OpenShell when the host requested a
+// specific session_id that doesn't exist in the guest. Callers
+// surface this as "your session ended, start a new one" — the
+// alternative (silently creating a fresh session) is worse because
+// the user would think they're resuming when they're not.
+var ErrSessionGone = fmt.Errorf("shell session is gone")
+
+// SessionInfo mirrors the guest agent's response struct for
+// session_list. Used by the host to repopulate its in-memory session
+// registry on fcagent restart and to render the admin UI's session
+// list per sandbox.
+type SessionInfo struct {
+	ID          string `json:"id"`
+	Attached    bool   `json:"attached"`
+	CreatedUnix int64  `json:"created_unix"`
+}
+
+// SessionListResponse is the guest agent's response to session_list.
+type SessionListResponse struct {
+	Sessions []SessionInfo `json:"sessions"`
+}
+
+// SessionKillCommand is the host's request to terminate a session.
+type SessionKillCommand struct {
+	SessionID string `json:"session_id"`
 }
 
 // OpenShell starts a PTY-backed interactive shell in the guest and
-// returns the raw vsock conn. After the JSON-RPC init handshake the
-// conn carries shellframe binary frames in both directions — callers
-// should construct a firecrackerShellConn around it rather than read
-// from it directly.
+// returns the raw vsock conn plus session metadata. After the
+// JSON-RPC init handshake the conn carries shellframe binary frames
+// in both directions — callers should construct a firecrackerShellConn
+// around it rather than read from it directly.
 //
-// The returned conn is owned by the caller. Closing it tears the
-// session down on both sides.
-func (c *VsockClient) OpenShell(ctx context.Context, params ShellOpenParams) (net.Conn, error) {
+// The returned conn is owned by the caller. Closing it detaches this
+// client from the underlying tmux session but the session itself
+// keeps running; tear down explicitly via KillSession when truly done.
+//
+// When params.SessionID is set but the session doesn't exist on the
+// guest, OpenShell returns ErrSessionGone so the caller can surface
+// "your session ended" instead of silently starting a fresh shell.
+func (c *VsockClient) OpenShell(ctx context.Context, params ShellOpenParams) (net.Conn, ShellOpenResult, error) {
 	conn, err := c.connect(5 * time.Second)
 	if err != nil {
-		return nil, fmt.Errorf("vsock connect: %w", err)
+		return nil, ShellOpenResult{}, fmt.Errorf("vsock connect: %w", err)
 	}
 
 	// The init exchange uses the same JSON-RPC envelope as every other
@@ -229,18 +272,38 @@ func (c *VsockClient) OpenShell(ctx context.Context, params ShellOpenParams) (ne
 	enc := json.NewEncoder(conn)
 	if err := enc.Encode(rpcRequest{Method: "shell_open", Params: params}); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("vsock shell_open send: %w", err)
+		return nil, ShellOpenResult{}, fmt.Errorf("vsock shell_open send: %w", err)
 	}
 	dec := json.NewDecoder(conn)
 	var resp rpcResponse
 	if err := dec.Decode(&resp); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("vsock shell_open recv: %w", err)
+		return nil, ShellOpenResult{}, fmt.Errorf("vsock shell_open recv: %w", err)
 	}
 	if resp.Error != "" {
 		conn.Close()
-		return nil, fmt.Errorf("guest shell_open: %s", resp.Error)
+		// The guest emits the exact string "session_gone" when a
+		// requested session_id isn't found. Translate to a typed error
+		// here so callers don't have to string-match on the wire form.
+		if resp.Error == "session_gone" {
+			return nil, ShellOpenResult{}, ErrSessionGone
+		}
+		return nil, ShellOpenResult{}, fmt.Errorf("guest shell_open: %s", resp.Error)
 	}
+
+	// Decode the structured response. The guest now returns a
+	// {session_id, reattached} object; older guests that pre-date the
+	// session manager returned the plain string "ok" — handle both
+	// shapes so a host upgrade ahead of the rootfs upgrade doesn't
+	// brick every existing sandbox.
+	var result ShellOpenResult
+	if resp.Result != nil {
+		raw, mErr := json.Marshal(resp.Result)
+		if mErr == nil {
+			_ = json.Unmarshal(raw, &result)
+		}
+	}
+
 	// Clear the deadline before handing the conn back — interactive
 	// shells legitimately sit idle for minutes, and the read pump must
 	// not get aborted by the handshake deadline.
@@ -253,7 +316,31 @@ func (c *VsockClient) OpenShell(ctx context.Context, params ShellOpenParams) (ne
 	if buffered := dec.Buffered(); buffered != nil {
 		drainJSONTrailer(buffered)
 	}
-	return conn, nil
+	return conn, result, nil
+}
+
+// ListSessions returns the persistent shell sessions alive inside the
+// guest VM. fcagent calls this on startup to repopulate its session
+// registry by walking each known VM.
+func (c *VsockClient) ListSessions(ctx context.Context) ([]SessionInfo, error) {
+	raw, err := c.call(ctx, "session_list", struct{}{})
+	if err != nil {
+		return nil, err
+	}
+	var resp SessionListResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, fmt.Errorf("decode session_list: %w", err)
+	}
+	return resp.Sessions, nil
+}
+
+// KillSession terminates a persistent shell session inside the guest.
+// Idempotent — killing a missing session is treated as success.
+func (c *VsockClient) KillSession(ctx context.Context, sessionID string) error {
+	if _, err := c.call(ctx, "session_kill", SessionKillCommand{SessionID: sessionID}); err != nil {
+		return err
+	}
+	return nil
 }
 
 // drainJSONTrailer reads from r until it hits non-whitespace or EOF.

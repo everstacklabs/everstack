@@ -22,6 +22,28 @@ type shellMessage struct {
 	Cols uint16 `json:"cols"` // for resize
 }
 
+// shellServerEvent is the JSON envelope for control messages from the
+// server to the client. Data frames stay binary as before; control
+// frames are sent as text so the client can JSON-parse them and
+// distinguish them cheaply. The client always tries to parse text
+// frames as a shellServerEvent and renders the bytes to xterm only
+// when the parse fails (matching the existing best-effort path on the
+// client→server direction).
+type shellServerEvent struct {
+	Type string `json:"type"` // "session", "session_gone"
+	// SessionID is the persistent shell session ID assigned/resumed
+	// by the backend. The client stores this in sessionStorage so a
+	// reconnect can pass it back via the shell_session query param.
+	SessionID string `json:"session_id,omitempty"`
+	// Reattached is true when this stream resumed an existing tmux
+	// session rather than creating a new one. The UI shows a
+	// "reconnected" banner in this case.
+	Reattached bool `json:"reattached,omitempty"`
+	// Message is a human-readable detail for terminal-style events
+	// (e.g. "session ended"). Optional.
+	Message string `json:"message,omitempty"`
+}
+
 // HandleSandboxShell upgrades the HTTP connection to a WebSocket and opens an
 // interactive shell in the sandbox for the given session.
 func (s *Server) HandleSandboxShell(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +91,16 @@ func (s *Server) HandleSandboxShell(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.openShellWebSocket(w, r, sessionID)
+}
+
+// shellSessionFromRequest reads the optional persistent shell session
+// ID from the request. We prefer the query string (`?shell_session=…`)
+// because xterm.js / browser WebSocket clients can't set custom
+// headers on the initial upgrade. Empty return means "create a new
+// session" — the backend assigns one and the server emits it back
+// to the client in the first text frame.
+func shellSessionFromRequest(r *http.Request) string {
+	return r.URL.Query().Get("shell_session")
 }
 
 // HandleSandboxShellByIDOrName upgrades the HTTP connection to a WebSocket and
@@ -133,13 +165,41 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Open a shell session in the sandbox
-	shell, err := s.sandboxMgr.Shell(ctx, sessionID, []string{"/bin/sh"})
+	// Open a shell session in the sandbox. The optional
+	// ?shell_session=<id> query param reattaches to a previously
+	// returned persistent session; empty creates a new one and the
+	// assigned ID flows back to the client in the first text frame
+	// so it can store it for reconnect.
+	requestedShellSession := shellSessionFromRequest(r)
+	shell, err := s.sandboxMgr.Shell(ctx, sessionID, []string{"/bin/sh"}, requestedShellSession)
 	if err != nil {
+		// A specific "session_gone" surface lets the client decide
+		// whether to surface "your shell ended" to the user or
+		// transparently retry without the session_id. The error
+		// string from the manager bubbles up the typed marker.
+		if strings.Contains(err.Error(), "session_gone") || strings.Contains(err.Error(), "session is gone") {
+			_ = writeShellEvent(ctx, conn, shellServerEvent{
+				Type:    "session_gone",
+				Message: "your shell session ended; start a new one",
+			})
+			conn.Close(websocket.StatusGoingAway, "shell session is gone")
+			return
+		}
 		conn.Close(websocket.StatusInternalError, "failed to open shell: "+err.Error())
 		return
 	}
 	defer shell.Conn.Close()
+
+	// Tell the client which persistent session it's on, even if we
+	// just created one. The client persists this in sessionStorage so
+	// it can pass it back as ?shell_session=… on reconnect.
+	if shell.ShellSessionID != "" {
+		_ = writeShellEvent(ctx, conn, shellServerEvent{
+			Type:       "session",
+			SessionID:  shell.ShellSessionID,
+			Reattached: shell.Reattached,
+		})
+	}
 
 	shellDone := make(chan struct{})
 
@@ -199,4 +259,15 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 			}
 		}
 	}
+}
+
+// writeShellEvent sends a control event as a JSON text frame. The
+// client distinguishes these from data frames by frame type (text vs.
+// binary) — data flows always use MessageBinary.
+func writeShellEvent(ctx context.Context, conn *websocket.Conn, ev shellServerEvent) error {
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	return conn.Write(ctx, websocket.MessageText, payload)
 }

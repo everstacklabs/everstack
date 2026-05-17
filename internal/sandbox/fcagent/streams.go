@@ -71,14 +71,41 @@ type shellConn struct {
 	readMu  sync.Mutex
 	readBuf []byte
 	readErr error
+	// queued holds a server message that the caller read off the stream
+	// before handing the conn to us (used to capture the leading
+	// ShellSession metadata frame without losing the next stdout
+	// frame). The Read loop drains this before calling Recv again.
+	queued *fcpb.ShellServerMessage
 
-	writeMu  sync.Mutex
-	closed   bool
-	exitCode int32
+	writeMu     sync.Mutex
+	closed      bool
+	exitCode    int32
+	terminated  bool
 }
 
 func newShellConn(stream grpc.BidiStreamingClient[fcpb.ShellClientMessage, fcpb.ShellServerMessage], cancel context.CancelFunc) *shellConn {
 	return &shellConn{stream: stream, cancel: cancel}
+}
+
+// queueServerMessage stashes a single already-Recv'd message so the
+// Read loop hands it back next. Used by the backend's session-id
+// capture path: it reads the first frame to look for ShellSession,
+// and any non-ShellSession first frame (e.g. an eager Stdout) goes
+// here so we don't drop it.
+func (c *shellConn) queueServerMessage(msg *fcpb.ShellServerMessage) {
+	c.readMu.Lock()
+	c.queued = msg
+	c.readMu.Unlock()
+}
+
+// SessionTerminated reports whether the most recent exit indicated
+// the underlying persistent session is gone. Callers (gateway) use
+// this to decide whether to surface "session ended" vs. silently
+// reconnect on the next user keystroke.
+func (c *shellConn) SessionTerminated() bool {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+	return c.terminated
 }
 
 func (c *shellConn) Read(p []byte) (int, error) {
@@ -89,22 +116,34 @@ func (c *shellConn) Read(p []byte) (int, error) {
 		if c.readErr != nil {
 			return 0, c.readErr
 		}
-		msg, err := c.stream.Recv()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				c.readErr = io.EOF
-				return 0, io.EOF
+		var msg *fcpb.ShellServerMessage
+		if c.queued != nil {
+			msg = c.queued
+			c.queued = nil
+		} else {
+			var err error
+			msg, err = c.stream.Recv()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					c.readErr = io.EOF
+					return 0, io.EOF
+				}
+				c.readErr = err
+				return 0, err
 			}
-			c.readErr = err
-			return 0, err
 		}
 		switch m := msg.Msg.(type) {
 		case *fcpb.ShellServerMessage_Stdout:
 			c.readBuf = m.Stdout.Data
 		case *fcpb.ShellServerMessage_Exit:
 			c.exitCode = m.Exit.Code
+			c.terminated = m.Exit.SessionTerminated
 			c.readErr = io.EOF
 			return 0, io.EOF
+		case *fcpb.ShellServerMessage_Session:
+			// Late ShellSession frames (e.g. from a server that
+			// re-emits on reattach) are informational and shouldn't
+			// surface to the byte reader. Drop and keep looping.
 		}
 	}
 

@@ -214,6 +214,19 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 			workDir:    s.WorkDir,
 		}
 
+		// Re-claim the VM's /30 subnet in the allocator so a future
+		// AllocateSubnet on this host doesn't hand the same slot to a
+		// new VM. The iptables rules + TAP device survived the agent
+		// restart unmodified, so the slot really is still in use.
+		if s.Network != nil && s.Network.HostIP != "" {
+			if n, parseErr := subnetFromHostIP(s.Network.HostIP); parseErr == nil {
+				if reserveErr := ReserveSubnet(n); reserveErr != nil {
+					logger.WithFields("sandbox_id", id, "subnet", n, "error", reserveErr.Error()).
+						Warn("firecracker_recover: subnet already claimed during recovery — collision risk")
+				}
+			}
+		}
+
 		// Whitelist-mode VMs depend on a per-VM DNS proxy listening on
 		// the TAP's host IP. The iptables rules survived the restart
 		// (they're host-kernel state) and still direct DNS at hostIP:53
@@ -233,14 +246,28 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 		b.vms[id] = vm
 		b.mu.Unlock()
 
+		// Probe the guest for its live tmux sessions and record the
+		// count. The sessions themselves survived the agent restart
+		// (they live inside the VM, not in this process); this just
+		// confirms the host can talk to them. Best-effort — a probe
+		// failure means the host can still create new sessions, just
+		// without the "you have N pre-existing sessions" UX hint.
+		probeCtx, probeCancel := context.WithTimeout(ctx, 3*time.Second)
+		sessions, sErr := vsockClient.ListSessions(probeCtx)
+		probeCancel()
+
 		// Surface the recovery in the per-VM log so operators viewing
 		// the sandbox can see when the agent reattached.
+		recoveryLine := "agent restarted; sandbox state recovered from disk"
+		if sErr == nil && len(sessions) > 0 {
+			recoveryLine = fmt.Sprintf("agent restarted; %d persistent shell session(s) preserved", len(sessions))
+		}
 		b.getOrCreateLogs(id).Append(logbuffer.Entry{
 			Timestamp: time.Now(),
 			Stream:    "system",
-			Line:      "agent restarted; sandbox state recovered from disk",
+			Line:      recoveryLine,
 		})
-		logger.WithFields("sandbox_id", id, "pid", s.PID).
+		logger.WithFields("sandbox_id", id, "pid", s.PID, "shell_sessions", len(sessions)).
 			Info("firecracker_recover: VM rehydrated")
 		recovered++
 	}

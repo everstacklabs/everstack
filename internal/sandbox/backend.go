@@ -227,6 +227,48 @@ type ContainerStats struct {
 type ShellSession struct {
 	Conn   io.ReadWriteCloser
 	Resize func(rows, cols uint16) error
+	// ShellSessionID is the backend-assigned persistent shell session
+	// identifier. The firecracker backend returns this so callers can
+	// reattach to the same tmux session across reconnects. Backends
+	// that don't support persistence (Docker, Kubernetes today) leave
+	// it empty.
+	ShellSessionID string
+	// Reattached is true when this ShellSession resumed a pre-existing
+	// persistent session rather than creating a new one. Informational
+	// — used by the gateway to set a "reconnected" banner on the
+	// client UI.
+	Reattached bool
+}
+
+// PersistentShellBackend is implemented by backends that support
+// reattachment to a long-running shell session inside the sandbox.
+// The manager checks for this interface and routes session-aware
+// Shell calls to it when present; backends without persistence keep
+// the old "new shell every time" behavior unchanged.
+type PersistentShellBackend interface {
+	// ShellWithSession opens an interactive shell, optionally
+	// reattaching to the given shell session ID. Empty shellSessionID
+	// creates a fresh session and the assigned ID comes back on
+	// ShellSession.ShellSessionID. A non-empty ID that doesn't exist
+	// is a hard error — backends MUST NOT silently create a new
+	// session under the caller's nose, because callers will think
+	// they reattached when they didn't.
+	ShellWithSession(ctx context.Context, id, shellSessionID string, cmd []string) (*ShellSession, error)
+	// ListShellSessions enumerates persistent shell sessions alive
+	// inside the sandbox. Used by the admin UI's session listing and
+	// by background cleanup of idle sessions.
+	ListShellSessions(ctx context.Context, id string) ([]ShellSessionInfo, error)
+	// KillShellSession terminates a specific persistent session.
+	// Idempotent — killing a missing session is not an error.
+	KillShellSession(ctx context.Context, id, shellSessionID string) error
+}
+
+// ShellSessionInfo describes one persistent shell session as
+// reported by a PersistentShellBackend.
+type ShellSessionInfo struct {
+	ID              string
+	AttachedClients int
+	CreatedUnix     int64
 }
 
 // FileInfo describes a file or directory inside a sandbox.

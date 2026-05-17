@@ -1073,59 +1073,181 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
 
 // ─── WebSocket Hook ─────────────────────────────────────────────────
 
+// Server-control envelope sent as MessageText frames. Anything else
+// (binary frames or non-JSON text) is shell stdout passed through to
+// xterm verbatim.
+type ShellServerEvent = {
+  type: 'session' | 'session_gone'
+  session_id?: string
+  reattached?: boolean
+  message?: string
+}
+
+// Storage key for the persistent shell session ID. Per-sandbox so two
+// tabs on different sandboxes don't trample each other. Cleared on
+// "session_gone" so the next connect starts fresh.
+const shellSessionStorageKey = (sandboxSessionId: string) =>
+  `everstack:shell-session:${sandboxSessionId}`
+
+const MAX_RECONNECT_DELAY_MS = 30_000
+
 export function useSandboxShell(sessionId: string | undefined) {
   const [isConnected, setIsConnected] = useState(false)
+  const [isReconnecting, setIsReconnecting] = useState(false)
+  const [reattached, setReattached] = useState(false)
   const wsRef = useRef<WebSocket | null>(null)
+  // Active connection callbacks. Kept on a ref so the auto-reconnect
+  // loop can re-invoke connect() with the same handlers without the
+  // caller needing to re-pass them.
+  const handlersRef = useRef<{
+    onData: (data: string) => void
+    onClose?: () => void
+  } | null>(null)
+  const reconnectTimerRef = useRef<number | null>(null)
+  const reconnectDelayRef = useRef(1_000)
+  // True while the user-facing teardown is in progress so the
+  // automatic reconnect loop doesn't fight it.
+  const userDisconnectedRef = useRef(false)
 
-  const connect = useCallback(
-    (onData: (data: string) => void, onClose?: () => void) => {
-      if (!sessionId || wsRef.current) return
+  const clearStoredShellSession = useCallback(() => {
+    if (!sessionId) return
+    try {
+      sessionStorage.removeItem(shellSessionStorageKey(sessionId))
+    } catch {
+      // sessionStorage can throw in private modes — non-fatal.
+    }
+  }, [sessionId])
+
+  const getStoredShellSession = useCallback(() => {
+    if (!sessionId) return ''
+    try {
+      return sessionStorage.getItem(shellSessionStorageKey(sessionId)) ?? ''
+    } catch {
+      return ''
+    }
+  }, [sessionId])
+
+  const storeShellSession = useCallback(
+    (id: string) => {
+      if (!sessionId || !id) return
+      try {
+        sessionStorage.setItem(shellSessionStorageKey(sessionId), id)
+      } catch {
+        // Same as clearStoredShellSession — best-effort.
+      }
+    },
+    [sessionId],
+  )
+
+  const openSocket = useCallback(
+    (
+      onData: (data: string) => void,
+      onClose?: () => void,
+      shellSessionId?: string,
+    ) => {
+      if (!sessionId) return
 
       const baseUrl = getApiBaseUrl()
       const wsProtocol = baseUrl.startsWith('https') ? 'wss' : 'ws'
-      const wsUrl = `${wsProtocol}://${baseUrl.replace(/^https?:\/\//, '')}/v1/sandbox/${sessionId}/shell`
+      const query = shellSessionId
+        ? `?shell_session=${encodeURIComponent(shellSessionId)}`
+        : ''
+      const wsUrl = `${wsProtocol}://${baseUrl.replace(/^https?:\/\//, '')}/v1/sandbox/${sessionId}/shell${query}`
 
       const ws = new WebSocket(wsUrl)
       ws.binaryType = 'arraybuffer'
       wsRef.current = ws
+      handlersRef.current = { onData, onClose }
 
       ws.onopen = () => {
-        // Guard: only update state if this is still the active WebSocket.
-        // A stale WebSocket (from React Strict Mode re-mount or session
-        // change) could fire onopen after a new one has been created.
-        if (wsRef.current === ws) {
-          setIsConnected(true)
-        }
+        if (wsRef.current !== ws) return
+        setIsConnected(true)
+        setIsReconnecting(false)
+        // Reset the backoff after a successful open so the next drop
+        // starts from 1s again.
+        reconnectDelayRef.current = 1_000
       }
 
       ws.onmessage = (event) => {
         if (wsRef.current !== ws) return
         if (event.data instanceof ArrayBuffer) {
-          const text = new TextDecoder().decode(event.data)
-          onData(text)
-        } else {
-          onData(event.data as string)
+          onData(new TextDecoder().decode(event.data))
+          return
         }
+        const text = event.data as string
+        // Text frames carry control events from the gateway. Try to
+        // parse as JSON; if it doesn't match the event shape, fall
+        // through to writing it as shell output. The shell only sends
+        // stdout as binary frames in practice, so this branch is
+        // mostly for the server-control path.
+        try {
+          const ev = JSON.parse(text) as ShellServerEvent
+          if (ev && typeof ev.type === 'string') {
+            if (ev.type === 'session') {
+              if (ev.session_id) storeShellSession(ev.session_id)
+              setReattached(Boolean(ev.reattached))
+              return
+            }
+            if (ev.type === 'session_gone') {
+              clearStoredShellSession()
+              return
+            }
+          }
+        } catch {
+          // Not JSON — fall through.
+        }
+        onData(text)
+      }
+
+      const scheduleReconnect = () => {
+        if (userDisconnectedRef.current) return
+        if (reconnectTimerRef.current !== null) return
+        const delay = reconnectDelayRef.current
+        setIsReconnecting(true)
+        reconnectTimerRef.current = window.setTimeout(() => {
+          reconnectTimerRef.current = null
+          reconnectDelayRef.current = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS)
+          if (userDisconnectedRef.current) return
+          const handlers = handlersRef.current
+          if (!handlers) return
+          openSocket(handlers.onData, handlers.onClose, getStoredShellSession())
+        }, delay)
       }
 
       ws.onclose = () => {
-        // Only clear state if this is still the active WebSocket.
-        // Without this guard, a stale WebSocket's onclose (firing
-        // asynchronously after disconnect()) would null out wsRef
-        // that already points to the replacement WebSocket, breaking
-        // all subsequent send() calls.
         if (wsRef.current === ws) {
           setIsConnected(false)
           wsRef.current = null
         }
-        onClose?.()
+        // Fire the user-supplied onClose ONCE per top-level
+        // connect() call so the component can show a banner. The
+        // auto-reconnect loop replaces the socket; subsequent
+        // closes during reconnect attempts shouldn't keep firing
+        // the user callback.
+        if (!userDisconnectedRef.current && handlersRef.current?.onClose) {
+          handlersRef.current.onClose()
+          handlersRef.current = { ...handlersRef.current, onClose: undefined }
+        }
+        if (!userDisconnectedRef.current) {
+          scheduleReconnect()
+        }
       }
 
       ws.onerror = () => {
         ws.close()
       }
     },
-    [sessionId],
+    [sessionId, storeShellSession, clearStoredShellSession, getStoredShellSession],
+  )
+
+  const connect = useCallback(
+    (onData: (data: string) => void, onClose?: () => void) => {
+      if (!sessionId || wsRef.current) return
+      userDisconnectedRef.current = false
+      reconnectDelayRef.current = 1_000
+      openSocket(onData, onClose, getStoredShellSession())
+    },
+    [sessionId, openSocket, getStoredShellSession],
   )
 
   const send = useCallback((data: string) => {
@@ -1141,17 +1263,37 @@ export function useSandboxShell(sessionId: string | undefined) {
   }, [])
 
   const disconnect = useCallback(() => {
+    userDisconnectedRef.current = true
+    if (reconnectTimerRef.current !== null) {
+      clearTimeout(reconnectTimerRef.current)
+      reconnectTimerRef.current = null
+    }
     const ws = wsRef.current
     wsRef.current = null
+    handlersRef.current = null
     setIsConnected(false)
+    setIsReconnecting(false)
     ws?.close()
   }, [])
 
   useEffect(() => {
     return () => {
+      userDisconnectedRef.current = true
+      if (reconnectTimerRef.current !== null) {
+        clearTimeout(reconnectTimerRef.current)
+        reconnectTimerRef.current = null
+      }
       wsRef.current?.close()
     }
   }, [])
 
-  return { connect, send, resize, disconnect, isConnected }
+  return {
+    connect,
+    send,
+    resize,
+    disconnect,
+    isConnected,
+    isReconnecting,
+    reattached,
+  }
 }
