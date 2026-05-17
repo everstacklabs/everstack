@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -134,11 +135,27 @@ func handleConnection(conn net.Conn) {
 
 	// shell_open is a streaming method — after the JSON handshake the
 	// conn carries shellframe binary frames and the normal request/
-	// response flow doesn't apply. Decoder.Buffered() yields any bytes
-	// the host queued after its request (typically none, but we route
-	// through MultiReader so the shell pump can't drop them).
+	// response flow doesn't apply.
+	//
+	// json.Encoder.Encode always appends a trailing LF, so after we
+	// Decode the request the decoder's buffer holds at least one
+	// whitespace byte. Left in front of postInit, that LF lands as
+	// the first byte the frame parser reads — it gets interpreted
+	// as a frame type and the next 4 bytes of the host's first real
+	// frame shift into the length field. Length trips MaxPayload,
+	// ReadFrame returns an error, and the guest tears down the
+	// session the moment the host writes anything (initial resize
+	// or the first keystroke). Symptom on the host: the WebSocket
+	// drops on every keystroke. Strip leading whitespace from the
+	// buffered tail so the first byte the frame parser sees is the
+	// start of a real frame.
 	if req.Method == "shell_open" {
-		postInit := io.MultiReader(decoder.Buffered(), conn)
+		buffered, _ := io.ReadAll(decoder.Buffered())
+		trimmed := bytes.TrimLeft(buffered, " \t\r\n")
+		var postInit io.Reader = conn
+		if len(trimmed) > 0 {
+			postInit = io.MultiReader(bytes.NewReader(trimmed), conn)
+		}
 		handleShellOpen(conn, postInit, encoder, req.Params)
 		return
 	}
