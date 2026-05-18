@@ -255,21 +255,19 @@ func resolveOrCreateSession(p shellOpenParams) (resolvedSession, error) {
 }
 
 // buildTmuxAttachCommand returns a `tmux attach -t <id>` command
-// running as the sandbox user, mirroring the privilege model used by
-// the rest of the session manager. The attach client gets a fresh
-// PTY (allocated by pty.StartWithSize) and inherits terminal
-// capabilities from the env we set explicitly.
+// running as the sandbox user via direct setuid (no sudo / PAM). The
+// attach client gets a fresh PTY (allocated by pty.StartWithSize) and
+// inherits terminal capabilities from the env we set explicitly.
+//
+// Why no sudo: pam_systemd / pam_env / pam_unix add 1–3s of cold
+// latency per invocation, which pushes session_open past the host's
+// 10-second vsock handshake deadline on the first few attempts after
+// a fresh Firecracker boot. Direct setuid is ~10ms.
 func buildTmuxAttachCommand(sessionID string) (*exec.Cmd, error) {
 	tmuxArgs := []string{"-S", tmuxSocketPath, "attach-session", "-t", sessionID}
+	cmd := exec.Command("tmux", tmuxArgs...)
 
-	var cmd *exec.Cmd
-	if _, err := exec.LookPath("sudo"); err == nil {
-		sudoArgs := append([]string{"-H", "-u", sessionUser, "--", "tmux"}, tmuxArgs...)
-		cmd = exec.Command("sudo", sudoArgs...)
-	} else {
-		cmd = exec.Command("tmux", tmuxArgs...)
-	}
-
+	cred, home, _ := resolveSandboxUserCred()
 	cmd.Env = append(os.Environ(),
 		// TERM=xterm-256color is what every modern terminal expects;
 		// without it tools like less and vim fall back to dumb mode and
@@ -277,12 +275,23 @@ func buildTmuxAttachCommand(sessionID string) (*exec.Cmd, error) {
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
 	)
+	if home != "" {
+		cmd.Env = append(cmd.Env,
+			"HOME="+home,
+			"USER="+sessionUser,
+			"LOGNAME="+sessionUser,
+		)
+	}
 
 	// Run the child in a new session so SIGHUP from us only affects the
 	// tmux attach client process group, not the whole sandbox-agent.
 	// The tmux server keeps running because it's daemonized and not
 	// part of this process group at all.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	sysProc := &syscall.SysProcAttr{Setsid: true}
+	if cred != nil {
+		sysProc.Credential = cred
+	}
+	cmd.SysProcAttr = sysProc
 	return cmd, nil
 }
 

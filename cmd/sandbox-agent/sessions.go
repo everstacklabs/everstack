@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
 
@@ -75,23 +79,62 @@ func ensureSocketDir() error {
 	return nil
 }
 
+// sandboxUserCredOnce resolves the sandbox user's UID/GID once and
+// caches the result. user.Lookup hits /etc/passwd which is cheap, but
+// shell_open is on the critical path so we cache anyway.
+var (
+	sandboxUserCredOnce sync.Once
+	sandboxUserCred     *syscall.Credential
+	sandboxUserHome     string
+	sandboxUserShell    string
+)
+
+func resolveSandboxUserCred() (*syscall.Credential, string, string) {
+	sandboxUserCredOnce.Do(func() {
+		u, err := user.Lookup(sessionUser)
+		if err != nil {
+			return
+		}
+		uid, err := strconv.ParseUint(u.Uid, 10, 32)
+		if err != nil {
+			return
+		}
+		gid, err := strconv.ParseUint(u.Gid, 10, 32)
+		if err != nil {
+			return
+		}
+		sandboxUserCred = &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
+		sandboxUserHome = u.HomeDir
+		// /etc/passwd shell — used only as informational $SHELL in env.
+		// tmux still spawns its own pane shells per-config; we don't
+		// exec this directly.
+		sandboxUserShell = "/bin/bash"
+	})
+	return sandboxUserCred, sandboxUserHome, sandboxUserShell
+}
+
 // tmuxAs runs a tmux command as the sandbox user against the per-VM
-// shared socket. The first invocation lazily spawns the tmux server;
-// subsequent calls reuse it. Returns combined stdout/stderr so callers
-// can surface tmux errors verbatim (they're usually self-explanatory).
+// shared socket. Drops directly to the sandbox UID/GID via setuid —
+// no sudo, no PAM session setup. The PAM path adds ~1–3s of cold
+// latency per invocation on a fresh Firecracker boot (pam_systemd,
+// pam_env, pam_unix), and session_create runs three tmux commands
+// back-to-back. Going through PAM blew past the host's 10s vsock
+// handshake deadline, producing the reconnect spiral where each
+// failed handshake created a new orphaned tmux session.
 func tmuxAs(args ...string) ([]byte, error) {
 	full := append([]string{"-S", tmuxSocketPath}, args...)
-	// Use sudo so the tmux server runs as the sandbox user. That keeps
-	// every shell inside the session running as the intended user
-	// without any tmux-internal user-switching gymnastics. If sudo
-	// isn't available (older rootfs) we fall back to running tmux
-	// directly — works fine for root-only sandboxes.
-	var cmd *exec.Cmd
-	if _, err := exec.LookPath("sudo"); err == nil {
-		sudoArgs := append([]string{"-H", "-u", sessionUser, "--", "tmux"}, full...)
-		cmd = exec.Command("sudo", sudoArgs...)
-	} else {
-		cmd = exec.Command("tmux", full...)
+	cmd := exec.Command("tmux", full...)
+
+	if cred, home, _ := resolveSandboxUserCred(); cred != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
+		// Set HOME + USER explicitly so tmux + downstream bash find the
+		// right profile/state directories. Inherit PATH from the agent
+		// (root's PATH includes everything sandbox would need).
+		cmd.Env = append(os.Environ(),
+			"HOME="+home,
+			"USER="+sessionUser,
+			"LOGNAME="+sessionUser,
+		)
 	}
 	return cmd.CombinedOutput()
 }

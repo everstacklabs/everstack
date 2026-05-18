@@ -270,10 +270,19 @@ func (c *VsockClient) OpenShell(ctx context.Context, params ShellOpenParams) (ne
 	// successful response means the guest has the PTY allocated and
 	// will start emitting TypeStdout frames; from this point the conn
 	// is binary.
+	// 30s default for the handshake: shell_open does non-trivial work
+	// inside the guest (tmux session create, attach client spawn,
+	// optional reattach lookup). The previous 10s default was tight
+	// enough that one slow-cold call would blow the deadline, the host
+	// would close, the client would auto-reconnect, and orphan tmux
+	// sessions piled up on the guest. The actual happy-path now is
+	// ~50ms (no sudo / PAM in the agent — see resolveSandboxUserCred);
+	// 30s gives us headroom for kernel jitter without ever masking a
+	// genuine hang.
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	} else {
-		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	}
 	enc := json.NewEncoder(conn)
 	if err := enc.Encode(rpcRequest{Method: "shell_open", Params: params}); err != nil {
