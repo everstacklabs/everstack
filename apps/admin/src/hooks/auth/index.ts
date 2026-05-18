@@ -11,6 +11,7 @@ export {
     type UserWithOrganizations,
     type SessionResponse,
 } from './use-auth'
+export { useGlobalLogoutWatcher } from './use-global-logout-watcher'
 export {
     useTeamMembers,
     useInviteTeamMember,
