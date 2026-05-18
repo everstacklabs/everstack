@@ -165,12 +165,18 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Open a shell session in the sandbox. The optional
-	// ?shell_session=<id> query param reattaches to a previously
-	// returned persistent session; empty creates a new one and the
-	// assigned ID flows back to the client in the first text frame
-	// so it can store it for reconnect.
+	// Open a shell session in the sandbox. The ?shell_session=<id>
+	// query param drives client-side single-flight: every connect for
+	// a given (sandbox, browser tab) must pass the SAME id so that
+	// concurrent retries / React re-mounts / refreshes converge on
+	// one tmux session instead of forking new ones. Missing param is
+	// honored (server generates an id and returns it) but logged so
+	// we can spot legacy clients in production.
 	requestedShellSession := shellSessionFromRequest(r)
+	if requestedShellSession == "" {
+		logger.WithFields("sandbox_session", sessionID).
+			Debug("sandbox_shell: client did not supply shell_session id — server will generate one (legacy client)")
+	}
 	shell, err := s.sandboxMgr.Shell(ctx, sessionID, []string{"/bin/sh"}, requestedShellSession)
 	if err != nil {
 		// A specific "session_gone" surface lets the client decide

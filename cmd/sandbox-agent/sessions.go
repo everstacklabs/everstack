@@ -150,21 +150,79 @@ func newSessionID() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-// sessionCreate starts a detached tmux session running an interactive
-// login shell. The session keeps running after the caller disconnects;
-// only an explicit session_kill or VM destroy tears it down.
+// sessionInflight coordinates concurrent shell_open calls that target
+// the same session_id. Without this guard, two WS reconnects arriving
+// during a cold start (~1s) would each see "no session with this ID"
+// in tmux, each call `new-session`, and produce two tmux sessions with
+// the same name — at best a duplicate, at worst tmux yelling about a
+// collision after one of them committed. With `LoadOrStore`, only the
+// first caller actually shells out to tmux; everyone else waits on
+// `entry.ready` and reuses the result. Belt + braces with `tmux
+// new-session -A` (which itself is atomic at the tmux-server layer).
+type sessionInflightEntry struct {
+	ready chan struct{}
+	id    string
+	err   error
+}
+
+var sessionInflight sync.Map // map[string]*sessionInflightEntry
+
+// sessionForID returns the canonical session for the given ID,
+// creating the underlying tmux session if it doesn't already exist.
+// Safe to call concurrently with the same ID from any number of
+// goroutines: exactly one will run tmux; the rest will wait on a
+// channel and reuse the result.
 //
-// We do NOT attach here — that's what shell_open does. Splitting
-// creation from attachment lets the host pre-allocate sessions (e.g.
-// for an external SSH workflow) without needing a client buffer.
-func sessionCreate(params sessionCreateParams) (sessionCreateResponse, error) {
-	if err := ensureSocketDir(); err != nil {
-		return sessionCreateResponse{}, err
+// id must be non-empty. Callers that want a fresh server-side ID
+// should generate one via newSessionID() and pass it in.
+func sessionForID(id string, params sessionCreateParams) (string, error) {
+	if id == "" {
+		return "", fmt.Errorf("sessionForID: id is required")
 	}
 
-	id, err := newSessionID()
+	entry := &sessionInflightEntry{ready: make(chan struct{}), id: id}
+	actual, loaded := sessionInflight.LoadOrStore(id, entry)
+	if loaded {
+		existing := actual.(*sessionInflightEntry)
+		<-existing.ready
+		if existing.err != nil {
+			// Failed creators publish their error so concurrent
+			// waiters all see the same failure. Drop the entry so
+			// the next CALLER (not waiter) can retry.
+			sessionInflight.CompareAndDelete(id, existing)
+			return "", existing.err
+		}
+		return existing.id, nil
+	}
+
+	// First-creator path. Always close `ready` so waiters unblock.
+	err := createTmuxSession(id, params)
+	entry.err = err
+	close(entry.ready)
 	if err != nil {
-		return sessionCreateResponse{}, fmt.Errorf("generate session id: %w", err)
+		sessionInflight.CompareAndDelete(id, entry)
+		return "", err
+	}
+	// Successful entries stay in the map indefinitely — sessionKill /
+	// session-gone cleanup removes them. Until then, fast-path: future
+	// `sessionForID` calls with the same id LoadOrStore the existing
+	// entry and return immediately.
+	return id, nil
+}
+
+// createTmuxSession is the single-shot tmux session creator. Uses
+// `new-session -A -s <id>` (attach-or-create) so it's idempotent at
+// the tmux layer in case our sessionInflight guard ever misses
+// (e.g. across separate sandbox-agent processes, which shouldn't
+// happen but defends against it cheaply).
+//
+// We do NOT attach a client here — that's what shell_open does via
+// `tmux attach-session` on its own PTY. Splitting create from attach
+// lets the host pre-allocate sessions (e.g. for an external SSH
+// workflow) without needing a client buffer.
+func createTmuxSession(id string, params sessionCreateParams) error {
+	if err := ensureSocketDir(); err != nil {
+		return err
 	}
 
 	shellBin := params.Shell
@@ -175,7 +233,9 @@ func sessionCreate(params sessionCreateParams) (sessionCreateResponse, error) {
 		shellBin = "/bin/sh"
 	}
 
-	args := []string{"new-session", "-d", "-s", id}
+	// -A = attach-or-create; idempotent for the same session name.
+	// -d = don't attach a client in this invocation.
+	args := []string{"new-session", "-A", "-d", "-s", id}
 	if params.WorkDir != "" {
 		if info, err := os.Stat(params.WorkDir); err == nil && info.IsDir() {
 			args = append(args, "-c", params.WorkDir)
@@ -184,23 +244,39 @@ func sessionCreate(params sessionCreateParams) (sessionCreateResponse, error) {
 	if params.Rows > 0 && params.Cols > 0 {
 		args = append(args, "-x", fmt.Sprintf("%d", params.Cols), "-y", fmt.Sprintf("%d", params.Rows))
 	}
-	// Append the command to run inside the session. `bash -l` gives
-	// the user a real login shell with profile/bashrc applied.
+	// `bash -l` gives the user a real login shell with profile/bashrc
+	// applied.
 	args = append(args, "--", shellBin, "-l")
 
 	if out, err := tmuxAs(args...); err != nil {
-		return sessionCreateResponse{}, fmt.Errorf("tmux new-session: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("tmux new-session: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 
-	// Apply per-session options post-create. aggressive-resize follows
-	// the active client (not the smallest geometry of all attached
-	// clients) — without it a second small viewport would shrink the
-	// first user's terminal. EVERSTACK_SESSION_ID is informational for
-	// anything spawned inside the session.
+	// Per-session options. With `-A`, if we re-entered an existing
+	// session these are idempotent (set-environment overwrites,
+	// set-window-option is a no-op if already set). aggressive-resize
+	// makes the pane follow the active client's geometry rather than
+	// the smallest attached.
 	_, _ = tmuxAs("set-environment", "-t", id, "EVERSTACK_SESSION_ID", id)
 	_, _ = tmuxAs("set-window-option", "-t", id, "aggressive-resize", "on")
 
-	return sessionCreateResponse{SessionID: id}, nil
+	return nil
+}
+
+// sessionCreate is the legacy entry point that generates its own ID.
+// Retained so callers (in tests, future RPC surfaces) that want a
+// server-generated ID can still get one. New shell_open paths take
+// the client-supplied ID and call sessionForID directly.
+func sessionCreate(params sessionCreateParams) (sessionCreateResponse, error) {
+	id, err := newSessionID()
+	if err != nil {
+		return sessionCreateResponse{}, fmt.Errorf("generate session id: %w", err)
+	}
+	resolved, err := sessionForID(id, params)
+	if err != nil {
+		return sessionCreateResponse{}, err
+	}
+	return sessionCreateResponse{SessionID: resolved}, nil
 }
 
 // sessionList enumerates active tmux sessions. Used by the host on
@@ -262,11 +338,15 @@ func sessionList() (sessionListResponse, error) {
 
 // sessionKill terminates a tmux session. Idempotent — killing a
 // non-existent session is not an error; it matches the desired
-// post-condition.
+// post-condition. Also drops the sessionInflight entry so a future
+// shell_open with the same ID creates afresh.
 func sessionKill(params sessionKillParams) error {
 	if params.SessionID == "" {
 		return fmt.Errorf("session_id is required")
 	}
+	// Drop inflight cache regardless of tmux outcome — the session
+	// is conceptually gone after this call returns.
+	defer sessionInflight.Delete(params.SessionID)
 	out, err := tmuxAs("kill-session", "-t", params.SessionID)
 	if err != nil {
 		msg := strings.TrimSpace(string(out))

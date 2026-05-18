@@ -1118,15 +1118,6 @@ export function useSandboxShell(sessionId: string | undefined) {
     }
   }, [sessionId])
 
-  const getStoredShellSession = useCallback(() => {
-    if (!sessionId) return ''
-    try {
-      return sessionStorage.getItem(shellSessionStorageKey(sessionId)) ?? ''
-    } catch {
-      return ''
-    }
-  }, [sessionId])
-
   const storeShellSession = useCallback(
     (id: string) => {
       if (!sessionId || !id) return
@@ -1138,6 +1129,34 @@ export function useSandboxShell(sessionId: string | undefined) {
     },
     [sessionId],
   )
+
+  // getOrCreateShellSession returns the persisted shell-session id for
+  // this sandbox tab, minting one if none exists yet. Critical for the
+  // single-flight contract on the agent: every connect (initial,
+  // reconnect, React re-mount, refresh) MUST present the same id so
+  // the agent's LoadOrStore converges concurrent attaches onto one
+  // tmux session. Without this, the first connect on a fresh sandbox
+  // sent no id, the server generated one and reported it back, and
+  // every reconnect that fired before that report landed back in the
+  // sessionStorage created its own orphan session.
+  const getOrCreateShellSession = useCallback(() => {
+    if (!sessionId) return ''
+    try {
+      const existing = sessionStorage.getItem(shellSessionStorageKey(sessionId))
+      if (existing) return existing
+      const minted =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+      sessionStorage.setItem(shellSessionStorageKey(sessionId), minted)
+      return minted
+    } catch {
+      // sessionStorage can throw in private modes — degrade to empty.
+      // Server will fall back to its own id generation; the only cost
+      // is losing reattach across reconnects in this private session.
+      return ''
+    }
+  }, [sessionId])
 
   const openSocket = useCallback(
     (
@@ -1210,7 +1229,12 @@ export function useSandboxShell(sessionId: string | undefined) {
           if (userDisconnectedRef.current) return
           const handlers = handlersRef.current
           if (!handlers) return
-          openSocket(handlers.onData, handlers.onClose, getStoredShellSession())
+          // Reuse the same shell-session id across reconnects — that's
+          // the entire point of client-minted ids. getOrCreateShellSession
+          // returns the already-persisted id; never mints a new one
+          // here unless storage was cleared (which only happens on
+          // session_gone, in which case minting fresh is correct).
+          openSocket(handlers.onData, handlers.onClose, getOrCreateShellSession())
         }, delay)
       }
 
@@ -1237,7 +1261,7 @@ export function useSandboxShell(sessionId: string | undefined) {
         ws.close()
       }
     },
-    [sessionId, storeShellSession, clearStoredShellSession, getStoredShellSession],
+    [sessionId, storeShellSession, clearStoredShellSession, getOrCreateShellSession],
   )
 
   const connect = useCallback(
@@ -1245,9 +1269,12 @@ export function useSandboxShell(sessionId: string | undefined) {
       if (!sessionId || wsRef.current) return
       userDisconnectedRef.current = false
       reconnectDelayRef.current = 1_000
-      openSocket(onData, onClose, getStoredShellSession())
+      // Always send a client-minted id (or persisted one). The server
+      // honours it via LoadOrStore single-flight, so concurrent
+      // reconnects converge on a single tmux session.
+      openSocket(onData, onClose, getOrCreateShellSession())
     },
-    [sessionId, openSocket, getStoredShellSession],
+    [sessionId, openSocket, getOrCreateShellSession],
   )
 
   const send = useCallback((data: string) => {

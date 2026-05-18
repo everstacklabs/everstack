@@ -226,22 +226,41 @@ type resolvedSession struct {
 	Reattached bool
 }
 
-// resolveOrCreateSession honors an explicit session_id when provided
-// and exists; falls through to creation otherwise. A non-empty
-// session_id that doesn't exist is a hard error — we do NOT silently
-// create a different session under the host's nose, because the host
-// would then think it had reattached to the user's old workspace
-// when in fact it was a fresh shell. The host surface uses this to
-// show "your session is gone" before deciding to start anew.
+// resolveOrCreateSession picks the tmux session this shell_open
+// should attach to, given the caller's input:
+//
+//  1. Client-supplied session_id + already alive → reattach.
+//  2. Client-supplied session_id + not alive → either resurrect it
+//     under the same name (so the client's persisted ID keeps working
+//     across VM reboots) or, if the caller wants strict semantics,
+//     surface session_gone. We pick resurrect here because the bigger
+//     UX cost is "your tab broke for no visible reason"; the trade is
+//     that a session_kill followed by a reconnect will silently make
+//     a fresh shell. Callers that care can poll session_list first.
+//  3. No session_id → server generates one. Backwards-compat for the
+//     CLI / admin UI builds that pre-date client-side ID generation.
+//
+// Single-flight is sessionForID's job: concurrent calls with the same
+// ID converge on one tmux session, no orphans even on cold start.
 func resolveOrCreateSession(p shellOpenParams) (resolvedSession, error) {
-	if p.SessionID != "" {
-		if sessionExists(p.SessionID) {
-			return resolvedSession{SessionID: p.SessionID, Reattached: true}, nil
+	id := p.SessionID
+	clientSupplied := id != ""
+	if id == "" {
+		generated, err := newSessionID()
+		if err != nil {
+			return resolvedSession{}, fmt.Errorf("generate session id: %w", err)
 		}
-		return resolvedSession{}, errors.New(shellOpenErrSessionGone)
+		id = generated
 	}
 
-	resp, err := sessionCreate(sessionCreateParams{
+	// Fast-path: client-supplied ID that already has a live tmux
+	// session. Skip sessionForID's creator branch and just report
+	// reattached=true.
+	if clientSupplied && sessionExists(id) {
+		return resolvedSession{SessionID: id, Reattached: true}, nil
+	}
+
+	resolved, err := sessionForID(id, sessionCreateParams{
 		WorkDir: p.WorkDir,
 		Rows:    p.Rows,
 		Cols:    p.Cols,
@@ -249,9 +268,12 @@ func resolveOrCreateSession(p shellOpenParams) (resolvedSession, error) {
 		Shell:   p.Shell,
 	})
 	if err != nil {
-		return resolvedSession{}, fmt.Errorf("create session: %w", err)
+		return resolvedSession{}, fmt.Errorf("resolve session: %w", err)
 	}
-	return resolvedSession{SessionID: resp.SessionID, Reattached: false}, nil
+	// Reattached=true only when the client asked for a specific ID
+	// AND we ended up reusing/resurrecting it. Server-generated IDs
+	// are always fresh from the client's POV.
+	return resolvedSession{SessionID: resolved, Reattached: clientSupplied}, nil
 }
 
 // buildTmuxAttachCommand returns a `tmux attach -t <id>` command
