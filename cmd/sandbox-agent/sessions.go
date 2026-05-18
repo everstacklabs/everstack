@@ -19,6 +19,13 @@ const (
 	tmuxSocketDir  = "/run/everstack"
 	tmuxSocketPath = tmuxSocketDir + "/tmux.sock"
 	sessionUser    = "sandbox"
+	// prewarmSessionName names the always-on tmux session we spawn at
+	// agent startup. Its purpose is just to keep the tmux server
+	// daemon process alive (tmux exits when the last session dies),
+	// so the first user-visible shell_open hits a warm server instead
+	// of paying tmux-server cold-spawn latency on its critical path.
+	// Filtered out of sessionList so users never see it.
+	prewarmSessionName = "__everstack_prewarm__"
 )
 
 // sessionCreateParams is what the host sends to spin up a fresh tmux
@@ -321,6 +328,12 @@ func sessionList() (sessionListResponse, error) {
 		if len(parts) < 3 {
 			continue
 		}
+		// Hide the boot-time prewarm session from the public list — it
+		// exists only to keep the tmux daemon warm and would confuse
+		// the admin UI's "active shell sessions" panel.
+		if parts[0] == prewarmSessionName {
+			continue
+		}
 		var created, activity int64
 		_, _ = fmt.Sscanf(parts[2], "%d", &created)
 		if len(parts) == 4 {
@@ -408,4 +421,70 @@ func handleSessionKill(raw json.RawMessage) rpcResponse {
 		return rpcResponse{Error: err.Error()}
 	}
 	return rpcResponse{Result: "ok"}
+}
+
+// warmupShellEnvironment is fire-and-forget startup work that pre-pays
+// the cold-start cost of opening the first interactive shell. Runs in
+// a goroutine from main() right after the vsock listener is up; no
+// caller waits on it.
+//
+// Two costs paid up front:
+//
+//  1. tmux server first-spawn (~50-100ms on a cold VM). We create a
+//     hidden keepalive session running `sleep infinity` so the tmux
+//     daemon stays alive and ready. The user's first shell_open then
+//     hits a warm daemon with `new-session -A` instead of paying
+//     daemon-spawn latency on the critical path.
+//
+//  2. bash login profile + /etc/profile.d/*.sh + ~/.bashrc page-in
+//     (~200-500ms on Ubuntu 22.04). We run `bash -lc :` as the sandbox
+//     user once at boot to seed the kernel page cache with every file
+//     `bash -l` will touch. By the time the user's real shell starts,
+//     bash, glibc, and the profile scripts are all hot.
+//
+// Together this should drop first-shell-paint from "several seconds"
+// to "under half a second" on a healthy VM. Failures are logged and
+// ignored — a failed warmup just means the first user shell pays the
+// cost it always did.
+func warmupShellEnvironment() {
+	if err := ensureSocketDir(); err != nil {
+		// /run/everstack is tmpfs; if mkdir fails, tmux's socket bind
+		// will fail later too. Nothing to do here.
+		return
+	}
+
+	// Step 1: spawn the tmux daemon with a keepalive session. We use
+	// `new-session -A` so that if for some reason a prior agent run
+	// already left a keepalive behind, we just attach (idempotent).
+	// `sleep infinity` is the cheapest possible pane command — tmux
+	// sees it as "running" so the server stays alive, but it never
+	// consumes CPU.
+	if out, err := tmuxAs(
+		"new-session", "-A", "-d", "-s", prewarmSessionName,
+		"--", "sleep", "infinity",
+	); err != nil {
+		// Don't block — log and move on. Subsequent shell_open will
+		// just pay the cold-spawn cost as before.
+		fmt.Fprintf(os.Stderr, "sandbox-agent warmup: tmux start failed: %v: %s\n",
+			err, strings.TrimSpace(string(out)))
+	}
+
+	// Step 2: warm bash login profile. Run as the sandbox user so the
+	// HOME, profile chain matches what tmux's pane command will see
+	// when the user opens their shell.
+	cred, home, _ := resolveSandboxUserCred()
+	if cred == nil {
+		return
+	}
+	cmd := exec.Command("/bin/bash", "-lc", ":")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
+	cmd.Env = append(os.Environ(),
+		"HOME="+home,
+		"USER="+sessionUser,
+		"LOGNAME="+sessionUser,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "sandbox-agent warmup: bash -l failed: %v: %s\n",
+			err, strings.TrimSpace(string(out)))
+	}
 }

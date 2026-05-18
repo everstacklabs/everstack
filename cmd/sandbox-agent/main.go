@@ -96,6 +96,12 @@ func main() {
 
 	fmt.Fprintf(os.Stderr, "sandbox-agent: listening on port %d\n", listenPort)
 
+	// Pre-warm tmux + bash so the user's first shell_open lands on a
+	// hot daemon with already-paged-in profile scripts. Fire-and-
+	// forget; failures degrade to "first shell pays the cold cost
+	// as before" rather than breaking anything.
+	go warmupShellEnvironment()
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
