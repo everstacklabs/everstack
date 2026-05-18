@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +64,15 @@ type FCAgentBackend struct {
 	// We sticky-route each sandbox to the agent that created it.
 	mu     sync.RWMutex
 	routes map[string]string
+
+	portMu       sync.Mutex
+	portMappings map[string]map[int]*remotePortMapping
+}
+
+type remotePortMapping struct {
+	Target   string
+	HostPort int
+	Protocol string
 }
 
 // New constructs a backend and begins discovery.
@@ -94,11 +105,16 @@ func New(cfg Config) (*FCAgentBackend, error) {
 		discovery: disc,
 		lb:        NewLoadBalancer(disc),
 		routes:    make(map[string]string),
+
+		portMappings: make(map[string]map[int]*remotePortMapping),
 	}, nil
 }
 
 // Name returns the backend identifier.
 func (b *FCAgentBackend) Name() string { return "firecracker-agent" }
+
+var _ sandbox.PortExposer = (*FCAgentBackend)(nil)
+var _ sandbox.BackendTargeter = (*FCAgentBackend)(nil)
 
 // routeFor returns the cached client for a sandbox id. If the local route table
 // is empty after a gateway restart, it probes discovered agents directly and
@@ -312,7 +328,95 @@ func (b *FCAgentBackend) Destroy(ctx context.Context, id string) error {
 		return err
 	}
 	b.clearRoute(id)
+	b.portMu.Lock()
+	delete(b.portMappings, id)
+	b.portMu.Unlock()
 	return nil
+}
+
+func (b *FCAgentBackend) ExposePort(ctx context.Context, id string, port int, protocol string) (int, error) {
+	if port <= 0 || port > 65535 {
+		return 0, fmt.Errorf("invalid guest port %d", port)
+	}
+	proto := strings.ToLower(strings.TrimSpace(protocol))
+	if proto == "" {
+		proto = "tcp"
+	}
+	if proto != "tcp" {
+		return 0, fmt.Errorf("firecracker-agent backend only supports tcp port exposure, got %q", proto)
+	}
+
+	b.portMu.Lock()
+	if existing, ok := b.portMappings[id][port]; ok {
+		hostPort := existing.HostPort
+		b.portMu.Unlock()
+		return hostPort, nil
+	}
+	b.portMu.Unlock()
+
+	cli, target, err := b.routeFor(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := cli.ExposePort(ctx, &fcpb.ExposePortRequest{
+		SandboxId: id,
+		Port:      int32(port),
+		Protocol:  proto,
+	})
+	if err != nil {
+		return 0, err
+	}
+	hostPort := int(resp.HostPort)
+	if hostPort <= 0 || hostPort > 65535 {
+		return 0, fmt.Errorf("firecracker-agent returned invalid host port %d", hostPort)
+	}
+
+	b.portMu.Lock()
+	if b.portMappings[id] == nil {
+		b.portMappings[id] = make(map[int]*remotePortMapping)
+	}
+	b.portMappings[id][port] = &remotePortMapping{
+		Target:   target,
+		HostPort: hostPort,
+		Protocol: proto,
+	}
+	b.portMu.Unlock()
+	return hostPort, nil
+}
+
+func (b *FCAgentBackend) UnexposePort(ctx context.Context, id string, port int) error {
+	_, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.Empty, error) {
+		return cli.UnexposePort(ctx, &fcpb.UnexposePortRequest{
+			SandboxId: id,
+			Port:      int32(port),
+		})
+	})
+	if err != nil {
+		return err
+	}
+	b.portMu.Lock()
+	if mappings := b.portMappings[id]; mappings != nil {
+		delete(mappings, port)
+		if len(mappings) == 0 {
+			delete(b.portMappings, id)
+		}
+	}
+	b.portMu.Unlock()
+	return nil
+}
+
+func (b *FCAgentBackend) BackendTarget(_ context.Context, id string, port int) (string, error) {
+	b.portMu.Lock()
+	mapping := b.portMappings[id][port]
+	b.portMu.Unlock()
+	if mapping == nil {
+		return "", fmt.Errorf("no remote port mapping for sandbox %s port %d", id, port)
+	}
+	host, _, err := net.SplitHostPort(mapping.Target)
+	if err != nil {
+		return "", fmt.Errorf("invalid firecracker-agent target %q: %w", mapping.Target, err)
+	}
+	return net.JoinHostPort(host, strconv.Itoa(mapping.HostPort)), nil
 }
 
 func (b *FCAgentBackend) Status(ctx context.Context, id string) (*sandbox.Instance, error) {

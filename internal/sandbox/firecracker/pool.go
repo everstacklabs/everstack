@@ -3,6 +3,7 @@ package firecracker
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,13 +13,13 @@ import (
 
 // VMPoolConfig controls the warm VM pool behavior.
 type VMPoolConfig struct {
-	MinSize            int           `json:"min_size"`            // Minimum warm VMs to maintain
-	MaxSize            int           `json:"max_size"`            // Maximum warm VMs
-	MaxTotal           int           `json:"max_total"`           // Hard cap on total VMs (warm + active)
-	IdleTimeout        time.Duration `json:"idle_timeout"`        // Reclaim warm VMs after idle
-	WarmupOnStart      bool          `json:"warmup_on_start"`     // Pre-boot VMs on startup
-	ReplenishInterval  time.Duration `json:"replenish_interval"`  // How often to check and replenish (default: 1s)
-	ReplenishBatch     int           `json:"replenish_batch"`     // Max VMs to create per replenish tick (default: 3)
+	MinSize           int           `json:"min_size"`           // Minimum warm VMs to maintain
+	MaxSize           int           `json:"max_size"`           // Maximum warm VMs
+	MaxTotal          int           `json:"max_total"`          // Hard cap on total VMs (warm + active)
+	IdleTimeout       time.Duration `json:"idle_timeout"`       // Reclaim warm VMs after idle
+	WarmupOnStart     bool          `json:"warmup_on_start"`    // Pre-boot VMs on startup
+	ReplenishInterval time.Duration `json:"replenish_interval"` // How often to check and replenish (default: 1s)
+	ReplenishBatch    int           `json:"replenish_batch"`    // Max VMs to create per replenish tick (default: 3)
 }
 
 // DefaultVMPoolConfig returns sensible defaults.
@@ -111,6 +112,12 @@ func NewVMPool(cfg FirecrackerConfig) *VMPool {
 // Future optimization: tiered warm pools keyed by (vcpu, memory) for instant acquisition
 // of popular non-default sizes.
 func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.InstanceConfig) (*MicroVM, error) {
+	networkMode, err := normalizeNetworkMode(config.NetworkMode)
+	if err != nil {
+		return nil, err
+	}
+	config.NetworkMode = networkMode
+
 	p.mu.Lock()
 
 	// Check total limit
@@ -125,9 +132,10 @@ func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.Instance
 	// different CPU/memory, we must cold-start to get the right size.
 	needsCustomSize := (config.CPULimit > 0 && int(config.CPULimit) != p.config.VM.VCPUs) ||
 		(config.MemoryMB > 0 && config.MemoryMB != p.config.VM.MemoryMB)
+	needsCustomNetwork := config.NetworkMode != sandbox.NetworkAllow || len(config.AllowedHosts) > 0
 
 	// Try warm VM first (only if default size matches)
-	if !needsCustomSize && len(p.warm) > 0 {
+	if !needsCustomSize && !needsCustomNetwork && len(p.warm) > 0 {
 		vm := p.warm[len(p.warm)-1]
 		p.warm = p.warm[:len(p.warm)-1]
 		p.active++
@@ -135,6 +143,22 @@ func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.Instance
 
 		// Reconfigure the warm VM for this sandbox
 		vm.ID = id
+		vm.Config = config
+		if vm.Network == nil {
+			p.Release(context.Background(), vm)
+			return nil, fmt.Errorf("warm VM has no network")
+		}
+		if len(config.DNSServers) > 0 {
+			vm.Network.DNSServers = append([]string(nil), config.DNSServers...)
+			var resolv strings.Builder
+			for _, ns := range vm.Network.GuestResolvers() {
+				resolv.WriteString("nameserver " + ns + "\n")
+			}
+			if err := vm.Vsock.WriteFile(ctx, "/etc/resolv.conf", []byte(resolv.String())); err != nil {
+				p.Release(context.Background(), vm)
+				return nil, fmt.Errorf("failed to refresh warm VM DNS config: %w", err)
+			}
+		}
 		logger.WithFields("sandbox_id", id).Debug("vm_pool: acquired warm VM")
 		return vm, nil
 	}
@@ -201,8 +225,9 @@ func (p *VMPool) warmup(ctx context.Context) {
 
 		id := fmt.Sprintf("warm_%d", i)
 		vm, err := CreateVM(p.config, id, sandbox.InstanceConfig{
-			Image:    p.config.RootfsDir + "/base.ext4",
-			WorkDir:  "/trooper",
+			Image:       p.config.RootfsDir + "/base.ext4",
+			WorkDir:     "/trooper",
+			NetworkMode: sandbox.NetworkAllow,
 		})
 		if err != nil {
 			logger.WithFields("error", err.Error()).
@@ -268,8 +293,9 @@ func (p *VMPool) replenish(ctx context.Context) {
 			for i := 0; i < toCreate; i++ {
 				id := fmt.Sprintf("warm_%d_%d", time.Now().UnixNano(), i)
 				vm, err := CreateVM(p.config, id, sandbox.InstanceConfig{
-					Image:   p.config.RootfsDir + "/base.ext4",
-					WorkDir: "/trooper",
+					Image:       p.config.RootfsDir + "/base.ext4",
+					WorkDir:     "/trooper",
+					NetworkMode: sandbox.NetworkAllow,
 				})
 				if err != nil {
 					break // stop batch on first failure

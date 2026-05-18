@@ -93,6 +93,12 @@ func (c *vmAPIClient) do(ctx context.Context, method, path string, body interfac
 
 // CreateVM creates a new Firecracker microVM with the given configuration.
 func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConfig) (*MicroVM, error) {
+	networkMode, err := normalizeNetworkMode(instanceCfg.NetworkMode)
+	if err != nil {
+		return nil, err
+	}
+	instanceCfg.NetworkMode = networkMode
+
 	vmWorkDir := filepath.Join(cfg.WorkDir, id)
 	if err := os.MkdirAll(vmWorkDir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create VM work directory: %w", err)
@@ -214,19 +220,17 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	if instanceCfg.NetworkMode != sandbox.NetworkDeny {
 		netCfg, err = SetupNetwork(id, instanceCfg.NetworkMode, instanceCfg.AllowedHosts, instanceCfg.DNSServers)
 		if err != nil {
-			logger.WithFields("sandbox_id", id, "error", err.Error()).
-				Warn("firecracker_vm: failed to setup network, continuing without")
-		} else {
-			if err := apiClient.put(ctx, "/network-interfaces/eth0", map[string]interface{}{
-				"iface_id":      "eth0",
-				"host_dev_name": netCfg.TapDevice,
-				"guest_mac":     netCfg.GuestMAC,
-			}); err != nil {
-				CleanupNetwork(netCfg)
-				logger.WithFields("sandbox_id", id, "error", err.Error()).
-					Warn("firecracker_vm: failed to attach network interface")
-				netCfg = nil
-			}
+			killAndReap()
+			return nil, fmt.Errorf("failed to setup network: %w", err)
+		}
+		if err := apiClient.put(ctx, "/network-interfaces/eth0", map[string]interface{}{
+			"iface_id":      "eth0",
+			"host_dev_name": netCfg.TapDevice,
+			"guest_mac":     netCfg.GuestMAC,
+		}); err != nil {
+			CleanupNetwork(netCfg)
+			killAndReap()
+			return nil, fmt.Errorf("failed to attach network interface: %w", err)
 		}
 	}
 
@@ -260,8 +264,9 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 			resolv.WriteString("nameserver " + ns + "\n")
 		}
 		if err := vsockClient.WriteFile(ctx, "/etc/resolv.conf", []byte(resolv.String())); err != nil {
-			logger.WithFields("sandbox_id", id, "error", err.Error()).
-				Warn("firecracker_vm: failed to write /etc/resolv.conf")
+			killAndReap()
+			CleanupNetwork(netCfg)
+			return nil, fmt.Errorf("failed to write guest /etc/resolv.conf: %w", err)
 		}
 
 		// Configure guest IP, default route, and bring up the interface.
@@ -279,13 +284,20 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 			"ip addr add %s/30 dev eth0 && ip link set eth0 mtu %d && ip link set eth0 up && ip route add default via %s",
 			netCfg.GuestIP, mtu, netCfg.HostIP,
 		)
-		if _, err := vsockClient.Exec(ctx, ExecCommand{
+		res, err := vsockClient.Exec(ctx, ExecCommand{
 			ID:      "net-setup",
 			Command: []string{"sh", "-c", netCmd},
 			Timeout: 5000,
-		}); err != nil {
-			logger.WithFields("sandbox_id", id, "error", err.Error()).
-				Warn("firecracker_vm: failed to configure guest network")
+		})
+		if err != nil {
+			killAndReap()
+			CleanupNetwork(netCfg)
+			return nil, fmt.Errorf("failed to configure guest network: %w", err)
+		}
+		if res.ExitCode != 0 {
+			killAndReap()
+			CleanupNetwork(netCfg)
+			return nil, fmt.Errorf("failed to configure guest network: exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		}
 	}
 

@@ -865,14 +865,14 @@ func applyPortMapping(pm *firecrackerPortMapping) error {
 	guest := net.JoinHostPort(pm.GuestIP, strconv.Itoa(pm.GuestPort))
 	guestPort := strconv.Itoa(pm.GuestPort)
 
-	if err := runCmd("iptables", "-t", "nat", "-A", "PREROUTING", "-p", pm.Protocol, "--dport", hostPort, "-j", "DNAT", "--to-destination", guest); err != nil {
+	if err := runCmd("iptables", "-t", "nat", "-I", "PREROUTING", "1", "-p", pm.Protocol, "--dport", hostPort, "-j", "DNAT", "--to-destination", guest); err != nil {
 		return fmt.Errorf("failed to add PREROUTING rule: %w", err)
 	}
-	if err := runCmd("iptables", "-t", "nat", "-A", "OUTPUT", "-p", pm.Protocol, "-d", "127.0.0.1", "--dport", hostPort, "-j", "DNAT", "--to-destination", guest); err != nil {
+	if err := runCmd("iptables", "-t", "nat", "-I", "OUTPUT", "1", "-p", pm.Protocol, "-d", "127.0.0.1", "--dport", hostPort, "-j", "DNAT", "--to-destination", guest); err != nil {
 		_ = runCmd("iptables", "-t", "nat", "-D", "PREROUTING", "-p", pm.Protocol, "--dport", hostPort, "-j", "DNAT", "--to-destination", guest)
 		return fmt.Errorf("failed to add OUTPUT rule: %w", err)
 	}
-	if err := runCmd("iptables", "-A", "FORWARD", "-p", pm.Protocol, "-d", pm.GuestIP, "--dport", guestPort, "-j", "ACCEPT"); err != nil {
+	if err := runCmd("iptables", "-I", "FORWARD", "1", "-p", pm.Protocol, "-d", pm.GuestIP, "--dport", guestPort, "-j", "ACCEPT"); err != nil {
 		_ = runCmd("iptables", "-t", "nat", "-D", "OUTPUT", "-p", pm.Protocol, "-d", "127.0.0.1", "--dport", hostPort, "-j", "DNAT", "--to-destination", guest)
 		_ = runCmd("iptables", "-t", "nat", "-D", "PREROUTING", "-p", pm.Protocol, "--dport", hostPort, "-j", "DNAT", "--to-destination", guest)
 		return fmt.Errorf("failed to add FORWARD rule: %w", err)

@@ -17,6 +17,13 @@ func TestResolveWorkDir(t *testing.T) {
 	}
 }
 
+func TestDefaultGlobalSandboxConfigInheritsDNS(t *testing.T) {
+	cfg := DefaultGlobalSandboxConfig()
+	if len(cfg.DNSServers) != 0 {
+		t.Fatalf("default DNS servers = %v, want empty so backends inherit runtime DNS", cfg.DNSServers)
+	}
+}
+
 func TestParseSandboxConfig_WorkDir(t *testing.T) {
 	// 1. Explicit sandbox.work_dir wins.
 	cfg := ParseSandboxConfig(map[string]interface{}{

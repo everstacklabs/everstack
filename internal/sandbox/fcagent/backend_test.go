@@ -43,3 +43,29 @@ func TestRouteForMissingRouteReturnsTypedError(t *testing.T) {
 		t.Fatalf("routeFor err = %v, want ErrSandboxRouteMissing", err)
 	}
 }
+
+func TestBackendTargetUsesOwningAgentHostAndExposedPort(t *testing.T) {
+	b := &FCAgentBackend{
+		portMappings: map[string]map[int]*remotePortMapping{
+			"sbx-1": {
+				3000: {Target: "10.0.0.7:9090", HostPort: 41000, Protocol: "tcp"},
+			},
+		},
+	}
+
+	got, err := b.BackendTarget(context.Background(), "sbx-1", 3000)
+	if err != nil {
+		t.Fatalf("BackendTarget error: %v", err)
+	}
+	if got != "10.0.0.7:41000" {
+		t.Fatalf("BackendTarget = %q, want 10.0.0.7:41000", got)
+	}
+}
+
+func TestBackendTargetMissingMapping(t *testing.T) {
+	b := &FCAgentBackend{portMappings: make(map[string]map[int]*remotePortMapping)}
+
+	if _, err := b.BackendTarget(context.Background(), "missing", 3000); err == nil {
+		t.Fatal("BackendTarget missing mapping expected error")
+	}
+}

@@ -57,6 +57,34 @@ func TestGuestResolvers(t *testing.T) {
 	}
 }
 
+func TestNormalizeNetworkMode(t *testing.T) {
+	cases := []struct {
+		name string
+		in   sandbox.NetworkMode
+		want sandbox.NetworkMode
+	}{
+		{"empty defaults to allow", "", sandbox.NetworkAllow},
+		{"allow", sandbox.NetworkAllow, sandbox.NetworkAllow},
+		{"whitelist", sandbox.NetworkWhitelist, sandbox.NetworkWhitelist},
+		{"deny", sandbox.NetworkDeny, sandbox.NetworkDeny},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := normalizeNetworkMode(tc.in)
+			if err != nil {
+				t.Fatalf("normalizeNetworkMode(%q) error: %v", tc.in, err)
+			}
+			if got != tc.want {
+				t.Fatalf("normalizeNetworkMode(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+
+	if _, err := normalizeNetworkMode("surprise"); err == nil {
+		t.Fatal("normalizeNetworkMode(invalid) expected error")
+	}
+}
+
 func TestTapNameForVM(t *testing.T) {
 	// IFNAMSIZ caps interface names at 15 usable chars on Linux. The hash
 	// scheme must fit and must not collide for two distinct vmIDs that

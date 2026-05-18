@@ -76,6 +76,13 @@ service FirecrackerAgent {
   // VM and other sessions are unaffected. Idempotent — killing a
   // non-existent session is not an error.
   rpc KillSession(KillSessionRequest) returns (Empty);
+
+  // ExposePort makes a TCP port inside the microVM reachable from the
+  // firecracker-agent pod network namespace and returns the bound host port.
+  rpc ExposePort(ExposePortRequest) returns (ExposePortResponse);
+
+  // UnexposePort removes a previously exposed microVM port mapping.
+  rpc UnexposePort(UnexposePortRequest) returns (Empty);
 }
 
 message Empty {}
@@ -197,6 +204,23 @@ message SandboxStats {
   int64 block_write = 8;
   int32 pids = 9;
   int64 timestamp_unix = 10;
+}
+
+// --- Port exposure ---
+
+message ExposePortRequest {
+  string sandbox_id = 1;
+  int32 port = 2;
+  string protocol = 3;
+}
+
+message ExposePortResponse {
+  int32 host_port = 1;
+}
+
+message UnexposePortRequest {
+  string sandbox_id = 1;
+  int32 port = 2;
 }
 
 // --- Logs ---

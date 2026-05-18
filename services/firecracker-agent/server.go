@@ -154,7 +154,7 @@ func (s *AgentServer) Stats(ctx context.Context, req *fcpb.StatsRequest) (*fcpb.
 		CpuPercent:     st.CPUPercent,
 		MemoryUsage:    st.MemoryUsage,
 		MemoryLimit:    st.MemoryLimit,
-		MemoryPercent: st.MemoryPercent,
+		MemoryPercent:  st.MemoryPercent,
 		NetworkRxBytes: st.NetworkRxBytes,
 		NetworkTxBytes: st.NetworkTxBytes,
 		BlockRead:      st.BlockRead,
@@ -162,6 +162,27 @@ func (s *AgentServer) Stats(ctx context.Context, req *fcpb.StatsRequest) (*fcpb.
 		Pids:           int32(st.PIDs),
 		TimestampUnix:  st.Timestamp.Unix(),
 	}, nil
+}
+
+func (s *AgentServer) ExposePort(ctx context.Context, req *fcpb.ExposePortRequest) (*fcpb.ExposePortResponse, error) {
+	if req == nil {
+		return nil, fmt.Errorf("expose_port: request is nil")
+	}
+	hostPort, err := s.backend.ExposePort(ctx, req.SandboxId, int(req.Port), req.Protocol)
+	if err != nil {
+		return nil, err
+	}
+	return &fcpb.ExposePortResponse{HostPort: int32(hostPort)}, nil
+}
+
+func (s *AgentServer) UnexposePort(ctx context.Context, req *fcpb.UnexposePortRequest) (*fcpb.Empty, error) {
+	if req == nil {
+		return nil, fmt.Errorf("unexpose_port: request is nil")
+	}
+	if err := s.backend.UnexposePort(ctx, req.SandboxId, int(req.Port)); err != nil {
+		return nil, err
+	}
+	return &fcpb.Empty{}, nil
 }
 
 func (s *AgentServer) ListSandboxes(ctx context.Context, _ *fcpb.Empty) (*fcpb.ListSandboxesResponse, error) {
@@ -244,9 +265,9 @@ func (s *AgentServer) Shell(stream grpc.BidiStreamingServer[fcpb.ShellClientMess
 		if errors.Is(err, firecracker.ErrSessionGone) {
 			_ = stream.Send(&fcpb.ShellServerMessage{
 				Msg: &fcpb.ShellServerMessage_Exit{Exit: &fcpb.ShellExit{
-					Code:               -1,
-					Error:              "session_gone",
-					SessionTerminated:  true,
+					Code:              -1,
+					Error:             "session_gone",
+					SessionTerminated: true,
 				}},
 			})
 			return nil

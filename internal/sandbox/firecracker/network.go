@@ -61,6 +61,17 @@ type NetworkConfig struct {
 	DNSProxy *egress.DNSProxy `json:"-"`
 }
 
+func normalizeNetworkMode(mode sandbox.NetworkMode) (sandbox.NetworkMode, error) {
+	switch mode {
+	case "", sandbox.NetworkAllow:
+		return sandbox.NetworkAllow, nil
+	case sandbox.NetworkDeny, sandbox.NetworkWhitelist:
+		return mode, nil
+	default:
+		return "", fmt.Errorf("unsupported network mode %q", mode)
+	}
+}
+
 // GuestResolvers returns the list of nameservers the guest should write into
 // /etc/resolv.conf. In whitelist mode this is the host TAP IP (so DNS flows
 // through the per-VM proxy and gets gated against the allowlist); in other
@@ -77,6 +88,12 @@ func (c *NetworkConfig) GuestResolvers() []string {
 
 // SetupNetwork creates a TAP device and configures iptables for the VM.
 func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, dnsServers []string) (*NetworkConfig, error) {
+	normalizedMode, err := normalizeNetworkMode(mode)
+	if err != nil {
+		return nil, err
+	}
+	mode = normalizedMode
+
 	if len(dnsServers) == 0 {
 		// Prefer the fcagent pod's own resolvers (cluster CoreDNS) over
 		// hard-coding 8.8.8.8 — managed K8s clusters frequently block
@@ -468,6 +485,8 @@ func configureIptables(cfg *NetworkConfig) error {
 			logger.WithFields("tap", cfg.TapDevice, "allowed_hosts", len(cfg.AllowedHosts)).
 				Debug("firecracker_network: whitelist gated at DNS proxy, allowing MASQUERADEd egress")
 		}
+	default:
+		return fmt.Errorf("unsupported network mode %q", cfg.Mode)
 	}
 
 	// Jump into the per-VM chain at the very top of FORWARD for both

@@ -431,11 +431,15 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 		MaxTimeoutSecs:           3600,
 		DefaultIdleRetentionSecs: 1 * 24 * 60 * 60,   // 1 day
 		MaxIdleRetentionSecs:     365 * 24 * 60 * 60, // 1 year
-		DNSServers:               []string{"8.8.8.8", "1.1.1.1"},
-		MaxConcurrentCreates:     5,
-		DefaultKeepWarmIdleSecs:  300,
-		DefaultIdleSleepSecs:     30 * 60, // 30 min — even "Never expire" sandboxes sleep when idle
-		WarmImages:               []string{DefaultBaseImage},
+		// Empty means "inherit the backend/runtime resolver." For
+		// firecracker-agent this lets the VM use the agent pod's
+		// Kubernetes DNS path instead of hard-coding public resolvers
+		// that many clusters block.
+		DNSServers:              nil,
+		MaxConcurrentCreates:    5,
+		DefaultKeepWarmIdleSecs: 300,
+		DefaultIdleSleepSecs:    30 * 60, // 30 min — even "Never expire" sandboxes sleep when idle
+		WarmImages:              []string{DefaultBaseImage},
 		Pricing: SandboxPricingConfig{
 			Enabled:  true,
 			Currency: "USD",
