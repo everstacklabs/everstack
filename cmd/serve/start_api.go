@@ -717,6 +717,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("DELETE")
 
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/shell-sessions", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxShellSessionsHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/shell-sessions/{shell_session_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxKillShellSessionHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
+
 	// Sandbox SSH info — registered directly on the gorilla mux to bypass
 	// API key validation middleware (CLI requests don't have same-origin headers).
 	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/ssh-info", func(w http.ResponseWriter, r *http.Request) {

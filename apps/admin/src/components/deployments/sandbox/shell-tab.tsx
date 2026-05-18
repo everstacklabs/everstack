@@ -9,23 +9,31 @@ import { ShellSessionsPanel } from './shell-sessions-panel'
 const XTerminal = lazy(() => import('./shell-terminal').then((mod) => ({ default: mod.ShellTerminal })))
 
 export function ShellTab() {
-    const { instances, activeSessionId } = useSandboxContext()
+    const { instances, activeSessionId, activeSandboxId } = useSandboxContext()
     const runningInstances = instances.filter(isSandboxRunning)
+    const activeInstance = activeSandboxId
+        ? runningInstances.find((i) => i.id === activeSandboxId)
+        : runningInstances.find((i) => i.sessionId === activeSessionId)
 
     return (
         <div className="flex flex-col h-full">
-            {/* Session selector */}
+            {/* Sandbox selector */}
             <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
                 <SandboxSessionPicker />
             </div>
 
             {/* Terminal */}
             <div className="flex-1 min-h-0 overflow-hidden">
-                {activeSessionId ? (
+                {activeInstance ? (
                     <Suspense fallback={<div className="flex items-center justify-center h-full"><Loader loaderText="Loading terminal..." /></div>}>
                         <div className="flex h-full">
                             <div className="flex-1 min-w-0">
-                                <XTerminal image={runningInstances.find((i) => i.sessionId === activeSessionId)?.image ?? ''} sessionId={activeSessionId} />
+                                <XTerminal
+                                    key={activeInstance.id}
+                                    image={activeInstance.image ?? ''}
+                                    sandboxId={activeInstance.id}
+                                    sessionId={activeInstance.sessionId}
+                                />
                             </div>
                             {/* Sessions panel sits alongside the terminal so
                                 operators can see/kill orphaned tmux sessions
@@ -33,7 +41,7 @@ export function ShellTab() {
                                 so it doesn't dominate at typical viewport
                                 widths. */}
                             <aside className="w-72 shrink-0 border-l border-brand-main-700 p-3 overflow-y-auto">
-                                <ShellSessionsPanel sessionId={activeSessionId} />
+                                <ShellSessionsPanel sandboxId={activeInstance.id} />
                             </aside>
                         </div>
                     </Suspense>
@@ -45,9 +53,9 @@ export function ShellTab() {
                                 <Iconify.Icon icon="heroicons:command-line" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No session selected</h3>
+                        <h3 className="text-base font-medium text-white mb-2">No sandbox selected</h3>
                         <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
-                            Select a running sandbox session to open a shell.
+                            Select a running sandbox to open a shell.
                         </p>
                     </div>
                 )}

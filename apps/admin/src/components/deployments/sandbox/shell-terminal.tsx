@@ -7,10 +7,11 @@ import '@xterm/xterm/css/xterm.css'
 
 interface ShellTerminalProps {
     image: string
+    sandboxId: string
     sessionId: string
 }
 
-export function ShellTerminal({ image, sessionId }: ShellTerminalProps) {
+export function ShellTerminal({ image, sandboxId, sessionId }: ShellTerminalProps) {
     const termRef = useRef<HTMLDivElement>(null)
     const terminalRef = useRef<Terminal | null>(null)
     const fitAddonRef = useRef<FitAddon | null>(null)
@@ -22,7 +23,7 @@ export function ShellTerminal({ image, sessionId }: ShellTerminalProps) {
         isConnected,
         isReconnecting,
         reattached,
-    } = useSandboxShell(sessionId)
+    } = useSandboxShell(sandboxId)
 
     // The hook auto-reconnects on drop with exponential backoff and
     // preserves the persistent shell session, so the manual button
@@ -135,7 +136,7 @@ export function ShellTerminal({ image, sessionId }: ShellTerminalProps) {
             terminalRef.current = null
             fitAddonRef.current = null
         }
-    }, [sessionId]) // eslint-disable-line react-hooks/exhaustive-deps
+    }, [sandboxId]) // eslint-disable-line react-hooks/exhaustive-deps
 
     return (
         <div className="flex flex-col h-full">

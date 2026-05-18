@@ -1083,15 +1083,16 @@ type ShellServerEvent = {
   message?: string
 }
 
-// Storage key for the persistent shell session ID. Per-sandbox so two
-// tabs on different sandboxes don't trample each other. Cleared on
-// "session_gone" so the next connect starts fresh.
-const shellSessionStorageKey = (sandboxSessionId: string) =>
-  `everstack:shell-session:${sandboxSessionId}`
+// Storage key for the persistent shell session ID. Keyed by the concrete
+// sandbox instance ID, not the higher-level agent/session ID: multiple
+// manual sandboxes can share a session lineage but must never share a tmux
+// session.
+const shellSessionStorageKey = (sandboxId: string) =>
+  `everstack:shell-session:${sandboxId}`
 
 const MAX_RECONNECT_DELAY_MS = 30_000
 
-export function useSandboxShell(sessionId: string | undefined) {
+export function useSandboxShell(sandboxId: string | undefined) {
   const [isConnected, setIsConnected] = useState(false)
   const [isReconnecting, setIsReconnecting] = useState(false)
   const [reattached, setReattached] = useState(false)
@@ -1105,29 +1106,33 @@ export function useSandboxShell(sessionId: string | undefined) {
   } | null>(null)
   const reconnectTimerRef = useRef<number | null>(null)
   const reconnectDelayRef = useRef(1_000)
+  // Monotonic connection generation. Closing an old WebSocket after a
+  // sandbox switch must not schedule a reconnect against its stale
+  // sandbox/session identity.
+  const connectionGenerationRef = useRef(0)
   // True while the user-facing teardown is in progress so the
   // automatic reconnect loop doesn't fight it.
   const userDisconnectedRef = useRef(false)
 
   const clearStoredShellSession = useCallback(() => {
-    if (!sessionId) return
+    if (!sandboxId) return
     try {
-      sessionStorage.removeItem(shellSessionStorageKey(sessionId))
+      sessionStorage.removeItem(shellSessionStorageKey(sandboxId))
     } catch {
       // sessionStorage can throw in private modes — non-fatal.
     }
-  }, [sessionId])
+  }, [sandboxId])
 
   const storeShellSession = useCallback(
     (id: string) => {
-      if (!sessionId || !id) return
+      if (!sandboxId || !id) return
       try {
-        sessionStorage.setItem(shellSessionStorageKey(sessionId), id)
+        sessionStorage.setItem(shellSessionStorageKey(sandboxId), id)
       } catch {
         // Same as clearStoredShellSession — best-effort.
       }
     },
-    [sessionId],
+    [sandboxId],
   )
 
   // getOrCreateShellSession returns the persisted shell-session id for
@@ -1140,15 +1145,15 @@ export function useSandboxShell(sessionId: string | undefined) {
   // every reconnect that fired before that report landed back in the
   // sessionStorage created its own orphan session.
   const getOrCreateShellSession = useCallback(() => {
-    if (!sessionId) return ''
+    if (!sandboxId) return ''
     try {
-      const existing = sessionStorage.getItem(shellSessionStorageKey(sessionId))
+      const existing = sessionStorage.getItem(shellSessionStorageKey(sandboxId))
       if (existing) return existing
       const minted =
         typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID()
           : `${Date.now()}-${Math.random().toString(16).slice(2)}`
-      sessionStorage.setItem(shellSessionStorageKey(sessionId), minted)
+      sessionStorage.setItem(shellSessionStorageKey(sandboxId), minted)
       return minted
     } catch {
       // sessionStorage can throw in private modes — degrade to empty.
@@ -1156,7 +1161,7 @@ export function useSandboxShell(sessionId: string | undefined) {
       // is losing reattach across reconnects in this private session.
       return ''
     }
-  }, [sessionId])
+  }, [sandboxId])
 
   const openSocket = useCallback(
     (
@@ -1164,14 +1169,17 @@ export function useSandboxShell(sessionId: string | undefined) {
       onClose?: () => void,
       shellSessionId?: string,
     ) => {
-      if (!sessionId) return
+      if (!sandboxId) return
+
+      const generation = connectionGenerationRef.current + 1
+      connectionGenerationRef.current = generation
 
       const baseUrl = getApiBaseUrl()
       const wsProtocol = baseUrl.startsWith('https') ? 'wss' : 'ws'
       const query = shellSessionId
         ? `?shell_session=${encodeURIComponent(shellSessionId)}`
         : ''
-      const wsUrl = `${wsProtocol}://${baseUrl.replace(/^https?:\/\//, '')}/v1/sandbox/${sessionId}/shell${query}`
+      const wsUrl = `${wsProtocol}://${baseUrl.replace(/^https?:\/\//, '')}/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/shell${query}`
 
       const ws = new WebSocket(wsUrl)
       ws.binaryType = 'arraybuffer'
@@ -1179,7 +1187,7 @@ export function useSandboxShell(sessionId: string | undefined) {
       handlersRef.current = { onData, onClose }
 
       ws.onopen = () => {
-        if (wsRef.current !== ws) return
+        if (connectionGenerationRef.current !== generation || wsRef.current !== ws) return
         setIsConnected(true)
         setIsReconnecting(false)
         // Reset the backoff after a successful open so the next drop
@@ -1188,7 +1196,7 @@ export function useSandboxShell(sessionId: string | undefined) {
       }
 
       ws.onmessage = (event) => {
-        if (wsRef.current !== ws) return
+        if (connectionGenerationRef.current !== generation || wsRef.current !== ws) return
         if (event.data instanceof ArrayBuffer) {
           onData(new TextDecoder().decode(event.data))
           return
@@ -1219,12 +1227,14 @@ export function useSandboxShell(sessionId: string | undefined) {
       }
 
       const scheduleReconnect = () => {
+        if (connectionGenerationRef.current !== generation) return
         if (userDisconnectedRef.current) return
         if (reconnectTimerRef.current !== null) return
         const delay = reconnectDelayRef.current
         setIsReconnecting(true)
         reconnectTimerRef.current = window.setTimeout(() => {
           reconnectTimerRef.current = null
+          if (connectionGenerationRef.current !== generation) return
           reconnectDelayRef.current = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS)
           if (userDisconnectedRef.current) return
           const handlers = handlersRef.current
@@ -1239,6 +1249,7 @@ export function useSandboxShell(sessionId: string | undefined) {
       }
 
       ws.onclose = () => {
+        if (connectionGenerationRef.current !== generation) return
         if (wsRef.current === ws) {
           setIsConnected(false)
           wsRef.current = null
@@ -1258,23 +1269,25 @@ export function useSandboxShell(sessionId: string | undefined) {
       }
 
       ws.onerror = () => {
+        if (connectionGenerationRef.current !== generation) return
         ws.close()
       }
     },
-    [sessionId, storeShellSession, clearStoredShellSession, getOrCreateShellSession],
+    [sandboxId, storeShellSession, clearStoredShellSession, getOrCreateShellSession],
   )
 
   const connect = useCallback(
     (onData: (data: string) => void, onClose?: () => void) => {
-      if (!sessionId || wsRef.current) return
+      if (!sandboxId || wsRef.current) return
       userDisconnectedRef.current = false
       reconnectDelayRef.current = 1_000
+      setReattached(false)
       // Always send a client-minted id (or persisted one). The server
       // honours it via LoadOrStore single-flight, so concurrent
       // reconnects converge on a single tmux session.
       openSocket(onData, onClose, getOrCreateShellSession())
     },
-    [sessionId, openSocket, getOrCreateShellSession],
+    [sandboxId, openSocket, getOrCreateShellSession],
   )
 
   const send = useCallback((data: string) => {
@@ -1291,6 +1304,7 @@ export function useSandboxShell(sessionId: string | undefined) {
 
   const disconnect = useCallback(() => {
     userDisconnectedRef.current = true
+    connectionGenerationRef.current += 1
     if (reconnectTimerRef.current !== null) {
       clearTimeout(reconnectTimerRef.current)
       reconnectTimerRef.current = null
@@ -1300,12 +1314,14 @@ export function useSandboxShell(sessionId: string | undefined) {
     handlersRef.current = null
     setIsConnected(false)
     setIsReconnecting(false)
+    setReattached(false)
     ws?.close()
   }, [])
 
   useEffect(() => {
     return () => {
       userDisconnectedRef.current = true
+      connectionGenerationRef.current += 1
       if (reconnectTimerRef.current !== null) {
         clearTimeout(reconnectTimerRef.current)
         reconnectTimerRef.current = null
@@ -1340,25 +1356,25 @@ type ShellSessionsResponse = {
   sessions: ShellSessionRow[]
 }
 
-const shellSessionsQueryKey = (sessionId: string) =>
-  ['sandbox', sessionId, 'shell-sessions'] as const
+const shellSessionsQueryKey = (sandboxId: string) =>
+  ['sandbox', sandboxId, 'shell-sessions'] as const
 
 // useSandboxShellSessions polls the persistent shell sessions for a
 // sandbox every 15s while the page is visible — matches the existing
 // sandbox-stats cadence so we're not introducing a new noisy poller.
 // React Query handles the visibility-pause and dedupes the request
 // across multiple consumers (panel + status hints in the shell tab).
-export function useSandboxShellSessions(sessionId: string | undefined) {
+export function useSandboxShellSessions(sandboxId: string | undefined) {
   return useQuery({
-    queryKey: sessionId ? shellSessionsQueryKey(sessionId) : ['shell-sessions', 'idle'],
-    enabled: Boolean(sessionId),
+    queryKey: sandboxId ? shellSessionsQueryKey(sandboxId) : ['shell-sessions', 'idle'],
+    enabled: Boolean(sandboxId),
     refetchInterval: 15_000,
     refetchOnWindowFocus: true,
     queryFn: async (): Promise<ShellSessionRow[]> => {
-      if (!sessionId) return []
+      if (!sandboxId) return []
       const baseUrl = getApiBaseUrl()
       const resp = await fetch(
-        `${baseUrl}/v1/sandbox/${encodeURIComponent(sessionId)}/shell-sessions`,
+        `${baseUrl}/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/shell-sessions`,
         { credentials: 'include' },
       )
       if (!resp.ok) {
@@ -1380,15 +1396,15 @@ export function useSandboxShellSessions(sessionId: string | undefined) {
 // button. Optimistically removes the row from the cached list so the
 // UI feels instant; rolls back on error.
 export function useKillShellSession(
-  sessionId: string | undefined,
+  sandboxId: string | undefined,
 ): UseMutationResult<void, Error, string> {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (shellSessionId: string) => {
-      if (!sessionId) throw new Error('sessionId is required')
+      if (!sandboxId) throw new Error('sandboxId is required')
       const baseUrl = getApiBaseUrl()
       const resp = await fetch(
-        `${baseUrl}/v1/sandbox/${encodeURIComponent(sessionId)}/shell-sessions/${encodeURIComponent(shellSessionId)}`,
+        `${baseUrl}/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/shell-sessions/${encodeURIComponent(shellSessionId)}`,
         {
           method: 'DELETE',
           credentials: 'include',
@@ -1399,27 +1415,27 @@ export function useKillShellSession(
       }
     },
     onMutate: async (shellSessionId) => {
-      if (!sessionId) return { previous: undefined as ShellSessionRow[] | undefined }
-      await queryClient.cancelQueries({ queryKey: shellSessionsQueryKey(sessionId) })
-      const previous = queryClient.getQueryData<ShellSessionRow[]>(shellSessionsQueryKey(sessionId))
+      if (!sandboxId) return { previous: undefined as ShellSessionRow[] | undefined }
+      await queryClient.cancelQueries({ queryKey: shellSessionsQueryKey(sandboxId) })
+      const previous = queryClient.getQueryData<ShellSessionRow[]>(shellSessionsQueryKey(sandboxId))
       if (previous) {
         queryClient.setQueryData<ShellSessionRow[]>(
-          shellSessionsQueryKey(sessionId),
+          shellSessionsQueryKey(sandboxId),
           previous.filter((s) => s.id !== shellSessionId),
         )
       }
       return { previous }
     },
     onError: (_err, _shellSessionId, ctx) => {
-      if (!sessionId) return
+      if (!sandboxId) return
       const previous = (ctx as { previous?: ShellSessionRow[] } | undefined)?.previous
       if (previous) {
-        queryClient.setQueryData(shellSessionsQueryKey(sessionId), previous)
+        queryClient.setQueryData(shellSessionsQueryKey(sandboxId), previous)
       }
     },
     onSettled: () => {
-      if (!sessionId) return
-      queryClient.invalidateQueries({ queryKey: shellSessionsQueryKey(sessionId) })
+      if (!sandboxId) return
+      queryClient.invalidateQueries({ queryKey: shellSessionsQueryKey(sandboxId) })
     },
   })
 }
@@ -1427,10 +1443,10 @@ export function useKillShellSession(
 // Helper used by the panel to surface the current tab's shell
 // session ID (the one the user's WebSocket attached to). Stored in
 // sessionStorage by useSandboxShell — keep both in sync.
-export function readCurrentShellSessionId(sessionId: string | undefined): string {
-  if (!sessionId) return ''
+export function readCurrentShellSessionId(sandboxId: string | undefined): string {
+  if (!sandboxId) return ''
   try {
-    return sessionStorage.getItem(`everstack:shell-session:${sessionId}`) ?? ''
+    return sessionStorage.getItem(shellSessionStorageKey(sandboxId)) ?? ''
   } catch {
     return ''
   }

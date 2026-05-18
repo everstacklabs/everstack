@@ -7,7 +7,7 @@ import {
 } from '@/hooks/deployments/use-sandbox'
 
 interface ShellSessionsPanelProps {
-    sessionId: string
+    sandboxId: string
 }
 
 // ShellSessionsPanel renders the persistent shell sessions for a
@@ -17,9 +17,9 @@ interface ShellSessionsPanelProps {
 // design. Operators use this panel to spot leaked sessions and kill
 // them; users use it to confirm which session their current tab is
 // attached to (highlighted row).
-export function ShellSessionsPanel({ sessionId }: ShellSessionsPanelProps) {
-    const { data: sessions, isLoading, isError, refetch } = useSandboxShellSessions(sessionId)
-    const killMutation = useKillShellSession(sessionId)
+export function ShellSessionsPanel({ sandboxId }: ShellSessionsPanelProps) {
+    const { data: sessions, isLoading, isError, refetch } = useSandboxShellSessions(sandboxId)
+    const killMutation = useKillShellSession(sandboxId)
 
     // Track which row is in the "click to confirm" state. One at a
     // time — clicking Kill on a second row reverts the first.
@@ -29,8 +29,8 @@ export function ShellSessionsPanel({ sessionId }: ShellSessionsPanelProps) {
     // visually mark the row that "is you." Read once per render —
     // sessionStorage is synchronous and cheap.
     const currentShellSessionId = useMemo(
-        () => readCurrentShellSessionId(sessionId),
-        [sessionId],
+        () => readCurrentShellSessionId(sandboxId),
+        [sandboxId],
     )
 
     if (isLoading) {

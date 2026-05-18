@@ -32,25 +32,20 @@ type listShellSessionsResponse struct {
 }
 
 // HandleListSandboxShellSessions returns the list of persistent shell
-// sessions inside a sandbox. The session_id in the URL is the SANDBOX
-// session ID — same shape the existing /v1/sandbox/{session_id}/shell
-// route uses. Per-session IDs are returned in the body.
+// sessions inside a sandbox. It supports both the legacy session_id route
+// and the concrete sandbox instance route:
 //
 // GET /v1/sandbox/{session_id}/shell-sessions
+// GET /v1/sandbox/instances/{sandbox_id}/shell-sessions
 func (s *Server) HandleListSandboxShellSessions(w http.ResponseWriter, r *http.Request) {
-	sessionID := sandboxSessionIDFromRequest(r)
-	if sessionID == "" {
-		writeJSONError(w, http.StatusBadRequest, "session_id is required")
-		return
-	}
 	if s.sandboxMgr == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "sandbox feature is not enabled")
 		return
 	}
 
-	inst, err := s.resolveSandboxInstance(r.Context(), sessionID)
+	inst, err := s.resolveShellSandboxInstance(r.Context(), r)
 	if err != nil {
-		writeJSONError(w, http.StatusNotFound, "no sandbox for this session")
+		writeJSONError(w, http.StatusNotFound, "sandbox not found")
 		return
 	}
 
@@ -93,11 +88,11 @@ func (s *Server) HandleListSandboxShellSessions(w http.ResponseWriter, r *http.R
 // admin UI doesn't have to special-case a race with the reaper.
 //
 // DELETE /v1/sandbox/{session_id}/shell-sessions/{shell_session_id}
+// DELETE /v1/sandbox/instances/{sandbox_id}/shell-sessions/{shell_session_id}
 func (s *Server) HandleKillSandboxShellSession(w http.ResponseWriter, r *http.Request) {
-	sessionID := sandboxSessionIDFromRequest(r)
 	shellSessionID := mux.Vars(r)["shell_session_id"]
-	if sessionID == "" || shellSessionID == "" {
-		writeJSONError(w, http.StatusBadRequest, "session_id and shell_session_id are required")
+	if shellSessionID == "" {
+		writeJSONError(w, http.StatusBadRequest, "shell_session_id is required")
 		return
 	}
 	if s.sandboxMgr == nil {
@@ -105,9 +100,9 @@ func (s *Server) HandleKillSandboxShellSession(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	inst, err := s.resolveSandboxInstance(r.Context(), sessionID)
+	inst, err := s.resolveShellSandboxInstance(r.Context(), r)
 	if err != nil {
-		writeJSONError(w, http.StatusNotFound, "no sandbox for this session")
+		writeJSONError(w, http.StatusNotFound, "sandbox not found")
 		return
 	}
 
@@ -129,6 +124,21 @@ func (s *Server) HandleKillSandboxShellSession(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// resolveShellSandboxInstance resolves the sandbox addressed by either
+// /v1/sandbox/{session_id}/... or /v1/sandbox/instances/{sandbox_id}/...
+// routes. Prefer the concrete sandbox ID route when present because
+// multiple sandbox rows can share a session_id.
+func (s *Server) resolveShellSandboxInstance(ctx context.Context, r *http.Request) (instanceRef, error) {
+	if sandboxID := mux.Vars(r)["sandbox_id"]; sandboxID != "" {
+		return s.resolveSandboxInstanceByIDOrName(ctx, sandboxID)
+	}
+	sessionID := sandboxSessionIDFromRequest(r)
+	if sessionID == "" {
+		return instanceRef{}, errMissingSandboxIdentifier
+	}
+	return s.resolveSandboxInstance(ctx, sessionID)
+}
+
 // resolveSandboxInstance mirrors the lookup path used by the shell
 // WebSocket handler: in-memory cache first, fall back to the DB so
 // the endpoints survive a gateway pod restart even when this pod
@@ -146,6 +156,20 @@ func (s *Server) resolveSandboxInstance(ctx context.Context, sessionID string) (
 	return instanceRef{ID: dbInst.ID, TenantID: dbInst.Config.TenantID}, nil
 }
 
+// resolveSandboxInstanceByIDOrName mirrors HandleSandboxShellByIDOrName.
+func (s *Server) resolveSandboxInstanceByIDOrName(ctx context.Context, sandboxID string) (instanceRef, error) {
+	if inst, ok := s.sandboxMgr.GetBySandboxIDOrName(sandboxID); ok {
+		return instanceRef{ID: inst.ID, TenantID: inst.Config.TenantID}, nil
+	}
+	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	dbInst, err := s.sandboxMgr.LookupInstanceByIDFromDB(dbCtx, sandboxID)
+	if err != nil {
+		return instanceRef{}, err
+	}
+	return instanceRef{ID: dbInst.ID, TenantID: dbInst.Config.TenantID}, nil
+}
+
 // instanceRef is the small slice of sandbox.Instance that the session
 // endpoints actually need — keeps the function signature obvious and
 // avoids passing a pointer that might tempt callers to mutate manager
@@ -153,6 +177,14 @@ func (s *Server) resolveSandboxInstance(ctx context.Context, sessionID string) (
 type instanceRef struct {
 	ID       string
 	TenantID string
+}
+
+var errMissingSandboxIdentifier = &missingSandboxIdentifierError{}
+
+type missingSandboxIdentifierError struct{}
+
+func (*missingSandboxIdentifierError) Error() string {
+	return "session_id or sandbox_id is required"
 }
 
 // sandboxSessionIDFromRequest pulls the sandbox session_id from the

@@ -133,23 +133,23 @@ function formatInstanceLabel(inst: SandboxInstance): string {
 }
 
 export function SandboxSessionPicker() {
-    const { instances, activeSessionId, setSelectedSessionId } = useSandboxContext()
+    const { instances, activeSandboxId, setSelectedSandboxId } = useSandboxContext()
     const runningInstances = instances.filter(isSandboxRunning)
 
     return (
         <>
-            <label className="text-xs text-white/50">Session:</label>
+            <label className="text-xs text-white/50">Sandbox:</label>
             <Select
-                value={activeSessionId ?? ''}
-                onValueChange={(value) => setSelectedSessionId(value)}
+                value={activeSandboxId ?? ''}
+                onValueChange={(value) => setSelectedSandboxId(value)}
                 disabled={runningInstances.length === 0}
             >
                 <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white text-sm min-w-[200px] h-8">
-                    <SelectValue placeholder={runningInstances.length === 0 ? 'No active sessions' : 'Select a session...'} />
+                    <SelectValue placeholder={runningInstances.length === 0 ? 'No active sandboxes' : 'Select a sandbox...'} />
                 </SelectTrigger>
                 <SelectContent>
                     {runningInstances.map((inst) => (
-                        <SelectItem key={inst.sessionId} value={inst.sessionId}>
+                        <SelectItem key={inst.id} value={inst.id}>
                             {formatInstanceLabel(inst)}
                         </SelectItem>
                     ))}
