@@ -43,6 +43,12 @@ service FirecrackerAgent {
   // NodeInfo returns metadata about this agent's host node.
   rpc NodeInfo(Empty) returns (NodeInfoResponse);
 
+  // GetNodeHealth returns the current host pressure signal. Polled by
+  // the gateway-side load balancer every ~10s to gate placement: an
+  // unhealthy node is skipped for new sandbox creates until pressure
+  // recovers. Cheap to call — no disk I/O, just /proc + statfs reads.
+  rpc GetNodeHealth(Empty) returns (NodeHealth);
+
   // Logs streams sandbox logs to the caller.
   rpc Logs(LogsRequest) returns (stream LogChunk);
 
@@ -385,4 +391,38 @@ message NodeInfoResponse {
   int32 active_vms = 4;
   int32 max_total = 5;
   int64 timestamp_unix = 6;
+}
+
+// NodeHealth is the host's self-reported pressure signal. Returned by
+// GetNodeHealth; cached by the gateway-side LoadBalancer and consulted
+// before every sandbox placement. healthy=false → skip this node for
+// new creates until the next refresh.
+//
+// Thresholds are evaluated host-side so the load balancer doesn't have
+// to know the policy — that keeps the gateway thin and lets per-host
+// overrides (e.g. tighter disk limits on small nodes) live with the
+// node config.
+message NodeHealth {
+  // Computed bool — true means safe to schedule new sandboxes here.
+  // When false, `reason` explains which threshold tripped.
+  bool healthy = 1;
+  string reason = 2;
+
+  // Pressure percentages (0..100). disk is the workdir filesystem
+  // (where rootfs overlays land); mem is /proc/meminfo Available
+  // against Total; cpu is the 1-minute load average normalized by
+  // logical CPUs; fd is open FDs against the soft rlimit.
+  double disk_pct = 3;
+  double mem_pct = 4;
+  double cpu_pct = 5;
+  double fd_pct = 6;
+
+  // Current VM count and configured maximum on this node. The
+  // scheduler may also choose to weight by remaining capacity.
+  int32 vm_count = 7;
+  int32 vm_max = 8;
+
+  // Wall-clock timestamp the snapshot was taken. The cache uses this
+  // to age stale entries; >30s old → re-probe before trusting.
+  int64 timestamp_unix = 9;
 }

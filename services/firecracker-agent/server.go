@@ -205,6 +205,21 @@ func (s *AgentServer) NodeInfo(_ context.Context, _ *fcpb.Empty) (*fcpb.NodeInfo
 	}, nil
 }
 
+// GetNodeHealth returns the agent's self-assessed pressure signal.
+// Polled by the gateway's LoadBalancer to gate placement: when
+// healthy=false this node gets skipped for new sandbox creates
+// until the next poll cycle. Cheap to compute — pure reads from
+// /proc + statfs + rlimit, no I/O on the hot path.
+//
+// Thresholds are evaluated host-side so the gateway stays thin and
+// per-host overrides (e.g. small-disk dev nodes) live with the
+// node config. Override via FCAGENT_HEALTH_DISK_PCT,
+// FCAGENT_HEALTH_MEM_PCT, FCAGENT_HEALTH_CPU_PCT,
+// FCAGENT_HEALTH_FD_PCT env vars.
+func (s *AgentServer) GetNodeHealth(_ context.Context, _ *fcpb.Empty) (*fcpb.NodeHealth, error) {
+	return collectHostHealth(s.backend, defaultPressureThresholds()), nil
+}
+
 // Logs streams sandbox log bytes to the caller.
 func (s *AgentServer) Logs(req *fcpb.LogsRequest, stream grpc.ServerStreamingServer[fcpb.LogChunk]) error {
 	if req == nil {

@@ -177,6 +177,17 @@ func (b *FirecrackerBackend) TrackedIDs() map[string]struct{} {
 // know where on disk to look.
 func (b *FirecrackerBackend) WorkDir() string { return b.config.WorkDir }
 
+// PoolMaxTotal returns the configured hard cap on this node's total VM
+// count (warm + active). Used by the pressure collector to compute
+// remaining capacity for the placement signal. Zero when the pool is
+// not configured.
+func (b *FirecrackerBackend) PoolMaxTotal() int {
+	if b.pool == nil {
+		return 0
+	}
+	return b.pool.MaxTotal()
+}
+
 // getOrCreateLogs returns the log buffer for a sandbox, creating one if needed.
 func (b *FirecrackerBackend) getOrCreateLogs(id string) *logbuffer.Buffer {
 	b.logsMu.RLock()

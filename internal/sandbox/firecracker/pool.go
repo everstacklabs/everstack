@@ -83,6 +83,16 @@ type VMPool struct {
 	done   chan struct{}
 }
 
+// MaxTotal returns the configured hard cap on warm + active VMs.
+// Exposed for the host-pressure collector which uses remaining
+// capacity as a placement-gating input.
+func (p *VMPool) MaxTotal() int {
+	if p == nil {
+		return 0
+	}
+	return p.config.Pool.MaxTotal
+}
+
 // NewVMPool creates and optionally warms a VM pool.
 func NewVMPool(cfg FirecrackerConfig) *VMPool {
 	ctx, cancel := context.WithCancel(context.Background())

@@ -56,9 +56,10 @@ type TLSConfig struct {
 
 // FCAgentBackend is a gRPC proxy backend for Firecracker agents.
 type FCAgentBackend struct {
-	cfg       Config
-	discovery *Discovery
-	lb        *LoadBalancer
+	cfg         Config
+	discovery   *Discovery
+	lb          *LoadBalancer
+	healthCache *HealthCache
 
 	// Route table: sandbox id -> agent target address.
 	// We sticky-route each sandbox to the agent that created it.
@@ -100,11 +101,20 @@ func New(cfg Config) (*FCAgentBackend, error) {
 		return nil, fmt.Errorf("fcagent: discovery init: %w", err)
 	}
 
+	// Pressure-aware placement: poll each agent's NodeHealth every
+	// 10s, cache the result, and let the LoadBalancer skip degraded
+	// hosts before round-robin. Without this, a node hitting disk
+	// pressure (the trigger for the 2026-05-20 vsock-wedge cascade)
+	// keeps receiving new creates until every one of them fails the
+	// post-boot health probe — multiplying the visible damage.
+	healthCache := StartHealthCache(disc)
+
 	return &FCAgentBackend{
-		cfg:       cfg,
-		discovery: disc,
-		lb:        NewLoadBalancer(disc),
-		routes:    make(map[string]string),
+		cfg:         cfg,
+		discovery:   disc,
+		lb:          NewLoadBalancerWithHealth(disc, healthCache),
+		healthCache: healthCache,
+		routes:      make(map[string]string),
 
 		portMappings: make(map[string]map[int]*remotePortMapping),
 	}, nil
