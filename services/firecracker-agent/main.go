@@ -143,7 +143,7 @@ func main() {
 	// HTTP-not-gRPC, and we don't want a misbehaving scraper to
 	// affect the gRPC listener's connection budget.
 	metricsAddr := envOr("FC_METRICS_ADDR", ":9091")
-	metricsSrv := startMetricsServer(metricsAddr)
+	metricsSrv := startMetricsServer(metricsAddr, agentServer)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -336,12 +336,17 @@ func envBool(key string, fallback bool) bool {
 // is the user-visible interface; without metrics we lose observability
 // but sandboxes keep working. Better to surface "metrics down" via
 // scrape failure alerts than to take the whole pod out of rotation.
-func startMetricsServer(addr string) *http.Server {
+func startMetricsServer(addr string, agentServer *AgentServer) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// /logs/{sandboxID} — SSE-streamed sandbox logs. Same content
+	// the gRPC Logs RPC serves, exposed over HTTP for browser-
+	// direct consumption (EventSource) without a gRPC stack. See
+	// logs_sse.go for the wire format + query knobs.
+	mux.HandleFunc("/logs/", agentServer.handleLogsSSE)
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           mux,
