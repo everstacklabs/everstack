@@ -266,6 +266,16 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	// One retry: transient vsock-write failures, kernel asking for a
 	// moment between iface up and route insertion, that sort of thing.
 	// Two attempts is enough to absorb those without masking a real bug.
+	//
+	// vsock i/o timeouts are treated differently: when the transport
+	// itself is broken (write/read timeouts that aren't about network
+	// reachability), gating the VM on the probe just turns one bug
+	// into many — every provision fails, the user can't access any
+	// sandbox to investigate, and the real problem (guest agent dead,
+	// host disk full, firecracker zombies) is hidden behind a cascade
+	// of self-test failures. We log loudly and let the VM through; the
+	// caller will fail fast on the first real Exec when they try to
+	// use it, giving the operator a clearer signal.
 	if netCfg != nil {
 		var lastErr error
 		for attempt := 1; attempt <= 2; attempt++ {
@@ -281,9 +291,22 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 			time.Sleep(500 * time.Millisecond)
 		}
 		if lastErr != nil {
-			killAndReap()
-			CleanupNetwork(netCfg)
-			return nil, fmt.Errorf("guest network self-test failed after retry: %w", lastErr)
+			if isVsockTransportError(lastErr) {
+				// Don't tear down on a transport-level failure —
+				// the guest agent or the firecracker process is
+				// broken in a way the probe can't diagnose. Mark
+				// the VM healthy at the network layer and let the
+				// next real interaction surface the underlying
+				// fault.
+				logger.WithFields(
+					"sandbox_id", id,
+					"error", lastErr.Error(),
+				).Error("firecracker_vm: vsock transport failed during self-test; surfacing VM anyway (operator must investigate guest agent / host resources)")
+			} else {
+				killAndReap()
+				CleanupNetwork(netCfg)
+				return nil, fmt.Errorf("guest network self-test failed after retry: %w", lastErr)
+			}
 		}
 	}
 
@@ -446,17 +469,22 @@ var guestProbeHost = "1.1.1.1"
 var guestProbeDNSName = "cloudflare.com"
 
 // configureGuestNetwork writes the guest's /etc/resolv.conf, configures
-// eth0 + default route, then runs a DNS-and-HTTP self-test inside the
-// guest via vsock. Returns nil only when both the network configuration
-// applies and the probe passes — the caller treats failure as a hard
-// "this VM is not usable" signal.
+// eth0 + default route, then runs DNS and TCP-egress self-tests inside
+// the guest via vsock. Returns nil only when both probes pass — the
+// caller treats failure as a hard "this VM is not usable" signal.
 //
-// Probe contents: getent resolves the canary hostname (proves DNS works
-// end-to-end: guest → host TAP → DNS proxy → upstream), then wget
-// connects to a known public IP on :80 (proves egress works). HTTP not
-// HTTPS to avoid making the test depend on the guest's cert store; if
-// the path is MTU-broken, even an HTTP response gets fragmented and
-// fails, so we still catch the MTU class of bugs.
+// The two probes are split so error logs identify which leg broke:
+//
+//   - DNS: `getent hosts <name>` exercises the libc resolver path that
+//     userland will use, end-to-end through the per-VM DNS proxy on the
+//     host TAP IP. Success ⇒ proxy reachable, upstream resolution works.
+//
+//   - TCP egress: `nc -z -w 5 <ip> 443` connects to a public IP on :443
+//     without HTTP, so we don't depend on a particular wget/curl flag
+//     surface (earlier this probe used `wget --spider http://1.1.1.1`
+//     which fails on Cloudflare's HTTP→HTTPS redirect when wget can't
+//     follow it — wrong-tool error, not a real failure). Plain TCP also
+//     keeps the test from being gated on cert validity in the guest.
 func configureGuestNetwork(ctx context.Context, sandboxID string, vsockClient *VsockClient, netCfg *NetworkConfig) error {
 	// /etc/resolv.conf
 	var resolv strings.Builder
@@ -496,8 +524,9 @@ func configureGuestNetwork(ctx context.Context, sandboxID string, vsockClient *V
 		}
 	}
 
-	// Network self-test. Public probe targets are overridable for air-
-	// gapped environments via env on the agent.
+	// Probe targets — overridable per-agent for air-gapped or restricted
+	// environments. Defaults are public anycast that should be reachable
+	// from any host with internet egress.
 	probeHost := guestProbeHost
 	if v := strings.TrimSpace(os.Getenv("FCAGENT_PROBE_HOST")); v != "" {
 		probeHost = v
@@ -507,43 +536,64 @@ func configureGuestNetwork(ctx context.Context, sandboxID string, vsockClient *V
 		probeDNS = v
 	}
 
-	// Two-part probe in a single shell so the result reflects both DNS
-	// and TCP/HTTP working. getent uses the libc resolver path the rest
-	// of the guest's userland will use, so success here proves the
-	// proxy is reachable; wget against an IP proves egress works
-	// independent of DNS. Combined exit nonzero ⇒ something is broken.
-	probeCmd := fmt.Sprintf(
-		"getent hosts %s >/dev/null 2>&1 && wget -T 5 -q --spider http://%s/",
-		shellQuote(probeDNS), shellQuote(probeHost),
-	)
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	res, err := vsockClient.Exec(probeCtx, ExecCommand{
-		ID:      "net-probe",
-		Command: []string{"sh", "-c", probeCmd},
-		Timeout: 12000,
+
+	// DNS probe: prove the proxy answers libc-style lookups. Capture
+	// stderr so a NXDOMAIN / no-server-could-be-reached / timeout shows
+	// up in our logs verbatim.
+	dnsRes, err := vsockClient.Exec(probeCtx, ExecCommand{
+		ID:      "net-probe-dns",
+		Command: []string{"sh", "-c", fmt.Sprintf("getent hosts %s", shellQuote(probeDNS))},
+		Timeout: 6000,
 	})
 	if err != nil {
-		return fmt.Errorf("self-test exec: %w", err)
+		return fmt.Errorf("dns probe exec: %w", err)
 	}
-	if res == nil || res.ExitCode != 0 {
-		exitCode := -1
-		stderr := ""
-		if res != nil {
-			exitCode = res.ExitCode
-			stderr = strings.TrimSpace(res.Stderr)
+	if dnsRes == nil || dnsRes.ExitCode != 0 {
+		exit, stderr := -1, ""
+		if dnsRes != nil {
+			exit = dnsRes.ExitCode
+			stderr = strings.TrimSpace(dnsRes.Stderr)
 		}
 		logger.WithFields(
 			"sandbox_id", sandboxID,
 			"probe_dns", probeDNS,
-			"probe_host", probeHost,
-			"exit_code", exitCode,
+			"exit_code", exit,
 			"stderr", stderr,
 			"guest_ip", netCfg.GuestIP,
 			"host_ip", netCfg.HostIP,
 			"resolvers", netCfg.GuestResolvers(),
-		).Warn("firecracker_vm: guest network self-test failed")
-		return fmt.Errorf("probe exit=%d: %s", exitCode, stderr)
+		).Warn("firecracker_vm: DNS self-test failed")
+		return fmt.Errorf("dns probe (getent %s) exit=%d: %s", probeDNS, exit, stderr)
+	}
+
+	// TCP egress probe: prove packets actually leave the VM and a SYN-ACK
+	// returns. Uses netcat-openbsd's -z (no data sent, just connect).
+	// Pure TCP avoids HTTP redirect / TLS cert / wget --spider surface.
+	tcpRes, err := vsockClient.Exec(probeCtx, ExecCommand{
+		ID:      "net-probe-tcp",
+		Command: []string{"sh", "-c", fmt.Sprintf("nc -z -w 5 %s 443", shellQuote(probeHost))},
+		Timeout: 6000,
+	})
+	if err != nil {
+		return fmt.Errorf("tcp probe exec: %w", err)
+	}
+	if tcpRes == nil || tcpRes.ExitCode != 0 {
+		exit, stderr := -1, ""
+		if tcpRes != nil {
+			exit = tcpRes.ExitCode
+			stderr = strings.TrimSpace(tcpRes.Stderr)
+		}
+		logger.WithFields(
+			"sandbox_id", sandboxID,
+			"probe_host", probeHost,
+			"exit_code", exit,
+			"stderr", stderr,
+			"guest_ip", netCfg.GuestIP,
+			"host_ip", netCfg.HostIP,
+		).Warn("firecracker_vm: TCP egress self-test failed")
+		return fmt.Errorf("tcp probe (nc -z %s 443) exit=%d: %s", probeHost, exit, stderr)
 	}
 	return nil
 }
@@ -553,4 +603,34 @@ func configureGuestNetwork(ctx context.Context, sandboxID string, vsockClient *V
 // own probe constants, never user input — but cheap to be careful.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
+
+// isVsockTransportError returns true when the error indicates the
+// host↔guest IPC channel itself is broken (firecracker process dead,
+// guest agent hung, kernel deadlocked) rather than a semantic failure
+// of the request running inside the guest. We treat these differently
+// because gating provisioning on a broken transport just multiplies
+// the visible failures: every new VM fails, the operator can't get
+// into any sandbox to triage, and the underlying issue (disk full,
+// FD exhaustion, guest panic) stays hidden.
+//
+// Pattern-matches the vsock unix-socket timeout signatures we observe
+// in production. Update this list as new symptoms appear.
+func isVsockTransportError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	for _, fragment := range []string{
+		"vsock.sock: i/o timeout",
+		"failed to send request",
+		"failed to read response",
+		"connection refused",
+		"broken pipe",
+	} {
+		if strings.Contains(s, fragment) {
+			return true
+		}
+	}
+	return false
 }
