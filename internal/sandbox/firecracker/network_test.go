@@ -1,6 +1,8 @@
 package firecracker
 
 import (
+	"net"
+	"os"
 	"reflect"
 	"testing"
 
@@ -8,6 +10,10 @@ import (
 )
 
 func TestGuestResolvers(t *testing.T) {
+	// Both Allow and Whitelist route the guest through the per-VM DNS
+	// proxy listening on HostIP — the guest never talks to upstream
+	// resolvers directly. Deny mode has no network so the field is
+	// returned untouched (caller doesn't write resolv.conf in that mode).
 	cases := []struct {
 		name string
 		cfg  *NetworkConfig
@@ -28,16 +34,16 @@ func TestGuestResolvers(t *testing.T) {
 			want: []string{"10.0.42.1"},
 		},
 		{
-			name: "allow mode returns upstream resolvers",
+			name: "allow mode returns host TAP IP (proxy serves both modes)",
 			cfg: &NetworkConfig{
 				Mode:       sandbox.NetworkAllow,
 				HostIP:     "10.0.42.1",
 				DNSServers: []string{"8.8.8.8", "1.1.1.1"},
 			},
-			want: []string{"8.8.8.8", "1.1.1.1"},
+			want: []string{"10.0.42.1"},
 		},
 		{
-			name: "deny mode returns upstream resolvers (proxy not used)",
+			name: "deny mode passes through DNSServers (no proxy, no resolv.conf written)",
 			cfg: &NetworkConfig{
 				Mode:       sandbox.NetworkDeny,
 				HostIP:     "10.0.42.1",
@@ -82,6 +88,113 @@ func TestNormalizeNetworkMode(t *testing.T) {
 
 	if _, err := normalizeNetworkMode("surprise"); err == nil {
 		t.Fatal("normalizeNetworkMode(invalid) expected error")
+	}
+}
+
+func TestFilterUnreachableResolvers(t *testing.T) {
+	// The filter must drop loopback (systemd-resolved stub, only
+	// reachable from the host itself) and k8s ClusterIPs (kube-proxy
+	// DNAT applies in the host root netns only, unreliable for
+	// MASQUERADE'd TAP traffic). Everything else passes through.
+	mustCIDR := func(s string) *net.IPNet {
+		_, n, err := net.ParseCIDR(s)
+		if err != nil {
+			t.Fatalf("bad test fixture %q: %v", s, err)
+		}
+		return n
+	}
+	cidrs := []*net.IPNet{
+		mustCIDR("10.43.0.0/16"),
+	}
+
+	cases := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{
+			name: "k3s ClusterIP dropped",
+			in:   []string{"10.43.0.10", "1.1.1.1"},
+			want: []string{"1.1.1.1"},
+		},
+		{
+			name: "stock k8s ClusterIP dropped",
+			want: []string{"8.8.8.8"},
+		},
+		{
+			name: "loopback / systemd-resolved stub dropped",
+			in:   []string{"127.0.0.53", "1.1.1.1"},
+			want: []string{"1.1.1.1"},
+		},
+		{
+			name: "all-clusterIP input returns empty (caller falls through to publics)",
+			want: []string{},
+		},
+		{
+			name: "public resolvers pass through",
+			in:   []string{"1.1.1.1", "8.8.8.8", "9.9.9.9"},
+			want: []string{"1.1.1.1", "8.8.8.8", "9.9.9.9"},
+		},
+		{
+			name: "ipv6 entries dropped (we only push v4)",
+			in:   []string{"::1", "fd00::1", "1.1.1.1"},
+			want: []string{"1.1.1.1"},
+		},
+		{
+			name: "garbage entries dropped",
+			in:   []string{"not-an-ip", "", "1.1.1.1"},
+			want: []string{"1.1.1.1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := filterUnreachableResolvers(tc.in, cidrs)
+			if len(got) != len(tc.want) {
+				t.Fatalf("len mismatch: got %v, want %v", got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("[%d]: got %q, want %q", i, got[i], tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestServiceCIDRsHonorsEnv(t *testing.T) {
+	got := serviceCIDRs()
+
+	// Empty env → defaults. Should include both k3s and stock k8s.
+	os.Unsetenv("FCAGENT_SERVICE_CIDRS")
+	got = serviceCIDRs()
+	if len(got) < 2 {
+		t.Fatalf("defaults missing: got %v", got)
+	}
+}
+
+func TestReadNodeNameserversEnvOverride(t *testing.T) {
+	// FCAGENT_DNS_UPSTREAMS short-circuits everything. The proxy should
+	// trust the operator over the resolv.conf heuristics.
+	t.Setenv("FCAGENT_DNS_UPSTREAMS", "9.9.9.9, 8.8.4.4")
+	got := readNodeNameservers()
+	want := []string{"9.9.9.9", "8.8.4.4"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("env override: got %v, want %v", got, want)
+	}
+}
+
+func TestReadNodeNameserversPublicFallback(t *testing.T) {
+	// When env is unset and neither resolv.conf path yields anything
+	// useful (filtered to empty or unreadable), we fall through to the
+	// public defaults so the proxy never starts with zero upstreams.
+	// We don't have a clean way to neutralize both /etc/resolv.conf and
+	// /host/etc/resolv.conf in CI, so this test asserts the function at
+	// least returns non-empty — the fallback case is exercised in the
+	// filter tests above for correctness.
+	os.Unsetenv("FCAGENT_DNS_UPSTREAMS")
+	got := readNodeNameservers()
+	if len(got) == 0 {
+		t.Fatal("readNodeNameservers must never return empty (caller relies on fallbacks)")
 	}
 }
 

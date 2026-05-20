@@ -227,16 +227,18 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 			}
 		}
 
-		// Whitelist-mode VMs depend on a per-VM DNS proxy listening on
-		// the TAP's host IP. The iptables rules survived the restart
+		// Non-deny VMs depend on a per-VM DNS proxy listening on the
+		// TAP's host IP. The iptables rules survived the restart
 		// (they're host-kernel state) and still direct DNS at hostIP:53
 		// — we just need to put the listener back. AllowedHosts and
-		// DNSServers were persisted; reconstruct from those.
-		if s.Network != nil && s.Network.Mode == sandbox.NetworkWhitelist {
-			proxy, perr := startWhitelistDNSProxy(s.ID, s.Network.HostIP, s.Network.AllowedHosts, s.Network.DNSServers)
+		// DNSServers were persisted; reconstruct from those. Now runs
+		// for Allow mode too — both modes route the guest through the
+		// proxy (Allow has an empty allowlist = allow-all).
+		if s.Network != nil && s.Network.Mode != sandbox.NetworkDeny {
+			proxy, perr := startVMDNSProxy(s.ID, s.Network.HostIP, s.Network.Mode, s.Network.AllowedHosts, s.Network.DNSServers)
 			if perr != nil {
 				logger.WithFields("sandbox_id", id, "error", perr.Error()).
-					Warn("firecracker_recover: failed to restart DNS proxy — whitelist DNS will fail until next reprovision")
+					Warn("firecracker_recover: failed to restart DNS proxy — guest DNS will fail until next reprovision")
 			} else if vm.Network != nil {
 				vm.Network.DNSProxy = proxy
 			}

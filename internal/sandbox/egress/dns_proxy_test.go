@@ -70,7 +70,8 @@ func TestDNSProxy_IsAllowed(t *testing.T) {
 			"crates.io",
 			"static.crates.io",
 		},
-		SandboxID: "test-sandbox",
+		SandboxID:        "test-sandbox",
+		EnforceAllowlist: true,
 	})
 
 	tests := []struct {
@@ -94,6 +95,42 @@ func TestDNSProxy_IsAllowed(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("isAllowed(%q) = %v, want %v", tt.domain, got, tt.want)
 		}
+	}
+}
+
+func TestDNSProxy_IsAllowed_NoEnforcement(t *testing.T) {
+	// Allow mode: the proxy still runs (so the guest has a stable
+	// resolver and we control upstream choice) but never filters. The
+	// AllowedHosts list is ignored entirely — even names not in it
+	// must resolve.
+	p := NewDNSProxy(DNSProxyConfig{
+		AllowedHosts:     []string{"only-this.example.com"},
+		SandboxID:        "test-sandbox-allow",
+		EnforceAllowlist: false,
+	})
+	for _, domain := range []string{
+		"only-this.example.com",
+		"not-in-allowlist.com",
+		"evil.com",
+		"",
+	} {
+		if !p.isAllowed(domain) {
+			t.Errorf("EnforceAllowlist=false should allow %q", domain)
+		}
+	}
+}
+
+func TestDNSProxy_IsAllowed_EnforceWithEmptyList(t *testing.T) {
+	// Whitelist mode with an empty allowlist blocks everything. The
+	// gateway should prevent this configuration before we get here, but
+	// the proxy itself stays strict — no implicit "empty means allow."
+	p := NewDNSProxy(DNSProxyConfig{
+		AllowedHosts:     nil,
+		SandboxID:        "test-sandbox-empty-enforce",
+		EnforceAllowlist: true,
+	})
+	if p.isAllowed("anything.com") {
+		t.Error("EnforceAllowlist=true with empty list must block")
 	}
 }
 

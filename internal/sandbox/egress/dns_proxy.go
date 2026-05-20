@@ -12,14 +12,15 @@ import (
 // DNSProxy is a DNS server that filters queries against an allowlist.
 // Allowed domains are resolved normally via upstream; blocked domains get NXDOMAIN.
 type DNSProxy struct {
-	allowedHosts map[string]bool // exact matches
-	wildcards    []string        // wildcard patterns (e.g., "*.npmjs.org")
-	upstream     []string        // upstream DNS servers
-	listenAddr   string
-	server       *dns.Server
-	audit        AuditSink
-	sandboxID    string
-	mu           sync.RWMutex
+	allowedHosts     map[string]bool // exact matches
+	wildcards        []string        // wildcard patterns (e.g., "*.npmjs.org")
+	upstream         []string        // upstream DNS servers
+	listenAddr       string
+	server           *dns.Server
+	audit            AuditSink
+	sandboxID        string
+	enforceAllowlist bool
+	mu               sync.RWMutex
 }
 
 // DNSProxyConfig configures the DNS proxy.
@@ -29,6 +30,15 @@ type DNSProxyConfig struct {
 	ListenAddr   string
 	SandboxID    string
 	Audit        AuditSink
+
+	// EnforceAllowlist controls whether AllowedHosts gates resolution.
+	// false (default): forward every query upstream — used by the
+	// Firecracker backend's Allow mode, where the proxy exists purely
+	// to give the guest a stable resolver and normalize upstream choice
+	// (no ClusterIPs leaking into the guest's resolv.conf).
+	// true: enforce — non-matching names return NXDOMAIN. Used by
+	// Whitelist mode in both backends.
+	EnforceAllowlist bool
 }
 
 // NewDNSProxy creates a DNS proxy with the given allowlist.
@@ -41,11 +51,12 @@ func NewDNSProxy(cfg DNSProxyConfig) *DNSProxy {
 	}
 
 	p := &DNSProxy{
-		allowedHosts: make(map[string]bool),
-		upstream:     cfg.Upstream,
-		listenAddr:   cfg.ListenAddr,
-		audit:        cfg.Audit,
-		sandboxID:    cfg.SandboxID,
+		allowedHosts:     make(map[string]bool),
+		upstream:         cfg.Upstream,
+		listenAddr:       cfg.ListenAddr,
+		audit:            cfg.Audit,
+		sandboxID:        cfg.SandboxID,
+		enforceAllowlist: cfg.EnforceAllowlist,
 	}
 
 	for _, h := range cfg.AllowedHosts {
@@ -112,10 +123,17 @@ func (p *DNSProxy) handleDNS(w dns.ResponseWriter, req *dns.Msg) {
 	w.WriteMsg(resp)
 }
 
-// isAllowed checks if a domain is in the allowlist.
+// isAllowed checks if a domain is in the allowlist. When the proxy was
+// created with EnforceAllowlist=false (Allow mode), every query is
+// allowed regardless of list contents — the proxy still runs because
+// it normalizes upstream resolver choice, but it doesn't gate anything.
 func (p *DNSProxy) isAllowed(domain string) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
+
+	if !p.enforceAllowlist {
+		return true
+	}
 
 	// Exact match
 	if p.allowedHosts[domain] {

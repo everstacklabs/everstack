@@ -255,49 +255,35 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		return nil, fmt.Errorf("guest agent not ready: %w", err)
 	}
 
-	// Configure guest networking: write /etc/resolv.conf with DNS servers
-	// and bring up the network interface. Firecracker VMs don't have DHCP,
-	// so the guest network must be configured explicitly after boot.
+	// Configure guest networking + run an end-to-end self-test before
+	// surfacing the VM as ready. Firecracker VMs don't have DHCP, so the
+	// guest network must be configured explicitly after boot. The probe
+	// catches the failure modes that look healthy from the host side
+	// (TAP up, iptables installed) but die inside the guest — typically
+	// the DNS resolver writing the wrong nameserver, or a guest agent
+	// race where eth0 is up but hasn't seen the route yet.
+	//
+	// One retry: transient vsock-write failures, kernel asking for a
+	// moment between iface up and route insertion, that sort of thing.
+	// Two attempts is enough to absorb those without masking a real bug.
 	if netCfg != nil {
-		var resolv strings.Builder
-		for _, ns := range netCfg.GuestResolvers() {
-			resolv.WriteString("nameserver " + ns + "\n")
+		var lastErr error
+		for attempt := 1; attempt <= 2; attempt++ {
+			lastErr = configureGuestNetwork(ctx, id, vsockClient, netCfg)
+			if lastErr == nil {
+				break
+			}
+			logger.WithFields("sandbox_id", id, "attempt", attempt, "error", lastErr.Error()).
+				Warn("firecracker_vm: guest network self-test failed, retrying")
+			// Small backoff before retry. Long enough for transient
+			// kernel state to settle, short enough not to add real
+			// latency to the cold-start path.
+			time.Sleep(500 * time.Millisecond)
 		}
-		if err := vsockClient.WriteFile(ctx, "/etc/resolv.conf", []byte(resolv.String())); err != nil {
+		if lastErr != nil {
 			killAndReap()
 			CleanupNetwork(netCfg)
-			return nil, fmt.Errorf("failed to write guest /etc/resolv.conf: %w", err)
-		}
-
-		// Configure guest IP, default route, and bring up the interface.
-		// Pin the guest's eth0 MTU to the same value we put on the TAP so
-		// the kernel inside the VM doesn't emit 1500-byte packets into an
-		// overlay path that can only carry ~1450. Without this, TCP
-		// handshakes succeed (small packets) but data transfer stalls
-		// (TLS cert response gets black-holed). Curl reports this as
-		// "SSL connection timeout" against any TLS server.
-		mtu := netCfg.MTU
-		if mtu <= 0 {
-			mtu = 1400
-		}
-		netCmd := fmt.Sprintf(
-			"ip addr add %s/30 dev eth0 && ip link set eth0 mtu %d && ip link set eth0 up && ip route add default via %s",
-			netCfg.GuestIP, mtu, netCfg.HostIP,
-		)
-		res, err := vsockClient.Exec(ctx, ExecCommand{
-			ID:      "net-setup",
-			Command: []string{"sh", "-c", netCmd},
-			Timeout: 5000,
-		})
-		if err != nil {
-			killAndReap()
-			CleanupNetwork(netCfg)
-			return nil, fmt.Errorf("failed to configure guest network: %w", err)
-		}
-		if res.ExitCode != 0 {
-			killAndReap()
-			CleanupNetwork(netCfg)
-			return nil, fmt.Errorf("failed to configure guest network: exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+			return nil, fmt.Errorf("guest network self-test failed after retry: %w", lastErr)
 		}
 	}
 
@@ -443,4 +429,128 @@ var cidCounter uint32 = 3 // Start at 3 (0, 1, 2 are reserved)
 func allocateCID() uint32 {
 	cidCounter++
 	return cidCounter
+}
+
+// guestProbeHost is the canary the post-boot self-test resolves and
+// connects to. Public anycast HTTP — no TLS so the probe doesn't depend
+// on the guest having a usable cert store, and using HTTP (not just
+// raw TCP) catches the case where the path completes the TCP handshake
+// but the response gets black-holed (MTU bugs we've already eaten).
+// Override with FCAGENT_PROBE_HOST.
+var guestProbeHost = "1.1.1.1"
+
+// guestProbeDNSName is what we ask getent to resolve as a DNS smoke test
+// independent of the IP-only HTTP probe. A separate hostname so a
+// successful DNS lookup proves the per-VM proxy is wired up, not just
+// that the IP-only path works. Override with FCAGENT_PROBE_DNS_NAME.
+var guestProbeDNSName = "cloudflare.com"
+
+// configureGuestNetwork writes the guest's /etc/resolv.conf, configures
+// eth0 + default route, then runs a DNS-and-HTTP self-test inside the
+// guest via vsock. Returns nil only when both the network configuration
+// applies and the probe passes — the caller treats failure as a hard
+// "this VM is not usable" signal.
+//
+// Probe contents: getent resolves the canary hostname (proves DNS works
+// end-to-end: guest → host TAP → DNS proxy → upstream), then wget
+// connects to a known public IP on :80 (proves egress works). HTTP not
+// HTTPS to avoid making the test depend on the guest's cert store; if
+// the path is MTU-broken, even an HTTP response gets fragmented and
+// fails, so we still catch the MTU class of bugs.
+func configureGuestNetwork(ctx context.Context, sandboxID string, vsockClient *VsockClient, netCfg *NetworkConfig) error {
+	// /etc/resolv.conf
+	var resolv strings.Builder
+	for _, ns := range netCfg.GuestResolvers() {
+		resolv.WriteString("nameserver " + ns + "\n")
+	}
+	if err := vsockClient.WriteFile(ctx, "/etc/resolv.conf", []byte(resolv.String())); err != nil {
+		return fmt.Errorf("write /etc/resolv.conf: %w", err)
+	}
+
+	// Pin the guest's eth0 MTU to the same value we put on the TAP so the
+	// kernel inside the VM doesn't emit 1500-byte packets into an overlay
+	// path that can only carry ~1450. Without this, TCP handshakes succeed
+	// (small packets) but data transfer stalls (TLS cert response gets
+	// black-holed). Curl reports this as "SSL connection timeout".
+	mtu := netCfg.MTU
+	if mtu <= 0 {
+		mtu = 1400
+	}
+	netCmd := fmt.Sprintf(
+		"ip addr add %s/30 dev eth0 && ip link set eth0 mtu %d && ip link set eth0 up && ip route add default via %s",
+		netCfg.GuestIP, mtu, netCfg.HostIP,
+	)
+	if res, err := vsockClient.Exec(ctx, ExecCommand{
+		ID:      "net-setup",
+		Command: []string{"sh", "-c", netCmd},
+		Timeout: 5000,
+	}); err != nil {
+		return fmt.Errorf("configure eth0: %w", err)
+	} else if res != nil && res.ExitCode != 0 {
+		// Tolerate "File exists" / "RTNETLINK answers: File exists" on
+		// retry — the iface is already configured from the previous
+		// attempt and the second ip-addr-add reports nonzero. As long
+		// as the probe below passes, we're fine.
+		if !strings.Contains(res.Stderr, "File exists") {
+			return fmt.Errorf("configure eth0 nonzero exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		}
+	}
+
+	// Network self-test. Public probe targets are overridable for air-
+	// gapped environments via env on the agent.
+	probeHost := guestProbeHost
+	if v := strings.TrimSpace(os.Getenv("FCAGENT_PROBE_HOST")); v != "" {
+		probeHost = v
+	}
+	probeDNS := guestProbeDNSName
+	if v := strings.TrimSpace(os.Getenv("FCAGENT_PROBE_DNS_NAME")); v != "" {
+		probeDNS = v
+	}
+
+	// Two-part probe in a single shell so the result reflects both DNS
+	// and TCP/HTTP working. getent uses the libc resolver path the rest
+	// of the guest's userland will use, so success here proves the
+	// proxy is reachable; wget against an IP proves egress works
+	// independent of DNS. Combined exit nonzero ⇒ something is broken.
+	probeCmd := fmt.Sprintf(
+		"getent hosts %s >/dev/null 2>&1 && wget -T 5 -q --spider http://%s/",
+		shellQuote(probeDNS), shellQuote(probeHost),
+	)
+	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	res, err := vsockClient.Exec(probeCtx, ExecCommand{
+		ID:      "net-probe",
+		Command: []string{"sh", "-c", probeCmd},
+		Timeout: 12000,
+	})
+	if err != nil {
+		return fmt.Errorf("self-test exec: %w", err)
+	}
+	if res == nil || res.ExitCode != 0 {
+		exitCode := -1
+		stderr := ""
+		if res != nil {
+			exitCode = res.ExitCode
+			stderr = strings.TrimSpace(res.Stderr)
+		}
+		logger.WithFields(
+			"sandbox_id", sandboxID,
+			"probe_dns", probeDNS,
+			"probe_host", probeHost,
+			"exit_code", exitCode,
+			"stderr", stderr,
+			"guest_ip", netCfg.GuestIP,
+			"host_ip", netCfg.HostIP,
+			"resolvers", netCfg.GuestResolvers(),
+		).Warn("firecracker_vm: guest network self-test failed")
+		return fmt.Errorf("probe exit=%d: %s", exitCode, stderr)
+	}
+	return nil
+}
+
+// shellQuote returns a single-quoted version of s safe to embed in a
+// `sh -c` invocation. Doesn't need to be perfect — only used with our
+// own probe constants, never user input — but cheap to be careful.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
