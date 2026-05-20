@@ -659,16 +659,39 @@ func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSess
 	if workDir == "" {
 		workDir = "/trooper"
 	}
-	conn, result, err := vm.Vsock.OpenShell(ctx, ShellOpenParams{
+	shellParams := ShellOpenParams{
 		SessionID: shellSessionID,
 		User:      "sandbox",
 		WorkDir:   workDir,
 		Rows:      24,
 		Cols:      80,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("open guest shell: %w", err)
 	}
+
+	// Phase 5b transport switch. Defaults to vsock so we don't
+	// silently move the production shell path; operators flip the
+	// env to "ws" to migrate per-fcagent. WS is only attempted when
+	// the VM has a routable guest IP (deny-mode sandboxes don't).
+	// On WS dial failure we DO NOT fall back to vsock automatically —
+	// silent fallback would hide regressions during the rollout. If
+	// you flipped the flag and the new path is broken, the operator
+	// sees the WS error directly and can roll back the flag.
+	var (
+		conn   net.Conn
+		result ShellOpenResult
+		err    error
+	)
+	transport := selectShellTransport(vm)
+	switch transport {
+	case shellTransportWS:
+		conn, result, err = OpenShellViaWS(ctx, vm.Network.GuestIP, shellParams)
+	default:
+		conn, result, err = vm.Vsock.OpenShell(ctx, shellParams)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open guest shell (%s): %w", transport, err)
+	}
+	logger.WithFields("sandbox_id", id, "transport", transport, "session_id", result.SessionID, "reattached", result.Reattached).
+		Debug("firecracker: shell opened")
 
 	sc := newFirecrackerShellConn(ctx, b, id, conn)
 	return &sandbox.ShellSession{
