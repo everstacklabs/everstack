@@ -2,11 +2,7 @@ import type { NodeTypeMeta, StudioNodeType } from './types'
 
 // Default config factory functions for each node type
 export const defaultStartConfig = () => ({
-  method: 'POST',
-  path: '/v1/chat/completions',
-  headers: {},
   systemPrompt: '',
-  inputTemplate: '',
 })
 
 export const defaultAuthConfig = () => ({
@@ -59,7 +55,7 @@ export const defaultAgentConfig = () => ({
   useInline: false,
   inlineAgent: {
     name: '',
-    model: 'gpt-4o',
+    model: '',
     systemPrompt: '',
     tools: [] as string[],
     temperature: 0.7,

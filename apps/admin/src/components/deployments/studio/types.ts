@@ -24,11 +24,7 @@ export type StudioNodeType =
 
 // Per-node-type config interfaces
 export interface StartConfig {
-  method: string
-  path: string
-  headers: Record<string, string>
   systemPrompt: string
-  inputTemplate: string
 }
 
 export interface AuthConfig {
@@ -102,6 +98,7 @@ export interface SandboxConfig {
 export interface AgentConfig {
   agentId: string
   agentName: string
+  agentModel?: string
   useInline: boolean
   inlineAgent: {
     name: string

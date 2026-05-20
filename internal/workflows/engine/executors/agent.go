@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
@@ -20,6 +19,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -229,6 +229,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 			msgs := make([]gw.Message, len(ec.Messages))
 			copy(msgs, ec.Messages)
 			state.Messages = msgs
+		}
+		if systemPrompt != "" {
+			state.Messages = ensureSystemPrompt(state.Messages, systemPrompt)
 		}
 
 		// Inject upstream data-producing node outputs (same pattern as provider executor).
@@ -522,15 +525,19 @@ type agentConfig struct {
 // resolveAgentConfig loads the agent configuration from either a persisted
 // agent definition (via CQRS) or from an inline definition in the node config.
 func (e *AgentExecutor) resolveAgentConfig(ctx context.Context, node *engine.GraphNode) (*agentConfig, error) {
-	// Try inline agent first
-	if node.Config != nil {
+	agentID := node.GetConfigString("agentId")
+	useInline := node.GetConfigBool("useInline")
+
+	// Studio defaults include an inlineAgent object even for persisted-agent
+	// nodes. Only execute it when inline mode is selected. The agentID fallback
+	// preserves older inline-only saved workflows.
+	if node.Config != nil && (useInline || agentID == "") {
 		if inlineRaw, ok := node.Config["inlineAgent"]; ok && inlineRaw != nil {
 			return e.parseInlineAgent(inlineRaw)
 		}
 	}
 
 	// Load from DB via agent ID
-	agentID := node.GetConfigString("agentId")
 	if agentID == "" {
 		return nil, fmt.Errorf("no agentId or inlineAgent configured")
 	}
@@ -709,4 +716,26 @@ func extractLastUserInput(ec *engine.ExecutionContext) string {
 // identical helper also exists in the runtime package.
 func strPtr(s string) *string {
 	return &s
+}
+
+func ensureSystemPrompt(messages []gw.Message, systemPrompt string) []gw.Message {
+	if systemPrompt == "" {
+		return messages
+	}
+	for _, msg := range messages {
+		if msg.Role != gw.RoleSystem {
+			continue
+		}
+		if len(msg.Content) > 0 && msg.Content[0].Text != nil && *msg.Content[0].Text == systemPrompt {
+			return messages
+		}
+	}
+
+	systemMsg := gw.Message{
+		Role: gw.RoleSystem,
+		Content: []gw.ContentPart{
+			{Type: "text", Text: strPtr(systemPrompt)},
+		},
+	}
+	return append([]gw.Message{systemMsg}, messages...)
 }

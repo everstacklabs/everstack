@@ -101,7 +101,7 @@ function ConfigSummary({ nodeType, config }: { nodeType: string; config: Record<
 
     switch (nodeType) {
         case 'start':
-            summary = `${config.method ?? 'POST'} ${config.path ?? ''}`
+            summary = config.systemPrompt ? 'System prompt' : 'Entry point'
             break
         case 'auth': {
             const mode = config.mode ?? 'api_key'

@@ -6,6 +6,8 @@ import type { AgentConfig } from '../../types'
 
 interface Props { config: AgentConfig; onChange: (config: AgentConfig) => void }
 
+const LEGACY_INLINE_MODEL_DEFAULT = 'gpt-4o'
+
 export function AgentConfigForm({ config, onChange }: Props) {
     const { data: agents = [], isLoading: agentsLoading } = useAgents()
     const { data: functions = [], isLoading: functionsLoading } = useFunctions()
@@ -14,10 +16,16 @@ export function AgentConfigForm({ config, onChange }: Props) {
     const handleAgentSelect = (agentId: string) => {
         const agent = agents.find((a) => a.id === agentId)
         if (agent) {
+            const shouldUseAgentModel = !config.inlineAgent.model || config.inlineAgent.model === LEGACY_INLINE_MODEL_DEFAULT
             onChange({
                 ...config,
                 agentId: agent.id,
                 agentName: agent.name,
+                agentModel: agent.model,
+                inlineAgent: {
+                    ...config.inlineAgent,
+                    model: shouldUseAgentModel ? agent.model : config.inlineAgent.model,
+                },
             })
         }
     }
@@ -28,7 +36,16 @@ export function AgentConfigForm({ config, onChange }: Props) {
                 <Label className="text-sm text-brand-main-200">Use Inline Config</Label>
                 <Switch
                     checked={config.useInline}
-                    onCheckedChange={(v) => onChange({ ...config, useInline: v })}
+                    onCheckedChange={(v) => onChange({
+                        ...config,
+                        useInline: v,
+                        inlineAgent: {
+                            ...config.inlineAgent,
+                            model: (!config.inlineAgent.model || config.inlineAgent.model === LEGACY_INLINE_MODEL_DEFAULT)
+                                ? (config.agentModel || '')
+                                : config.inlineAgent.model,
+                        },
+                    })}
                 />
             </div>
 
@@ -54,6 +71,14 @@ export function AgentConfigForm({ config, onChange }: Props) {
                             <Label className="text-sm text-brand-main-200">Agent Name</Label>
                             <div className="text-sm text-brand-main-300 bg-brand-main-800 rounded px-3 py-1.5">
                                 {config.agentName}
+                            </div>
+                        </div>
+                    )}
+                    {config.agentModel && (
+                        <div className="space-y-1.5">
+                            <Label className="text-sm text-brand-main-200">Model</Label>
+                            <div className="text-sm text-brand-main-300 bg-brand-main-800 rounded px-3 py-1.5">
+                                {config.agentModel}
                             </div>
                         </div>
                     )}
