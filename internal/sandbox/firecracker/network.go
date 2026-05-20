@@ -218,11 +218,17 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 		cfg.DNSProxy = proxy
 	}
 
-	// Configure iptables based on network mode
+	// Configure iptables based on network mode. On failure clean up any
+	// rules that DID land before the failure point — without this the
+	// chain leaks (FORWARD jumps reference it), and the next provision
+	// on the same node hits "Chain already exists" + cascading errors
+	// every subsequent attempt. The cleanup is best-effort by design;
+	// most rules will not exist on early-failure paths and that's fine.
 	if err := configureIptables(cfg); err != nil {
 		if cfg.DNSProxy != nil {
 			cfg.DNSProxy.Stop()
 		}
+		cleanupIptables(cfg)
 		cleanupTap(tapName)
 		return nil, fmt.Errorf("failed to configure iptables: %w", err)
 	}
@@ -549,55 +555,105 @@ func configureIptables(cfg *NetworkConfig) error {
 	return nil
 }
 
-// verifyIptables re-reads the FORWARD, INPUT, mangle FORWARD, and nat
-// POSTROUTING chains and asserts the per-VM rules we just installed are
-// present. Uses `iptables -C` for each rule, which returns exit 0 when the
-// rule exists with exactly the given spec. Any non-zero exit = the rule
-// did not land.
+// verifyIptables re-reads the chains we just wrote to and asserts the
+// per-VM rules are present.
+//
+// We deliberately do NOT use `iptables -C` even though it would be the
+// cleanest API: `-C` is over-strict for rules inside user-defined chains
+// that match on `-i interface`, and we ate this bug in production —
+// every fresh provision failed verification with "Bad rule (does a
+// matching rule exist in that chain?)" despite the `-A` having
+// succeeded just before. Different iptables builds canonicalize the
+// stored form slightly differently than the `-C` lookup, particularly
+// around interface matches in user chains. Switching to `iptables -S`
+// (which dumps the chain's actual stored rules as add-commands) and
+// substring-matching against expected fragments is far more tolerant
+// of those quirks while still catching the failure mode that motivated
+// verification: an `iptables -A` exit 0 that didn't actually land the
+// rule (xtables-restore race, missing kernel module, etc.).
 func verifyIptables(cfg *NetworkConfig) error {
 	chain := vmChainName(cfg.TapDevice)
+	tap := cfg.TapDevice
+	host := cfg.HostIP
 
-	checks := [][]string{
-		// Per-VM chain exists and has the conntrack accept rule.
-		{"-C", chain, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
-		// DNS gate rules.
-		{"-C", chain, "-i", cfg.TapDevice, "!", "-d", cfg.HostIP, "-p", "udp", "--dport", "53", "-j", "DROP"},
-		{"-C", chain, "-i", cfg.TapDevice, "!", "-d", cfg.HostIP, "-p", "tcp", "--dport", "53", "-j", "DROP"},
-		// General accept.
-		{"-C", chain, "-i", cfg.TapDevice, "-j", "ACCEPT"},
-		// INPUT accept for proxy.
-		{"-C", "INPUT", "-i", cfg.TapDevice, "-d", cfg.HostIP, "-p", "udp", "--dport", "53", "-j", "ACCEPT"},
-		{"-C", "INPUT", "-i", cfg.TapDevice, "-d", cfg.HostIP, "-p", "tcp", "--dport", "53", "-j", "ACCEPT"},
-		// FORWARD jumps.
-		{"-C", "FORWARD", "-i", cfg.TapDevice, "-j", chain},
-		{"-C", "FORWARD", "-o", cfg.TapDevice, "-j", chain},
+	// Each entry: (description, table, chain, expected substrings — ALL
+	// must appear in some rule line). Substring matching survives
+	// iptables canonicalization quirks (e.g. flag-set normalization,
+	// implicit IP suffixes, optional table prefixes).
+	type chainCheck struct {
+		name      string
+		table     string // "" for filter
+		chain     string
+		fragments []string
 	}
-	for _, args := range checks {
-		if err := runIptables(args...); err != nil {
-			return fmt.Errorf("missing rule (iptables %s): %w", strings.Join(args, " "), err)
-		}
+	checks := []chainCheck{
+		{name: "conntrack accept", chain: chain, fragments: []string{"-m conntrack", "RELATED,ESTABLISHED", "-j ACCEPT"}},
+		{name: "dns gate udp drop", chain: chain, fragments: []string{"-i " + tap, "! -d " + host, "udp", "--dport 53", "-j DROP"}},
+		{name: "dns gate tcp drop", chain: chain, fragments: []string{"-i " + tap, "! -d " + host, "tcp", "--dport 53", "-j DROP"}},
+		{name: "general accept", chain: chain, fragments: []string{"-i " + tap, "-j ACCEPT"}},
+		{name: "input accept udp", chain: "INPUT", fragments: []string{"-i " + tap, "-d " + host, "udp", "--dport 53", "-j ACCEPT"}},
+		{name: "input accept tcp", chain: "INPUT", fragments: []string{"-i " + tap, "-d " + host, "tcp", "--dport 53", "-j ACCEPT"}},
+		{name: "forward jump in", chain: "FORWARD", fragments: []string{"-i " + tap, "-j " + chain}},
+		{name: "forward jump out", chain: "FORWARD", fragments: []string{"-o " + tap, "-j " + chain}},
+		{name: "masquerade", table: "nat", chain: "POSTROUTING", fragments: []string{"-o " + cfg.HostIface, cfg.GuestIP + "/32", "-j MASQUERADE"}},
 	}
-
-	natCheck := []string{"-t", "nat", "-C", "POSTROUTING",
-		"-o", cfg.HostIface, "-s", cfg.GuestIP + "/32", "-j", "MASQUERADE"}
-	if err := runIptables(natCheck...); err != nil {
-		return fmt.Errorf("missing MASQUERADE rule: %w", err)
-	}
-
 	if cfg.MTU > 0 {
 		mss := strconv.Itoa(cfg.MTU - 40)
-		mssChecks := [][]string{
-			{"-t", "mangle", "-C", "FORWARD",
-				"-o", cfg.TapDevice, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN",
-				"-j", "TCPMSS", "--set-mss", mss},
-			{"-t", "mangle", "-C", "FORWARD",
-				"-i", cfg.TapDevice, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN",
-				"-j", "TCPMSS", "--set-mss", mss},
+		checks = append(checks,
+			chainCheck{name: "mss clamp egress", table: "mangle", chain: "FORWARD", fragments: []string{"-o " + tap, "tcp", "TCPMSS", "--set-mss " + mss}},
+			chainCheck{name: "mss clamp ingress", table: "mangle", chain: "FORWARD", fragments: []string{"-i " + tap, "tcp", "TCPMSS", "--set-mss " + mss}},
+		)
+	}
+
+	// Cache chain dumps so we don't re-shell-out for every check on the
+	// same chain. Multi-tens-of-ms iptables call * 9 checks adds up on
+	// the cold-start path.
+	dumps := map[string]string{}
+	dumpKey := func(table, chain string) string { return table + "|" + chain }
+	dumpChain := func(table, chain string) (string, error) {
+		k := dumpKey(table, chain)
+		if out, ok := dumps[k]; ok {
+			return out, nil
 		}
-		for _, args := range mssChecks {
-			if err := runIptables(args...); err != nil {
-				return fmt.Errorf("missing MSS clamp (iptables %s): %w", strings.Join(args, " "), err)
+		args := []string{}
+		if table != "" {
+			args = append(args, "-t", table)
+		}
+		args = append(args, "-S", chain)
+		full := append([]string{"-w", strconv.Itoa(iptablesWaitSeconds)}, args...)
+		out, err := exec.Command("iptables", full...).CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("iptables %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		s := string(out)
+		dumps[k] = s
+		return s, nil
+	}
+
+	containsAll := func(line string, fragments []string) bool {
+		for _, f := range fragments {
+			if !strings.Contains(line, f) {
+				return false
 			}
+		}
+		return true
+	}
+
+	for _, c := range checks {
+		dump, err := dumpChain(c.table, c.chain)
+		if err != nil {
+			return fmt.Errorf("dump chain %s/%s for %q: %w", c.table, c.chain, c.name, err)
+		}
+		found := false
+		for _, line := range strings.Split(dump, "\n") {
+			if containsAll(line, c.fragments) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("missing %s rule in %s/%s (expected fragments: %s); chain dump:\n%s",
+				c.name, c.table, c.chain, strings.Join(c.fragments, " "), strings.TrimSpace(dump))
 		}
 	}
 
