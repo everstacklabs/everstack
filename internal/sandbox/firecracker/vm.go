@@ -42,6 +42,15 @@ type MicroVM struct {
 	// gates. Nil when network is disabled (NetworkDeny mode).
 	Health *HealthMonitor
 
+	// Lifecycle is the validated state machine. Every meaningful
+	// VM state change goes through Lifecycle.Transition, producing
+	// a single audit trail in logs + the everstack_fcagent_vm_
+	// transitions_total Prometheus counter. The legacy Status field
+	// above is kept for compatibility with sandbox.Backend's
+	// interface contract; Lifecycle is the source of truth for
+	// internal placement / health / cleanup decisions.
+	Lifecycle LifecycleState
+
 	workDir string
 }
 
@@ -334,6 +343,13 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		Network:    netCfg,
 		workDir:    vmWorkDir,
 	}
+	// Bring the state machine up to the post-readiness state. The
+	// path from Unknown→Healthy ran implicitly through the create
+	// steps above — we model it as one Init+Transition pair here
+	// rather than threading state across every error branch.
+	vm.Lifecycle.Init(LifecycleProvisioning)
+	vm.Lifecycle.MustTransition(id, LifecycleBooting)
+	vm.Lifecycle.MustTransition(id, LifecycleHealthy)
 
 	// Start the continuous health monitor. The readiness probe above
 	// confirmed the agent is up *right now*; the monitor watches that
@@ -343,6 +359,18 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	if netCfg != nil && netCfg.GuestIP != "" {
 		vm.Health = NewHealthMonitor(id, netCfg.GuestIP)
 		vm.Health.Start(context.Background())
+		// Bridge health-monitor edges to the lifecycle state
+		// machine: when the probe flips, the VM state moves
+		// Healthy ⇄ Unhealthy. Lifecycle metrics + logs get the
+		// transition; HealthMonitor's own edge log stays for
+		// callers who only want the binary signal.
+		vm.Health.SetTransitionHook(func(healthy bool) {
+			if healthy {
+				_, _ = vm.Lifecycle.Transition(id, LifecycleHealthy)
+			} else {
+				_, _ = vm.Lifecycle.Transition(id, LifecycleUnhealthy)
+			}
+		})
 	}
 
 	return vm, nil
@@ -351,11 +379,15 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 // Destroy halts the VM and cleans up all resources.
 func (vm *MicroVM) Destroy(ctx context.Context) error {
 	vm.Status = sandbox.StatusStopped
+	_, _ = vm.Lifecycle.Transition(vm.ID, LifecycleTerminating)
 
 	// Stop the health monitor first so we don't log "agent unhealthy"
 	// transitions during teardown (the probe will fail the moment the
-	// VM halts; that's expected and uninteresting).
+	// VM halts; that's expected and uninteresting). Also detach its
+	// transition hook so it can't race with the Terminating→Terminated
+	// transition below.
 	if vm.Health != nil {
+		vm.Health.SetTransitionHook(nil)
 		vm.Health.Stop()
 		vm.Health = nil
 	}
@@ -384,6 +416,7 @@ func (vm *MicroVM) Destroy(ctx context.Context) error {
 		_ = os.RemoveAll(vm.workDir)
 	}
 
+	_, _ = vm.Lifecycle.Transition(vm.ID, LifecycleTerminated)
 	return nil
 }
 

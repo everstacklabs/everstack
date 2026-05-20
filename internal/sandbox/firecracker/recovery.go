@@ -251,9 +251,25 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 		// monitor will flip to unhealthy on the first tick and the
 		// operator gets a clear signal that this recovered VM is
 		// actually broken.
+		// Seed lifecycle state for the recovered VM. We don't know if
+		// it's actually healthy until the monitor's first probe — but
+		// it WAS running when we wrote state.json, so treat it as
+		// Healthy and let the next tick flip to Unhealthy if the
+		// agent has since died. Avoids a "thought VM was dead, was
+		// actually fine" cleanup race on rehydration.
+		vm.Lifecycle.Init(LifecycleHealthy)
+
 		if vm.Network != nil && vm.Network.GuestIP != "" && vm.Network.Mode != sandbox.NetworkDeny {
 			vm.Health = NewHealthMonitor(id, vm.Network.GuestIP)
 			vm.Health.Start(context.Background())
+			recoveredVM := vm
+			vm.Health.SetTransitionHook(func(healthy bool) {
+				if healthy {
+					_, _ = recoveredVM.Lifecycle.Transition(recoveredVM.ID, LifecycleHealthy)
+				} else {
+					_, _ = recoveredVM.Lifecycle.Transition(recoveredVM.ID, LifecycleUnhealthy)
+				}
+			})
 		}
 
 		b.mu.Lock()

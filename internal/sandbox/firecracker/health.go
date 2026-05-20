@@ -165,6 +165,13 @@ type HealthMonitor struct {
 	// guards transitions so the edge log fires exactly once per edge,
 	// even when a probe completes concurrently with Stop().
 	mu sync.Mutex
+
+	// transitionHook is called on every healthy↔unhealthy edge so
+	// callers (the MicroVM's Lifecycle state machine) can mirror the
+	// flip without having to poll IsHealthy. The bool arg is the
+	// NEW state. Called with the monitor's mu held — keep it cheap
+	// and don't re-enter HealthMonitor methods inside the hook.
+	transitionHook func(healthy bool)
 }
 
 // NewHealthMonitor builds a monitor without starting it. The caller
@@ -229,6 +236,7 @@ func (m *HealthMonitor) run(ctx context.Context) {
 // tests can call it directly without spinning up the goroutine loop.
 func (m *HealthMonitor) tick(ctx context.Context) {
 	err := ProbeAgentHealth(ctx, m.guestIP)
+	recordHealthProbe(err == nil)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -248,6 +256,19 @@ func (m *HealthMonitor) tick(ctx context.Context) {
 		logger.WithFields("vm_id", m.vmID, "guest_ip", m.guestIP, "error", err.Error()).
 			Warn("firecracker_health: agent unhealthy")
 	}
+	if m.transitionHook != nil {
+		m.transitionHook(isHealthy)
+	}
+}
+
+// SetTransitionHook registers a callback fired on every healthy↔
+// unhealthy edge transition. Wired by the MicroVM at Start time so
+// state-machine transitions and metric counters stay in lockstep
+// with the underlying probe signal.
+func (m *HealthMonitor) SetTransitionHook(hook func(healthy bool)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.transitionHook = hook
 }
 
 // IsHealthy returns the latest known health state. Lock-free read

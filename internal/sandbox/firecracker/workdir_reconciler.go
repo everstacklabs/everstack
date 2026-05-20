@@ -157,6 +157,16 @@ func (r *WorkdirReconciler) sweep() {
 			Warn("workdir_reconciler: sweep failed")
 		return
 	}
+	// Surface every sweep's classification to metrics, even quiet
+	// ones with zero reaps — a flatline gauge tells the operator
+	// "reconciler is running and finding nothing to do" which is the
+	// healthy steady state.
+	recordWorkdirOutcome("live", res.Live)
+	recordWorkdirOutcome("in_flight", res.InFlight)
+	recordWorkdirOutcome("reaped", res.Reaped)
+	recordWorkdirOutcome("error", res.Errors)
+	recordWorkdirBytesFreed(res.BytesFreed)
+
 	if res.Reaped > 0 || res.Errors > 0 {
 		logger.WithFields(
 			"scanned", res.Scanned,

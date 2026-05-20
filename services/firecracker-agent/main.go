@@ -40,6 +40,7 @@ import (
 	"context"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -48,6 +49,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -136,6 +138,13 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// Prometheus metrics + a sidecar HTTP listener for /healthz +
+	// /metrics. Separate port from gRPC because Prometheus scrapes
+	// HTTP-not-gRPC, and we don't want a misbehaving scraper to
+	// affect the gRPC listener's connection budget.
+	metricsAddr := envOr("FC_METRICS_ADDR", ":9091")
+	metricsSrv := startMetricsServer(metricsAddr)
+
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -145,6 +154,11 @@ func main() {
 		healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_NOT_SERVING)
 		healthSrv.SetServingStatus(livenessName, healthpb.HealthCheckResponse_NOT_SERVING)
 		srv.GracefulStop()
+		if metricsSrv != nil {
+			shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = metricsSrv.Shutdown(shutdownCtx)
+			cancelShutdown()
+		}
 		cancel()
 	}()
 
@@ -311,4 +325,36 @@ func envBool(key string, fallback bool) bool {
 		return fallback
 	}
 	return b
+}
+
+// startMetricsServer brings up the sidecar HTTP listener that serves
+// Prometheus scrapes (/metrics) and a simple operator liveness check
+// (/healthz). Returns the *http.Server so main's SIGTERM handler can
+// shut it down gracefully.
+//
+// Failures to bind are logged loudly but do not kill the agent — gRPC
+// is the user-visible interface; without metrics we lose observability
+// but sandboxes keep working. Better to surface "metrics down" via
+// scrape failure alerts than to take the whole pod out of rotation.
+func startMetricsServer(addr string) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.Handler())
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second, // big enough for scrape latency under load
+		IdleTimeout:       60 * time.Second,
+	}
+	go func() {
+		log.Printf("firecracker-agent: metrics listening on %s", addr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("firecracker-agent: metrics listener failed: %v", err)
+		}
+	}()
+	return srv
 }
