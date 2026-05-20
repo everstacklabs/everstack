@@ -200,6 +200,22 @@ func (p *VMPool) TrackedPIDs() []int {
 	return pids
 }
 
+// TrackedIDs returns the sandbox IDs of every warm-pool VM. Used by
+// the workdir reconciler to keep pool slots out of the orphan list
+// (their workdirs are real and in-use, just not assigned to a user
+// sandbox yet).
+func (p *VMPool) TrackedIDs() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ids := make([]string, 0, len(p.warm))
+	for _, vm := range p.warm {
+		if vm != nil {
+			ids = append(ids, vm.ID)
+		}
+	}
+	return ids
+}
+
 // Release returns a VM to the pool or destroys it.
 // Sandboxes are ephemeral per session, so VMs are always destroyed (not reused).
 func (p *VMPool) Release(ctx context.Context, vm *MicroVM) {

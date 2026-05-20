@@ -152,6 +152,31 @@ func (b *FirecrackerBackend) TrackedPIDs() []int {
 	return pids
 }
 
+// TrackedIDs returns the set of sandbox IDs currently held in the
+// backend's live map (active VMs + warm pool slots). The workdir
+// reconciler uses this to distinguish "this directory belongs to a
+// live VM" from "this directory is an orphan." Returned as a set so
+// callers can do constant-time membership checks during a sweep.
+func (b *FirecrackerBackend) TrackedIDs() map[string]struct{} {
+	b.mu.RLock()
+	ids := make(map[string]struct{}, len(b.vms))
+	for id := range b.vms {
+		ids[id] = struct{}{}
+	}
+	b.mu.RUnlock()
+	if b.pool != nil {
+		for _, id := range b.pool.TrackedIDs() {
+			ids[id] = struct{}{}
+		}
+	}
+	return ids
+}
+
+// WorkDir returns the root directory under which every per-VM workdir
+// lives. Exposed for the workdir reconciler, which has no other way to
+// know where on disk to look.
+func (b *FirecrackerBackend) WorkDir() string { return b.config.WorkDir }
+
 // getOrCreateLogs returns the log buffer for a sandbox, creating one if needed.
 func (b *FirecrackerBackend) getOrCreateLogs(id string) *logbuffer.Buffer {
 	b.logsMu.RLock()

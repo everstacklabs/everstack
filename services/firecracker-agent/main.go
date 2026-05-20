@@ -233,6 +233,21 @@ func runPreflight(
 		<-ctx.Done()
 		reaper.Stop()
 	}()
+
+	// Workdir reconciler — periodically sweeps /var/lib/everstack/vms
+	// and reaps directories whose VMs are no longer tracked by the
+	// backend. Complements OrphanReaper, which handles orphan
+	// processes; this handles the corresponding orphan filesystem
+	// state (rootfs overlays, leftover vsock sockets, dangling TAP +
+	// iptables rules). Without it, a half-failed Create leaves
+	// hundreds of MB per orphan and the host eventually hits disk
+	// pressure — which is the trigger for the vsock-timeout cascade
+	// we lived through on 2026-05-20.
+	workdirReconciler := firecracker.StartWorkdirReconciler(backend, firecracker.DefaultWorkdirReconcilerConfig())
+	go func() {
+		<-ctx.Done()
+		workdirReconciler.Stop()
+	}()
 	ready.Set(true)
 	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 	healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_SERVING)
