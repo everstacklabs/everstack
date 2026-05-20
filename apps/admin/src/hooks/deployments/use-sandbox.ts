@@ -881,73 +881,81 @@ export function useSandboxFileSearch(
 export function useSandboxLogs(sessionId: string | undefined) {
   const [logs, setLogs] = useState<string[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
-  const abortRef = useRef<AbortController | null>(null)
+  const eventSourceRef = useRef<EventSource | null>(null)
 
+  // Native EventSource over fetch+ReadableStream: half the code, and
+  // we get browser-native automatic reconnection on transient drops
+  // (gateway pod restart, network hiccup) for free. The manual loop
+  // it replaced lost connection state on navigation and never
+  // retried, so users had to click Stream again after any blip.
+  //
+  // Wire format on the gateway side is the same as before:
+  //   data: {"line": "<log line>"}\n\n
+  //   event: error\n
+  //   data: {"error": "..."}\n\n
+  // Error events are observed and surfaced via onerror; everything
+  // else flows through the default message handler.
   const startStreaming = useCallback(() => {
-    if (!sessionId || isStreaming) return
+    if (!sessionId) return
+    if (eventSourceRef.current) return // already streaming
 
     setIsStreaming(true)
     const baseUrl = getApiBaseUrl()
     const url = `${baseUrl}/v1/sandbox/${sessionId}/logs/stream`
-    const controller = new AbortController()
-    abortRef.current = controller
-    ;(async () => {
+
+    // withCredentials carries the auth cookie through to the gateway
+    // — same posture as the old fetch call which used the default
+    // include credentials mode.
+    const es = new EventSource(url, { withCredentials: true })
+    eventSourceRef.current = es
+
+    es.onmessage = (event) => {
+      // Default (no `event:`) channel — log lines arrive here.
       try {
-        const response = await fetch(url, { signal: controller.signal })
-        if (!response.ok || !response.body) {
-          setIsStreaming(false)
-          return
-        }
-
-        const reader = response.body.getReader()
-        const decoder = new TextDecoder()
-        let buffer = ''
-
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
-          buffer = lines.pop() ?? ''
-
-          let currentEvent = ''
-          for (const line of lines) {
-            if (line.startsWith('event: ')) {
-              currentEvent = line.slice(7).trim()
-              continue
-            }
-            if (!line.startsWith('data: ')) continue
-            // Skip error events
-            if (currentEvent === 'error') {
-              currentEvent = ''
-              continue
-            }
-            currentEvent = ''
-            const jsonStr = line.slice(6).trim()
-            if (!jsonStr) continue
-
-            try {
-              const parsed = JSON.parse(jsonStr) as { line?: string }
-              if (parsed.line) setLogs((prev) => [...prev, parsed.line!])
-            } catch {
-              // skip malformed
-            }
+        const parsed = JSON.parse(event.data) as { line?: string }
+        if (parsed.line) setLogs((prev) => [...prev, parsed.line!])
+      } catch {
+        // skip malformed payload — better than tearing down the stream
+      }
+    }
+    // Named `error` events: gateway emits these when the underlying
+    // gRPC stream fails (rare but possible). EventSource's onerror
+    // fires on transport-level failures only, so we register both.
+    es.addEventListener('error', (event: MessageEvent) => {
+      try {
+        const data = (event as MessageEvent).data
+        if (typeof data === 'string') {
+          const parsed = JSON.parse(data) as { error?: string }
+          if (parsed.error) {
+            console.warn('Sandbox logs stream reported error:', parsed.error)
           }
         }
-      } catch (err) {
-        if ((err as Error).name !== 'AbortError') {
-          console.error('Sandbox logs stream error:', err)
-        }
-      } finally {
-        setIsStreaming(false)
-        abortRef.current = null
+      } catch {
+        // benign — onerror also fires with a generic Event on
+        // transport failures; nothing useful to parse there.
       }
-    })()
-  }, [sessionId, isStreaming])
+    })
+
+    es.onerror = () => {
+      // EventSource auto-reconnects on transport-level errors. We
+      // don't tear it down here; just reflect "reconnecting" in the
+      // UI by leaving isStreaming=true and letting onmessage resume
+      // when the connection recovers. If reconnection genuinely
+      // fails (server is gone), the browser stops retrying and
+      // readyState transitions to CLOSED — surface that.
+      if (eventSourceRef.current?.readyState === EventSource.CLOSED) {
+        setIsStreaming(false)
+        eventSourceRef.current = null
+      }
+    }
+  }, [sessionId])
 
   const stopStreaming = useCallback(() => {
-    abortRef.current?.abort()
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close()
+      eventSourceRef.current = null
+      setIsStreaming(false)
+    }
   }, [])
 
   const clearLogs = useCallback(() => {
@@ -957,7 +965,7 @@ export function useSandboxLogs(sessionId: string | undefined) {
   // Auto-start streaming when a sessionId becomes available so logs
   // appear immediately without requiring the user to click "Stream".
   useEffect(() => {
-    if (sessionId && !isStreaming) {
+    if (sessionId && !eventSourceRef.current) {
       startStreaming()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -965,7 +973,7 @@ export function useSandboxLogs(sessionId: string | undefined) {
 
   useEffect(() => {
     return () => {
-      abortRef.current?.abort()
+      eventSourceRef.current?.close()
     }
   }, [])
 
