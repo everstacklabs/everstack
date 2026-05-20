@@ -244,6 +244,18 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 			}
 		}
 
+		// Restart the health monitor for recovered VMs. The agent
+		// inside the guest is still running (recovery only happens
+		// when the firecracker process survived our restart), so
+		// /health should answer immediately. If it doesn't, the
+		// monitor will flip to unhealthy on the first tick and the
+		// operator gets a clear signal that this recovered VM is
+		// actually broken.
+		if vm.Network != nil && vm.Network.GuestIP != "" && vm.Network.Mode != sandbox.NetworkDeny {
+			vm.Health = NewHealthMonitor(id, vm.Network.GuestIP)
+			vm.Health.Start(context.Background())
+		}
+
 		b.mu.Lock()
 		b.vms[id] = vm
 		b.mu.Unlock()

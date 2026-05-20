@@ -1,0 +1,65 @@
+package main
+
+// HTTP control plane for the in-guest agent. Listens on :8080 and is the
+// canonical liveness/command channel from the host. Modeled after e2b's
+// envd, where a host-side health loop polls a tiny HTTP endpoint over
+// the TAP IP at 20s × 100ms — completely independent of vsock, which
+// keeps the "vsock wedged" failure class from masquerading as agent
+// death.
+//
+// Phase 1 surface area: GET /health only. Future phases will add
+// /exec, /logs, /metrics, /ports, /shell to this same listener as
+// capabilities are migrated off vsock.
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"time"
+)
+
+// startHTTPServer brings up the HTTP control plane on httpListenPort.
+// Returns the *http.Server so main() can Shutdown() it cleanly on
+// SIGTERM. Failures to bind (port in use, kernel out of FDs) are logged
+// and the function returns nil — the vsock control plane keeps working,
+// the host's health probe will just fail and surface the issue.
+func startHTTPServer(ctx context.Context) *http.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", handleHealth)
+
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", httpListenPort),
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		// Keep handler timeouts tight; this listener exists for
+		// liveness probes and short RPCs, not long uploads. When we
+		// add /logs (SSE) and /shell (WS) we'll wrap those handlers
+		// in their own context budgets rather than relaxing the
+		// server defaults — the rest of the surface stays small.
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			fmt.Fprintf(os.Stderr, "sandbox-agent: http listener failed: %v\n", err)
+		}
+	}()
+	fmt.Fprintf(os.Stderr, "sandbox-agent: http listening on :%d\n", httpListenPort)
+	return srv
+}
+
+// handleHealth is the liveness signal the host's per-VM probe loop
+// hits every 20 seconds. Returns 204 No Content when the agent is
+// alive — no body needed, just the response code says "process is
+// running, scheduler has CPU, write side of the TCP socket works."
+//
+// 200 vs 204: 204 because there's intentionally no body. Probes that
+// expect a body (or check Content-Length > 0) catch the case where
+// the agent is half-alive and answering with stale cached data.
+// Matches e2b's pattern (their /health is 204 too).
+func handleHealth(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
+}

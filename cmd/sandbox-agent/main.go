@@ -1,6 +1,14 @@
 // sandbox-agent is a lightweight agent that runs inside Firecracker microVMs.
-// It listens on vsock port 1024 for JSON-RPC commands from the host and
-// executes them in the guest environment.
+// It listens on two channels:
+//
+//   - vsock port 1024 — JSON-RPC for commands from the host. Used during
+//     early boot (before eth0 is up) and as a fallback. Will be migrated
+//     away from in later phases.
+//   - TCP :8080 — HTTP control plane. Liveness probes, and eventually
+//     exec/logs/metrics/shells/ports. Reachable from the host via the
+//     guest's TAP IP. Modeled after e2b's envd — liveness lives on its
+//     own transport so a wedged vsock can't make a healthy agent look
+//     dead.
 //
 // Build: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o sandbox-agent ./cmd/sandbox-agent/
 package main
@@ -23,8 +31,9 @@ import (
 )
 
 const (
-	listenPort = 1024
-	maxOutput  = 1 << 20 // 1MB max output per command
+	listenPort     = 1024
+	httpListenPort = 8080
+	maxOutput      = 1 << 20 // 1MB max output per command
 )
 
 type rpcRequest struct {
@@ -105,9 +114,22 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
+	// Start the HTTP control plane. Binds to 0.0.0.0 so the listener is
+	// up regardless of whether eth0 has been configured yet — once the
+	// host writes the network config via vsock and brings eth0 up, the
+	// listener is immediately reachable from the host over the TAP IP.
+	// Failures to bind don't kill the vsock path; we want the existing
+	// command flow to keep working even if HTTP fails to come up.
+	httpServer := startHTTPServer(ctx)
+
 	go func() {
 		<-ctx.Done()
 		listener.Close()
+		if httpServer != nil {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = httpServer.Shutdown(shutdownCtx)
+			cancel()
+		}
 	}()
 
 	for {

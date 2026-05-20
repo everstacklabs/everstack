@@ -33,7 +33,16 @@ type MicroVM struct {
 	MemoryMB   int64
 	Vsock      *VsockClient
 	Network    *NetworkConfig
-	workDir    string
+
+	// Health monitors the in-guest agent's HTTP /health endpoint at
+	// 20s × 100ms ticks. Started once the readiness probe passes in
+	// CreateVM, stopped in Destroy. IsHealthy() gives a lock-free
+	// read of the latest known liveness state — suitable for
+	// scheduler placement decisions and "is this VM still usable"
+	// gates. Nil when network is disabled (NetworkDeny mode).
+	Health *HealthMonitor
+
+	workDir string
 }
 
 // vmAPIClient wraps HTTP calls to the Firecracker REST API over a Unix socket.
@@ -310,7 +319,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		}
 	}
 
-	return &MicroVM{
+	vm := &MicroVM{
 		ID:         id,
 		SocketPath: socketPath,
 		Process:    cmd.Process,
@@ -324,12 +333,32 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		Vsock:      vsockClient,
 		Network:    netCfg,
 		workDir:    vmWorkDir,
-	}, nil
+	}
+
+	// Start the continuous health monitor. The readiness probe above
+	// confirmed the agent is up *right now*; the monitor watches that
+	// liveness for the lifetime of the VM and flips IsHealthy() on
+	// edge transitions. Skip when there's no network (Deny mode) —
+	// no TAP IP means no HTTP path to the agent.
+	if netCfg != nil && netCfg.GuestIP != "" {
+		vm.Health = NewHealthMonitor(id, netCfg.GuestIP)
+		vm.Health.Start(context.Background())
+	}
+
+	return vm, nil
 }
 
 // Destroy halts the VM and cleans up all resources.
 func (vm *MicroVM) Destroy(ctx context.Context) error {
 	vm.Status = sandbox.StatusStopped
+
+	// Stop the health monitor first so we don't log "agent unhealthy"
+	// transitions during teardown (the probe will fail the moment the
+	// VM halts; that's expected and uninteresting).
+	if vm.Health != nil {
+		vm.Health.Stop()
+		vm.Health = nil
+	}
 
 	// Try graceful halt first
 	apiClient := newVMAPIClient(vm.SocketPath)
@@ -454,39 +483,31 @@ func allocateCID() uint32 {
 	return cidCounter
 }
 
-// guestProbeHost is the canary the post-boot self-test resolves and
-// connects to. Public anycast HTTP — no TLS so the probe doesn't depend
-// on the guest having a usable cert store, and using HTTP (not just
-// raw TCP) catches the case where the path completes the TCP handshake
-// but the response gets black-holed (MTU bugs we've already eaten).
-// Override with FCAGENT_PROBE_HOST.
-var guestProbeHost = "1.1.1.1"
-
-// guestProbeDNSName is what we ask getent to resolve as a DNS smoke test
-// independent of the IP-only HTTP probe. A separate hostname so a
-// successful DNS lookup proves the per-VM proxy is wired up, not just
-// that the IP-only path works. Override with FCAGENT_PROBE_DNS_NAME.
-var guestProbeDNSName = "cloudflare.com"
-
-// configureGuestNetwork writes the guest's /etc/resolv.conf, configures
-// eth0 + default route, then runs DNS and TCP-egress self-tests inside
-// the guest via vsock. Returns nil only when both probes pass — the
-// caller treats failure as a hard "this VM is not usable" signal.
+// configureGuestNetwork writes the guest's /etc/resolv.conf, brings up
+// eth0 + default route via the early-boot vsock channel, then waits for
+// the in-guest agent's HTTP control plane to respond over the TAP. The
+// HTTP probe is the canonical readiness signal — vsock is reserved for
+// the network-bootstrap steps that have to happen before HTTP can work
+// at all.
 //
-// The two probes are split so error logs identify which leg broke:
+// Why HTTP instead of vsock-Exec for the probe:
 //
-//   - DNS: `getent hosts <name>` exercises the libc resolver path that
-//     userland will use, end-to-end through the per-VM DNS proxy on the
-//     host TAP IP. Success ⇒ proxy reachable, upstream resolution works.
+// The previous design ran getent+nc inside the guest via vsock-Exec.
+// That conflated three failure modes onto one channel: vsock wedged,
+// agent dead, or actual network broken. When vsock wedged (a known
+// failure class in production — see the 2026-05-20 incident), every
+// new sandbox failed provisioning even though the agent was fine.
+// HTTP-over-TAP is what e2b/Modal-style providers use precisely
+// because it makes "agent alive" observable independent of the
+// command channel.
 //
-//   - TCP egress: `nc -z -w 5 <ip> 443` connects to a public IP on :443
-//     without HTTP, so we don't depend on a particular wget/curl flag
-//     surface (earlier this probe used `wget --spider http://1.1.1.1`
-//     which fails on Cloudflare's HTTP→HTTPS redirect when wget can't
-//     follow it — wrong-tool error, not a real failure). Plain TCP also
-//     keeps the test from being gated on cert validity in the guest.
+// The egress validation (can the guest reach the public internet) is
+// no longer part of provisioning. It's the user's contract: if they
+// can't reach a thing, their app surfaces the error directly. Gating
+// every provision on a public-internet check turned the platform into
+// "the internet is up" rather than "the agent is up."
 func configureGuestNetwork(ctx context.Context, sandboxID string, vsockClient *VsockClient, netCfg *NetworkConfig) error {
-	// /etc/resolv.conf
+	// /etc/resolv.conf — vsock-only because eth0 isn't routable yet.
 	var resolv strings.Builder
 	for _, ns := range netCfg.GuestResolvers() {
 		resolv.WriteString("nameserver " + ns + "\n")
@@ -518,91 +539,27 @@ func configureGuestNetwork(ctx context.Context, sandboxID string, vsockClient *V
 		// Tolerate "File exists" / "RTNETLINK answers: File exists" on
 		// retry — the iface is already configured from the previous
 		// attempt and the second ip-addr-add reports nonzero. As long
-		// as the probe below passes, we're fine.
+		// as the agent probe below passes, we're fine.
 		if !strings.Contains(res.Stderr, "File exists") {
 			return fmt.Errorf("configure eth0 nonzero exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		}
 	}
 
-	// Probe targets — overridable per-agent for air-gapped or restricted
-	// environments. Defaults are public anycast that should be reachable
-	// from any host with internet egress.
-	probeHost := guestProbeHost
-	if v := strings.TrimSpace(os.Getenv("FCAGENT_PROBE_HOST")); v != "" {
-		probeHost = v
-	}
-	probeDNS := guestProbeDNSName
-	if v := strings.TrimSpace(os.Getenv("FCAGENT_PROBE_DNS_NAME")); v != "" {
-		probeDNS = v
-	}
-
-	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-
-	// DNS probe: prove the proxy answers libc-style lookups. Capture
-	// stderr so a NXDOMAIN / no-server-could-be-reached / timeout shows
-	// up in our logs verbatim.
-	dnsRes, err := vsockClient.Exec(probeCtx, ExecCommand{
-		ID:      "net-probe-dns",
-		Command: []string{"sh", "-c", fmt.Sprintf("getent hosts %s", shellQuote(probeDNS))},
-		Timeout: 6000,
-	})
-	if err != nil {
-		return fmt.Errorf("dns probe exec: %w", err)
-	}
-	if dnsRes == nil || dnsRes.ExitCode != 0 {
-		exit, stderr := -1, ""
-		if dnsRes != nil {
-			exit = dnsRes.ExitCode
-			stderr = strings.TrimSpace(dnsRes.Stderr)
-		}
+	// Agent readiness via HTTP — the canonical "VM is healthy" signal.
+	// Replaces the old vsock-Exec DNS+TCP probes. If this fails it
+	// means: the agent didn't start, eth0 isn't routable from the host,
+	// or the host's per-VM forward rules are misconfigured. All three
+	// are real failures we want to surface.
+	if err := WaitForAgentReady(ctx, netCfg.GuestIP); err != nil {
 		logger.WithFields(
 			"sandbox_id", sandboxID,
-			"probe_dns", probeDNS,
-			"exit_code", exit,
-			"stderr", stderr,
 			"guest_ip", netCfg.GuestIP,
 			"host_ip", netCfg.HostIP,
-			"resolvers", netCfg.GuestResolvers(),
-		).Warn("firecracker_vm: DNS self-test failed")
-		return fmt.Errorf("dns probe (getent %s) exit=%d: %s", probeDNS, exit, stderr)
-	}
-
-	// TCP egress probe: prove packets actually leave the VM and a SYN-ACK
-	// returns. Uses netcat-openbsd's -z (no data sent, just connect).
-	// Pure TCP avoids HTTP redirect / TLS cert / wget --spider surface.
-	tcpRes, err := vsockClient.Exec(probeCtx, ExecCommand{
-		ID:      "net-probe-tcp",
-		Command: []string{"sh", "-c", fmt.Sprintf("nc -z -w 5 %s 443", shellQuote(probeHost))},
-		Timeout: 6000,
-	})
-	if err != nil {
-		return fmt.Errorf("tcp probe exec: %w", err)
-	}
-	if tcpRes == nil || tcpRes.ExitCode != 0 {
-		exit, stderr := -1, ""
-		if tcpRes != nil {
-			exit = tcpRes.ExitCode
-			stderr = strings.TrimSpace(tcpRes.Stderr)
-		}
-		logger.WithFields(
-			"sandbox_id", sandboxID,
-			"probe_host", probeHost,
-			"exit_code", exit,
-			"stderr", stderr,
-			"guest_ip", netCfg.GuestIP,
-			"host_ip", netCfg.HostIP,
-		).Warn("firecracker_vm: TCP egress self-test failed")
-		return fmt.Errorf("tcp probe (nc -z %s 443) exit=%d: %s", probeHost, exit, stderr)
+			"error", err.Error(),
+		).Warn("firecracker_vm: agent HTTP /health probe failed")
+		return fmt.Errorf("agent readiness probe: %w", err)
 	}
 	return nil
-}
-
-// shellQuote returns a single-quoted version of s safe to embed in a
-// `sh -c` invocation. Doesn't need to be perfect — only used with our
-// own probe constants, never user input — but cheap to be careful.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
 // isVsockTransportError returns true when the error indicates the
