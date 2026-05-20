@@ -65,23 +65,15 @@ type shellOpenResponse struct {
 const shellOpenErrSessionGone = "session_gone"
 
 // handleShellOpen takes over the vsock conn after the initial JSON
-// handshake. It resolves (or creates) the target tmux session, then
-// pumps a `tmux attach` client's stdio between the host's vsock conn
-// and the session's PTY:
+// handshake. It validates params, then defers to runShellSession for
+// the actual PTY pump. The vsock-specific bits are: (a) ack via
+// json.Encoder wrapping rpcResponse, (b) frames read from postInit
+// (which carries any decoder.Buffered leftover bytes ahead of the
+// raw conn).
 //
-//	conn → frame decode → tmux attach stdin (== session stdin)
-//	tmux attach stdout (== session output) → frame encode → conn
-//
-// When the host closes the conn, only the `tmux attach` client is
-// killed via SIGHUP — the underlying tmux session keeps running so a
-// future shell_open with the same session_id can reattach to the
-// same shell with its history, cwd, jobs, and foreground TUI intact.
-// This is the central guarantee that distinguishes today's
-// disconnect-equals-shell-death behavior from the persistent model.
-//
-// Concurrency: the write side is serialized via a mutex so the stdout
-// pump and the (unused but possible) post-exit drain can't interleave
-// frames. The read side runs in the main goroutine.
+// This handler is the legacy transport — Phase 5a adds an equivalent
+// /shell WebSocket endpoint backed by the same runShellSession. The
+// fcagent migrates to dialing WS in Phase 5b; vsock stays as fallback.
 func handleShellOpen(conn net.Conn, postInit io.Reader, encoder *json.Encoder, raw json.RawMessage) {
 	var params shellOpenParams
 	if len(raw) > 0 {
@@ -90,21 +82,46 @@ func handleShellOpen(conn net.Conn, postInit io.Reader, encoder *json.Encoder, r
 			return
 		}
 	}
+	ack := func(resp *shellOpenResponse, err error) error {
+		if err != nil {
+			return encoder.Encode(rpcResponse{Error: err.Error()})
+		}
+		return encoder.Encode(rpcResponse{Result: resp})
+	}
+	runShellSession(params, ack, postInit, conn)
+}
 
+// runShellSession runs the tmux-attach PTY pump over a transport-
+// agnostic byte stream. The ack callback is invoked exactly once
+// with either a successful response (and the inner pump starts) or
+// an error (and the function returns immediately). After ack, the
+// transport carries shellframe binary frames in both directions:
+//
+//	r → frame decode → tmux attach stdin (== session stdin)
+//	tmux attach stdout (== session output) → frame encode → w
+//
+// When r returns EOF / error, only the `tmux attach` client is
+// killed via SIGHUP — the underlying tmux session keeps running so a
+// future shell_open with the same session_id can reattach with its
+// history, cwd, jobs, and foreground TUI intact.
+//
+// Concurrency: writes to w are serialized via a mutex so the stdout
+// pump and the post-exit emitter can't interleave frames.
+func runShellSession(params shellOpenParams, ack func(*shellOpenResponse, error) error, r io.Reader, w io.Writer) {
 	if err := ensureSocketDir(); err != nil {
-		_ = encoder.Encode(rpcResponse{Error: "ensure socket dir: " + err.Error()})
+		_ = ack(nil, fmt.Errorf("ensure socket dir: %w", err))
 		return
 	}
 
 	resolved, err := resolveOrCreateSession(params)
 	if err != nil {
-		_ = encoder.Encode(rpcResponse{Error: err.Error()})
+		_ = ack(nil, err)
 		return
 	}
 
 	attachCmd, err := buildTmuxAttachCommand(resolved.SessionID)
 	if err != nil {
-		_ = encoder.Encode(rpcResponse{Error: err.Error()})
+		_ = ack(nil, err)
 		return
 	}
 
@@ -113,21 +130,21 @@ func handleShellOpen(conn net.Conn, postInit io.Reader, encoder *json.Encoder, r
 		Cols: nonZeroOrDefault(params.Cols, 80),
 	})
 	if err != nil {
-		_ = encoder.Encode(rpcResponse{Error: "pty start (tmux attach): " + err.Error()})
+		_ = ack(nil, fmt.Errorf("pty start (tmux attach): %w", err))
 		return
 	}
 	defer func() { _ = ptmx.Close() }()
 
-	// Send the JSON response with session metadata. From this point
-	// on the conn carries shellframe binary frames in both directions.
-	// Any bytes the host queued after its shell_open request are
-	// still in postInit (the json.Decoder's leftover buffer) — read
-	// frames from postInit, not directly from conn, so we don't lose
-	// them.
-	if err := encoder.Encode(rpcResponse{Result: shellOpenResponse{
+	// Ack BEFORE we start the pumps so the host knows the session
+	// is live and can begin reading frames. If the ack itself fails
+	// (transport closed before we replied), there's no point pumping
+	// — return early so we don't leave the attach client running
+	// with no readers.
+	if err := ack(&shellOpenResponse{
 		SessionID:  resolved.SessionID,
 		Reattached: resolved.Reattached,
-	}}); err != nil {
+	}, nil); err != nil {
+		_ = attachCmd.Process.Signal(syscall.SIGHUP)
 		return
 	}
 
@@ -158,7 +175,7 @@ func handleShellOpen(conn net.Conn, postInit io.Reader, encoder *json.Encoder, r
 	writeFrame := func(t shellframe.Type, p []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		return shellframe.WriteFrame(conn, t, p)
+		return shellframe.WriteFrame(w, t, p)
 	}
 
 	// Pump PTY master → conn as TypeStdout frames. Exits cleanly on
@@ -181,12 +198,12 @@ func handleShellOpen(conn net.Conn, postInit io.Reader, encoder *json.Encoder, r
 		}
 	}()
 
-	// Pump conn → PTY master, handling resize and close inline.
-	// Note: we do NOT wrap conn in a bufio.Reader here — postInit is
-	// already a MultiReader(decoder.Buffered(), conn), and the
-	// json.Decoder leftover bytes are typically a few stray whitespace
-	// chars that we need to drain before the first real frame.
-	readErr := pumpInputFrames(postInit, ptmx, attachCmd.Process)
+	// Pump r → PTY master, handling resize and close inline. For the
+	// vsock path, r is a MultiReader(decoder.Buffered(), conn) — the
+	// JSON decoder's leftover whitespace bytes are prepended so we
+	// don't lose them. For WS, r is a frame-buffering wrapper around
+	// the websocket.Conn. shellframe.ReadFrame doesn't care which.
+	readErr := pumpInputFrames(r, ptmx, attachCmd.Process)
 
 	// At this point either the host closed (readErr != nil), or the
 	// attach client exited (pumpDone closed because PTY hit EOF).

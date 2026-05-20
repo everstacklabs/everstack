@@ -27,6 +27,10 @@ import (
 func startHTTPServer(ctx context.Context) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", handleHealth)
+	// /shell — WebSocket-upgraded interactive shell. Phase 5a ships
+	// the endpoint; fcagent flips its dialer over to it in Phase 5b.
+	// See cmd/sandbox-agent/shell_ws.go for the protocol contract.
+	mux.HandleFunc("/shell", handleShellWS)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", httpListenPort),
