@@ -1,7 +1,6 @@
 package firecracker
 
 import (
-	"net"
 	"os"
 	"reflect"
 	"testing"
@@ -92,43 +91,28 @@ func TestNormalizeNetworkMode(t *testing.T) {
 }
 
 func TestFilterUnreachableResolvers(t *testing.T) {
-	// The filter must drop loopback (systemd-resolved stub, only
-	// reachable from the host itself) and k8s ClusterIPs (kube-proxy
-	// DNAT applies in the host root netns only, unreliable for
-	// MASQUERADE'd TAP traffic). Everything else passes through.
-	mustCIDR := func(s string) *net.IPNet {
-		_, n, err := net.ParseCIDR(s)
-		if err != nil {
-			t.Fatalf("bad test fixture %q: %v", s, err)
-		}
-		return n
-	}
-	cidrs := []*net.IPNet{
-		mustCIDR("10.43.0.0/16"),
-	}
-
+	// The filter only drops 127/8 (loopback / stub resolvers like
+	// systemd-resolved at 127.0.0.53 — only reachable from the host
+	// itself, not from the pod netns where our proxy lives).
+	//
+	// ClusterIPs (10.43.x, 10.96.x) MUST pass through: the proxy runs
+	// in the pod netns where kube-proxy DNAT makes them reachable, and
+	// in egress-restricted clusters (managed K8s blocking public :53)
+	// they're the only working upstream.
 	cases := []struct {
 		name string
 		in   []string
 		want []string
 	}{
 		{
-			name: "k3s ClusterIP dropped",
+			name: "k3s ClusterIP passes through (proxy can reach it from pod netns)",
 			in:   []string{"10.43.0.10", "1.1.1.1"},
-			want: []string{"1.1.1.1"},
-		},
-		{
-			name: "stock k8s ClusterIP dropped",
-			want: []string{"8.8.8.8"},
+			want: []string{"10.43.0.10", "1.1.1.1"},
 		},
 		{
 			name: "loopback / systemd-resolved stub dropped",
 			in:   []string{"127.0.0.53", "1.1.1.1"},
 			want: []string{"1.1.1.1"},
-		},
-		{
-			name: "all-clusterIP input returns empty (caller falls through to publics)",
-			want: []string{},
 		},
 		{
 			name: "public resolvers pass through",
@@ -148,7 +132,7 @@ func TestFilterUnreachableResolvers(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := filterUnreachableResolvers(tc.in, cidrs)
+			got := filterUnreachableResolvers(tc.in)
 			if len(got) != len(tc.want) {
 				t.Fatalf("len mismatch: got %v, want %v", got, tc.want)
 			}
@@ -158,17 +142,6 @@ func TestFilterUnreachableResolvers(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestServiceCIDRsHonorsEnv(t *testing.T) {
-	got := serviceCIDRs()
-
-	// Empty env → defaults. Should include both k3s and stock k8s.
-	os.Unsetenv("FCAGENT_SERVICE_CIDRS")
-	got = serviceCIDRs()
-	if len(got) < 2 {
-		t.Fatalf("defaults missing: got %v", got)
 	}
 }
 

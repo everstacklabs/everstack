@@ -53,14 +53,6 @@ const nodeResolvConfPath = "/host/etc/resolv.conf"
 // hostPath mount isn't present in a dev environment).
 var publicResolverFallbacks = []string{"1.1.1.1", "8.8.8.8"}
 
-// defaultServiceCIDRs are the IP ranges we filter out of node resolvers
-// because they are k8s ClusterIPs — only DNAT'd by kube-proxy in the
-// host's root netns, and unreliably so for traffic that's been MASQUERADE'd
-// through a TAP. Override with FCAGENT_SERVICE_CIDRS=cidr1,cidr2,...
-var defaultServiceCIDRs = []string{
-	"10.43.0.0/16", // k3s default
-}
-
 // NetworkConfig holds the network configuration for a Firecracker VM.
 type NetworkConfig struct {
 	TapDevice    string
@@ -712,58 +704,34 @@ func readNodeNameservers() []string {
 		}
 	}
 
-	cidrs := serviceCIDRs()
-
 	for _, path := range []string{nodeResolvConfPath, "/etc/resolv.conf"} {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
 		}
 		parsed := parseResolverContent(string(data))
-		filtered := filterUnreachableResolvers(parsed, cidrs)
+		filtered := filterUnreachableResolvers(parsed)
 		if len(filtered) > 0 {
 			return filtered
-		}
-		// Surface the filter result in logs so an operator who set
-		// FCAGENT_SERVICE_CIDRS too aggressively sees why we fell
-		// through to publics.
-		if len(parsed) > 0 {
-			logger.WithFields("path", path, "parsed", parsed, "filtered_to_empty", true).
-				Warn("firecracker_network: all node resolvers were filtered out as unreachable (loopback / ClusterIP); falling through")
 		}
 	}
 
 	return append([]string(nil), publicResolverFallbacks...)
 }
 
-// serviceCIDRs returns the k8s service CIDRs to filter out of node
-// resolvers, honoring FCAGENT_SERVICE_CIDRS if set.
-func serviceCIDRs() []*net.IPNet {
-	src := defaultServiceCIDRs
-	if env := strings.TrimSpace(os.Getenv("FCAGENT_SERVICE_CIDRS")); env != "" {
-		src = strings.Split(env, ",")
-	}
-	out := make([]*net.IPNet, 0, len(src))
-	for _, s := range src {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			continue
-		}
-		_, n, err := net.ParseCIDR(s)
-		if err != nil {
-			logger.WithFields("cidr", s, "error", err.Error()).
-				Warn("firecracker_network: invalid service CIDR, skipping")
-			continue
-		}
-		out = append(out, n)
-	}
-	return out
-}
-
-// filterUnreachableResolvers drops 127/8 (loopback / stub) and any IP
-// inside the provided k8s service CIDRs. Kept separate so tests can
-// exercise the policy without touching env / disk.
-func filterUnreachableResolvers(servers []string, serviceCIDRs []*net.IPNet) []string {
+// filterUnreachableResolvers drops 127/8 (loopback / stub) entries. We do
+// NOT filter k8s ClusterIPs (10.43/16, 10.96/12, etc.): the per-VM DNS
+// proxy runs inside the pod netns where ClusterIPs are reachable via
+// kube-proxy DNAT (PREROUTING applies to pod-originating traffic). An
+// earlier version of this code filtered ClusterIPs out as a precaution
+// for guests that talk to upstream resolvers directly — but in the
+// current design the guest only ever talks to the proxy on the host TAP
+// IP, never to upstreams directly. Stripping ClusterIPs from the proxy's
+// upstream chain in clusters that block public :53 left the proxy
+// unable to resolve names and broke every sandbox provision.
+//
+// Kept separate so tests can exercise the policy without touching disk.
+func filterUnreachableResolvers(servers []string) []string {
 	out := make([]string, 0, len(servers))
 	for _, s := range servers {
 		ip := net.ParseIP(strings.TrimSpace(s))
@@ -771,16 +739,6 @@ func filterUnreachableResolvers(servers []string, serviceCIDRs []*net.IPNet) []s
 			continue
 		}
 		if ip.IsLoopback() {
-			continue
-		}
-		skip := false
-		for _, n := range serviceCIDRs {
-			if n.Contains(ip) {
-				skip = true
-				break
-			}
-		}
-		if skip {
 			continue
 		}
 		out = append(out, ip.String())
