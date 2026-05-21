@@ -909,30 +909,43 @@ export function useSandboxLogs(sessionId: string | undefined) {
     const es = new EventSource(url, { withCredentials: true })
     eventSourceRef.current = es
 
-    es.onmessage = (event) => {
-      // Default (no `event:`) channel — log lines arrive here.
+    // The gateway emits NAMED events ("event: log\n...") rather than
+    // the default channel — onmessage only catches default-channel
+    // events, so we need an explicit addEventListener for "log" or
+    // we silently drop every payload. The first iteration of this
+    // hook (PR #213) registered only onmessage and that's why logs
+    // appeared dead in production.
+    const handleLogEvent = (event: MessageEvent) => {
       try {
         const parsed = JSON.parse(event.data) as { line?: string }
         if (parsed.line) setLogs((prev) => [...prev, parsed.line!])
       } catch {
-        // skip malformed payload — better than tearing down the stream
+        // malformed payload — skip rather than tearing down the stream
       }
     }
-    // Named `error` events: gateway emits these when the underlying
-    // gRPC stream fails (rare but possible). EventSource's onerror
-    // fires on transport-level failures only, so we register both.
-    es.addEventListener('error', (event: MessageEvent) => {
+    es.addEventListener('log', handleLogEvent)
+
+    // Keep onmessage too for forward compatibility — if the gateway
+    // ever sends default-channel events (heartbeats, schema changes)
+    // we won't silently drop them.
+    es.onmessage = handleLogEvent
+
+    // Named "error" events: the gateway emits these when the
+    // underlying gRPC stream fails (rare but possible). Distinct
+    // from the EventSource transport-error event, which is fired on
+    // .onerror with no .data. The cast is safe because named-event
+    // listeners receive MessageEvent; the EventListener-typed
+    // .onerror branch handles the transport case.
+    es.addEventListener('error', (event: Event) => {
+      const me = event as MessageEvent
+      if (typeof me.data !== 'string') return // transport-level error, not a named event
       try {
-        const data = (event as MessageEvent).data
-        if (typeof data === 'string') {
-          const parsed = JSON.parse(data) as { error?: string }
-          if (parsed.error) {
-            console.warn('Sandbox logs stream reported error:', parsed.error)
-          }
+        const parsed = JSON.parse(me.data) as { error?: string }
+        if (parsed.error) {
+          console.warn('Sandbox logs stream reported error:', parsed.error)
         }
       } catch {
-        // benign — onerror also fires with a generic Event on
-        // transport failures; nothing useful to parse there.
+        // benign — bare string payloads are rare
       }
     })
 
