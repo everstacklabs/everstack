@@ -248,6 +248,13 @@ type ShellSession struct {
 	// — used by the gateway to set a "reconnected" banner on the
 	// client UI.
 	Reattached bool
+	// Transport names the host↔guest channel that carried this shell —
+	// "vsock" (legacy) or "ws" (Phase 5a/b HTTP control plane). Set by
+	// the Firecracker backend based on FCAGENT_SHELL_TRANSPORT. Empty
+	// for non-Firecracker backends. Surfaced in the admin UI so
+	// operators rolling the new transport can see which path each
+	// session landed on without grepping logs.
+	Transport string
 }
 
 // PersistentShellBackend is implemented by backends that support

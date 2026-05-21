@@ -23,6 +23,7 @@ export function ShellTerminal({ image, sandboxId, sessionId }: ShellTerminalProp
         isConnected,
         isReconnecting,
         reattached,
+        transport,
     } = useSandboxShell(sandboxId)
 
     // The hook auto-reconnects on drop with exponential backoff and
@@ -160,6 +161,25 @@ export function ShellTerminal({ image, sandboxId, sessionId }: ShellTerminalProp
                           ? 'Reconnecting…'
                           : 'Disconnected'}
                 </span>
+                {/* Transport chip: shows "vsock" or "ws" once the
+                    first session event lands. Empty string means
+                    either we haven't received the event yet (early
+                    in connect) or the backend doesn't report —
+                    don't render. */}
+                {transport && isConnected && (
+                    <span
+                        className="ml-2 text-[10px] uppercase font-mono px-1.5 py-0.5 rounded border border-brand-main-700 text-white/50"
+                        title={
+                            transport === 'ws'
+                                ? 'Shell carried over HTTP/WebSocket (Phase 5b). Independent of vsock.'
+                                : transport === 'vsock'
+                                  ? 'Shell carried over vsock (legacy). Phase 5b migrates this off vsock; set FCAGENT_SHELL_TRANSPORT=ws on the fcagent to flip.'
+                                  : `Transport: ${transport}`
+                        }
+                    >
+                        {transport}
+                    </span>
+                )}
                 {!isConnected && !isReconnecting && (
                     <button
                         onClick={handleReconnect}

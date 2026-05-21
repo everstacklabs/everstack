@@ -573,10 +573,12 @@ func (b *FCAgentBackend) ShellWithSession(ctx context.Context, id, shellSessionI
 	conn := newShellConn(stream, cancel)
 	var assigned string
 	var reattached bool
+	var transport string
 	switch m := first.Msg.(type) {
 	case *fcpb.ShellServerMessage_Session:
 		assigned = m.Session.SessionId
 		reattached = m.Session.Reattached
+		transport = m.Session.Transport
 	default:
 		// Buffer the first message back into the conn so the caller
 		// sees it. shellConn has an internal queue for this exact
@@ -588,6 +590,7 @@ func (b *FCAgentBackend) ShellWithSession(ctx context.Context, id, shellSessionI
 		Resize:         conn.resize,
 		ShellSessionID: assigned,
 		Reattached:     reattached,
+		Transport:      transport,
 	}, nil
 }
 

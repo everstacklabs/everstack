@@ -715,6 +715,7 @@ func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSess
 		Resize:         sc.Resize,
 		ShellSessionID: result.SessionID,
 		Reattached:     result.Reattached,
+		Transport:      transport,
 	}, nil
 }
 

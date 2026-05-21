@@ -299,6 +299,7 @@ func (s *AgentServer) Shell(stream grpc.BidiStreamingServer[fcpb.ShellClientMess
 			Msg: &fcpb.ShellServerMessage_Session{Session: &fcpb.ShellSession{
 				SessionId:  sess.ShellSessionID,
 				Reattached: sess.Reattached,
+				Transport:  sess.Transport,
 			}},
 		}); sendErr != nil {
 			return fmt.Errorf("shell: send session metadata: %w", sendErr)

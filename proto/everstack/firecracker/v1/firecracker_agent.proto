@@ -310,6 +310,13 @@ message ShellSession {
   // True when this stream attached to a pre-existing session (rather
   // than created a fresh one). Informational only.
   bool reattached = 2;
+  // Host↔guest transport actually used for this shell ("vsock" or "ws").
+  // Set by the Firecracker backend based on selectShellTransport. Empty
+  // for non-FC backends or older fcagent versions that pre-date the
+  // Phase 5b flag. UI surfaces this in the Shell tab so operators
+  // rolling out the new transport can see at a glance which path
+  // each session landed on.
+  string transport = 3;
 }
 
 message ShellStdout {

@@ -39,6 +39,13 @@ type shellServerEvent struct {
 	// session rather than creating a new one. The UI shows a
 	// "reconnected" banner in this case.
 	Reattached bool `json:"reattached,omitempty"`
+	// Transport names the host↔guest channel that carried this shell
+	// — "vsock" (legacy) or "ws" (Phase 5a/b HTTP control plane).
+	// Empty for non-Firecracker backends or older fcagent versions
+	// that pre-date the Phase 5b flag. The admin UI surfaces this as
+	// a small chip in the Shell tab so operators rolling out the new
+	// transport can see at a glance which path each session landed on.
+	Transport string `json:"transport,omitempty"`
 	// Message is a human-readable detail for terminal-style events
 	// (e.g. "session ended"). Optional.
 	Message string `json:"message,omitempty"`
@@ -204,6 +211,7 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 			Type:       "session",
 			SessionID:  shell.ShellSessionID,
 			Reattached: shell.Reattached,
+			Transport:  shell.Transport,
 		})
 	}
 

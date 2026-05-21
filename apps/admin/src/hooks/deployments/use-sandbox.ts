@@ -1088,6 +1088,12 @@ type ShellServerEvent = {
   type: 'session' | 'session_gone'
   session_id?: string
   reattached?: boolean
+  // Transport that carried this shell: "vsock" (legacy) or "ws"
+  // (Phase 5b HTTP control plane). Empty for non-Firecracker backends.
+  // The Shell tab renders this as a small chip so operators rolling
+  // out the new transport can see at a glance which path each session
+  // landed on.
+  transport?: string
   message?: string
 }
 
@@ -1104,6 +1110,10 @@ export function useSandboxShell(sandboxId: string | undefined) {
   const [isConnected, setIsConnected] = useState(false)
   const [isReconnecting, setIsReconnecting] = useState(false)
   const [reattached, setReattached] = useState(false)
+  // transport is the host↔guest channel carrying this shell — "vsock"
+  // or "ws" — set on the first "session" event from the gateway.
+  // Empty until the event arrives or for backends that don't report.
+  const [transport, setTransport] = useState<string>('')
   const wsRef = useRef<WebSocket | null>(null)
   // Active connection callbacks. Kept on a ref so the auto-reconnect
   // loop can re-invoke connect() with the same handlers without the
@@ -1221,6 +1231,9 @@ export function useSandboxShell(sandboxId: string | undefined) {
             if (ev.type === 'session') {
               if (ev.session_id) storeShellSession(ev.session_id)
               setReattached(Boolean(ev.reattached))
+              if (typeof ev.transport === 'string') {
+                setTransport(ev.transport)
+              }
               return
             }
             if (ev.type === 'session_gone') {
@@ -1346,6 +1359,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
     isConnected,
     isReconnecting,
     reattached,
+    transport,
   }
 }
 
