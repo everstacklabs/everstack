@@ -10,9 +10,15 @@ interface ShellTerminalProps {
     image: string
     sandboxId: string
     sessionId: string
+    // Optional: bubble the actually-attached shell session id up to a
+    // parent (used by the multi-tab strip to highlight the correct
+    // tab after the gateway assigns an id on a fresh "+ New shell"
+    // attach). Don't use this to drive the terminal's key — that
+    // would cause a remount loop. It's a one-way notification.
+    onShellSessionResolved?: (shellSessionId: string) => void
 }
 
-export function ShellTerminal({ image, sandboxId, sessionId }: ShellTerminalProps) {
+export function ShellTerminal({ image, sandboxId, sessionId, onShellSessionResolved }: ShellTerminalProps) {
     const termRef = useRef<HTMLDivElement>(null)
     const terminalRef = useRef<Terminal | null>(null)
     const fitAddonRef = useRef<FitAddon | null>(null)
@@ -42,6 +48,21 @@ export function ShellTerminal({ image, sandboxId, sessionId }: ShellTerminalProp
             terminalRef.current?.focus()
         }, 200)
     }, [connect, disconnect])
+
+    // Bubble the connected session id up to a parent on every change.
+    // Skip when empty — that means "not yet resolved" and the parent
+    // already knows that (it's how the empty-string sentinel works).
+    // Stash the callback in a ref so a parent that passes an inline
+    // lambda doesn't retrigger the effect on every render.
+    const onShellSessionResolvedRef = useRef(onShellSessionResolved)
+    useEffect(() => {
+        onShellSessionResolvedRef.current = onShellSessionResolved
+    })
+    useEffect(() => {
+        if (shellSessionId) {
+            onShellSessionResolvedRef.current?.(shellSessionId)
+        }
+    }, [shellSessionId])
 
     useEffect(() => {
         if (!termRef.current) return
