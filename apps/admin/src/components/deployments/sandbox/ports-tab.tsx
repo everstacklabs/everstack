@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Loader, toast } from '@everstack/ui/components'
+import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import { getApiBaseUrl } from '@/lib/api-url'
@@ -148,14 +148,27 @@ function copyToClipboard(text: string) {
 export function PortsTab() {
     const [dialogOpen, setDialogOpen] = useState(false)
     const [newPort, setNewPort] = useState('')
-    const [newProtocol, setNewProtocol] = useState('tcp')
+    // Protocol is fixed to TCP at the moment — the Firecracker backend
+    // explicitly rejects non-TCP in ExposePort (see backend.go around
+    // L820). Earlier this tab let users pick UDP from a Select, the
+    // request would round-trip and fail, and the error toast looked like
+    // "we tried, server said no" instead of "this isn't supported."
+    // Removing the choice eliminates the confusing failure mode.
+    const newProtocol = 'tcp'
 
+    const queryClient = useQueryClient()
     const { activeSessionId: sessionId } = useSandboxContext()
 
     const { data: ports, isLoading, error } = useSandboxPorts(sessionId)
-    const { data: detectedPorts } = useDetectedPorts(sessionId)
+    const { data: detectedPorts, isLoading: detectedLoading } = useDetectedPorts(sessionId)
     const exposeMutation = useExposePort(sessionId)
     const unexposeMutation = useUnexposePort(sessionId)
+
+    const refreshPorts = () => {
+        if (!sessionId) return
+        queryClient.invalidateQueries({ queryKey: [...PORTS_KEY, sessionId] })
+        queryClient.invalidateQueries({ queryKey: [...DETECTED_PORTS_KEY, sessionId] })
+    }
 
     // Filter detected ports to only show unexposed ones
     const unexposedDetected = (detectedPorts ?? []).filter((dp) => !dp.isExposed)
@@ -173,7 +186,6 @@ export function PortsTab() {
                     toast.success(`Port ${portNum} exposed`)
                     setDialogOpen(false)
                     setNewPort('')
-                    setNewProtocol('tcp')
                 },
                 onError: (err) => toast.error(err.message),
             }
@@ -209,6 +221,16 @@ export function PortsTab() {
                 <SandboxSessionPicker />
 
                 <div className="flex-1" />
+
+                <button
+                    onClick={refreshPorts}
+                    disabled={!sessionId}
+                    className="flex items-center gap-1 text-xs text-white/50 hover:text-white/80 border border-brand-main-600 rounded px-2.5 py-1 hover:border-brand-main-500 disabled:opacity-50"
+                    title="Refresh"
+                >
+                    <Iconify.Icon icon="heroicons:arrow-path" className="size-3" />
+                    Refresh
+                </button>
 
                 <button
                     onClick={() => setDialogOpen(true)}
@@ -289,7 +311,9 @@ export function PortsTab() {
                                     </div>
                                     <h3 className="text-base font-medium text-white mb-2">No exposed ports</h3>
                                     <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
-                                        Click &quot;Expose Port&quot; to make a port publicly accessible.
+                                        {detectedLoading
+                                            ? 'Scanning for listening processes inside the sandbox…'
+                                            : 'Nothing is listening inside the sandbox yet. Start your server (e.g. npm run dev) and detected ports will appear here for one-click expose. You can also expose a port manually with the button above.'}
                                     </p>
                                 </div>
                             )
@@ -397,19 +421,14 @@ export function PortsTab() {
                                 min={1}
                                 max={65535}
                                 className="w-full"
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') handleExpose()
+                                }}
                             />
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="protocol" className="text-xs text-white/60">Protocol</Label>
-                            <Select value={newProtocol} onValueChange={setNewProtocol}>
-                                <SelectTrigger id="protocol" className="w-full bg-brand-main-800 border-brand-main-600 text-white text-sm">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="tcp">TCP</SelectItem>
-                                    <SelectItem value="udp">UDP</SelectItem>
-                                </SelectContent>
-                            </Select>
+                            <p className="text-[11px] text-white/40 leading-relaxed">
+                                Protocol: TCP. UDP forwarding is not currently supported by
+                                the Firecracker backend.
+                            </p>
                         </div>
                     </div>
                     <DialogFooter>
