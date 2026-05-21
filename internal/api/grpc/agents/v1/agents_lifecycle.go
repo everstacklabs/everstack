@@ -1066,6 +1066,69 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 //
 // No-op cases (all return nil with no log):
 //   - SandboxManager isn't wired
+// isLinkedSandboxTerminal returns true when the sandbox row identified
+// by linkedSessionID is in a terminal lifecycle state — terminated or
+// failed — meaning the link from the agent is permanently dead and
+// trying to re-link will fail forever.
+//
+// Distinct from transient unreachability (e.g. fcagent restarting,
+// network blip): a stopped or reviving sandbox is RECOVERABLE and
+// must NOT be flagged terminal here, because we want the existing
+// recovery-pending branch to keep retrying for those.
+//
+// On any DB error or missing row, returns false — being conservative
+// (treat as recoverable) is safer than silently unlinking an agent
+// from a sandbox we just couldn't read.
+func (s *Server) isLinkedSandboxTerminal(ctx context.Context, linkedSessionID, tenantID string) bool {
+	if s.db == nil || linkedSessionID == "" {
+		return false
+	}
+	queryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var state string
+	err := s.db.QueryRowxContext(queryCtx, `
+		SELECT lifecycle_state
+		FROM sandbox_instances
+		WHERE session_id = $1 AND tenant_id = $2
+		ORDER BY created_at DESC
+		LIMIT 1
+	`, linkedSessionID, tenantID).Scan(&state)
+	if err != nil {
+		return false
+	}
+	switch state {
+	case "terminated", "failed":
+		return true
+	default:
+		return false
+	}
+}
+
+// clearAgentSandboxLink removes the linked_session_id from an agent's
+// config so the next reprovision provisions fresh instead of trying
+// to re-link to a dead sandbox. Updates agent_definitions.config in
+// place using JSON path manipulation — preserves every other config
+// field. Caller is responsible for downstream effects (publishing
+// lifecycle events, etc.).
+func (s *Server) clearAgentSandboxLink(ctx context.Context, agentID string) error {
+	if s.db == nil {
+		return fmt.Errorf("clearAgentSandboxLink: db unavailable")
+	}
+	updateCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	// jsonb_set with create_missing=false would leave a null in the
+	// field; we want the key removed entirely. The '#-' operator
+	// does that.
+	_, err := s.db.ExecContext(updateCtx, `
+		UPDATE agent_definitions
+		SET config = (config::jsonb #- '{sandbox,linked_session_id}')::jsonb,
+		    sandbox_id = NULL,
+		    updated_at = NOW()
+		WHERE id = $1
+	`, agentID)
+	return err
+}
+
 //   - No DB row for the linked_session_id
 //   - Snapshot store is Disabled (R2 not configured)
 //   - Backend doesn't implement VMRestorer (docker/k8s/fcagent today)
@@ -1165,6 +1228,32 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 			resetStatus("created")
 			return
 		}
+
+		// Pre-check: if the linked sandbox row is already in a terminal
+		// state (terminated/failed), the agent's link is permanently
+		// dead. Trying to re-link will fail every time and leave the
+		// agent stuck in "provisioning" forever — that's the "fails the
+		// lifecycle completely" bug. Clear the link in the agent's
+		// config and fall through to fresh provisioning. The user's
+		// state IS gone in this case (the sandbox is terminated, not
+		// merely unreachable), so the "preserve user state" guard
+		// that gates the recovery-pending branch doesn't apply.
+		if s.isLinkedSandboxTerminal(ctx, linkedSessionID, tenantID) {
+			logger.WithFields(
+				"agent_id", agentID,
+				"linked_session_id", linkedSessionID,
+			).Warn("agents: linked sandbox is in terminal state; clearing link and provisioning fresh")
+			if err := s.clearAgentSandboxLink(ctx, agentID); err != nil {
+				logger.WithFields("agent_id", agentID, "error", err.Error()).
+					Error("agents: failed to clear stale sandbox link")
+				// Don't abort — fall through to fresh provisioning. The
+				// stale linked_session_id in config is harmless on a
+				// fresh provision; the new sandbox_id overrides it.
+			}
+			// Fall through to the fresh-provision path below by
+			// skipping the re-link block entirely.
+			goto freshProvision
+		}
 		inst, linkErr := s.sandboxMgr.GetLinked(ctx, linkedSessionID, "trp-"+rm.ID, tenantID)
 		if linkErr != nil {
 			// All three GetLinked layers (in-memory, Redis, Postgres+probe)
@@ -1228,6 +1317,7 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 		return
 	}
 
+freshProvision:
 	// Destroy old sandboxes (stopped/orphaned) before creating a new one.
 	// This prevents the K8s backend from hanging on waitForPodDeletion.
 	//
