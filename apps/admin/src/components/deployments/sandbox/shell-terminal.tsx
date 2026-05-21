@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { useSandboxShell } from '@/hooks/deployments/use-sandbox'
+import { ShellStatusPanel } from './shell-status-panel'
 import '@xterm/xterm/css/xterm.css'
 
 interface ShellTerminalProps {
@@ -24,6 +25,12 @@ export function ShellTerminal({ image, sandboxId, sessionId }: ShellTerminalProp
         isReconnecting,
         reattached,
         transport,
+        reconnectAttempt,
+        nextRetryAtMs,
+        lastCloseCode,
+        lastCloseReason,
+        connectedAtMs,
+        shellSessionId,
     } = useSandboxShell(sandboxId)
 
     // The hook auto-reconnects on drop with exponential backoff and
@@ -141,54 +148,19 @@ export function ShellTerminal({ image, sandboxId, sessionId }: ShellTerminalProp
 
     return (
         <div className="flex flex-col h-full">
-            {/* Connection status bar */}
-            <div className="flex items-center gap-2 px-4 py-1 bg-brand-main-900 border-b border-brand-main-700">
-                <div
-                    className={`w-2 h-2 rounded-full ${
-                        isConnected
-                            ? 'bg-green-500'
-                            : isReconnecting
-                              ? 'bg-yellow-500 animate-pulse'
-                              : 'bg-red-500'
-                    }`}
-                />
-                <span className="text-xs text-white/60">
-                    {isConnected
-                        ? reattached
-                            ? 'Reconnected — resumed previous session'
-                            : 'Connected'
-                        : isReconnecting
-                          ? 'Reconnecting…'
-                          : 'Disconnected'}
-                </span>
-                {/* Transport chip: shows "vsock" or "ws" once the
-                    first session event lands. Empty string means
-                    either we haven't received the event yet (early
-                    in connect) or the backend doesn't report —
-                    don't render. */}
-                {transport && isConnected && (
-                    <span
-                        className="ml-2 text-[10px] uppercase font-mono px-1.5 py-0.5 rounded border border-brand-main-700 text-white/50"
-                        title={
-                            transport === 'ws'
-                                ? 'Shell carried over HTTP/WebSocket (Phase 5b). Independent of vsock.'
-                                : transport === 'vsock'
-                                  ? 'Shell carried over vsock (legacy). Phase 5b migrates this off vsock; set FCAGENT_SHELL_TRANSPORT=ws on the fcagent to flip.'
-                                  : `Transport: ${transport}`
-                        }
-                    >
-                        {transport}
-                    </span>
-                )}
-                {!isConnected && !isReconnecting && (
-                    <button
-                        onClick={handleReconnect}
-                        className="text-xs text-brand-secondary-400 hover:text-brand-secondary-300 ml-2"
-                    >
-                        Reconnect
-                    </button>
-                )}
-            </div>
+            <ShellStatusPanel
+                isConnected={isConnected}
+                isReconnecting={isReconnecting}
+                reattached={reattached}
+                transport={transport}
+                reconnectAttempt={reconnectAttempt}
+                nextRetryAtMs={nextRetryAtMs}
+                lastCloseCode={lastCloseCode}
+                lastCloseReason={lastCloseReason}
+                connectedAtMs={connectedAtMs}
+                shellSessionId={shellSessionId}
+                onReconnect={handleReconnect}
+            />
 
             {/* Terminal container — min-h-0 is required for flex children to
                 properly compute height; without it xterm's canvas and hidden

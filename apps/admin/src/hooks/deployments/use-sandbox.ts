@@ -1127,6 +1127,27 @@ export function useSandboxShell(sandboxId: string | undefined) {
   // or "ws" — set on the first "session" event from the gateway.
   // Empty until the event arrives or for backends that don't report.
   const [transport, setTransport] = useState<string>('')
+  // Diagnostic state surfaced to the status panel. Lets the user see
+  // WHY a connection is in its current state without opening DevTools:
+  //   - reconnectAttempt: count of automatic retry attempts in the
+  //     current cycle. Reset to 0 on successful open.
+  //   - nextRetryAtMs: Date.now()+delay for the pending reconnect, or
+  //     null when not scheduled. The panel renders a live countdown
+  //     against this so the user sees "next in 4s" instead of just
+  //     "reconnecting…".
+  //   - lastCloseCode / lastCloseReason: from the most recent WS close
+  //     event. Helps distinguish network drops (1006), server kill
+  //     (1011), or normal close (1000).
+  //   - connectedAtMs: timestamp of the most recent successful onopen.
+  //     The panel renders uptime as Date.now() - this. Cleared on close.
+  //   - shellSessionId: persistent tmux session id the gateway assigned
+  //     us. Exposed so the panel + the future tabs UI can show it.
+  const [reconnectAttempt, setReconnectAttempt] = useState(0)
+  const [nextRetryAtMs, setNextRetryAtMs] = useState<number | null>(null)
+  const [lastCloseCode, setLastCloseCode] = useState<number | null>(null)
+  const [lastCloseReason, setLastCloseReason] = useState<string>('')
+  const [connectedAtMs, setConnectedAtMs] = useState<number | null>(null)
+  const [shellSessionId, setShellSessionId] = useState<string>('')
   const wsRef = useRef<WebSocket | null>(null)
   // Active connection callbacks. Kept on a ref so the auto-reconnect
   // loop can re-invoke connect() with the same handlers without the
@@ -1221,6 +1242,11 @@ export function useSandboxShell(sandboxId: string | undefined) {
         if (connectionGenerationRef.current !== generation || wsRef.current !== ws) return
         setIsConnected(true)
         setIsReconnecting(false)
+        setReconnectAttempt(0)
+        setNextRetryAtMs(null)
+        setConnectedAtMs(Date.now())
+        setLastCloseCode(null)
+        setLastCloseReason('')
         // Reset the backoff after a successful open so the next drop
         // starts from 1s again.
         reconnectDelayRef.current = 1_000
@@ -1242,7 +1268,10 @@ export function useSandboxShell(sandboxId: string | undefined) {
           const ev = JSON.parse(text) as ShellServerEvent
           if (ev && typeof ev.type === 'string') {
             if (ev.type === 'session') {
-              if (ev.session_id) storeShellSession(ev.session_id)
+              if (ev.session_id) {
+                storeShellSession(ev.session_id)
+                setShellSessionId(ev.session_id)
+              }
               setReattached(Boolean(ev.reattached))
               if (typeof ev.transport === 'string') {
                 setTransport(ev.transport)
@@ -1251,6 +1280,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
             }
             if (ev.type === 'session_gone') {
               clearStoredShellSession()
+              setShellSessionId('')
               return
             }
           }
@@ -1266,10 +1296,13 @@ export function useSandboxShell(sandboxId: string | undefined) {
         if (reconnectTimerRef.current !== null) return
         const delay = reconnectDelayRef.current
         setIsReconnecting(true)
+        setReconnectAttempt((n) => n + 1)
+        setNextRetryAtMs(Date.now() + delay)
         reconnectTimerRef.current = window.setTimeout(() => {
           reconnectTimerRef.current = null
           if (connectionGenerationRef.current !== generation) return
           reconnectDelayRef.current = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS)
+          setNextRetryAtMs(null)
           if (userDisconnectedRef.current) return
           const handlers = handlersRef.current
           if (!handlers) return
@@ -1282,10 +1315,18 @@ export function useSandboxShell(sandboxId: string | undefined) {
         }, delay)
       }
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (connectionGenerationRef.current !== generation) return
         if (wsRef.current === ws) {
           setIsConnected(false)
+          setConnectedAtMs(null)
+          // Capture close diagnostics. Code 1006 (abnormal closure) is
+          // the most common we'll see — network drop, server-side TCP
+          // RST, no clean close frame. 1011 = server "internal error"
+          // (gateway intentionally killed the WS). 1000 = normal close,
+          // shouldn't trigger reconnect.
+          setLastCloseCode(event.code || null)
+          setLastCloseReason(event.reason || '')
           wsRef.current = null
         }
         // Fire the user-supplied onClose ONCE per top-level
@@ -1349,6 +1390,9 @@ export function useSandboxShell(sandboxId: string | undefined) {
     setIsConnected(false)
     setIsReconnecting(false)
     setReattached(false)
+    setReconnectAttempt(0)
+    setNextRetryAtMs(null)
+    setConnectedAtMs(null)
     ws?.close()
   }, [])
 
@@ -1373,6 +1417,12 @@ export function useSandboxShell(sandboxId: string | undefined) {
     isReconnecting,
     reattached,
     transport,
+    reconnectAttempt,
+    nextRetryAtMs,
+    lastCloseCode,
+    lastCloseReason,
+    connectedAtMs,
+    shellSessionId,
   }
 }
 
