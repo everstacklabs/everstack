@@ -23,14 +23,6 @@ export function ShellTerminal({ image, sandboxId, sessionId }: ShellTerminalProp
         disconnect,
         isConnected,
         isReconnecting,
-        reattached,
-        transport,
-        reconnectAttempt,
-        nextRetryAtMs,
-        lastCloseCode,
-        lastCloseReason,
-        connectedAtMs,
-        shellSessionId,
     } = useSandboxShell(sandboxId)
 
     // The hook auto-reconnects on drop with exponential backoff and
@@ -110,20 +102,15 @@ export function ShellTerminal({ image, sandboxId, sessionId }: ShellTerminalProp
         terminal.onData((data) => send(data))
         terminal.onResize(({ rows, cols }) => resize(rows, cols))
 
-        // Connect WebSocket. On every successful open (including
-        // auto-reconnects under the hood) we resend the current
-        // terminal dimensions so the just-attached tmux pane knows
-        // the geometry — without this a reattach lands on the
-        // session's last-known size, not the user's current viewport.
-        let sentInitialResize = false
+        // Connect WebSocket. The actual "send my geometry so tmux
+        // redraws on attach" handshake is driven by a separate effect
+        // below, keyed on isConnected. Doing it here (in the data
+        // callback) was a regression: on a reattach to an idle tmux
+        // pane, the server sends NO data until something happens, so
+        // a geometry frame gated on first-data never fired and the
+        // user saw a blank screen until they remounted the terminal.
         connect(
-            (data) => {
-                terminal.write(data)
-                if (!sentInitialResize && terminal.rows > 0 && terminal.cols > 0) {
-                    sentInitialResize = true
-                    resize(terminal.rows, terminal.cols)
-                }
-            },
+            (data) => terminal.write(data),
             () => terminal.write('\r\n\x1b[2m[connection dropped — attempting to reconnect…]\x1b[0m\r\n')
         )
 
@@ -146,19 +133,33 @@ export function ShellTerminal({ image, sandboxId, sessionId }: ShellTerminalProp
         }
     }, [sandboxId]) // eslint-disable-line react-hooks/exhaustive-deps
 
+    // Every time the WebSocket transitions to connected — initial
+    // attach, auto-reconnect after a drop, or a fresh attach after
+    // remount — push the current terminal geometry to the server.
+    // Without this, a reattach to an idle tmux pane sits blank
+    // because tmux is waiting for the new client's size before
+    // redrawing, and the pane has no output of its own to send. The
+    // previous "resize on first data" path silently failed in that
+    // exact case (the most common one for reattach!).
+    //
+    // The resize itself drives the redraw: tmux receives SIGWINCH,
+    // redraws its pane buffer at the new size, and broadcasts the
+    // ANSI sequence to the just-attached client. No synthetic input
+    // needed — sending Ctrl-L or similar would be intrusive for
+    // users mid-vim / mid-cat / mid-anything-interactive.
+    useEffect(() => {
+        if (!isConnected) return
+        const term = terminalRef.current
+        if (!term) return
+        if (term.rows <= 0 || term.cols <= 0) return
+        resize(term.rows, term.cols)
+    }, [isConnected, resize])
+
     return (
         <div className="flex flex-col h-full">
             <ShellStatusPanel
                 isConnected={isConnected}
                 isReconnecting={isReconnecting}
-                reattached={reattached}
-                transport={transport}
-                reconnectAttempt={reconnectAttempt}
-                nextRetryAtMs={nextRetryAtMs}
-                lastCloseCode={lastCloseCode}
-                lastCloseReason={lastCloseReason}
-                connectedAtMs={connectedAtMs}
-                shellSessionId={shellSessionId}
                 onReconnect={handleReconnect}
             />
 
