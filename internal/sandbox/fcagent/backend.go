@@ -18,10 +18,54 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 )
+
+// fcagentServiceConfig drives client-side gRPC behavior for calls to
+// fcagent. Two pieces matter for self-healing under a rolling restart
+// of the firecracker-agent DaemonSet:
+//
+//  1. retryPolicy: any UNAVAILABLE on an idempotent unary RPC is
+//     auto-retried by the client transparently, up to 5 attempts with
+//     exponential backoff (100ms → 2s). This is how a 200-800ms window
+//     during pod re-bind stops surfacing as a user-visible 502.
+//
+//  2. healthCheckConfig: drives gRPC's built-in client-side health
+//     check so the subchannel is marked unhealthy as soon as fcagent's
+//     grpc.health.v1 server reports NOT_SERVING. fcagent's main.go
+//     flips that bit BEFORE GracefulStop() so we route around the
+//     dying pod within milliseconds — without waiting for a TCP-level
+//     failure or the discovery refresh tick.
+//
+// Streaming RPCs (Shell, Logs) are deliberately NOT in the retry list.
+// They reattach at the application layer via persistent session ids,
+// and a silent retry mid-stream would clobber the user's terminal
+// state. The application-layer reattach is what makes streams resilient.
+const fcagentServiceConfig = `{
+  "healthCheckConfig": { "serviceName": "" },
+  "methodConfig": [{
+    "name": [
+      {"service": "everstack.firecracker.v1.FirecrackerAgent", "method": "Status"},
+      {"service": "everstack.firecracker.v1.FirecrackerAgent", "method": "List"},
+      {"service": "everstack.firecracker.v1.FirecrackerAgent", "method": "ListShellSessions"},
+      {"service": "everstack.firecracker.v1.FirecrackerAgent", "method": "KillShellSession"},
+      {"service": "everstack.firecracker.v1.FirecrackerAgent", "method": "NodeHealth"},
+      {"service": "everstack.firecracker.v1.FirecrackerAgent", "method": "ExposePort"},
+      {"service": "everstack.firecracker.v1.FirecrackerAgent", "method": "UnexposePort"}
+    ],
+    "retryPolicy": {
+      "maxAttempts": 5,
+      "initialBackoff": "0.1s",
+      "maxBackoff": "2s",
+      "backoffMultiplier": 2.0,
+      "retryableStatusCodes": ["UNAVAILABLE"]
+    }
+  }]
+}`
 
 // Config controls discovery and connection to remote Firecracker agents.
 type Config struct {
@@ -235,14 +279,28 @@ func withRoute[T any](
 		_ = b.discovery.RefreshNow()
 	}
 
-	// Two attempts at discovery + call. The first runs immediately; if
-	// it also fails with a recoverable RPC error (DNS still stale at
-	// the moment of the call), we sleep briefly and retry. 250ms +
-	// 500ms covers ~99% of restart windows; longer and we'd impact
-	// user-perceived latency more than is worth.
-	backoff := 250 * time.Millisecond
+	// Retry loop covering ~3.5s of route rediscovery. gRPC's client-side
+	// retry policy (configured in fcagentServiceConfig) already covers
+	// per-RPC UNAVAILABLE with 5 attempts spanning ~3s. This loop's job
+	// is the next layer: when the route table itself is stale (e.g. a
+	// pod restart shifted the sandbox to a different fcagent target),
+	// re-probe agents to rebuild it.
+	//
+	// Three attempts spaced 500ms, 1s, 2s. Beyond this window the
+	// caller's own retry (admin UI poll, client WS reconnect) takes
+	// over — pinning a single user request past ~6s combined is
+	// counterproductive UX.
+	//
+	// Each iteration: refresh DNS, redial via discoverRoute, attempt
+	// the call. Bail immediately on a non-recoverable error or ctx
+	// cancellation.
+	backoffs := []time.Duration{
+		500 * time.Millisecond,
+		1 * time.Second,
+		2 * time.Second,
+	}
 	var lastErr error = err
-	for attempt := 0; attempt < 2; attempt++ {
+	for _, wait := range backoffs {
 		recoveredCli, _, routeErr := b.discoverRoute(ctx, id)
 		if routeErr == nil {
 			out, callErr := fn(recoveredCli)
@@ -256,14 +314,11 @@ func withRoute[T any](
 		} else {
 			lastErr = fmt.Errorf("%v; route_recovery=%w", lastErr, routeErr)
 		}
-		// Wait a beat and try again — gives DNS / Endpoints time to
-		// propagate the new pod IP.
 		select {
 		case <-ctx.Done():
 			return zero, ctx.Err()
-		case <-time.After(backoff):
+		case <-time.After(wait):
 		}
-		backoff *= 2
 		if b.discovery != nil {
 			_ = b.discovery.RefreshNow()
 		}
@@ -733,17 +788,50 @@ func instanceFromProto(p *fcpb.SandboxInstance, config sandbox.InstanceConfig) *
 	}
 }
 
-// buildDialOptions returns the per-dial options including transport creds.
-// When no TLS paths are provided, plain (insecure) gRPC is used.
+// buildDialOptions returns the per-dial options including transport
+// creds, keepalive params, retry policy, and reconnect backoff. All
+// dials to fcagent go through this so the resilience knobs are
+// consistent across the discovery pool.
+//
+// Knobs:
+//   - keepalive.ClientParameters{Time:10s, Timeout:3s, PermitWithoutStream:true}
+//     The client pings every 10s when idle; a missed PING is declared
+//     dead after 3s. Net effect: a dead conn is torn down within ~13s
+//     of fcagent disappearing, without waiting for the kernel's
+//     much longer TCP keepalive default.
+//   - WithDefaultServiceConfig(fcagentServiceConfig): see the const
+//     definition above for rationale (auto-retry on UNAVAILABLE for
+//     idempotent unary methods + health-check-driven subchannel state).
+//   - WithDefaultCallOptions(MaxCallRecv/SendMsgSize): bumped to 64MB
+//     so logs/shell-init payloads aren't truncated by the gRPC default.
+//   - WithConnectParams: shorter initial backoff (250ms→5s) so a
+//     subchannel that goes TRANSIENT_FAILURE doesn't sit dark for the
+//     gRPC default 1s→120s window.
 func buildDialOptions(tlsCfg TLSConfig) ([]grpc.DialOption, error) {
+	common := []grpc.DialOption{
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{
+			Time:                10 * time.Second,
+			Timeout:             3 * time.Second,
+			PermitWithoutStream: true,
+		}),
+		grpc.WithDefaultServiceConfig(fcagentServiceConfig),
+		grpc.WithConnectParams(grpc.ConnectParams{
+			Backoff: backoff.Config{
+				BaseDelay:  250 * time.Millisecond,
+				Multiplier: 1.6,
+				Jitter:     0.2,
+				MaxDelay:   5 * time.Second,
+			},
+			MinConnectTimeout: 2 * time.Second,
+		}),
+	}
+
 	if tlsCfg.ClientCert == "" && tlsCfg.ClientKey == "" && tlsCfg.ServerCA == "" {
-		return []grpc.DialOption{
-			grpc.WithTransportCredentials(insecure.NewCredentials()),
-		}, nil
+		return append(common, grpc.WithTransportCredentials(insecure.NewCredentials())), nil
 	}
 	creds, err := loadClientTLS(tlsCfg)
 	if err != nil {
 		return nil, err
 	}
-	return []grpc.DialOption{grpc.WithTransportCredentials(creds)}, nil
+	return append(common, grpc.WithTransportCredentials(creds)), nil
 }

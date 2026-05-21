@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/connectivity"
 )
 
 // Discovery resolves agent pods via DNS (K8s headless service) and maintains
@@ -141,18 +142,38 @@ func (d *Discovery) Targets() []string {
 }
 
 // Client returns a lazily-dialed gRPC client for the given target.
+// Reuses a cached *grpc.ClientConn when its state is healthy
+// (Idle/Connecting/Ready). When the cached conn has fallen to
+// TransientFailure or Shutdown — typical after the pod behind a
+// stable IP restarts faster than DNS rotation can be observed — the
+// conn is closed and a new one dialed.
+//
+// Without this check, a same-IP pod-restart leaves the gateway
+// dispatching every RPC onto a dead subchannel. gRPC's own retry
+// policy partially papers over this (the retry attempts request a
+// reconnect), but a fresh dial is materially faster and avoids the
+// "first request after restart always 502s" tail.
 func (d *Discovery) Client(target string) (fcpb.FirecrackerAgentClient, error) {
 	d.mu.RLock()
 	conn, ok := d.conns[target]
 	d.mu.RUnlock()
-	if ok {
+	if ok && isUsableConn(conn) {
 		return fcpb.NewFirecrackerAgentClient(conn), nil
 	}
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if conn, ok := d.conns[target]; ok {
-		return fcpb.NewFirecrackerAgentClient(conn), nil
+	if existing, ok := d.conns[target]; ok {
+		if isUsableConn(existing) {
+			return fcpb.NewFirecrackerAgentClient(existing), nil
+		}
+		// Cached but dead — close and fall through to redial. Close
+		// is best-effort; even if it errors we want a fresh conn.
+		_ = existing.Close()
+		delete(d.conns, target)
+		logger.WithFields("target", target).Debug(
+			"fcagent discovery: closed broken conn, redialing",
+		)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), d.dialTimeout)
@@ -163,4 +184,25 @@ func (d *Discovery) Client(target string) (fcpb.FirecrackerAgentClient, error) {
 	}
 	d.conns[target] = conn
 	return fcpb.NewFirecrackerAgentClient(conn), nil
+}
+
+// isUsableConn returns true when a cached gRPC client conn is still in
+// a state that can carry RPCs. Idle/Connecting/Ready are all fine —
+// gRPC will queue the request and resolve transparently. Only
+// TransientFailure and Shutdown indicate the conn won't recover on its
+// own in a useful window, and should be torn down.
+//
+// Note: Idle is treated as usable because gRPC promotes Idle→Ready on
+// first use. Closing an Idle conn just because no RPC has touched it
+// in a while would be counterproductive.
+func isUsableConn(conn *grpc.ClientConn) bool {
+	if conn == nil {
+		return false
+	}
+	switch conn.GetState() {
+	case connectivity.TransientFailure, connectivity.Shutdown:
+		return false
+	default:
+		return true
+	}
 }

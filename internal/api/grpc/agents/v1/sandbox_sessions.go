@@ -60,7 +60,12 @@ func (s *Server) HandleListSandboxShellSessions(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	// 10s timeout: gives the fcagent backend headroom for its
+	// gRPC-client retries (5 attempts spanning ~3s on UNAVAILABLE) +
+	// withRoute route-rediscovery (3 attempts spanning ~3.5s). The
+	// admin UI polls this every 15s, so even at the cap we still have
+	// 5s of breathing room before the next poll arrives.
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
 	infos, err := s.sandboxMgr.ListShellSessions(ctx, inst.ID)
