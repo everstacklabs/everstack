@@ -463,6 +463,40 @@ export async function listSandboxEvents(
   }
 }
 
+// ─── Idle Timeout Renewal ───────────────────────────────────────────
+
+// renewSandboxExpiration extends the sandbox's idle-retention window by
+// `extraSeconds`. The gateway endpoint also resets last_used_at to now,
+// so calling this is equivalent to "the user just touched the sandbox"
+// plus a hard bump to the retention. Idempotent in the sense that
+// repeated calls cumulatively extend; the server enforces no upper
+// bound but typical UI use is a single extension at a time (e.g. +30
+// minutes when the user clicks Extend timeout).
+//
+// Returns the {status, extra_seconds} shape the gateway emits. The UI
+// doesn't use these fields beyond confirming a 2xx — invalidating the
+// sandbox-instance query is what surfaces the new deadline.
+export async function renewSandboxExpiration(
+  sandboxId: string,
+  extraSeconds: number,
+): Promise<{ status: string; extra_seconds: number }> {
+  const baseUrl = getApiBaseUrl()
+  const res = await fetch(
+    `${baseUrl}/v1/sandbox/${encodeURIComponent(sandboxId)}/renew-expiration`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ extra_seconds: extraSeconds }),
+    },
+  )
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`renew expiration failed (${res.status}): ${text}`)
+  }
+  return res.json()
+}
+
 // ─── Port Exposure ──────────────────────────────────────────────────
 
 export interface SandboxPortMapping {

@@ -4,6 +4,7 @@ import { Loader } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { isSandboxRunning } from './lifecycle'
 import { ShellSessionsPanel } from './shell-sessions-panel'
+import { ShellIdleWarning } from './shell-idle-warning'
 
 // Lazy-load xterm to save ~200KB from the main bundle
 const XTerminal = lazy(() => import('./shell-terminal').then((mod) => ({ default: mod.ShellTerminal })))
@@ -21,6 +22,12 @@ export function ShellTab() {
             <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
                 <SandboxSessionPicker />
             </div>
+
+            {/* Idle-timeout warning. Sits above the terminal so a user
+                mid-output keeps reading content while still seeing the
+                banner. Hidden entirely when not within the warning
+                window (T-5min from auto-stop). */}
+            <ShellIdleWarning instance={activeInstance} />
 
             {/* Terminal */}
             <div className="flex-1 min-h-0 overflow-hidden">
