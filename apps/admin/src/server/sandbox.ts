@@ -67,6 +67,20 @@ export interface SandboxInstance {
   agentId?: string
   keepWarm?: boolean
   /**
+   * Best-known liveness of the in-guest agent at the moment the response
+   * was assembled. Backed by the Firecracker backend's HealthMonitor —
+   * true means the most recent /health probe returned 204; false means
+   * the agent has stopped answering. Other backends (Docker, K8s,
+   * Deny-mode Firecracker) report true unconditionally — they don't run
+   * the probe, so we surface the strongest signal we have rather than
+   * an unhelpful "unknown."
+   *
+   * The UI renders this as a small dot next to the sandbox label —
+   * green when true, red when false. Absence (legacy responses before
+   * the backend rollout) is treated as healthy.
+   */
+  agentHealthy?: boolean
+  /**
    * Public bitly-style short code (e.g. "xK3p9q2A"). Used as the SSH
    * username and as the preview-URL subdomain on *.evs.run. Stable for
    * the sandbox's lifetime. Empty for legacy rows that predate the

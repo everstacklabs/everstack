@@ -158,6 +158,16 @@ type Instance struct {
 	AgentTarget string `json:"agent_target,omitempty"`
 	Name        string `json:"name"`
 
+	// AgentHealthy reflects the most recent in-guest /health probe result
+	// from the Firecracker backend's HealthMonitor (Phase 1). true means
+	// the agent answered 204 within timeout on its last tick (every 20s).
+	// false means it has stopped responding — the VM is up but its
+	// userland is wedged or the network path is broken. Used by the admin
+	// UI to render a per-sandbox health dot. Non-Firecracker backends
+	// always set true; the field carries the strongest signal we have
+	// across heterogeneous deployments.
+	AgentHealthy bool `json:"agent_healthy"`
+
 	// Lifecycle state (Phase 3)
 	LifecycleState     string    `json:"lifecycle_state"`
 	TrooperSnapshotRef string    `json:"trooper_snapshot_ref,omitempty"`

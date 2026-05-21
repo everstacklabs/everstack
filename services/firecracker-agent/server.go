@@ -659,5 +659,6 @@ func (s *AgentServer) instanceToProto(inst *sandbox.Instance) *fcpb.SandboxInsta
 		ExpiresAtUnix: inst.ExpiresAt.Unix(),
 		NodeName:      s.nodeName,
 		Name:          inst.Name,
+		AgentHealthy:  inst.AgentHealthy,
 	}
 }

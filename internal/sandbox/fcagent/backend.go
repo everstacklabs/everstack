@@ -680,14 +680,15 @@ func instanceFromProto(p *fcpb.SandboxInstance, config sandbox.InstanceConfig) *
 		return nil
 	}
 	return &sandbox.Instance{
-		ID:          p.Id,
-		ContainerID: p.ContainerId,
-		Status:      sandbox.Status(p.Status),
-		Config:      config,
-		CreatedAt:   time.Unix(p.CreatedAtUnix, 0),
-		ExpiresAt:   time.Unix(p.ExpiresAtUnix, 0),
-		Backend:     p.Backend,
-		Name:        p.Name,
+		ID:           p.Id,
+		ContainerID:  p.ContainerId,
+		Status:       sandbox.Status(p.Status),
+		Config:       config,
+		CreatedAt:    time.Unix(p.CreatedAtUnix, 0),
+		ExpiresAt:    time.Unix(p.ExpiresAtUnix, 0),
+		Backend:      p.Backend,
+		Name:         p.Name,
+		AgentHealthy: p.AgentHealthy,
 	}
 }
 

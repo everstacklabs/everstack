@@ -127,6 +127,18 @@ message SandboxInstance {
   int64 expires_at_unix = 6;
   string node_name = 7;
   string name = 8;
+
+  // agent_healthy reflects the in-guest agent's HTTP /health probe
+  // result at the time this response was assembled. true means the
+  // host-side HealthMonitor saw a 204 on its most recent tick (default
+  // every 20s). false means the agent has stopped answering. Distinct
+  // from `status` above, which tracks the VM's lifecycle ("running",
+  // "stopped") and doesn't observe in-guest liveness.
+  //
+  // For backends that don't run an in-guest agent (Docker, Kubernetes,
+  // Deny-mode Firecracker) the field is always true — those code paths
+  // have their own health stories that don't map onto this signal.
+  bool agent_healthy = 9;
 }
 
 message DestroySandboxRequest {

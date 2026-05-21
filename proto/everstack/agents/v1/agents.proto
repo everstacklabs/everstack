@@ -645,6 +645,19 @@ message SandboxInstance {
   // for the sandbox's lifetime. Empty for legacy rows that predate the
   // backfill.
   string short_code = 60;
+
+  // agent_healthy mirrors the Firecracker backend's HealthMonitor
+  // result at response-assembly time. true when the most recent in-
+  // guest /health probe returned 204 within timeout; false when the
+  // agent has stopped answering. The admin UI renders this as a small
+  // green/red dot next to each sandbox label so an unresponsive VM is
+  // visible at a glance — without needing to open Shell or Logs to
+  // discover the failure.
+  //
+  // Non-Firecracker backends (Docker, K8s) always set true: they don't
+  // run the in-guest probe, so this field carries the strongest signal
+  // we have rather than an unhelpful "unknown."
+  bool agent_healthy = 70;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.

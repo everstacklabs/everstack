@@ -451,13 +451,29 @@ func (b *FirecrackerBackend) Status(ctx context.Context, id string) (*sandbox.In
 	}
 
 	return &sandbox.Instance{
-		ID:          id,
-		ContainerID: fmt.Sprintf("fc-%s", vm.ID),
-		Status:      vm.Status,
-		Backend:     "firecracker",
-		CreatedAt:   vm.CreatedAt,
-		ExpiresAt:   vm.ExpiresAt,
+		ID:           id,
+		ContainerID:  fmt.Sprintf("fc-%s", vm.ID),
+		Status:       vm.Status,
+		Backend:      "firecracker",
+		CreatedAt:    vm.CreatedAt,
+		ExpiresAt:    vm.ExpiresAt,
+		AgentHealthy: vmAgentHealthy(vm),
 	}, nil
+}
+
+// vmAgentHealthy returns the current in-guest /health probe status
+// for a VM. true when:
+//   - there's no HealthMonitor (NetworkDeny VMs — no probe to run, so
+//     we report healthy rather than artificially false-alarm); or
+//   - the monitor's atomic flag says the last tick saw 204 No Content.
+// false when the monitor's last tick failed. Lock-free read; safe to
+// call from any goroutine without coordinating with the monitor's
+// own locking.
+func vmAgentHealthy(vm *MicroVM) bool {
+	if vm == nil || vm.Health == nil {
+		return true
+	}
+	return vm.Health.IsHealthy()
 }
 
 func (b *FirecrackerBackend) DescribePending(ctx context.Context, id string) string {
@@ -783,13 +799,14 @@ func (b *FirecrackerBackend) List(_ context.Context) ([]*sandbox.Instance, error
 	instances := make([]*sandbox.Instance, 0, len(b.vms))
 	for id, vm := range b.vms {
 		instances = append(instances, &sandbox.Instance{
-			ID:          id,
-			ContainerID: fmt.Sprintf("fc-%s", vm.ID),
-			Status:      vm.Status,
-			Config:      vm.Config,
-			CreatedAt:   vm.CreatedAt,
-			ExpiresAt:   vm.ExpiresAt,
-			Backend:     "firecracker",
+			ID:           id,
+			ContainerID:  fmt.Sprintf("fc-%s", vm.ID),
+			Status:       vm.Status,
+			Config:       vm.Config,
+			CreatedAt:    vm.CreatedAt,
+			ExpiresAt:    vm.ExpiresAt,
+			Backend:      "firecracker",
+			AgentHealthy: vmAgentHealthy(vm),
 		})
 	}
 	sort.Slice(instances, func(i, j int) bool {

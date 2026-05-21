@@ -104,6 +104,7 @@ func (s *Server) ReviveSandbox(ctx context.Context, req *connect.Request[agentsp
 		ExpiresAt:      timestamppb.New(inst.ExpiresAt),
 		Name:           inst.Name,
 		LifecycleState: inst.LifecycleState,
+		AgentHealthy:   inst.AgentHealthy,
 	}
 	return connect.NewResponse(&agentspb.ReviveSandboxResponse{
 		Instance: pbInst,

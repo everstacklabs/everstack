@@ -4399,6 +4399,12 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 		CreatedAt:      timestamppb.New(row.CreatedAt),
 		Name:           row.Name,
 		LifecycleState: row.LifecycleState,
+		// agent_healthy is a real-time signal, not persisted in the
+		// DB. DB-row reads are typically used for listing terminated
+		// sandboxes where in-guest health is irrelevant; we report
+		// true (healthy/unknown) so the UI dot doesn't go red on a
+		// row that hasn't been refreshed from the live backend.
+		AgentHealthy: true,
 	}
 	if row.AgentID.Valid {
 		pb.AgentId = row.AgentID.String
@@ -5405,6 +5411,7 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 		Persistent:        inst.Persistent,
 		AgentId:           inst.AgentID,
 		ShortCode:         inst.ShortCode,
+		AgentHealthy:      inst.AgentHealthy,
 	}
 	if !inst.ExpiresAt.IsZero() {
 		pi.ExpiresAt = utils.ParseTimestamp(inst.ExpiresAt.Format(time.RFC3339))
@@ -5432,6 +5439,12 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 		Status:      stringToSandboxStatus(rm.Status),
 		CreatedAt:   utils.ParseTimestamp(rm.CreatedAt),
 		Name:        rm.Name,
+		// Read models are persisted/eventual-consistency snapshots; the
+		// in-guest agent health is real-time and not modeled here. We
+		// report true so the UI dot stays green for rows that haven't
+		// been refreshed from the live backend. The live path
+		// (sandboxInstanceToProto) sets the actual probe result.
+		AgentHealthy: true,
 	}
 	if rm.ExpiresAt.Valid {
 		pi.ExpiresAt = utils.ParseTimestamp(rm.ExpiresAt.String)

@@ -132,9 +132,37 @@ function formatInstanceLabel(inst: SandboxInstance): string {
     return `${prefix} (${inst.image})`
 }
 
+// AgentHealthDot renders a small colored dot indicating the in-guest
+// agent's most recent /health probe outcome (Phase 1, surfaced through
+// the backend chain by UI-B). The picker shows this next to the
+// SelectValue label so an unresponsive VM is visible without opening
+// Shell or Logs.
+//
+// Color semantics:
+//   - undefined (legacy response): green/healthy — don't false-alarm on
+//     responses that pre-date the field rollout.
+//   - true: green/healthy.
+//   - false: red/unhealthy. Tooltip surfaces the diagnostic intent.
+function AgentHealthDot({ healthy }: { healthy?: boolean }) {
+    const isUnhealthy = healthy === false
+    return (
+        <span
+            className={`inline-block size-1.5 rounded-full mr-1.5 ${
+                isUnhealthy ? 'bg-red-400' : 'bg-green-400'
+            }`}
+            title={
+                isUnhealthy
+                    ? 'In-guest agent is not responding to /health probes. Shell and Exec may hang. Reconnect via the Shell tab to trigger a fresh probe.'
+                    : 'In-guest agent is healthy'
+            }
+        />
+    )
+}
+
 export function SandboxSessionPicker() {
     const { instances, activeSandboxId, setSelectedSandboxId } = useSandboxContext()
     const runningInstances = instances.filter(isSandboxRunning)
+    const activeInstance = runningInstances.find((i) => i.id === activeSandboxId)
 
     return (
         <>
@@ -145,12 +173,18 @@ export function SandboxSessionPicker() {
                 disabled={runningInstances.length === 0}
             >
                 <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white text-sm min-w-[200px] h-8">
-                    <SelectValue placeholder={runningInstances.length === 0 ? 'No active sandboxes' : 'Select a sandbox...'} />
+                    <span className="flex items-center min-w-0">
+                        {activeInstance && <AgentHealthDot healthy={activeInstance.agentHealthy} />}
+                        <SelectValue placeholder={runningInstances.length === 0 ? 'No active sandboxes' : 'Select a sandbox...'} />
+                    </span>
                 </SelectTrigger>
                 <SelectContent>
                     {runningInstances.map((inst) => (
                         <SelectItem key={inst.id} value={inst.id}>
-                            {formatInstanceLabel(inst)}
+                            <span className="flex items-center">
+                                <AgentHealthDot healthy={inst.agentHealthy} />
+                                {formatInstanceLabel(inst)}
+                            </span>
                         </SelectItem>
                     ))}
                 </SelectContent>
