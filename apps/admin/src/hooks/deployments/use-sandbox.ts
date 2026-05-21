@@ -1279,8 +1279,25 @@ export function useSandboxShell(sandboxId: string | undefined) {
               return
             }
             if (ev.type === 'session_gone') {
+              // Server told us our persisted session is dead (reaper
+              // got it, fcagent restart cleared it, user killed it
+              // elsewhere). Clear our cached id and tear down this
+              // WS so the auto-reconnect path mints a FRESH session.
+              // Without the explicit close, the WS stays open with no
+              // shell attached — the terminal sits at the banner with
+              // a cursor and no prompt, and the user has to manually
+              // hit "+ New shell" to recover. ws.close() fires the
+              // onclose handler, which schedules a reconnect; on the
+              // next openSocket call getOrCreateShellSession sees
+              // empty storage and mints anew.
               clearStoredShellSession()
               setShellSessionId('')
+              try {
+                ws.close(1000, 'session_gone')
+              } catch {
+                // best-effort; reconnect will still take over via
+                // the existing onclose path when the socket settles.
+              }
               return
             }
           }

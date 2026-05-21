@@ -60,7 +60,24 @@ export function ShellTab() {
             {/* Terminal */}
             <div className="flex-1 min-h-0 overflow-hidden">
                 {activeInstance ? (
-                    <ActiveShellPane instance={activeInstance} />
+                    // key={instance.id} forces a full remount of the
+                    // pane (and the XTerminal underneath) whenever the
+                    // user picks a different sandbox from the dropdown.
+                    // Without this, ActiveShellPane's useState
+                    // initializer runs only on the FIRST mount, so:
+                    //   - activeShellSessionId state leaks from the
+                    //     previous sandbox (highlights the wrong tab)
+                    //   - mountToken stays at whatever it was (so
+                    //     "+ New shell" handler still bumps a counter
+                    //     scoped to the old sandbox's history)
+                    //   - the XTerminal eventually remounts (its key
+                    //     does include instance.id) but useSandboxShell
+                    //     then connects with the previous sandbox's
+                    //     persisted session id from storage and gets a
+                    //     session_gone reply, leaving the terminal
+                    //     showing only the banner.
+                    // Remount-on-key cleanly resets all of this.
+                    <ActiveShellPane key={activeInstance.id} instance={activeInstance} />
                 ) : (
                     <div className="flex flex-col items-center justify-center h-full pb-16">
                         <div className="relative mb-6">
