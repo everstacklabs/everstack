@@ -29,6 +29,12 @@ export function ShellTerminal({ image, sandboxId, sessionId, onShellSessionResol
         disconnect,
         isConnected,
         isReconnecting,
+        // Needed by the onShellSessionResolved bubble-up effect below.
+        // PR #223 trimmed this destructure for the slim status panel;
+        // PR #228 (rebased on top of #223) introduced the effect but
+        // the rebase didn't re-add the field — textual clean merge,
+        // semantic break, broken build on master.
+        shellSessionId,
     } = useSandboxShell(sandboxId)
 
     // The hook auto-reconnects on drop with exponential backoff and
