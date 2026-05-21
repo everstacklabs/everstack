@@ -3,11 +3,14 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
@@ -62,6 +65,24 @@ func (s *Server) HandleListSandboxShellSessions(w http.ResponseWriter, r *http.R
 
 	infos, err := s.sandboxMgr.ListShellSessions(ctx, inst.ID)
 	if err != nil {
+		// Transient gRPC Unavailable from the fcagent (rolling restart,
+		// DNS still propagating, network blip) shouldn't 502 the admin
+		// UI — the sessions endpoint is polled every few seconds, so
+		// the next call will succeed. Degrade gracefully: return an
+		// empty list with a header telling the client the result is
+		// stale. The Logs tab + Shell sessions panel both already
+		// handle empty responses without flagging anything red, so
+		// the UX is "sessions list briefly blank during restart"
+		// rather than "Error: failed to list sessions."
+		if isTransientUnavailable(err) {
+			logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
+				Info("list_shell_sessions: transient backend unavailable, returning empty list")
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Sessions-Stale", "1")
+			_ = json.NewEncoder(w).Encode(listShellSessionsResponse{Sessions: []shellSessionAPI{}})
+			return
+		}
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 			Warn("list_shell_sessions: backend error")
 		writeJSONError(w, http.StatusBadGateway, "failed to list sessions: "+err.Error())
@@ -202,4 +223,41 @@ func sandboxSessionIDFromRequest(r *http.Request) string {
 		}
 	}
 	return ""
+}
+
+// writeJSONError emits a {"error": "..."} body matching the rest of
+// the gateway's REST surface so admin UI error handlers can rely on
+// a single response shape.
+func writeJSONError(w http.ResponseWriter, statusCode int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+// isTransientUnavailable returns true for gRPC errors that mean
+// "this call would have succeeded if we'd retried." Maps to
+// Unavailable / DeadlineExceeded / Canceled — the same set
+// withRoute already treats as recoverable in the fcagent backend.
+//
+// Used by read-only endpoints (e.g. list shell sessions) to degrade
+// gracefully on a transient backend hiccup instead of surfacing a
+// 502 to the admin UI on every restart of the fcagent DaemonSet.
+func isTransientUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if st, ok := status.FromError(err); ok {
+		switch st.Code() {
+		case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled:
+			return true
+		}
+	}
+	// Some error paths wrap the gRPC error with fmt.Errorf so the
+	// status extraction above misses them. Substring-match as a
+	// fallback — the gRPC client always emits these phrases verbatim.
+	msg := err.Error()
+	return strings.Contains(msg, "Unavailable") ||
+		strings.Contains(msg, "connection error") ||
+		strings.Contains(msg, "context deadline exceeded") ||
+		errors.Is(err, context.DeadlineExceeded)
 }

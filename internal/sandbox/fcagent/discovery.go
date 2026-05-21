@@ -122,6 +122,15 @@ func (d *Discovery) resolve() error {
 	return nil
 }
 
+// RefreshNow forces an immediate DNS resolve, bypassing the loop's
+// 30-second cadence. Used by recovery paths (e.g. withRoute on a
+// stale route) so a freshly-rolled fcagent pod gets picked up
+// without waiting up to a full refresh interval. Safe to call from
+// any goroutine; serialized by d.mu inside resolve().
+func (d *Discovery) RefreshNow() error {
+	return d.resolve()
+}
+
 // Targets returns a snapshot of the current agent target addresses.
 func (d *Discovery) Targets() []string {
 	d.mu.RLock()

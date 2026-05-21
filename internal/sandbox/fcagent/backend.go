@@ -225,12 +225,50 @@ func withRoute[T any](
 		return zero, err
 	}
 
+	// Stale route: forget it and rediscover. Force a fresh DNS resolve
+	// first — the loop's 30s cadence is too coarse to ride out an
+	// fcagent rolling restart, where DNS may briefly point only at the
+	// dead pod. RefreshNow drops dead targets and picks up the new one
+	// without waiting for the next tick.
 	b.clearRoute(id)
-	cli, _, routeErr := b.discoverRoute(ctx, id)
-	if routeErr != nil {
-		return zero, fmt.Errorf("%v; route_recovery=%w", err, routeErr)
+	if b.discovery != nil {
+		_ = b.discovery.RefreshNow()
 	}
-	return fn(cli)
+
+	// Two attempts at discovery + call. The first runs immediately; if
+	// it also fails with a recoverable RPC error (DNS still stale at
+	// the moment of the call), we sleep briefly and retry. 250ms +
+	// 500ms covers ~99% of restart windows; longer and we'd impact
+	// user-perceived latency more than is worth.
+	backoff := 250 * time.Millisecond
+	var lastErr error = err
+	for attempt := 0; attempt < 2; attempt++ {
+		recoveredCli, _, routeErr := b.discoverRoute(ctx, id)
+		if routeErr == nil {
+			out, callErr := fn(recoveredCli)
+			if callErr == nil {
+				return out, nil
+			}
+			if !isRouteRecoverableRPCError(callErr) {
+				return zero, callErr
+			}
+			lastErr = callErr
+		} else {
+			lastErr = fmt.Errorf("%v; route_recovery=%w", lastErr, routeErr)
+		}
+		// Wait a beat and try again — gives DNS / Endpoints time to
+		// propagate the new pod IP.
+		select {
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if b.discovery != nil {
+			_ = b.discovery.RefreshNow()
+		}
+	}
+	return zero, lastErr
 }
 
 func isRouteRecoverableRPCError(err error) bool {
