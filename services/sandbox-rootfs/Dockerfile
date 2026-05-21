@@ -97,6 +97,24 @@ RUN useradd -m -s /bin/bash sandbox \
   && chown sandbox:sandbox /trooper \
   && chmod 775 /trooper
 
+# Stable guest-side hostname. kubelet overwrites /etc/hostname at
+# container-start time with the pod's name (e.g.
+# "firecracker-agent-xxxxx"), which would otherwise leak through to
+# every VM's bash prompt as `sandbox@firecracker-agent-xxxxx:`. The
+# helm init container that prepares the rootfs also writes this
+# file as a defense-in-depth; baking it here keeps direct-run / dev
+# workflows aligned.
+RUN echo "sandbox" > /etc/hostname
+
+# Quiet, brand-aligned shell prompt. Default bash on Ubuntu embeds
+# the hostname via \h in /etc/bash.bashrc AND /etc/skel/.bashrc,
+# both of which unconditionally re-set PS1 — so a /etc/profile.d
+# script that sets PS1 first gets clobbered. Patch the source
+# files directly: replace `\u@\h:\w` with `\u:\w` everywhere. Users
+# can still override in their own ~/.bashrc if they want.
+RUN sed -i 's/\\u@\\h:\\w/\\u:\\w/g' /etc/bash.bashrc /etc/skel/.bashrc /home/sandbox/.bashrc \
+  && sed -i 's/\\u@\\h: \\w/\\u:\\w/g' /etc/bash.bashrc /etc/skel/.bashrc /home/sandbox/.bashrc
+
 COPY <<'EOF' /etc/ssh/sshd_config.d/everstack-sandbox.conf
 PermitRootLogin no
 PasswordAuthentication no
