@@ -6,6 +6,7 @@ import { isSandboxRunning } from './lifecycle'
 import { ShellSessionsPanel } from './shell-sessions-panel'
 import { ShellIdleWarning } from './shell-idle-warning'
 import { ShellTabStrip } from './shell-tab-strip'
+import { useNotifyShellSessionCreated } from '@/hooks/deployments/use-sandbox'
 
 // sessionStorage key used by useSandboxShell for the active tmux
 // session id. We piggyback on it so a tab switch persists across
@@ -155,14 +156,22 @@ function ActiveShellPane({ instance }: { instance: NonNullable<ReturnType<typeof
     // typically once on initial connect, plus once after each
     // session_gone → reattach. We update only the highlight state,
     // not the mount token, so this does NOT cause a remount.
+    //
+    // We also notify the shell-sessions query cache so the tab strip
+    // shows the new tab in the same frame instead of waiting up to
+    // 15s for the next poll. The notifier optimistically inserts a
+    // placeholder row AND triggers a fresh fetch so the server's
+    // authoritative list reconciles within one round-trip.
+    const notifyShellSessionCreated = useNotifyShellSessionCreated(instance.id)
     const handleShellSessionResolved = useCallback(
         (shellSessionId: string) => {
             if (!shellSessionId) return
             setActiveShellSessionId((current) =>
                 current === shellSessionId ? current : shellSessionId,
             )
+            notifyShellSessionCreated(shellSessionId)
         },
-        [],
+        [notifyShellSessionCreated],
     )
 
     return (

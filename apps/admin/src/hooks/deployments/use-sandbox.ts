@@ -1542,6 +1542,52 @@ export function useKillShellSession(
   })
 }
 
+// useNotifyShellSessionCreated returns a callback the Shell tab
+// can fire the moment the gateway confirms a freshly-minted shell
+// session id. It (a) optimistically inserts a placeholder row into
+// the cached sessions list so the tab strip shows the new tab in
+// the same frame, and (b) invalidates the query so the next poll
+// confirms the optimistic insert against the server.
+//
+// Without this, the tab strip waits up to 15 seconds (the default
+// shell-sessions refetchInterval) for the new tab to appear after
+// "+ New shell" — confusing UX where the terminal works but no
+// tab visibly tracks it.
+//
+// The optimistic row uses the just-resolved id plus sensible
+// defaults: attached_clients=1 (it's the current tab), idle=-1
+// (unknown, will be filled in on next real fetch), created_unix=
+// now. React Query merges the next server response on top of this
+// without flicker.
+export function useNotifyShellSessionCreated(sandboxId: string | undefined) {
+  const queryClient = useQueryClient()
+  return useCallback(
+    (shellSessionId: string) => {
+      if (!sandboxId || !shellSessionId) return
+      const key = shellSessionsQueryKey(sandboxId)
+      queryClient.setQueryData<ShellSessionRow[]>(key, (prev) => {
+        const previous = prev ?? []
+        if (previous.some((s) => s.id === shellSessionId)) {
+          return previous
+        }
+        const optimistic: ShellSessionRow = {
+          id: shellSessionId,
+          attached_clients: 1,
+          created_unix: Math.floor(Date.now() / 1000),
+          idle_seconds: -1,
+        }
+        return [optimistic, ...previous]
+      })
+      // Schedule a fresh fetch so the placeholder is reconciled
+      // against the server's authoritative list. Fast invalidate —
+      // we want the real row to land within one HTTP round-trip,
+      // not at the next 15s poll boundary.
+      queryClient.invalidateQueries({ queryKey: key })
+    },
+    [queryClient, sandboxId],
+  )
+}
+
 // Helper used by the panel to surface the current tab's shell
 // session ID (the one the user's WebSocket attached to). Stored in
 // sessionStorage by useSandboxShell — keep both in sync.
