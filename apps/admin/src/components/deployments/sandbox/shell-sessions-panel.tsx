@@ -3,6 +3,7 @@ import {
     useSandboxShellSessions,
     useKillShellSession,
     readCurrentShellSessionId,
+    SANDBOX_GONE_ERROR,
     type ShellSessionRow,
 } from '@/hooks/deployments/use-sandbox'
 
@@ -18,8 +19,9 @@ interface ShellSessionsPanelProps {
 // them; users use it to confirm which session their current tab is
 // attached to (highlighted row).
 export function ShellSessionsPanel({ sandboxId }: ShellSessionsPanelProps) {
-    const { data: sessions, isLoading, isError, refetch } = useSandboxShellSessions(sandboxId)
+    const { data: sessions, isLoading, isError, error, refetch } = useSandboxShellSessions(sandboxId)
     const killMutation = useKillShellSession(sandboxId)
+    const isSandboxGone = (error as Error | null)?.message === SANDBOX_GONE_ERROR
 
     // Track which row is in the "click to confirm" state. One at a
     // time — clicking Kill on a second row reverts the first.
@@ -38,6 +40,21 @@ export function ShellSessionsPanel({ sandboxId }: ShellSessionsPanelProps) {
             <div className="rounded-lg border border-brand-main-700 bg-brand-main-900/50 p-4">
                 <h3 className="text-sm font-medium text-white/80 mb-2">Active shell sessions</h3>
                 <p className="text-xs text-white/40">Loading…</p>
+            </div>
+        )
+    }
+
+    // Terminal state: sandbox is gone on every fcagent. No amount of
+    // retrying will surface a VM that doesn't exist. Show a clean
+    // "no longer running" panel instead of an error wall.
+    if (isSandboxGone) {
+        return (
+            <div className="rounded-lg border border-brand-main-700 bg-brand-main-900/50 p-4">
+                <h3 className="text-sm font-medium text-white/80 mb-2">Active shell sessions</h3>
+                <p className="text-xs text-white/50 leading-relaxed">
+                    This sandbox is no longer running. Reprovision it from the
+                    Instances tab to start a new shell.
+                </p>
             </div>
         )
     }

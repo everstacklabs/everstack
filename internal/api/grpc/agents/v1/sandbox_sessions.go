@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
 // shellSessionAPI is the JSON shape returned by the list endpoint and
@@ -86,6 +87,26 @@ func (s *Server) HandleListSandboxShellSessions(w http.ResponseWriter, r *http.R
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Sessions-Stale", "1")
 			_ = json.NewEncoder(w).Encode(listShellSessionsResponse{Sessions: []shellSessionAPI{}})
+			return
+		}
+		// "VM not found" + route-recovery exhausted across every
+		// discovered fcagent means the sandbox is genuinely gone —
+		// the firecracker process is dead and the in-memory state
+		// can't be rebuilt. This is terminal, not transient: no
+		// amount of retrying will surface a VM that no longer
+		// exists. Return 410 Gone with a typed error so the admin
+		// UI can render a clean "sandbox no longer running" state
+		// instead of a raw gRPC error wall.
+		if isSandboxGoneError(err) {
+			logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
+				Warn("list_shell_sessions: sandbox is gone on all fcagents")
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusGone)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"error":   "sandbox_gone",
+				"message": "This sandbox is no longer running. Reprovision to continue.",
+			})
 			return
 		}
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
@@ -237,6 +258,36 @@ func writeJSONError(w http.ResponseWriter, statusCode int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+// isSandboxGoneError returns true when the fcagent backend reports
+// that no fcagent in the pool has this sandbox's VM, AND the reason
+// in every probe was "VM not found" (not a transport error). That
+// combination is terminal: the firecracker process is gone and there's
+// nothing to recover.
+//
+// Two conditions must hold:
+//
+//  1. The outer error is wrapped in sandbox.ErrSandboxRouteMissing —
+//     means withRoute exhausted discoverRoute across every target.
+//  2. The error message contains "VM not found" — means at least one
+//     probe got a clean "I don't have this sandbox" response from
+//     fcagent (not a network error). Combined with (1), every probe
+//     reported the sandbox missing, so the VM is gone everywhere.
+//
+// We accept the substring match because the fcagent backend formats
+// the wrapped errors with a "%v" verb that loses the typed-error
+// chain by the time it reaches this layer. A more disciplined
+// solution would propagate a typed ErrVMGone — queued for the
+// reconciler-integration follow-up.
+func isSandboxGoneError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if !errors.Is(err, sandbox.ErrSandboxRouteMissing) {
+		return false
+	}
+	return strings.Contains(err.Error(), "VM not found")
 }
 
 // isTransientUnavailable returns true for gRPC errors that mean

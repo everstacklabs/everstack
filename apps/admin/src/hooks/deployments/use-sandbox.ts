@@ -1466,11 +1466,33 @@ const shellSessionsQueryKey = (sandboxId: string) =>
 // sandbox-stats cadence so we're not introducing a new noisy poller.
 // React Query handles the visibility-pause and dedupes the request
 // across multiple consumers (panel + status hints in the shell tab).
+// SANDBOX_GONE_ERROR is the typed error thrown by the sessions
+// queryFn when the gateway reports the sandbox's VM no longer
+// exists on any fcagent (HTTP 410 Gone). Consumers check
+// `error.message === SANDBOX_GONE_ERROR` to render a clean
+// "sandbox no longer running, reprovision required" state
+// instead of treating it as a transient fetch failure.
+export const SANDBOX_GONE_ERROR = 'sandbox_gone'
+
 export function useSandboxShellSessions(sandboxId: string | undefined) {
   return useQuery({
     queryKey: sandboxId ? shellSessionsQueryKey(sandboxId) : ['shell-sessions', 'idle'],
     enabled: Boolean(sandboxId),
-    refetchInterval: 15_000,
+    refetchInterval: (query) => {
+      // Stop polling once the gateway has confirmed the sandbox is
+      // gone — the answer won't change without a reprovision, and
+      // hammering the endpoint every 15s would log a fresh stack
+      // trace on the gateway for nothing.
+      if ((query.state.error as Error | null)?.message === SANDBOX_GONE_ERROR) {
+        return false
+      }
+      return 15_000
+    },
+    // Don't retry the gone state. Default react-query retry is 3x
+    // with backoff, which makes the "sandbox no longer running"
+    // UI flicker between "loading" and "error" while it tries.
+    retry: (_failureCount, error) =>
+      (error as Error).message !== SANDBOX_GONE_ERROR,
     refetchOnWindowFocus: true,
     queryFn: async (): Promise<ShellSessionRow[]> => {
       if (!sandboxId) return []
@@ -1479,6 +1501,13 @@ export function useSandboxShellSessions(sandboxId: string | undefined) {
         `${baseUrl}/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/shell-sessions`,
         { credentials: 'include' },
       )
+      // 410 Gone is the gateway's typed signal that the VM is
+      // gone on every fcagent — the sandbox can't recover without
+      // a reprovision. Surface a stable error string so the UI
+      // can branch on it without scraping HTTP status codes.
+      if (resp.status === 410) {
+        throw new Error(SANDBOX_GONE_ERROR)
+      }
       if (!resp.ok) {
         // The session-list endpoint is also load-bearing for the
         // tab's "you have N sessions" hint. Surface the error so
