@@ -115,6 +115,70 @@ RUN echo "sandbox" > /etc/hostname
 RUN sed -i 's/\\u@\\h:\\w/\\u:\\w/g' /etc/bash.bashrc /etc/skel/.bashrc /home/sandbox/.bashrc \
   && sed -i 's/\\u@\\h: \\w/\\u:\\w/g' /etc/bash.bashrc /etc/skel/.bashrc /home/sandbox/.bashrc
 
+# Shell command audit (Phase A of the shell-logs pipeline).
+#
+# Every command typed in any interactive bash inside the VM —
+# regardless of which tmux session or which terminal client — is
+# captured to /var/log/everstack/shell-audit.log. The in-VM
+# sandbox-agent tails this file in Phase B and forwards new entries
+# to the host log buffer; the Logs tab consumes that buffer.
+#
+# Why a file on disk and not a direct IPC: a single shared file
+# trivially gives us cross-tmux-session aggregation (all bashes
+# write the same place), is robust to sandbox-agent restarts (just
+# resumes from the last position), and is easy to inspect by hand
+# during development.
+#
+# Format is TSV: ISO timestamp, user, bash pid, command. Tabs and
+# newlines inside the command are escaped to keep the format
+# unambiguous for the host-side parser.
+RUN install -d -o sandbox -g sandbox -m 0755 /var/log/everstack \
+  && install -o sandbox -g sandbox -m 0664 /dev/null /var/log/everstack/shell-audit.log
+
+# Audit hook appended to /etc/bash.bashrc so it runs for both
+# interactive non-login bash (the default for tmux panes after the
+# first) AND login bash (via /etc/bash.bashrc being sourced from
+# /etc/profile on most Ubuntu setups). The guard prevents double-
+# install if a user's ~/.bashrc sources /etc/bash.bashrc explicitly.
+#
+# Implementation notes:
+#   - PROMPT_COMMAND fires after each command, before the next prompt.
+#   - `history 1` returns the last entry; we cache the entry number
+#     so a bare Enter (no new history entry) doesn't duplicate the
+#     previous command.
+#   - $$ is the bash pid; useful for correlating an audit entry to a
+#     specific terminal client when multiple users share a sandbox.
+#   - Failures (e.g., disk full, dir missing) are silently dropped —
+#     audit must NEVER break the user's shell.
+RUN cat >> /etc/bash.bashrc <<'BASHRC'
+
+# Everstack shell-command audit — do not edit, managed by rootfs build.
+if [ -n "$BASH_VERSION" ] && [ -z "$__EVERSTACK_AUDIT_INSTALLED" ]; then
+    export __EVERSTACK_AUDIT_INSTALLED=1
+    __EVERSTACK_AUDIT_LAST_NUM=
+    __everstack_audit() {
+        local rc=$? line num cmd
+        line=$(HISTTIMEFORMAT= history 1 2>/dev/null) || return $rc
+        # Parse "  42  ls -la" → num=42, cmd="ls -la"
+        read -r num cmd <<< "$line"
+        if [ -n "$cmd" ] && [ "$num" != "$__EVERSTACK_AUDIT_LAST_NUM" ]; then
+            __EVERSTACK_AUDIT_LAST_NUM=$num
+            # Escape tabs/newlines so TSV stays unambiguous.
+            cmd=${cmd//$'\t'/    }
+            cmd=${cmd//$'\n'/\\n}
+            printf '%s\t%s\t%s\t%s\n' \
+                "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                "${USER:-?}" \
+                "$$" \
+                "$cmd" \
+                >> /var/log/everstack/shell-audit.log 2>/dev/null
+        fi
+        return $rc
+    }
+    PROMPT_COMMAND="__everstack_audit; ${PROMPT_COMMAND:-:}"
+fi
+BASHRC
+
 COPY <<'EOF' /etc/ssh/sshd_config.d/everstack-sandbox.conf
 PermitRootLogin no
 PasswordAuthentication no
