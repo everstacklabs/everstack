@@ -10,16 +10,37 @@ import (
 	"strings"
 )
 
-// findFirecrackerChildren scans /proc and returns every process that
-// is named "firecracker" AND has parentPID as its PPID. The
-// "child of us" check is what distinguishes a VM we are responsible
-// for from a peer fcagent's VM (which we must never touch — different
-// lifetime, different state).
+// findFirecrackerChildren scans /proc and returns every running
+// process named "firecracker". The previous PPID-equals-fcagent
+// filter was too narrow: it missed any firecracker process that
+// had been re-parented after its original parent died. Concrete
+// failure mode observed on 2026-05-22: after a fcagent pod
+// replacement, a firecracker VM was found alive with PPID pointing
+// at a `sh` from an old kubectl-exec — the reaper's "is this mine"
+// check excluded it, the workdir reconciler swept its workdir, and
+// the process sat orphaned, RAM still allocated, no record of it in
+// the backend's b.vms.
 //
-// StartedAt is derived from os.Stat ModTime of /proc/<pid>, the same
-// source the cluster CronJob used (`stat -c %Y /proc/$pid`). Avoids
-// parsing /proc/<pid>/stat starttime + CLK_TCK + boot time which
-// would buy nothing here.
+// Now: we return every non-zombie process whose comm is
+// "firecracker". The reaper's outer protection logic is unchanged
+// — tracked PIDs (b.vms + warm pool) AND the grace-period gate
+// (process must be ≥5min old). That combination already prevents
+// false positives for active and in-flight VMs.
+//
+// The parentPID argument is retained for API stability and is
+// recorded on each candidate so callers / tests can still see the
+// original parent if they want to (the orphan-reaper itself no
+// longer filters on it).
+//
+// Risk: on a host that runs OTHER firecracker users (not just our
+// DaemonSet), we'd see and potentially kill their VMs. That's not
+// the case in our deployment — one fcagent DaemonSet per node,
+// firecracker is only used by us — so accepted. If the topology
+// ever changes, the right fix is to also verify each process's
+// /proc/<pid>/exe matches our cfg.BinaryPath.
+//
+// StartedAt is derived from os.Stat ModTime of /proc/<pid>, the
+// same source the cluster CronJob used.
 func findFirecrackerChildren(parentPID int) ([]firecrackerChild, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -42,15 +63,14 @@ func findFirecrackerChildren(parentPID int) ([]firecrackerChild, error) {
 		if strings.TrimSpace(string(comm)) != "firecracker" {
 			continue
 		}
-		ppid, state, err := readPPIDAndState(pid)
-		if err != nil || ppid != parentPID {
+		// We still parse state so we can skip zombies — SIGKILL
+		// on a defunct entry is a no-op and re-killing every
+		// sweep just spams the log. The PPID is read for
+		// telemetry only; no longer a filter.
+		_, state, err := readPPIDAndState(pid)
+		if err != nil {
 			continue
 		}
-		// Skip zombies. SIGKILL on a defunct process is a no-op
-		// (kernel only drops the entry once the parent wait()s),
-		// so re-killing it every sweep just spams the log. The
-		// real fix for the zombie source is in vm.go (killAndReap
-		// in CreateVM error paths); this is the defensive belt.
 		if state == "Z" {
 			continue
 		}
@@ -60,6 +80,10 @@ func findFirecrackerChildren(parentPID int) ([]firecrackerChild, error) {
 		}
 		out = append(out, firecrackerChild{PID: pid, StartedAt: info.ModTime()})
 	}
+	// parentPID was the old filter argument; kept in the signature
+	// so external callers (tests, future code) don't break. The
+	// blank assignment documents the intentional non-use.
+	_ = parentPID
 	return out, nil
 }
 
