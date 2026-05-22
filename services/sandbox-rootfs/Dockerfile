@@ -61,6 +61,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /sandbox-agent /usr/local/bin/sandbox-agent
 
 # Systemd unit — starts the agent as soon as the kernel loads vsock.
+#
+# KillMode=process is load-bearing. Default control-group mode means
+# systemd sends SIGTERM to EVERY process in the unit's cgroup when
+# sandbox-agent stops — including the tmux server that the agent
+# spawned via `tmux new-session -A -d`. Result: every sandbox-agent
+# restart (an OOM kill, a panic, even a `systemctl restart`) wipes
+# every active user shell in the VM. tmux's whole job is to survive
+# disconnects; with the default kill mode it can't even survive its
+# parent restarting.
+#
+# With KillMode=process, only the main agent process gets the signal.
+# The daemonized tmux server, which lives at a known socket path
+# (/var/run/tmux-sandbox by sandbox-agent's convention), survives
+# untouched. After sandbox-agent respawns, it re-attaches to the
+# same socket and the user's sessions are right where they left them.
 COPY <<'EOF' /etc/systemd/system/sandbox-agent.service
 [Unit]
 Description=Everstack Sandbox Agent (vsock RPC)
@@ -72,6 +87,7 @@ Type=simple
 ExecStart=/usr/local/bin/sandbox-agent
 Restart=always
 RestartSec=1
+KillMode=process
 StandardOutput=journal
 StandardError=journal
 User=root

@@ -45,12 +45,11 @@ export function ShellTerminal({ image, sandboxId, sessionId, onShellSessionResol
     // server replays scrollback via tmux when the new attach lands.
     const handleReconnect = useCallback(() => {
         disconnect()
-        terminalRef.current?.write('\r\n\x1b[2m↻ reconnecting…\x1b[0m\r\n')
+        // No inline marker — the status panel shows Reconnecting /
+        // Connected as it transitions. See the connect() block below
+        // for the rationale on keeping xterm purely user-content.
         setTimeout(() => {
-            connect(
-                (data) => terminalRef.current?.write(data),
-                () => terminalRef.current?.write('\r\n\x1b[2m[connection dropped]\x1b[0m\r\n')
-            )
+            connect((data) => terminalRef.current?.write(data))
             terminalRef.current?.focus()
         }, 200)
     }, [connect, disconnect])
@@ -129,17 +128,19 @@ export function ShellTerminal({ image, sandboxId, sessionId, onShellSessionResol
         terminal.onData((data) => send(data))
         terminal.onResize(({ rows, cols }) => resize(rows, cols))
 
-        // Connect WebSocket. The actual "send my geometry so tmux
-        // redraws on attach" handshake is driven by a separate effect
-        // below, keyed on isConnected. Doing it here (in the data
-        // callback) was a regression: on a reattach to an idle tmux
-        // pane, the server sends NO data until something happens, so
-        // a geometry frame gated on first-data never fired and the
-        // user saw a blank screen until they remounted the terminal.
-        connect(
-            (data) => terminal.write(data),
-            () => terminal.write('\r\n\x1b[2m[connection dropped — attempting to reconnect…]\x1b[0m\r\n')
-        )
+        // Connect WebSocket. We deliberately do NOT write a
+        // "[connection dropped]" line into the xterm buffer on close
+        // anymore — the status panel above the terminal already shows
+        // Connected / Reconnecting… / Disconnected as the source of
+        // truth, and an inline write that doesn't get cleared on
+        // reconnect produces the worst-of-both-worlds confusion where
+        // the panel says "Connected" but the terminal body still
+        // displays stale "[connection dropped]" text.
+        //
+        // The actual "send my geometry so tmux redraws on attach"
+        // handshake is driven by a separate effect below, keyed on
+        // isConnected.
+        connect((data) => terminal.write(data))
 
         // Handle container resize
         const observer = new ResizeObserver(() => {
