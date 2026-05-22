@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -50,6 +49,16 @@ type MicroVM struct {
 	// interface contract; Lifecycle is the source of truth for
 	// internal placement / health / cleanup decisions.
 	Lifecycle LifecycleState
+
+	// ScopeName is the systemd transient-scope unit owning this
+	// VM's firecracker process. Set when CreateVM launches via the
+	// host-scope wrapper (host_scope.go); empty for legacy VMs
+	// from before the rollout. Destroy and Recover branch on
+	// whether this is non-empty: scope-owned VMs are stopped via
+	// `systemctl stop`, legacy ones still go through Process.Kill.
+	// Persisted in state.json so recovery after a fcagent restart
+	// finds the scope by name.
+	ScopeName string
 
 	workDir string
 }
@@ -140,25 +149,70 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		return nil, fmt.Errorf("failed to create rootfs overlay: %w", err)
 	}
 
-	// Start Firecracker process
-	cmd := exec.Command(cfg.BinaryPath,
-		"--api-sock", socketPath,
-		"--level", "Warning",
-	)
-	cmd.Dir = vmWorkDir
-
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("failed to start Firecracker: %w", err)
+	// Resolve resource limits before launch — we need them to pass
+	// MemoryMax / CPUQuota to the scope so the kernel enforces the
+	// per-VM cap independently of fcagent's pod cgroup. (Previously
+	// these were computed only for the /machine-config API call
+	// later; the scope launcher needs them earlier.)
+	vcpus := cfg.VM.VCPUs
+	memoryMB := cfg.VM.MemoryMB
+	if instanceCfg.CPULimit > 0 {
+		vcpus = int(instanceCfg.CPULimit)
+	}
+	if instanceCfg.MemoryMB > 0 {
+		memoryMB = instanceCfg.MemoryMB
+	}
+	// Firecracker requires vcpu_count to be 1 or an even number when SMT
+	// is enabled on the host (which it almost always is). Round odd
+	// values >1 up to the next even number so fractional/odd
+	// InstanceConfig.CPULimit values still produce a valid machine-config.
+	if vcpus < 1 {
+		vcpus = 1
+	} else if vcpus > 1 && vcpus%2 != 0 {
+		vcpus++
 	}
 
+	// Launch firecracker inside a host-side systemd transient scope.
+	// The process becomes a sibling of fcagent in the host's cgroup
+	// tree rather than a child in fcagent's pod cgroup — so pod
+	// replacement, container restart, OOM kill, and helm rollouts
+	// no longer drag the VM down with them. Design rationale in
+	// docs/design/firecracker-host-systemd-scope.md and
+	// internal/sandbox/firecracker/host_scope.go.
+	launchCtx, launchCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	launcher := &hostScopeLauncher{memoryMB: memoryMB, vcpus: vcpus}
+	scope, launchErr := launcher.Launch(launchCtx, LaunchOptions{
+		SandboxID:  id,
+		BinaryPath: cfg.BinaryPath,
+		APISocket:  socketPath,
+		WorkDir:    vmWorkDir,
+		MemoryMB:   memoryMB,
+		VCPUs:      vcpus,
+	})
+	launchCancel()
+	if launchErr != nil {
+		return nil, fmt.Errorf("launch firecracker scope: %w", launchErr)
+	}
+
+	// vm.Process is still used by the existing PID-tracking paths
+	// (TrackedPIDs, recovery, state.json persistence). os.FindProcess
+	// on Linux always returns a non-nil *Process for a numeric PID —
+	// it doesn't validate the PID is alive. Signal-sending works for
+	// any visible PID since hostPID makes the host's PID namespace
+	// shared. Wait() won't work because the process isn't our child
+	// anymore, but Destroy uses systemctl stop instead — Wait is no
+	// longer needed.
+	hostProc, _ := os.FindProcess(scope.MainPID)
+
 	// killAndReap is the cleanup primitive every create-error path
-	// MUST call instead of bare Process.Kill(). Without the Wait()
-	// the kernel leaves a defunct entry in /proc, which the orphan
-	// reaper then re-discovers every sweep and tries to "kill"
-	// forever. cmd.Wait() is the only call that drops the zombie.
+	// MUST call. Previously it bare-Killed + Waited the child; now
+	// it stops the scope, which sends SIGTERM → SIGKILL per the
+	// scope's KillMode and cleans up the cgroup. systemd reaps the
+	// process so we don't leave zombies.
 	killAndReap := func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stopCancel()
+		_ = stopScope(stopCtx, scope.ScopeName)
 	}
 
 	// Wait for socket to become available. 30s budget instead of the
@@ -176,24 +230,6 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	apiClient := newVMAPIClient(socketPath)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-
-	vcpus := cfg.VM.VCPUs
-	memoryMB := cfg.VM.MemoryMB
-	if instanceCfg.CPULimit > 0 {
-		vcpus = int(instanceCfg.CPULimit)
-	}
-	if instanceCfg.MemoryMB > 0 {
-		memoryMB = instanceCfg.MemoryMB
-	}
-	// Firecracker requires vcpu_count to be 1 or an even number when SMT is
-	// enabled on the host (which it almost always is). Round odd values >1
-	// up to the next even number so fractional/odd InstanceConfig.CPULimit
-	// values still produce a valid machine-config.
-	if vcpus < 1 {
-		vcpus = 1
-	} else if vcpus > 1 && vcpus%2 != 0 {
-		vcpus++
-	}
 
 	// Configure VM via Firecracker API
 	if err := apiClient.put(ctx, "/machine-config", map[string]interface{}{
@@ -331,7 +367,8 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	vm := &MicroVM{
 		ID:         id,
 		SocketPath: socketPath,
-		Process:    cmd.Process,
+		Process:    hostProc,
+		ScopeName:  scope.ScopeName,
 		VsockPath:  vsockPath,
 		RootfsPath: rootfsPath,
 		Status:     sandbox.StatusRunning,
@@ -400,8 +437,19 @@ func (vm *MicroVM) Destroy(ctx context.Context) error {
 		"action_type": "InstanceHalt",
 	})
 
-	// Kill the process if still running
-	if vm.Process != nil {
+	// Scope-owned VM (the common path post-rollout): stop the unit
+	// via systemd. This SIGTERMs the main process per the scope's
+	// KillMode, escalates to SIGKILL if needed, and tears down the
+	// scope's cgroup. systemd reaps the process so we don't leak a
+	// zombie.
+	if vm.ScopeName != "" {
+		stopCtx, stopCancel := context.WithTimeout(ctx, 10*time.Second)
+		_ = stopScope(stopCtx, vm.ScopeName)
+		stopCancel()
+	} else if vm.Process != nil {
+		// Legacy path: VMs created before the scope rollout were
+		// fcagent's direct children. Fall back to Process.Kill +
+		// Wait so the orphan reaper doesn't have to clean them up.
 		_ = vm.Process.Kill()
 		_, _ = vm.Process.Wait()
 	}
