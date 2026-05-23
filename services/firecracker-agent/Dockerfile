@@ -23,14 +23,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
 
 FROM alpine:3.20
 
-# util-linux provides nsenter, which fcagent uses to enter PID 1's
-# namespaces and shell out to the host's systemd-run / systemctl.
-# That path is how every firecracker VM is launched into a host-side
-# transient scope (host_scope.go), so its lifetime decouples from
-# fcagent's pod cgroup and survives pod replacement / OOM / helm
-# rollouts. Without util-linux installed here, every VM Create
-# would fail with "exec: nsenter: not found."
-RUN apk add --no-cache ca-certificates iptables iproute2 util-linux
+RUN apk add --no-cache ca-certificates iptables iproute2
 
 COPY --from=builder /firecracker-agent /usr/local/bin/firecracker-agent
 

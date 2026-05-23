@@ -37,14 +37,6 @@ type vmState struct {
 	MemoryMB   int64                  `json:"memory_mb"`
 	Network    *NetworkConfig         `json:"network,omitempty"`
 	WorkDir    string                 `json:"work_dir"`
-	// ScopeName is the host-side systemd transient scope that owns
-	// the VM's firecracker process. Recorded so recovery can stop
-	// the scope explicitly during cleanup, and so the orphan
-	// reaper can cross-reference disk state against systemd's
-	// authoritative scope list. Empty for legacy VMs created
-	// before the host-scope rollout — Destroy/Recover fall back
-	// to direct Process.Kill in that case.
-	ScopeName string `json:"scope_name,omitempty"`
 }
 
 func stateFilePath(workDir string) string {
@@ -70,7 +62,6 @@ func writeVMState(vm *MicroVM) error {
 		MemoryMB:   vm.MemoryMB,
 		Network:    vm.Network,
 		WorkDir:    vm.workDir,
-		ScopeName:  vm.ScopeName,
 	}
 	if vm.Process != nil {
 		s.PID = vm.Process.Pid
@@ -192,15 +183,7 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 		if err != nil {
 			logger.WithFields("sandbox_id", id, "pid", s.PID, "error", err.Error()).
 				Warn("firecracker_recover: vsock unresponsive; killing wedged VM and cleaning up")
-			// Prefer scope teardown when this VM was launched into
-			// one — `systemctl stop` cleans up the cgroup and reaps
-			// the process. Fall through to direct kill for legacy
-			// VMs predating the scope rollout.
-			if s.ScopeName != "" {
-				stopCtx, stopCancel := context.WithTimeout(ctx, 10*time.Second)
-				_ = stopScope(stopCtx, s.ScopeName)
-				stopCancel()
-			} else if proc, ferr := os.FindProcess(s.PID); ferr == nil {
+			if proc, ferr := os.FindProcess(s.PID); ferr == nil {
 				_ = proc.Kill()
 			}
 			CleanupNetwork(s.Network)
@@ -212,14 +195,12 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 		// Everything checks out. Rebuild the MicroVM and put it in the
 		// map. We don't re-Wait() the process — we didn't fork it this
 		// time around, so cmd.Wait semantics don't apply. Kill() works
-		// regardless of parentage for cleanup later, and Destroy
-		// prefers stopScope(ScopeName) when ScopeName is non-empty.
+		// regardless of parentage for cleanup later.
 		proc, _ := os.FindProcess(s.PID)
 		vm := &MicroVM{
 			ID:         s.ID,
 			SocketPath: s.SocketPath,
 			Process:    proc,
-			ScopeName:  s.ScopeName,
 			VsockPath:  s.VsockPath,
 			RootfsPath: s.RootfsPath,
 			Status:     sandbox.StatusRunning,
