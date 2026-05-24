@@ -377,3 +377,14 @@ export async function createWorkspace(
 
     return protoToWorkspace(response.workspace!)
 }
+
+/**
+ * Delete a workspace
+ */
+export async function deleteWorkspace(
+    client: OrganizationClient,
+    workspaceId: string
+): Promise<boolean> {
+    const response = await client.deleteWorkspace({ workspaceId })
+    return response.success
+}
