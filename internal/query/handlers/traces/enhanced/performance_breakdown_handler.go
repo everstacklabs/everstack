@@ -76,6 +76,12 @@ func (h *PerformanceBreakdownHandler) Handle(ctx context.Context, q query.Query)
 	}
 
 	tenantID := database.TenantSchemaFromContext(ctx)
+	if tenantID == "" {
+		return &PerformanceBreakdownResult{
+			Entries:      []PerformanceEntry{},
+			TotalMetrics: PerformanceMetricsData{},
+		}, nil
+	}
 
 	// First, get total metrics for the trace
 	totalMetrics, err := h.queryTotalMetrics(ctx, breakdownQuery.TraceID, tenantID)
@@ -132,12 +138,7 @@ func (h *PerformanceBreakdownHandler) Handle(ctx context.Context, q query.Query)
 }
 
 func (h *PerformanceBreakdownHandler) queryTotalMetrics(ctx context.Context, traceID, tenantID string) (*PerformanceMetricsData, error) {
-	tenantFilter := ""
-	if tenantID != "" {
-		tenantFilter = "AND SpanAttributes['tenant.id'] = ?"
-	}
-
-	sqlQuery := fmt.Sprintf(`
+	sqlQuery := `
 		SELECT
 			sum(QueueTimeNs) as total_queue_time,
 			sum(ProcessingTimeNs) as total_processing_time,
@@ -149,13 +150,10 @@ func (h *PerformanceBreakdownHandler) queryTotalMetrics(ctx context.Context, tra
 			sum(LlmTimePerTokenNs) as total_llm_time_per_token,
 			sum(ProcessingTimeNs + NetworkLatencyNs + SerializationTimeNs + DbQueryTimeNs + CacheLookupTimeNs) as total_time
 		FROM otel_performance_metrics
-		WHERE TraceId = ? %s
-	`, tenantFilter)
+		WHERE TraceId = ? AND SpanAttributes['tenant.id'] = ?
+	`
 
-	args := []interface{}{traceID}
-	if tenantID != "" {
-		args = append(args, tenantID)
-	}
+	args := []interface{}{traceID, tenantID}
 
 	row := h.conn.QueryRow(ctx, sqlQuery, args...)
 
@@ -178,12 +176,7 @@ func (h *PerformanceBreakdownHandler) queryTotalMetrics(ctx context.Context, tra
 }
 
 func (h *PerformanceBreakdownHandler) queryObservationMetrics(ctx context.Context, traceID, observationID, tenantID string) (*PerformanceEntry, error) {
-	tenantFilter := ""
-	if tenantID != "" {
-		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
-	}
-
-	sqlQuery := fmt.Sprintf(`
+	sqlQuery := `
 		SELECT
 			t.NodeName,
 			t.ObservationType,
@@ -198,13 +191,10 @@ func (h *PerformanceBreakdownHandler) queryObservationMetrics(ctx context.Contex
 			(pm.ProcessingTimeNs + pm.NetworkLatencyNs + pm.SerializationTimeNs + pm.DbQueryTimeNs + pm.CacheLookupTimeNs) as total_time
 		FROM otel_performance_metrics pm
 		INNER JOIN otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
-		WHERE pm.TraceId = ? AND pm.ObservationId = ? %s
-	`, tenantFilter)
+		WHERE pm.TraceId = ? AND pm.ObservationId = ? AND t.SpanAttributes['tenant.id'] = ?
+	`
 
-	args := []interface{}{traceID, observationID}
-	if tenantID != "" {
-		args = append(args, tenantID)
-	}
+	args := []interface{}{traceID, observationID, tenantID}
 
 	row := h.conn.QueryRow(ctx, sqlQuery, args...)
 
@@ -232,12 +222,7 @@ func (h *PerformanceBreakdownHandler) queryObservationMetrics(ctx context.Contex
 }
 
 func (h *PerformanceBreakdownHandler) queryGroupedByNode(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
-	tenantFilter := ""
-	if tenantID != "" {
-		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
-	}
-
-	sqlQuery := fmt.Sprintf(`
+	sqlQuery := `
 		SELECT
 			t.NodeName,
 			sum(pm.QueueTimeNs) as total_queue_time,
@@ -251,26 +236,18 @@ func (h *PerformanceBreakdownHandler) queryGroupedByNode(ctx context.Context, tr
 			sum(pm.ProcessingTimeNs + pm.NetworkLatencyNs + pm.SerializationTimeNs + pm.DbQueryTimeNs + pm.CacheLookupTimeNs) as total_time
 		FROM otel_performance_metrics pm
 		INNER JOIN otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
-		WHERE pm.TraceId = ? %s
+		WHERE pm.TraceId = ? AND t.SpanAttributes['tenant.id'] = ?
 		GROUP BY t.NodeName
 		ORDER BY total_time DESC
-	`, tenantFilter)
+	`
 
-	args := []interface{}{traceID}
-	if tenantID != "" {
-		args = append(args, tenantID)
-	}
+	args := []interface{}{traceID, tenantID}
 
 	return h.queryGroupedMetrics(ctx, sqlQuery, args, true, false)
 }
 
 func (h *PerformanceBreakdownHandler) queryGroupedByType(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
-	tenantFilter := ""
-	if tenantID != "" {
-		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
-	}
-
-	sqlQuery := fmt.Sprintf(`
+	sqlQuery := `
 		SELECT
 			t.ObservationType,
 			sum(pm.QueueTimeNs) as total_queue_time,
@@ -284,26 +261,18 @@ func (h *PerformanceBreakdownHandler) queryGroupedByType(ctx context.Context, tr
 			sum(pm.ProcessingTimeNs + pm.NetworkLatencyNs + pm.SerializationTimeNs + pm.DbQueryTimeNs + pm.CacheLookupTimeNs) as total_time
 		FROM otel_performance_metrics pm
 		INNER JOIN otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
-		WHERE pm.TraceId = ? %s
+		WHERE pm.TraceId = ? AND t.SpanAttributes['tenant.id'] = ?
 		GROUP BY t.ObservationType
 		ORDER BY total_time DESC
-	`, tenantFilter)
+	`
 
-	args := []interface{}{traceID}
-	if tenantID != "" {
-		args = append(args, tenantID)
-	}
+	args := []interface{}{traceID, tenantID}
 
 	return h.queryGroupedMetrics(ctx, sqlQuery, args, false, true)
 }
 
 func (h *PerformanceBreakdownHandler) queryGroupedByNodeAndType(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
-	tenantFilter := ""
-	if tenantID != "" {
-		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
-	}
-
-	sqlQuery := fmt.Sprintf(`
+	sqlQuery := `
 		SELECT
 			t.NodeName,
 			t.ObservationType,
@@ -318,15 +287,12 @@ func (h *PerformanceBreakdownHandler) queryGroupedByNodeAndType(ctx context.Cont
 			sum(pm.ProcessingTimeNs + pm.NetworkLatencyNs + pm.SerializationTimeNs + pm.DbQueryTimeNs + pm.CacheLookupTimeNs) as total_time
 		FROM otel_performance_metrics pm
 		INNER JOIN otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
-		WHERE pm.TraceId = ? %s
+		WHERE pm.TraceId = ? AND t.SpanAttributes['tenant.id'] = ?
 		GROUP BY t.NodeName, t.ObservationType
 		ORDER BY total_time DESC
-	`, tenantFilter)
+	`
 
-	args := []interface{}{traceID}
-	if tenantID != "" {
-		args = append(args, tenantID)
-	}
+	args := []interface{}{traceID, tenantID}
 
 	return h.queryGroupedMetrics(ctx, sqlQuery, args, true, true)
 }
@@ -374,12 +340,7 @@ func (h *PerformanceBreakdownHandler) queryGroupedMetrics(ctx context.Context, s
 }
 
 func (h *PerformanceBreakdownHandler) queryAllObservations(ctx context.Context, traceID, tenantID string) ([]PerformanceEntry, error) {
-	tenantFilter := ""
-	if tenantID != "" {
-		tenantFilter = "AND t.SpanAttributes['tenant.id'] = ?"
-	}
-
-	sqlQuery := fmt.Sprintf(`
+	sqlQuery := `
 		SELECT
 			t.SpanId,
 			t.NodeName,
@@ -395,14 +356,11 @@ func (h *PerformanceBreakdownHandler) queryAllObservations(ctx context.Context, 
 			(pm.ProcessingTimeNs + pm.NetworkLatencyNs + pm.SerializationTimeNs + pm.DbQueryTimeNs + pm.CacheLookupTimeNs) as total_time
 		FROM otel_performance_metrics pm
 		INNER JOIN otel_traces t ON pm.ObservationId = t.SpanId AND pm.TraceId = t.TraceId
-		WHERE pm.TraceId = ? %s
+		WHERE pm.TraceId = ? AND t.SpanAttributes['tenant.id'] = ?
 		ORDER BY total_time DESC
-	`, tenantFilter)
+	`
 
-	args := []interface{}{traceID}
-	if tenantID != "" {
-		args = append(args, tenantID)
-	}
+	args := []interface{}{traceID, tenantID}
 
 	rows, err := h.conn.Query(ctx, sqlQuery, args...)
 	if err != nil {

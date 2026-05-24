@@ -168,23 +168,31 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	if listQuery.CorrelationID != "" {
 		// Use subquery to find traces where ANY span has the correlation_id
 		// This is needed because correlation_id may only exist on specific spans (e.g., gateway span)
-		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE SpanAttributes['correlation_id'] = ?)")
+		subTC, subTA := tenantBridgeFilter(tenantID)
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND SpanAttributes['correlation_id'] = ?)", subTC))
+		args = append(args, subTA...)
 		args = append(args, listQuery.CorrelationID)
 	}
 
 	// Multi-dimension filters (P0.3)
 	if listQuery.FilterUserID != "" {
-		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE SpanAttributes['trace.user_id'] = ?)")
+		subTC, subTA := tenantBridgeFilter(tenantID)
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND SpanAttributes['trace.user_id'] = ?)", subTC))
+		args = append(args, subTA...)
 		args = append(args, listQuery.FilterUserID)
 	}
 
 	if listQuery.FilterSessionID != "" {
-		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE SpanAttributes['trace.session_id'] = ?)")
+		subTC, subTA := tenantBridgeFilter(tenantID)
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND SpanAttributes['trace.session_id'] = ?)", subTC))
+		args = append(args, subTA...)
 		args = append(args, listQuery.FilterSessionID)
 	}
 
 	if listQuery.FilterThreadID != "" {
-		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE SpanAttributes['trace.thread_id'] = ?)")
+		subTC, subTA := tenantBridgeFilter(tenantID)
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND SpanAttributes['trace.thread_id'] = ?)", subTC))
+		args = append(args, subTA...)
 		args = append(args, listQuery.FilterThreadID)
 	}
 
@@ -197,7 +205,9 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		if !ok {
 			continue
 		}
-		whereConditions = append(whereConditions, "TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE SpanAttributes[?] = ?)")
+		subTC, subTA := tenantBridgeFilter(tenantID)
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND SpanAttributes[?] = ?)", subTC))
+		args = append(args, subTA...)
 		args = append(args, k, v)
 	}
 
@@ -209,15 +219,19 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		// trace_fulltext_indexes_20260511003437. Multi-semconv: cover the
 		// Everstack-native and OpenInference IO attributes plus the LLM
 		// request/response payload attributes.
-		whereConditions = append(whereConditions, `TraceId IN (
+		subTC, subTA := tenantBridgeFilter(tenantID)
+		whereConditions = append(whereConditions, fmt.Sprintf(`TraceId IN (
 			SELECT DISTINCT TraceId FROM otel_traces
-			WHERE SpanAttributes['trace.input']           LIKE concat('%', ?, '%')
-			   OR SpanAttributes['trace.output']          LIKE concat('%', ?, '%')
-			   OR SpanAttributes['input.value']           LIKE concat('%', ?, '%')
-			   OR SpanAttributes['output.value']          LIKE concat('%', ?, '%')
-			   OR SpanAttributes['llm.request.messages']  LIKE concat('%', ?, '%')
-			   OR SpanAttributes['llm.response.choices']  LIKE concat('%', ?, '%')
-		)`)
+			WHERE %s AND (
+			    SpanAttributes['trace.input']           LIKE concat('%%', ?, '%%')
+			   OR SpanAttributes['trace.output']          LIKE concat('%%', ?, '%%')
+			   OR SpanAttributes['input.value']           LIKE concat('%%', ?, '%%')
+			   OR SpanAttributes['output.value']          LIKE concat('%%', ?, '%%')
+			   OR SpanAttributes['llm.request.messages']  LIKE concat('%%', ?, '%%')
+			   OR SpanAttributes['llm.response.choices']  LIKE concat('%%', ?, '%%')
+			)
+		)`, subTC))
+		args = append(args, subTA...)
 		for i := 0; i < 6; i++ {
 			args = append(args, listQuery.FullTextQuery)
 		}

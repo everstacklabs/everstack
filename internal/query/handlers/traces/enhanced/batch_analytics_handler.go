@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 )
@@ -100,8 +101,17 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 		return nil, fmt.Errorf("invalid query type for BatchAnalyticsHandler")
 	}
 
-	whereConditions := []string{}
-	args := []interface{}{}
+	// Fail closed: tenant scoping is mandatory.
+	tenantID := analyticsQuery.TenantID
+	if tenantID == "" {
+		tenantID = database.TenantSchemaFromContext(ctx)
+	}
+	if tenantID == "" {
+		return []TraceAnalyticsResult{}, nil
+	}
+
+	whereConditions := []string{"SpanAttributes['tenant.id'] = ?"}
+	args := []interface{}{tenantID}
 
 	if len(analyticsQuery.TraceIDs) > 0 {
 		placeholders := make([]string, len(analyticsQuery.TraceIDs))
@@ -120,11 +130,6 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 	if analyticsQuery.ToTime != nil {
 		whereConditions = append(whereConditions, "Timestamp <= ?")
 		args = append(args, *analyticsQuery.ToTime)
-	}
-
-	if analyticsQuery.TenantID != "" {
-		whereConditions = append(whereConditions, "SpanAttributes['tenant.id'] = ?")
-		args = append(args, analyticsQuery.TenantID)
 	}
 
 	whereClause := ""
@@ -242,7 +247,7 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 		}
 
 		// Query resource metrics separately (not in main aggregation for performance)
-		resourceMetrics, err := h.queryResourceMetrics(ctx, result.TraceID)
+		resourceMetrics, err := h.queryResourceMetrics(ctx, result.TraceID, tenantID)
 		if err != nil {
 			logger.WithFields("trace_id", result.TraceID, "error", err.Error()).Warn("failed to query resource metrics")
 		} else {
@@ -269,7 +274,7 @@ type resourceMetricsData struct {
 	PeakCpu     float64
 }
 
-func (h *BatchAnalyticsHandler) queryResourceMetrics(ctx context.Context, traceID string) (*resourceMetricsData, error) {
+func (h *BatchAnalyticsHandler) queryResourceMetrics(ctx context.Context, traceID, tenantID string) (*resourceMetricsData, error) {
 	sqlQuery := `
 		SELECT
 			sum(MemoryUsedBytes) as total_memory,
@@ -277,10 +282,10 @@ func (h *BatchAnalyticsHandler) queryResourceMetrics(ctx context.Context, traceI
 			avg(CpuUsagePercent) as avg_cpu,
 			max(CpuUsagePercent) as peak_cpu
 		FROM otel_resource_metrics
-		WHERE TraceId = ?
+		WHERE TraceId = ? AND ResourceAttributes['tenant.id'] = ?
 	`
 
-	row := h.conn.QueryRow(ctx, sqlQuery, traceID)
+	row := h.conn.QueryRow(ctx, sqlQuery, traceID, tenantID)
 
 	metrics := &resourceMetricsData{}
 	if err := row.Scan(&metrics.TotalMemory, &metrics.PeakMemory, &metrics.AvgCpu, &metrics.PeakCpu); err != nil {
