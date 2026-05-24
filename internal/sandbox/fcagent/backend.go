@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"google.golang.org/grpc"
@@ -110,6 +111,13 @@ type FCAgentBackend struct {
 	mu     sync.RWMutex
 	routes map[string]string
 
+	// routeUpdater is the optional hook that persists the current
+	// route target back to sandbox_instances.agent_target. Wired by
+	// the manager at startup via SetRouteUpdater. See the
+	// RouteUpdater doc and setRoute's call site for the failure
+	// mode it closes (stale agent_target after pod replacement).
+	routeUpdater RouteUpdater
+
 	portMu       sync.Mutex
 	portMappings map[string]map[int]*remotePortMapping
 }
@@ -170,6 +178,37 @@ func (b *FCAgentBackend) Name() string { return "firecracker-agent" }
 var _ sandbox.PortExposer = (*FCAgentBackend)(nil)
 var _ sandbox.BackendTargeter = (*FCAgentBackend)(nil)
 
+// RouteUpdater is the hook this backend uses to persist the
+// authoritative `agent_target` for a sandbox whenever the in-memory
+// route table converges on a new target via discovery.
+//
+// Without it, every fcagent pod replacement leaves a stale row in
+// sandbox_instances.agent_target — the in-memory `routes` map heals
+// itself within seconds (withRoute → discoverRoute → setRoute), but
+// the DB row is never rewritten, so:
+//   - A gateway pod restart re-seeds the in-memory routes from the
+//     stale DB value and re-pins to the dead IP.
+//   - Cross-pod gateway HA breaks because peers read the same stale
+//     value.
+//
+// Implementations should treat the call as fire-and-forget (caller
+// doesn't block on it). A failed write is logged at the implementor's
+// discretion; the in-memory routing keeps the next request working,
+// and the next route refresh re-attempts the persist.
+type RouteUpdater interface {
+	UpdateAgentTarget(ctx context.Context, sandboxID, target string) error
+}
+
+// SetRouteUpdater wires the persistence hook. Optional — the backend
+// is fully functional without it, just without cross-pod / cross-
+// restart agent_target durability. Manager calls this at startup
+// after the repo is wired up.
+func (b *FCAgentBackend) SetRouteUpdater(u RouteUpdater) {
+	b.mu.Lock()
+	b.routeUpdater = u
+	b.mu.Unlock()
+}
+
 // routeFor returns the cached client for a sandbox id. If the local route table
 // is empty after a gateway restart, it probes discovered agents directly and
 // rebuilds the route when one reports the sandbox.
@@ -210,8 +249,39 @@ func (b *FCAgentBackend) SeedRoutes(routes map[string]string) {
 
 func (b *FCAgentBackend) setRoute(id, target string) {
 	b.mu.Lock()
+	prev, existed := b.routes[id]
 	b.routes[id] = target
+	updater := b.routeUpdater
 	b.mu.Unlock()
+
+	// Only persist when the value actually changed. Idempotent
+	// repeats from re-probes against the same fcagent shouldn't
+	// generate DB write traffic. First-time writes (no prior
+	// entry) DO trigger the persist — at boot, the in-memory
+	// route may be reseeded from a stale DB row, so re-writing
+	// the freshly-discovered value is the right move.
+	if updater == nil {
+		return
+	}
+	if existed && prev == target {
+		return
+	}
+	// Fire-and-forget so the calling RPC isn't held up by a slow
+	// DB write. Use a fresh background context with a tight
+	// timeout — if Postgres is hosed, we'd rather drop this
+	// write than wedge a sandbox operation. Eventual consistency:
+	// the next route refresh will try again.
+	go func(sandboxID, newTarget string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := updater.UpdateAgentTarget(ctx, sandboxID, newTarget); err != nil {
+			logger.WithFields(
+				"sandbox_id", sandboxID,
+				"target", newTarget,
+				"error", err.Error(),
+			).Warn("fcagent: persist recovered agent_target failed (in-memory route still active)")
+		}
+	}(id, target)
 }
 
 func (b *FCAgentBackend) clearRoute(id string) {

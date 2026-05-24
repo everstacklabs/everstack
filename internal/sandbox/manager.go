@@ -2961,6 +2961,45 @@ func (m *SandboxManager) UpdateInstanceWorkDir(ctx context.Context, sandboxID, n
 	return nil
 }
 
+// UpdateAgentTarget writes a recovered fcagent host:port back to
+// sandbox_instances.agent_target. Called by the fcagent backend's
+// route-recovery path (setRoute → fire-and-forget goroutine) so the
+// DB row stays in sync with the in-memory route table.
+//
+// Without this, a gateway pod restart re-seeds the in-memory routes
+// from a stale DB row and immediately pins to the dead IP — the
+// exact bug observed live on dev when a persistent-agent reconcile
+// reported `dial tcp 10.42.0.153:9090: connect: no route to host`
+// against a fcagent that had been replaced.
+//
+// Best-effort: failures here don't break the calling RPC (route is
+// still live in memory). The next route refresh re-attempts the
+// persist, so eventual consistency. We pass through to the existing
+// sandbox_instances UPDATE path that other agent_target writes use.
+func (m *SandboxManager) UpdateAgentTarget(ctx context.Context, sandboxID, target string) error {
+	target = strings.TrimSpace(target)
+	sandboxID = strings.TrimSpace(sandboxID)
+	if sandboxID == "" || target == "" {
+		return nil
+	}
+	if m.db == nil {
+		// No DB plumbed — manager is running in a config that doesn't
+		// persist instances. In-memory routing still works for the
+		// life of this process; there's nothing to write.
+		return nil
+	}
+	// Single-statement UPDATE. We deliberately don't fall through to
+	// the broader reconciler write path (UpdateInstanceWorkDir-style)
+	// because agent_target doesn't carry any of the lifecycle-state
+	// implications that the reconciler cares about — it's a pure
+	// addressing field.
+	_, err := m.db.ExecContext(ctx,
+		`UPDATE sandbox_instances SET agent_target = $1, updated_at = NOW() WHERE id = $2`,
+		target, sandboxID,
+	)
+	return err
+}
+
 // AggregateStats collects resource usage stats from all running instances and
 // returns the sum. Instances that fail to report stats are silently skipped.
 func (m *SandboxManager) AggregateStats(ctx context.Context) *ContainerStats {

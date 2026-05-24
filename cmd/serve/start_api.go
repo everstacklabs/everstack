@@ -3248,6 +3248,18 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 	}
 
 	mgr := sandbox.NewManager(backend, globalCfg)
+
+	// Wire the fcagent backend's route-recovery persistence hook to
+	// the manager. Every time withRoute finds a new host:port for a
+	// sandbox (because its previous fcagent's pod was replaced),
+	// setRoute fire-and-forgets a DB write through this hook so the
+	// authoritative sandbox_instances.agent_target stays in sync.
+	// Without it, gateway restarts re-seed in-memory routes from a
+	// stale DB row — see RouteUpdater doc in fcagent/backend.go.
+	if fc, ok := backend.(*sandboxfcagent.FCAgentBackend); ok {
+		fc.SetRouteUpdater(mgr)
+	}
+
 	log.Printf("[sandbox] Sandbox manager initialized (backend=%s, max=%d)", backendType, globalCfg.MaxSandboxes)
 	return mgr
 }
