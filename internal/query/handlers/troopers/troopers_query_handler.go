@@ -203,10 +203,14 @@ func (h *TrooperByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 		"correlation_id", correlationID,
 	).Debug("executing get trooper by id query")
 
+	if qry.TenantID == "" {
+		return nil, nil
+	}
+
 	var out TrooperReadModel
 	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM troopers WHERE id = $1 AND deleted_at IS NULL
-	`, qry.ID)
+		SELECT * FROM troopers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
+	`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -238,9 +242,13 @@ func (h *ListTroopersQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		"correlation_id", correlationID,
 	).Debug("executing list troopers query")
 
-	queryStr := `SELECT * FROM troopers WHERE deleted_at IS NULL`
-	args := []interface{}{}
-	argIndex := 1
+	if qry.TenantID == "" {
+		return &TroopersResult{Troopers: []TrooperReadModel{}, Total: 0}, nil
+	}
+
+	queryStr := `SELECT * FROM troopers WHERE tenant_id = $1 AND deleted_at IS NULL`
+	args := []interface{}{qry.TenantID}
+	argIndex := 2
 
 	if qry.Status != nil {
 		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
@@ -266,10 +274,9 @@ func (h *ListTroopersQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		return nil, fmt.Errorf("failed to list troopers: %w", err)
 	}
 
-	// Get total count
-	countQuery := `SELECT COUNT(*) FROM troopers WHERE deleted_at IS NULL`
-	countArgs := []interface{}{}
-	countArgIndex := 1
+	countQuery := `SELECT COUNT(*) FROM troopers WHERE tenant_id = $1 AND deleted_at IS NULL`
+	countArgs := []interface{}{qry.TenantID}
+	countArgIndex := 2
 	if qry.Status != nil {
 		countQuery += fmt.Sprintf(" AND status = $%d", countArgIndex)
 		countArgs = append(countArgs, *qry.Status)
@@ -303,10 +310,14 @@ func (h *ListTrooperLinksQueryHandler) Handle(ctx context.Context, q query.Query
 		"correlation_id", correlationID,
 	).Debug("executing list trooper links query")
 
+	if qry.TenantID == "" {
+		return []TrooperLinkReadModel{}, nil
+	}
+
 	var out []TrooperLinkReadModel
 	err := h.db.SelectContext(ctx, &out, `
-		SELECT * FROM trooper_links WHERE source_trooper_id = $1 ORDER BY created_at DESC
-	`, qry.TrooperID)
+		SELECT * FROM trooper_links WHERE source_trooper_id = $1 AND tenant_id = $2 ORDER BY created_at DESC
+	`, qry.TrooperID, qry.TenantID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list trooper links: %w", err)
 	}
@@ -336,10 +347,14 @@ func (h *ListChannelBindingsQueryHandler) Handle(ctx context.Context, q query.Qu
 		"correlation_id", correlationID,
 	).Debug("executing list channel bindings query")
 
+	if qry.TenantID == "" {
+		return []TrooperChannelBindingReadModel{}, nil
+	}
+
 	var out []TrooperChannelBindingReadModel
 	err := h.db.SelectContext(ctx, &out, `
-		SELECT * FROM trooper_channel_bindings WHERE trooper_id = $1 ORDER BY created_at DESC
-	`, qry.TrooperID)
+		SELECT * FROM trooper_channel_bindings WHERE trooper_id = $1 AND tenant_id = $2 ORDER BY created_at DESC
+	`, qry.TrooperID, qry.TenantID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list channel bindings: %w", err)
 	}

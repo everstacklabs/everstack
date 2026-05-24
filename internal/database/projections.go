@@ -959,8 +959,8 @@ func (pm *ProjectionManager) handleFunctionDeleted(ctx context.Context, event Ev
 	}
 
 	_, err := pm.db.ExecContext(ctx, `
-		DELETE FROM functions WHERE id = $1
-	`, payload["id"])
+		DELETE FROM functions WHERE id = $1 AND tenant_id = $2
+	`, payload["id"], payload["tenant_id"])
 	return err
 }
 
@@ -1060,8 +1060,8 @@ func (pm *ProjectionManager) handleWorkflowDeleted(ctx context.Context, event Ev
 	}
 
 	_, err := pm.db.ExecContext(ctx, `
-		DELETE FROM workflows WHERE id = $1
-	`, payload["id"])
+		DELETE FROM workflows WHERE id = $1 AND tenant_id = $2
+	`, payload["id"], payload["tenant_id"])
 	return err
 }
 
@@ -1568,7 +1568,7 @@ func (pm *ProjectionManager) handleAgentLinkDeleted(ctx context.Context, event E
 	if pm.db == nil {
 		return nil
 	}
-	_, err := pm.db.ExecContext(ctx, `DELETE FROM agent_links WHERE id = $1`, payload["link_id"])
+	_, err := pm.db.ExecContext(ctx, `DELETE FROM agent_links WHERE id = $1 AND tenant_id = $2`, payload["link_id"], payload["tenant_id"])
 	return err
 }
 
@@ -1598,8 +1598,8 @@ func (pm *ProjectionManager) handleAgentChannelUnbound(ctx context.Context, even
 		return nil
 	}
 	_, err := pm.db.ExecContext(ctx, `
-		DELETE FROM agent_channel_bindings WHERE agent_id = $1 AND channel_config_id = $2
-	`, payload["agent_id"], payload["channel_config_id"])
+		DELETE FROM agent_channel_bindings WHERE agent_id = $1 AND channel_config_id = $2 AND tenant_id = $3
+	`, payload["agent_id"], payload["channel_config_id"], payload["tenant_id"])
 	return err
 }
 
@@ -2136,7 +2136,7 @@ func (pm *ProjectionManager) handleDatasetItemDeleted(ctx context.Context, event
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, "DELETE FROM dataset_items WHERE id = $1", payload["id"])
+	_, err := pm.db.ExecContext(ctx, "DELETE FROM dataset_items WHERE id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
 	return err
 }
 
@@ -2244,7 +2244,7 @@ func (pm *ProjectionManager) handleScoreConfigDeleted(ctx context.Context, event
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, "DELETE FROM score_configs WHERE id = $1", payload["id"])
+	_, err := pm.db.ExecContext(ctx, "DELETE FROM score_configs WHERE id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
 	return err
 }
 
@@ -2310,8 +2310,8 @@ func (pm *ProjectionManager) handleEvalRunDeleted(ctx context.Context, event Eve
 	}
 
 	// Delete eval run items first, then the run itself
-	_, _ = pm.db.ExecContext(ctx, "DELETE FROM eval_run_items WHERE eval_run_id = $1", payload["id"])
-	_, err := pm.db.ExecContext(ctx, "DELETE FROM eval_runs WHERE id = $1", payload["id"])
+	_, _ = pm.db.ExecContext(ctx, "DELETE FROM eval_run_items WHERE eval_run_id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
+	_, err := pm.db.ExecContext(ctx, "DELETE FROM eval_runs WHERE id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
 	return err
 }
 
@@ -2397,7 +2397,7 @@ func (pm *ProjectionManager) handleAnnotationQueueDeleted(ctx context.Context, e
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, "DELETE FROM annotation_queues WHERE id = $1", payload["id"])
+	_, err := pm.db.ExecContext(ctx, "DELETE FROM annotation_queues WHERE id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
 	return err
 }
 
@@ -2554,7 +2554,7 @@ func (pm *ProjectionManager) handleStorageConfigDeleted(ctx context.Context, eve
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, "DELETE FROM object_storage_configs WHERE id = $1", payload["id"])
+	_, err := pm.db.ExecContext(ctx, "DELETE FROM object_storage_configs WHERE id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
 	return err
 }
 
@@ -2777,8 +2777,8 @@ func (pm *ProjectionManager) handleTrooperLinkDeleted(ctx context.Context, event
 	}
 
 	_, err := pm.db.ExecContext(ctx,
-		"DELETE FROM trooper_links WHERE id = $1",
-		getString(payload, "id"),
+		"DELETE FROM trooper_links WHERE id = $1 AND tenant_id = $2",
+		getString(payload, "id"), getString(payload, "tenant_id"),
 	)
 	return err
 }
@@ -2817,9 +2817,10 @@ func (pm *ProjectionManager) handleTrooperChannelUnbound(ctx context.Context, ev
 	}
 
 	_, err := pm.db.ExecContext(ctx,
-		"DELETE FROM trooper_channel_bindings WHERE trooper_id = $1 AND channel_config_id = $2",
+		"DELETE FROM trooper_channel_bindings WHERE trooper_id = $1 AND channel_config_id = $2 AND tenant_id = $3",
 		getString(payload, "trooper_id"),
 		getString(payload, "channel_config_id"),
+		getString(payload, "tenant_id"),
 	)
 	return err
 }

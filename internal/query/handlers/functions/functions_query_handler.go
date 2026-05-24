@@ -149,13 +149,15 @@ func (h *FunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 		"correlation_id", correlationID,
 	).Debug("executing get function by id query")
 
-	var out FunctionReadModel
-	var err error
+	if qry.TenantID == "" {
+		return nil, nil
+	}
 
-	err = h.db.GetContext(ctx, &out, `
+	var out FunctionReadModel
+	err := h.db.GetContext(ctx, &out, `
 		SELECT * FROM functions
-		WHERE id = $1
-	`, qry.ID)
+		WHERE id = $1 AND tenant_id = $2
+	`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -195,13 +197,15 @@ func (h *FunctionByNameQueryHandler) Handle(ctx context.Context, q query.Query) 
 		"correlation_id", correlationID,
 	).Debug("executing get function by name query")
 
-	var out FunctionReadModel
-	var err error
+	if qry.TenantID == "" {
+		return nil, nil
+	}
 
-	err = h.db.GetContext(ctx, &out, `
+	var out FunctionReadModel
+	err := h.db.GetContext(ctx, &out, `
 		SELECT * FROM functions
-		WHERE name = $1 AND enabled = true
-	`, qry.Name)
+		WHERE name = $1 AND tenant_id = $2 AND enabled = true
+	`, qry.Name, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -240,15 +244,13 @@ func (h *ListFunctionsQueryHandler) Handle(ctx context.Context, q query.Query) (
 		"correlation_id", correlationID,
 	).Debug("executing list functions query")
 
-	// Build query with optional filters
-	// If tenant_id is provided, filter by it; otherwise list all (self-hosted mode)
-	var queryStr string
-	var args []interface{}
-	var argIndex int
+	if qry.TenantID == "" {
+		return []FunctionReadModel{}, nil
+	}
 
-	queryStr = `SELECT * FROM functions WHERE 1=1`
-	args = []interface{}{}
-	argIndex = 1
+	queryStr := `SELECT * FROM functions WHERE tenant_id = $1`
+	args := []interface{}{qry.TenantID}
+	argIndex := 2
 
 	if qry.Mode != nil {
 		queryStr += fmt.Sprintf(" AND mode = $%d", argIndex)

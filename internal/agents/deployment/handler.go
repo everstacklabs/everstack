@@ -267,7 +267,7 @@ func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) (*Deploym
 	}
 
 	// Load deployment
-	dep, err := h.store.GetDeployment(r.Context(), key.DeploymentID)
+	dep, err := h.store.GetDeployment(r.Context(), key.DeploymentID, key.TenantID)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "deployment not found")
 		return nil, "", false
@@ -275,7 +275,7 @@ func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) (*Deploym
 
 	// If a specific version was requested and it differs, try to load that version
 	if version != nil && *version != dep.Version {
-		dep, err = h.store.GetActiveDeployment(r.Context(), agentID, version)
+		dep, err = h.store.GetActiveDeployment(r.Context(), agentID, key.TenantID, version)
 		if err != nil {
 			writeJSONError(w, http.StatusNotFound, "deployment version not found")
 			return nil, "", false

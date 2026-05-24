@@ -137,7 +137,12 @@ func (s *Server) GetAgentTrigger(ctx context.Context, req *connect.Request[agent
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("triggers not configured"))
 	}
 
-	t, err := s.triggerStore.GetTrigger(ctx, req.Msg.GetId())
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	t, err := s.triggerStore.GetTrigger(ctx, req.Msg.GetId(), tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
@@ -154,7 +159,12 @@ func (s *Server) UpdateAgentTrigger(ctx context.Context, req *connect.Request[ag
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("triggers not configured"))
 	}
 
-	t, err := s.triggerStore.GetTrigger(ctx, req.Msg.GetId())
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	t, err := s.triggerStore.GetTrigger(ctx, req.Msg.GetId(), tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
@@ -214,7 +224,12 @@ func (s *Server) DeleteAgentTrigger(ctx context.Context, req *connect.Request[ag
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("triggers not configured"))
 	}
 
-	if err := s.triggerStore.DeleteTrigger(ctx, req.Msg.GetId()); err != nil {
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.triggerStore.DeleteTrigger(ctx, req.Msg.GetId(), tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -231,7 +246,12 @@ func (s *Server) TestAgentTrigger(ctx context.Context, req *connect.Request[agen
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("trigger executor not configured"))
 	}
 
-	t, err := s.triggerStore.GetTrigger(ctx, req.Msg.GetId())
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	t, err := s.triggerStore.GetTrigger(ctx, req.Msg.GetId(), tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}

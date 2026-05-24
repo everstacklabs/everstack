@@ -270,13 +270,17 @@ func (h *AgentByIDQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 		"correlation_id", correlationID,
 	).Debug("executing get agent by id query")
 
+	if qry.TenantID == "" {
+		return nil, nil
+	}
+
 	var out AgentDefinitionReadModel
 	var err error
 
 	err = h.db.GetContext(ctx, &out, `
 		SELECT * FROM agent_definitions
-		WHERE id = $1 AND deleted_at IS NULL
-	`, qry.ID)
+		WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
+	`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -309,21 +313,15 @@ func (h *AgentByNameQueryHandler) Handle(ctx context.Context, q query.Query) (in
 		"correlation_id", correlationID,
 	).Debug("executing get agent by name query")
 
-	var out AgentDefinitionReadModel
-	var err error
-	if qry.TenantID != "" {
-		err = h.db.GetContext(ctx, &out, `
-			SELECT * FROM agent_definitions
-			WHERE LOWER(name) = LOWER($1) AND tenant_id = $2 AND deleted_at IS NULL
-		`, qry.Name, qry.TenantID)
-	} else {
-		// When tenant ID is not available (e.g. sub-agent spawning from
-		// channel sessions), fall back to name-only lookup.
-		err = h.db.GetContext(ctx, &out, `
-			SELECT * FROM agent_definitions
-			WHERE LOWER(name) = LOWER($1) AND deleted_at IS NULL
-		`, qry.Name)
+	if qry.TenantID == "" {
+		return nil, nil
 	}
+
+	var out AgentDefinitionReadModel
+	err := h.db.GetContext(ctx, &out, `
+		SELECT * FROM agent_definitions
+		WHERE LOWER(name) = LOWER($1) AND tenant_id = $2 AND deleted_at IS NULL
+	`, qry.Name, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -435,13 +433,17 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 		"correlation_id", correlationID,
 	).Debug("executing get session by id query")
 
+	if qry.TenantID == "" {
+		return nil, nil
+	}
+
 	var session AgentSessionReadModel
 	var err error
 
 	err = h.db.GetContext(ctx, &session, `
 		SELECT * FROM agent_sessions
-		WHERE id = $1
-	`, qry.ID)
+		WHERE id = $1 AND tenant_id = $2
+	`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -449,7 +451,6 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 		return nil, fmt.Errorf("failed to get session: %w", err)
 	}
 
-	// Also fetch turns
 	var turns []AgentSessionTurnReadModel
 	if err := h.db.SelectContext(ctx, &turns, `
 		SELECT * FROM agent_session_turns
@@ -611,11 +612,15 @@ func (h *ApprovalReviewByIDQueryHandler) Handle(ctx context.Context, q query.Que
 		"correlation_id", correlationID,
 	).Debug("executing get approval review by id query")
 
+	if qry.TenantID == "" {
+		return nil, nil
+	}
+
 	var out ApprovalReviewReadModel
 	err := h.db.GetContext(ctx, &out, `
 		SELECT * FROM agent_approval_reviews
-		WHERE id = $1
-	`, qry.ReviewID)
+		WHERE id = $1 AND tenant_id = $2
+	`, qry.ReviewID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -800,12 +805,16 @@ func (h *GetSpawnTreeQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		"correlation_id", correlationID,
 	).Debug("executing get spawn tree query")
 
+	if qry.TenantID == "" {
+		return &SpawnTreeResult{Nodes: []SpawnTreeNodeReadModel{}, Total: 0}, nil
+	}
+
 	var out []SpawnTreeNodeReadModel
 	err := h.db.SelectContext(ctx, &out, `
 		SELECT * FROM agent_spawn_trees
-		WHERE tree_id = $1::uuid
+		WHERE tree_id = $1::uuid AND tenant_id = $2
 		ORDER BY depth ASC, started_at ASC
-	`, qry.TreeID)
+	`, qry.TreeID, qry.TenantID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get spawn tree: %w", err)
 	}
@@ -836,9 +845,13 @@ func (h *ListSpawnNodesQueryHandler) Handle(ctx context.Context, q query.Query) 
 		"correlation_id", correlationID,
 	).Debug("executing list spawn nodes query")
 
-	queryStr := `SELECT * FROM agent_spawn_trees WHERE tree_id = $1::uuid`
-	args := []interface{}{qry.SessionID}
-	argIndex := 2
+	if qry.TenantID == "" {
+		return &SpawnTreeResult{Nodes: []SpawnTreeNodeReadModel{}, Total: 0}, nil
+	}
+
+	queryStr := `SELECT * FROM agent_spawn_trees WHERE tree_id = $1::uuid AND tenant_id = $2`
+	args := []interface{}{qry.SessionID, qry.TenantID}
+	argIndex := 3
 
 	queryStr += " ORDER BY depth ASC, started_at ASC"
 
@@ -858,12 +871,11 @@ func (h *ListSpawnNodesQueryHandler) Handle(ctx context.Context, q query.Query) 
 		return nil, fmt.Errorf("failed to list spawn nodes: %w", err)
 	}
 
-	// Get total count
 	var total int
 	_ = h.db.GetContext(ctx, &total, `
 		SELECT COUNT(*) FROM agent_spawn_trees
-		WHERE tree_id = $1::uuid
-	`, qry.SessionID)
+		WHERE tree_id = $1::uuid AND tenant_id = $2
+	`, qry.SessionID, qry.TenantID)
 
 	return &SpawnTreeResult{Nodes: out, Total: total}, nil
 }

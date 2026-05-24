@@ -326,8 +326,12 @@ func (h *GetDatasetByIDQueryHandler) Handle(ctx context.Context, q query.Query) 
 		"correlation_id", correlationID,
 	).Debug("executing get dataset by id query")
 
+	if qry.TenantID == "" {
+		return nil, nil
+	}
+
 	var out DatasetReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT * FROM datasets WHERE id = $1`, qry.ID)
+	err := h.db.GetContext(ctx, &out, `SELECT * FROM datasets WHERE id = $1 AND tenant_id = $2`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -366,15 +370,13 @@ func (h *ListDatasetsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		"correlation_id", correlationID,
 	).Debug("executing list datasets query")
 
-	queryStr := `SELECT * FROM datasets WHERE archived_at IS NULL`
-	args := []interface{}{}
-	argIndex := 1
-
-	if qry.TenantID != "" {
-		queryStr += fmt.Sprintf(" AND tenant_id = $%d", argIndex)
-		args = append(args, qry.TenantID)
-		argIndex++
+	if qry.TenantID == "" {
+		return []DatasetReadModel{}, nil
 	}
+
+	queryStr := `SELECT * FROM datasets WHERE tenant_id = $1 AND archived_at IS NULL`
+	args := []interface{}{qry.TenantID}
+	argIndex := 2
 
 	queryStr += " ORDER BY created_at DESC"
 
@@ -428,9 +430,13 @@ func (h *ListDatasetItemsQueryHandler) Handle(ctx context.Context, q query.Query
 		"correlation_id", correlationID,
 	).Debug("executing list dataset items query")
 
-	queryStr := `SELECT * FROM dataset_items WHERE dataset_id = $1`
-	args := []interface{}{qry.DatasetID}
-	argIndex := 2
+	if qry.TenantID == "" {
+		return []DatasetItemReadModel{}, nil
+	}
+
+	queryStr := `SELECT * FROM dataset_items WHERE dataset_id = $1 AND tenant_id = $2`
+	args := []interface{}{qry.DatasetID, qry.TenantID}
+	argIndex := 3
 
 	if qry.Status != nil {
 		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
@@ -490,8 +496,12 @@ func (h *GetScoreConfigQueryHandler) Handle(ctx context.Context, q query.Query) 
 		"correlation_id", correlationID,
 	).Debug("executing get score config query")
 
+	if qry.TenantID == "" {
+		return nil, nil
+	}
+
 	var out ScoreConfigReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT * FROM score_configs WHERE id = $1`, qry.ID)
+	err := h.db.GetContext(ctx, &out, `SELECT * FROM score_configs WHERE id = $1 AND tenant_id = $2`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -530,15 +540,13 @@ func (h *ListScoreConfigsQueryHandler) Handle(ctx context.Context, q query.Query
 		"correlation_id", correlationID,
 	).Debug("executing list score configs query")
 
-	queryStr := `SELECT * FROM score_configs WHERE is_archived = false`
-	args := []interface{}{}
-	argIndex := 1
-
-	if qry.TenantID != "" {
-		queryStr += fmt.Sprintf(" AND tenant_id = $%d", argIndex)
-		args = append(args, qry.TenantID)
-		argIndex++
+	if qry.TenantID == "" {
+		return []ScoreConfigReadModel{}, nil
 	}
+
+	queryStr := `SELECT * FROM score_configs WHERE tenant_id = $1 AND is_archived = false`
+	args := []interface{}{qry.TenantID}
+	argIndex := 2
 
 	queryStr += " ORDER BY created_at DESC"
 
@@ -592,8 +600,12 @@ func (h *GetEvalRunQueryHandler) Handle(ctx context.Context, q query.Query) (int
 		"correlation_id", correlationID,
 	).Debug("executing get eval run query")
 
+	if qry.TenantID == "" {
+		return nil, nil
+	}
+
 	var out EvalRunReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT * FROM eval_runs WHERE id = $1`, qry.ID)
+	err := h.db.GetContext(ctx, &out, `SELECT * FROM eval_runs WHERE id = $1 AND tenant_id = $2`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -632,15 +644,14 @@ func (h *ListEvalRunsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		"correlation_id", correlationID,
 	).Debug("executing list eval runs query")
 
-	queryStr := `SELECT * FROM eval_runs WHERE 1=1`
-	args := []interface{}{}
-	argIndex := 1
-
-	if qry.TenantID != "" {
-		queryStr += fmt.Sprintf(" AND tenant_id = $%d", argIndex)
-		args = append(args, qry.TenantID)
-		argIndex++
+	if qry.TenantID == "" {
+		return []EvalRunReadModel{}, nil
 	}
+
+	queryStr := `SELECT * FROM eval_runs WHERE tenant_id = $1`
+	args := []interface{}{qry.TenantID}
+	argIndex := 2
+
 	if qry.DatasetID != nil {
 		queryStr += fmt.Sprintf(" AND dataset_id = $%d", argIndex)
 		args = append(args, *qry.DatasetID)
@@ -704,12 +715,16 @@ func (h *ListEvalRunItemsQueryHandler) Handle(ctx context.Context, q query.Query
 		"correlation_id", correlationID,
 	).Debug("executing list eval run items query")
 
+	if qry.TenantID == "" {
+		return []EvalRunItemReadModel{}, nil
+	}
+
 	queryStr := `SELECT eri.*, di.input, di.expected_output
 		FROM eval_run_items eri
 		JOIN dataset_items di ON di.id = eri.dataset_item_id
-		WHERE eri.eval_run_id = $1`
-	args := []interface{}{qry.EvalRunID}
-	argIndex := 2
+		WHERE eri.eval_run_id = $1 AND eri.tenant_id = $2`
+	args := []interface{}{qry.EvalRunID, qry.TenantID}
+	argIndex := 3
 
 	if qry.Status != nil {
 		queryStr += fmt.Sprintf(" AND eri.status = $%d", argIndex)

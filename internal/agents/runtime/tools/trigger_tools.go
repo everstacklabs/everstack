@@ -283,15 +283,15 @@ func (h *TriggerDeleteHandler) Execute(ctx context.Context, args map[string]inte
 	}
 
 	// Ownership check: verify the trigger belongs to this agent + tenant
-	existing, err := h.Store.GetTrigger(ctx, triggerID)
+	existing, err := h.Store.GetTrigger(ctx, triggerID, h.TenantID)
 	if err != nil {
 		return "", fmt.Errorf("trigger not found: %w", err)
 	}
-	if existing.AgentID != h.AgentID || existing.TenantID != h.TenantID {
+	if existing.AgentID != h.AgentID {
 		return "", fmt.Errorf("trigger %s does not belong to this agent", triggerID)
 	}
 
-	if err := h.Store.DeleteTrigger(ctx, triggerID); err != nil {
+	if err := h.Store.DeleteTrigger(ctx, triggerID, h.TenantID); err != nil {
 		return "", fmt.Errorf("failed to delete trigger: %w", err)
 	}
 

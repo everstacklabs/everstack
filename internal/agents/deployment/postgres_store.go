@@ -52,25 +52,25 @@ func (s *PostgresStore) CreateDeployment(ctx context.Context, d *Deployment) err
 	).Scan(&d.ID, &d.CreatedAt, &d.UpdatedAt)
 }
 
-func (s *PostgresStore) GetDeployment(ctx context.Context, id string) (*Deployment, error) {
+func (s *PostgresStore) GetDeployment(ctx context.Context, id, tenantID string) (*Deployment, error) {
 	var d Deployment
-	q := `SELECT * FROM agent_deployments WHERE id = $1`
-	if err := s.db.GetContext(ctx, &d, q, id); err != nil {
+	q := `SELECT * FROM agent_deployments WHERE id = $1 AND tenant_id = $2`
+	if err := s.db.GetContext(ctx, &d, q, id, tenantID); err != nil {
 		return nil, fmt.Errorf("get deployment: %w", err)
 	}
 	return &d, nil
 }
 
-func (s *PostgresStore) GetActiveDeployment(ctx context.Context, agentID string, version *int) (*Deployment, error) {
+func (s *PostgresStore) GetActiveDeployment(ctx context.Context, agentID, tenantID string, version *int) (*Deployment, error) {
 	var d Deployment
 	if version != nil {
-		q := `SELECT * FROM agent_deployments WHERE agent_id = $1 AND version = $2`
-		if err := s.db.GetContext(ctx, &d, q, agentID, *version); err != nil {
+		q := `SELECT * FROM agent_deployments WHERE agent_id = $1 AND tenant_id = $2 AND version = $3`
+		if err := s.db.GetContext(ctx, &d, q, agentID, tenantID, *version); err != nil {
 			return nil, fmt.Errorf("get deployment by version: %w", err)
 		}
 	} else {
-		q := `SELECT * FROM agent_deployments WHERE agent_id = $1 AND status = 'active' ORDER BY version DESC LIMIT 1`
-		if err := s.db.GetContext(ctx, &d, q, agentID); err != nil {
+		q := `SELECT * FROM agent_deployments WHERE agent_id = $1 AND tenant_id = $2 AND status = 'active' ORDER BY version DESC LIMIT 1`
+		if err := s.db.GetContext(ctx, &d, q, agentID, tenantID); err != nil {
 			return nil, fmt.Errorf("get active deployment: %w", err)
 		}
 	}
@@ -82,9 +82,13 @@ func (s *PostgresStore) ListDeployments(ctx context.Context, agentID, tenantID s
 		limit = 50
 	}
 
-	args := []interface{}{}
-	where := "WHERE 1=1"
-	argIdx := 1
+	if tenantID == "" {
+		return nil, 0, fmt.Errorf("tenantID is required")
+	}
+
+	args := []interface{}{tenantID}
+	where := "WHERE tenant_id = $1"
+	argIdx := 2
 
 	if agentID != "" {
 		where += fmt.Sprintf(" AND agent_id = $%d", argIdx)
@@ -119,12 +123,12 @@ func (s *PostgresStore) UpdateDeployment(ctx context.Context, d *Deployment) err
 			session_timeout_seconds = $6,
 			track_sessions = $7,
 			updated_at = NOW()
-		WHERE id = $1
+		WHERE id = $1 AND tenant_id = $8
 		RETURNING updated_at`
 	return s.db.QueryRowxContext(ctx, q,
 		d.ID, d.Status, d.RateLimitRPM,
 		d.MaxConcurrentSessions, d.MaxTurnsPerSession, d.SessionTimeoutSeconds,
-		d.TrackSessions,
+		d.TrackSessions, d.TenantID,
 	).Scan(&d.UpdatedAt)
 }
 

@@ -529,7 +529,7 @@ func (m *SessionManager) SubscribeToSession(sessionID string, bufSize int) (<-ch
 }
 
 // SteerSession injects a message into a running session.
-func (m *SessionManager) SteerSession(sessionID string, msg SteerMessage) error {
+func (m *SessionManager) SteerSession(sessionID, tenantID string, msg SteerMessage) error {
 	m.mu.RLock()
 	runner, ok := m.runners[sessionID]
 	isRunning := ok && runner.IsRunning()
@@ -545,13 +545,13 @@ func (m *SessionManager) SteerSession(sessionID string, msg SteerMessage) error 
 
 	// Session is idle (between turns). Persist to DB so it survives
 	// both hibernation and process crashes.
-	return m.queueSteerToDB(sessionID, msg)
+	return m.queueSteerToDB(sessionID, tenantID, msg)
 }
 
 // DrainPendingSteers returns and clears any queued steer messages for the
 // given session. Steers are persisted in the DB (pending_steers JSONB column)
 // so they survive hibernation and process crashes.
-func (m *SessionManager) DrainPendingSteers(sessionID string) []SteerMessage {
+func (m *SessionManager) DrainPendingSteers(sessionID, tenantID string) []SteerMessage {
 	if m.db == nil {
 		return nil
 	}
@@ -561,11 +561,11 @@ func (m *SessionManager) DrainPendingSteers(sessionID string) []SteerMessage {
 	var steersJSON []byte
 	err := m.db.QueryRowContext(ctx, `
 		WITH old AS (
-			SELECT pending_steers FROM agent_sessions WHERE id = $1
+			SELECT pending_steers FROM agent_sessions WHERE id = $1 AND tenant_id = $2
 		)
-		UPDATE agent_sessions SET pending_steers = '[]' WHERE id = $1
+		UPDATE agent_sessions SET pending_steers = '[]' WHERE id = $1 AND tenant_id = $2
 		RETURNING (SELECT pending_steers FROM old)`,
-		sessionID).Scan(&steersJSON)
+		sessionID, tenantID).Scan(&steersJSON)
 	if err != nil || len(steersJSON) == 0 {
 		return nil
 	}
@@ -584,7 +584,7 @@ func (m *SessionManager) DrainPendingSteers(sessionID string) []SteerMessage {
 
 // queueSteerToDB persists a steer message to the pending_steers JSONB column.
 // Cap at 16 entries to prevent unbounded growth.
-func (m *SessionManager) queueSteerToDB(sessionID string, msg SteerMessage) error {
+func (m *SessionManager) queueSteerToDB(sessionID, tenantID string, msg SteerMessage) error {
 	if m.db == nil {
 		return fmt.Errorf("session %s: no database connection for steer persistence", sessionID)
 	}
@@ -601,8 +601,9 @@ func (m *SessionManager) queueSteerToDB(sessionID string, msg SteerMessage) erro
 		SET pending_steers = pending_steers || $1::jsonb,
 		    updated_at = NOW()
 		WHERE id = $2
+		  AND tenant_id = $3
 		  AND jsonb_array_length(COALESCE(pending_steers, '[]'::jsonb)) < 16`,
-		fmt.Sprintf("[%s]", steerJSON), sessionID)
+		fmt.Sprintf("[%s]", steerJSON), sessionID, tenantID)
 	if err != nil {
 		return fmt.Errorf("session %s: failed to persist steer: %w", sessionID, err)
 	}

@@ -564,7 +564,7 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 				defer waitCancel()
 				for {
 					var exists bool
-					_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_definitions WHERE id = $1)`, cmd.ID)
+					_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_definitions WHERE id = $1 AND tenant_id = $2)`, cmd.ID, tenantID)
 					if exists {
 						// Row exists in DB. Add a brief settle delay so the
 						// query bus handler (which reads from the same table)
@@ -1010,7 +1010,7 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 			if (lcStatus == "provisioning" || lcStatus == "created") && sandboxActuallyRunning && s.db != nil {
 				logger.WithFields("agent_id", rm.ID, "sandbox_id", rm.SandboxID.String).
 					Info("agents: recovering stuck lifecycle_status to idle (sandbox exists)")
-				s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1`, rm.ID)
+				s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, rm.ID, tenantID)
 			}
 			// Already provisioned — check if infra/identity changed and reprovision
 			s.maybeReprovisionAgent(ctx, rm, cmd)
@@ -1021,8 +1021,8 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 			logger.WithFields("agent_id", rm.ID, "sandbox_id", rm.SandboxID.String).
 				Warn("agents: sandbox referenced in DB no longer exists, re-provisioning")
 			if s.db != nil {
-				s.db.ExecContext(ctx, `UPDATE agent_definitions SET sandbox_id = NULL, lifecycle_status = 'created', updated_at = NOW() WHERE id = $1`, rm.ID)
-				s.db.ExecContext(ctx, `UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW() WHERE id = $1`, rm.SandboxID.String)
+				s.db.ExecContext(ctx, `UPDATE agent_definitions SET sandbox_id = NULL, lifecycle_status = 'created', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, rm.ID, tenantID)
+				s.db.ExecContext(ctx, `UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, rm.SandboxID.String, tenantID)
 			}
 			go func() {
 				time.Sleep(500 * time.Millisecond)
@@ -2268,7 +2268,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 			// Update lifecycle_status in DB (idle, not running — turn hasn't started yet)
 			if s.db != nil {
-				s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1`, agent.ID)
+				s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agent.ID, tenantID)
 			}
 		}
 		if s.sandboxMgr != nil {
@@ -2992,7 +2992,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	// Drain any steers that were queued while the session was idle (between
 	// turns). These are context updates from the UI that arrived after the
 	// previous turn completed.
-	if pendingSteers := s.sessionMgr.DrainPendingSteers(swt.Session.ID); len(pendingSteers) > 0 {
+	if pendingSteers := s.sessionMgr.DrainPendingSteers(swt.Session.ID, tenantID); len(pendingSteers) > 0 {
 		for _, ps := range pendingSteers {
 			role := gw.RoleSystem
 			if ps.Role == "user" {
@@ -3131,7 +3131,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	// For persistent agents, mark lifecycle_status = 'running' on turn start
 	if isPersistent && s.db != nil {
-		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1`, agent.ID)
+		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agent.ID, tenantID)
 	}
 
 	// Now launch the session goroutine with sinks already wired
@@ -3156,7 +3156,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	// setIdleOnTurnEnd transitions persistent agents back to idle after the turn.
 	setIdleOnTurnEnd := func() {
 		if isPersistent && s.db != nil {
-			s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1`, agent.ID)
+			s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agent.ID, tenantID)
 		}
 	}
 
@@ -3344,7 +3344,7 @@ func (s *Server) SteerSession(ctx context.Context, req *connect.Request[agentspb
 		Content: req.Msg.GetContent(),
 	}
 
-	if err := s.sessionMgr.SteerSession(req.Msg.GetSessionId(), msg); err != nil {
+	if err := s.sessionMgr.SteerSession(req.Msg.GetSessionId(), tenantID, msg); err != nil {
 		return connect.NewResponse(&agentspb.SteerSessionResponse{
 			Accepted: false,
 			Message:  err.Error(),

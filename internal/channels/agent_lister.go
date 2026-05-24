@@ -37,13 +37,16 @@ func NewDBAgentLister(db *sqlx.DB) *DBAgentLister {
 
 // ListAgents returns all enabled, non-hidden agents for a tenant.
 func (l *DBAgentLister) ListAgents(ctx context.Context, tenantID string) ([]agentrt.AgentCatalogEntry, error) {
+	if tenantID == "" {
+		return nil, nil
+	}
 	var rows []agentRow
 	err := l.db.SelectContext(ctx, &rows, `
 		SELECT id, name, description, model, tools, mention_alias
 		FROM agent_definitions
-		WHERE enabled = TRUE AND hidden = FALSE AND deleted_at IS NULL
+		WHERE tenant_id = $1 AND enabled = TRUE AND hidden = FALSE AND deleted_at IS NULL
 		ORDER BY name ASC
-	`)
+	`, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("list agents for dispatch: %w", err)
 	}
@@ -64,6 +67,6 @@ func (l *DBAgentLister) ListAgents(ctx context.Context, tenantID string) ([]agen
 // agentRowWithAlias returns the mention_alias for an agent row (used internally by dispatcher).
 func agentRowMentionAlias(ctx context.Context, db *sqlx.DB, tenantID, agentID string) string {
 	var alias sql.NullString
-	_ = db.GetContext(ctx, &alias, `SELECT mention_alias FROM agent_definitions WHERE id = $1`, agentID)
+	_ = db.GetContext(ctx, &alias, `SELECT mention_alias FROM agent_definitions WHERE id = $1 AND tenant_id = $2`, agentID, tenantID)
 	return alias.String
 }

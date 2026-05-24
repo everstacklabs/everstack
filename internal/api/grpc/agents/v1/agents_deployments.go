@@ -167,7 +167,12 @@ func (s *Server) GetDeployment(ctx context.Context, req *connect.Request[agentsp
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("deployments not configured"))
 	}
 
-	d, err := s.deploymentStore.GetDeployment(ctx, req.Msg.GetId())
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	d, err := s.deploymentStore.GetDeployment(ctx, req.Msg.GetId(), tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
@@ -184,7 +189,12 @@ func (s *Server) UpdateDeployment(ctx context.Context, req *connect.Request[agen
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("deployments not configured"))
 	}
 
-	d, err := s.deploymentStore.GetDeployment(ctx, req.Msg.GetId())
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+
+	d, err := s.deploymentStore.GetDeployment(ctx, req.Msg.GetId(), tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}

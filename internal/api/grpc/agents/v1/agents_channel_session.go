@@ -145,7 +145,7 @@ func (s *Server) SteerChannelSession(ctx context.Context, sessionID, tenantID, m
 	if runner != nil && runner.IsRunning() {
 		// Session is running — deliver steer in-band
 		msg := agentrt.SteerMessage{Role: "user", Content: message}
-		if err := s.sessionMgr.SteerSession(sessionID, msg); err != nil {
+		if err := s.sessionMgr.SteerSession(sessionID, tenantID, msg); err != nil {
 			return nil, fmt.Errorf("steer session: %w", err)
 		}
 		logger.WithFields("session_id", sessionID, "user", userName).
@@ -580,7 +580,7 @@ func (s *Server) buildChannelSessionLoop(
 	}
 
 	// Drain pending steers
-	if pendingSteers := s.sessionMgr.DrainPendingSteers(sessionID); len(pendingSteers) > 0 {
+	if pendingSteers := s.sessionMgr.DrainPendingSteers(sessionID, tenantID); len(pendingSteers) > 0 {
 		for _, ps := range pendingSteers {
 			role := gw.RoleSystem
 			if ps.Role == "user" {
@@ -673,7 +673,7 @@ func (s *Server) prepareAndLaunchChannelSession(
 	// For persistent agents, mark lifecycle_status = 'running' on turn start
 	isPersistent := agent.LifecycleMode == "persistent"
 	if isPersistent && s.db != nil {
-		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1`, agent.ID)
+		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agent.ID, result.loopInput.TenantID)
 	}
 
 	// Launch in goroutine so caller can attach sinks before events flow
@@ -685,8 +685,8 @@ func (s *Server) prepareAndLaunchChannelSession(
 		// Revert lifecycle_status to 'idle' when the turn completes
 		if isPersistent && s.db != nil {
 			s.db.ExecContext(context.Background(),
-				`UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND lifecycle_status = 'running'`,
-				agent.ID)
+				`UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND lifecycle_status = 'running' AND tenant_id = $2`,
+				agent.ID, result.loopInput.TenantID)
 		}
 	}()
 

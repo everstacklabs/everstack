@@ -6,12 +6,12 @@ import "context"
 type Store interface {
 	// CRUD
 	CreateTrigger(ctx context.Context, t *Trigger) error
-	GetTrigger(ctx context.Context, id string) (*Trigger, error)
+	GetTrigger(ctx context.Context, id, tenantID string) (*Trigger, error)
 	ListTriggers(ctx context.Context, agentID, tenantID string) ([]*Trigger, error)
 	UpdateTrigger(ctx context.Context, t *Trigger) error
-	DeleteTrigger(ctx context.Context, id string) error
+	DeleteTrigger(ctx context.Context, id, tenantID string) error
 
-	// Cron queries
+	// Cron queries — system-internal cross-tenant scan (RunWithBypass site for future RLS)
 	ListEnabledCronTriggers(ctx context.Context) ([]*Trigger, error)
 
 	// Webhook queries

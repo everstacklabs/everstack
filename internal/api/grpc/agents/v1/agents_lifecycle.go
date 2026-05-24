@@ -109,7 +109,7 @@ func (s *Server) ensurePrimarySession(ctx context.Context, tenantID, agentID, cu
 		defer waitCancel()
 		for {
 			var exists bool
-			_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id = $1)`, primarySessionID)
+			_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id = $1 AND tenant_id = $2)`, primarySessionID, tenantID)
 			if exists || waitCtx.Err() != nil {
 				break
 			}
@@ -129,8 +129,8 @@ func (s *Server) finalizeRecoveredPersistentAgent(ctx context.Context, tenantID,
 		if _, err := s.db.ExecContext(bgCtx, `
 			UPDATE agent_definitions
 			SET sandbox_id = $2, primary_session_id = $3, lifecycle_status = 'idle', updated_at = NOW()
-			WHERE id = $1
-		`, agentID, sandboxID, primarySessionID); err != nil {
+			WHERE id = $1 AND tenant_id = $4
+		`, agentID, sandboxID, primarySessionID, tenantID); err != nil {
 			logger.WithFields("agent_id", agentID, "sandbox_id", sandboxID, "error", err.Error()).
 				Warn("agents: failed to finalize recovered persistent agent")
 		}
@@ -139,8 +139,8 @@ func (s *Server) finalizeRecoveredPersistentAgent(ctx context.Context, tenantID,
 	if _, err := s.db.ExecContext(bgCtx, `
 		UPDATE agent_definitions
 		SET sandbox_id = $2, lifecycle_status = 'idle', updated_at = NOW()
-		WHERE id = $1
-	`, agentID, sandboxID); err != nil {
+		WHERE id = $1 AND tenant_id = $3
+	`, agentID, sandboxID, tenantID); err != nil {
 		logger.WithFields("agent_id", agentID, "sandbox_id", sandboxID, "error", err.Error()).
 			Warn("agents: failed to finalize recovered persistent agent without primary session")
 	}
@@ -233,7 +233,7 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 		dbCtx, dbCancel := context.WithTimeout(ctx, 10*time.Second)
 		defer dbCancel()
 		var direct agentsquery.AgentDefinitionReadModel
-		if dbErr := s.db.GetContext(dbCtx, &direct, `SELECT * FROM agent_definitions WHERE id = $1 AND deleted_at IS NULL`, req.Msg.GetAgentId()); dbErr == nil {
+		if dbErr := s.db.GetContext(dbCtx, &direct, `SELECT * FROM agent_definitions WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`, req.Msg.GetAgentId(), tenantID); dbErr == nil {
 			rm = &direct
 		}
 	}
@@ -256,8 +256,8 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 	// creation completes, overwriting "idle" back to "provisioning".
 	if s.db != nil {
 		if _, dbErr := s.db.ExecContext(ctx,
-			`UPDATE agent_definitions SET lifecycle_status = 'provisioning', updated_at = NOW() WHERE id = $1`,
-			rm.ID,
+			`UPDATE agent_definitions SET lifecycle_status = 'provisioning', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+			rm.ID, tenantID,
 		); dbErr != nil {
 			telemetry.RecordError(span, dbErr)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to set provisioning status: %w", dbErr))
@@ -293,7 +293,7 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 				defer waitCancel()
 				for {
 					var exists bool
-					_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id = $1)`, linkedPrimarySessionID)
+					_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id = $1 AND tenant_id = $2)`, linkedPrimarySessionID, tenantID)
 					if exists {
 						break
 					}
@@ -315,8 +315,8 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 				_, dbErr := s.db.ExecContext(ctx, `
 					UPDATE agent_definitions
 					SET lifecycle_status = 'idle', sandbox_id = $2, primary_session_id = $3, updated_at = NOW()
-					WHERE id = $1
-				`, rm.ID, inst.ID, linkedPrimarySessionID)
+					WHERE id = $1 AND tenant_id = $4
+				`, rm.ID, inst.ID, linkedPrimarySessionID, tenantID)
 				if dbErr != nil {
 					logger.WithFields("agent_id", rm.ID, "error", dbErr.Error()).
 						Warn("failed to update agent lifecycle_status after linking sandbox")
@@ -352,7 +352,7 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 			if s.agentSandboxStillProvisioning(context.Background(), rm.ID) {
 				targetStatus = "provisioning"
 			}
-			s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = $2, updated_at = NOW() WHERE id = $1`, rm.ID, targetStatus)
+			s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = $2, updated_at = NOW() WHERE id = $1 AND tenant_id = $3`, rm.ID, targetStatus, tenantID)
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -371,8 +371,8 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 		if s.db != nil {
 			s.db.ExecContext(context.Background(), `
 				UPDATE agent_definitions SET lifecycle_status = 'idle', sandbox_id = $2, updated_at = NOW()
-				WHERE id = $1
-			`, rm.ID, sandboxID)
+				WHERE id = $1 AND tenant_id = $3
+			`, rm.ID, sandboxID, tenantID)
 		}
 		agent := agentReadModelToProto(rm)
 		agent.LifecycleStatus = agentspb.AgentLifecycleStatus_AGENT_LIFECYCLE_STATUS_IDLE
@@ -389,7 +389,7 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 		defer waitCancel()
 		for {
 			var exists bool
-			_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id = $1)`, primarySessionID)
+			_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id = $1 AND tenant_id = $2)`, primarySessionID, tenantID)
 			if exists {
 				break
 			}
@@ -413,8 +413,8 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 		_, dbErr := s.db.ExecContext(context.Background(), `
 			UPDATE agent_definitions
 			SET lifecycle_status = 'idle', sandbox_id = $2, primary_session_id = $3, updated_at = NOW()
-			WHERE id = $1
-		`, rm.ID, sandboxID, primarySessionID)
+			WHERE id = $1 AND tenant_id = $4
+		`, rm.ID, sandboxID, primarySessionID, tenantID)
 		if dbErr != nil {
 			logger.WithFields("agent_id", rm.ID, "error", dbErr.Error()).
 				Warn("failed to update agent lifecycle_status after provisioning")
@@ -495,8 +495,8 @@ func (s *Server) SleepAgent(ctx context.Context, req *connect.Request[agentspb.S
 	if s.db != nil {
 		_, dbErr := s.db.ExecContext(ctx, `
 			UPDATE agent_definitions SET lifecycle_status = 'sleeping', updated_at = NOW()
-			WHERE id = $1
-		`, req.Msg.GetAgentId())
+			WHERE id = $1 AND tenant_id = $2
+		`, req.Msg.GetAgentId(), tenantID)
 		if dbErr != nil {
 			logger.WithFields("agent_id", req.Msg.GetAgentId(), "error", dbErr.Error()).
 				Warn("failed to update agent lifecycle_status to sleeping")
@@ -569,8 +569,8 @@ func (s *Server) WakeAgent(ctx context.Context, req *connect.Request[agentspb.Wa
 	if s.db != nil {
 		_, dbErr := s.db.ExecContext(ctx, `
 			UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW()
-			WHERE id = $1
-		`, req.Msg.GetAgentId())
+			WHERE id = $1 AND tenant_id = $2
+		`, req.Msg.GetAgentId(), tenantID)
 		if dbErr != nil {
 			logger.WithFields("agent_id", req.Msg.GetAgentId(), "error", dbErr.Error()).
 				Warn("failed to update agent lifecycle_status to idle")
@@ -985,10 +985,10 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 								"sandbox_status", string(inst.Status),
 							).Info("agents: persistent agent sandbox still provisioning, skipping reprovision")
 							if ag.LifecycleStatus != "provisioning" {
-								s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'provisioning', updated_at = NOW() WHERE id = $1`, agentID)
+								s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'provisioning', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agentID, ag.TenantID)
 							}
 							if !ag.SandboxID.Valid || ag.SandboxID.String == "" {
-								s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET sandbox_id = $2, updated_at = NOW() WHERE id = $1 AND (sandbox_id IS NULL OR sandbox_id = '')`, agentID, sandboxID)
+								s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET sandbox_id = $2, updated_at = NOW() WHERE id = $1 AND tenant_id = $3 AND (sandbox_id IS NULL OR sandbox_id = '')`, agentID, sandboxID, ag.TenantID)
 							}
 							return
 						}
@@ -1036,7 +1036,7 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 					s.finalizeRecoveredPersistentAgent(context.Background(), ag.TenantID, agentID, sandboxID, ag.PrimarySessionID.String)
 				}
 				if !ag.SandboxID.Valid || ag.SandboxID.String == "" {
-					s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET sandbox_id = $2, updated_at = NOW() WHERE id = $1 AND (sandbox_id IS NULL OR sandbox_id = '')`, agentID, sandboxID)
+					s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET sandbox_id = $2, updated_at = NOW() WHERE id = $1 AND tenant_id = $3 AND (sandbox_id IS NULL OR sandbox_id = '')`, agentID, sandboxID, ag.TenantID)
 				}
 				logger.WithFields("agent_id", agentID, "sandbox_id", sandboxID).
 					Debug("agents: persistent agent sandbox is healthy, skipping")
@@ -1110,7 +1110,7 @@ func (s *Server) isLinkedSandboxTerminal(ctx context.Context, linkedSessionID, t
 // place using JSON path manipulation — preserves every other config
 // field. Caller is responsible for downstream effects (publishing
 // lifecycle events, etc.).
-func (s *Server) clearAgentSandboxLink(ctx context.Context, agentID string) error {
+func (s *Server) clearAgentSandboxLink(ctx context.Context, agentID, tenantID string) error {
 	if s.db == nil {
 		return fmt.Errorf("clearAgentSandboxLink: db unavailable")
 	}
@@ -1124,8 +1124,8 @@ func (s *Server) clearAgentSandboxLink(ctx context.Context, agentID string) erro
 		SET config = (config::jsonb #- '{sandbox,linked_session_id}')::jsonb,
 		    sandbox_id = NULL,
 		    updated_at = NOW()
-		WHERE id = $1
-	`, agentID)
+		WHERE id = $1 AND tenant_id = $2
+	`, agentID, tenantID)
 	return err
 }
 
@@ -1145,9 +1145,9 @@ func (s *Server) tryR2Restore(ctx context.Context, linkedSessionID, agentID, ten
 	defer cancel()
 	err := s.db.GetContext(qCtx, &r,
 		`SELECT id FROM sandbox_instances
-		 WHERE session_id = $1 AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
+		 WHERE session_id = $1 AND tenant_id = $2 AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
 		 ORDER BY created_at DESC LIMIT 1`,
-		linkedSessionID)
+		linkedSessionID, tenantID)
 	if err != nil || r.ID == "" {
 		return nil
 	}
@@ -1175,8 +1175,8 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 	// update succeeds even if the provisioning context has timed out.
 	resetStatus := func(status string) {
 		if _, err := s.db.ExecContext(context.Background(),
-			`UPDATE agent_definitions SET lifecycle_status = $2, updated_at = NOW() WHERE id = $1`,
-			agentID, status); err != nil {
+			`UPDATE agent_definitions SET lifecycle_status = $2, updated_at = NOW() WHERE id = $1 AND tenant_id = $3`,
+			agentID, status, tenantID); err != nil {
 			logger.WithFields("agent_id", agentID, "target_status", status, "error", err.Error()).
 				Error("agents: failed to reset lifecycle_status after reprovision failure")
 		}
@@ -1195,8 +1195,8 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 	// Set lifecycle_status to 'provisioning'
 	if _, err := s.db.ExecContext(ctx, `
 		UPDATE agent_definitions SET lifecycle_status = 'provisioning', updated_at = NOW()
-		WHERE id = $1
-	`, agentID); err != nil {
+		WHERE id = $1 AND tenant_id = $2
+	`, agentID, tenantID); err != nil {
 		logger.WithFields("agent_id", agentID, "error", err.Error()).
 			Error("agents: failed to set provisioning status during auto-reprovision")
 		return
@@ -1243,7 +1243,7 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 				"agent_id", agentID,
 				"linked_session_id", linkedSessionID,
 			).Warn("agents: linked sandbox is in terminal state; clearing link and provisioning fresh")
-			if err := s.clearAgentSandboxLink(ctx, agentID); err != nil {
+			if err := s.clearAgentSandboxLink(ctx, agentID, tenantID); err != nil {
 				logger.WithFields("agent_id", agentID, "error", err.Error()).
 					Error("agents: failed to clear stale sandbox link")
 				// Don't abort — fall through to fresh provisioning. The
@@ -1279,7 +1279,7 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 					"error", linkErr.Error(),
 				).Error("agents: linked sandbox recovery pending — reconciler will retry; user state preserved")
 				s.db.ExecContext(context.Background(),
-					`UPDATE agent_definitions SET updated_at = NOW() WHERE id = $1`, agentID)
+					`UPDATE agent_definitions SET updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agentID, tenantID)
 				s.publishLifecycle(agentrt.LifecycleEvent{
 					AgentID:   agentID,
 					TenantID:  tenantID,
@@ -1296,14 +1296,14 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 			s.db.ExecContext(bgCtx, `
 				UPDATE agent_definitions
 				SET sandbox_id = $2, primary_session_id = $3, lifecycle_status = 'idle', updated_at = NOW()
-				WHERE id = $1
-			`, agentID, inst.ID, primarySessionID)
+				WHERE id = $1 AND tenant_id = $4
+			`, agentID, inst.ID, primarySessionID, tenantID)
 		} else {
 			s.db.ExecContext(bgCtx, `
 				UPDATE agent_definitions
 				SET sandbox_id = $2, lifecycle_status = 'idle', updated_at = NOW()
-				WHERE id = $1
-			`, agentID, inst.ID)
+				WHERE id = $1 AND tenant_id = $3
+			`, agentID, inst.ID, tenantID)
 		}
 		logger.WithFields("agent_id", agentID, "linked_session_id", linkedSessionID, "sandbox_id", inst.ID).
 			Info("agents: re-linked persistent agent to existing sandbox")
@@ -1343,8 +1343,8 @@ freshProvision:
 	// Mark old sandbox_instances rows as terminated so they don't pile up.
 	s.db.ExecContext(context.Background(), `
 		UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW()
-		WHERE agent_id = $1 AND lifecycle_state NOT IN ('terminated')
-	`, agentID)
+		WHERE agent_id = $1 AND tenant_id = $2 AND lifecycle_state NOT IN ('terminated')
+	`, agentID, tenantID)
 	// Brief wait for the backend to fully release resources
 	time.Sleep(2 * time.Second)
 
@@ -1416,7 +1416,7 @@ freshProvision:
 				defer waitCancel()
 				for {
 					var exists bool
-					_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id = $1)`, primarySessionID)
+					_ = s.db.GetContext(waitCtx, &exists, `SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id = $1 AND tenant_id = $2)`, primarySessionID, tenantID)
 					if exists || waitCtx.Err() != nil {
 						break
 					}
@@ -1437,14 +1437,14 @@ freshProvision:
 		s.db.ExecContext(bgCtx, `
 			UPDATE agent_definitions
 			SET sandbox_id = $2, primary_session_id = $3, lifecycle_status = 'idle', updated_at = NOW()
-			WHERE id = $1
-		`, agentID, newSandboxID, primarySessionID)
+			WHERE id = $1 AND tenant_id = $4
+		`, agentID, newSandboxID, primarySessionID, tenantID)
 	} else {
 		s.db.ExecContext(bgCtx, `
 			UPDATE agent_definitions
 			SET sandbox_id = $2, lifecycle_status = 'idle', updated_at = NOW()
-			WHERE id = $1
-		`, agentID, newSandboxID)
+			WHERE id = $1 AND tenant_id = $3
+		`, agentID, newSandboxID, tenantID)
 	}
 
 	logger.WithFields(
@@ -1666,8 +1666,8 @@ func (s *Server) maybeReprovisionAgent(ctx context.Context, rm *agentsquery.Agen
 		if s.db != nil {
 			_, err := s.db.ExecContext(ctx, `
 				UPDATE agent_definitions SET lifecycle_status = 'provisioning', updated_at = NOW()
-				WHERE id = $1
-			`, rm.ID)
+				WHERE id = $1 AND tenant_id = $2
+			`, rm.ID, rm.TenantID)
 			if err != nil {
 				logger.WithFields("agent_id", rm.ID, "error", err.Error()).
 					Warn("failed to set lifecycle_status to provisioning for reprovision")
@@ -1681,7 +1681,7 @@ func (s *Server) maybeReprovisionAgent(ctx context.Context, rm *agentsquery.Agen
 				Error("failed to terminate old sandbox during reprovision")
 			// Revert lifecycle_status to idle since reprovision failed
 			if s.db != nil {
-				s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1`, rm.ID)
+				s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, rm.ID, rm.TenantID)
 			}
 			return
 		}
@@ -1692,7 +1692,7 @@ func (s *Server) maybeReprovisionAgent(ctx context.Context, rm *agentsquery.Agen
 			logger.WithFields("agent_id", rm.ID).
 				Error("failed to reload agent after update for reprovision")
 			if s.db != nil {
-				s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1`, rm.ID)
+				s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, rm.ID, rm.TenantID)
 			}
 			return
 		}
@@ -1704,7 +1704,7 @@ func (s *Server) maybeReprovisionAgent(ctx context.Context, rm *agentsquery.Agen
 			logger.WithFields("agent_id", rm.ID, "error", err.Error()).
 				Error("failed to provision new sandbox during reprovision")
 			if s.db != nil {
-				s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', sandbox_id = NULL, updated_at = NOW() WHERE id = $1`, rm.ID)
+				s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET lifecycle_status = 'idle', sandbox_id = NULL, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, rm.ID, rm.TenantID)
 			}
 			return
 		}
@@ -1713,8 +1713,8 @@ func (s *Server) maybeReprovisionAgent(ctx context.Context, rm *agentsquery.Agen
 		if s.db != nil {
 			_, err := s.db.ExecContext(context.Background(), `
 				UPDATE agent_definitions SET sandbox_id = $2, lifecycle_status = 'idle', updated_at = NOW()
-				WHERE id = $1
-			`, rm.ID, newSandboxID)
+				WHERE id = $1 AND tenant_id = $3
+			`, rm.ID, newSandboxID, rm.TenantID)
 			if err != nil {
 				logger.WithFields("agent_id", rm.ID, "error", err.Error()).
 					Warn("failed to update sandbox_id after reprovision")

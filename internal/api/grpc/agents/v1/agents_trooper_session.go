@@ -353,8 +353,8 @@ func (s *Server) handleSteerTrooperSessionStream(w http.ResponseWriter, r *http.
 	setIdleOnTurnEnd := func() {
 		if s.db != nil && trooperID != "" {
 			s.db.ExecContext(context.Background(),
-				`UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND lifecycle_status = 'running'`,
-				trooperID)
+				`UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND lifecycle_status = 'running' AND tenant_id = $2`,
+				trooperID, tenantID)
 		}
 	}
 
@@ -496,8 +496,8 @@ func (s *Server) runTrooperTurnInternal(
 	setIdleOnTurnEnd := func() {
 		if s.db != nil && trooperID != "" {
 			s.db.ExecContext(context.Background(),
-				`UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND lifecycle_status = 'running'`,
-				trooperID)
+				`UPDATE agent_definitions SET lifecycle_status = 'idle', updated_at = NOW() WHERE id = $1 AND lifecycle_status = 'running' AND tenant_id = $2`,
+				trooperID, tenantID)
 		}
 	}
 
@@ -954,7 +954,7 @@ func (s *Server) buildTrooperLoopInput(
 	}
 
 	// Drain pending steers
-	if pendingSteers := s.sessionMgr.DrainPendingSteers(sessionID); len(pendingSteers) > 0 {
+	if pendingSteers := s.sessionMgr.DrainPendingSteers(sessionID, tenantID); len(pendingSteers) > 0 {
 		for _, ps := range pendingSteers {
 			role := gw.RoleSystem
 			if ps.Role == "user" {

@@ -147,6 +147,10 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 		qry.QLimit = maxLimit
 	}
 
+	if qry.TenantID == "" {
+		return &SandboxInstancesResult{Instances: []SandboxInstanceReadModel{}, Total: 0}, nil
+	}
+
 	queryStr := `SELECT
 		id,
 		session_id,
@@ -176,15 +180,9 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 		agent_id,
 		short_code
 	FROM sandbox_instances
-	WHERE 1=1`
-	args := []interface{}{}
-	argIndex := 1
-
-	if qry.TenantID != "" {
-		queryStr += fmt.Sprintf(" AND tenant_id = $%d", argIndex)
-		args = append(args, qry.TenantID)
-		argIndex++
-	}
+	WHERE tenant_id = $1`
+	args := []interface{}{qry.TenantID}
+	argIndex := 2
 
 	if qry.Status != nil {
 		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
@@ -210,15 +208,9 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 		return nil, fmt.Errorf("failed to list sandbox instances: %w", err)
 	}
 
-	// Get total count
-	countQuery := `SELECT COUNT(*) FROM sandbox_instances WHERE 1=1`
-	countArgs := []interface{}{}
-	countArgIndex := 1
-	if qry.TenantID != "" {
-		countQuery += fmt.Sprintf(" AND tenant_id = $%d", countArgIndex)
-		countArgs = append(countArgs, qry.TenantID)
-		countArgIndex++
-	}
+	countQuery := `SELECT COUNT(*) FROM sandbox_instances WHERE tenant_id = $1`
+	countArgs := []interface{}{qry.TenantID}
+	countArgIndex := 2
 	if qry.Status != nil {
 		countQuery += fmt.Sprintf(" AND status = $%d", countArgIndex)
 		countArgs = append(countArgs, *qry.Status)
@@ -258,10 +250,14 @@ func (h *ListSandboxExecutionsQueryHandler) Handle(ctx context.Context, q query.
 		"correlation_id", correlationID,
 	).Debug("executing list sandbox executions query")
 
+	if qry.TenantID == "" {
+		return &SandboxExecutionsResult{Executions: []SandboxExecutionReadModel{}, Total: 0}, nil
+	}
+
 	queryStr := `SELECT se.* FROM sandbox_executions se
-		WHERE se.sandbox_id = $1`
-	args := []interface{}{qry.SandboxID}
-	argIndex := 2
+		WHERE se.sandbox_id = $1 AND se.tenant_id = $2`
+	args := []interface{}{qry.SandboxID, qry.TenantID}
+	argIndex := 3
 
 	queryStr += " ORDER BY se.created_at DESC"
 
@@ -281,12 +277,11 @@ func (h *ListSandboxExecutionsQueryHandler) Handle(ctx context.Context, q query.
 		return nil, fmt.Errorf("failed to list sandbox executions: %w", err)
 	}
 
-	// Get total count
 	var total int
 	_ = h.db.GetContext(ctx, &total, `
 		SELECT COUNT(*) FROM sandbox_executions
-		WHERE sandbox_id = $1
-	`, qry.SandboxID)
+		WHERE sandbox_id = $1 AND tenant_id = $2
+	`, qry.SandboxID, qry.TenantID)
 
 	return &SandboxExecutionsResult{Executions: out, Total: total}, nil
 }
@@ -355,10 +350,14 @@ func (h *ListSandboxEventsQueryHandler) Handle(ctx context.Context, q query.Quer
 		"correlation_id", correlationID,
 	).Debug("executing list sandbox events query")
 
+	if qry.TenantID == "" {
+		return &SandboxEventsResult{Events: []SandboxEventReadModel{}, Total: 0}, nil
+	}
+
 	queryStr := `SELECT se.* FROM sandbox_events se
-		WHERE se.sandbox_id = $1`
-	args := []interface{}{qry.SandboxID}
-	argIndex := 2
+		WHERE se.sandbox_id = $1 AND se.tenant_id = $2`
+	args := []interface{}{qry.SandboxID, qry.TenantID}
+	argIndex := 3
 
 	if qry.EventType != nil {
 		queryStr += fmt.Sprintf(" AND se.event_type = $%d", argIndex)
@@ -384,12 +383,12 @@ func (h *ListSandboxEventsQueryHandler) Handle(ctx context.Context, q query.Quer
 		return nil, fmt.Errorf("failed to list sandbox events: %w", err)
 	}
 
-	// Get total count
 	countQuery := `SELECT COUNT(*) FROM sandbox_events se
-		WHERE se.sandbox_id = $1`
-	countArgs := []interface{}{qry.SandboxID}
+		WHERE se.sandbox_id = $1 AND se.tenant_id = $2`
+	countArgs := []interface{}{qry.SandboxID, qry.TenantID}
+	countArgIndex := 3
 	if qry.EventType != nil {
-		countQuery += " AND se.event_type = $2"
+		countQuery += fmt.Sprintf(" AND se.event_type = $%d", countArgIndex)
 		countArgs = append(countArgs, *qry.EventType)
 	}
 	var total int

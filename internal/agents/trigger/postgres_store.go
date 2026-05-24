@@ -48,10 +48,10 @@ func (s *PostgresStore) CreateTrigger(ctx context.Context, t *Trigger) error {
 	).Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt)
 }
 
-func (s *PostgresStore) GetTrigger(ctx context.Context, id string) (*Trigger, error) {
+func (s *PostgresStore) GetTrigger(ctx context.Context, id, tenantID string) (*Trigger, error) {
 	var t Trigger
-	q := `SELECT * FROM agent_triggers WHERE id = $1`
-	if err := s.db.GetContext(ctx, &t, q, id); err != nil {
+	q := `SELECT * FROM agent_triggers WHERE id = $1 AND tenant_id = $2`
+	if err := s.db.GetContext(ctx, &t, q, id, tenantID); err != nil {
 		return nil, fmt.Errorf("get trigger: %w", err)
 	}
 	return &t, nil
@@ -59,8 +59,8 @@ func (s *PostgresStore) GetTrigger(ctx context.Context, id string) (*Trigger, er
 
 func (s *PostgresStore) ListTriggers(ctx context.Context, agentID, tenantID string) ([]*Trigger, error) {
 	var triggers []*Trigger
-	q := `SELECT * FROM agent_triggers WHERE agent_id = $1 ORDER BY created_at DESC`
-	if err := s.db.SelectContext(ctx, &triggers, q, agentID); err != nil {
+	q := `SELECT * FROM agent_triggers WHERE agent_id = $1 AND tenant_id = $2 ORDER BY created_at DESC`
+	if err := s.db.SelectContext(ctx, &triggers, q, agentID, tenantID); err != nil {
 		return nil, fmt.Errorf("list triggers: %w", err)
 	}
 	return triggers, nil
@@ -83,7 +83,7 @@ func (s *PostgresStore) UpdateTrigger(ctx context.Context, t *Trigger) error {
 			timeout_seconds = $13,
 			max_concurrent = $14,
 			updated_at = NOW()
-		WHERE id = $1
+		WHERE id = $1 AND tenant_id = $15
 		RETURNING updated_at`
 	return s.db.QueryRowxContext(ctx, q,
 		t.ID, t.Name, t.Enabled,
@@ -91,12 +91,13 @@ func (s *PostgresStore) UpdateTrigger(ctx context.Context, t *Trigger) error {
 		t.WebhookPath,
 		t.EventSourceAgentID, t.EventType, t.EventFilter,
 		t.InputTemplate, t.MaxRetries, t.RetryDelaySeconds, t.TimeoutSeconds, t.MaxConcurrent,
+		t.TenantID,
 	).Scan(&t.UpdatedAt)
 }
 
-func (s *PostgresStore) DeleteTrigger(ctx context.Context, id string) error {
-	q := `DELETE FROM agent_triggers WHERE id = $1`
-	_, err := s.db.ExecContext(ctx, q, id)
+func (s *PostgresStore) DeleteTrigger(ctx context.Context, id, tenantID string) error {
+	q := `DELETE FROM agent_triggers WHERE id = $1 AND tenant_id = $2`
+	_, err := s.db.ExecContext(ctx, q, id, tenantID)
 	return err
 }
 

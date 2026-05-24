@@ -6,8 +6,8 @@ import "context"
 type Store interface {
 	// Deployments
 	CreateDeployment(ctx context.Context, d *Deployment) error
-	GetDeployment(ctx context.Context, id string) (*Deployment, error)
-	GetActiveDeployment(ctx context.Context, agentID string, version *int) (*Deployment, error)
+	GetDeployment(ctx context.Context, id, tenantID string) (*Deployment, error)
+	GetActiveDeployment(ctx context.Context, agentID, tenantID string, version *int) (*Deployment, error)
 	ListDeployments(ctx context.Context, agentID, tenantID string, limit, offset int) ([]*Deployment, int, error)
 	UpdateDeployment(ctx context.Context, d *Deployment) error
 
