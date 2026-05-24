@@ -119,6 +119,10 @@ func (h *AgentsCommandHandler) handleCreateAgent(ctx context.Context, cmd *Creat
 	maxToolCalls := cmd.MaxToolCallsPerTurn
 	mode := normalizeAgentMode(cmd.Mode)
 	taskPermissionMode := normalizeTaskPermissionMode(cmd.TaskPermissionMode)
+	lifecycleMode := strings.ToLower(strings.TrimSpace(cmd.LifecycleMode))
+	if lifecycleMode == "" {
+		lifecycleMode = "ephemeral"
+	}
 
 	configJSON, _ := json.Marshal(cmd.Config)
 	if cmd.Config == nil {
@@ -126,7 +130,7 @@ func (h *AgentsCommandHandler) handleCreateAgent(ctx context.Context, cmd *Creat
 	}
 
 	payload := map[string]interface{}{
-		"id":                      uuid.New().String(),
+		"id":                      cmd.ID,
 		"tenant_id":               tenantID,
 		"name":                    cmd.Name,
 		"description":             cmd.Description,
@@ -143,7 +147,7 @@ func (h *AgentsCommandHandler) handleCreateAgent(ctx context.Context, cmd *Creat
 		"color":                   cmd.Color,
 		"working_directory":       cmd.WorkingDirectory,
 		"mention_alias":           cmd.MentionAlias,
-		"lifecycle_mode":          cmd.LifecycleMode,
+		"lifecycle_mode":          lifecycleMode,
 		"lifecycle_status":        "created",
 		"icon":                    cmd.Icon,
 		"soul_md":                 cmd.SoulMD,

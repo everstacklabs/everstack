@@ -484,8 +484,11 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	if s.db != nil {
 		var exists bool
 		if checkErr := s.db.GetContext(ctx, &exists, `
-			SELECT EXISTS(SELECT 1 FROM agent_definitions WHERE name = $1 AND deleted_at IS NULL)
-		`, req.Msg.GetName()); checkErr == nil && exists {
+			SELECT EXISTS(
+				SELECT 1 FROM agent_definitions
+				WHERE tenant_id = $1 AND name = $2 AND deleted_at IS NULL
+			)
+		`, tenantID, req.Msg.GetName()); checkErr == nil && exists {
 			err := connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("agent with name %q already exists", req.Msg.GetName()))
 			return nil, err
 		}
