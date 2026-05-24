@@ -37,6 +37,13 @@ type vmState struct {
 	MemoryMB   int64                  `json:"memory_mb"`
 	Network    *NetworkConfig         `json:"network,omitempty"`
 	WorkDir    string                 `json:"work_dir"`
+	// ScopeName records the systemd transient-scope unit owning
+	// this VM's firecracker process, when CreateVM took the
+	// supervisor-mediated launch path. Empty for VMs created via
+	// the direct-exec fallback. Persisted so Destroy after a
+	// fcagent restart hits the right tear-down primitive — see
+	// launcher.go stopVMProcess.
+	ScopeName string `json:"scope_name,omitempty"`
 }
 
 func stateFilePath(workDir string) string {
@@ -62,6 +69,7 @@ func writeVMState(vm *MicroVM) error {
 		MemoryMB:   vm.MemoryMB,
 		Network:    vm.Network,
 		WorkDir:    vm.workDir,
+		ScopeName:  vm.ScopeName,
 	}
 	if vm.Process != nil {
 		s.PID = vm.Process.Pid
@@ -212,6 +220,7 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 			Vsock:      vsockClient,
 			Network:    s.Network,
 			workDir:    s.WorkDir,
+			ScopeName:  s.ScopeName,
 		}
 
 		// Re-claim the VM's /30 subnet in the allocator so a future

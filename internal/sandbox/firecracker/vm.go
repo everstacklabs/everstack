@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -50,6 +49,15 @@ type MicroVM struct {
 	// interface contract; Lifecycle is the source of truth for
 	// internal placement / health / cleanup decisions.
 	Lifecycle LifecycleState
+
+	// ScopeName is the systemd transient-scope unit owning this
+	// VM's firecracker process when the host-side supervisor was
+	// the launcher. Empty when CreateVM took the direct-exec
+	// fallback path (no FC_SUPERVISOR_SOCKET, or supervisor
+	// unreachable at launch time). Destroy branches on this:
+	// non-empty → systemctl-mediated stop via the supervisor;
+	// empty → Process.Kill on the child we own.
+	ScopeName string
 
 	workDir string
 }
@@ -140,43 +148,13 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		return nil, fmt.Errorf("failed to create rootfs overlay: %w", err)
 	}
 
-	// Start Firecracker process
-	cmd := exec.Command(cfg.BinaryPath,
-		"--api-sock", socketPath,
-		"--level", "Warning",
-	)
-	cmd.Dir = vmWorkDir
-
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("failed to start Firecracker: %w", err)
-	}
-
-	// killAndReap is the cleanup primitive every create-error path
-	// MUST call instead of bare Process.Kill(). Without the Wait()
-	// the kernel leaves a defunct entry in /proc, which the orphan
-	// reaper then re-discovers every sweep and tries to "kill"
-	// forever. cmd.Wait() is the only call that drops the zombie.
-	killAndReap := func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-	}
-
-	// Wait for socket to become available. 30s budget instead of the
-	// original 5s because on the OVH dev cluster (k3s on a single
-	// CCX33), firecracker startup is consistently overshooting 5s
-	// under load — every create errors at the socket-not-ready check
-	// and persistent troopers can't reprovision. The wait itself is
-	// cheap (50ms poll on a unix socket), so the higher ceiling
-	// only matters when the binary is actually slow.
-	if err := waitForSocket(socketPath, 30*time.Second); err != nil {
-		killAndReap()
-		return nil, fmt.Errorf("Firecracker socket not ready: %w", err)
-	}
-
-	apiClient := newVMAPIClient(socketPath)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
+	// Resolve vcpus/memoryMB BEFORE the launch — the supervisor
+	// path needs them as scope properties (MemoryMax / CPUQuota)
+	// so the kernel enforces the per-VM cap regardless of the
+	// fcagent pod's resource limits. The direct-exec path also
+	// uses these values later for the /machine-config API call;
+	// computing them once up front means both paths see the same
+	// numbers.
 	vcpus := cfg.VM.VCPUs
 	memoryMB := cfg.VM.MemoryMB
 	if instanceCfg.CPULimit > 0 {
@@ -194,6 +172,39 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	} else if vcpus > 1 && vcpus%2 != 0 {
 		vcpus++
 	}
+
+	// Launch firecracker via the dispatcher. Goes through the
+	// host-side supervisor when FC_SUPERVISOR_SOCKET is set and
+	// the supervisor is reachable; falls back to direct exec
+	// otherwise. See launcher.go for the decision tree.
+	launch, err := launchFirecracker(cfg, LaunchOptions{
+		SandboxID:  id,
+		BinaryPath: cfg.BinaryPath,
+		APISocket:  socketPath,
+		WorkDir:    vmWorkDir,
+		MemoryMB:   memoryMB,
+		VCPUs:      vcpus,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("launch firecracker: %w", err)
+	}
+	killAndReap := launch.killAndReap
+
+	// Wait for socket to become available. 30s budget instead of the
+	// original 5s because on the OVH dev cluster (k3s on a single
+	// CCX33), firecracker startup is consistently overshooting 5s
+	// under load — every create errors at the socket-not-ready check
+	// and persistent troopers can't reprovision. The wait itself is
+	// cheap (50ms poll on a unix socket), so the higher ceiling
+	// only matters when the binary is actually slow.
+	if err := waitForSocket(socketPath, 30*time.Second); err != nil {
+		killAndReap()
+		return nil, fmt.Errorf("Firecracker socket not ready: %w", err)
+	}
+
+	apiClient := newVMAPIClient(socketPath)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 
 	// Configure VM via Firecracker API
 	if err := apiClient.put(ctx, "/machine-config", map[string]interface{}{
@@ -331,7 +342,8 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	vm := &MicroVM{
 		ID:         id,
 		SocketPath: socketPath,
-		Process:    cmd.Process,
+		Process:    launch.Process,
+		ScopeName:  launch.ScopeName,
 		VsockPath:  vsockPath,
 		RootfsPath: rootfsPath,
 		Status:     sandbox.StatusRunning,
@@ -400,11 +412,11 @@ func (vm *MicroVM) Destroy(ctx context.Context) error {
 		"action_type": "InstanceHalt",
 	})
 
-	// Kill the process if still running
-	if vm.Process != nil {
-		_ = vm.Process.Kill()
-		_, _ = vm.Process.Wait()
-	}
+	// Tear down the firecracker process. Dispatches to the
+	// supervisor when this VM was launched through one (vm.ScopeName
+	// non-empty), otherwise falls back to direct Process.Kill on
+	// the child we own. See launcher.go for the matched pair.
+	stopVMProcess(ctx, vm)
 
 	// Clean up network
 	if vm.Network != nil {
