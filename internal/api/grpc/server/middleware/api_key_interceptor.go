@@ -162,11 +162,19 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 	orgID := ""
 	if valid {
 		if qr, ok := resp.(*query.Response); ok && qr.Data != nil {
-			if rm, ok := qr.Data.(apikeyq.APIKeyReadModel); ok && rm.OrgID != nil {
+			if rm, ok := qr.Data.(apikeyq.APIKeyReadModel); ok {
+				if rm.InstanceID != nil && *rm.InstanceID != "" {
+					orgID = *rm.InstanceID
+				} else if rm.OrgID != nil {
+					orgID = *rm.OrgID
+				}
+			}
+		} else if rm, ok := resp.(apikeyq.APIKeyReadModel); ok {
+			if rm.InstanceID != nil && *rm.InstanceID != "" {
+				orgID = *rm.InstanceID
+			} else if rm.OrgID != nil {
 				orgID = *rm.OrgID
 			}
-		} else if rm, ok := resp.(apikeyq.APIKeyReadModel); ok && rm.OrgID != nil {
-			orgID = *rm.OrgID
 		}
 	}
 
@@ -466,12 +474,20 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 
 	var tenantID string
 	if err := i.sessionDB.QueryRowContext(queryCtx,
-		`SELECT organization_id::text FROM everstack.organization_members
-		 WHERE user_id = $1
-		 ORDER BY joined_at ASC
+		`SELECT tc.instance_id::text
+		 FROM everstack.tenant_config tc
+		 JOIN everstack.organization_members om ON om.organization_id = tc.organization_id
+		 WHERE om.user_id = $1 AND tc.status = 'active'
 		 LIMIT 1`, userID,
-	).Scan(&tenantID); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.WithFields("error", err.Error(), "user_id", userID).Warn("apikey: org membership lookup failed")
+	).Scan(&tenantID); err != nil {
+		if err := i.sessionDB.QueryRowContext(queryCtx,
+			`SELECT organization_id::text FROM everstack.organization_members
+			 WHERE user_id = $1
+			 ORDER BY joined_at ASC
+			 LIMIT 1`, userID,
+		).Scan(&tenantID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			logger.WithFields("error", err.Error(), "user_id", userID).Warn("apikey: org membership lookup failed")
+		}
 	}
 
 	auth := sessionAuth{

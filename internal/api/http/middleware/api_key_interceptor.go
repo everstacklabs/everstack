@@ -263,8 +263,12 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
-			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok && rm.OrgID != nil {
-				resolvedOrgID = *rm.OrgID
+			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok {
+				if rm.InstanceID != nil && *rm.InstanceID != "" {
+					resolvedOrgID = *rm.InstanceID
+				} else if rm.OrgID != nil {
+					resolvedOrgID = *rm.OrgID
+				}
 			}
 			i.rememberCache(hash, true, resolvedOrgID)
 
@@ -496,15 +500,23 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 
 	var tenantID string
 	if err := i.sessionDB.QueryRowContext(queryCtx,
-		`SELECT organization_id::text FROM everstack.organization_members
-		 WHERE user_id = $1
-		 ORDER BY joined_at ASC
+		`SELECT tc.instance_id::text
+		 FROM everstack.tenant_config tc
+		 JOIN everstack.organization_members om ON om.organization_id = tc.organization_id
+		 WHERE om.user_id = $1 AND tc.status = 'active'
 		 LIMIT 1`, userID,
-	).Scan(&tenantID); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.WithFields(map[string]interface{}{
-			"error":   err.Error(),
-			"user_id": userID,
-		}).Warn("apikey: org membership lookup failed")
+	).Scan(&tenantID); err != nil {
+		if err := i.sessionDB.QueryRowContext(queryCtx,
+			`SELECT organization_id::text FROM everstack.organization_members
+			 WHERE user_id = $1
+			 ORDER BY joined_at ASC
+			 LIMIT 1`, userID,
+		).Scan(&tenantID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			logger.WithFields(map[string]interface{}{
+				"error":   err.Error(),
+				"user_id": userID,
+			}).Warn("apikey: org membership lookup failed")
+		}
 	}
 
 	auth := sessionAuth{

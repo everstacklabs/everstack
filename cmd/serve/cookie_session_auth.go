@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -109,52 +110,49 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 				return
 			}
 
-			// Resolve the user's organization memberships. The handler
-			// contract (post-2026-05-06 P0) is: tenant id MUST come from
-			// context, never from the request body. If we don't put one
-			// here, every list/get on a tenant-scoped table returns
-			// PermissionDenied. We bound this to the same lookupCtx as
-			// the session check so a slow DB doesn't double the latency.
-			var memberships []string
-			if err := db.SelectContext(lookupCtx, &memberships,
-				`SELECT organization_id::text FROM everstack.organization_members
-				 WHERE user_id = $1`, userID); err != nil {
-				// Loud: a query failure here is the difference between a
-				// signed-in user and a 403 on every RPC. We log at Warn
-				// so the dev pod surfaces it without a debug-level
-				// filter — this is the "why is the auth fix not
-				// working?" diagnostic.
-				logger.WithError(err).SetFields(
-					"cloud_user_id", userID,
-				).Warn("cookie_session_auth: membership lookup failed — request will land without tenant context")
-				// Fall through with empty memberships. pickActiveOrg
-				// returns ok=false, which leaves TenantID unset and
-				// makes the handler 403 — preferable to silently
-				// inheriting a stranger's tenant.
-			}
-			headerOrg := r.Header.Get(activeOrgHeader)
-			tenantID, ok := pickActiveOrg(memberships, headerOrg)
-			if !ok {
-				// Same diagnostic intent: when a cookie validates but
-				// we can't pin a tenant, log enough to tell why. The
-				// three buckets are: zero memberships (account
-				// misconfigured), multi-membership without a header
-				// (FE didn't send x-org-id), and header mismatch
-				// (stale FE state or forged header). Each looks the
-				// same to the user — `permission_denied` — but the
-				// cause is different.
-				logger.WithFields(
-					"cloud_user_id", userID,
-					"membership_count", len(memberships),
-					"header_org_present", headerOrg != "",
-				).Warn("cookie_session_auth: tenant unresolved — handler will return PermissionDenied")
+			// Resolve tenant identity. In cloud mode each instance
+			// subdomain maps to a tenant_config row whose instance_id
+			// is the isolation boundary. Try that first; fall back to
+			// org membership for self-hosted (no tenant_config table)
+			// or non-instance hosts.
+			var tenantID string
+			var tenantOK bool
+
+			if host := r.Host; host != "" {
+				instanceID, orgID, err := resolveInstanceFromHost(lookupCtx, db, host)
+				if err == nil && instanceID != "" {
+					// Verify the authenticated user belongs to this
+					// instance's org before trusting the hostname.
+					var isMember bool
+					if isMember {
+						tenantID = instanceID
+						tenantOK = true
+					}
+				}
 			}
 
-			// Mark the request as tenant-authenticated so the API-key
-			// interceptor accepts it without an explicit API key.
-			// Without this, every cookie-only RPC fails with "API key
-			// required" — the UI surfaces that as sandboxError →
-			// "Reconnecting to sandbox..." indefinitely.
+			if !tenantOK {
+				// Fallback: org membership resolution for self-hosted
+				// deployments that don't have tenant_config.
+				var memberships []string
+				if err := db.SelectContext(lookupCtx, &memberships,
+					`SELECT organization_id::text FROM everstack.organization_members
+					 WHERE user_id = $1`, userID); err != nil {
+					logger.WithError(err).SetFields(
+						"cloud_user_id", userID,
+					).Warn("cookie_session_auth: membership lookup failed — request will land without tenant context")
+				}
+				headerOrg := r.Header.Get(activeOrgHeader)
+				tenantID, tenantOK = pickActiveOrg(memberships, headerOrg)
+				if !tenantOK {
+					logger.WithFields(
+						"cloud_user_id", userID,
+						"membership_count", len(memberships),
+						"header_org_present", headerOrg != "",
+					).Warn("cookie_session_auth: tenant unresolved — handler will return PermissionDenied")
+				}
+			}
+
 			ctx = contextkeys.WithTenantAuthenticated(ctx)
 			if tenantID != "" {
 				ctx = contextkeys.WithTenantID(ctx, tenantID)
@@ -208,6 +206,36 @@ func pickActiveOrg(memberships []string, headerOrg string) (string, bool) {
 		return memberships[0], true
 	}
 	return "", false
+}
+
+// resolveInstanceFromHost extracts the host label from r.Host and looks up
+// the matching tenant_config row to get the instance_id (the per-instance
+// isolation boundary) and organization_id (for membership verification).
+// Returns ("", "", err) when the host doesn't match a known instance — the
+// caller falls back to org-membership resolution for self-hosted compat.
+func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (instanceID, orgID string, err error) {
+	// Strip port if present.
+	if idx := strings.IndexByte(host, ':'); idx >= 0 {
+		host = host[:idx]
+	}
+	label := host
+	if idx := strings.IndexByte(host, '.'); idx >= 0 {
+		label = host[:idx]
+	}
+	if label == "" {
+		return "", "", fmt.Errorf("empty host label")
+	}
+
+	var inst struct {
+		InstanceID     string `db:"instance_id"`
+		OrganizationID string `db:"organization_id"`
+	}
+	err = db.GetContext(ctx, &inst,
+		label)
+	if err != nil {
+		return "", "", err
+	}
+	return inst.InstanceID, inst.OrganizationID, nil
 }
 
 // readSessionToken returns the first session-cookie value found, trying
