@@ -131,7 +131,11 @@ func (bus *AgentMessageBus) SendMessage(ctx context.Context, msg PeerMessage, re
 		if err != nil {
 			return fmt.Errorf("failed to marshal message for Redis: %w", err)
 		}
+		// Scope channel by tenantID to prevent cross-tenant message leakage.
 		channel := fmt.Sprintf("agents:messages:%s", bus.instanceID)
+		if tenantID != "" {
+			channel = fmt.Sprintf("agents:messages:%s:%s", tenantID, bus.instanceID)
+		}
 		if err := bus.redisClient.Publish(ctx, channel, data).Err(); err != nil {
 			logger.WithFields("error", err.Error()).
 				Warn("agent_message_bus: failed to publish to Redis, message queued in DB")
@@ -261,13 +265,17 @@ type redisMessageEnvelope struct {
 
 // StartRedisSubscriber listens for cross-instance messages and delivers them
 // to local agent sessions. Call this once per SessionManager instance.
+// Uses a pattern subscription (agents:messages:*:{instanceID}) to receive
+// messages from all tenants routed to this instance.
 func (bus *AgentMessageBus) StartRedisSubscriber(ctx context.Context) {
 	if bus.redisClient == nil {
 		return
 	}
 
-	channel := fmt.Sprintf("agents:messages:%s", bus.instanceID)
-	sub := bus.redisClient.Subscribe(ctx, channel)
+	// Subscribe to a pattern that matches tenant-scoped channels for this instance.
+	// Pattern: agents:messages:*:{instanceID} catches agents:messages:{tenantID}:{instanceID}
+	pattern := fmt.Sprintf("agents:messages:*:%s", bus.instanceID)
+	sub := bus.redisClient.PSubscribe(ctx, pattern)
 
 	go func() {
 		defer sub.Close()

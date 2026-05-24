@@ -14,10 +14,10 @@ import (
 
 // VectorStore defines the interface for vector similarity search
 type VectorStore interface {
-	Store(ctx context.Context, key string, embedding []float32, metadata *CachedResponse) error
-	Search(ctx context.Context, query []float32, topK int, threshold float64) ([]SearchResult, error)
+	Store(ctx context.Context, key string, embedding []float32, metadata *CachedResponse, tenantID string) error
+	Search(ctx context.Context, query []float32, topK int, threshold float64, tenantID string) ([]SearchResult, error)
 	Delete(ctx context.Context, key string) error
-	Clear(ctx context.Context) error
+	Clear(ctx context.Context, tenantID string) error
 }
 
 // SearchResult represents a search result with similarity score
@@ -92,6 +92,7 @@ func (vs *RedisVectorStore) createIndex() error {
 		"PREFIX", "1", "cache:semantic:",
 		"SCHEMA",
 		"query", "TEXT",
+		"tenant_id", "TAG",
 		"embedding", "VECTOR", "HNSW", "6", "TYPE", "FLOAT32", "DIM", fmt.Sprintf("%d", vs.dimension), "DISTANCE_METRIC", "COSINE",
 		"model", "TEXT",
 		"created_at", "NUMERIC",
@@ -115,7 +116,7 @@ func (vs *RedisVectorStore) createIndex() error {
 }
 
 // Store stores an embedding with metadata in Redis
-func (vs *RedisVectorStore) Store(ctx context.Context, key string, embedding []float32, metadata *CachedResponse) error {
+func (vs *RedisVectorStore) Store(ctx context.Context, key string, embedding []float32, metadata *CachedResponse, tenantID string) error {
 	if len(embedding) != vs.dimension {
 		return fmt.Errorf("embedding dimension mismatch: expected %d, got %d", vs.dimension, len(embedding))
 	}
@@ -135,6 +136,7 @@ func (vs *RedisVectorStore) Store(ctx context.Context, key string, embedding []f
 
 	fields := map[string]interface{}{
 		"query":      "", // Will be set by caller if needed
+		"tenant_id":  tenantID,
 		"embedding":  embeddingBytes,
 		"response":   responseBytes,
 		"model":      metadata.Model,
@@ -150,7 +152,7 @@ func (vs *RedisVectorStore) Store(ctx context.Context, key string, embedding []f
 }
 
 // Search performs KNN vector similarity search
-func (vs *RedisVectorStore) Search(ctx context.Context, query []float32, topK int, threshold float64) ([]SearchResult, error) {
+func (vs *RedisVectorStore) Search(ctx context.Context, query []float32, topK int, threshold float64, tenantID string) ([]SearchResult, error) {
 	if len(query) != vs.dimension {
 		return nil, fmt.Errorf("query dimension mismatch: expected %d, got %d", vs.dimension, len(query))
 	}
@@ -163,15 +165,18 @@ func (vs *RedisVectorStore) Search(ctx context.Context, query []float32, topK in
 	embeddingBytes := float32SliceToBytes(query)
 
 	// FT.SEARCH semantic_cache_idx
-	//   "*=>[KNN 5 @embedding $query_vec AS score]"
+	//   "@tenant_id:{tenantID}=>[KNN 5 @embedding $query_vec AS score]"
 	//   PARAMS 2 query_vec <embedding_bytes>
 	//   SORTBY score
 	//   RETURN 5 query response model score created_at
 	//   LIMIT 0 <topK>
 
+	// Build the filter query — scope results to the requesting tenant.
+	filterQuery := fmt.Sprintf("@tenant_id:{%s}=>[KNN %d @embedding $query_vec AS score]", tenantID, topK)
+
 	cmd := []interface{}{
 		"FT.SEARCH", vs.indexName,
-		fmt.Sprintf("*=>[KNN %d @embedding $query_vec AS score]", topK),
+		filterQuery,
 		"PARAMS", "2", "query_vec", embeddingBytes,
 		"SORTBY", "score",
 		"RETURN", "5", "query", "response", "model", "score", "created_at",
@@ -307,10 +312,15 @@ func (vs *RedisVectorStore) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
-// Clear removes all vectors from the store
-func (vs *RedisVectorStore) Clear(ctx context.Context) error {
-	// Delete all keys with the cache:semantic: prefix
-	iter := vs.client.Client().Scan(ctx, 0, "cache:semantic:*", 0).Iterator()
+// Clear removes all vectors from the store for a given tenant.
+// If tenantID is empty, all cache entries are cleared.
+func (vs *RedisVectorStore) Clear(ctx context.Context, tenantID string) error {
+	// Scope the SCAN pattern to the tenant's key prefix.
+	pattern := "cache:semantic:*"
+	if tenantID != "" {
+		pattern = fmt.Sprintf("cache:semantic:%s:*", tenantID)
+	}
+	iter := vs.client.Client().Scan(ctx, 0, pattern, 0).Iterator()
 	for iter.Next(ctx) {
 		if err := vs.client.Client().Del(ctx, iter.Val()).Err(); err != nil {
 			logger.WithError(err).Warn("Failed to delete key during clear")

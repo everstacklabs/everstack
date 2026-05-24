@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -129,6 +130,11 @@ func (c *SemanticCacheV2) Get(ctx context.Context, query string) (*CachedRespons
 		return nil, false
 	}
 
+	// Extract tenantID from context — skip vector store cache when empty
+	// to prevent cross-tenant data leakage. Memory cache fallback is
+	// process-local so it's inherently single-tenant safe.
+	tenantID := contextkeys.GetTenantID(ctx)
+
 	// 1. Generate embedding using router (automatically resolves provider)
 	// Wrap in embedding span for proper trace hierarchy
 	embeddingCtx, embeddingSpan := c.tracingHooks.StartEmbeddingSpan(ctx, c.embedder.Model(), len(query))
@@ -154,11 +160,11 @@ func (c *SemanticCacheV2) Get(ctx context.Context, query string) (*CachedRespons
 	embeddingSpan.SetSuccess()
 	embeddingSpan.End()
 
-	// 2. Search in Redis vector store if available
+	// 2. Search in Redis vector store if available and tenantID is set
 	// Wrap in search span for proper trace hierarchy
-	if c.vectorStore != nil {
+	if c.vectorStore != nil && tenantID != "" {
 		searchCtx, searchSpan := c.tracingHooks.StartSearchSpan(ctx, "redis")
-		results, err := c.vectorStore.Search(searchCtx, embedding, 5, c.config.SimilarityThreshold)
+		results, err := c.vectorStore.Search(searchCtx, embedding, 5, c.config.SimilarityThreshold, tenantID)
 		if err != nil {
 			// Use SetWarning instead of SetError - cache failures are non-critical
 			// The request will continue with fallback to provider
@@ -213,6 +219,10 @@ func (c *SemanticCacheV2) Put(ctx context.Context, query string, response *Cache
 		return fmt.Errorf("query and response are required")
 	}
 
+	// Extract tenantID from context — skip vector store when empty
+	// to prevent unscoped cache entries from being created.
+	tenantID := contextkeys.GetTenantID(ctx)
+
 	// 1. Generate embedding using router
 	// Wrap in embedding span for proper trace hierarchy
 	embeddingCtx, embeddingSpan := c.tracingHooks.StartEmbeddingSpan(ctx, c.embedder.Model(), len(query))
@@ -233,10 +243,10 @@ func (c *SemanticCacheV2) Put(ctx context.Context, query string, response *Cache
 	embeddingSpan.SetSuccess()
 	embeddingSpan.End()
 
-	// 2. Store in Redis vector store if available
-	if c.vectorStore != nil {
-		key := fmt.Sprintf("cache:semantic:%s", hashQuery(query))
-		if err := c.vectorStore.Store(ctx, key, embedding, response); err != nil {
+	// 2. Store in Redis vector store if available and tenantID is set
+	if c.vectorStore != nil && tenantID != "" {
+		key := fmt.Sprintf("cache:semantic:%s:%s", tenantID, hashQuery(query))
+		if err := c.vectorStore.Store(ctx, key, embedding, response, tenantID); err != nil {
 			logger.WithError(err).Warn("Failed to store in Redis vector store")
 			c.errors.Add(1)
 		} else {
@@ -274,11 +284,13 @@ func (c *SemanticCacheV2) ResetStats() {
 	c.errors.Store(0)
 }
 
-// Clear removes all entries from the cache
+// Clear removes all entries from the cache for the tenant in context.
 func (c *SemanticCacheV2) Clear(ctx context.Context) error {
-	// Clear vector store
+	tenantID := contextkeys.GetTenantID(ctx)
+
+	// Clear vector store — scoped to tenant when tenantID is available
 	if c.vectorStore != nil {
-		if err := c.vectorStore.Clear(ctx); err != nil {
+		if err := c.vectorStore.Clear(ctx, tenantID); err != nil {
 			logger.WithError(err).Warn("Failed to clear vector store")
 		}
 	}

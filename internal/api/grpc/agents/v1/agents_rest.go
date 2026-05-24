@@ -1552,7 +1552,7 @@ func (s *Server) handleSubscribeAgentLifecycle(w http.ResponseWriter, r *http.Re
 	subCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	eventCh, err := s.lifecycleBus.Subscribe(subCtx, agentID)
+	eventCh, err := s.lifecycleBus.Subscribe(subCtx, agentID, tenantID)
 	if err != nil {
 		logger.WithFields("agent_id", agentID, "error", err.Error()).
 			Warn("subscribe_lifecycle: subscribe failed")

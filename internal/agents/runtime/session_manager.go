@@ -946,6 +946,7 @@ func (m *SessionManager) SubmitReview(ctx context.Context, reviewID, tenantID st
 	}
 
 	decision.TargetInstanceID = ownerInstance
+	decision.TenantID = tenantID
 	if err := m.bridge.Publish(ctx, decision); err != nil {
 		return fmt.Errorf("review %s: failed to publish to instance %s: %w", reviewID, ownerInstance, err)
 	}

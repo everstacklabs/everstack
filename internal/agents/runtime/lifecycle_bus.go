@@ -32,11 +32,13 @@ type LifecycleEvent struct {
 // Redis isn't configured) or fan out over Redis Pub/Sub.
 type LifecycleBus interface {
 	// Publish emits an event for evt.AgentID. Publishing to an agent
-	// with no subscribers is a successful no-op.
+	// with no subscribers is a successful no-op. The event's TenantID
+	// field is used to scope the pub/sub channel.
 	Publish(ctx context.Context, evt LifecycleEvent) error
 	// Subscribe returns a channel of events for the given agent. The
 	// returned channel is closed when ctx is cancelled or Close is called.
-	Subscribe(ctx context.Context, agentID string) (<-chan LifecycleEvent, error)
+	// tenantID scopes the subscription channel to prevent cross-tenant leakage.
+	Subscribe(ctx context.Context, agentID string, tenantID string) (<-chan LifecycleEvent, error)
 	// Close releases resources held by the bus.
 	Close() error
 }
@@ -54,7 +56,7 @@ type LocalLifecycleBus struct{}
 func NewLocalLifecycleBus() *LocalLifecycleBus { return &LocalLifecycleBus{} }
 
 func (LocalLifecycleBus) Publish(context.Context, LifecycleEvent) error { return nil }
-func (LocalLifecycleBus) Subscribe(_ context.Context, _ string) (<-chan LifecycleEvent, error) {
+func (LocalLifecycleBus) Subscribe(_ context.Context, _ string, _ string) (<-chan LifecycleEvent, error) {
 	return make(chan LifecycleEvent), nil
 }
 func (LocalLifecycleBus) Close() error { return nil }
@@ -85,19 +87,29 @@ func (b *RedisLifecycleBus) Publish(ctx context.Context, evt LifecycleEvent) err
 	if err != nil {
 		return fmt.Errorf("lifecycle_bus: marshal: %w", err)
 	}
-	return b.client.Publish(ctx, lifecycleChannelPrefix+evt.AgentID, payload).Err()
+	// Scope channel by tenantID to prevent cross-tenant event leakage.
+	channel := lifecycleChannelPrefix + evt.AgentID
+	if evt.TenantID != "" {
+		channel = lifecycleChannelPrefix + evt.TenantID + ":" + evt.AgentID
+	}
+	return b.client.Publish(ctx, channel, payload).Err()
 }
 
 // Subscribe opens a Redis subscription for the given agentID and returns
 // a channel of decoded events. The subscription is torn down when ctx is
 // cancelled. Each subscriber gets its own underlying PubSub so multiple
 // concurrent watchers don't share a connection.
-func (b *RedisLifecycleBus) Subscribe(ctx context.Context, agentID string) (<-chan LifecycleEvent, error) {
+// tenantID scopes the channel to prevent cross-tenant event leakage.
+func (b *RedisLifecycleBus) Subscribe(ctx context.Context, agentID string, tenantID string) (<-chan LifecycleEvent, error) {
 	if agentID == "" {
 		return nil, fmt.Errorf("lifecycle_bus: agentID required")
 	}
+	channel := lifecycleChannelPrefix + agentID
+	if tenantID != "" {
+		channel = lifecycleChannelPrefix + tenantID + ":" + agentID
+	}
 	subCtx, cancel := context.WithCancel(ctx)
-	pubsub := b.client.Subscribe(subCtx, lifecycleChannelPrefix+agentID)
+	pubsub := b.client.Subscribe(subCtx, channel)
 
 	if _, err := pubsub.Receive(subCtx); err != nil {
 		cancel()
