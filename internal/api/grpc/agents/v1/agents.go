@@ -4212,6 +4212,8 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 
 		billingCtx, billingCancel := context.WithTimeout(ctx, 2*time.Second)
 		billingCancel()
+
+		liveCost, liveSecs := s.sandboxMgr.LiveAccruedCost(ctx, tenantID)
 	}
 
 	return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{
