@@ -116,9 +116,60 @@ export type {
   SearchResult,
 } from "./types/index.js";
 
-// Agent / dataset / evaluation / observability proto types
+// Agent types (ergonomic)
+export type {
+  Agent,
+  AgentIdentityParams,
+  AgentMode,
+  AgentStreamEvent,
+  CreateAgentParams,
+  CreateSandboxParams,
+  CreateSandboxResult,
+  CreateSessionParams,
+  CreateTriggerParams,
+  DatabaseConfig,
+  DeployAgentParams,
+  ErrorEvent,
+  ExecutionPolicy,
+  ExposePortParams,
+  FallbackEvent,
+  GenericEvent,
+  LifecycleMode,
+  LifecycleStatus,
+  ListAgentsParams,
+  MemoryConfig,
+  ReviewPendingEvent,
+  ReviewResolvedEvent,
+  RunTurnParams,
+  RunTurnResult,
+  RunTurnStreamParams,
+  SandboxConfig,
+  SandboxExecution,
+  SandboxExecEvent,
+  SandboxInstance,
+  SandboxStats,
+  SandboxStatusLiteral,
+  Session,
+  SessionStatus,
+  SubmitReviewParams,
+  TaskPermission,
+  TextDeltaEvent,
+  ToolCallEvent,
+  ToolResultEvent,
+  Turn,
+  TurnEndEvent,
+  TurnStartEvent,
+  TurnStatus,
+  UpdateAgentParams,
+  UserInputRequestEvent,
+  WorkersConfig,
+} from "./types/index.js";
+
+// Agent / dataset / evaluation / observability / scores / channels proto types (raw)
 export type * from "@everstack/proto/everstack/agents/v1/agents_pb.js";
+export type * from "@everstack/proto/everstack/channels/v1/channels_pb.js";
 export type * from "@everstack/proto/everstack/datasets/v1/datasets_pb.js";
+export type * from "@everstack/proto/everstack/scores/v1/service_pb.js";
 export type * from "@everstack/proto/everstack/traces/v1/observability_pb.js";
 
 // Model utilities
@@ -134,7 +185,8 @@ export {
 
 // Resources (for advanced usage)
 export { Chat, Completions } from "./resources/chat.js";
-export { Agents } from "./resources/agents.js";
+export { Agents, AgentStream } from "./resources/agents.js";
+export { Channels } from "./resources/channels.js";
 export { Datasets, Evaluations } from "./resources/datasets.js";
 export { Embeddings } from "./resources/embeddings.js";
 export { Memory, Collections } from "./resources/memory.js";
@@ -145,6 +197,8 @@ export { Moderations } from "./resources/moderations.js";
 export { Rerank } from "./resources/rerank.js";
 export { Responses } from "./resources/responses.js";
 export { Observability } from "./resources/observability.js";
+export { Scores } from "./resources/scores.js";
+export { Traces } from "./resources/traces.js";
 
 // New resource types
 export type {

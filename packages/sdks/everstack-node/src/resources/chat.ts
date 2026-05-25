@@ -11,16 +11,22 @@ import {
     ChatCompletionRequestSchema,
     MessageSchema,
     SamplingParamsSchema,
+    ToolSchema,
+    ToolFunctionDefSchema,
+    ToolChoiceSchema,
     Role as ProtoRole,
     type ChatCompletionResponse as ProtoChatResponse,
+    type ToolCall as ProtoToolCall,
 } from "@everstack/proto/everstack/gateway/v1/chat_pb.js";
 
 import type {
     ChatCompletionChunk,
+    ChatCompletionDelta,
     ChatCompletionParams,
     ChatCompletionResponse,
     Message,
 } from "../types/chat.js";
+import type { ToolCall } from "../types/common.js";
 import type { AllModels } from "../types/models.js";
 import { fromConnectError } from "../errors.js";
 
@@ -97,6 +103,18 @@ function getMessageContent(msg: Message): string {
 /**
  * Transform proto response to OpenAI-compatible format
  */
+function transformToolCalls(calls: ProtoToolCall[]): ToolCall[] | undefined {
+    if (!calls || calls.length === 0) return undefined;
+    return calls.map((tc) => ({
+        id: tc.id,
+        type: "function" as const,
+        function: {
+            name: tc.function?.name ?? "",
+            arguments: tc.function?.arguments ?? "",
+        },
+    }));
+}
+
 function transformResponse(proto: ProtoChatResponse): ChatCompletionResponse {
     return {
         id: proto.id,
@@ -110,7 +128,7 @@ function transformResponse(proto: ProtoChatResponse): ChatCompletionResponse {
                 content: c.message?.content?.[0]?.data?.case === "text"
                     ? c.message.content[0].data.value
                     : null,
-                tool_calls: undefined, // TODO: Support tool calls
+                tool_calls: transformToolCalls(c.message?.toolCalls ?? []),
             },
             finish_reason: (c.finishReason as "stop" | "length" | "tool_calls" | "content_filter") || null,
             logprobs: null,
@@ -135,6 +153,19 @@ function transformResponse(proto: ProtoChatResponse): ChatCompletionResponse {
 /**
  * Transform proto chunk to streaming format
  */
+function transformChunkToolCalls(calls: ProtoToolCall[]): ChatCompletionDelta["tool_calls"] {
+    if (!calls || calls.length === 0) return undefined;
+    return calls.map((tc, index) => ({
+        index,
+        id: tc.id || undefined,
+        type: "function" as const,
+        function: {
+            name: tc.function?.name || undefined,
+            arguments: tc.function?.arguments || undefined,
+        },
+    }));
+}
+
 function transformChunk(proto: ProtoChatResponse, isFirst: boolean): ChatCompletionChunk {
     return {
         id: proto.id,
@@ -148,6 +179,7 @@ function transformChunk(proto: ProtoChatResponse, isFirst: boolean): ChatComplet
                 content: c.message?.content?.[0]?.data?.case === "text"
                     ? c.message.content[0].data.value
                     : undefined,
+                tool_calls: transformChunkToolCalls(c.message?.toolCalls ?? []),
             },
             finish_reason: c.finishReason ? (c.finishReason as "stop" | "length" | "tool_calls") : null,
             logprobs: null,
@@ -209,8 +241,8 @@ export class Completions<TModels extends string = AllModels> {
     ): Promise<ChatCompletionResponse | AsyncIterable<ChatCompletionChunk>> {
         try {
             // Build proto messages
-            const messages = params.messages.map((msg) =>
-                create(MessageSchema, {
+            const messages = params.messages.map((msg) => {
+                const m = create(MessageSchema, {
                     role: toProtoRole(msg.role),
                     content: [
                         {
@@ -218,8 +250,12 @@ export class Completions<TModels extends string = AllModels> {
                             data: { case: "text", value: getMessageContent(msg) },
                         },
                     ],
-                })
-            );
+                });
+                if ("tool_call_id" in msg && msg.tool_call_id) {
+                    m.toolCallId = msg.tool_call_id;
+                }
+                return m;
+            });
 
             // Parse model string to extract provider and model name
             // The gateway expects just the model name (e.g., "gpt-4o") not "@provider/model"
@@ -230,8 +266,41 @@ export class Completions<TModels extends string = AllModels> {
                 model: modelName,
                 messages,
                 stream: params.stream,
-                // Note: metadata is omitted as it requires JsonObject type
             });
+
+            // Add tools if provided
+            if (params.tools && params.tools.length > 0) {
+                request.tools = params.tools.map((tool) =>
+                    create(ToolSchema, {
+                        type: tool.type,
+                        function: create(ToolFunctionDefSchema, {
+                            name: tool.function.name,
+                            description: tool.function.description ?? "",
+                        }),
+                    })
+                );
+            }
+
+            // Add tool_choice if provided
+            if (params.tool_choice !== undefined) {
+                if (typeof params.tool_choice === "string") {
+                    request.toolChoice = create(ToolChoiceSchema, {
+                        choice: { case: "mode", value: params.tool_choice },
+                    });
+                } else if (typeof params.tool_choice === "object" && params.tool_choice.type === "function") {
+                    request.toolChoice = create(ToolChoiceSchema, {
+                        choice: {
+                            case: "specificTool",
+                            value: create(ToolSchema, {
+                                type: "function",
+                                function: create(ToolFunctionDefSchema, {
+                                    name: params.tool_choice.function.name,
+                                }),
+                            }),
+                        },
+                    });
+                }
+            }
 
             // Add sampling params if provided
             if (
