@@ -15,6 +15,7 @@ import (
 	"connectrpc.com/connect"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
@@ -1033,7 +1034,9 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 				if ag.LifecycleStatus == "provisioning" || !ag.PrimarySessionID.Valid || ag.PrimarySessionID.String == "" {
 					logger.WithFields("agent_id", agentID, "sandbox_id", sandboxID).
 						Info("agents: adopting recovered persistent sandbox and finalizing provisioning")
-					s.finalizeRecoveredPersistentAgent(context.Background(), ag.TenantID, agentID, sandboxID, ag.PrimarySessionID.String)
+					recoverCtx := contextkeys.WithTenantID(context.Background(), ag.TenantID)
+					recoverCtx = database.WithTenantSchema(recoverCtx, ag.TenantID)
+					s.finalizeRecoveredPersistentAgent(recoverCtx, ag.TenantID, agentID, sandboxID, ag.PrimarySessionID.String)
 				}
 				if !ag.SandboxID.Valid || ag.SandboxID.String == "" {
 					s.db.ExecContext(context.Background(), `UPDATE agent_definitions SET sandbox_id = $2, updated_at = NOW() WHERE id = $1 AND tenant_id = $3 AND (sandbox_id IS NULL OR sandbox_id = '')`, agentID, sandboxID, ag.TenantID)
@@ -1049,7 +1052,9 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 				"lifecycle_status", ag.LifecycleStatus,
 			).Warn("agents: persistent agent sandbox unavailable, auto-reprovisioning")
 
-			s.reprovisionOrphanedAgent(context.Background(), agentID, ag.TenantID)
+			bgCtx := contextkeys.WithTenantID(context.Background(), ag.TenantID)
+			bgCtx = database.WithTenantSchema(bgCtx, ag.TenantID)
+			s.reprovisionOrphanedAgent(bgCtx, agentID, ag.TenantID)
 		}(ag)
 	}
 

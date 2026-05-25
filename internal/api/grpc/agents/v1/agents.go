@@ -18,6 +18,7 @@ import (
 	agentskills "github.com/everstacklabs/everstack/internal/agents/skills"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -553,7 +554,9 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	if req.Msg.GetAutoProvision() && protoAgentLifecycleModeToString(req.Msg.GetLifecycleMode()) == "persistent" {
 		logger.WithFields("agent_id", cmd.ID).Info("agents: starting auto-provision goroutine")
 		go func() {
-			provCtx, provCancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			provBg := contextkeys.WithTenantID(context.Background(), tenantID)
+			provBg = database.WithTenantSchema(provBg, tenantID)
+			provCtx, provCancel := context.WithTimeout(provBg, 5*time.Minute)
 			defer provCancel()
 			// Wait for agent projection to persist the row before ProvisionAgent
 			// tries to load it via query bus. The projection handler runs
@@ -1026,7 +1029,8 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 			}
 			go func() {
 				time.Sleep(500 * time.Millisecond)
-				provCtx := context.Background()
+				provCtx := contextkeys.WithTenantID(context.Background(), tenantID)
+				provCtx = database.WithTenantSchema(provCtx, tenantID)
 				provReq := connect.NewRequest(&agentspb.ProvisionAgentRequest{
 					AgentId:  req.Msg.GetId(),
 					TenantId: tenantID,
@@ -1039,10 +1043,9 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		} else if isPersistent && !hasSandbox && (sbxCfg != nil || rm.SandboxImage.Valid) {
 			// Newly adding sandbox to a persistent agent — auto-provision
 			go func() {
-				// Brief wait for agent.updated projection to settle before
-				// ProvisionAgent re-reads the agent with sandbox config fields.
 				time.Sleep(500 * time.Millisecond)
-				provCtx := context.Background()
+				provCtx := contextkeys.WithTenantID(context.Background(), tenantID)
+				provCtx = database.WithTenantSchema(provCtx, tenantID)
 				provReq := connect.NewRequest(&agentspb.ProvisionAgentRequest{
 					AgentId:  req.Msg.GetId(),
 					TenantId: tenantID,
