@@ -1,24 +1,24 @@
-# @everstack/everstack
+# @everstacklabs/node
 
-Official Node.js SDK for the everstack AI Gateway. Provides an OpenAI-style API with type-safe model selection across multiple AI providers.
+Official Node.js SDK for the Everstack AI Gateway. Provides an OpenAI-style API with type-safe model selection across multiple AI providers.
 
 ## Installation
 
 ```bash
-npm install @everstack/everstack
+npm install @everstacklabs/node
 # or
-pnpm add @everstack/everstack
+pnpm add @everstacklabs/node
 # or
-yarn add @everstack/everstack
+yarn add @everstacklabs/node
 ```
 
 ## Quick Start
 
 ```typescript
-import everstack from "@everstack/everstack";
+import Everstack from "@everstacklabs/node";
 
-const client = new everstack({
-  apiKey: process.env.everstack_API_KEY!,
+const client = new Everstack({
+  apiKey: process.env.EVERSTACK_API_KEY!,
 });
 
 const response = await client.chat.completions.create({
@@ -46,9 +46,9 @@ console.log(response.choices[0].message.content);
 ### Chat Completions
 
 ```typescript
-import everstack from "@everstack/everstack";
+import Everstack from "@everstacklabs/node";
 
-const client = new everstack({ apiKey: "pk_..." });
+const client = new Everstack({ apiKey: "pk_..." });
 
 // Non-streaming
 const response = await client.chat.completions.create({
@@ -68,7 +68,7 @@ console.log(response.choices[0].message.content);
 
 ```typescript
 const stream = await client.chat.completions.create({
-  model: "@anthropic/claude-3-5-sonnet-20241022",
+  model: "@anthropic/claude-sonnet-4-20250514",
   messages: [{ role: "user", content: "Write a haiku about coding." }],
   stream: true,
 });
@@ -115,7 +115,7 @@ const coll = await client.memory.collections.create({
 await client.memory.collections.addDocuments("product-docs", {
   documents: [
     {
-      content: "everstack routes AI requests across providers.",
+      content: "Everstack routes AI requests across providers.",
       source: "intro.md",
     },
     { content: "Authentication uses API keys.", source: "auth.md" },
@@ -197,13 +197,13 @@ console.log(run.evalRun?.id);
 The SDK provides full TypeScript autocomplete for all supported models:
 
 ```typescript
-import everstack, { type AllModels } from '@everstack/everstack';
+import Everstack, { type AllModels } from "@everstacklabs/node";
 
-const client = new everstack({ apiKey: 'pk_...' });
+const client = new Everstack({ apiKey: "pk_..." });
 
 // Autocomplete shows all available models
 await client.chat.completions.create({
-  model: '@openai/gpt-4o',  // Autocomplete: @openai/gpt-4o, @anthropic/claude-3-opus, etc.
+  model: "@openai/gpt-4o", // Autocomplete: @openai/gpt-4o, @anthropic/claude-sonnet-4-20250514, etc.
   messages: [...],
 });
 ```
@@ -217,21 +217,21 @@ import type {
   AnthropicModel, // Anthropic models only
   GoogleModel, // Google models only
   MistralModel, // Mistral models only
-} from "@everstack/everstack";
+} from "@everstacklabs/node";
 ```
 
 ### Model Utilities
 
 ```typescript
 import {
-  allModels,           // Array of all model IDs
-  providers,           // Array of provider names
-  modelMetadata,       // Detailed metadata for each model
-  getModelMetadata,    // Get metadata for a specific model
+  allModels, // Array of all model IDs
+  providers, // Array of provider names
+  modelMetadata, // Detailed metadata for each model
+  getModelMetadata, // Get metadata for a specific model
   getModelsByProvider, // Get all models for a provider
-  isValidModel,        // Type guard for model IDs
-  parseModelId,        // Parse @provider/model into parts
-} from '@everstack/everstack';
+  isValidModel, // Type guard for model IDs
+  parseModelId, // Parse @provider/model into parts
+} from "@everstacklabs/node";
 
 // Check if a model is valid
 if (isValidModel(userInput)) {
@@ -239,21 +239,21 @@ if (isValidModel(userInput)) {
 }
 
 // Get model metadata
-const meta = getModelMetadata('@openai/gpt-4o');
+const meta = getModelMetadata("@openai/gpt-4o");
 console.log(meta?.maxTokens); // 128000
 console.log(meta?.capabilities); // ['chat', 'function_calling', 'vision']
 ```
 
 ## OpenAI SDK Compatibility
 
-You can use the official OpenAI SDK with everstack by configuring the base URL and headers:
+You can use the official OpenAI SDK with Everstack by configuring the base URL and headers:
 
 ```typescript
 import OpenAI from "openai";
-import { createHeaders, everstack_GATEWAY_URL } from "@everstack/everstack";
+import { createHeaders, EVERSTACK_GATEWAY_URL } from "@everstacklabs/node";
 
 const openai = new OpenAI({
-  baseURL: everstack_GATEWAY_URL,
+  baseURL: EVERSTACK_GATEWAY_URL,
   apiKey: "ignored", // Required by OpenAI SDK but not used
   defaultHeaders: createHeaders({
     apiKey: "pk_...",
@@ -271,7 +271,7 @@ Or use the convenience function:
 
 ```typescript
 import OpenAI from "openai";
-import { createOpenAIConfig } from "@everstack/everstack";
+import { createOpenAIConfig } from "@everstacklabs/node";
 
 const openai = new OpenAI(
   createOpenAIConfig({
@@ -286,18 +286,18 @@ const openai = new OpenAI(
 The SDK provides typed errors for common failure cases:
 
 ```typescript
-import everstack, {
+import Everstack, {
   APIError,
   AuthenticationError,
   RateLimitError,
   InvalidModelError,
-} from '@everstack/everstack';
+} from "@everstacklabs/node";
 
 try {
   await client.chat.completions.create({ ... });
 } catch (error) {
   if (error instanceof AuthenticationError) {
-    console.error('Invalid API key');
+    console.error("Invalid API key");
   } else if (error instanceof RateLimitError) {
     console.error(`Rate limited. Retry after ${error.retryAfter}s`);
   } else if (error instanceof InvalidModelError) {
@@ -313,7 +313,7 @@ try {
 ### Client Options
 
 ```typescript
-const client = new everstack({
+const client = new Everstack({
   // Required
   apiKey: "pk_...",
 
@@ -330,15 +330,15 @@ const client = new everstack({
 
 ## Gateway Configuration
 
-For configuring the everstack gateway itself:
+For configuring the Everstack gateway itself:
 
 ```typescript
-import { allModels, type GatewayConfig } from "@everstack/everstack/config";
+import { allModels, type GatewayConfig } from "@everstacklabs/node/config";
 
 const config: GatewayConfig = {
   models: [
     "@openai/gpt-4o",
-    "@anthropic/claude-3-5-sonnet-20241022",
+    "@anthropic/claude-sonnet-4-20250514",
     {
       id: "@openai/gpt-4o-mini",
       alias: "fast",

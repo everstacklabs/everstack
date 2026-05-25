@@ -9,5 +9,6 @@ export default defineConfig((options: Options) => ({
     splitting: true,
     treeshake: true,
     minify: false,
+    noExternal: ["@everstack/proto"],
     ...options,
 }));
