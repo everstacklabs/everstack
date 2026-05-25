@@ -35,6 +35,14 @@ const vmMTUSafetyBuffer = 50
 // and is the same value most cloud providers' overlay networks settle on.
 const vmFallbackMTU = 1400
 
+// mssTCPOverhead is subtracted from the TAP MTU to derive the MSS value
+// for iptables TCPMSS clamping. 60 = 20 (IP) + 20 (TCP base) + 12
+// (timestamps, present on virtually all modern stacks) + 8 (safety for
+// SACK or other options). The naive MTU-40 formula ignores TCP options;
+// with timestamps alone, a full-MSS segment exceeds the TAP MTU by 12
+// bytes, hits the DF+PMTU black hole, and TLS hangs after TCP connect.
+const mssTCPOverhead = 60
+
 // iptablesWaitSeconds is the value passed to `iptables -w N`, the xtables
 // lock wait. Concurrent VM creates on the same agent will race to grab the
 // lock; without -w, the loser exits 4 immediately and we ship a half-
@@ -456,8 +464,14 @@ func configureIptables(cfg *NetworkConfig) error {
 	// module and *every* TLS-heavy workload in any sandbox on this node
 	// will silently break — fail loud so the node gets pulled out of
 	// rotation rather than serving broken sandboxes.
+	//
+	// 60 = 20 IP + 20 TCP + 12 timestamps + 8 safety. The standard
+	// formula (MTU-40) ignores TCP options; timestamps alone add 12
+	// bytes to every data segment, pushing full-MSS packets past the
+	// TAP MTU. The server then sends 1412-byte packets into a 1400-byte
+	// path, they hit DF+PMTU black hole, and TLS hangs after connect.
 	if cfg.MTU > 0 {
-		mss := strconv.Itoa(cfg.MTU - 40) // 20 IP + 20 TCP header
+		mss := strconv.Itoa(cfg.MTU - mssTCPOverhead)
 		if err := runIptables("-t", "mangle", "-A", "FORWARD",
 			"-o", cfg.TapDevice, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN",
 			"-j", "TCPMSS", "--set-mss", mss); err != nil {
@@ -598,7 +612,7 @@ func verifyIptables(cfg *NetworkConfig) error {
 		{name: "masquerade", table: "nat", chain: "POSTROUTING", fragments: []string{"-o " + cfg.HostIface, cfg.GuestIP + "/32", "-j MASQUERADE"}},
 	}
 	if cfg.MTU > 0 {
-		mss := strconv.Itoa(cfg.MTU - 40)
+		mss := strconv.Itoa(cfg.MTU - mssTCPOverhead)
 		checks = append(checks,
 			chainCheck{name: "mss clamp egress", table: "mangle", chain: "FORWARD", fragments: []string{"-o " + tap, "tcp", "TCPMSS", "--set-mss " + mss}},
 			chainCheck{name: "mss clamp ingress", table: "mangle", chain: "FORWARD", fragments: []string{"-i " + tap, "tcp", "TCPMSS", "--set-mss " + mss}},
@@ -685,7 +699,7 @@ func cleanupIptables(cfg *NetworkConfig) {
 		"-o", cfg.HostIface, "-s", cfg.GuestIP+"/32", "-j", "MASQUERADE")
 
 	if cfg.MTU > 0 {
-		mss := strconv.Itoa(cfg.MTU - 40)
+		mss := strconv.Itoa(cfg.MTU - mssTCPOverhead)
 		_ = runIptables("-t", "mangle", "-D", "FORWARD",
 			"-o", cfg.TapDevice, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN",
 			"-j", "TCPMSS", "--set-mss", mss)
