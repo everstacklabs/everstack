@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react'
 import { ArrowRight, Plus } from 'lucide-react'
 import { useSessions } from '@/hooks/deployments/use-agents'
 import { SessionStatus } from '@/server/agents'
-import { Button } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
+import { Button } from '@everstacklabs/ui/components'
+import { ui } from '@everstacklabs/ui'
 
 const { Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody } = ui
 

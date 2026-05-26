@@ -1,6 +1,6 @@
 import { getApiBaseUrl } from '@/lib/api-url'
 import { createServerTransport } from '@/server'
-import { create, createClientFor } from '@everstack/client'
+import { create, createClientFor } from '@everstacklabs/client'
 import type {
     AlertRule,
     AlertEvent,
@@ -22,7 +22,7 @@ import type {
     ResolveAlertResponse,
     SeedBuiltinRulesResponse,
     GetAlertsSummaryResponse,
-} from '@everstack/proto/everstack/alerts/v1/alerts_pb'
+} from '@everstacklabs/proto/everstack/alerts/v1/alerts_pb'
 import {
     AlertCategory,
     AlertSeverity,
@@ -45,8 +45,8 @@ import {
     ResolveAlertRequestSchema,
     SeedBuiltinRulesRequestSchema,
     GetAlertsSummaryRequestSchema,
-} from '@everstack/proto/everstack/alerts/v1/alerts_pb'
-import { AlertsService } from '@everstack/proto/everstack/alerts/v1/alerts_service_pb'
+} from '@everstacklabs/proto/everstack/alerts/v1/alerts_pb'
+import { AlertsService } from '@everstacklabs/proto/everstack/alerts/v1/alerts_service_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

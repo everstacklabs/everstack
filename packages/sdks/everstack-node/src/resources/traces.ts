@@ -33,7 +33,7 @@
  */
 
 import type { Client } from "@connectrpc/connect";
-import { TracesService } from "@everstack/proto/everstack/traces/v1/traces_service_pb.js";
+import { TracesService } from "@everstacklabs/proto/everstack/traces/v1/traces_service_pb.js";
 
 import { fromConnectError } from "../errors.js";
 

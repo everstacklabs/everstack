@@ -14,7 +14,7 @@
  */
 
 import type { Client } from "@connectrpc/connect";
-import { AgentsService } from "@everstack/proto/everstack/agents/v1/agents_service_pb.js";
+import { AgentsService } from "@everstacklabs/proto/everstack/agents/v1/agents_service_pb.js";
 import {
   AgentMode as ProtoAgentMode,
   AgentLifecycleMode as ProtoLifecycleMode,
@@ -27,7 +27,7 @@ import {
   type AgentSessionTurn as ProtoTurn,
   type AgentEvent as ProtoAgentEvent,
   type SandboxInstance as ProtoSandboxInstance,
-} from "@everstack/proto/everstack/agents/v1/agents_pb.js";
+} from "@everstacklabs/proto/everstack/agents/v1/agents_pb.js";
 
 import { fromConnectError } from "../errors.js";
 import type {

@@ -1,23 +1,5 @@
 import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { GatewayService } from '@everstack/proto/everstack/gateway/v1/gateway_service_pb'
-import type {
-    GetGatewayInstanceStatusRequest,
-    GetGatewayInstanceStatusResponse,
-    GetTrialStatusRequest,
-    GetTrialStatusResponse,
-    GetLicenseMonitorStatusRequest,
-    GetLicenseMonitorStatusResponse,
-    RefreshLicenseMonitorRequest,
-    RefreshLicenseMonitorResponse,
-} from '@everstack/proto/everstack/gateway/v1/gateway_pb'
-import {
-    GetGatewayInstanceStatusRequestSchema,
-    GetTrialStatusRequestSchema,
-    GetLicenseMonitorStatusRequestSchema,
-    RefreshLicenseMonitorRequestSchema,
-} from '@everstack/proto/everstack/gateway/v1/gateway_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

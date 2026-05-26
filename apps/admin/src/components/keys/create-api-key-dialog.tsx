@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { ui, Copy, CheckCircle2, useCopyToClipboard } from '@everstack/ui'
-import { ApiKeyType } from '@everstack/proto/everstack/api_key/v1/api_key_pb'
+import { ui, Copy, CheckCircle2, useCopyToClipboard } from '@everstacklabs/ui'
+import { ApiKeyType } from '@everstacklabs/proto/everstack/api_key/v1/api_key_pb'
 import { useApiKeys, useCreateApiKey } from '@/hooks/vault/use-api-keys'
-import { toast } from '@everstack/ui/components'
+import { toast } from '@everstacklabs/ui/components'
 
 const {
   Dialog,

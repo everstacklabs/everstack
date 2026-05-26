@@ -2,16 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useCallback } from 'react'
 import yaml from 'js-yaml'
 import { z } from 'zod'
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-  Loader,
-  Alert,
-  AlertDescription,
-} from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
+import { Iconify } from '@everstacklabs/ui/icons'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import { useAuthMode } from '@/hooks/auth/use-auth'
 import {

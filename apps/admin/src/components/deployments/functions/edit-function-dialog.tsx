@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { ExecutionMode, type Function } from '@/server/functions'
 import {
   useUpdateFunction,
   useFunctions,
 } from '@/hooks/deployments/use-functions'
-import { toast } from '@everstack/ui/components'
+import { toast } from '@everstacklabs/ui/components'
 import { JSONEditor } from './json-editor'
 import { CodeEditor } from './code-editor'
 

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
-import { Button } from '@everstack/ui/components'
+import { Button } from '@everstacklabs/ui/components'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { useAgent } from '@/hooks/deployments/use-agents'
 import { AgentFormDialog } from '@/components/deployments/agents'

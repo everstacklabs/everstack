@@ -1,6 +1,6 @@
-import { createClientFor, createConnectTransport } from '@everstack/client'
-import { AuthService } from '@everstack/proto/everstack/auth/v1/auth_service_pb'
-import type { UserWithOrganizations as ProtoUserWithOrgs } from '@everstack/proto/everstack/auth/v1/auth_pb'
+import { createClientFor, createConnectTransport } from '@everstacklabs/client'
+import { AuthService } from '@everstacklabs/proto/everstack/auth/v1/auth_service_pb'
+import type { UserWithOrganizations as ProtoUserWithOrgs } from '@everstacklabs/proto/everstack/auth/v1/auth_pb'
 
 /**
  * Organization membership for a user (simplified version used in auth context)

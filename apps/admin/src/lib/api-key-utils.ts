@@ -1,4 +1,4 @@
-import { ApiKeyType } from '@everstack/proto/everstack/api_key/v1/api_key_pb'
+import { ApiKeyType } from '@everstacklabs/proto/everstack/api_key/v1/api_key_pb'
 
 /**
  * Utility functions for API key type conversions and transformations

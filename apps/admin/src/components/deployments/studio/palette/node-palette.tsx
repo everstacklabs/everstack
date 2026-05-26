@@ -1,11 +1,11 @@
 import { Icon } from '@iconify/react'
-import { Search, ui } from '@everstack/ui'
+import { Search, ui } from '@everstacklabs/ui'
 import { NODE_CATEGORIES } from '../node-registry'
 
 const { Accordion, AccordionItem, AccordionTrigger, AccordionContent } = ui
 import { PaletteItem } from './palette-item'
 import { useStudioStore } from '@/stores/studio-store'
-import { InputWithIcon } from '@everstack/ui/components'
+import { InputWithIcon } from '@everstacklabs/ui/components'
 import { useCallback, useMemo } from 'react'
 import { useConfiguredProviders } from '@/hooks/vault/use-providers'
 

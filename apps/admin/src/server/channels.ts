@@ -1,7 +1,7 @@
 import { getApiBaseUrl } from '@/lib/api-url'
 import { createServerTransport } from '@/server'
-import type { JsonObject } from '@everstack/client'
-import { create, createClientFor } from '@everstack/client'
+import type { JsonObject } from '@everstacklabs/client'
+import { create, createClientFor } from '@everstacklabs/client'
 import type {
     ChannelConfig,
     CreateChannelResponse,
@@ -14,7 +14,7 @@ import type {
     PlatformChannelInfo,
     TestChannelResponse,
     UpdateChannelResponse
-} from '@everstack/proto/everstack/channels/v1/channels_pb'
+} from '@everstacklabs/proto/everstack/channels/v1/channels_pb'
 import {
     ChannelStatus,
     CreateChannelRequestSchema,
@@ -28,8 +28,8 @@ import {
     SessionMode,
     TestChannelRequestSchema,
     UpdateChannelRequestSchema,
-} from '@everstack/proto/everstack/channels/v1/channels_pb'
-import { ChannelsService } from '@everstack/proto/everstack/channels/v1/channels_service_pb'
+} from '@everstacklabs/proto/everstack/channels/v1/channels_pb'
+import { ChannelsService } from '@everstacklabs/proto/everstack/channels/v1/channels_service_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

@@ -1,5 +1,5 @@
 {
-  "extends": "@everstack/typescript-config/base.json",
+  "extends": "@everstacklabs/typescript-config/base.json",
   "compilerOptions": {
     "outDir": "./dist",
     "rootDir": "./src",

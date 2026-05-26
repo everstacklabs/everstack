@@ -3,10 +3,10 @@ import JsonView from 'react18-json-view'
 import 'react18-json-view/src/style.css'
 import 'react18-json-view/src/dark.css'
 import '@/styles/styles.css'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { Copy, Check, UnfoldVertical, FoldVertical } from 'lucide-react'
-import { cn } from '@everstack/utils/functions/cn'
-import { copyToClipboard } from '@everstack/utils/functions/clipboard'
+import { cn } from '@everstacklabs/utils/functions/cn'
+import { copyToClipboard } from '@everstacklabs/utils/functions/clipboard'
 
 const { Button } = ui
 

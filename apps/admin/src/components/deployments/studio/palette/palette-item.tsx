@@ -5,7 +5,7 @@ import { useStudioStore } from '@/stores/studio-store'
 import { ReactFlowInstanceContext } from '../canvas/studio-canvas'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import type { FeatureKeyType } from '@/config/features'
-import { toast } from '@everstack/ui/components'
+import { toast } from '@everstacklabs/ui/components'
 
 interface PaletteItemProps {
     meta: NodeTypeMeta

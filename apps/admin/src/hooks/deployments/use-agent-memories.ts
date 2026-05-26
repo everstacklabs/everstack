@@ -17,7 +17,7 @@ import type {
     DeleteAgentMemoryResponse,
     UpdateAgentMemoryResponse,
     DeactivateAgentMemoryResponse,
-} from '@everstack/proto/everstack/agents/v1/agents_pb'
+} from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
 import { useSession } from '@/hooks/auth/use-auth'
 
 const AGENT_MEMORIES_QUERY_KEY = ['agent-memories']

@@ -2,9 +2,9 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { GitCompare, Loader2, Play, RotateCcw } from 'lucide-react'
-import { cn } from '@everstack/utils/functions/cn'
+import { cn } from '@everstacklabs/utils/functions/cn'
 import { listGatewayModels } from '@/server/gateway'
 import {
     deltaText,

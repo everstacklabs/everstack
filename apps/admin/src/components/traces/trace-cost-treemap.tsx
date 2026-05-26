@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
-import { recharts, ui } from '@everstack/ui'
-import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import { recharts, ui } from '@everstacklabs/ui'
+import type { Span } from '@everstacklabs/proto/everstack/traces/v1/traces_pb'
 import { getAttr } from '@/utils/traces-common'
-import { cn } from '@everstack/utils/functions/cn'
+import { cn } from '@everstacklabs/utils/functions/cn'
 import { DollarSign } from 'lucide-react'
 
 const { Card, CardHeader, CardTitle, CardContent } = ui

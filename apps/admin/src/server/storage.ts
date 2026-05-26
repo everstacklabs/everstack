@@ -1,7 +1,4 @@
-import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
-import { getApiBaseUrl } from '@/lib/api-url'
-import { ObjectStorageService } from '@everstack/proto/everstack/storage/v1/storage_service_pb'
+import { ObjectStorageService } from '@everstacklabs/proto/everstack/storage/v1/storage_service_pb'
 import {
     StorageProvider,
     ObjectPurpose,
@@ -29,7 +26,7 @@ import {
     type GetStorageUsageResponse,
     type StorageConfig,
     type StorageObject,
-} from '@everstack/proto/everstack/storage/v1/storage_pb'
+} from '@everstacklabs/proto/everstack/storage/v1/storage_pb'
 import {
     ConfigureStorageRequestSchema,
     GetStorageConfigRequestSchema,
@@ -42,7 +39,7 @@ import {
     DeleteObjectRequestSchema,
     ListObjectsRequestSchema,
     GetStorageUsageRequestSchema,
-} from '@everstack/proto/everstack/storage/v1/storage_pb'
+} from '@everstacklabs/proto/everstack/storage/v1/storage_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

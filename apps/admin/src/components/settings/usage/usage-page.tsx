@@ -2,7 +2,6 @@ import { useLicenseStatus, useRefreshLicense, useLicenseInfo } from '@/hooks/lic
 import { Icon } from '@iconify/react'
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
-import { cn } from '@everstack/utils/functions/cn'
 import { UsageMeter } from './usage-meter'
 
 dayjs.extend(relativeTime)

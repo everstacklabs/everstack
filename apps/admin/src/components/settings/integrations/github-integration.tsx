@@ -1,6 +1,6 @@
-import { ui } from '@everstack/ui'
-import { toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstacklabs/ui'
+import { toast } from '@everstacklabs/ui/components'
+import { Iconify } from '@everstacklabs/ui/icons'
 import {
     useGitHubInstallations,
     useLinkGitHubInstallation,

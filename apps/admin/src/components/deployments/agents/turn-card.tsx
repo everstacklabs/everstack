@@ -18,7 +18,7 @@ import { ToolCallCard, SANDBOX_TOOLS } from './tool-call-card'
 import { AgentMarkdown } from './agent-markdown'
 import { MentionText } from './mention-text'
 import type { ToolResultCacheEntry } from './session-timeline'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|svg|bmp|ico)(\?|$)/i
 

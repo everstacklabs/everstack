@@ -6,7 +6,7 @@
  * @example
  * ```typescript
  * import OpenAI from 'openai';
- * import { createHeaders, EVERSTACK_GATEWAY_URL } from '@everstack/everstack';
+ * import { createHeaders, EVERSTACK_GATEWAY_URL } from '@everstacklabs/everstack';
  *
  * const openai = new OpenAI({
  *   baseURL: EVERSTACK_GATEWAY_URL,
@@ -51,7 +51,7 @@ export interface HeaderOptions {
  * ```typescript
  * // With OpenAI SDK
  * import OpenAI from 'openai';
- * import { createHeaders, EVERSTACK_GATEWAY_URL } from '@everstack/everstack';
+ * import { createHeaders, EVERSTACK_GATEWAY_URL } from '@everstacklabs/everstack';
  *
  * const openai = new OpenAI({
  *   baseURL: EVERSTACK_GATEWAY_URL,
@@ -99,7 +99,7 @@ export function createHeaders(options: HeaderOptions): Record<string, string> {
  * @example
  * ```typescript
  * import OpenAI from 'openai';
- * import { createOpenAIConfig } from '@everstack/everstack';
+ * import { createOpenAIConfig } from '@everstacklabs/everstack';
  *
  * const openai = new OpenAI(createOpenAIConfig({
  *   apiKey: 'pk_...',

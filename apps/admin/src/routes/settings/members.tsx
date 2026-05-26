@@ -10,8 +10,9 @@ import {
   type WorkspaceMemberInfo,
 } from '@/hooks/auth'
 import { AddWorkspaceMemberDialog } from '@/components/settings/team/add-workspace-member-dialog'
-import { ui } from '@everstack/ui'
-import { cn } from '@everstack/utils/functions/cn'
+import { ui } from '@everstacklabs/ui'
+import { Icon } from '@iconify/react'
+import { cn } from '@everstacklabs/utils/functions/cn'
 
 const {
   Badge,

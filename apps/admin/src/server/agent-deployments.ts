@@ -1,7 +1,4 @@
-import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
-import { getApiBaseUrl } from '@/lib/api-url'
-import { AgentsService } from '@everstack/proto/everstack/agents/v1/agents_service_pb'
+import { AgentsService } from '@everstacklabs/proto/everstack/agents/v1/agents_service_pb'
 import type {
     AgentDeployment,
     DeploymentKey,
@@ -22,7 +19,7 @@ import type {
     RevokeDeploymentKeyResponse,
     ListDeploymentInvocationsRequest,
     ListDeploymentInvocationsResponse,
-} from '@everstack/proto/everstack/agents/v1/agents_pb'
+} from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
 import {
     DeployAgentRequestSchema,
     ListDeploymentsRequestSchema,
@@ -32,7 +29,7 @@ import {
     ListDeploymentKeysRequestSchema,
     RevokeDeploymentKeyRequestSchema,
     ListDeploymentInvocationsRequestSchema,
-} from '@everstack/proto/everstack/agents/v1/agents_pb'
+} from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

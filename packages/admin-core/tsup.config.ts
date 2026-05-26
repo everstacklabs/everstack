@@ -18,10 +18,10 @@ export default defineConfig((options: Options) => ({
   external: [
     "react",
     "react-dom",
-    "@everstack/ui",
-    "@everstack/proto",
-    "@everstack/client",
-    "@everstack/utils",
+    "@everstacklabs/ui",
+    "@everstacklabs/proto",
+    "@everstacklabs/client",
+    "@everstacklabs/utils",
   ],
   ...options,
 }));

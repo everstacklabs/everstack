@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { Iconify, ui } from '@everstack/ui'
+import { Iconify, ui } from '@everstacklabs/ui'
 import { useAgentDeployments } from '@/hooks/deployments/use-agent-deployments'
 import { DeployAgentDialog } from './deploy-agent-dialog'
 import { DeploymentDetailSheet } from './deployment-detail-sheet'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { formatTimestamp } from '@everstacklabs/utils/functions/index'
 
 const { Button } = ui
 

@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Icon } from '@iconify/react'
-import { Input } from '@everstack/ui/components'
+import { Input } from '@everstacklabs/ui/components'
 import { useStudioStore } from '@/stores/studio-store'
 import type { StudioNodeData, NodeConfig } from '../types'
 import { NODE_REGISTRY } from '../node-registry'

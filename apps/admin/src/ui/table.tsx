@@ -1,5 +1,5 @@
 import { cn } from '@/lib/utils';
-import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, ui } from '@everstack/ui';
+import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, ui } from '@everstacklabs/ui';
 import type { ReactNode } from 'react';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { cn } from '@/lib/utils'
 import { ChevronDown, Search, Check } from 'lucide-react'
-import { Iconify } from '@everstack/ui/icons'
+import { Iconify } from '@everstacklabs/ui/icons'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { getProviderAsset, formatProviderName } from './provider-icon'
 

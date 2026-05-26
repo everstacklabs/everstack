@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ui } from '@everstack/ui'
-import { toast } from '@everstack/ui/components'
+import { ui } from '@everstacklabs/ui'
+import { toast } from '@everstacklabs/ui/components'
 import { useCreateCollection } from '@/hooks/deployments/use-memory'
 
 const {

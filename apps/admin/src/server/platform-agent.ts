@@ -1,6 +1,6 @@
 import { listAgents, createAgent, updateAgent } from './agents'
 import { listGatewayModels } from './gateway'
-import type { AgentDefinition } from '@everstack/proto/everstack/agents/v1/agents_pb'
+import type { AgentDefinition } from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
 
 const PLATFORM_AGENT_NAME = '__platform__'
 

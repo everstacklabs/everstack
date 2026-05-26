@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useSearch } from '@tanstack/react-router'
-import { Button, toast } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
+import { Button, toast } from '@everstacklabs/ui/components'
+import { ui } from '@everstacklabs/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -12,7 +12,7 @@ import {
     useUpdateNotificationTarget,
     useNotificationTargets,
 } from '@/hooks/observability/use-alerts'
-import { Iconify } from '@everstack/ui/icons'
+import { Iconify } from '@everstacklabs/ui/icons'
 import { useChannels, usePlatformChannels } from '@/hooks/deployments/use-channels'
 import {
     AlertCategory,

@@ -1,5 +1,5 @@
-import { Button } from '@everstack/ui/components'
-import { Lock, ArrowUpRight } from '@everstack/ui/icons'
+import { Button } from '@everstacklabs/ui/components'
+import { Lock, ArrowUpRight } from '@everstacklabs/ui/icons'
 
 interface FeatureGateBannerProps {
     featureName: string

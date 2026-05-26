@@ -1,7 +1,5 @@
 import { motion } from 'framer-motion'
 import { Icon } from '@iconify/react'
-import { cn } from '@everstack/utils/functions/cn'
-import { ui } from '@everstack/ui'
 import type { Plan, BillingPeriod } from '../../lib/plans'
 import {
     getFeatureDescription,

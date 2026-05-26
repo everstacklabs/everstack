@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
-import { Loader, toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
-import { ui } from '@everstack/ui'
+import { Loader, toast } from '@everstacklabs/ui/components'
+import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstacklabs/ui'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 const { Button, Input, Label, Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } = ui

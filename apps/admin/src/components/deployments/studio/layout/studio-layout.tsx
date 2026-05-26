@@ -1,4 +1,4 @@
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { StudioToolbar } from './studio-toolbar'
 import { StudioContent } from './studio-content'
 import { useStudioKeyboard } from '../hooks/use-studio-keyboard'

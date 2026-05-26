@@ -1,6 +1,6 @@
 import { Route } from '@/routes/observability/traces'
-import { ui } from '@everstack/ui'
-import { cn } from '@everstack/utils/functions/cn'
+import { ui } from '@everstacklabs/ui'
+import { cn } from '@everstacklabs/utils/functions/cn'
 import { Filter, X } from 'lucide-react'
 import { useState } from 'react'
 

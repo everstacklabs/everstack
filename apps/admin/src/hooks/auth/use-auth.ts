@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { toast } from '@everstack/ui/components'
+import { toast } from '@everstacklabs/ui/components'
 import {
     getAuthMode as getAuthModeApi,
     getSession as getSessionApi,

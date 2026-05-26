@@ -6,7 +6,7 @@
  *
  * @example
  * ```typescript
- * import Everstack from '@everstack/everstack';
+ * import Everstack from '@everstacklabs/everstack';
  *
  * // Option 1: Synchronous constructor (uses full catalog types)
  * const client = new Everstack({ apiKey: 'pk_...' });
@@ -22,16 +22,16 @@
  */
 
 import { createClient, type Client } from "@connectrpc/connect";
-import { AgentsService } from "@everstack/proto/everstack/agents/v1/agents_service_pb.js";
-import { ChannelsService } from "@everstack/proto/everstack/channels/v1/channels_service_pb.js";
+import { AgentsService } from "@everstacklabs/proto/everstack/agents/v1/agents_service_pb.js";
+import { ChannelsService } from "@everstacklabs/proto/everstack/channels/v1/channels_service_pb.js";
 import {
   DatasetService,
   EvalService,
-} from "@everstack/proto/everstack/datasets/v1/datasets_service_pb.js";
-import { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
-import { ScoreService } from "@everstack/proto/everstack/scores/v1/service_pb.js";
-import { ObservabilityService } from "@everstack/proto/everstack/traces/v1/observability_service_pb.js";
-import { TracesService } from "@everstack/proto/everstack/traces/v1/traces_service_pb.js";
+} from "@everstacklabs/proto/everstack/datasets/v1/datasets_service_pb.js";
+import { GatewayService } from "@everstacklabs/proto/everstack/gateway/v1/gateway_service_pb.js";
+import { ScoreService } from "@everstacklabs/proto/everstack/scores/v1/service_pb.js";
+import { ObservabilityService } from "@everstacklabs/proto/everstack/traces/v1/observability_service_pb.js";
+import { TracesService } from "@everstacklabs/proto/everstack/traces/v1/traces_service_pb.js";
 
 import { Agents } from "./resources/agents.js";
 import { Audio } from "./resources/audio.js";
@@ -333,7 +333,7 @@ export class Everstack<TModels extends string = AllModels> {
  *
  * @example
  * ```typescript
- * import Everstack from '@everstack/everstack';
+ * import Everstack from '@everstacklabs/everstack';
  * ```
  */
 export default Everstack;

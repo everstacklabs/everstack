@@ -1,4 +1,4 @@
-import { Download } from '@everstack/ui/icons'
+import { Download } from '@everstacklabs/ui/icons'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 
 export const SettingsEventsActions: ActionGroup[] = [

@@ -6,7 +6,7 @@ import type { Client } from "@connectrpc/connect";
 import {
   DatasetService,
   EvalService,
-} from "@everstack/proto/everstack/datasets/v1/datasets_service_pb.js";
+} from "@everstacklabs/proto/everstack/datasets/v1/datasets_service_pb.js";
 
 import { fromConnectError } from "../errors.js";
 

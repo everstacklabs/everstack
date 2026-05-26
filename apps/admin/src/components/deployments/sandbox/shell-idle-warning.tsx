@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
+import { toast } from '@everstacklabs/ui/components'
+import { Iconify } from '@everstacklabs/ui/icons'
 import { renewSandboxExpiration, type SandboxInstance } from '@/server/sandbox'
 
 // Idle-timeout warning + extend-now button for the Shell tab.

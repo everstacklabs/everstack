@@ -12,7 +12,7 @@ import { type TopbarAction, type ActionGroup } from './types'
 import { SearchAction, FilterAction, ButtonAction, CustomAction } from './action-components'
 import { routeActions } from './routes'
 import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
-import { cn } from '@everstack/utils/functions/cn'
+import { cn } from '@everstacklabs/utils/functions/cn'
 import { useFeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
 

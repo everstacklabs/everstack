@@ -1,7 +1,6 @@
 import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { ConfigService } from '@everstack/proto/everstack/config/v1/config_service_pb'
+import { ConfigService } from '@everstacklabs/proto/everstack/config/v1/config_service_pb'
 import type {
   GetRuntimeConfigRequest,
   UpdateRuntimeConfigRequest,
@@ -10,14 +9,14 @@ import type {
   UpdateRuntimeConfigSectionRequest,
   ResetRuntimeConfigSectionRequest,
   ConfigSection,
-} from '@everstack/proto/everstack/config/v1/config_service_pb'
+} from '@everstacklabs/proto/everstack/config/v1/config_service_pb'
 import {
   GetRuntimeConfigRequestSchema,
   UpdateRuntimeConfigRequestSchema,
   GetRuntimeConfigSectionRequestSchema,
   UpdateRuntimeConfigSectionRequestSchema,
   ResetRuntimeConfigSectionRequestSchema,
-} from '@everstack/proto/everstack/config/v1/config_service_pb'
+} from '@everstacklabs/proto/everstack/config/v1/config_service_pb'
 
 const env = ((typeof import.meta !== 'undefined'
   ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env

@@ -25,7 +25,7 @@ import type {
     CreateWorkflowResponse,
     UpdateWorkflowResponse,
     DeleteWorkflowResponse,
-} from '@everstack/proto/everstack/workflows/v1/workflows_pb'
+} from '@everstacklabs/proto/everstack/workflows/v1/workflows_pb'
 import { useSession } from '@/hooks/auth/use-auth'
 
 const WORKFLOWS_QUERY_KEY = ['workflows']

@@ -7,7 +7,7 @@ import {
     type ListApiKeysParams,
     type ApiKey,
 } from '@/server/api-keys'
-import type { CreateApiKeyResponse, DeleteApiKeyResponse } from '@everstack/proto/everstack/api_key/v1/api_key_pb'
+import type { CreateApiKeyResponse, DeleteApiKeyResponse } from '@everstacklabs/proto/everstack/api_key/v1/api_key_pb'
 
 const API_KEYS_QUERY_KEY = ['api-keys']
 

@@ -1,5 +1,5 @@
 import { useCallback, isValidElement } from 'react'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { type ButtonAction as ButtonActionType } from '../types'
 
 const { Button } = ui

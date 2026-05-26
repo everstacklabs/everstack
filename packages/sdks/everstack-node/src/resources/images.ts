@@ -5,7 +5,7 @@
  */
 
 import type { Client } from "@connectrpc/connect";
-import type { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
+import type { GatewayService } from "@everstacklabs/proto/everstack/gateway/v1/gateway_service_pb.js";
 import { create } from "@bufbuild/protobuf";
 import {
   ImageGenerationRequestSchema,
@@ -14,7 +14,7 @@ import {
   type ImageEditResponse as ProtoImageEditResponse,
   ImageVariationRequestSchema,
   type ImageVariationResponse as ProtoImageVariationResponse,
-} from "@everstack/proto/everstack/gateway/v1/images_pb.js";
+} from "@everstacklabs/proto/everstack/gateway/v1/images_pb.js";
 
 import { fromConnectError } from "../errors.js";
 

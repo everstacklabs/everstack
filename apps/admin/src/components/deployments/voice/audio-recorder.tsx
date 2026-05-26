@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
-import { Button } from '@everstack/ui/components'
+import { Button } from '@everstacklabs/ui/components'
 import { Icon } from '@iconify/react'
 
 const MAX_DURATION_SECONDS = 30

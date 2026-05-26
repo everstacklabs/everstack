@@ -2,10 +2,10 @@ import { ResponsiveTable, type ColumnConfig, type RowAction } from '@/ui/table'
 import dayjs from 'dayjs'
 import { type ProviderStatus } from '@/server/providers'
 import { ProviderDisplay } from './provider-icon'
-import { ui } from '@everstack/ui'
-import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstacklabs/ui'
+import { Iconify } from '@everstacklabs/ui/icons'
 import { useProviderAPIKeys } from '@/hooks/vault'
-import { cn } from '@everstack/utils/functions/cn'
+import { cn } from '@everstacklabs/utils/functions/cn'
 import LocalizedFormat from 'dayjs/plugin/localizedFormat'
 
 dayjs.extend(LocalizedFormat)

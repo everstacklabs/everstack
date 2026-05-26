@@ -1,4 +1,4 @@
-import { Sparkles } from '@everstack/ui/icons'
+import { Sparkles } from '@everstacklabs/ui/icons'
 import { useState } from 'react'
 import { useVersionCheck } from '@/hooks/use-version-check'
 

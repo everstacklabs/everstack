@@ -1,5 +1,5 @@
 @import 'tailwindcss';
-@import '@everstack/tailwind-config';
+@import '@everstacklabs/tailwind-config';
 @import 'tw-animate-css';
 @plugin '@tailwindcss/typography';
 

@@ -1,9 +1,9 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useUpdateAgent } from '@/hooks/deployments/use-agents'
-import { toast } from '@everstack/ui/components'
+import { toast } from '@everstacklabs/ui/components'
 import Editor, { type Monaco } from '@monaco-editor/react'
 import { type editor } from 'monaco-editor'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { AgentMarkdown } from './agent-markdown'
 
 export const IDENTITY_FILES = [

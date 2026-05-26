@@ -4,11 +4,11 @@
  */
 
 import { useState } from 'react'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { Check, Copy, ExternalLink, CheckCircle, XCircle } from 'lucide-react'
-import { cn } from '@everstack/utils/functions/cn'
-import { copyToClipboard } from '@everstack/utils/functions/clipboard'
-import { toast } from '@everstack/ui/components'
+import { cn } from '@everstacklabs/utils/functions/cn'
+import { copyToClipboard } from '@everstacklabs/utils/functions/clipboard'
+import { toast } from '@everstacklabs/ui/components'
 import {
   formatAttributeName,
   detectAttributeType,

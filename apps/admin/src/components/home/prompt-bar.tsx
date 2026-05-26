@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef } from 'react'
 import { ArrowRight } from 'lucide-react'
-import { Button } from '@everstack/ui/components'
+import { Button } from '@everstacklabs/ui/components'
 import { ContextSelector } from './context-selector'
 
 interface PromptBarProps {

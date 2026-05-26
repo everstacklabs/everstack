@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react'
-import { ui } from '@everstack/ui'
-import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstacklabs/ui'
+import { Iconify } from '@everstacklabs/ui/icons'
 import { useNavigate } from '@tanstack/react-router'
 import { SessionTile } from './session-tile'
 import { useAgents } from '@/hooks/deployments/use-agents'

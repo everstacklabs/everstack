@@ -3,11 +3,11 @@
   "tasks": {
     "build": {
       "outputs": ["dist/**"],
-      "dependsOn": ["@everstack/proto#generate"]
+      "dependsOn": ["@everstacklabs/proto#generate"]
     },
     "build:standalone": {
       "outputs": ["dist/**"],
-      "dependsOn": ["@everstack/proto#generate"]
+      "dependsOn": ["@everstacklabs/proto#generate"]
     }
   }
 }

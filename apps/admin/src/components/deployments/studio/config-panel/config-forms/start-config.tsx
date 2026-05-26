@@ -1,4 +1,4 @@
-import { Label } from '@everstack/ui/components'
+import { Label } from '@everstacklabs/ui/components'
 import type { StartConfig } from '../../types'
 
 interface Props { config: StartConfig; onChange: (config: StartConfig) => void }

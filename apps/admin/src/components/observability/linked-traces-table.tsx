@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { listRichTraces } from '@/server/traces'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Loader } from '@everstack/ui/components'
+import { Loader } from '@everstacklabs/ui/components'
 
 type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
 

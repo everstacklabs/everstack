@@ -8,10 +8,10 @@ import {
   type AgentDefinition,
 } from '@/server/agents'
 import { LIFECYCLE_STATUS_META } from '@/components/deployments/agents/lifecycle-status-badge'
-import { Loader } from '@everstack/ui/components'
+import { Loader } from '@everstacklabs/ui/components'
 import { getSandboxInstance } from '@/server/sandbox'
 import { useSession } from '@/hooks/auth/use-auth'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { formatTimestamp } from '@everstacklabs/utils/functions/index'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {

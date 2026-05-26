@@ -52,16 +52,16 @@ import {
   type ToolResultCacheEntry,
 } from '@/hooks/deployments/use-agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
-import { Button, Tooltip, TooltipProvider, toast } from '@everstack/ui/components'
-import { copyToClipboard } from '@everstack/utils/functions/clipboard'
-import { ui } from '@everstack/ui'
+import { Button, Tooltip, TooltipProvider, toast } from '@everstacklabs/ui/components'
+import { copyToClipboard } from '@everstacklabs/utils/functions/clipboard'
+import { ui } from '@everstacklabs/ui'
 import { AgentMarkdown } from './agent-markdown'
 import { useAnimatedNumber } from '@/hooks/use-animated-number'
 import {
   useLiveTokenCount,
   useLatestPromptTokens,
 } from '@/hooks/use-live-token-count'
-import { Iconify } from '@everstack/ui/icons'
+import { Iconify } from '@everstacklabs/ui/icons'
 import {
   extractMentionTokens,
   isPathLikeMentionFilter,

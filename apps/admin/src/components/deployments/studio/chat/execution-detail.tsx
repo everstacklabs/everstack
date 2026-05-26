@@ -6,7 +6,7 @@ import { getWorkflowExecution } from '@/server/workflow-executions'
 import { ExecutionTimeline } from './execution-timeline'
 import { NodeExecutionDetails } from './node-execution-details'
 import type { WorkflowExecution } from '@/server/workflow-executions'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 
 const { Button } = ui
 
