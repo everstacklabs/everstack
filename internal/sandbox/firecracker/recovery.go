@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -200,6 +201,24 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 			continue
 		}
 
+		// Verify the TAP device from the persisted state still exists.
+		// With hostNetwork: true the TAP lives in the host netns and
+		// survives pod replacement. If it's gone (manual cleanup, host
+		// reboot), treat the VM as dead — the guest has no network.
+		if s.Network != nil && s.Network.TapDevice != "" {
+			if _, tapErr := net.InterfaceByName(s.Network.TapDevice); tapErr != nil {
+				logger.WithFields("sandbox_id", id, "tap", s.Network.TapDevice).
+					Warn("firecracker_recover: TAP device gone — network unrecoverable, killing VM")
+				if proc, ferr := os.FindProcess(s.PID); ferr == nil {
+					_ = proc.Kill()
+				}
+				CleanupNetwork(s.Network)
+				_ = os.RemoveAll(vmDir)
+				cleaned++
+				continue
+			}
+		}
+
 		// Everything checks out. Rebuild the MicroVM and put it in the
 		// map. We don't re-Wait() the process — we didn't fork it this
 		// time around, so cmd.Wait semantics don't apply. Kill() works
@@ -236,13 +255,22 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 			}
 		}
 
+		// Re-apply iptables rules for the recovered VM. With hostNetwork
+		// the rules survived in the host netns, but an operator may have
+		// flushed them during debugging, or a kube-proxy reconcile may
+		// have disturbed the chain ordering. configureIptables is
+		// idempotent (flush + recreate), so this is safe.
+		if s.Network != nil && s.Network.Mode != sandbox.NetworkDeny {
+			if iptErr := configureIptables(s.Network); iptErr != nil {
+				logger.WithFields("sandbox_id", id, "error", iptErr.Error()).
+					Warn("firecracker_recover: failed to re-apply iptables — guest egress may be broken")
+			}
+		}
+
 		// Non-deny VMs depend on a per-VM DNS proxy listening on the
-		// TAP's host IP. The iptables rules survived the restart
-		// (they're host-kernel state) and still direct DNS at hostIP:53
+		// TAP's host IP. The iptables rules direct DNS at hostIP:53
 		// — we just need to put the listener back. AllowedHosts and
-		// DNSServers were persisted; reconstruct from those. Now runs
-		// for Allow mode too — both modes route the guest through the
-		// proxy (Allow has an empty allowlist = allow-all).
+		// DNSServers were persisted; reconstruct from those.
 		if s.Network != nil && s.Network.Mode != sandbox.NetworkDeny {
 			proxy, perr := startVMDNSProxy(s.ID, s.Network.HostIP, s.Network.Mode, s.Network.AllowedHosts, s.Network.DNSServers)
 			if perr != nil {

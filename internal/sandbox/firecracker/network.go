@@ -179,29 +179,30 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 		MTU:          mtu,
 	}
 
-	// Create TAP device
-	if err := runCmd("ip", "tuntap", "add", tapName, "mode", "tap"); err != nil {
-		return nil, fmt.Errorf("failed to create TAP device: %w", err)
-	}
-
-	// Assign IP
-	if err := runCmd("ip", "addr", "add", hostIP+"/30", "dev", tapName); err != nil {
-		cleanupTap(tapName)
-		return nil, fmt.Errorf("failed to assign IP: %w", err)
-	}
-
-	// Pin the TAP MTU below the pod's outbound MTU so VXLAN/IPIP/Wireguard
-	// encapsulation on the K8s overlay can't black-hole large packets.
-	// See computeVMMTU and the vmMTUSafetyBuffer comment for the why.
-	if err := runCmd("ip", "link", "set", tapName, "mtu", strconv.Itoa(mtu)); err != nil {
-		cleanupTap(tapName)
-		return nil, fmt.Errorf("failed to set TAP MTU=%d: %w", mtu, err)
-	}
-
-	// Bring up
-	if err := runCmd("ip", "link", "set", tapName, "up"); err != nil {
-		cleanupTap(tapName)
-		return nil, fmt.Errorf("failed to bring up TAP: %w", err)
+	// With hostNetwork: true the TAP device survives fcagent pod
+	// replacement (it's in the host netns, not the pod's). If a
+	// previous instance created the TAP for this VM and we're
+	// re-provisioning after a restart, reuse the existing device
+	// instead of failing with "device already exists."
+	if _, err := net.InterfaceByName(tapName); err != nil {
+		if err := runCmd("ip", "tuntap", "add", tapName, "mode", "tap"); err != nil {
+			return nil, fmt.Errorf("failed to create TAP device: %w", err)
+		}
+		if err := runCmd("ip", "addr", "add", hostIP+"/30", "dev", tapName); err != nil {
+			cleanupTap(tapName)
+			return nil, fmt.Errorf("failed to assign IP: %w", err)
+		}
+		if err := runCmd("ip", "link", "set", tapName, "mtu", strconv.Itoa(mtu)); err != nil {
+			cleanupTap(tapName)
+			return nil, fmt.Errorf("failed to set TAP MTU=%d: %w", mtu, err)
+		}
+		if err := runCmd("ip", "link", "set", tapName, "up"); err != nil {
+			cleanupTap(tapName)
+			return nil, fmt.Errorf("failed to bring up TAP: %w", err)
+		}
+	} else {
+		logger.WithFields("tap", tapName, "vm_id", vmID).
+			Info("firecracker_network: TAP already exists, reusing (host netns survived restart)")
 	}
 
 	// Ensure the host forwards packets between the TAP interface and its
