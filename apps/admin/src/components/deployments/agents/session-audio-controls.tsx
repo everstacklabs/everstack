@@ -1,16 +1,6 @@
 import { useState, useRef, useCallback } from 'react'
 import { useSpeechToText } from '@/hooks/deployments/use-audio'
 import { useVoiceProfiles } from '@/hooks/deployments/use-voice'
-import {
-    Button,
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-    Tooltip,
-    TooltipProvider,
-} from '@everstack/ui/components'
 import { Icon } from '@iconify/react'
 
 interface SessionAudioControlsProps {

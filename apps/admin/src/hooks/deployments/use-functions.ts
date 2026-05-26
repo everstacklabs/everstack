@@ -16,7 +16,7 @@ import type {
     CreateFunctionResponse,
     UpdateFunctionResponse,
     DeleteFunctionResponse,
-} from '@everstack/proto/everstack/functions/v1/functions_pb'
+} from '@everstacklabs/proto/everstack/functions/v1/functions_pb'
 import { useSession } from '@/hooks/auth/use-auth'
 
 const FUNCTIONS_QUERY_KEY = ['functions']

@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useSandboxContext, SandboxPicker } from './sandbox-context'
-import { Iconify } from '@everstack/ui/icons'
-import { ui } from '@everstack/ui'
+import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstacklabs/ui'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 const { Badge, Collapsible, CollapsibleContent, CollapsibleTrigger } = ui

@@ -10,9 +10,9 @@ import {
   useBuiltinMetrics,
 } from '@/hooks/evaluations/use-score-configs'
 import type { BuiltinMetric } from '@/server/datasets'
-import { Iconify } from '@everstack/ui/icons'
-import { Button, Loader, toast } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
+import { Iconify } from '@everstacklabs/ui/icons'
+import { Button, Loader, toast } from '@everstacklabs/ui/components'
+import { ui } from '@everstacklabs/ui'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, Plus, Sparkles } from 'lucide-react'
 

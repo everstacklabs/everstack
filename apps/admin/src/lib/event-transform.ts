@@ -3,8 +3,8 @@
  * Converts internal events to user-friendly, sanitized versions
  */
 
-import type { Event } from '@everstack/proto/everstack/events/v1/events_service_pb'
-import { truncateString } from '@everstack/utils/functions/common'
+import type { Event } from '@everstacklabs/proto/everstack/events/v1/events_service_pb'
+import { truncateString } from '@everstacklabs/utils/functions/common'
 
 /**
  * User-visible event type

@@ -5,19 +5,19 @@
  */
 
 import type { Client } from "@connectrpc/connect";
-import type { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
+import type { GatewayService } from "@everstacklabs/proto/everstack/gateway/v1/gateway_service_pb.js";
 import { create } from "@bufbuild/protobuf";
 import {
   CreateResponseRequestSchema,
   ResponseInputSchema,
   type CreateResponseResponse as ProtoCreateResponseResponse,
   type ResponseOutputItem as ProtoResponseOutputItem,
-} from "@everstack/proto/everstack/gateway/v1/responses_pb.js";
+} from "@everstacklabs/proto/everstack/gateway/v1/responses_pb.js";
 import {
   ContentPartSchema,
   ToolChoiceSchema,
   Role as ProtoRole,
-} from "@everstack/proto/everstack/gateway/v1/chat_pb.js";
+} from "@everstacklabs/proto/everstack/gateway/v1/chat_pb.js";
 
 import { fromConnectError } from "../errors.js";
 

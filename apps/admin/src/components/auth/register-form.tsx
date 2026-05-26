@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useRegister } from '../../hooks/auth/use-auth'
-import { ui } from '@everstack/ui'
 import { Link } from '@tanstack/react-router'
 
 

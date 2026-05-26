@@ -1,4 +1,4 @@
-import { Label, Switch, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
+import { Label, Switch, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstacklabs/ui/components'
 import type { ResponseConfig } from '../../types'
 
 interface Props { config: ResponseConfig; onChange: (config: ResponseConfig) => void }

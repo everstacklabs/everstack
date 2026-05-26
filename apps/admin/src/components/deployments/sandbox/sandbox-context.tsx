@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstacklabs/ui/components'
 import type { SandboxInstance } from '@/server/sandbox'
 import { useNavigate } from '@tanstack/react-router'
 import { isSandboxRunning, sandboxStatusLabel } from './lifecycle'

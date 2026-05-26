@@ -1,5 +1,5 @@
 {
-  "name": "@everstack/admin",
+  "name": "@everstacklabs/admin",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,11 +13,6 @@
     "check": "prettier --write ."
   },
   "dependencies": {
-    "@everstack/admin-core": "workspace:*",
-    "@everstack/client": "workspace:*",
-    "@everstack/proto": "workspace:*",
-    "@everstack/ui": "workspace:*",
-    "@everstack/utils": "workspace:*",
     "@iconify/react": "6.0.2",
     "@monaco-editor/react": "^4.7.0",
     "@radix-ui/react-dialog": "^1.1.15",
@@ -63,9 +58,6 @@
     "zustand": "^5.0.8"
   },
   "devDependencies": {
-    "@everstack/eslint-config": "workspace:*",
-    "@everstack/tailwind-config": "workspace:*",
-    "@everstack/typescript-config": "workspace:*",
     "@tanstack/eslint-config": "^0.3.0",
     "@testing-library/dom": "^10.4.0",
     "@testing-library/react": "^16.2.0",

@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { useDeployment, useUpdateDeployment, useDeploymentInvocations } from '@/hooks/deployments/use-agent-deployments'
 import { DeploymentKeysSection } from './deployment-keys-section'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { formatTimestamp } from '@everstacklabs/utils/functions/index'
 
 const {
     Sheet,

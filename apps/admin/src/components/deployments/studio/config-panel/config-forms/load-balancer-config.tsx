@@ -1,4 +1,4 @@
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstacklabs/ui/components'
 import { Icon } from '@iconify/react'
 import type { LoadBalancerConfig } from '../../types'
 

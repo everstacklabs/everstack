@@ -1,7 +1,6 @@
 import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { AuthService } from '@everstack/proto/everstack/auth/v1/auth_service_pb'
+import { AuthService } from '@everstacklabs/proto/everstack/auth/v1/auth_service_pb'
 import {
     GetAuthModeRequestSchema,
     GetSessionRequestSchema,
@@ -14,7 +13,7 @@ import {
     ListTeamMembersRequestSchema,
     RemoveTeamMemberRequestSchema,
     RevokeInvitationRequestSchema,
-} from '@everstack/proto/everstack/auth/v1/auth_pb'
+} from '@everstacklabs/proto/everstack/auth/v1/auth_pb'
 import type {
     GetAuthModeResponse,
     GetSessionResponse,
@@ -35,7 +34,7 @@ import type {
     RemoveTeamMemberResponse,
     RevokeInvitationRequest,
     RevokeInvitationResponse,
-} from '@everstack/proto/everstack/auth/v1/auth_pb'
+} from '@everstacklabs/proto/everstack/auth/v1/auth_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

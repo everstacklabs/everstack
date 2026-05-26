@@ -6,8 +6,8 @@ import { listSessions } from '@/server/agents'
 import { getOrCreatePlatformAgent } from '@/server/platform-agent'
 import { useSession } from '@/hooks/auth/use-auth'
 import { cn } from '@/lib/utils'
-import { Button } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
+import { Button } from '@everstacklabs/ui/components'
+import { ui } from '@everstacklabs/ui'
 
 const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } = ui
 

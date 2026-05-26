@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useSandboxCrons, useCreateCron, useUpdateCron, useDeleteCron } from '@/hooks/deployments/use-sandbox'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
-import { Loader, toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
-import { ui } from '@everstack/ui'
+import { Loader, toast } from '@everstacklabs/ui/components'
+import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstacklabs/ui'
 
 const { Button, Input, Label, Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, Switch } = ui
 

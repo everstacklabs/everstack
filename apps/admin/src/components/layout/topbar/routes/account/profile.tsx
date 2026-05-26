@@ -1,5 +1,5 @@
 import { type ActionGroup } from '@/components/layout/topbar/types'
-import { Edit } from '@everstack/ui/icons'
+import { Edit } from '@everstacklabs/ui/icons'
 
 export const AccountProfileActions: ActionGroup[] = [
     {

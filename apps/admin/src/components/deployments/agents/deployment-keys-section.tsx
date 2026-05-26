@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { useDeploymentKeys, useCreateDeploymentKey, useRevokeDeploymentKey } from '@/hooks/deployments/use-agent-deployments'
-import { formatTimestamp } from '@everstack/utils/functions/index'
-import { Iconify } from '@everstack/ui/icons'
+import { formatTimestamp } from '@everstacklabs/utils/functions/index'
+import { Iconify } from '@everstacklabs/ui/icons'
 
 const { Button, Input, Label, Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody } = ui
 

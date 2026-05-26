@@ -10,7 +10,7 @@ import {
   useMetricsDimensionOptions,
   type MetricsFilterOptions,
 } from '@/hooks/observability/use-metrics'
-import { ui, recharts } from '@everstack/ui'
+import { ui, recharts } from '@everstacklabs/ui'
 import {
   Activity,
   Clock,
@@ -29,7 +29,7 @@ import {
 import dayjs from 'dayjs'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
 import { getProviderAsset } from '@/components/providers/provider-icon'
-import { Iconify } from '@everstack/ui'
+import { Iconify } from '@everstacklabs/ui'
 
 type ProtoTimestamp = {
   seconds?: bigint | number

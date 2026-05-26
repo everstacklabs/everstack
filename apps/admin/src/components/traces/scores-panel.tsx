@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ui } from '@everstack/ui'
-import { cn } from '@everstack/utils/functions/cn'
+import { ui } from '@everstacklabs/ui'
+import { cn } from '@everstacklabs/utils/functions/cn'
 import {
     Star,
     Plus,

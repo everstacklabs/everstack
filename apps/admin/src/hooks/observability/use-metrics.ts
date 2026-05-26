@@ -7,7 +7,7 @@ import {
 import type {
   GetMetricsDashboardResponse,
   GetMetricsTimeSeriesResponse,
-} from '@everstack/proto/everstack/traces/v1/observability_pb'
+} from '@everstacklabs/proto/everstack/traces/v1/observability_pb'
 
 const METRICS_DASHBOARD_KEY = ['metrics-dashboard']
 const METRICS_TIMESERIES_KEY = ['metrics-timeseries']

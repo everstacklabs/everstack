@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { Pause, Play, RotateCcw, Zap } from 'lucide-react'
-import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import type { Span } from '@everstacklabs/proto/everstack/traces/v1/traces_pb'
 import { getAttr } from '@/utils/traces-common'
 import { formatDuration } from '@/utils/trace-formatters'
 

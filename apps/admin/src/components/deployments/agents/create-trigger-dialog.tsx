@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useCreateTrigger } from '@/hooks/deployments/use-agent-triggers'
 import { useAgents } from '@/hooks/deployments/use-agents'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 
 const { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } = ui
 

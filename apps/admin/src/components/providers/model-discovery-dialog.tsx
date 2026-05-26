@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react'
-import { Iconify, ui } from '@everstack/ui'
+import { Iconify, ui } from '@everstacklabs/ui'
 import { Search, Plus, Loader2, RefreshCw } from 'lucide-react'
 import { useSearchModels, useAddCustomModel, useCustomModels } from '../../hooks/use-model-discovery'
 import { useDebounce } from '../../hooks/use-debounce'
-import { InputWithIcon, toast } from '@everstack/ui/components'
+import { InputWithIcon, toast } from '@everstacklabs/ui/components'
 
 const { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Button, Input, Label, Tabs, TabsContent, TabsList, TabsTrigger, Badge } = ui
 

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ui } from '@everstack/ui'
-import { Switch } from '@everstack/ui/components'
+import { ui } from '@everstacklabs/ui'
+import { Switch } from '@everstacklabs/ui/components'
 import { useDeployAgent } from '@/hooks/deployments/use-agent-deployments'
 
 const { Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody, Button, Input, Label, Textarea } = ui

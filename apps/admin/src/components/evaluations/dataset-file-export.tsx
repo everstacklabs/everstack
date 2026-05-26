@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
-import { Button } from '@everstack/ui/components'
+import { Button } from '@everstacklabs/ui/components'
 import { Download } from 'lucide-react'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 
 const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
 

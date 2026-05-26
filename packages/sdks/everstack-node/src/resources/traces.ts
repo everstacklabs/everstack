@@ -33,7 +33,7 @@
  */
 
 import type { Client } from "@connectrpc/connect";
-import { TracesService } from "@everstack/proto/everstack/traces/v1/traces_service_pb.js";
+import { TracesService } from "@everstacklabs/proto/everstack/traces/v1/traces_service_pb.js";
 
 import { fromConnectError } from "../errors.js";
 
@@ -68,6 +68,30 @@ export class Traces {
       request: MethodInput<"deleteScore">,
       options?: MethodOptions<"deleteScore">,
     ) => this._call("deleteScore", request, options),
+  };
+
+  /**
+   * Workflow-level analysis.
+   */
+  readonly workflow = {
+    getMetrics: (
+      request: MethodInput<"getWorkflowMetrics">,
+      options?: MethodOptions<"getWorkflowMetrics">,
+    ) => this._call("getWorkflowMetrics", request, options),
+  };
+
+  /**
+   * Observation-level queries (step-ordered, full I/O).
+   */
+  readonly observations = {
+    listByStep: (
+      request: MethodInput<"listObservationsByStep">,
+      options?: MethodOptions<"listObservationsByStep">,
+    ) => this._call("listObservationsByStep", request, options),
+    getIO: (
+      request: MethodInput<"getObservationIO">,
+      options?: MethodOptions<"getObservationIO">,
+    ) => this._call("getObservationIO", request, options),
   };
 
   /**
@@ -207,5 +231,36 @@ export class Traces {
     options?: MethodOptions<"getTraceAnalytics">,
   ): Promise<MethodOutput<"getTraceAnalytics">> {
     return this._call("getTraceAnalytics", request, options);
+  }
+
+  /**
+   * Aggregated workflow performance metrics for a trace.
+   */
+  getWorkflowMetrics(
+    request: MethodInput<"getWorkflowMetrics">,
+    options?: MethodOptions<"getWorkflowMetrics">,
+  ): Promise<MethodOutput<"getWorkflowMetrics">> {
+    return this._call("getWorkflowMetrics", request, options);
+  }
+
+  /**
+   * List observations for a trace ordered by execution step, optionally
+   * filtered by workflow / node / step range / type.
+   */
+  listObservationsByStep(
+    request: MethodInput<"listObservationsByStep">,
+    options?: MethodOptions<"listObservationsByStep">,
+  ): Promise<MethodOutput<"listObservationsByStep">> {
+    return this._call("listObservationsByStep", request, options);
+  }
+
+  /**
+   * Retrieve full input/output data for specific observations.
+   */
+  getObservationIO(
+    request: MethodInput<"getObservationIO">,
+    options?: MethodOptions<"getObservationIO">,
+  ): Promise<MethodOutput<"getObservationIO">> {
+    return this._call("getObservationIO", request, options);
   }
 }

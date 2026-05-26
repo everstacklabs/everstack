@@ -6,7 +6,7 @@
  *
  * @example
  * ```typescript
- * import Everstack from '@everstack/everstack';
+ * import Everstack from '@everstacklabs/everstack';
  *
  * // Option 1: Synchronous constructor (uses full catalog types)
  * const client = new Everstack({ apiKey: 'pk_...' });
@@ -22,17 +22,20 @@
  */
 
 import { createClient, type Client } from "@connectrpc/connect";
-import { AgentsService } from "@everstack/proto/everstack/agents/v1/agents_service_pb.js";
+import { AgentsService } from "@everstacklabs/proto/everstack/agents/v1/agents_service_pb.js";
+import { ChannelsService } from "@everstacklabs/proto/everstack/channels/v1/channels_service_pb.js";
 import {
   DatasetService,
   EvalService,
-} from "@everstack/proto/everstack/datasets/v1/datasets_service_pb.js";
-import { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
-import { ObservabilityService } from "@everstack/proto/everstack/traces/v1/observability_service_pb.js";
-import { TracesService } from "@everstack/proto/everstack/traces/v1/traces_service_pb.js";
+} from "@everstacklabs/proto/everstack/datasets/v1/datasets_service_pb.js";
+import { GatewayService } from "@everstacklabs/proto/everstack/gateway/v1/gateway_service_pb.js";
+import { ScoreService } from "@everstacklabs/proto/everstack/scores/v1/service_pb.js";
+import { ObservabilityService } from "@everstacklabs/proto/everstack/traces/v1/observability_service_pb.js";
+import { TracesService } from "@everstacklabs/proto/everstack/traces/v1/traces_service_pb.js";
 
 import { Agents } from "./resources/agents.js";
 import { Audio } from "./resources/audio.js";
+import { Channels } from "./resources/channels.js";
 import { Chat } from "./resources/chat.js";
 import { Datasets, Evaluations } from "./resources/datasets.js";
 import { Embeddings } from "./resources/embeddings.js";
@@ -43,6 +46,7 @@ import { Moderations } from "./resources/moderations.js";
 import { Observability } from "./resources/observability.js";
 import { Rerank } from "./resources/rerank.js";
 import { Responses } from "./resources/responses.js";
+import { Scores } from "./resources/scores.js";
 import { Traces } from "./resources/traces.js";
 import { createTransport, type TransportOptions } from "./transport.js";
 import type { AllModels } from "./generated/models.js";
@@ -191,6 +195,16 @@ export class Everstack<TModels extends string = AllModels> {
    */
   readonly traces: Traces;
 
+  /**
+   * Scores resource (submit and query evaluation scores)
+   */
+  readonly scores: Scores;
+
+  /**
+   * Channels resource (Slack, Discord, etc. channel bindings)
+   */
+  readonly channels: Channels;
+
   /** @internal The underlying Connect client */
   readonly _client: Client<typeof GatewayService>;
 
@@ -232,16 +246,19 @@ export class Everstack<TModels extends string = AllModels> {
     this._client = createClient(GatewayService, transport);
 
     const agentsClient = createClient(AgentsService, transport);
+    const channelsClient = createClient(ChannelsService, transport);
     const datasetsClient = createClient(DatasetService, transport);
     const evaluationsClient = createClient(EvalService, transport);
     const observabilityClient = createClient(ObservabilityService, transport);
+    const scoresClient = createClient(ScoreService, transport);
     const tracesClient = createClient(TracesService, transport);
 
     // Initialize resources
     this.chat = new Chat<TModels>(this._client);
     this.embeddings = new Embeddings<TModels>(this._client);
     this.models = new Models(this._client);
-    this.agents = new Agents(agentsClient);
+    this.agents = new Agents(agentsClient, this._options.orgId);
+    this.channels = new Channels(channelsClient);
     this.datasets = new Datasets(datasetsClient);
     this.evaluations = new Evaluations(evaluationsClient);
     this.memory = new Memory({
@@ -255,6 +272,7 @@ export class Everstack<TModels extends string = AllModels> {
     this.moderations = new Moderations(this._client);
     this.rerank = new Rerank(this._client);
     this.responses = new Responses(this._client);
+    this.scores = new Scores(scoresClient);
     this.observability = new Observability(observabilityClient);
     this.traces = new Traces(tracesClient);
   }
@@ -315,7 +333,7 @@ export class Everstack<TModels extends string = AllModels> {
  *
  * @example
  * ```typescript
- * import Everstack from '@everstack/everstack';
+ * import Everstack from '@everstacklabs/everstack';
  * ```
  */
 export default Everstack;

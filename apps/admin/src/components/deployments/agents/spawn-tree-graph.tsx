@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { cn } from '@/lib/utils'
-import { Iconify } from '@everstack/ui/icons'
+import { Iconify } from '@everstacklabs/ui/icons'
 
 type SpawnNode = {
     id: string

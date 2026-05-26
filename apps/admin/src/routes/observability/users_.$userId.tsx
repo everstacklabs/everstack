@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceUser } from '@/hooks/observability/use-users'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { Icon } from '@iconify/react'
 import { LinkedTracesTable } from '@/components/observability/linked-traces-table'
 

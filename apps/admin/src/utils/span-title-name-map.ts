@@ -1,7 +1,7 @@
 // Map technical span names to human-readable titles
 
-import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { capitalize } from '@everstack/utils/functions/capitalize'
+import type { Span } from '@everstacklabs/proto/everstack/traces/v1/traces_pb'
+import { capitalize } from '@everstacklabs/utils/functions/capitalize'
 import { getProviderName } from './extract-provider-name'
 import { getAttr, type SpanDisplayConfig } from './traces-common'
 

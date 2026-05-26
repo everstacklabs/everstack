@@ -1,18 +1,7 @@
 import { useState } from 'react'
 import { useCollections, useQueryCollection } from '@/hooks/deployments/use-memory'
-import {
-    Button,
-    Input,
-    Label,
-    Loader,
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
-import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstacklabs/ui'
+import { Iconify } from '@everstacklabs/ui/icons'
 import { SearchResultRow } from './query-playground'
 import type { MemorySearchResult } from '@/server/memory'
 

@@ -1,8 +1,8 @@
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceUsers } from '@/hooks/observability/use-users'
-import { Iconify } from '@everstack/ui/icons'
-import { Loader } from '@everstack/ui/components'
+import { Iconify } from '@everstacklabs/ui/icons'
+import { Loader } from '@everstacklabs/ui/components'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 
 type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }

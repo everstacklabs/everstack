@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ui } from '@everstack/ui'
-import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstacklabs/ui'
+import { Iconify } from '@everstacklabs/ui/icons'
 import { useCatalogStatus } from '@/hooks/vault/use-catalog'
 import { ChangelogModal } from './changelog-dialog'
 

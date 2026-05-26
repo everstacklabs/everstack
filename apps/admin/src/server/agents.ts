@@ -1,7 +1,5 @@
-import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { AgentsService } from '@everstack/proto/everstack/agents/v1/agents_service_pb'
+import { AgentsService } from '@everstacklabs/proto/everstack/agents/v1/agents_service_pb'
 import type {
     ListAgentsRequest,
     ListAgentsResponse,
@@ -55,7 +53,7 @@ import type {
     ListAgentLinksResponse,
     DeleteAgentLinkRequest,
     DeleteAgentLinkResponse,
-} from '@everstack/proto/everstack/agents/v1/agents_pb'
+} from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
 import {
     ListAgentsRequestSchema,
     CreateAgentRequestSchema,
@@ -90,7 +88,7 @@ import {
     TaskPermissionMode,
     AgentLifecycleMode,
     AgentLifecycleStatus,
-} from '@everstack/proto/everstack/agents/v1/agents_pb'
+} from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
 type JsonObject = { [k: string]: JsonValue }
 type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
 

@@ -9,12 +9,12 @@ import {
   useDeleteQueue,
 } from '@/hooks/evaluations/use-annotations'
 import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
-import { Iconify } from '@everstack/ui/icons'
-import { Button, Loader, toast } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
+import { Iconify } from '@everstacklabs/ui/icons'
+import { Button, Loader, toast } from '@everstacklabs/ui/components'
+import { ui } from '@everstacklabs/ui'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, Plus } from 'lucide-react'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { formatTimestamp } from '@everstacklabs/utils/functions/index'
 
 const {
   Input,

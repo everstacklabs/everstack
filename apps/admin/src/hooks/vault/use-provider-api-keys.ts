@@ -16,7 +16,7 @@ import type {
     ToggleAPIKeyResponse,
     DeleteProviderAPIKeyResponse,
     ProviderAPIKey,
-} from '@everstack/proto/everstack/providers/providers_pb'
+} from '@everstacklabs/proto/everstack/providers/providers_pb'
 
 /**
  * Query key factory for provider API key queries

@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
 import { getTrialStatus } from '@/server/license'
-import type { GetTrialStatusResponse } from '@everstack/proto/everstack/gateway/v1/gateway_pb'
 
 /**
  * Query key factory for trial-related queries

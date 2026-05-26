@@ -1,5 +1,5 @@
 {
-  "name": "@everstack/client",
+  "name": "@everstacklabs/client",
   "version": "0.0.0",
   "type": "module",
   "private": true,
@@ -74,9 +74,7 @@
   "devDependencies": {
     "@bufbuild/buf": "^1.53.0",
     "@bufbuild/protocompile": "^0.0.1",
-    "@everstack/typescript-config": "workspace:*",
     "@types/node": "^24.0.14",
-    "@everstack/eslint-config": "workspace:*",
     "@typescript-eslint/eslint-plugin": "^8.15.0",
     "@typescript-eslint/parser": "^8.15.0",
     "eslint": "^8.57.0",
@@ -91,7 +89,6 @@
     "@connectrpc/connect-node": "^2.1.0",
     "@connectrpc/connect-query": "^2.2.0",
     "@connectrpc/connect-web": "^2.0.0",
-    "@everstack/proto": "workspace:*",
     "jose": "^5.3.0"
   }
 }

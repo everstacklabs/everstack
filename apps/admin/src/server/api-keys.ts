@@ -1,7 +1,6 @@
 import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { ApiKeyService } from '@everstack/proto/everstack/api_key/v1/api_key_service_pb'
+import { ApiKeyService } from '@everstacklabs/proto/everstack/api_key/v1/api_key_service_pb'
 import type {
     CreateApiKeyRequest,
     CreateApiKeyResponse,
@@ -12,14 +11,14 @@ import type {
     ListApiKeysRequest,
     ListApiKeysResponse,
     ApiKey,
-} from '@everstack/proto/everstack/api_key/v1/api_key_pb'
+} from '@everstacklabs/proto/everstack/api_key/v1/api_key_pb'
 import {
     CreateApiKeyRequestSchema,
     DeleteApiKeyRequestSchema,
     GetApiKeyRequestSchema,
     ListApiKeysRequestSchema,
     ApiKeyType,
-} from '@everstack/proto/everstack/api_key/v1/api_key_pb'
+} from '@everstacklabs/proto/everstack/api_key/v1/api_key_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

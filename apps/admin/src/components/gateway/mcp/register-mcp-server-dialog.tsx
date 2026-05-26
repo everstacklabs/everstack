@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
-import { ui } from '@everstack/ui'
-import { toast } from '@everstack/ui/components'
+import { ui } from '@everstacklabs/ui'
+import { toast } from '@everstacklabs/ui/components'
 import { useRegisterMcpServer, useInitiateMcpOAuth } from '@/hooks/gateway/use-mcp'
 import type { McpTransportType, McpAuthType } from '@/server/mcp'
 

@@ -1,7 +1,6 @@
 import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { FunctionsService } from '@everstack/proto/everstack/functions/v1/functions_service_pb'
+import { FunctionsService } from '@everstacklabs/proto/everstack/functions/v1/functions_service_pb'
 import type {
     CreateFunctionRequest,
     CreateFunctionResponse,
@@ -19,7 +18,7 @@ import type {
     IsolatedConfig,
     GetIsolationStatusRequest,
     GetIsolationStatusResponse,
-} from '@everstack/proto/everstack/functions/v1/functions_pb'
+} from '@everstacklabs/proto/everstack/functions/v1/functions_pb'
 import {
     CreateFunctionRequestSchema,
     GetFunctionRequestSchema,
@@ -31,7 +30,7 @@ import {
     WebhookConfigSchema,
     ProxyConfigSchema,
     IsolatedConfigSchema,
-} from '@everstack/proto/everstack/functions/v1/functions_pb'
+} from '@everstacklabs/proto/everstack/functions/v1/functions_pb'
 type JsonObject = { [k: string]: JsonValue }
 type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
 

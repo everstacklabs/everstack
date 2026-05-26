@@ -2,9 +2,9 @@ import { useState, useCallback, useEffect } from 'react'
 import { useCreateVoiceProfile, useUpdateVoiceProfile } from '@/hooks/deployments/use-voice'
 import { useStorageConfigs } from '@/hooks/settings/use-storage'
 import { AudioRecorder } from './audio-recorder'
-import { ui } from '@everstack/ui'
-import { Iconify } from '@everstack/ui/icons'
-import { toast } from '@everstack/ui/components'
+import { ui } from '@everstacklabs/ui'
+import { Iconify } from '@everstacklabs/ui/icons'
+import { toast } from '@everstacklabs/ui/components'
 import type { VoiceCloneProfile } from '@/server/voice'
 
 const {

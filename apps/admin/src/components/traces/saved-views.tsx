@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import {
     Bookmark,
     BookmarkPlus,
@@ -8,7 +8,7 @@ import {
     Link as LinkIcon,
     Trash2,
 } from 'lucide-react'
-import { cn } from '@everstack/utils/functions/cn'
+import { cn } from '@everstacklabs/utils/functions/cn'
 
 const { Button, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider } = ui
 

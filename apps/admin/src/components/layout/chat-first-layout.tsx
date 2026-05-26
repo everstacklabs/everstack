@@ -1,12 +1,12 @@
 import { type PropsWithChildren } from 'react'
 import { cn } from '@/lib/utils'
-import { useMediaQuery } from '@everstack/ui'
+import { useMediaQuery } from '@everstacklabs/ui'
 import { useState, useEffect } from 'react'
 import { SideNavContext } from './main-nav'
 import { AppSidebarNav } from './sidebar/app-sidebar-nav'
 import { useContextPanelStore } from '@/stores/context-panel-store'
 import { X } from 'lucide-react'
-import { Button } from '@everstack/ui/components'
+import { Button } from '@everstacklabs/ui/components'
 
 type ChatFirstLayoutProps = PropsWithChildren<{}>
 

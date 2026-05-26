@@ -1,4 +1,4 @@
-import { Plus } from '@everstack/ui/icons'
+import { Plus } from '@everstacklabs/ui/icons'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { getApiKeyTypeOptions } from '@/lib/api-key-utils'
 

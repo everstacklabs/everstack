@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { ui } from '@everstack/ui'
-import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstacklabs/ui'
+import { Iconify } from '@everstacklabs/ui/icons'
 
 const { Card, CardHeader, CardTitle, CardDescription, CardContent, Badge } = ui
 

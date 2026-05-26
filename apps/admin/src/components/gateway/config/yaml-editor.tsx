@@ -8,7 +8,7 @@ import CssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker'
 import HtmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker'
 import TsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker'
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
-import { cn } from '@everstack/utils/functions/cn'
+import { cn } from '@everstacklabs/utils/functions/cn'
 import { CONFIG_SCHEMAS } from './schemas'
 import type { ConfigSectionName } from '@/server/gateway-config'
 

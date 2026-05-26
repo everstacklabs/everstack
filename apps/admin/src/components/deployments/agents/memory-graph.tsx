@@ -21,7 +21,7 @@ import {
 import type { EdgeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { X } from 'lucide-react'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import type { AgentMemoryEntry } from '@/server/agents'
 import {
   computeLayout,

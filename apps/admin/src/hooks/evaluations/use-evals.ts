@@ -20,7 +20,7 @@ import {
     type EvalRunItem,
     type EvalSchedule,
 } from '@/server/evals'
-import type { GetEvalRunSummaryResponse } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
+import type { GetEvalRunSummaryResponse } from '@everstacklabs/proto/everstack/datasets/v1/datasets_pb'
 import { useSession } from '@/hooks/auth'
 
 const EVAL_RUNS_KEY = ['eval-runs']

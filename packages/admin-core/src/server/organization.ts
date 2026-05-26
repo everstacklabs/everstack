@@ -1,5 +1,5 @@
-import { createClientFor, createConnectTransport, timestampDate } from '@everstack/client'
-import { OrganizationService } from '@everstack/proto/everstack/org/v1/org_service_pb'
+import { createClientFor, createConnectTransport, timestampDate } from '@everstacklabs/client'
+import { OrganizationService } from '@everstacklabs/proto/everstack/org/v1/org_service_pb'
 import type {
     Organization as ProtoOrganization,
     OrganizationMember as ProtoMember,
@@ -7,8 +7,8 @@ import type {
     OrganizationWithRole as ProtoOrgWithRole,
     MemberRole as ProtoMemberRole,
     WorkspaceEnvironment as ProtoWorkspaceEnv,
-} from '@everstack/proto/everstack/org/v1/org_pb'
-import type { Timestamp } from '@everstack/client'
+} from '@everstacklabs/proto/everstack/org/v1/org_pb'
+import type { Timestamp } from '@everstacklabs/client'
 
 /**
  * Organization object

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Input, Label, Button } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
+import { Input, Label, Button } from '@everstacklabs/ui/components'
+import { ui } from '@everstacklabs/ui'
 import { useQueryCollection } from '@/hooks/deployments/use-memory'
 import type { MemorySearchResult } from '@/server/memory'
 

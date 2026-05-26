@@ -1,13 +1,3 @@
-import {
-  Input,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Switch,
-} from '@everstack/ui/components'
 import { type CacheConfig, CACHE_TYPES } from './types'
 
 interface CacheFormProps {

@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { Settings, Copy, Trash2 } from 'lucide-react'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { useStudioStore } from '@/stores/studio-store'
 
 const {

@@ -3,12 +3,476 @@
  *
  * Provides typed access to agent, session, sandbox, deployment,
  * trigger, and integration APIs.
+ *
+ * Two usage modes:
+ *  1. Ergonomic — plain JS objects with snake_case fields:
+ *       const agent = await client.agents.create({ name: "Coder", model: "gpt-4o" });
+ *       const stream = await client.agents.stream(agent.id, "Fix the bug");
+ *
+ *  2. Raw proto — full proto types via sub-resources (definitions, sessions, etc.):
+ *       const res = await client.agents.definitions.create({ tenantId: "...", ... });
  */
 
 import type { Client } from "@connectrpc/connect";
-import { AgentsService } from "@everstack/proto/everstack/agents/v1/agents_service_pb.js";
+import { AgentsService } from "@everstacklabs/proto/everstack/agents/v1/agents_service_pb.js";
+import {
+  AgentMode as ProtoAgentMode,
+  AgentLifecycleMode as ProtoLifecycleMode,
+  TaskPermissionMode as ProtoTaskPermission,
+  SessionStatus as ProtoSessionStatus,
+  TurnStatus as ProtoTurnStatus,
+  SandboxStatus as ProtoSandboxStatus,
+  type AgentDefinition as ProtoAgentDef,
+  type AgentSession as ProtoSession,
+  type AgentSessionTurn as ProtoTurn,
+  type AgentEvent as ProtoAgentEvent,
+  type SandboxInstance as ProtoSandboxInstance,
+} from "@everstacklabs/proto/everstack/agents/v1/agents_pb.js";
 
 import { fromConnectError } from "../errors.js";
+import type {
+  Agent,
+  AgentMode,
+  AgentStreamEvent,
+  CreateAgentParams,
+  CreateSandboxParams,
+  CreateSandboxResult,
+  CreateSessionParams,
+  LifecycleMode,
+  LifecycleStatus,
+  ListAgentsParams,
+  RunTurnParams,
+  RunTurnResult,
+  RunTurnStreamParams,
+  SandboxStatusLiteral,
+  Session,
+  SessionStatus,
+  TextDeltaEvent,
+  Turn,
+  TurnEndEvent,
+  TurnStatus,
+  TaskPermission,
+  UpdateAgentParams,
+  SandboxInstance as SandboxInstanceType,
+} from "../types/agents.js";
+
+// ---------------------------------------------------------------------------
+// Proto ↔ Ergonomic mapping helpers
+// ---------------------------------------------------------------------------
+
+function toProtoAgentMode(mode?: AgentMode): ProtoAgentMode {
+  switch (mode) {
+    case "primary": return ProtoAgentMode.PRIMARY;
+    case "subagent": return ProtoAgentMode.SUBAGENT;
+    default: return ProtoAgentMode.UNSPECIFIED;
+  }
+}
+
+function fromProtoAgentMode(mode: ProtoAgentMode): AgentMode {
+  switch (mode) {
+    case ProtoAgentMode.PRIMARY: return "primary";
+    case ProtoAgentMode.SUBAGENT: return "subagent";
+    default: return "primary";
+  }
+}
+
+function toProtoLifecycleMode(mode?: LifecycleMode): ProtoLifecycleMode {
+  switch (mode) {
+    case "ephemeral": return ProtoLifecycleMode.EPHEMERAL;
+    case "persistent": return ProtoLifecycleMode.PERSISTENT;
+    default: return ProtoLifecycleMode.UNSPECIFIED;
+  }
+}
+
+function fromProtoLifecycleMode(mode: ProtoLifecycleMode): LifecycleMode {
+  switch (mode) {
+    case ProtoLifecycleMode.PERSISTENT: return "persistent";
+    default: return "ephemeral";
+  }
+}
+
+function toProtoTaskPermission(mode?: TaskPermission): ProtoTaskPermission {
+  switch (mode) {
+    case "ask": return ProtoTaskPermission.ASK;
+    case "always": return ProtoTaskPermission.ALWAYS;
+    case "deny": return ProtoTaskPermission.DENY;
+    default: return ProtoTaskPermission.UNSPECIFIED;
+  }
+}
+
+function fromProtoTaskPermission(mode: ProtoTaskPermission): TaskPermission {
+  switch (mode) {
+    case ProtoTaskPermission.ASK: return "ask";
+    case ProtoTaskPermission.ALWAYS: return "always";
+    case ProtoTaskPermission.DENY: return "deny";
+    default: return "ask";
+  }
+}
+
+function fromProtoSessionStatus(s: ProtoSessionStatus): SessionStatus {
+  switch (s) {
+    case ProtoSessionStatus.CREATED: return "created";
+    case ProtoSessionStatus.RUNNING: return "running";
+    case ProtoSessionStatus.WAITING_FOR_INPUT: return "waiting_for_input";
+    case ProtoSessionStatus.WAITING_FOR_APPROVAL: return "waiting_for_approval";
+    case ProtoSessionStatus.COMPLETED: return "completed";
+    case ProtoSessionStatus.FAILED: return "failed";
+    case ProtoSessionStatus.CANCELLED: return "cancelled";
+    case ProtoSessionStatus.HIBERNATED: return "hibernated";
+    default: return "created";
+  }
+}
+
+function fromProtoTurnStatus(s: ProtoTurnStatus): TurnStatus {
+  switch (s) {
+    case ProtoTurnStatus.PENDING: return "pending";
+    case ProtoTurnStatus.RUNNING: return "running";
+    case ProtoTurnStatus.COMPLETED: return "completed";
+    case ProtoTurnStatus.FAILED: return "failed";
+    default: return "pending";
+  }
+}
+
+function fromProtoSandboxStatus(s: ProtoSandboxStatus): SandboxStatusLiteral {
+  switch (s) {
+    case ProtoSandboxStatus.PENDING: return "pending";
+    case ProtoSandboxStatus.RUNNING: return "running";
+    case ProtoSandboxStatus.STOPPED: return "stopped";
+    case ProtoSandboxStatus.FAILED: return "failed";
+    default: return "pending";
+  }
+}
+
+const LIFECYCLE_STATUS_MAP: Record<number, LifecycleStatus> = {
+  1: "created",
+  2: "provisioning",
+  3: "running",
+  4: "sleeping",
+  5: "waking",
+  6: "failed",
+  7: "terminated",
+  8: "idle",
+};
+
+function ts(t: { seconds?: bigint } | undefined): string {
+  if (!t || !t.seconds) return "";
+  return new Date(Number(t.seconds) * 1000).toISOString();
+}
+
+function tsOrNull(t: { seconds?: bigint } | undefined): string | null {
+  if (!t || !t.seconds || t.seconds === 0n) return null;
+  return new Date(Number(t.seconds) * 1000).toISOString();
+}
+
+function structToRecord(s: unknown): Record<string, unknown> | null {
+  if (!s) return null;
+  if (typeof s === "object" && s !== null && "fields" in s) {
+    const fields = (s as { fields: Record<string, unknown> }).fields;
+    const result: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(fields)) {
+      result[k] = v;
+    }
+    return result;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Transform proto → ergonomic
+// ---------------------------------------------------------------------------
+
+function fromProtoAgent(p: ProtoAgentDef): Agent {
+  return {
+    id: p.id,
+    tenant_id: p.tenantId,
+    name: p.name,
+    description: p.description,
+    model: p.model,
+    system_prompt: p.systemPrompt,
+    tools: [...p.tools],
+    config: structToRecord(p.config),
+    max_turns: p.maxTurns,
+    max_tool_calls_per_turn: p.maxToolCallsPerTurn,
+    enabled: p.enabled,
+    created_at: ts(p.createdAt),
+    updated_at: ts(p.updatedAt),
+    mode: fromProtoAgentMode(p.mode),
+    max_steps: p.maxSteps ?? null,
+    task_permission_mode: fromProtoTaskPermission(p.taskPermissionMode),
+    hidden: p.hidden,
+    color: p.color ?? null,
+    working_directory: p.workingDirectory ?? null,
+    mention_alias: p.mentionAlias ?? null,
+    lifecycle_mode: fromProtoLifecycleMode(p.lifecycleMode),
+    lifecycle_status: LIFECYCLE_STATUS_MAP[p.lifecycleStatus] ?? "created",
+    icon: p.icon ?? null,
+    sandbox_id: p.sandboxId,
+    primary_session_id: p.primarySessionId,
+    identity: p.identity ? {
+      soul_md: p.identity.soulMd,
+      identity_md: p.identity.identityMd,
+      user_md: p.identity.userMd,
+      role_md: p.identity.roleMd,
+    } : { soul_md: "", identity_md: "", user_md: "", role_md: "" },
+    sandbox_config: p.sandboxConfig ? {
+      image: p.sandboxConfig.image,
+      cpu_limit: p.sandboxConfig.cpuLimit,
+      memory_mb: Number(p.sandboxConfig.memoryMb),
+      disk_mb: Number(p.sandboxConfig.diskMb),
+      timeout_seconds: p.sandboxConfig.timeoutSeconds,
+      network_mode: p.sandboxConfig.networkMode,
+      ssh_enabled: p.sandboxConfig.sshEnabled,
+      git_repo_url: p.sandboxConfig.gitRepoUrl,
+      git_branch: p.sandboxConfig.gitBranch,
+    } : {},
+  };
+}
+
+function fromProtoTurn(p: ProtoTurn): Turn {
+  return {
+    id: p.id,
+    session_id: p.sessionId,
+    turn_number: p.turnNumber,
+    status: fromProtoTurnStatus(p.status),
+    user_input: p.userInput,
+    assistant_output: p.assistantOutput,
+    tool_calls: p.toolCalls,
+    prompt_tokens: p.promptTokens,
+    completion_tokens: p.completionTokens,
+    total_tokens: p.totalTokens,
+    latency_ms: Number(p.latencyMs),
+    error: p.error,
+    created_at: ts(p.createdAt),
+    completed_at: tsOrNull(p.completedAt),
+    cache_read_input_tokens: p.cacheReadInputTokens,
+    cache_write_input_tokens: p.cacheWriteInputTokens,
+  };
+}
+
+function fromProtoSession(p: ProtoSession): Session {
+  return {
+    id: p.id,
+    tenant_id: p.tenantId,
+    agent_id: p.agentId,
+    status: fromProtoSessionStatus(p.status),
+    turn_count: p.turnCount,
+    total_tokens: p.totalTokens,
+    metadata: structToRecord(p.metadata),
+    created_at: ts(p.createdAt),
+    updated_at: ts(p.updatedAt),
+    completed_at: tsOrNull(p.completedAt),
+    summary: p.summary,
+    turns: p.turns.map(fromProtoTurn),
+  };
+}
+
+function fromProtoSandboxInstance(p: ProtoSandboxInstance): SandboxInstanceType {
+  return {
+    id: p.id,
+    session_id: p.sessionId,
+    tenant_id: p.tenantId,
+    backend: p.backend,
+    container_id: p.containerId,
+    image: p.image,
+    status: fromProtoSandboxStatus(p.status),
+    created_at: ts(p.createdAt),
+    expires_at: ts(p.expiresAt),
+    name: p.name,
+    last_used_at: tsOrNull(p.lastUsedAt),
+    idle_retention_secs: p.idleRetentionSecs,
+    keep_warm: p.keepWarm,
+    git_repo_url: p.gitRepoUrl,
+    git_branch: p.gitBranch,
+    git_commit_sha: p.gitCommitSha,
+    lifecycle_state: p.lifecycleState,
+    ssh_enabled: p.sshEnabled,
+    persistent: p.persistent,
+    agent_id: p.agentId,
+    short_code: p.shortCode,
+    agent_healthy: (p as Record<string, unknown>).agentHealthy as boolean ?? true,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// AgentStream — typed event stream wrapper
+// ---------------------------------------------------------------------------
+
+function classifyEvent(raw: ProtoAgentEvent): AgentStreamEvent {
+  const base = {
+    session_id: raw.sessionId,
+    turn_number: raw.turnNumber,
+  };
+  const t = raw.type;
+
+  if (t === "text_delta" || t === "text.delta") {
+    return { ...base, type: "text_delta" as const, text: raw.textDelta };
+  }
+  if (t === "tool_call" || t === "tool_call.start") {
+    return {
+      ...base,
+      type: "tool_call" as const,
+      tool_call_id: raw.toolCallId,
+      tool_name: raw.toolName,
+      tool_args: raw.toolArgs,
+    };
+  }
+  if (t === "tool_result" || t === "tool_call.end") {
+    return {
+      ...base,
+      type: "tool_result" as const,
+      tool_call_id: raw.toolCallId,
+      tool_name: raw.toolName,
+      tool_result: raw.toolResult,
+      tool_success: raw.toolSuccess,
+      tool_duration_ms: Number(raw.toolDurationMs),
+    };
+  }
+  if (t === "review_pending" || t === "approval.requested") {
+    return {
+      ...base,
+      type: "review_pending" as const,
+      review_id: raw.reviewId,
+      pending_tool_calls: raw.pendingToolCalls.map((tc) => ({
+        tool_call_id: tc.toolCallId,
+        tool_name: tc.toolName,
+        tool_args: tc.toolArgs,
+      })),
+    };
+  }
+  if (t === "review_resolved" || t === "approval.resolved") {
+    return {
+      ...base,
+      type: "review_resolved" as const,
+      review_id: raw.reviewId,
+      approval_action: raw.approvalAction,
+    };
+  }
+  if (t === "turn.end") {
+    return {
+      ...base,
+      type: "turn.end" as const,
+      turn: raw.turn ? fromProtoTurn(raw.turn) : undefined as unknown as Turn,
+      finish_reason: raw.finishReason,
+      prompt_tokens: raw.promptTokens,
+      completion_tokens: raw.completionTokens,
+      total_tokens: raw.totalTokens,
+      cache_read_tokens: raw.cacheReadTokens,
+      cache_write_tokens: raw.cacheWriteTokens,
+    };
+  }
+  if (t === "turn.start") {
+    return { ...base, type: "turn.start" as const };
+  }
+  if (t === "sandbox.exec") {
+    return {
+      ...base,
+      type: "sandbox.exec" as const,
+      sandbox_id: raw.sandboxId,
+      sandbox_exit_code: raw.sandboxExitCode,
+      sandbox_duration_ms: Number(raw.sandboxDurationMs),
+    };
+  }
+  if (t === "fallback") {
+    return {
+      ...base,
+      type: "fallback" as const,
+      fallback_from_model: raw.fallbackFromModel,
+      fallback_to_model: raw.fallbackToModel,
+      fallback_attempt: raw.fallbackAttempt,
+    };
+  }
+  if (t === "user_input_request" || t === "ask_user") {
+    return {
+      ...base,
+      type: "user_input_request" as const,
+      user_input_id: raw.userInputId,
+    };
+  }
+  if (t === "error") {
+    return { ...base, type: "error" as const, error: raw.error };
+  }
+  return { ...base, type: t } as AgentStreamEvent;
+}
+
+/**
+ * Typed wrapper around the raw `RunTurnStream` AsyncIterable.
+ *
+ * Yields discriminated-union `AgentStreamEvent` objects instead of
+ * the flat proto `AgentEvent` message.
+ *
+ * @example
+ * ```ts
+ * const stream = client.agents.stream(agentId, "hello");
+ * for await (const event of stream) {
+ *   if (event.type === "text_delta") process.stdout.write(event.text);
+ * }
+ * // or just get the text:
+ * for await (const text of stream.text()) process.stdout.write(text);
+ * // or await the final turn:
+ * const turn = await stream.finalTurn();
+ * ```
+ */
+export class AgentStream implements AsyncIterable<AgentStreamEvent> {
+  private _raw: AsyncIterable<ProtoAgentEvent>;
+  private _buffer: AgentStreamEvent[] = [];
+  private _done = false;
+  private _finalTurnResolve?: (turn: Turn) => void;
+  private _finalTurnReject?: (err: unknown) => void;
+  private _finalTurnPromise: Promise<Turn>;
+  private _consumed = false;
+
+  /** @internal */
+  constructor(raw: AsyncIterable<ProtoAgentEvent>) {
+    this._raw = raw;
+    this._finalTurnPromise = new Promise<Turn>((resolve, reject) => {
+      this._finalTurnResolve = resolve;
+      this._finalTurnReject = reject;
+    });
+  }
+
+  async *[Symbol.asyncIterator](): AsyncIterator<AgentStreamEvent> {
+    if (this._consumed) {
+      for (const evt of this._buffer) yield evt;
+      return;
+    }
+    this._consumed = true;
+    try {
+      for await (const raw of this._raw) {
+        const evt = classifyEvent(raw);
+        this._buffer.push(evt);
+        if (evt.type === "turn.end") {
+          this._finalTurnResolve?.((evt as TurnEndEvent).turn);
+        }
+        yield evt;
+      }
+      this._done = true;
+    } catch (err) {
+      this._finalTurnReject?.(err);
+      throw fromConnectError(err);
+    }
+  }
+
+  /**
+   * Yields only text delta strings — ideal for simple display loops.
+   */
+  async *text(): AsyncIterable<string> {
+    for await (const evt of this) {
+      if (evt.type === "text_delta") yield (evt as TextDeltaEvent).text;
+    }
+  }
+
+  /**
+   * Resolves to the completed Turn when the stream ends.
+   * Can be awaited in parallel with iteration.
+   */
+  finalTurn(): Promise<Turn> {
+    return this._finalTurnPromise;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Raw proto types (unchanged from original)
+// ---------------------------------------------------------------------------
 
 type AgentsClient = Client<typeof AgentsService>;
 
@@ -20,217 +484,221 @@ type MethodOutput<K extends keyof AgentsClient> = Awaited<
   ReturnType<AgentsClient[K]>
 >;
 
-/**
- * Agents resource
- */
+// ---------------------------------------------------------------------------
+// Agents resource class
+// ---------------------------------------------------------------------------
+
 export class Agents {
   /** Raw generated Connect client for advanced usage */
   readonly raw: AgentsClient;
 
-  /** Agent definitions (CRUD + import/export) */
+  /** @internal tenant_id from client options */
+  private _tenantId: string;
+
+  // -----------------------------------------------------------------------
+  // Sub-resource objects — raw proto passthrough (unchanged)
+  // -----------------------------------------------------------------------
+
   readonly definitions = {
     create: (
       request: MethodInput<"createAgent">,
       options?: MethodOptions<"createAgent">,
-    ) => this.create(request, options),
+    ) => this._callRaw("createAgent", request, options),
     get: (
       request: MethodInput<"getAgent">,
       options?: MethodOptions<"getAgent">,
-    ) => this.get(request, options),
+    ) => this._callRaw("getAgent", request, options),
     list: (
       request: MethodInput<"listAgents">,
       options?: MethodOptions<"listAgents">,
-    ) => this.list(request, options),
+    ) => this._callRaw("listAgents", request, options),
     update: (
       request: MethodInput<"updateAgent">,
       options?: MethodOptions<"updateAgent">,
-    ) => this.update(request, options),
+    ) => this._callRaw("updateAgent", request, options),
     delete: (
       request: MethodInput<"deleteAgent">,
       options?: MethodOptions<"deleteAgent">,
-    ) => this.delete(request, options),
+    ) => this._callRaw("deleteAgent", request, options),
     importFromOpencode: (
       request: MethodInput<"importAgentFromOpencode">,
       options?: MethodOptions<"importAgentFromOpencode">,
-    ) => this.importFromOpencode(request, options),
+    ) => this._callRaw("importAgentFromOpencode", request, options),
     exportToOpencode: (
       request: MethodInput<"exportAgentToOpencode">,
       options?: MethodOptions<"exportAgentToOpencode">,
-    ) => this.exportToOpencode(request, options),
+    ) => this._callRaw("exportAgentToOpencode", request, options),
   };
 
-  /** Session lifecycle and turn execution */
   readonly sessions = {
     create: (
       request: MethodInput<"createSession">,
       options?: MethodOptions<"createSession">,
-    ) => this.createSession(request, options),
+    ) => this._callRaw("createSession", request, options),
     get: (
       request: MethodInput<"getSession">,
       options?: MethodOptions<"getSession">,
-    ) => this.getSession(request, options),
+    ) => this._callRaw("getSession", request, options),
     list: (
       request: MethodInput<"listSessions">,
       options?: MethodOptions<"listSessions">,
-    ) => this.listSessions(request, options),
+    ) => this._callRaw("listSessions", request, options),
     runTurn: (
       request: MethodInput<"runTurn">,
       options?: MethodOptions<"runTurn">,
-    ) => this.runTurn(request, options),
+    ) => this._callRaw("runTurn", request, options),
     runTurnStream: (
       request: MethodInput<"runTurnStream">,
       options?: MethodOptions<"runTurnStream">,
-    ) => this.runTurnStream(request, options),
+    ) => this.raw.runTurnStream(request, options),
     steer: (
       request: MethodInput<"steerSession">,
       options?: MethodOptions<"steerSession">,
-    ) => this.steerSession(request, options),
+    ) => this._callRaw("steerSession", request, options),
     cancel: (
       request: MethodInput<"cancelSession">,
       options?: MethodOptions<"cancelSession">,
-    ) => this.cancelSession(request, options),
+    ) => this._callRaw("cancelSession", request, options),
     complete: (
       request: MethodInput<"completeSession">,
       options?: MethodOptions<"completeSession">,
-    ) => this.completeSession(request, options),
+    ) => this._callRaw("completeSession", request, options),
   };
 
-  /** Human-in-the-loop reviews */
   readonly reviews = {
     submit: (
       request: MethodInput<"submitReview">,
       options?: MethodOptions<"submitReview">,
-    ) => this.submitReview(request, options),
+    ) => this._callRaw("submitReview", request, options),
     get: (
       request: MethodInput<"getReview">,
       options?: MethodOptions<"getReview">,
-    ) => this.getReview(request, options),
+    ) => this._callRaw("getReview", request, options),
     list: (
       request: MethodInput<"listReviews">,
       options?: MethodOptions<"listReviews">,
-    ) => this.listReviews(request, options),
+    ) => this._callRaw("listReviews", request, options),
   };
 
-  /** Sandbox operations */
   readonly sandboxes = {
     create: (
       request: MethodInput<"createSandbox">,
       options?: MethodOptions<"createSandbox">,
-    ) => this.createSandbox(request, options),
+    ) => this._callRaw("createSandbox", request, options),
     getOverview: (
       request: MethodInput<"getSandboxOverview">,
       options?: MethodOptions<"getSandboxOverview">,
-    ) => this.getSandboxOverview(request, options),
+    ) => this._callRaw("getSandboxOverview", request, options),
     listInstances: (
       request: MethodInput<"listSandboxInstances">,
       options?: MethodOptions<"listSandboxInstances">,
-    ) => this.listSandboxInstances(request, options),
+    ) => this._callRaw("listSandboxInstances", request, options),
     getInstance: (
       request: MethodInput<"getSandboxInstance">,
       options?: MethodOptions<"getSandboxInstance">,
-    ) => this.getSandboxInstance(request, options),
+    ) => this._callRaw("getSandboxInstance", request, options),
     destroy: (
       request: MethodInput<"destroySandbox">,
       options?: MethodOptions<"destroySandbox">,
-    ) => this.destroySandbox(request, options),
+    ) => this._callRaw("destroySandbox", request, options),
     listExecutions: (
       request: MethodInput<"listSandboxExecutions">,
       options?: MethodOptions<"listSandboxExecutions">,
-    ) => this.listSandboxExecutions(request, options),
+    ) => this._callRaw("listSandboxExecutions", request, options),
     getStats: (
       request: MethodInput<"getSandboxStats">,
       options?: MethodOptions<"getSandboxStats">,
-    ) => this.getSandboxStats(request, options),
+    ) => this._callRaw("getSandboxStats", request, options),
     recreate: (
       request: MethodInput<"recreateSandbox">,
       options?: MethodOptions<"recreateSandbox">,
-    ) => this.recreateSandbox(request, options),
+    ) => this._callRaw("recreateSandbox", request, options),
     listTemplates: (
       request: MethodInput<"listSandboxTemplates">,
       options?: MethodOptions<"listSandboxTemplates">,
-    ) => this.listSandboxTemplates(request, options),
+    ) => this._callRaw("listSandboxTemplates", request, options),
     getTemplate: (
       request: MethodInput<"getSandboxTemplate">,
       options?: MethodOptions<"getSandboxTemplate">,
-    ) => this.getSandboxTemplate(request, options),
+    ) => this._callRaw("getSandboxTemplate", request, options),
     listEvents: (
       request: MethodInput<"listSandboxEvents">,
       options?: MethodOptions<"listSandboxEvents">,
-    ) => this.listSandboxEvents(request, options),
+    ) => this._callRaw("listSandboxEvents", request, options),
     getSpawnTree: (
       request: MethodInput<"getSpawnTree">,
       options?: MethodOptions<"getSpawnTree">,
-    ) => this.getSpawnTree(request, options),
+    ) => this._callRaw("getSpawnTree", request, options),
     listSpawnNodes: (
       request: MethodInput<"listSpawnNodes">,
       options?: MethodOptions<"listSpawnNodes">,
-    ) => this.listSpawnNodes(request, options),
+    ) => this._callRaw("listSpawnNodes", request, options),
     exposePort: (
       request: MethodInput<"exposePort">,
       options?: MethodOptions<"exposePort">,
-    ) => this.exposePort(request, options),
+    ) => this._callRaw("exposePort", request, options),
     unexposePort: (
       request: MethodInput<"unexposePort">,
       options?: MethodOptions<"unexposePort">,
-    ) => this.unexposePort(request, options),
+    ) => this._callRaw("unexposePort", request, options),
     listExposedPorts: (
       request: MethodInput<"listExposedPorts">,
       options?: MethodOptions<"listExposedPorts">,
-    ) => this.listExposedPorts(request, options),
+    ) => this._callRaw("listExposedPorts", request, options),
     detectListeningPorts: (
       request: MethodInput<"detectListeningPorts">,
       options?: MethodOptions<"detectListeningPorts">,
-    ) => this.detectListeningPorts(request, options),
+    ) => this._callRaw("detectListeningPorts", request, options),
     stop: (
       request: MethodInput<"stopSandbox">,
       options?: MethodOptions<"stopSandbox">,
-    ) => this.stopSandbox(request, options),
+    ) => this._callRaw("stopSandbox", request, options),
     revive: (
       request: MethodInput<"reviveSandbox">,
       options?: MethodOptions<"reviveSandbox">,
-    ) => this.reviveSandbox(request, options),
+    ) => this._callRaw("reviveSandbox", request, options),
     terminate: (
       request: MethodInput<"terminateSandbox">,
       options?: MethodOptions<"terminateSandbox">,
-    ) => this.terminateSandbox(request, options),
+    ) => this._callRaw("terminateSandbox", request, options),
   };
 
   readonly crons = {
     create: (
       request: MethodInput<"createCron">,
       options?: MethodOptions<"createCron">,
-    ) => this.createCron(request, options),
+    ) => this._callRaw("createCron", request, options),
     update: (
       request: MethodInput<"updateCron">,
       options?: MethodOptions<"updateCron">,
-    ) => this.updateCron(request, options),
+    ) => this._callRaw("updateCron", request, options),
     delete: (
       request: MethodInput<"deleteCron">,
       options?: MethodOptions<"deleteCron">,
-    ) => this.deleteCron(request, options),
+    ) => this._callRaw("deleteCron", request, options),
     list: (
       request: MethodInput<"listCrons">,
       options?: MethodOptions<"listCrons">,
-    ) => this.listCrons(request, options),
+    ) => this._callRaw("listCrons", request, options),
   };
 
   readonly webhooks = {
     create: (
       request: MethodInput<"createWebhook">,
       options?: MethodOptions<"createWebhook">,
-    ) => this.createWebhook(request, options),
+    ) => this._callRaw("createWebhook", request, options),
     delete: (
       request: MethodInput<"deleteWebhook">,
       options?: MethodOptions<"deleteWebhook">,
-    ) => this.deleteWebhook(request, options),
+    ) => this._callRaw("deleteWebhook", request, options),
     list: (
       request: MethodInput<"listWebhooks">,
       options?: MethodOptions<"listWebhooks">,
-    ) => this.listWebhooks(request, options),
+    ) => this._callRaw("listWebhooks", request, options),
     listTriggerHistory: (
       request: MethodInput<"listTriggers">,
       options?: MethodOptions<"listTriggers">,
-    ) => this.listTriggers(request, options),
+    ) => this._callRaw("listTriggers", request, options),
   };
 
   readonly integrations = {
@@ -238,23 +706,23 @@ export class Agents {
       listInstallations: (
         request: MethodInput<"listGitHubInstallations">,
         options?: MethodOptions<"listGitHubInstallations">,
-      ) => this.listGitHubInstallations(request, options),
+      ) => this._callRaw("listGitHubInstallations", request, options),
       removeInstallation: (
         request: MethodInput<"removeGitHubInstallation">,
         options?: MethodOptions<"removeGitHubInstallation">,
-      ) => this.removeGitHubInstallation(request, options),
+      ) => this._callRaw("removeGitHubInstallation", request, options),
       linkInstallation: (
         request: MethodInput<"linkGitHubInstallation">,
         options?: MethodOptions<"linkGitHubInstallation">,
-      ) => this.linkGitHubInstallation(request, options),
+      ) => this._callRaw("linkGitHubInstallation", request, options),
       listRepositories: (
         request: MethodInput<"listGitHubRepositories">,
         options?: MethodOptions<"listGitHubRepositories">,
-      ) => this.listGitHubRepositories(request, options),
+      ) => this._callRaw("listGitHubRepositories", request, options),
       listBranches: (
         request: MethodInput<"listGitHubBranches">,
         options?: MethodOptions<"listGitHubBranches">,
-      ) => this.listGitHubBranches(request, options),
+      ) => this._callRaw("listGitHubBranches", request, options),
     },
   };
 
@@ -262,173 +730,182 @@ export class Agents {
     addKey: (
       request: MethodInput<"addSSHKey">,
       options?: MethodOptions<"addSSHKey">,
-    ) => this.addSSHKey(request, options),
+    ) => this._callRaw("addSSHKey", request, options),
     listKeys: (
       request: MethodInput<"listSSHKeys">,
       options?: MethodOptions<"listSSHKeys">,
-    ) => this.listSSHKeys(request, options),
+    ) => this._callRaw("listSSHKeys", request, options),
     deleteKey: (
       request: MethodInput<"deleteSSHKey">,
       options?: MethodOptions<"deleteSSHKey">,
-    ) => this.deleteSSHKey(request, options),
+    ) => this._callRaw("deleteSSHKey", request, options),
     grantSandboxAccess: (
       request: MethodInput<"grantSandboxSSHAccess">,
       options?: MethodOptions<"grantSandboxSSHAccess">,
-    ) => this.grantSandboxSSHAccess(request, options),
+    ) => this._callRaw("grantSandboxSSHAccess", request, options),
     revokeSandboxAccess: (
       request: MethodInput<"revokeSandboxSSHAccess">,
       options?: MethodOptions<"revokeSandboxSSHAccess">,
-    ) => this.revokeSandboxSSHAccess(request, options),
+    ) => this._callRaw("revokeSandboxSSHAccess", request, options),
     getSandboxInfo: (
       request: MethodInput<"getSandboxSSHInfo">,
       options?: MethodOptions<"getSandboxSSHInfo">,
-    ) => this.getSandboxSSHInfo(request, options),
+    ) => this._callRaw("getSandboxSSHInfo", request, options),
   };
 
   readonly memories = {
     setupBackend: (
       request: MethodInput<"setupMemory">,
       options?: MethodOptions<"setupMemory">,
-    ) => this.setupMemory(request, options),
+    ) => this._callRaw("setupMemory", request, options),
     list: (
       request: MethodInput<"listAgentMemories">,
       options?: MethodOptions<"listAgentMemories">,
-    ) => this.listAgentMemories(request, options),
+    ) => this._callRaw("listAgentMemories", request, options),
     create: (
       request: MethodInput<"createAgentMemory">,
       options?: MethodOptions<"createAgentMemory">,
-    ) => this.createAgentMemory(request, options),
+    ) => this._callRaw("createAgentMemory", request, options),
     update: (
       request: MethodInput<"updateAgentMemory">,
       options?: MethodOptions<"updateAgentMemory">,
-    ) => this.updateAgentMemory(request, options),
+    ) => this._callRaw("updateAgentMemory", request, options),
     deactivate: (
       request: MethodInput<"deactivateAgentMemory">,
       options?: MethodOptions<"deactivateAgentMemory">,
-    ) => this.deactivateAgentMemory(request, options),
+    ) => this._callRaw("deactivateAgentMemory", request, options),
     delete: (
       request: MethodInput<"deleteAgentMemory">,
       options?: MethodOptions<"deleteAgentMemory">,
-    ) => this.deleteAgentMemory(request, options),
+    ) => this._callRaw("deleteAgentMemory", request, options),
   };
 
   readonly deployments = {
     create: (
       request: MethodInput<"deployAgent">,
       options?: MethodOptions<"deployAgent">,
-    ) => this.deployAgent(request, options),
+    ) => this._callRaw("deployAgent", request, options),
     list: (
       request: MethodInput<"listDeployments">,
       options?: MethodOptions<"listDeployments">,
-    ) => this.listDeployments(request, options),
+    ) => this._callRaw("listDeployments", request, options),
     get: (
       request: MethodInput<"getDeployment">,
       options?: MethodOptions<"getDeployment">,
-    ) => this.getDeployment(request, options),
+    ) => this._callRaw("getDeployment", request, options),
     update: (
       request: MethodInput<"updateDeployment">,
       options?: MethodOptions<"updateDeployment">,
-    ) => this.updateDeployment(request, options),
+    ) => this._callRaw("updateDeployment", request, options),
     createKey: (
       request: MethodInput<"createDeploymentKey">,
       options?: MethodOptions<"createDeploymentKey">,
-    ) => this.createDeploymentKey(request, options),
+    ) => this._callRaw("createDeploymentKey", request, options),
     listKeys: (
       request: MethodInput<"listDeploymentKeys">,
       options?: MethodOptions<"listDeploymentKeys">,
-    ) => this.listDeploymentKeys(request, options),
+    ) => this._callRaw("listDeploymentKeys", request, options),
     revokeKey: (
       request: MethodInput<"revokeDeploymentKey">,
       options?: MethodOptions<"revokeDeploymentKey">,
-    ) => this.revokeDeploymentKey(request, options),
+    ) => this._callRaw("revokeDeploymentKey", request, options),
     listInvocations: (
       request: MethodInput<"listDeploymentInvocations">,
       options?: MethodOptions<"listDeploymentInvocations">,
-    ) => this.listDeploymentInvocations(request, options),
+    ) => this._callRaw("listDeploymentInvocations", request, options),
   };
 
   readonly triggers = {
     create: (
       request: MethodInput<"createAgentTrigger">,
       options?: MethodOptions<"createAgentTrigger">,
-    ) => this.createAgentTrigger(request, options),
+    ) => this._callRaw("createAgentTrigger", request, options),
     list: (
       request: MethodInput<"listAgentTriggers">,
       options?: MethodOptions<"listAgentTriggers">,
-    ) => this.listAgentTriggers(request, options),
+    ) => this._callRaw("listAgentTriggers", request, options),
     get: (
       request: MethodInput<"getAgentTrigger">,
       options?: MethodOptions<"getAgentTrigger">,
-    ) => this.getAgentTrigger(request, options),
+    ) => this._callRaw("getAgentTrigger", request, options),
     update: (
       request: MethodInput<"updateAgentTrigger">,
       options?: MethodOptions<"updateAgentTrigger">,
-    ) => this.updateAgentTrigger(request, options),
+    ) => this._callRaw("updateAgentTrigger", request, options),
     delete: (
       request: MethodInput<"deleteAgentTrigger">,
       options?: MethodOptions<"deleteAgentTrigger">,
-    ) => this.deleteAgentTrigger(request, options),
+    ) => this._callRaw("deleteAgentTrigger", request, options),
     test: (
       request: MethodInput<"testAgentTrigger">,
       options?: MethodOptions<"testAgentTrigger">,
-    ) => this.testAgentTrigger(request, options),
+    ) => this._callRaw("testAgentTrigger", request, options),
     listExecutions: (
       request: MethodInput<"listAgentTriggerExecutions">,
       options?: MethodOptions<"listAgentTriggerExecutions">,
-    ) => this.listAgentTriggerExecutions(request, options),
+    ) => this._callRaw("listAgentTriggerExecutions", request, options),
   };
 
   readonly lifecycle = {
     provision: (
       request: MethodInput<"provisionAgent">,
       options?: MethodOptions<"provisionAgent">,
-    ) => this.provisionAgent(request, options),
+    ) => this._callRaw("provisionAgent", request, options),
     sleep: (
       request: MethodInput<"sleepAgent">,
       options?: MethodOptions<"sleepAgent">,
-    ) => this.sleepAgent(request, options),
+    ) => this._callRaw("sleepAgent", request, options),
     wake: (
       request: MethodInput<"wakeAgent">,
       options?: MethodOptions<"wakeAgent">,
-    ) => this.wakeAgent(request, options),
+    ) => this._callRaw("wakeAgent", request, options),
   };
 
   readonly links = {
     create: (
       request: MethodInput<"createAgentLink">,
       options?: MethodOptions<"createAgentLink">,
-    ) => this.createAgentLink(request, options),
+    ) => this._callRaw("createAgentLink", request, options),
     list: (
       request: MethodInput<"listAgentLinks">,
       options?: MethodOptions<"listAgentLinks">,
-    ) => this.listAgentLinks(request, options),
+    ) => this._callRaw("listAgentLinks", request, options),
     delete: (
       request: MethodInput<"deleteAgentLink">,
       options?: MethodOptions<"deleteAgentLink">,
-    ) => this.deleteAgentLink(request, options),
+    ) => this._callRaw("deleteAgentLink", request, options),
   };
 
   readonly channels = {
     bind: (
       request: MethodInput<"bindAgentChannel">,
       options?: MethodOptions<"bindAgentChannel">,
-    ) => this.bindAgentChannel(request, options),
+    ) => this._callRaw("bindAgentChannel", request, options),
     unbind: (
       request: MethodInput<"unbindAgentChannel">,
       options?: MethodOptions<"unbindAgentChannel">,
-    ) => this.unbindAgentChannel(request, options),
+    ) => this._callRaw("unbindAgentChannel", request, options),
     list: (
       request: MethodInput<"listAgentChannelBindings">,
       options?: MethodOptions<"listAgentChannelBindings">,
-    ) => this.listAgentChannelBindings(request, options),
+    ) => this._callRaw("listAgentChannelBindings", request, options),
   };
 
+  // -----------------------------------------------------------------------
+  // Constructor
+  // -----------------------------------------------------------------------
+
   /** @internal */
-  constructor(client: AgentsClient) {
+  constructor(client: AgentsClient, tenantId?: string) {
     this.raw = client;
+    this._tenantId = tenantId ?? "";
   }
 
-  private async _call<K extends keyof AgentsClient>(
+  // -----------------------------------------------------------------------
+  // Private helpers
+  // -----------------------------------------------------------------------
+
+  private async _callRaw<K extends keyof AgentsClient>(
     method: K,
     request: MethodInput<K>,
     options?: MethodOptions<K>,
@@ -444,625 +921,360 @@ export class Agents {
     }
   }
 
-  // Agent CRUD
-  create(
-    request: MethodInput<"createAgent">,
-    options?: MethodOptions<"createAgent">,
-  ): Promise<MethodOutput<"createAgent">> {
-    return this._call("createAgent", request, options);
-  }
-
-  get(
-    request: MethodInput<"getAgent">,
-    options?: MethodOptions<"getAgent">,
-  ): Promise<MethodOutput<"getAgent">> {
-    return this._call("getAgent", request, options);
-  }
-
-  list(
-    request: MethodInput<"listAgents">,
-    options?: MethodOptions<"listAgents">,
-  ): Promise<MethodOutput<"listAgents">> {
-    return this._call("listAgents", request, options);
-  }
-
-  update(
-    request: MethodInput<"updateAgent">,
-    options?: MethodOptions<"updateAgent">,
-  ): Promise<MethodOutput<"updateAgent">> {
-    return this._call("updateAgent", request, options);
-  }
-
-  delete(
-    request: MethodInput<"deleteAgent">,
-    options?: MethodOptions<"deleteAgent">,
-  ): Promise<MethodOutput<"deleteAgent">> {
-    return this._call("deleteAgent", request, options);
-  }
-
-  importFromOpencode(
-    request: MethodInput<"importAgentFromOpencode">,
-    options?: MethodOptions<"importAgentFromOpencode">,
-  ): Promise<MethodOutput<"importAgentFromOpencode">> {
-    return this._call("importAgentFromOpencode", request, options);
-  }
-
-  exportToOpencode(
-    request: MethodInput<"exportAgentToOpencode">,
-    options?: MethodOptions<"exportAgentToOpencode">,
-  ): Promise<MethodOutput<"exportAgentToOpencode">> {
-    return this._call("exportAgentToOpencode", request, options);
-  }
-
-  // Sessions and runtime
-  createSession(
-    request: MethodInput<"createSession">,
-    options?: MethodOptions<"createSession">,
-  ): Promise<MethodOutput<"createSession">> {
-    return this._call("createSession", request, options);
-  }
-
-  getSession(
-    request: MethodInput<"getSession">,
-    options?: MethodOptions<"getSession">,
-  ): Promise<MethodOutput<"getSession">> {
-    return this._call("getSession", request, options);
-  }
-
-  listSessions(
-    request: MethodInput<"listSessions">,
-    options?: MethodOptions<"listSessions">,
-  ): Promise<MethodOutput<"listSessions">> {
-    return this._call("listSessions", request, options);
-  }
-
-  runTurn(
-    request: MethodInput<"runTurn">,
-    options?: MethodOptions<"runTurn">,
-  ): Promise<MethodOutput<"runTurn">> {
-    return this._call("runTurn", request, options);
-  }
-
-  runTurnStream(
-    request: MethodInput<"runTurnStream">,
-    options?: MethodOptions<"runTurnStream">,
-  ): Promise<MethodOutput<"runTurnStream">> {
-    return this._call("runTurnStream", request, options);
-  }
-
-  steerSession(
-    request: MethodInput<"steerSession">,
-    options?: MethodOptions<"steerSession">,
-  ): Promise<MethodOutput<"steerSession">> {
-    return this._call("steerSession", request, options);
-  }
-
-  cancelSession(
-    request: MethodInput<"cancelSession">,
-    options?: MethodOptions<"cancelSession">,
-  ): Promise<MethodOutput<"cancelSession">> {
-    return this._call("cancelSession", request, options);
-  }
-
-  completeSession(
-    request: MethodInput<"completeSession">,
-    options?: MethodOptions<"completeSession">,
-  ): Promise<MethodOutput<"completeSession">> {
-    return this._call("completeSession", request, options);
-  }
-
-  // Reviews (HITL)
-  submitReview(
-    request: MethodInput<"submitReview">,
-    options?: MethodOptions<"submitReview">,
-  ): Promise<MethodOutput<"submitReview">> {
-    return this._call("submitReview", request, options);
-  }
-
-  getReview(
-    request: MethodInput<"getReview">,
-    options?: MethodOptions<"getReview">,
-  ): Promise<MethodOutput<"getReview">> {
-    return this._call("getReview", request, options);
-  }
-
-  listReviews(
-    request: MethodInput<"listReviews">,
-    options?: MethodOptions<"listReviews">,
-  ): Promise<MethodOutput<"listReviews">> {
-    return this._call("listReviews", request, options);
-  }
-
-  // Sandboxes
-  createSandbox(
-    request: MethodInput<"createSandbox">,
-    options?: MethodOptions<"createSandbox">,
-  ): Promise<MethodOutput<"createSandbox">> {
-    return this._call("createSandbox", request, options);
-  }
-
-  getSandboxOverview(
-    request: MethodInput<"getSandboxOverview">,
-    options?: MethodOptions<"getSandboxOverview">,
-  ): Promise<MethodOutput<"getSandboxOverview">> {
-    return this._call("getSandboxOverview", request, options);
-  }
-
-  listSandboxInstances(
-    request: MethodInput<"listSandboxInstances">,
-    options?: MethodOptions<"listSandboxInstances">,
-  ): Promise<MethodOutput<"listSandboxInstances">> {
-    return this._call("listSandboxInstances", request, options);
-  }
-
-  getSandboxInstance(
-    request: MethodInput<"getSandboxInstance">,
-    options?: MethodOptions<"getSandboxInstance">,
-  ): Promise<MethodOutput<"getSandboxInstance">> {
-    return this._call("getSandboxInstance", request, options);
-  }
-
-  destroySandbox(
-    request: MethodInput<"destroySandbox">,
-    options?: MethodOptions<"destroySandbox">,
-  ): Promise<MethodOutput<"destroySandbox">> {
-    return this._call("destroySandbox", request, options);
-  }
-
-  listSandboxExecutions(
-    request: MethodInput<"listSandboxExecutions">,
-    options?: MethodOptions<"listSandboxExecutions">,
-  ): Promise<MethodOutput<"listSandboxExecutions">> {
-    return this._call("listSandboxExecutions", request, options);
-  }
-
-  getSandboxStats(
-    request: MethodInput<"getSandboxStats">,
-    options?: MethodOptions<"getSandboxStats">,
-  ): Promise<MethodOutput<"getSandboxStats">> {
-    return this._call("getSandboxStats", request, options);
-  }
-
-  recreateSandbox(
-    request: MethodInput<"recreateSandbox">,
-    options?: MethodOptions<"recreateSandbox">,
-  ): Promise<MethodOutput<"recreateSandbox">> {
-    return this._call("recreateSandbox", request, options);
-  }
-
-  listSandboxTemplates(
-    request: MethodInput<"listSandboxTemplates">,
-    options?: MethodOptions<"listSandboxTemplates">,
-  ): Promise<MethodOutput<"listSandboxTemplates">> {
-    return this._call("listSandboxTemplates", request, options);
-  }
-
-  getSandboxTemplate(
-    request: MethodInput<"getSandboxTemplate">,
-    options?: MethodOptions<"getSandboxTemplate">,
-  ): Promise<MethodOutput<"getSandboxTemplate">> {
-    return this._call("getSandboxTemplate", request, options);
-  }
-
-  listSandboxEvents(
-    request: MethodInput<"listSandboxEvents">,
-    options?: MethodOptions<"listSandboxEvents">,
-  ): Promise<MethodOutput<"listSandboxEvents">> {
-    return this._call("listSandboxEvents", request, options);
-  }
-
-  getSpawnTree(
-    request: MethodInput<"getSpawnTree">,
-    options?: MethodOptions<"getSpawnTree">,
-  ): Promise<MethodOutput<"getSpawnTree">> {
-    return this._call("getSpawnTree", request, options);
-  }
-
-  listSpawnNodes(
-    request: MethodInput<"listSpawnNodes">,
-    options?: MethodOptions<"listSpawnNodes">,
-  ): Promise<MethodOutput<"listSpawnNodes">> {
-    return this._call("listSpawnNodes", request, options);
-  }
-
-  exposePort(
-    request: MethodInput<"exposePort">,
-    options?: MethodOptions<"exposePort">,
-  ): Promise<MethodOutput<"exposePort">> {
-    return this._call("exposePort", request, options);
-  }
-
-  unexposePort(
-    request: MethodInput<"unexposePort">,
-    options?: MethodOptions<"unexposePort">,
-  ): Promise<MethodOutput<"unexposePort">> {
-    return this._call("unexposePort", request, options);
-  }
-
-  listExposedPorts(
-    request: MethodInput<"listExposedPorts">,
-    options?: MethodOptions<"listExposedPorts">,
-  ): Promise<MethodOutput<"listExposedPorts">> {
-    return this._call("listExposedPorts", request, options);
-  }
-
-  detectListeningPorts(
-    request: MethodInput<"detectListeningPorts">,
-    options?: MethodOptions<"detectListeningPorts">,
-  ): Promise<MethodOutput<"detectListeningPorts">> {
-    return this._call("detectListeningPorts", request, options);
-  }
-
-  stopSandbox(
-    request: MethodInput<"stopSandbox">,
-    options?: MethodOptions<"stopSandbox">,
-  ): Promise<MethodOutput<"stopSandbox">> {
-    return this._call("stopSandbox", request, options);
-  }
-
-  reviveSandbox(
-    request: MethodInput<"reviveSandbox">,
-    options?: MethodOptions<"reviveSandbox">,
-  ): Promise<MethodOutput<"reviveSandbox">> {
-    return this._call("reviveSandbox", request, options);
-  }
-
-  terminateSandbox(
-    request: MethodInput<"terminateSandbox">,
-    options?: MethodOptions<"terminateSandbox">,
-  ): Promise<MethodOutput<"terminateSandbox">> {
-    return this._call("terminateSandbox", request, options);
-  }
-
-  // Sandbox cron/webhook/trigger automation
-  createCron(
-    request: MethodInput<"createCron">,
-    options?: MethodOptions<"createCron">,
-  ): Promise<MethodOutput<"createCron">> {
-    return this._call("createCron", request, options);
-  }
-
-  updateCron(
-    request: MethodInput<"updateCron">,
-    options?: MethodOptions<"updateCron">,
-  ): Promise<MethodOutput<"updateCron">> {
-    return this._call("updateCron", request, options);
-  }
-
-  deleteCron(
-    request: MethodInput<"deleteCron">,
-    options?: MethodOptions<"deleteCron">,
-  ): Promise<MethodOutput<"deleteCron">> {
-    return this._call("deleteCron", request, options);
-  }
-
-  listCrons(
-    request: MethodInput<"listCrons">,
-    options?: MethodOptions<"listCrons">,
-  ): Promise<MethodOutput<"listCrons">> {
-    return this._call("listCrons", request, options);
-  }
-
-  createWebhook(
-    request: MethodInput<"createWebhook">,
-    options?: MethodOptions<"createWebhook">,
-  ): Promise<MethodOutput<"createWebhook">> {
-    return this._call("createWebhook", request, options);
-  }
-
-  deleteWebhook(
-    request: MethodInput<"deleteWebhook">,
-    options?: MethodOptions<"deleteWebhook">,
-  ): Promise<MethodOutput<"deleteWebhook">> {
-    return this._call("deleteWebhook", request, options);
-  }
-
-  listWebhooks(
-    request: MethodInput<"listWebhooks">,
-    options?: MethodOptions<"listWebhooks">,
-  ): Promise<MethodOutput<"listWebhooks">> {
-    return this._call("listWebhooks", request, options);
-  }
-
-  listTriggers(
-    request: MethodInput<"listTriggers">,
-    options?: MethodOptions<"listTriggers">,
-  ): Promise<MethodOutput<"listTriggers">> {
-    return this._call("listTriggers", request, options);
-  }
-
-  // Agent memory backend setup + persistent memories
-  setupMemory(
-    request: MethodInput<"setupMemory">,
-    options?: MethodOptions<"setupMemory">,
-  ): Promise<MethodOutput<"setupMemory">> {
-    return this._call("setupMemory", request, options);
-  }
-
-  listAgentMemories(
-    request: MethodInput<"listAgentMemories">,
-    options?: MethodOptions<"listAgentMemories">,
-  ): Promise<MethodOutput<"listAgentMemories">> {
-    return this._call("listAgentMemories", request, options);
-  }
-
-  createAgentMemory(
-    request: MethodInput<"createAgentMemory">,
-    options?: MethodOptions<"createAgentMemory">,
-  ): Promise<MethodOutput<"createAgentMemory">> {
-    return this._call("createAgentMemory", request, options);
-  }
-
-  updateAgentMemory(
-    request: MethodInput<"updateAgentMemory">,
-    options?: MethodOptions<"updateAgentMemory">,
-  ): Promise<MethodOutput<"updateAgentMemory">> {
-    return this._call("updateAgentMemory", request, options);
-  }
-
-  deactivateAgentMemory(
-    request: MethodInput<"deactivateAgentMemory">,
-    options?: MethodOptions<"deactivateAgentMemory">,
-  ): Promise<MethodOutput<"deactivateAgentMemory">> {
-    return this._call("deactivateAgentMemory", request, options);
-  }
-
-  deleteAgentMemory(
-    request: MethodInput<"deleteAgentMemory">,
-    options?: MethodOptions<"deleteAgentMemory">,
-  ): Promise<MethodOutput<"deleteAgentMemory">> {
-    return this._call("deleteAgentMemory", request, options);
-  }
-
-  // GitHub integration
-  listGitHubInstallations(
-    request: MethodInput<"listGitHubInstallations">,
-    options?: MethodOptions<"listGitHubInstallations">,
-  ): Promise<MethodOutput<"listGitHubInstallations">> {
-    return this._call("listGitHubInstallations", request, options);
-  }
-
-  removeGitHubInstallation(
-    request: MethodInput<"removeGitHubInstallation">,
-    options?: MethodOptions<"removeGitHubInstallation">,
-  ): Promise<MethodOutput<"removeGitHubInstallation">> {
-    return this._call("removeGitHubInstallation", request, options);
-  }
-
-  linkGitHubInstallation(
-    request: MethodInput<"linkGitHubInstallation">,
-    options?: MethodOptions<"linkGitHubInstallation">,
-  ): Promise<MethodOutput<"linkGitHubInstallation">> {
-    return this._call("linkGitHubInstallation", request, options);
-  }
-
-  listGitHubRepositories(
-    request: MethodInput<"listGitHubRepositories">,
-    options?: MethodOptions<"listGitHubRepositories">,
-  ): Promise<MethodOutput<"listGitHubRepositories">> {
-    return this._call("listGitHubRepositories", request, options);
-  }
-
-  listGitHubBranches(
-    request: MethodInput<"listGitHubBranches">,
-    options?: MethodOptions<"listGitHubBranches">,
-  ): Promise<MethodOutput<"listGitHubBranches">> {
-    return this._call("listGitHubBranches", request, options);
-  }
-
-  // SSH
-  addSSHKey(
-    request: MethodInput<"addSSHKey">,
-    options?: MethodOptions<"addSSHKey">,
-  ): Promise<MethodOutput<"addSSHKey">> {
-    return this._call("addSSHKey", request, options);
-  }
-
-  listSSHKeys(
-    request: MethodInput<"listSSHKeys">,
-    options?: MethodOptions<"listSSHKeys">,
-  ): Promise<MethodOutput<"listSSHKeys">> {
-    return this._call("listSSHKeys", request, options);
-  }
-
-  deleteSSHKey(
-    request: MethodInput<"deleteSSHKey">,
-    options?: MethodOptions<"deleteSSHKey">,
-  ): Promise<MethodOutput<"deleteSSHKey">> {
-    return this._call("deleteSSHKey", request, options);
-  }
-
-  grantSandboxSSHAccess(
-    request: MethodInput<"grantSandboxSSHAccess">,
-    options?: MethodOptions<"grantSandboxSSHAccess">,
-  ): Promise<MethodOutput<"grantSandboxSSHAccess">> {
-    return this._call("grantSandboxSSHAccess", request, options);
-  }
-
-  revokeSandboxSSHAccess(
-    request: MethodInput<"revokeSandboxSSHAccess">,
-    options?: MethodOptions<"revokeSandboxSSHAccess">,
-  ): Promise<MethodOutput<"revokeSandboxSSHAccess">> {
-    return this._call("revokeSandboxSSHAccess", request, options);
-  }
-
-  getSandboxSSHInfo(
-    request: MethodInput<"getSandboxSSHInfo">,
-    options?: MethodOptions<"getSandboxSSHInfo">,
-  ): Promise<MethodOutput<"getSandboxSSHInfo">> {
-    return this._call("getSandboxSSHInfo", request, options);
-  }
-
-  // Deployments
-  deployAgent(
-    request: MethodInput<"deployAgent">,
-    options?: MethodOptions<"deployAgent">,
-  ): Promise<MethodOutput<"deployAgent">> {
-    return this._call("deployAgent", request, options);
-  }
-
-  listDeployments(
-    request: MethodInput<"listDeployments">,
-    options?: MethodOptions<"listDeployments">,
-  ): Promise<MethodOutput<"listDeployments">> {
-    return this._call("listDeployments", request, options);
-  }
-
-  getDeployment(
-    request: MethodInput<"getDeployment">,
-    options?: MethodOptions<"getDeployment">,
-  ): Promise<MethodOutput<"getDeployment">> {
-    return this._call("getDeployment", request, options);
-  }
-
-  updateDeployment(
-    request: MethodInput<"updateDeployment">,
-    options?: MethodOptions<"updateDeployment">,
-  ): Promise<MethodOutput<"updateDeployment">> {
-    return this._call("updateDeployment", request, options);
-  }
-
-  createDeploymentKey(
-    request: MethodInput<"createDeploymentKey">,
-    options?: MethodOptions<"createDeploymentKey">,
-  ): Promise<MethodOutput<"createDeploymentKey">> {
-    return this._call("createDeploymentKey", request, options);
-  }
-
-  listDeploymentKeys(
-    request: MethodInput<"listDeploymentKeys">,
-    options?: MethodOptions<"listDeploymentKeys">,
-  ): Promise<MethodOutput<"listDeploymentKeys">> {
-    return this._call("listDeploymentKeys", request, options);
-  }
-
-  revokeDeploymentKey(
-    request: MethodInput<"revokeDeploymentKey">,
-    options?: MethodOptions<"revokeDeploymentKey">,
-  ): Promise<MethodOutput<"revokeDeploymentKey">> {
-    return this._call("revokeDeploymentKey", request, options);
-  }
-
-  listDeploymentInvocations(
-    request: MethodInput<"listDeploymentInvocations">,
-    options?: MethodOptions<"listDeploymentInvocations">,
-  ): Promise<MethodOutput<"listDeploymentInvocations">> {
-    return this._call("listDeploymentInvocations", request, options);
-  }
-
-  // Agent triggers
-  createAgentTrigger(
-    request: MethodInput<"createAgentTrigger">,
-    options?: MethodOptions<"createAgentTrigger">,
-  ): Promise<MethodOutput<"createAgentTrigger">> {
-    return this._call("createAgentTrigger", request, options);
-  }
-
-  listAgentTriggers(
-    request: MethodInput<"listAgentTriggers">,
-    options?: MethodOptions<"listAgentTriggers">,
-  ): Promise<MethodOutput<"listAgentTriggers">> {
-    return this._call("listAgentTriggers", request, options);
-  }
-
-  getAgentTrigger(
-    request: MethodInput<"getAgentTrigger">,
-    options?: MethodOptions<"getAgentTrigger">,
-  ): Promise<MethodOutput<"getAgentTrigger">> {
-    return this._call("getAgentTrigger", request, options);
-  }
-
-  updateAgentTrigger(
-    request: MethodInput<"updateAgentTrigger">,
-    options?: MethodOptions<"updateAgentTrigger">,
-  ): Promise<MethodOutput<"updateAgentTrigger">> {
-    return this._call("updateAgentTrigger", request, options);
-  }
-
-  deleteAgentTrigger(
-    request: MethodInput<"deleteAgentTrigger">,
-    options?: MethodOptions<"deleteAgentTrigger">,
-  ): Promise<MethodOutput<"deleteAgentTrigger">> {
-    return this._call("deleteAgentTrigger", request, options);
-  }
-
-  testAgentTrigger(
-    request: MethodInput<"testAgentTrigger">,
-    options?: MethodOptions<"testAgentTrigger">,
-  ): Promise<MethodOutput<"testAgentTrigger">> {
-    return this._call("testAgentTrigger", request, options);
-  }
-
-  listAgentTriggerExecutions(
-    request: MethodInput<"listAgentTriggerExecutions">,
-    options?: MethodOptions<"listAgentTriggerExecutions">,
-  ): Promise<MethodOutput<"listAgentTriggerExecutions">> {
-    return this._call("listAgentTriggerExecutions", request, options);
-  }
-
-  // Persistent lifecycle
-  provisionAgent(
-    request: MethodInput<"provisionAgent">,
-    options?: MethodOptions<"provisionAgent">,
-  ): Promise<MethodOutput<"provisionAgent">> {
-    return this._call("provisionAgent", request, options);
-  }
-
-  sleepAgent(
-    request: MethodInput<"sleepAgent">,
-    options?: MethodOptions<"sleepAgent">,
-  ): Promise<MethodOutput<"sleepAgent">> {
-    return this._call("sleepAgent", request, options);
-  }
-
-  wakeAgent(
-    request: MethodInput<"wakeAgent">,
-    options?: MethodOptions<"wakeAgent">,
-  ): Promise<MethodOutput<"wakeAgent">> {
-    return this._call("wakeAgent", request, options);
-  }
-
-  // Agent links
-  createAgentLink(
-    request: MethodInput<"createAgentLink">,
-    options?: MethodOptions<"createAgentLink">,
-  ): Promise<MethodOutput<"createAgentLink">> {
-    return this._call("createAgentLink", request, options);
-  }
-
-  listAgentLinks(
-    request: MethodInput<"listAgentLinks">,
-    options?: MethodOptions<"listAgentLinks">,
-  ): Promise<MethodOutput<"listAgentLinks">> {
-    return this._call("listAgentLinks", request, options);
-  }
-
-  deleteAgentLink(
-    request: MethodInput<"deleteAgentLink">,
-    options?: MethodOptions<"deleteAgentLink">,
-  ): Promise<MethodOutput<"deleteAgentLink">> {
-    return this._call("deleteAgentLink", request, options);
-  }
-
-  // Agent channel bindings
-  bindAgentChannel(
-    request: MethodInput<"bindAgentChannel">,
-    options?: MethodOptions<"bindAgentChannel">,
-  ): Promise<MethodOutput<"bindAgentChannel">> {
-    return this._call("bindAgentChannel", request, options);
-  }
-
-  unbindAgentChannel(
-    request: MethodInput<"unbindAgentChannel">,
-    options?: MethodOptions<"unbindAgentChannel">,
-  ): Promise<MethodOutput<"unbindAgentChannel">> {
-    return this._call("unbindAgentChannel", request, options);
-  }
-
-  listAgentChannelBindings(
-    request: MethodInput<"listAgentChannelBindings">,
-    options?: MethodOptions<"listAgentChannelBindings">,
-  ): Promise<MethodOutput<"listAgentChannelBindings">> {
-    return this._call("listAgentChannelBindings", request, options);
+  private get tid(): string {
+    return this._tenantId;
+  }
+
+  // -----------------------------------------------------------------------
+  // Ergonomic Agent CRUD
+  // -----------------------------------------------------------------------
+
+  /**
+   * Create a new agent definition.
+   *
+   * @example
+   * ```ts
+   * const agent = await client.agents.create({
+   *   name: "Code Reviewer",
+   *   model: "gpt-4o",
+   *   system_prompt: "You are a code review assistant.",
+   *   mode: "primary",
+   * });
+   * ```
+   */
+  async create(params: CreateAgentParams): Promise<Agent> {
+    const res = await this._callRaw("createAgent", {
+      tenantId: this.tid,
+      name: params.name,
+      model: params.model,
+      description: params.description,
+      systemPrompt: params.system_prompt,
+      tools: params.tools ?? [],
+      maxTurns: params.max_turns,
+      maxToolCallsPerTurn: params.max_tool_calls_per_turn,
+      mode: toProtoAgentMode(params.mode),
+      maxSteps: params.max_steps,
+      taskPermissionMode: toProtoTaskPermission(params.task_permission_mode),
+      hidden: params.hidden,
+      color: params.color,
+      workingDirectory: params.working_directory,
+      mentionAlias: params.mention_alias,
+      lifecycleMode: toProtoLifecycleMode(params.lifecycle_mode),
+      icon: params.icon,
+      autoProvision: params.auto_provision ?? false,
+      executionPolicy: params.execution_policy ? {
+        taskPermissionMode: toProtoTaskPermission(params.execution_policy.task_permission_mode),
+        maxSteps: params.execution_policy.max_steps,
+        workingDirectory: params.execution_policy.working_directory,
+      } : undefined,
+      identity: params.identity ? {
+        soulMd: params.identity.soul_md ?? "",
+        identityMd: params.identity.identity_md ?? "",
+        userMd: params.identity.user_md ?? "",
+        roleMd: params.identity.role_md ?? "",
+      } : undefined,
+      sandboxConfig: params.sandbox_config ? {
+        image: params.sandbox_config.image ?? "",
+        cpuLimit: params.sandbox_config.cpu_limit ?? 0,
+        memoryMb: BigInt(params.sandbox_config.memory_mb ?? 0),
+        diskMb: BigInt(params.sandbox_config.disk_mb ?? 0),
+        timeoutSeconds: params.sandbox_config.timeout_seconds ?? 0,
+        networkMode: params.sandbox_config.network_mode ?? "",
+        allowedHosts: params.sandbox_config.allowed_hosts ?? [],
+        envVars: params.sandbox_config.env_vars ?? {},
+        sshEnabled: params.sandbox_config.ssh_enabled ?? false,
+        gitRepoUrl: params.sandbox_config.git_repo_url ?? "",
+        gitBranch: params.sandbox_config.git_branch ?? "",
+        linkedSessionId: params.sandbox_config.linked_session_id,
+      } : undefined,
+      databaseConfig: params.database_config ? {
+        sqlitePath: params.database_config.sqlite_path ?? "",
+        lancedbPath: params.database_config.lancedb_path ?? "",
+        redbPath: params.database_config.redb_path ?? "",
+      } : undefined,
+      workersConfig: params.workers_config ? {
+        maxConcurrentWorkers: params.workers_config.max_concurrent_workers ?? 0,
+      } : undefined,
+    });
+    return fromProtoAgent(res.agent!);
+  }
+
+  /**
+   * Get an agent by ID.
+   */
+  async get(id: string): Promise<Agent> {
+    const res = await this._callRaw("getAgent", { tenantId: this.tid, id });
+    return fromProtoAgent(res.agent!);
+  }
+
+  /**
+   * List agents.
+   */
+  async list(params?: ListAgentsParams): Promise<{ agents: Agent[]; total: number }> {
+    const res = await this._callRaw("listAgents", {
+      tenantId: this.tid,
+      enabled: params?.enabled,
+      limit: params?.limit,
+      offset: params?.offset,
+      includeHidden: params?.include_hidden ?? false,
+      mode: toProtoAgentMode(params?.mode),
+      lifecycleMode: toProtoLifecycleMode(params?.lifecycle_mode),
+    });
+    return {
+      agents: res.agents.map(fromProtoAgent),
+      total: res.total,
+    };
+  }
+
+  /**
+   * Update an agent definition.
+   */
+  async update(params: UpdateAgentParams): Promise<Agent> {
+    const res = await this._callRaw("updateAgent", {
+      tenantId: this.tid,
+      id: params.id,
+      name: params.name,
+      description: params.description,
+      model: params.model,
+      systemPrompt: params.system_prompt,
+      tools: params.tools ?? [],
+      maxTurns: params.max_turns,
+      maxToolCallsPerTurn: params.max_tool_calls_per_turn,
+      enabled: params.enabled,
+      mode: params.mode ? toProtoAgentMode(params.mode) : undefined,
+      maxSteps: params.max_steps,
+      taskPermissionMode: params.task_permission_mode
+        ? toProtoTaskPermission(params.task_permission_mode)
+        : undefined,
+      hidden: params.hidden,
+      color: params.color,
+      workingDirectory: params.working_directory,
+      mentionAlias: params.mention_alias,
+      icon: params.icon,
+      lifecycleMode: params.lifecycle_mode
+        ? toProtoLifecycleMode(params.lifecycle_mode)
+        : undefined,
+      identity: params.identity ? {
+        soulMd: params.identity.soul_md ?? "",
+        identityMd: params.identity.identity_md ?? "",
+        userMd: params.identity.user_md ?? "",
+        roleMd: params.identity.role_md ?? "",
+      } : undefined,
+      sandboxConfig: params.sandbox_config ? {
+        image: params.sandbox_config.image ?? "",
+        cpuLimit: params.sandbox_config.cpu_limit ?? 0,
+        memoryMb: BigInt(params.sandbox_config.memory_mb ?? 0),
+        diskMb: BigInt(params.sandbox_config.disk_mb ?? 0),
+        timeoutSeconds: params.sandbox_config.timeout_seconds ?? 0,
+        networkMode: params.sandbox_config.network_mode ?? "",
+        sshEnabled: params.sandbox_config.ssh_enabled ?? false,
+        gitRepoUrl: params.sandbox_config.git_repo_url ?? "",
+        gitBranch: params.sandbox_config.git_branch ?? "",
+      } : undefined,
+    });
+    return fromProtoAgent(res.agent!);
+  }
+
+  /**
+   * Delete an agent.
+   */
+  async delete(id: string): Promise<{ success: boolean; message: string }> {
+    const res = await this._callRaw("deleteAgent", { tenantId: this.tid, id });
+    return { success: res.success, message: res.message };
+  }
+
+  // -----------------------------------------------------------------------
+  // Ergonomic Session & Turn methods
+  // -----------------------------------------------------------------------
+
+  /**
+   * Create a new session for an agent.
+   */
+  async createSession(params: CreateSessionParams): Promise<Session> {
+    const res = await this._callRaw("createSession", {
+      tenantId: this.tid,
+      agentId: params.agent_id,
+    });
+    return fromProtoSession(res.session!);
+  }
+
+  /**
+   * Get a session by ID.
+   */
+  async getSession(id: string): Promise<Session> {
+    const res = await this._callRaw("getSession", { tenantId: this.tid, id });
+    return fromProtoSession(res.session!);
+  }
+
+  /**
+   * Run a turn (non-streaming). Returns the completed turn and session status.
+   */
+  async runTurn(params: RunTurnParams): Promise<RunTurnResult> {
+    const res = await this._callRaw("runTurn", {
+      tenantId: this.tid,
+      sessionId: params.session_id,
+      userInput: params.input,
+    });
+    return {
+      turn: fromProtoTurn(res.turn!),
+      session_status: fromProtoSessionStatus(res.sessionStatus),
+    };
+  }
+
+  /**
+   * Run a turn with streaming. Returns an `AgentStream` with typed events.
+   *
+   * @example
+   * ```ts
+   * const stream = client.agents.runTurnStream({
+   *   session_id: "s_...",
+   *   input: "Refactor the auth module",
+   * });
+   * for await (const event of stream) {
+   *   if (event.type === "text_delta") process.stdout.write(event.text);
+   * }
+   * ```
+   */
+  runTurnStream(params: RunTurnStreamParams): AgentStream {
+    const raw = this.raw.runTurnStream({
+      tenantId: this.tid,
+      sessionId: params.session_id,
+      userInput: params.input,
+      enableStreaming: params.enable_streaming ?? true,
+      enableWebSearch: params.enable_web_search ?? false,
+    });
+    return new AgentStream(raw);
+  }
+
+  // -----------------------------------------------------------------------
+  // Ergonomic Sandbox methods
+  // -----------------------------------------------------------------------
+
+  /**
+   * Create a sandbox environment.
+   *
+   * @example
+   * ```ts
+   * const sandbox = await client.agents.createSandbox({
+   *   session_id: session.id,
+   *   image: "ubuntu:22.04",
+   *   memory_mb: 512,
+   *   git: { repo_url: "https://github.com/user/repo", branch: "main" },
+   * });
+   * ```
+   */
+  async createSandbox(params: CreateSandboxParams): Promise<CreateSandboxResult> {
+    const res = await this._callRaw("createSandbox", {
+      tenantId: this.tid,
+      sessionId: params.session_id,
+      image: params.image ?? "",
+      cpuLimit: params.cpu_limit ?? 0,
+      memoryMb: BigInt(params.memory_mb ?? 0),
+      diskMb: BigInt(params.disk_mb ?? 0),
+      timeoutSeconds: params.timeout_seconds ?? 0,
+      networkMode: params.network_mode ?? "",
+      idleRetentionSeconds: params.idle_retention_seconds ?? 0,
+      templateId: params.template_id ?? "",
+      name: params.name ?? "",
+      gitRepoUrl: params.git?.repo_url ?? "",
+      gitBranch: params.git?.branch ?? "",
+      gitInstallationId: BigInt(params.git?.installation_id ?? 0),
+      sshEnabled: params.ssh_enabled ?? false,
+    });
+    return {
+      id: res.id,
+      session_id: res.sessionId,
+      tenant_id: res.tenantId,
+      container_id: res.containerId,
+      status: res.status,
+      backend: res.backend,
+      image: res.image,
+      created_at: res.createdAt,
+      expires_at: res.expiresAt,
+      name: res.name,
+    };
+  }
+
+  /**
+   * List all sandbox instances.
+   */
+  async listSandboxes(params?: {
+    status?: SandboxStatusLiteral;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ instances: SandboxInstanceType[]; total: number }> {
+    const statusMap: Record<string, ProtoSandboxStatus> = {
+      pending: ProtoSandboxStatus.PENDING,
+      running: ProtoSandboxStatus.RUNNING,
+      stopped: ProtoSandboxStatus.STOPPED,
+      failed: ProtoSandboxStatus.FAILED,
+    };
+    const res = await this._callRaw("listSandboxInstances", {
+      tenantId: this.tid,
+      status: params?.status ? statusMap[params.status] : undefined,
+      limit: params?.limit,
+      offset: params?.offset,
+    });
+    return {
+      instances: res.instances.map(fromProtoSandboxInstance),
+      total: res.total,
+    };
+  }
+
+  /**
+   * Get a sandbox instance by ID.
+   */
+  async getSandbox(sandboxId: string): Promise<SandboxInstanceType> {
+    const res = await this._callRaw("getSandboxInstance", {
+      tenantId: this.tid,
+      sandboxId,
+    });
+    return fromProtoSandboxInstance(res.instance!);
+  }
+
+  // -----------------------------------------------------------------------
+  // Convenience: one-shot run / stream
+  // -----------------------------------------------------------------------
+
+  /**
+   * One-shot: create a session, run a turn, return the result.
+   *
+   * @example
+   * ```ts
+   * const result = await client.agents.run("agent_abc", "Fix the auth bug");
+   * console.log(result.turn.assistant_output);
+   * ```
+   */
+  async run(agentId: string, input: string): Promise<RunTurnResult> {
+    const session = await this.createSession({ agent_id: agentId });
+    return this.runTurn({ session_id: session.id, input });
+  }
+
+  /**
+   * One-shot streaming: create a session, stream a turn.
+   *
+   * @example
+   * ```ts
+   * const stream = client.agents.stream("agent_abc", "Fix the auth bug");
+   * for await (const text of stream.text()) process.stdout.write(text);
+   * ```
+   */
+  stream(agentId: string, input: string): AgentStream {
+    const self = this;
+    async function* gen(): AsyncGenerator<ProtoAgentEvent> {
+      const session = await self._callRaw("createSession", {
+        tenantId: self.tid,
+        agentId,
+      });
+      const rawStream = self.raw.runTurnStream({
+        tenantId: self.tid,
+        sessionId: session.session!.id,
+        userInput: input,
+        enableStreaming: true,
+        enableWebSearch: false,
+      });
+      yield* rawStream;
+    }
+    return new AgentStream(gen());
   }
 }

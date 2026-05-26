@@ -1,9 +1,23 @@
 {
-  "name": "@everstack/node",
-  "version": "0.1.4",
+  "name": "@everstacklabs/node",
+  "version": "0.2.0",
   "description": "Everstack Node.js SDK - OpenAI-style API for the Everstack AI Gateway",
   "type": "module",
   "license": "MIT",
+  "author": "Everstack Labs <hello@everstack.ai>",
+  "homepage": "https://everstack.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/everstacklabs/everstack",
+    "directory": "packages/sdks/everstack-node"
+  },
+  "bugs": {
+    "url": "https://github.com/everstacklabs/everstack/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -20,7 +34,9 @@
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "files": [
-    "dist/**"
+    "dist/**",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "generate:models": "tsx scripts/generate-models.ts",
@@ -40,11 +56,9 @@
     "@bufbuild/protobuf": "^2.2.2",
     "@connectrpc/connect": "^2.0.0",
     "@connectrpc/connect-node": "^2.1.0",
-    "@connectrpc/connect-web": "^2.0.0",
-    "@everstack/proto": "workspace:*"
+    "@connectrpc/connect-web": "^2.0.0"
   },
   "devDependencies": {
-    "@everstack/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",
     "tsup": "^8.4.0",
     "tsx": "^4.19.0",
@@ -56,12 +70,14 @@
   },
   "keywords": [
     "everstack",
-    "everstack",
     "ai",
     "llm",
     "openai",
     "anthropic",
     "gateway",
-    "sdk"
+    "sdk",
+    "agents",
+    "sandboxes",
+    "observability"
   ]
 }

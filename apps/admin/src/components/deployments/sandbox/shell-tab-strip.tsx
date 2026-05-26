@@ -4,7 +4,7 @@ import {
     useKillShellSession,
     type ShellSessionRow,
 } from '@/hooks/deployments/use-sandbox'
-import { Iconify } from '@everstack/ui/icons'
+import { Iconify } from '@everstacklabs/ui/icons'
 
 // Tab strip across the top of the Shell view, one tab per live tmux
 // session in the sandbox. Clicking a tab switches the terminal to

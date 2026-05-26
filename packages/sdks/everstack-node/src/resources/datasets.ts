@@ -6,7 +6,7 @@ import type { Client } from "@connectrpc/connect";
 import {
   DatasetService,
   EvalService,
-} from "@everstack/proto/everstack/datasets/v1/datasets_service_pb.js";
+} from "@everstacklabs/proto/everstack/datasets/v1/datasets_service_pb.js";
 
 import { fromConnectError } from "../errors.js";
 
@@ -312,6 +312,33 @@ export class Evaluations {
     ) => this.deleteSchedule(request, options),
   };
 
+  readonly samplingRules = {
+    create: (
+      request: EvalMethodInput<"createSamplingEvalRule">,
+      options?: EvalMethodOptions<"createSamplingEvalRule">,
+    ) => this._call("createSamplingEvalRule", request, options),
+    get: (
+      request: EvalMethodInput<"getSamplingEvalRule">,
+      options?: EvalMethodOptions<"getSamplingEvalRule">,
+    ) => this._call("getSamplingEvalRule", request, options),
+    list: (
+      request: EvalMethodInput<"listSamplingEvalRules">,
+      options?: EvalMethodOptions<"listSamplingEvalRules">,
+    ) => this._call("listSamplingEvalRules", request, options),
+    update: (
+      request: EvalMethodInput<"updateSamplingEvalRule">,
+      options?: EvalMethodOptions<"updateSamplingEvalRule">,
+    ) => this._call("updateSamplingEvalRule", request, options),
+    delete: (
+      request: EvalMethodInput<"deleteSamplingEvalRule">,
+      options?: EvalMethodOptions<"deleteSamplingEvalRule">,
+    ) => this._call("deleteSamplingEvalRule", request, options),
+    runNow: (
+      request: EvalMethodInput<"runSamplingEvalRuleNow">,
+      options?: EvalMethodOptions<"runSamplingEvalRuleNow">,
+    ) => this._call("runSamplingEvalRuleNow", request, options),
+  };
+
   /** @internal */
   constructor(client: EvalClient) {
     this.raw = client;
@@ -438,5 +465,58 @@ export class Evaluations {
     options?: EvalMethodOptions<"deleteEvalSchedule">,
   ): Promise<EvalMethodOutput<"deleteEvalSchedule">> {
     return this._call("deleteEvalSchedule", request, options);
+  }
+
+  // Sampling eval rules
+  createSamplingRule(
+    request: EvalMethodInput<"createSamplingEvalRule">,
+    options?: EvalMethodOptions<"createSamplingEvalRule">,
+  ): Promise<EvalMethodOutput<"createSamplingEvalRule">> {
+    return this._call("createSamplingEvalRule", request, options);
+  }
+
+  getSamplingRule(
+    request: EvalMethodInput<"getSamplingEvalRule">,
+    options?: EvalMethodOptions<"getSamplingEvalRule">,
+  ): Promise<EvalMethodOutput<"getSamplingEvalRule">> {
+    return this._call("getSamplingEvalRule", request, options);
+  }
+
+  listSamplingRules(
+    request: EvalMethodInput<"listSamplingEvalRules">,
+    options?: EvalMethodOptions<"listSamplingEvalRules">,
+  ): Promise<EvalMethodOutput<"listSamplingEvalRules">> {
+    return this._call("listSamplingEvalRules", request, options);
+  }
+
+  updateSamplingRule(
+    request: EvalMethodInput<"updateSamplingEvalRule">,
+    options?: EvalMethodOptions<"updateSamplingEvalRule">,
+  ): Promise<EvalMethodOutput<"updateSamplingEvalRule">> {
+    return this._call("updateSamplingEvalRule", request, options);
+  }
+
+  deleteSamplingRule(
+    request: EvalMethodInput<"deleteSamplingEvalRule">,
+    options?: EvalMethodOptions<"deleteSamplingEvalRule">,
+  ): Promise<EvalMethodOutput<"deleteSamplingEvalRule">> {
+    return this._call("deleteSamplingEvalRule", request, options);
+  }
+
+  runSamplingRuleNow(
+    request: EvalMethodInput<"runSamplingEvalRuleNow">,
+    options?: EvalMethodOptions<"runSamplingEvalRuleNow">,
+  ): Promise<EvalMethodOutput<"runSamplingEvalRuleNow">> {
+    return this._call("runSamplingEvalRuleNow", request, options);
+  }
+
+  /**
+   * Ask Claude to draft an LLM-judge prompt + rubric for a given evaluation task.
+   */
+  generateScorer(
+    request: EvalMethodInput<"generateScorer">,
+    options?: EvalMethodOptions<"generateScorer">,
+  ): Promise<EvalMethodOutput<"generateScorer">> {
+    return this._call("generateScorer", request, options);
   }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSandboxTriggers } from '@/hooks/deployments/use-sandbox'
-import { ui } from '@everstack/ui'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { ui } from '@everstacklabs/ui'
+import { formatTimestamp } from '@everstacklabs/utils/functions/index'
 import type { SandboxCron } from '@/server/sandbox'
 
 const {

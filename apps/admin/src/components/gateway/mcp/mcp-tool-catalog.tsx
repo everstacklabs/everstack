@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useFederatedTools, useMcpServers } from '@/hooks/gateway/use-mcp'
 import type { McpTool } from '@/server/mcp'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Iconify } from '@everstack/ui/icons'
+import { Iconify } from '@everstacklabs/ui/icons'
 import { useSearch } from '@tanstack/react-router'
 
 export function McpToolCatalog() {

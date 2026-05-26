@@ -3,9 +3,9 @@ import {
   useTestTrigger,
   useUpdateTrigger,
 } from '@/hooks/deployments/use-agent-triggers'
-import { ui } from '@everstack/ui'
-import { formatTimestamp } from '@everstack/utils/functions/index'
-import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstacklabs/ui'
+import { formatTimestamp } from '@everstacklabs/utils/functions/index'
+import { Iconify } from '@everstacklabs/ui/icons'
 import type { AgentTrigger } from '@/server/agent-triggers'
 
 const {

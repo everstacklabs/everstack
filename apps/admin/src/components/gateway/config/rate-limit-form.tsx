@@ -1,13 +1,3 @@
-import {
-  Input,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Switch,
-} from '@everstack/ui/components'
 import { type RateLimitConfig, RATE_LIMIT_KEY_SOURCES } from './types'
 
 interface RateLimitFormProps {

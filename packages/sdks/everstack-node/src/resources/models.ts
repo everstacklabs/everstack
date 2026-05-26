@@ -5,9 +5,9 @@
  */
 
 import type { Client } from "@connectrpc/connect";
-import type { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
+import type { GatewayService } from "@everstacklabs/proto/everstack/gateway/v1/gateway_service_pb.js";
 import { create } from "@bufbuild/protobuf";
-import { ListModelsRequestSchema } from "@everstack/proto/everstack/gateway/v1/gateway_pb.js";
+import { ListModelsRequestSchema } from "@everstacklabs/proto/everstack/gateway/v1/gateway_pb.js";
 
 import type { Model, ModelsListResponse } from "../types/models.js";
 import { fromConnectError } from "../errors.js";

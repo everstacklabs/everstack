@@ -1,5 +1,5 @@
 {
-  "name": "@everstack/docs",
+  "name": "@everstacklabs/docs",
   "private": true,
   "type": "module",
   "sideEffects": false,

@@ -1,5 +1,5 @@
-import { Button } from '@everstack/ui/components'
-import { Zap } from '@everstack/ui/icons'
+import { Button } from '@everstacklabs/ui/components'
+import { Zap } from '@everstacklabs/ui/icons'
 
 export const CommunityEditionBanner = () => {
 }

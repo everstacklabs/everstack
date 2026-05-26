@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { useConfigureStorage } from '@/hooks/settings/use-storage'
 import { StorageProvider } from '@/server/storage'
-import { Button, toast } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
+import { Button, toast } from '@everstacklabs/ui/components'
+import { ui } from '@everstacklabs/ui'
 
 const {
     Input,

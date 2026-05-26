@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Iconify } from '@everstack/ui/icons'
-import { ui } from '@everstack/ui'
+import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstacklabs/ui'
 import { useOnboarding } from '@/hooks/use-onboarding'
 import { useOnboardingStore } from '@/stores/onboarding-store'
 

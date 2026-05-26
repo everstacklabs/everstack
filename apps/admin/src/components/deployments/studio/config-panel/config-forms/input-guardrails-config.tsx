@@ -1,4 +1,4 @@
-import { Label, Switch } from '@everstack/ui/components'
+import { Label, Switch } from '@everstacklabs/ui/components'
 import type { InputGuardrailsConfig } from '../../types'
 
 interface Props { config: InputGuardrailsConfig; onChange: (config: InputGuardrailsConfig) => void }

@@ -4,7 +4,7 @@ import {
   useAvailableWorkspaceMembers,
   getWsRoleValue,
 } from '@/hooks/auth'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 import { Icon } from '@iconify/react'
 
 const {

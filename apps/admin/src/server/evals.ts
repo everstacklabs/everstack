@@ -1,7 +1,6 @@
 import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { EvalService } from '@everstack/proto/everstack/datasets/v1/datasets_service_pb'
+import { EvalService } from '@everstacklabs/proto/everstack/datasets/v1/datasets_service_pb'
 import type {
     CreateEvalRunRequest,
     CreateEvalRunResponse,
@@ -36,7 +35,7 @@ import type {
     EvalRun,
     EvalRunItem,
     EvalSchedule,
-} from '@everstack/proto/everstack/datasets/v1/datasets_pb'
+} from '@everstacklabs/proto/everstack/datasets/v1/datasets_pb'
 import {
     CreateEvalRunRequestSchema,
     GetEvalRunRequestSchema,
@@ -53,7 +52,7 @@ import {
     ListEvalSchedulesRequestSchema,
     UpdateEvalScheduleRequestSchema,
     DeleteEvalScheduleRequestSchema,
-} from '@everstack/proto/everstack/datasets/v1/datasets_pb'
+} from '@everstacklabs/proto/everstack/datasets/v1/datasets_pb'
 
 type JsonObject = { [k: string]: JsonValue }
 type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]

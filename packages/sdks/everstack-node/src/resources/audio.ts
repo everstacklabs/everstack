@@ -5,7 +5,7 @@
  */
 
 import type { Client } from "@connectrpc/connect";
-import type { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
+import type { GatewayService } from "@everstacklabs/proto/everstack/gateway/v1/gateway_service_pb.js";
 import { create } from "@bufbuild/protobuf";
 import {
   SpeechRequestSchema,
@@ -14,7 +14,7 @@ import {
   type TranscriptionResponse as ProtoTranscriptionResponse,
   TranslationRequestSchema,
   type TranslationResponse as ProtoTranslationResponse,
-} from "@everstack/proto/everstack/gateway/v1/audio_pb.js";
+} from "@everstacklabs/proto/everstack/gateway/v1/audio_pb.js";
 
 import { fromConnectError } from "../errors.js";
 

@@ -1,5 +1,5 @@
 import { type ActionGroup } from '@/components/layout/topbar/types'
-import { Button } from '@everstack/ui/components'
+import { Button } from '@everstacklabs/ui/components'
 import { useNavigate } from '@tanstack/react-router'
 
 export const DeploymentsStudioActions: ActionGroup[] = [

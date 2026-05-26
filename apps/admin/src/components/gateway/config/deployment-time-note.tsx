@@ -1,4 +1,4 @@
-import { Iconify } from '@everstack/ui/icons'
+import { Iconify } from '@everstacklabs/ui/icons'
 
 // Top-of-form hint for sections where some fields can't be safely
 // overridden per tenant on a shared gateway (backend selection,

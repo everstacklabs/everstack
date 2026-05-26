@@ -2,7 +2,7 @@ import { cn } from '@/lib/utils'
 import { useLocation } from '@tanstack/react-router'
 import { useContext } from 'react'
 import { SideNavContext } from '../main-nav'
-import { Iconify } from '@everstack/ui'
+import { Iconify } from '@everstacklabs/ui'
 import { TopbarActions } from './topbar-actions'
 
 export function TopbarNav() {

@@ -1,5 +1,5 @@
 import { cn } from '@/lib/utils'
-import { Iconify } from '@everstack/ui/icons'
+import { Iconify } from '@everstacklabs/ui/icons'
 import { PlatformSourceBadge } from '@/components/deployments/channels/channel-status-badge'
 
 type SessionTileProps = {

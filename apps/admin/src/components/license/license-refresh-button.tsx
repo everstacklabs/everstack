@@ -1,5 +1,4 @@
 import { useRefreshLicense } from '@/hooks/license/use-license-status'
-import { ui } from '@everstack/ui'
 import { Icon } from '@iconify/react'
 
 const { Button } = ui

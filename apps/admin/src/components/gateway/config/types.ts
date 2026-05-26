@@ -6,7 +6,7 @@ import type {
   TelemetryConfigJson,
   CORSConfigJson,
   RuntimeConfigJson,
-} from '@everstack/proto/everstack/config/v1/config_service_pb'
+} from '@everstacklabs/proto/everstack/config/v1/config_service_pb'
 
 export type RateLimitConfig = RateLimitConfigJson
 export type FallbackModelConfig = {

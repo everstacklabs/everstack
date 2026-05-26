@@ -1,11 +1,11 @@
 import { useState, useMemo, useCallback, useEffect } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { Trash2, Sparkles, ArrowUp } from 'lucide-react'
-import { ui } from '@everstack/ui'
-import { Button, toast, Loader } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
-import { create } from '@everstack/client'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { ui } from '@everstacklabs/ui'
+import { Button, toast, Loader } from '@everstacklabs/ui/components'
+import { Iconify } from '@everstacklabs/ui/icons'
+import { create } from '@everstacklabs/client'
+import { formatTimestamp } from '@everstacklabs/utils/functions/index'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { useFunctions } from '@/hooks/deployments/use-functions'
 import { useGitHubInstallations, useGitHubRepositories, useGitHubBranches } from '@/hooks/integrations/use-github'
@@ -23,7 +23,7 @@ import {
 } from '@/hooks/deployments/use-troopers'
 import { useSession_ } from '@/hooks/deployments/use-agents'
 import { SessionTimeline } from '@/components/deployments/agents/session-timeline'
-import { SessionStatus, AgentSessionSchema } from '@everstack/proto/everstack/agents/v1/agents_pb'
+import { SessionStatus, AgentSessionSchema } from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
 
 const {
     Input, Label, Textarea, Switch,

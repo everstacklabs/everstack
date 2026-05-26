@@ -1,5 +1,5 @@
-import { recharts } from '@everstack/ui'
-import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import { recharts } from '@everstacklabs/ui'
+import type { Trace } from '@everstacklabs/proto/everstack/traces/v1/traces_pb'
 import { useMemo, useState, useRef } from 'react'
 import dayjs from 'dayjs'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'

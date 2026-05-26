@@ -7,14 +7,12 @@
  */
 
 import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { GatewayService } from '@everstack/proto/everstack/gateway/v1/gateway_service_pb'
 import {
     ChatCompletionRequestSchema,
     type ChatResponseChunk,
     Role,
-} from '@everstack/proto/everstack/gateway/v1/chat_pb'
+} from '@everstacklabs/proto/everstack/gateway/v1/chat_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

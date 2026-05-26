@@ -3,7 +3,7 @@ import { listTraceUsers, getTraceUser } from '@/server/observability'
 import type {
     ListTraceUsersResponse,
     GetTraceUserResponse,
-} from '@everstack/proto/everstack/traces/v1/observability_pb'
+} from '@everstacklabs/proto/everstack/traces/v1/observability_pb'
 
 const TRACE_USERS_KEY = ['trace-users']
 

@@ -2,8 +2,8 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useApiKeys } from '@/hooks/vault/use-api-keys'
 import { ApiKeysTable, CreateApiKeyDialog } from '@/components/keys'
-import { Iconify } from '@everstack/ui/icons'
-import { Button, Loader } from '@everstack/ui/components'
+import { Iconify } from '@everstacklabs/ui/icons'
+import { Button, Loader } from '@everstacklabs/ui/components'
 
 export const Route = createFileRoute('/vault/api-keys/')({
     component: Vault,

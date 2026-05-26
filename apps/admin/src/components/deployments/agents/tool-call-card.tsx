@@ -13,7 +13,7 @@ import {
   Clock,
 } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
-import { ui } from '@everstack/ui'
+import { ui } from '@everstacklabs/ui'
 
 import { AgentMarkdown } from './agent-markdown'
 

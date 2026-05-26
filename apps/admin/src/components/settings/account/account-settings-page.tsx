@@ -1,6 +1,6 @@
 import { useSession, useSignOut } from '@/hooks/auth'
-import { ui } from '@everstack/ui'
-import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstacklabs/ui'
+import { Iconify } from '@everstacklabs/ui/icons'
 
 
 // Helper to format role from proto enum to display string
