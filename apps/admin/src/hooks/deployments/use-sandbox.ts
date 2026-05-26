@@ -1098,7 +1098,7 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
 // (binary frames or non-JSON text) is shell stdout passed through to
 // xterm verbatim.
 type ShellServerEvent = {
-  type: 'session' | 'session_gone'
+  type: 'session' | 'session_gone' | 'pong'
   session_id?: string
   reattached?: boolean
   // Transport that carried this shell: "vsock" (legacy) or "ws"
