@@ -220,6 +220,8 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 	// the restart. Close any that belong to sandboxes that are gone.
 	m.restoreOrCloseStalePortMappings()
 
+	m.warmInstanceCache()
+
 	// Warm-on-boot: proactively recreate keep-warm sandboxes in the background.
 	go m.warmKeepAliveSandboxes()
 
@@ -227,6 +229,85 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 	// pay a cold image-pull cost. No-op for backends that do not implement
 	// the ImageWarmer interface (Kubernetes, Firecracker).
 	go m.warmImages()
+}
+
+// warmInstanceCache loads active sandbox instances from the database into
+// the in-memory cache so the first shell reconnect after a gateway restart
+// doesn't fall through to a slow DB lookup with a 3-second timeout.
+func (m *SandboxManager) warmInstanceCache() {
+	if m.db == nil {
+		return
+	}
+	type row struct {
+		ID             string         `db:"id"`
+		SessionID      string         `db:"session_id"`
+		ContainerID    sql.NullString `db:"container_id"`
+		Backend        string         `db:"backend"`
+		Status         string         `db:"status"`
+		LifecycleState sql.NullString `db:"lifecycle_state"`
+		Name           string         `db:"name"`
+		AgentID        sql.NullString `db:"agent_id"`
+		Persistent     sql.NullBool   `db:"persistent"`
+		Config         []byte         `db:"config"`
+		Image          string         `db:"image"`
+		AgentTarget    sql.NullString `db:"agent_target"`
+	}
+	var rows []row
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	const q = `
+		SELECT id, session_id, container_id, backend, status, lifecycle_state,
+		       name, agent_id, persistent, config, image, agent_target
+		FROM sandbox_instances
+		WHERE status IN ('running', 'idle', 'stopped', 'sleeping')
+		  AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
+		  AND destroyed_at IS NULL`
+	if err := m.db.SelectContext(ctx, &rows, q); err != nil {
+		logger.WithFields("error", err.Error()).Warn("sandbox_manager: warmInstanceCache query failed")
+		return
+	}
+
+	var seeded int
+	toRoute := make([]*Instance, 0)
+	m.mu.Lock()
+	for _, r := range rows {
+		if _, exists := m.instances[r.SessionID]; exists {
+			continue
+		}
+		var cfg InstanceConfig
+		if len(r.Config) > 0 {
+			_ = json.Unmarshal(r.Config, &cfg)
+		}
+		if cfg.Image == "" {
+			cfg.Image = r.Image
+		}
+		inst := &Instance{
+			ID:             r.ID,
+			ContainerID:    r.ContainerID.String,
+			Backend:        r.Backend,
+			Status:         Status(r.Status),
+			LifecycleState: r.LifecycleState.String,
+			Config:         cfg,
+			Name:           r.Name,
+			AgentID:        r.AgentID.String,
+			Persistent:     r.Persistent.Bool,
+			AgentTarget:    r.AgentTarget.String,
+		}
+		m.instances[r.SessionID] = inst
+		m.instancesBySandbox[r.ID] = inst
+		if inst.AgentTarget != "" {
+			toRoute = append(toRoute, inst)
+		}
+		seeded++
+	}
+	m.mu.Unlock()
+
+	for _, inst := range toRoute {
+		m.seedRouteFromInstance(inst)
+	}
+	if seeded > 0 {
+		logger.WithFields("count", seeded).Info("sandbox_manager: warmed instance cache from DB")
+	}
 }
 
 // warmImages pre-pulls each entry in globalConfig.WarmImages. Runs serially

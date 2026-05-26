@@ -239,6 +239,28 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 		}
 	}()
 
+	// Goroutine: protocol-level WebSocket ping every 20s.
+	// Detects half-open connections (NAT timeout, mobile sleep, network
+	// hairpin) within 25s instead of waiting for a TCP timeout (30-120s).
+	go func() {
+		ticker := time.NewTicker(20 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
+				err := conn.Ping(pingCtx)
+				pingCancel()
+				if err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
 	// Main loop: read from WebSocket → write to shell
 	for {
 		_, data, err := conn.Read(ctx)
@@ -271,6 +293,8 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 			if shell.Resize != nil && msg.Rows > 0 && msg.Cols > 0 {
 				_ = shell.Resize(msg.Rows, msg.Cols)
 			}
+		case "ping":
+			_ = writeShellEvent(ctx, conn, shellServerEvent{Type: "pong"})
 		}
 	}
 }

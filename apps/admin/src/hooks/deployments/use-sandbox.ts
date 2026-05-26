@@ -1117,7 +1117,10 @@ type ShellServerEvent = {
 const shellSessionStorageKey = (sandboxId: string) =>
   `everstack:shell-session:${sandboxId}`
 
-const MAX_RECONNECT_DELAY_MS = 30_000
+const MAX_RECONNECT_DELAY_MS = 3_000
+const INITIAL_RECONNECT_DELAY_MS = 300
+const HEARTBEAT_INTERVAL_MS = 25_000
+const HEARTBEAT_TIMEOUT_MS = 5_000
 
 export function useSandboxShell(sandboxId: string | undefined) {
   const [isConnected, setIsConnected] = useState(false)
@@ -1157,7 +1160,9 @@ export function useSandboxShell(sandboxId: string | undefined) {
     onClose?: () => void
   } | null>(null)
   const reconnectTimerRef = useRef<number | null>(null)
-  const reconnectDelayRef = useRef(1_000)
+  const reconnectDelayRef = useRef(INITIAL_RECONNECT_DELAY_MS)
+  const heartbeatIntervalRef = useRef<number | null>(null)
+  const heartbeatTimeoutRef = useRef<number | null>(null)
   // Monotonic connection generation. Closing an old WebSocket after a
   // sandbox switch must not schedule a reconnect against its stale
   // sandbox/session identity.
@@ -1215,6 +1220,42 @@ export function useSandboxShell(sandboxId: string | undefined) {
     }
   }, [sandboxId])
 
+  const stopHeartbeat = useCallback(() => {
+    if (heartbeatIntervalRef.current !== null) {
+      clearInterval(heartbeatIntervalRef.current)
+      heartbeatIntervalRef.current = null
+    }
+    if (heartbeatTimeoutRef.current !== null) {
+      clearTimeout(heartbeatTimeoutRef.current)
+      heartbeatTimeoutRef.current = null
+    }
+  }, [])
+
+  const startHeartbeat = useCallback(
+    (ws: WebSocket, generation: number) => {
+      stopHeartbeat()
+      heartbeatIntervalRef.current = window.setInterval(() => {
+        if (
+          connectionGenerationRef.current !== generation ||
+          ws.readyState !== WebSocket.OPEN
+        ) {
+          stopHeartbeat()
+          return
+        }
+        ws.send(JSON.stringify({ type: 'ping' }))
+        heartbeatTimeoutRef.current = window.setTimeout(() => {
+          if (
+            connectionGenerationRef.current !== generation ||
+            wsRef.current !== ws
+          )
+            return
+          ws.close(4000, 'heartbeat timeout')
+        }, HEARTBEAT_TIMEOUT_MS)
+      }, HEARTBEAT_INTERVAL_MS)
+    },
+    [stopHeartbeat],
+  )
+
   const openSocket = useCallback(
     (
       onData: (data: string) => void,
@@ -1247,9 +1288,8 @@ export function useSandboxShell(sandboxId: string | undefined) {
         setConnectedAtMs(Date.now())
         setLastCloseCode(null)
         setLastCloseReason('')
-        // Reset the backoff after a successful open so the next drop
-        // starts from 1s again.
-        reconnectDelayRef.current = 1_000
+        reconnectDelayRef.current = INITIAL_RECONNECT_DELAY_MS
+        startHeartbeat(ws, generation)
       }
 
       ws.onmessage = (event) => {
@@ -1267,6 +1307,13 @@ export function useSandboxShell(sandboxId: string | undefined) {
         try {
           const ev = JSON.parse(text) as ShellServerEvent
           if (ev && typeof ev.type === 'string') {
+            if (ev.type === 'pong') {
+              if (heartbeatTimeoutRef.current !== null) {
+                clearTimeout(heartbeatTimeoutRef.current)
+                heartbeatTimeoutRef.current = null
+              }
+              return
+            }
             if (ev.type === 'session') {
               if (ev.session_id) {
                 storeShellSession(ev.session_id)
@@ -1311,29 +1358,28 @@ export function useSandboxShell(sandboxId: string | undefined) {
         if (connectionGenerationRef.current !== generation) return
         if (userDisconnectedRef.current) return
         if (reconnectTimerRef.current !== null) return
-        const delay = reconnectDelayRef.current
+        stopHeartbeat()
+        const base = reconnectDelayRef.current
+        const jitter = base * (0.7 + Math.random() * 0.6)
+        const delay = Math.round(jitter)
         setIsReconnecting(true)
         setReconnectAttempt((n) => n + 1)
         setNextRetryAtMs(Date.now() + delay)
         reconnectTimerRef.current = window.setTimeout(() => {
           reconnectTimerRef.current = null
           if (connectionGenerationRef.current !== generation) return
-          reconnectDelayRef.current = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS)
+          reconnectDelayRef.current = Math.min(base * 2, MAX_RECONNECT_DELAY_MS)
           setNextRetryAtMs(null)
           if (userDisconnectedRef.current) return
           const handlers = handlersRef.current
           if (!handlers) return
-          // Reuse the same shell-session id across reconnects — that's
-          // the entire point of client-minted ids. getOrCreateShellSession
-          // returns the already-persisted id; never mints a new one
-          // here unless storage was cleared (which only happens on
-          // session_gone, in which case minting fresh is correct).
           openSocket(handlers.onData, handlers.onClose, getOrCreateShellSession())
         }, delay)
       }
 
       ws.onclose = (event) => {
         if (connectionGenerationRef.current !== generation) return
+        stopHeartbeat()
         if (wsRef.current === ws) {
           setIsConnected(false)
           setConnectedAtMs(null)
@@ -1365,14 +1411,14 @@ export function useSandboxShell(sandboxId: string | undefined) {
         ws.close()
       }
     },
-    [sandboxId, storeShellSession, clearStoredShellSession, getOrCreateShellSession],
+    [sandboxId, storeShellSession, clearStoredShellSession, getOrCreateShellSession, startHeartbeat, stopHeartbeat],
   )
 
   const connect = useCallback(
     (onData: (data: string) => void, onClose?: () => void) => {
       if (!sandboxId || wsRef.current) return
       userDisconnectedRef.current = false
-      reconnectDelayRef.current = 1_000
+      reconnectDelayRef.current = INITIAL_RECONNECT_DELAY_MS
       setReattached(false)
       // Always send a client-minted id (or persisted one). The server
       // honours it via LoadOrStore single-flight, so concurrent
@@ -1397,6 +1443,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
   const disconnect = useCallback(() => {
     userDisconnectedRef.current = true
     connectionGenerationRef.current += 1
+    stopHeartbeat()
     if (reconnectTimerRef.current !== null) {
       clearTimeout(reconnectTimerRef.current)
       reconnectTimerRef.current = null
@@ -1411,19 +1458,20 @@ export function useSandboxShell(sandboxId: string | undefined) {
     setNextRetryAtMs(null)
     setConnectedAtMs(null)
     ws?.close()
-  }, [])
+  }, [stopHeartbeat])
 
   useEffect(() => {
     return () => {
       userDisconnectedRef.current = true
       connectionGenerationRef.current += 1
+      stopHeartbeat()
       if (reconnectTimerRef.current !== null) {
         clearTimeout(reconnectTimerRef.current)
         reconnectTimerRef.current = null
       }
       wsRef.current?.close()
     }
-  }, [])
+  }, [stopHeartbeat])
 
   return {
     connect,
