@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect"
 	annotationscmd "github.com/everstacklabs/everstack/internal/commands/handlers/annotations"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -504,9 +505,9 @@ func (s *Server) PopulateFromTraces(ctx context.Context, req *connect.Request[an
 		filter.Model,
 		filter.Provider,
 		filter.StatusCode,
-		"",  // correlationID
-		"",  // userID (query user, not filter)
-		"",  // traceID
+		"", // correlationID
+		"", // userID (query user, not filter)
+		"", // traceID
 	)
 	listQuery.Limit = int(maxItems)
 	listQuery.FilterUserID = filter.UserID
@@ -558,15 +559,15 @@ func (s *Server) PopulateFromTraces(ctx context.Context, req *connect.Request[an
 }
 
 type traceFilterCriteria struct {
-	Model      string   `json:"model,omitempty"`
-	Provider   string   `json:"provider,omitempty"`
-	StatusCode string   `json:"status_code,omitempty"`
-	Environment string  `json:"environment,omitempty"`
-	UserID     string   `json:"user_id,omitempty"`
-	SessionID  string   `json:"session_id,omitempty"`
-	Tags       []string `json:"tags,omitempty"`
-	StartTime  string   `json:"start_time,omitempty"`
-	EndTime    string   `json:"end_time,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	Provider    string   `json:"provider,omitempty"`
+	StatusCode  string   `json:"status_code,omitempty"`
+	Environment string   `json:"environment,omitempty"`
+	UserID      string   `json:"user_id,omitempty"`
+	SessionID   string   `json:"session_id,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	StartTime   string   `json:"start_time,omitempty"`
+	EndTime     string   `json:"end_time,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -683,12 +684,12 @@ func queueReadModelToProto(rm *annotationsquery.QueueReadModel) *annotationspb.A
 
 func queueItemReadModelToProto(rm *annotationsquery.QueueItemReadModel) *annotationspb.AnnotationQueueItem {
 	item := &annotationspb.AnnotationQueueItem{
-		Id:       rm.ID,
-		QueueId:  rm.QueueID,
-		TenantId: rm.TenantID,
-		TraceId:  rm.TraceID,
-		Status:   stringToQueueItemStatus(rm.Status),
-		Priority: rm.Priority,
+		Id:        rm.ID,
+		QueueId:   rm.QueueID,
+		TenantId:  rm.TenantID,
+		TraceId:   rm.TraceID,
+		Status:    stringToQueueItemStatus(rm.Status),
+		Priority:  rm.Priority,
 		CreatedAt: utils.ParseTimestamp(rm.CreatedAt),
 		UpdatedAt: utils.ParseTimestamp(rm.UpdatedAt),
 	}
@@ -711,4 +712,3 @@ func queueItemReadModelToProto(rm *annotationsquery.QueueItemReadModel) *annotat
 
 	return item
 }
-
