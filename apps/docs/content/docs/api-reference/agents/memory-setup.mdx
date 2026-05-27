@@ -1,5 +1,5 @@
 ---
-title: "Memory Setup"
+title: "POST Memory Setup"
 description: "Memory Setup"
 full: true
 ---
@@ -34,7 +34,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "http://localhost:8089/v1/agents/memory/setup" \
+curl -X POST "https://gateway.everstack.ai/v1/agents/memory/setup" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json"
 ```
@@ -43,7 +43,7 @@ curl -X POST "http://localhost:8089/v1/agents/memory/setup" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("http://localhost:8089/v1/agents/memory/setup", {
+const response = await fetch("https://gateway.everstack.ai/v1/agents/memory/setup", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -60,7 +60,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "http://localhost:8089/v1/agents/memory/setup",
+    "https://gateway.everstack.ai/v1/agents/memory/setup",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

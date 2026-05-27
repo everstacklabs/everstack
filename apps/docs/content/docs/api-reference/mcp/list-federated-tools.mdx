@@ -1,5 +1,5 @@
 ---
-title: "List Federated Tools"
+title: "GET List Federated Tools"
 full: true
 ---
 
@@ -33,7 +33,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X GET "http://localhost:8089/v1/mcp/tools" \
+curl -X GET "https://gateway.everstack.ai/v1/mcp/tools" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json"
 ```
@@ -42,7 +42,7 @@ curl -X GET "http://localhost:8089/v1/mcp/tools" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("http://localhost:8089/v1/mcp/tools", {
+const response = await fetch("https://gateway.everstack.ai/v1/mcp/tools", {
   method: "GET",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -59,7 +59,7 @@ const data = await response.json();
 import requests
 
 response = requests.get(
-    "http://localhost:8089/v1/mcp/tools",
+    "https://gateway.everstack.ai/v1/mcp/tools",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

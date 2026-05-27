@@ -1,5 +1,5 @@
 ---
-title: "Sandbox Management"
+title: "POST Create Sandbox"
 description: "Sandbox Management"
 full: true
 ---
@@ -51,7 +51,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "http://localhost:8089/v1/sandbox" \
+curl -X POST "https://gateway.everstack.ai/v1/sandbox" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"tenantId":"string","sessionId":"string","image":"string","cpuLimit":0,"memoryMb":"string","diskMb":"string","timeoutSeconds":0,"networkMode":"string","idleRetentionSeconds":0,"templateId":"string","name":"string","gitRepoUrl":"string","gitBranch":"string","gitInstallationId":"string","sshEnabled":true}'
@@ -61,7 +61,7 @@ curl -X POST "http://localhost:8089/v1/sandbox" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("http://localhost:8089/v1/sandbox", {
+const response = await fetch("https://gateway.everstack.ai/v1/sandbox", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -95,7 +95,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "http://localhost:8089/v1/sandbox",
+    "https://gateway.everstack.ai/v1/sandbox",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

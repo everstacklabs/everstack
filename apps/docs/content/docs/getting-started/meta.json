@@ -20,6 +20,13 @@
     "functions-vs-sandboxes",
     "functions",
     "mcp",
+    "voice",
+    "---Data & Safety---",
+    "storage",
+    "guardrails",
+    "evaluations",
+    "---Connect---",
+    "integrations",
     "---Operations---",
     "observability",
     "vault"

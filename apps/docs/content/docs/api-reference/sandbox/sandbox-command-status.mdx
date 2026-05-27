@@ -1,5 +1,5 @@
 ---
-title: "Get Background Command Status"
+title: "GET Get Command Status"
 description: "Get the status of a background command running in a sandbox instance"
 full: true
 ---
@@ -11,7 +11,7 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">Get Background Command Status</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-green-500/10 text-green-600 dark:text-green-400">GET</span>
-    <code className="text-sm text-fd-muted-foreground">/v1/sandbox/{"{sandbox_id}"}/command/status/{"{cmd_id}"}</code>
+    <code className="text-sm text-fd-muted-foreground">/v1/sandbox/{"{'{sandbox_id}'}"}/command/status/{"{'{cmd_id}'}"}</code>
   </div>
 </div>
 
@@ -21,7 +21,7 @@ full: true
 
 <APIPlayground
   method="get"
-  path="/v1/sandbox/{sandbox_id}/command/status/{cmd_id}"
+  path="/v1/sandbox/{'{sandbox_id}'}/command/status/{'{cmd_id}'}"
   parameters={[{"name":"sandbox_id","in":"path","required":true,"schema":{"type":"string"}},{"name":"cmd_id","in":"path","required":true,"schema":{"type":"string"}}]}
 />
 
@@ -34,7 +34,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X GET "http://localhost:8089/v1/sandbox/{sandbox_id}/command/status/{cmd_id}" \
+curl -X GET "https://gateway.everstack.ai/v1/sandbox/{sandbox_id}/command/status/{cmd_id}" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json"
 ```
@@ -46,7 +46,7 @@ curl -X GET "http://localhost:8089/v1/sandbox/{sandbox_id}/command/status/{cmd_i
 const sandboxId = "your-sandbox-id";
 const cmdId = "cmd_abc123";
 const response = await fetch(
-  `http://localhost:8089/v1/sandbox/${sandboxId}/command/status/${cmdId}`,
+  `https://gateway.everstack.ai/v1/sandbox/${sandboxId}/command/status/${cmdId}`,
   {
     method: "GET",
     headers: {
@@ -67,7 +67,7 @@ import requests
 sandbox_id = "your-sandbox-id"
 cmd_id = "cmd_abc123"
 response = requests.get(
-    f"http://localhost:8089/v1/sandbox/{sandbox_id}/command/status/{cmd_id}",
+    f"https://gateway.everstack.ai/v1/sandbox/{sandbox_id}/command/status/{cmd_id}",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

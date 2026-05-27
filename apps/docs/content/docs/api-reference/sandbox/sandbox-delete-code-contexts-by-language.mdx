@@ -1,5 +1,5 @@
 ---
-title: "Delete Code Contexts by Language"
+title: "DELETE Delete Code Contexts"
 description: "Delete all code contexts for a given language from a sandbox."
 full: true
 ---
@@ -10,12 +10,12 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">Delete Code Contexts by Language</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-red-500/10 text-red-600 dark:text-red-400">DELETE</span>
-    <code className="text-sm text-fd-muted-foreground">/v1/sandbox/{"{sandbox_id}"}/code/contexts</code>
+    <code className="text-sm text-fd-muted-foreground">/v1/sandbox/{"{'{sandbox_id}'}"}/code/contexts</code>
   </div>
 </div>
 </APIHeader>
 <APITryIt>
-<APIPlayground method="delete" path="/v1/sandbox/{sandbox_id}/code/contexts" parameters={[{"name":"sandbox_id","in":"path","required":true},{"name":"language","in":"query","required":true}]} defaultBody={``} />
+<APIPlayground method="delete" path="/v1/sandbox/{'{sandbox_id}'}/code/contexts" parameters={[{"name":"sandbox_id","in":"path","required":true},{"name":"language","in":"query","required":true}]} defaultBody={``} />
 </APITryIt>
 <APIRequest>
 <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-fd-muted-foreground">Request</p>

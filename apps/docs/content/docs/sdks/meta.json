@@ -1,5 +1,5 @@
 {
   "title": "SDKs",
   "root": true,
-  "pages": ["index", "---Client Libraries---", "typescript", "client-libraries"]
+  "pages": ["index", "typescript", "python", "go"]
 }

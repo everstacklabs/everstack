@@ -13,7 +13,7 @@ These examples show how teams typically use functions in production.
 Use webhook mode when you already have a backend endpoint.
 
 ```bash
-curl -X POST http://localhost:8089/v1/functions \
+curl -X POST https://gateway.everstack.ai/v1/functions \
   -H "Content-Type: application/json" \
   -d '{
     "name": "search_customers",
@@ -46,7 +46,7 @@ Best for:
 This pattern works well when an agent needs to chain multiple functions together.
 
 ```bash
-curl -X POST http://localhost:8089/v1/functions \
+curl -X POST https://gateway.everstack.ai/v1/functions \
   -H "Content-Type: application/json" \
   -d '{
     "name": "get_order_history",
@@ -80,7 +80,7 @@ Pair this with `search_customers` so an agent can:
 Functions are often the cleanest way to turn operational actions into tools.
 
 ```bash
-curl -X POST http://localhost:8089/v1/functions \
+curl -X POST https://gateway.everstack.ai/v1/functions \
   -H "Content-Type: application/json" \
   -d '{
     "name": "create_jira_ticket",
@@ -114,7 +114,7 @@ Best for:
 Proxy mode works well when you want to put a cleaner contract in front of an API.
 
 ```bash
-curl -X POST http://localhost:8089/v1/functions \
+curl -X POST https://gateway.everstack.ai/v1/functions \
   -H "Content-Type: application/json" \
   -d '{
     "name": "github_issue_lookup",
@@ -148,7 +148,7 @@ Best for:
 Use isolated mode when you need a small, bounded unit of custom logic.
 
 ```bash
-curl -X POST http://localhost:8089/v1/functions \
+curl -X POST https://gateway.everstack.ai/v1/functions \
   -H "Content-Type: application/json" \
   -d '{
     "name": "calculate_tax",
@@ -183,7 +183,7 @@ Best for:
 Isolated functions are also good for cleanup or shaping work.
 
 ```bash
-curl -X POST http://localhost:8089/v1/functions \
+curl -X POST https://gateway.everstack.ai/v1/functions \
   -H "Content-Type: application/json" \
   -d '{
     "name": "normalize_csv_row",

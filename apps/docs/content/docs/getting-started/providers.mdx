@@ -1,6 +1,6 @@
 ---
 title: Providers
-description: LLM provider setup — configure, sync, and manage 22 providers and 200+ models.
+description: LLM provider setup -- configure, sync, and manage 22 providers and 200+ models.
 icon: Plug
 ---
 
@@ -9,70 +9,70 @@ Everstack ships with a built-in **model catalog** containing 22 LLM providers an
 ## Supported Providers
 
 <Cards>
-  <Card title="OpenAI" href="https://platform.openai.com">
+  <Card title="OpenAI" href="https://platform.openai.com" icon={<OpenAIIcon />}>
     GPT-4o, GPT-4o-mini, o3-mini, text-embedding-3-small, and more. Chat, vision, function calling, embeddings, fine-tuning.
   </Card>
-  <Card title="Anthropic" href="https://console.anthropic.com">
-    Claude Opus 4.6, Claude Sonnet 4.5, Claude Haiku 4.5. Chat, vision, function calling, streaming.
+  <Card title="Anthropic" href="https://console.anthropic.com" icon={<AnthropicIcon />}>
+    Claude Opus 4, Claude Sonnet 4, Claude Haiku 3.5. Chat, vision, function calling, streaming.
   </Card>
-  <Card title="Google" href="https://ai.google.dev">
+  <Card title="Google" href="https://ai.google.dev" icon={<GeminiIcon />}>
     Gemini 2.5 Pro, Gemini 2.0 Flash, and more. Chat, vision, function calling, embeddings.
   </Card>
-  <Card title="Azure OpenAI" href="https://azure.microsoft.com/en-us/products/ai-services/openai-service">
+  <Card title="Azure OpenAI" href="https://azure.microsoft.com/en-us/products/ai-services/openai-service" icon={<AzureIcon />}>
     OpenAI models hosted on Azure with deployment-based routing and Azure AD auth.
   </Card>
-  <Card title="AWS Bedrock" href="https://aws.amazon.com/bedrock">
+  <Card title="AWS Bedrock" href="https://aws.amazon.com/bedrock" icon={<BedrockIcon />}>
     Claude, Titan, Llama, and more via AWS Bedrock. Uses AWS SigV4 authentication.
   </Card>
-  <Card title="Vertex AI" href="https://cloud.google.com/vertex-ai">
+  <Card title="Vertex AI" href="https://cloud.google.com/vertex-ai" icon={<VertexAIIcon />}>
     Google Cloud-hosted models with OAuth2 authentication and project-based routing.
   </Card>
-  <Card title="Groq" href="https://console.groq.com">
+  <Card title="Groq" href="https://console.groq.com" icon={<GroqIcon />}>
     Ultra-fast inference for Llama, Mixtral, and Gemma models on Groq LPU hardware.
   </Card>
-  <Card title="Together AI" href="https://www.together.ai">
-    Open-source models — Llama, Mixtral, CodeLlama, Qwen, and more. Chat, embeddings, function calling.
+  <Card title="Together AI" href="https://www.together.ai" icon={<TogetherIcon />}>
+    Open-source models -- Llama, Mixtral, CodeLlama, Qwen, and more. Chat, embeddings, function calling.
   </Card>
-  <Card title="Fireworks AI" href="https://fireworks.ai">
+  <Card title="Fireworks AI" href="https://fireworks.ai" icon={<FireworksIcon />}>
     High-performance inference for open-source models with function calling and streaming.
   </Card>
-  <Card title="DeepSeek" href="https://platform.deepseek.com">
+  <Card title="DeepSeek" href="https://platform.deepseek.com" icon={<DeepSeekIcon />}>
     DeepSeek-V3, DeepSeek-R1, and Coder models. Chat, function calling, streaming.
   </Card>
-  <Card title="Mistral" href="https://console.mistral.ai">
+  <Card title="Mistral" href="https://console.mistral.ai" icon={<MistralIcon />}>
     Mistral Large, Medium, Small, Codestral, and embedding models.
   </Card>
-  <Card title="Cohere" href="https://dashboard.cohere.com">
+  <Card title="Cohere" href="https://dashboard.cohere.com" icon={<CohereIcon />}>
     Command R+, Command R, and Embed models. Chat, embeddings, RAG-optimized.
   </Card>
-  <Card title="xAI" href="https://console.x.ai">
+  <Card title="xAI" href="https://console.x.ai" icon={<XAIIcon />}>
     Grok models with chat, vision, and function calling support.
   </Card>
-  <Card title="Perplexity" href="https://docs.perplexity.ai">
+  <Card title="Perplexity" href="https://docs.perplexity.ai" icon={<PerplexityIcon />}>
     Sonar models optimized for search-augmented generation.
   </Card>
-  <Card title="Cerebras" href="https://cloud.cerebras.ai">
+  <Card title="Cerebras" href="https://cloud.cerebras.ai" icon={<CerebrasIcon />}>
     Ultra-fast inference on Cerebras wafer-scale hardware.
   </Card>
-  <Card title="NVIDIA NIM" href="https://build.nvidia.com">
+  <Card title="NVIDIA NIM" href="https://build.nvidia.com" icon={<NvidiaIcon />}>
     NVIDIA-optimized models via the NIM inference microservice.
   </Card>
-  <Card title="OpenRouter" href="https://openrouter.ai">
+  <Card title="OpenRouter" href="https://openrouter.ai" icon={<OpenRouterIcon />}>
     Meta-provider routing to 200+ models across multiple providers.
   </Card>
-  <Card title="Ollama" href="https://ollama.com">
+  <Card title="Ollama" href="https://ollama.com" icon={<OllamaIcon />}>
     Run open-source models locally. Auto-discovers installed models.
   </Card>
-  <Card title="HuggingFace" href="https://huggingface.co">
+  <Card title="HuggingFace" href="https://huggingface.co" icon={<HuggingFaceIcon />}>
     Inference API access to thousands of open-source models.
   </Card>
-  <Card title="Qwen" href="https://www.alibabacloud.com/solutions/generative-ai/qwen">
-    Alibaba's Qwen family — chat, vision, and code models.
+  <Card title="Qwen" href="https://www.alibabacloud.com/solutions/generative-ai/qwen" icon={<QwenIcon />}>
+    Alibaba's Qwen family -- chat, vision, and code models.
   </Card>
-  <Card title="Minimax" href="https://www.minimax.chat">
+  <Card title="Minimax" href="https://www.minimax.chat" icon={<MinimaxIcon />}>
     Minimax chat and generation models.
   </Card>
-  <Card title="Moonshot" href="https://www.moonshot.cn">
+  <Card title="Moonshot" href="https://www.moonshot.cn" icon={<MoonshotIcon />}>
     Moonshot AI models with long-context support.
   </Card>
 </Cards>
@@ -186,7 +186,7 @@ The model catalog is a versioned registry of all known models across every suppo
 The catalog operates in three layers:
 
 1. **Embedded catalog** — bundled into the Everstack binary at build time. Always available as a fallback.
-2. **Remote catalog** — fetched from the [model-catalog](https://github.com/everstacklabs/model-catalog) repository. Contains the latest models and pricing.
+2. **Remote catalog** -- fetched from the [model-catalog](https://github.com/everstacklabs/model-catalog) repository. Contains the latest models and pricing.
 3. **Merged catalog** — the embedded and remote catalogs are merged at runtime, with remote data taking precedence.
 
 ### Catalog Structure
@@ -251,7 +251,7 @@ Trigger a sync from the Admin Dashboard:
 Or trigger via the API:
 
 ```bash
-curl -X POST http://localhost:8089/api/providers/reload \
+curl -X POST https://gateway.everstack.ai/api/providers/reload \
   -H "Authorization: Bearer YOUR_API_KEY"
 ```
 

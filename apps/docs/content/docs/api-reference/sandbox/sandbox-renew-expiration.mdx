@@ -1,5 +1,5 @@
 ---
-title: "Renew Sandbox Expiration"
+title: "POST Renew Sandbox"
 description: "Extend the idle timeout of a sandbox by a given number of seconds."
 full: true
 ---
@@ -10,12 +10,12 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">Renew Sandbox Expiration</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-blue-500/10 text-blue-600 dark:text-blue-400">POST</span>
-    <code className="text-sm text-fd-muted-foreground">/v1/sandbox/{"{sandbox_id}"}/renew-expiration</code>
+    <code className="text-sm text-fd-muted-foreground">/v1/sandbox/{"{'{sandbox_id}'}"}/renew-expiration</code>
   </div>
 </div>
 </APIHeader>
 <APITryIt>
-<APIPlayground method="post" path="/v1/sandbox/{sandbox_id}/renew-expiration" parameters={[{"name":"sandbox_id","in":"path","required":true}]} defaultBody={`{
+<APIPlayground method="post" path="/v1/sandbox/{'{sandbox_id}'}/renew-expiration" parameters={[{"name":"sandbox_id","in":"path","required":true}]} defaultBody={`{
   "extra_seconds": 3600
 }`} />
 </APITryIt>

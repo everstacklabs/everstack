@@ -1,5 +1,5 @@
 ---
-title: "Move / Rename File"
+title: "POST Move / Rename File"
 description: "Move or rename a file in a sandbox."
 full: true
 ---
@@ -10,12 +10,12 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">Move / Rename File</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-blue-500/10 text-blue-600 dark:text-blue-400">POST</span>
-    <code className="text-sm text-fd-muted-foreground">/v1/sandbox/{"{sandbox_id}"}/files/mv</code>
+    <code className="text-sm text-fd-muted-foreground">/v1/sandbox/{"{'{sandbox_id}'}"}/files/mv</code>
   </div>
 </div>
 </APIHeader>
 <APITryIt>
-<APIPlayground method="post" path="/v1/sandbox/{sandbox_id}/files/mv" parameters={[{"name":"sandbox_id","in":"path","required":true}]} defaultBody={`{"source":"/repo/old.txt","destination":"/repo/new.txt"}`} />
+<APIPlayground method="post" path="/v1/sandbox/{'{sandbox_id}'}/files/mv" parameters={[{"name":"sandbox_id","in":"path","required":true}]} defaultBody={`{"source":"/repo/old.txt","destination":"/repo/new.txt"}`} />
 </APITryIt>
 <APIRequest>
 <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-fd-muted-foreground">Request</p>

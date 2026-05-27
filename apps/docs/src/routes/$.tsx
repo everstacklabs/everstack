@@ -13,6 +13,7 @@ import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 import { File, Files, Folder } from "fumadocs-ui/components/files";
 import { TypeTable } from "fumadocs-ui/components/type-table";
 import { APIPlayground } from "@/components/api-playground";
+import { addMethodBadges } from "@/components/method-badge";
 import {
   APILayout,
   APIHeader,
@@ -22,10 +23,11 @@ import {
   APIResponse,
 } from "@/components/api-layout";
 import { Mermaid } from "@/components/mermaid";
+import * as ProviderIcons from "@/components/provider-icons";
 import { source } from "@/lib/source";
 import { baseOptions } from "@/lib/layout.shared";
 import { BookOpen, Boxes, Code, Rocket, Terminal } from "lucide-react";
-import type { ComponentType } from "react";
+import { type ComponentType, useMemo } from "react";
 
 export const Route = createFileRoute("/$")({
   component: Page,
@@ -60,6 +62,7 @@ const mdxComponents = {
   APIRequest,
   APIResponse,
   Mermaid,
+  ...ProviderIcons,
 };
 
 function Page() {
@@ -67,9 +70,11 @@ function Page() {
   const slugs = params._splat?.split("/").filter(Boolean) ?? [];
 
   const page = source.getPage(slugs);
+  const tree = useMemo(() => addMethodBadges(source.getPageTree()), []);
+
   if (!page) {
     return (
-      <DocsLayout {...baseOptions()} tree={source.getPageTree()}>
+      <DocsLayout {...baseOptions()} tree={tree}>
         <DocsPage>
           <DocsTitle>Page not found</DocsTitle>
         </DocsPage>
@@ -87,7 +92,7 @@ function Page() {
   return (
     <DocsLayout
       {...baseOptions()}
-      tree={source.getPageTree()}
+      tree={tree}
       sidebar={{
         tabs: {
           transform(option) {

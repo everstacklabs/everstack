@@ -1,5 +1,5 @@
 ---
-title: "Register Mcp Server"
+title: "POST Register Mcp Server"
 full: true
 ---
 
@@ -54,7 +54,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "http://localhost:8089/v1/mcp/servers" \
+curl -X POST "https://gateway.everstack.ai/v1/mcp/servers" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"tenantId":"string","name":"string","url":"string","transportType":"MCP_TRANSPORT_TYPE_UNSPECIFIED","authType":"MCP_AUTH_TYPE_UNSPECIFIED","toolFilter":{"type":"string","tools":["string"]},"stdioConfig":{"command":"string","args":["string"],"workingDir":"string"},"enabled":true}'
@@ -64,7 +64,7 @@ curl -X POST "http://localhost:8089/v1/mcp/servers" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("http://localhost:8089/v1/mcp/servers", {
+const response = await fetch("https://gateway.everstack.ai/v1/mcp/servers", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -102,7 +102,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "http://localhost:8089/v1/mcp/servers",
+    "https://gateway.everstack.ai/v1/mcp/servers",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",
