@@ -96,13 +96,13 @@ Everstack ships as a single self-contained binary. You can install it directly, 
   <Tab value="Binary">
     ```bash
     evs --version
-    curl http://localhost:8089/debug/healthz
+    curl https://gateway.everstack.ai/debug/healthz
     ```
   </Tab>
   <Tab value="Docker">
     ```bash
     docker logs everstack
-    curl http://localhost:8089/debug/healthz
+    curl https://gateway.everstack.ai/debug/healthz
     ```
   </Tab>
   <Tab value="Docker Compose">
@@ -114,7 +114,7 @@ Everstack ships as a single self-contained binary. You can install it directly, 
     docker compose logs -f everstack-gateway
 
     # Health check
-    curl http://localhost:8089/debug/healthz
+    curl https://gateway.everstack.ai/debug/healthz
     ```
 
     The gateway is ready when `everstack-gateway` shows status `healthy` (typically 15–20 seconds after startup).
@@ -138,7 +138,7 @@ evs serve --config "/path/to/config.yaml"
 
 Migrations are applied automatically on startup — no separate step needed.
 
-By default the server binds to `0.0.0.0:8089`. Open [http://localhost:8089](http://localhost:8089) to access the admin dashboard.
+By default the server binds to `0.0.0.0:8089`. Open [https://gateway.everstack.ai](https://gateway.everstack.ai) to access the admin dashboard.
 
 Common flags:
 

@@ -1,5 +1,5 @@
 ---
-title: "Text-to-Speech: Generate audio from text"
+title: "POST Text to Speech"
 description: "Text-to-Speech: Generate audio from text"
 full: true
 ---
@@ -41,7 +41,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "http://localhost:8089/v1/audio/speech" \
+curl -X POST "https://gateway.everstack.ai/v1/audio/speech" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model":"string","input":"string","voice":"string","responseFormat":"string","speed":0}'
@@ -51,7 +51,7 @@ curl -X POST "http://localhost:8089/v1/audio/speech" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("http://localhost:8089/v1/audio/speech", {
+const response = await fetch("https://gateway.everstack.ai/v1/audio/speech", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -75,7 +75,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "http://localhost:8089/v1/audio/speech",
+    "https://gateway.everstack.ai/v1/audio/speech",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

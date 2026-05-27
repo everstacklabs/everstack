@@ -31,48 +31,14 @@
 <Tabs items={["cURL", "JavaScript", "Python"]}>
 <Tab value="cURL">
 
-```bash
-curl -X POST "http://localhost:8089/v1/gateway/subscription-status-callback" \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"signedPayload":"string"}'
-```
 
 </Tab>
 <Tab value="JavaScript">
 
-```js
-const response = await fetch("http://localhost:8089/v1/gateway/subscription-status-callback", {
-  method: "POST",
-  headers: {
-    "Authorization": "Bearer YOUR_API_KEY",
-    "Content-Type": "application/json",
-  },
-  body: JSON.stringify({
-  "signedPayload": "string"
-}),
-});
-const data = await response.json();
-```
 
 </Tab>
 <Tab value="Python">
 
-```python
-import requests
-
-response = requests.post(
-    "http://localhost:8089/v1/gateway/subscription-status-callback",
-    headers={
-        "Authorization": "Bearer YOUR_API_KEY",
-        "Content-Type": "application/json",
-    },
-    json={
-  "signedPayload": "string"
-},
-)
-data = response.json()
-```
 
 </Tab>
 </Tabs>

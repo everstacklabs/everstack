@@ -1,5 +1,5 @@
 ---
-title: "Admin endpoints for Gateway instance management"
+title: "POST Admin Endpoints"
 description: "Admin endpoints for Gateway instance management"
 full: true
 ---
@@ -39,7 +39,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "http://localhost:8089/v1/gateway/instance/activate" \
+curl -X POST "https://gateway.everstack.ai/v1/gateway/instance/activate" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"activationToken":"string","deviceFingerprintHash":"string","instanceId":"string"}'
@@ -49,7 +49,7 @@ curl -X POST "http://localhost:8089/v1/gateway/instance/activate" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("http://localhost:8089/v1/gateway/instance/activate", {
+const response = await fetch("https://gateway.everstack.ai/v1/gateway/instance/activate", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -71,7 +71,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "http://localhost:8089/v1/gateway/instance/activate",
+    "https://gateway.everstack.ai/v1/gateway/instance/activate",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

@@ -1,5 +1,5 @@
 ---
-title: "Replace File Content"
+title: "POST Replace File Content"
 description: "Find and replace text within a file inside a sandbox."
 full: true
 ---
@@ -10,12 +10,12 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">Replace File Content</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-blue-500/10 text-blue-600 dark:text-blue-400">POST</span>
-    <code className="text-sm text-fd-muted-foreground">/v1/sandbox/{"{sandbox_id}"}/files/replace</code>
+    <code className="text-sm text-fd-muted-foreground">/v1/sandbox/{"{'{sandbox_id}'}"}/files/replace</code>
   </div>
 </div>
 </APIHeader>
 <APITryIt>
-<APIPlayground method="post" path="/v1/sandbox/{sandbox_id}/files/replace" parameters={[{"name":"sandbox_id","in":"path","required":true}]} defaultBody={`{
+<APIPlayground method="post" path="/v1/sandbox/{'{sandbox_id}'}/files/replace" parameters={[{"name":"sandbox_id","in":"path","required":true}]} defaultBody={`{
   "path": "/repo/config.json",
   "old": "localhost",
   "new": "0.0.0.0"

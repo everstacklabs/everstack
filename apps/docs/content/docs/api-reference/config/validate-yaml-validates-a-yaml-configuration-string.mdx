@@ -1,5 +1,5 @@
 ---
-title: "Validate YAML validates a YAML configuration string"
+title: "POST Validate YAML"
 description: "ValidateYAML validates a YAML configuration string"
 full: true
 ---
@@ -37,7 +37,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "http://localhost:8089/api/v1/config/validate" \
+curl -X POST "https://gateway.everstack.ai/api/v1/config/validate" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"yamlConfig":"string"}'
@@ -47,7 +47,7 @@ curl -X POST "http://localhost:8089/api/v1/config/validate" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("http://localhost:8089/api/v1/config/validate", {
+const response = await fetch("https://gateway.everstack.ai/api/v1/config/validate", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -67,7 +67,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "http://localhost:8089/api/v1/config/validate",
+    "https://gateway.everstack.ai/api/v1/config/validate",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

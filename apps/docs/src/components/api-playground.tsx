@@ -1,4 +1,5 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { codeToHtml } from 'shiki';
 
 interface APIPlaygroundProps {
   method: string;
@@ -13,10 +14,51 @@ interface APIPlaygroundProps {
   }>;
 }
 
+function useShikiHighlight(code: string, lang: string) {
+  const [html, setHtml] = useState('');
+  const prevCode = useRef('');
+
+  useEffect(() => {
+    if (!code || code === prevCode.current) return;
+    prevCode.current = code;
+
+    let cancelled = false;
+    codeToHtml(code, {
+      lang,
+      themes: { light: 'github-light-default', dark: 'one-dark-pro' },
+      defaultColor: false,
+    }).then((result) => {
+      if (!cancelled) setHtml(result);
+    });
+    return () => { cancelled = true; };
+  }, [code, lang]);
+
+  return html;
+}
+
+function HighlightedCode({ code, lang }: { code: string; lang: string }) {
+  const html = useShikiHighlight(code, lang);
+
+  if (!html) {
+    return (
+      <pre className="overflow-auto rounded-lg border border-fd-border bg-fd-secondary p-3 font-mono text-xs text-fd-foreground">
+        {code}
+      </pre>
+    );
+  }
+
+  return (
+    <div
+      className="overflow-auto rounded-lg [&_pre]:!bg-fd-secondary [&_pre]:p-3 [&_pre]:text-xs [&_pre]:!m-0 [&_figure]:!m-0 [&_figure]:!border-0"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
 export function APIPlayground({
   method,
   path,
-  baseUrl = 'http://localhost:8089',
+  baseUrl = 'https://gateway.everstack.ai',
   defaultBody,
   parameters = [],
 }: APIPlaygroundProps) {
@@ -89,7 +131,6 @@ export function APIPlayground({
       </div>
 
       <div className="grid gap-3">
-        {/* Server URL */}
         <div>
           <label className="mb-1 block text-xs font-medium text-fd-muted-foreground">
             Base URL
@@ -102,7 +143,6 @@ export function APIPlayground({
           />
         </div>
 
-        {/* API Key */}
         <div>
           <label className="mb-1 block text-xs font-medium text-fd-muted-foreground">
             Authorization (Bearer token)
@@ -116,7 +156,6 @@ export function APIPlayground({
           />
         </div>
 
-        {/* Path & Query params */}
         {[...pathParams, ...queryParams].map((p) => (
           <div key={`${p.in}-${p.name}`}>
             <label className="mb-1 block text-xs font-medium text-fd-muted-foreground">
@@ -135,7 +174,6 @@ export function APIPlayground({
           </div>
         ))}
 
-        {/* Request Body */}
         {['POST', 'PUT', 'PATCH'].includes(method.toUpperCase()) && (
           <div>
             <label className="mb-1 block text-xs font-medium text-fd-muted-foreground">
@@ -146,12 +184,11 @@ export function APIPlayground({
               onChange={(e) => setBody(e.target.value)}
               rows={Math.min(12, Math.max(4, body.split('\n').length + 1))}
               spellCheck={false}
-              className="w-full rounded-md border border-fd-border bg-fd-background px-3 py-2 font-mono text-xs text-fd-foreground"
+              className="w-full rounded-lg border border-fd-border bg-fd-secondary px-3 py-2 font-mono text-xs text-fd-foreground leading-relaxed"
             />
           </div>
         )}
 
-        {/* Response */}
         {(response !== null || status !== null) && (
           <div>
             <div className="mb-1 flex items-center gap-2">
@@ -170,9 +207,9 @@ export function APIPlayground({
                 </span>
               )}
             </div>
-            <pre className="max-h-80 overflow-auto rounded-md border border-fd-border bg-fd-background p-3 font-mono text-xs text-fd-foreground">
-              {response}
-            </pre>
+            <div className="max-h-80 overflow-auto">
+              <HighlightedCode code={response ?? ''} lang="json" />
+            </div>
           </div>
         )}
       </div>
