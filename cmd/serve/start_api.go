@@ -2370,6 +2370,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Register Datasets gRPC service (Connect) - gated by evaluations feature
 	datasetServer := datasets.CreateDatasetServerWithContext(ctx)
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		datasetServer.SetDB(initRes.Primary.RW)
+	}
 	datasetServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
 		enterprise.LicenseMonitorFromContext(ctx),
 		"evaluations",
@@ -2380,6 +2383,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 	evalServer := datasets.CreateEvalServerWithContext(ctx)
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		evalServer.SetDB(initRes.Primary.RW)
+	}
 	evalServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
 		enterprise.LicenseMonitorFromContext(ctx),
 		"evaluations",
@@ -2397,6 +2403,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Register Annotations gRPC service (Connect) - gated by evaluations feature
 	annotationsServer := annotations.CreateServerWithContext(ctx)
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		annotationsServer.SetDB(initRes.Primary.RW)
+	}
 	annotationsServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
 		enterprise.LicenseMonitorFromContext(ctx),
 		"evaluations",

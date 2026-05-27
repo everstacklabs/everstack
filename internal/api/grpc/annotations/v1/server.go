@@ -8,6 +8,7 @@ import (
 	annotationspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/annotations/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/annotations/v1/annotationsconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"github.com/jmoiron/sqlx"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -22,8 +23,11 @@ var _ interface {
 
 type Server struct {
 	ctx                 context.Context // Context containing CQRS system
+	db                  *sqlx.DB
 	serviceInterceptors []connect.Interceptor
 }
+
+func (s *Server) SetDB(db *sqlx.DB) { s.db = db }
 
 type GrpcServer struct {
 	annotationspb.UnimplementedAnnotationServiceServer

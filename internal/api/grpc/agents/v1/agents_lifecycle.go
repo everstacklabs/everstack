@@ -13,13 +13,14 @@ import (
 	"reflect"
 
 	"connectrpc.com/connect"
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
-	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -1071,6 +1072,7 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 //
 // No-op cases (all return nil with no log):
 //   - SandboxManager isn't wired
+//
 // isLinkedSandboxTerminal returns true when the sandbox row identified
 // by linkedSessionID is in a terminal lifecycle state — terminated or
 // failed — meaning the link from the agent is permanently dead and
@@ -1134,10 +1136,10 @@ func (s *Server) clearAgentSandboxLink(ctx context.Context, agentID, tenantID st
 	return err
 }
 
-//   - No DB row for the linked_session_id
-//   - Snapshot store is Disabled (R2 not configured)
-//   - Backend doesn't implement VMRestorer (docker/k8s/fcagent today)
-//   - No manifest exists for the sandbox in the store
+// - No DB row for the linked_session_id
+// - Snapshot store is Disabled (R2 not configured)
+// - Backend doesn't implement VMRestorer (docker/k8s/fcagent today)
+// - No manifest exists for the sandbox in the store
 func (s *Server) tryR2Restore(ctx context.Context, linkedSessionID, agentID, tenantID string) *sandbox.Instance {
 	if s.sandboxMgr == nil || s.db == nil || linkedSessionID == "" {
 		return nil

@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 	eval_runner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
+	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
@@ -30,12 +31,14 @@ var _ interface {
 // DatasetServer handles Dataset + DatasetItem + ScoreConfig RPCs (Connect)
 type DatasetServer struct {
 	ctx                 context.Context
+	db                  *sqlx.DB
 	serviceInterceptors []connect.Interceptor
 }
 
 // EvalServer handles EvalRun RPCs (Connect)
 type EvalServer struct {
 	ctx                 context.Context
+	db                  *sqlx.DB
 	serviceInterceptors []connect.Interceptor
 	// samplingRunner is optional; set via SetSamplingRunner from start_api
 	// once the eval_runner.Runner is constructed. Required for
@@ -49,6 +52,9 @@ type EvalServer struct {
 func (s *EvalServer) SetSamplingRunner(r *eval_runner.Runner) {
 	s.samplingRunner = r
 }
+
+func (s *DatasetServer) SetDB(db *sqlx.DB) { s.db = db }
+func (s *EvalServer) SetDB(db *sqlx.DB)    { s.db = db }
 
 // DatasetGrpcServer wraps DatasetServer for classic gRPC
 type DatasetGrpcServer struct {
