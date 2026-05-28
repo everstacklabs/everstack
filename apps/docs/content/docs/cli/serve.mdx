@@ -1,5 +1,5 @@
 ---
-title: everstack serve
+title: evs serve
 description: Start the Everstack server with all platform services.
 icon: Play
 ---
@@ -8,29 +8,43 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## What it does
 
-`everstack serve` starts the Everstack server process. This single command boots the gateway, API server, and agent runtime -- everything needed to run the platform. It reads configuration from a YAML file and environment variables, opens the configured port, and begins serving requests.
+`evs serve` starts the Everstack server process. This single command boots the gateway, API server, and agent runtime — everything needed to run the platform. It reads configuration from a YAML file and environment variables, opens the configured port, and begins serving requests.
+
+<Callout type="info">
+This command is for self-hosted deployments. If you are using Everstack Cloud, you do not run `evs serve`.
+</Callout>
 
 ## Basic usage
 
 ```bash
 # Start with default settings
-everstack serve
+evs serve
 
 # Start with a specific config file
-everstack serve --config /etc/everstack/config.yaml
+evs serve --config /etc/everstack/config.yaml
 
 # Start on a custom port
-everstack serve --port 9090
+evs serve --port 9090
 ```
 
 The server listens on port `8089` by default and serves both gRPC and HTTP traffic.
+
+## Flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--port` | `8089` | Port to listen on |
+| `--customDomain` | | Custom domain for this instance (e.g. `https://mydomain.com`) |
+| `--customPort` | | Custom port override |
+| `--info` | | Print instance information and exit |
+| `--config` | | Path to config YAML file (repeatable) |
 
 ## Configuration
 
 Everstack loads configuration in the following order (later sources override earlier ones):
 
 1. Built-in defaults
-2. Config file (`--config` flag or `EVS_CONFIG_PATH`)
+2. Config file (`--config` flag)
 3. Environment variables with the `EVS_` prefix
 
 ### Config file
@@ -38,11 +52,9 @@ Everstack loads configuration in the following order (later sources override ear
 ```yaml title="everstack.yaml"
 server:
   port: 8089
-  mode: standalone
 
 database:
   url: "postgres://everstack:changeme@localhost:5432/everstack?sslmode=disable"
-  mode: hybrid
 
 clickhouse:
   url: "clickhouse://localhost:9000/everstack"
@@ -60,81 +72,28 @@ log:
 
 ### Environment variables
 
-Every config field can be set via an environment variable. The mapping uses the `EVS_` prefix with underscores separating nested keys:
+Every config field can be set via an environment variable. The mapping uses the `EVS_` prefix with underscores for nested keys:
 
 | Variable | Config equivalent | Description |
-| --- | --- | --- |
+|---|---|---|
 | `EVS_SERVER_PORT` | `server.port` | Port to listen on |
-| `EVS_SERVER_MODE` | `server.mode` | `standalone` or `gateway-only` |
 | `EVS_DATABASE_URL` | `database.url` | Postgres connection string |
-| `EVS_DATABASE_MODE` | `database.mode` | `hybrid` or `postgres` |
 | `EVS_CLICKHOUSE_URL` | `clickhouse.url` | ClickHouse connection string |
 | `EVS_REDIS_URL` | `redis.url` | Redis connection string |
 | `EVS_AUTH_SECRET` | `auth.secret` | Secret for signing tokens |
-| `EVS_LOG_LEVEL` | `log.level` | Log verbosity (`debug`, `info`, `warn`, `error`) |
-| `EVS_LOG_FORMAT` | `log.format` | Log output format (`json` or `text`) |
+| `EVS_LOG_LEVEL` | `log.level` | Log verbosity: `debug`, `info`, `warn`, `error` |
+| `EVS_LOG_FORMAT` | `log.format` | Log format: `json` or `text` |
 
-Environment variables take precedence over config file values, which makes them ideal for container deployments where you set secrets through the orchestrator.
-
-## Server modes
-
-### Standalone (default)
-
-Runs all components in a single process: gateway, API server, and agent runtime. This is the simplest deployment and works for most use cases.
-
-```bash
-everstack serve --mode standalone
-```
-
-### Gateway-only
-
-Runs only the gateway layer for routing, rate limiting, and authentication. Use this when you want to scale the gateway independently from the API and agent runtime.
-
-```bash
-everstack serve --mode gateway-only
-```
-
-<Callout type="info">
-  In gateway-only mode, you need a separate process running the API server for the gateway to route traffic to. This is typically used in Kubernetes deployments with split services.
-</Callout>
-
-## Feature toggles
-
-Individual platform features can be enabled or disabled in the config file:
-
-```yaml title="everstack.yaml"
-features:
-  sandbox: true
-  agents: true
-  analytics: true
-  memory: true
-```
-
-Disabling a feature turns off its API endpoints and background workers. This is useful when running a minimal deployment or when certain dependencies (like ClickHouse for analytics) are not available.
-
-## Common flags
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--config` | `./everstack.yaml` | Path to the config file |
-| `--port` | `8089` | Port to listen on |
-| `--mode` | `standalone` | Server mode (`standalone`, `gateway-only`) |
-| `--log-level` | `info` | Log verbosity |
+Environment variables take precedence over config file values.
 
 ## Signals
 
-The server handles the following signals gracefully:
-
-- **SIGTERM / SIGINT** -- Initiates graceful shutdown. The server stops accepting new connections, drains in-flight requests, and exits.
-
-This means `Ctrl+C` and `docker stop` both trigger a clean shutdown without dropping requests.
+The server handles SIGTERM and SIGINT gracefully: it stops accepting new connections, drains in-flight requests, then exits. `Ctrl+C` and `docker stop` both trigger a clean shutdown.
 
 ## Verifying the server is running
-
-After starting, confirm the server is healthy:
 
 ```bash
 curl http://localhost:8089/healthz
 ```
 
-A `200 OK` response means all services are ready. If the health check fails, check the logs for database connection errors or missing configuration.
+A `200 OK` response means all services are ready.

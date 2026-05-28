@@ -1,5 +1,5 @@
 ---
-title: everstack migrate
+title: evs migrate
 description: Run database migrations for PostgreSQL and ClickHouse.
 icon: ArrowUpDown
 ---
@@ -8,156 +8,98 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## What it does
 
-`everstack migrate` manages database schema changes for both PostgreSQL and ClickHouse. It applies versioned migration files in order, tracks which migrations have already run, and supports rolling back to a previous version. You should always run migrations before starting the server for the first time, and again after every upgrade.
+`evs migrate` manages database schema changes for PostgreSQL and ClickHouse. It applies versioned migration files in order, tracks which migrations have run, and supports rolling back. Always run migrations before starting the server for the first time, and again after every upgrade.
+
+<Callout type="info">
+This command is for self-hosted deployments only.
+</Callout>
 
 ## Basic usage
 
 ```bash
-# Apply all pending migrations (both databases)
-everstack migrate up
+# Apply all pending migrations for both databases
+evs migrate postgres up
+evs migrate clickhouse up
 
-# Roll back the last migration
-everstack migrate down
+# Check migration status
+evs migrate postgres status
+evs migrate clickhouse status
 
-# Check current migration status
-everstack migrate status
+# Roll back the most recent migration
+evs migrate postgres down
+evs migrate clickhouse down
 ```
 
 ## Commands
 
-### `migrate up`
+Migrations are run per-database. The two subcommand groups are `postgres` and `clickhouse`, each with the same set of operations.
+
+### up
+
+```bash
+evs migrate postgres up
+evs migrate clickhouse up
+```
 
 Applies all pending migrations in order. If the database is already up to date, the command exits successfully without making changes.
 
-```bash
-# Apply all pending migrations
-everstack migrate up
-
-# Apply migrations for a specific database
-everstack migrate up --target postgres
-everstack migrate up --target clickhouse
-```
-
-### `migrate down`
-
-Rolls back the most recent migration. Use this to undo a migration that caused issues.
+### down
 
 ```bash
-# Roll back the last migration (both databases)
-everstack migrate down
-
-# Roll back only the last Postgres migration
-everstack migrate down --target postgres
+evs migrate postgres down
+evs migrate clickhouse down
 ```
+
+Rolls back the most recent migration.
 
 <Callout type="warn">
-  Rolling back migrations can cause data loss if the down migration drops tables or columns. Always check what a down migration does before running it in production.
+Rolling back can cause data loss if the down migration drops tables or columns. Always review what a migration does before running it in production.
 </Callout>
 
-### `migrate status`
-
-Shows the current migration version and any pending migrations that have not been applied yet.
+### status
 
 ```bash
-everstack migrate status
+evs migrate postgres status
+evs migrate clickhouse status
 ```
 
-Example output:
-
-```
-PostgreSQL:
-  Current version: 20260526143021
-  Pending: 0
-
-ClickHouse:
-  Current version: 20260526143018
-  Pending: 2
-```
-
-## Targeting a specific database
-
-By default, `migrate` operates on both PostgreSQL and ClickHouse. Use the `--target` flag to limit the operation to one database:
-
-| Flag value | Applies to |
-| --- | --- |
-| `postgres` | PostgreSQL only |
-| `clickhouse` | ClickHouse only |
-| (omitted) | Both databases |
-
-This is useful when one database is managed externally or when debugging a migration issue on a specific backend.
-
-## Idempotent by design
-
-Migrations are safe to run multiple times. The migration runner checks version tracking tables before applying anything. If a migration has already been applied, it is skipped. This means:
-
-- Running `migrate up` on an already up-to-date database is a no-op.
-- You can safely include `migrate up` in startup scripts and CI pipelines.
-- Concurrent runs are protected by advisory locks to prevent double-application.
+Shows the current migration version and any pending migrations.
 
 ## Running before first serve
 
-Before starting Everstack for the first time, you must run migrations to create the schema:
-
 ```bash
-# 1. Set your database connection
+# 1. Set database connections
 export EVS_DATABASE_URL="postgres://everstack:changeme@localhost:5432/everstack?sslmode=disable"
 export EVS_CLICKHOUSE_URL="clickhouse://localhost:9000/everstack"
 
-# 2. Run migrations
-everstack migrate up
+# 2. Apply migrations
+evs migrate postgres up
+evs migrate clickhouse up
 
 # 3. Start the server
-everstack serve
+evs serve
 ```
-
-The server will refuse to start if required tables are missing.
-
-## Version tracking
-
-Each database maintains its own migration version table:
-
-- **PostgreSQL:** `schema_migrations` table tracks applied versions
-- **ClickHouse:** `schema_migrations` table in the configured database
-
-Migration versions use timestamps in the format `YYYYMMDDHHMMSS` (for example, `20260526143021`). They are applied in ascending order.
-
-## Common flags
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--config` | `./everstack.yaml` | Path to config file (for database connection strings) |
-| `--target` | (both) | Target database: `postgres` or `clickhouse` |
-| `--dry-run` | `false` | Show which migrations would run without applying them |
-
-## Configuration
-
-The `migrate` command reads database connection strings from the same config file and environment variables as `serve`:
-
-```bash
-# Via environment variables
-export EVS_DATABASE_URL="postgres://..."
-export EVS_CLICKHOUSE_URL="clickhouse://..."
-everstack migrate up
-
-# Via config file
-everstack migrate up --config /etc/everstack/config.yaml
-```
-
-See [everstack serve](/cli/serve) for the full configuration reference.
 
 ## Upgrade workflow
 
-When upgrading Everstack to a new version, always run migrations before restarting the server:
+When upgrading to a new version, run migrations before restarting the server:
 
 ```bash
-# Pull or install the new version
-# ...
-
-# Apply any new migrations
-everstack migrate up
-
-# Restart the server
-everstack serve
+evs migrate postgres up
+evs migrate clickhouse up
+evs serve
 ```
 
-This ensures the database schema matches what the new server version expects. Skipping migrations can cause runtime errors or data corruption.
+## Version tracking
+
+Each database maintains a `schema_migrations` table. Migration versions are timestamps in `YYYYMMDDHHMMSS` format applied in ascending order.
+
+## Configuration
+
+Migration commands read database connection strings from the same config file and environment variables as `evs serve`:
+
+```bash
+evs migrate postgres up --config /etc/everstack/config.yaml
+```
+
+See [evs serve](/cli/serve) for the full configuration reference.

@@ -32,7 +32,7 @@ $ evs login
 
 Open this URL in your browser:
 
-  https://auth.everstack.ai/device
+  https://everstack.ai/device
 
 Enter code: ABCD-1234
 
@@ -40,9 +40,9 @@ Waiting for authorization...
 Logged in as you@example.com (your-org)
 ```
 
-1. The CLI calls the Everstack auth service and receives a user code.
-2. Your browser opens (or you open the URL manually).
-3. Sign in and enter the code. The CLI polls in the background.
+1. The CLI calls the Everstack auth service and receives a user code and verification URL.
+2. Your browser opens automatically (or you open the URL manually).
+3. Sign in and enter the code on the page. The CLI polls in the background.
 4. Once approved, your access token is stored in `~/.config/everstack/credentials` with `0600` permissions.
 
 ## Flags
