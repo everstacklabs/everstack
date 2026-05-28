@@ -98,6 +98,10 @@ type LicenseMonitor interface {
 	Subscribe(callback func(LicenseState))
 }
 
+// ResourceCountsProvider returns current per-instance resource counts that
+// the syncer can attach to each usage report.
+type ResourceCountsProvider func(context.Context) ResourceCounts
+
 // PersistentMonitor extends LicenseMonitor with storage-backed persistence
 // and remote usage syncing.  Consumers that need these extra methods should
 // type-assert: if pm, ok := monitor.(enterprise.PersistentMonitor); ok { ... }
@@ -107,6 +111,7 @@ type PersistentMonitor interface {
 	InitUsageSyncer(licenseServiceURL string)
 	SetSyncerCredentials(instanceID, refreshToken string, signingKey []byte)
 	SetSyncerM2MConfig(cfg *m2m.Config)
+	SetSyncerCountsProvider(fn ResourceCountsProvider)
 	SetLimitsUpdateCallback(cb LimitsUpdateCallback)
 }
 

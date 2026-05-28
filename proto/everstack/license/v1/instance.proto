@@ -144,6 +144,18 @@ message UsageReport {
   // Reporting period
   google.protobuf.Timestamp period_start = 12;
   google.protobuf.Timestamp period_end = 13;
+
+  // Resource counts at the time of reporting (per-instance snapshot).
+  // Used to populate billing.usage_snapshots for historical charts.
+  int64 agents_count = 14;
+  int64 persistent_agents_count = 15;
+  int64 concurrent_running_count = 16;
+  int64 dataset_items_count = 17;
+  int64 eval_runs_monthly_count = 18;
+  int64 annotation_queues_count = 19;
+  int64 channel_bindings_count = 20;
+  int64 messages_monthly_count = 21;
+  int64 storage_bytes = 22;
 }
 
 // ReportUsageRequest sends usage metrics from gateway to license service
