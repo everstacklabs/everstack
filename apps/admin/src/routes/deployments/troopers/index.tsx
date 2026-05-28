@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { Trash2 } from 'lucide-react'
-import { ui } from '@everstacklabs/ui'
-import { Loader, toast } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstack/ui'
+import { Loader, toast } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import {
     useTroopers,
     useDeleteTrooper,

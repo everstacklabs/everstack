@@ -10,9 +10,6 @@ import {
   getRoleName,
   useSession
 } from '@/hooks/auth'
-import { ui } from '@everstacklabs/ui'
-import { Icon } from '@iconify/react'
-import { cn } from '@everstacklabs/utils/functions/cn'
 
 const {
   Badge,

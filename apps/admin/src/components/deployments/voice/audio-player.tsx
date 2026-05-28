@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Button } from '@everstacklabs/ui/components'
+import { Button } from '@everstack/ui/components'
 import { Icon } from '@iconify/react'
 
 interface AudioPlayerProps {

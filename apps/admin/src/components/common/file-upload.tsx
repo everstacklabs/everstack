@@ -2,7 +2,7 @@ import { useState, useCallback, useRef } from 'react'
 import { ObjectPurpose } from '@/server/storage'
 import { useSession } from '@/hooks/auth'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 import { Icon } from '@iconify/react'
 
 const { Progress } = ui

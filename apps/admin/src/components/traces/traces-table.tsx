@@ -1,9 +1,9 @@
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import type { Trace } from '@everstacklabs/proto/everstack/traces/v1/traces_pb'
-import { Iconify, Loader2, ui } from '@everstacklabs/ui'
-import { toast } from '@everstacklabs/ui/components'
-import { copyToClipboard } from '@everstacklabs/utils/functions/clipboard'
-import { formatRelativeTime } from '@everstacklabs/utils/functions/datetime'
+import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import { Iconify, Loader2, ui } from '@everstack/ui'
+import { toast } from '@everstack/ui/components'
+import { copyToClipboard } from '@everstack/utils/functions/clipboard'
+import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { useState, useRef, useEffect } from 'react'
 import { Check, AlertCircle, CheckCircle2, Layers, Zap } from 'lucide-react'
 import { Route } from '@/routes/observability/traces'
@@ -20,7 +20,7 @@ import {
     safeJsonParse
 } from '@/utils/trace-formatters'
 import { ProviderDisplay } from '../providers/provider-icon'
-import { capitalize } from '@everstacklabs/utils/functions/capitalize'
+import { capitalize } from '@everstack/utils/functions/capitalize'
 
 const { Sheet, SheetHeader, SheetContent, SheetTitle, Badge, Tooltip, TooltipProvider } = ui
 

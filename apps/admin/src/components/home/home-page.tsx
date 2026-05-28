@@ -1,10 +1,10 @@
 import { useState, useCallback, useRef } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowRight, Loader2 } from 'lucide-react'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Iconify } from '@everstack/ui/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSession } from '@/hooks/auth/use-auth'
-import { Button } from '@everstacklabs/ui/components'
+import { Button } from '@everstack/ui/components'
 import { ContextSelector } from './context-selector'
 import { ModelPicker } from '@/components/providers/model-picker'
 import {

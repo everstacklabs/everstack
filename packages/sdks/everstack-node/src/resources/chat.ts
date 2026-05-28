@@ -5,7 +5,7 @@
  */
 
 import type { Client } from "@connectrpc/connect";
-import type { GatewayService } from "@everstacklabs/proto/everstack/gateway/v1/gateway_service_pb.js";
+import type { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
 import { create } from "@bufbuild/protobuf";
 import {
     ChatCompletionRequestSchema,
@@ -17,7 +17,7 @@ import {
     Role as ProtoRole,
     type ChatCompletionResponse as ProtoChatResponse,
     type ToolCall as ProtoToolCall,
-} from "@everstacklabs/proto/everstack/gateway/v1/chat_pb.js";
+} from "@everstack/proto/everstack/gateway/v1/chat_pb.js";
 
 import type {
     ChatCompletionChunk,

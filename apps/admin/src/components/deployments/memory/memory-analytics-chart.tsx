@@ -1,4 +1,4 @@
-import { recharts } from '@everstacklabs/ui'
+import { recharts } from '@everstack/ui'
 import { useMemo } from 'react'
 import dayjs from 'dayjs'
 import type { AnalyticsBucket } from '@/server/memory'

@@ -2,13 +2,13 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 import { ArrowLeftRight, ArrowRight, ArrowLeft, ArrowDown, Loader2, GitCompare } from 'lucide-react'
 import { getTrace, getTraceByID, getTraceScores } from '@/server/traces'
 import { formatCost, formatDuration, formatTokens, safeBigIntToNumber } from '@/utils/trace-formatters'
 import { getAttr } from '@/utils/traces-common'
 import { diffWords, diffStats, type DiffOp } from '@/lib/diff'
-import { cn } from '@everstacklabs/utils/functions/cn'
+import { cn } from '@everstack/utils/functions/cn'
 
 const { Card, CardContent, CardHeader, CardTitle, Badge, Button } = ui
 

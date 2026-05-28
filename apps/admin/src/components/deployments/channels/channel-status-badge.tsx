@@ -1,4 +1,4 @@
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Iconify } from '@everstack/ui/icons'
 
 const STATUS_CONFIG: Record<string, { label: string; bg: string; text: string; dot: string }> = {
     CHANNEL_STATUS_CONNECTED: {

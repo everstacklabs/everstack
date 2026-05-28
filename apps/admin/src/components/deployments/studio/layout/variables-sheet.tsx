@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Icon } from '@iconify/react'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 import { useStudioStore } from '@/stores/studio-store'
 
 const { Sheet, SheetContent, SheetHeader, SheetTitle, Input } = ui

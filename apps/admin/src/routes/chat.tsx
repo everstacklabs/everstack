@@ -1,9 +1,9 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { ArrowRight, Loader2, ChevronDown, Bot, AlertTriangle } from 'lucide-react'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Iconify } from '@everstack/ui/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { create } from '@everstacklabs/client'
+import { create } from '@everstack/client'
 import { getOrCreatePlatformAgent } from '@/server/platform-agent'
 import { createSession } from '@/server/agents'
 import { useSession_, useAgents } from '@/hooks/deployments/use-agents'
@@ -13,13 +13,13 @@ import {
   SessionStatus,
   AgentSessionSchema,
   type AgentDefinition,
-} from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
+} from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { SessionTimeline } from '@/components/deployments/agents/session-timeline'
 import {
   MentionComposerInput,
   type MentionComposerInputHandle,
 } from '@/components/deployments/agents/mention-composer-input'
-import { Button } from '@everstacklabs/ui/components'
+import { Button } from '@everstack/ui/components'
 import { ContextSelector } from '@/components/home/context-selector'
 import { ModelPicker } from '@/components/providers/model-picker'
 import { cn } from '@/lib/utils'

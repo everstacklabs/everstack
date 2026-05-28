@@ -1,6 +1,6 @@
 import { AnimatedSizeContainer } from '@/components/animated-size-container'
 import { cn } from '@/lib/utils'
-import { ClientOnly, useMediaQuery, ui } from '@everstacklabs/ui'
+import { ClientOnly, useMediaQuery, ui } from '@everstack/ui'
 import {
     ArrowUpRight,
     BookOpen,
@@ -9,7 +9,7 @@ import {
     Iconify,
     Lock,
     type Icon,
-} from '@everstacklabs/ui/icons'
+} from '@everstack/ui/icons'
 import { Link, useLocation } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'framer-motion'
 import React, {

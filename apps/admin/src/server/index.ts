@@ -1,4 +1,4 @@
-import { createClientTransport } from "@everstacklabs/client/web";
+import { createClientTransport } from "@everstack/client/web";
 import { getApiBaseUrl } from "@/lib/api-url";
 import { getActiveOrgId } from "@/lib/active-org";
 import { isAuthError, redirectToCloudLogin } from "@/lib/auth-redirect";

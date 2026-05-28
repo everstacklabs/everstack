@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { Sparkles, ArrowUp, Paperclip, ImageIcon } from 'lucide-react'
-import { create } from '@everstacklabs/client'
+import { create } from '@everstack/client'
 import { useAgent, useSession_ } from '@/hooks/deployments/use-agents'
 import { AgentLifecycleMode, AgentLifecycleStatus } from '@/server/agents'
 import { useAgentChatSession } from '@/hooks/deployments/use-agent-chat-session'
@@ -9,13 +9,13 @@ import { useAgentSessionStore } from '@/stores/agent-session-store'
 import {
   SessionStatus,
   AgentSessionSchema,
-} from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
+} from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { SessionTimeline } from '@/components/deployments/agents/session-timeline'
 import {
   MentionComposerInput,
   type MentionComposerInputHandle,
 } from '@/components/deployments/agents/mention-composer-input'
-import { Button } from '@everstacklabs/ui/components'
+import { Button } from '@everstack/ui/components'
 
 export const Route = createFileRoute('/deployments/agents/$agentId/chat')({
   component: ChatRoute,

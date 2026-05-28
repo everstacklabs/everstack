@@ -2,6 +2,23 @@ import { useState, useCallback } from 'react'
 import { useCreateVoiceProfile } from '@/hooks/deployments/use-voice'
 import { useStorageConfigs } from '@/hooks/settings/use-storage'
 import { AudioRecorder } from './audio-recorder'
+import {
+    Button,
+    Input,
+    Label,
+    Textarea,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetFooter,
+    SheetHeader,
+    SheetTitle,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@everstack/ui/components'
 
 interface CreateVoiceProfileSheetProps {
     open: boolean

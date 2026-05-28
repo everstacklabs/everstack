@@ -8,8 +8,8 @@ import {
 } from '@/hooks/observability/use-outcomes'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
 import type { TimeRangePreset } from '@/stores/logs-store'
-import { ui, recharts } from '@everstacklabs/ui'
-import { cn } from '@everstacklabs/utils/functions/cn'
+import { ui, recharts } from '@everstack/ui'
+import { cn } from '@everstack/utils/functions/cn'
 import dayjs from 'dayjs'
 import {
   Activity,
@@ -30,7 +30,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Iconify } from '@everstack/ui/icons'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { z } from 'zod'
 

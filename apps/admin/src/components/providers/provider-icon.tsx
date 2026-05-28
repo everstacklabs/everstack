@@ -1,5 +1,5 @@
-import { Iconify } from '@everstacklabs/ui'
-import { cn } from '@everstacklabs/utils/functions/cn'
+import { Iconify } from '@everstack/ui'
+import { cn } from '@everstack/utils/functions/cn'
 
 // Unified mapping for provider assets - returns either image path or icon name
 export function getProviderAsset(providerName: string): {

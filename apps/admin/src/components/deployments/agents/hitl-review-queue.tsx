@@ -18,10 +18,10 @@ import {
   ApprovalReviewStatus,
   SessionStatus,
 } from '@/server/agents'
-import { ui } from '@everstacklabs/ui'
-import { Loader, toast } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
-import { formatTimestamp } from '@everstacklabs/utils/functions/index'
+import { ui } from '@everstack/ui'
+import { Loader, toast } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
+import { formatTimestamp } from '@everstack/utils/functions/index'
 
 const {
   Button,

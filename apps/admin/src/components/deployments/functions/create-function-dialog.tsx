@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { ui, CheckCircle2 } from '@everstacklabs/ui'
+import { ui, CheckCircle2 } from '@everstack/ui'
 import { ExecutionMode } from '@/server/functions'
 import {
   useCreateFunction,
   useFunctions,
   useIsolationStatus,
 } from '@/hooks/deployments/use-functions'
-import { toast } from '@everstacklabs/ui/components'
+import { toast } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
 import { JSONEditor } from './json-editor'
 import { CodeEditor } from './code-editor'

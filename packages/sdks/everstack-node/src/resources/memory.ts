@@ -1,5 +1,5 @@
 /**
- * Memory resource — REST/fetch based (no proto types in @everstacklabs/proto yet)
+ * Memory resource — REST/fetch based (no proto types in @everstack/proto yet)
  */
 
 import {

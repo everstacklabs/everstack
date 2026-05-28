@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Iconify } from '@everstacklabs/ui/icons'
+import {
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import { DeploymentTimeNote } from './deployment-time-note'
 import { type FeaturesConfig } from './types'
 

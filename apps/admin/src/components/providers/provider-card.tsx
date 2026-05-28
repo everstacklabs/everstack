@@ -1,10 +1,10 @@
-import { ui } from '@everstacklabs/ui'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
 import type { ProviderStatus } from '@/server/providers'
-import { cn } from '@everstacklabs/utils/functions/cn'
+import { cn } from '@everstack/utils/functions/cn'
 import { ProviderDisplay } from './provider-icon'
 import { NewModelsIndicator } from '@/components/catalog'
-import { Button } from '@everstacklabs/ui/components'
+import { Button } from '@everstack/ui/components'
 import { useProviderAPIKeys } from '@/hooks/vault'
 
 const { Card, CardContent, CardHeader, CardTitle, Badge } = ui

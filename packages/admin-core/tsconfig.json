@@ -1,5 +1,5 @@
 {
-  "extends": "@everstacklabs/typescript-config/react-library.json",
+  "extends": "@everstack/typescript-config/react-library.json",
   "compilerOptions": {
     "outDir": "dist",
     "rootDir": "src",

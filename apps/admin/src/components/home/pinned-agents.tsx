@@ -1,7 +1,7 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { Bot } from 'lucide-react'
-import type { AgentDefinition } from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
+import type { AgentDefinition } from '@everstack/proto/everstack/agents/v1/agents_pb'
 
 export function PinnedAgents() {
   const navigate = useNavigate()

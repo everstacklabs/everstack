@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
-import { ApiKeyType } from '@everstacklabs/proto/everstack/api_key/v1/api_key_pb'
+import { ApiKeyType } from '@everstack/proto/everstack/api_key/v1/api_key_pb'
 
 export interface ApiKeyFilters {
     // Filter by API key type (enum value or 'all' for no filter)

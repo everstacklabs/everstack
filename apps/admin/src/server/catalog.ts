@@ -1,18 +1,19 @@
 import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { CatalogService } from '@everstacklabs/proto/everstack/catalog/v1/catalog_service_pb'
+import { CatalogService } from '@everstack/proto/everstack/catalog/v1/catalog_service_pb'
 import type {
     CatalogStatus,
     Changelog,
     NewModels,
     SyncStatus,
-} from '@everstacklabs/proto/everstack/catalog/v1/catalog_pb'
+} from '@everstack/proto/everstack/catalog/v1/catalog_pb'
 import {
     GetCatalogStatusRequestSchema,
     GetChangelogRequestSchema,
     GetNewModelsRequestSchema,
     TriggerSyncRequestSchema,
-} from '@everstacklabs/proto/everstack/catalog/v1/catalog_pb'
+} from '@everstack/proto/everstack/catalog/v1/catalog_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

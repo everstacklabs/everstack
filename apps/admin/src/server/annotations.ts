@@ -1,6 +1,7 @@
 import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { AnnotationService } from '@everstacklabs/proto/everstack/annotations/v1/annotations_service_pb'
+import { AnnotationService } from '@everstack/proto/everstack/annotations/v1/annotations_service_pb'
 import type {
     CreateQueueRequest,
     CreateQueueResponse,
@@ -31,7 +32,7 @@ import type {
     PopulateFromTracesResponse,
     AddItemsToQueueBatchRequest,
     AddItemsToQueueBatchResponse,
-} from '@everstacklabs/proto/everstack/annotations/v1/annotations_pb'
+} from '@everstack/proto/everstack/annotations/v1/annotations_pb'
 import {
     CreateQueueRequestSchema,
     GetQueueRequestSchema,
@@ -46,7 +47,7 @@ import {
     GetQueueStatsRequestSchema,
     PopulateFromTracesRequestSchema,
     AddItemsToQueueBatchRequestSchema,
-} from '@everstacklabs/proto/everstack/annotations/v1/annotations_pb'
+} from '@everstack/proto/everstack/annotations/v1/annotations_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

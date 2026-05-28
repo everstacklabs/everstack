@@ -1,8 +1,8 @@
-import { createClientFor, createConnectTransport } from '@everstacklabs/client'
+import { createClientFor, createConnectTransport } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { WorkflowsService } from '@everstacklabs/proto/everstack/workflows/v1/workflows_service_pb'
-import { create } from '@everstacklabs/client'
-import { ExecuteWorkflowRequestSchema } from '@everstacklabs/proto/everstack/workflows/v1/workflows_pb'
+import { WorkflowsService } from '@everstack/proto/everstack/workflows/v1/workflows_service_pb'
+import { create } from '@everstack/client'
+import { ExecuteWorkflowRequestSchema } from '@everstack/proto/everstack/workflows/v1/workflows_pb'
 import type { ExecutionEvent } from '@/stores/execution-store'
 
 const env = (

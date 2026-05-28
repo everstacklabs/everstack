@@ -1,4 +1,4 @@
-import { Label, Switch } from '@everstacklabs/ui/components'
+import { Label, Switch } from '@everstack/ui/components'
 import { type FeaturesConfig } from './types'
 
 interface McpGatewayFormProps {

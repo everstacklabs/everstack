@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useLogin, useRequestMagicLink } from '@/hooks/auth'
+import { ui } from '@everstack/ui'
 import { Link } from '@tanstack/react-router'
 
 const { Button, Card, CardHeader, CardTitle, CardDescription, CardContent, Input, Label, Tabs, TabsContent, TabsList, TabsTrigger } = ui

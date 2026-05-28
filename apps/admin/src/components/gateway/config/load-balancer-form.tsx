@@ -1,7 +1,18 @@
+import {
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+  Input,
+  Button,
+} from '@everstack/ui/components'
 import { Plus, Trash2 } from 'lucide-react'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { getProviderAsset, formatProviderName } from '@/components/providers/provider-icon'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Iconify } from '@everstack/ui/icons'
 import {
   type LoadBalancerConfig,
   type FallbackConfig,

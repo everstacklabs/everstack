@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ChevronRight, ChevronDown, GitBranch } from 'lucide-react'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 import type { AgentStreamEvent } from '@/hooks/deployments/use-agents'
 import { ToolCallCard } from './tool-call-card'
 

@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { streamLogs } from '@/server/logs'
 import { streamTraces } from '@/server/traces'
-import { timestampFromDate, create } from '@everstacklabs/client'
-import type { Code, ConnectError } from '@everstacklabs/client'
-import { ListTracesRequestSchema } from '@everstacklabs/proto/everstack/traces/v1/traces_service_pb'
+import { timestampFromDate, create } from '@everstack/client'
+import type { Code, ConnectError } from '@everstack/client'
+import { ListTracesRequestSchema } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
 /**
  * Hook to check if the instance has any historical data (logs or traces)

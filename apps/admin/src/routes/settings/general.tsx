@@ -3,8 +3,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSession } from '@/hooks/auth'
 import { listOrganizations, updateOrganization } from '@/server/organizations'
-import { ui } from '@everstacklabs/ui'
-import { toast } from '@everstacklabs/ui/components'
+import { ui } from '@everstack/ui'
+import { toast } from '@everstack/ui/components'
 import { Icon } from '@iconify/react'
 
 const {

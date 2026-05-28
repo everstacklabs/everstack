@@ -9,19 +9,19 @@ The official TypeScript SDK provides typed access to every Everstack API from No
 ## Installation
 
 ```bash
-pnpm add @everstacklabs/node
+pnpm add @everstack/node
 ```
 
 Or with npm:
 
 ```bash
-npm install @everstacklabs/node
+npm install @everstack/node
 ```
 
 ## Initialize the client
 
 ```typescript
-import Everstack from "@everstacklabs/node";
+import Everstack from "@everstack/node";
 
 const client = new Everstack({
   apiKey: process.env.EVERSTACK_API_KEY!,
@@ -341,7 +341,7 @@ You can use the official OpenAI SDK with the Everstack gateway for basic chat, e
 
 ```typescript
 import OpenAI from "openai";
-import { createOpenAIConfig } from "@everstacklabs/node/compat";
+import { createOpenAIConfig } from "@everstack/node/compat";
 
 const openai = new OpenAI(
   createOpenAIConfig({
@@ -356,5 +356,5 @@ This gives you OpenAI SDK ergonomics while routing through Everstack's gateway f
 ## Resources
 
 - [Node SDK source](https://github.com/everstacklabs/everstack/tree/main/packages/sdks/everstack-node)
-- [npm package](https://www.npmjs.com/package/@everstacklabs/node)
+- [npm package](https://www.npmjs.com/package/@everstack/node)
 - [SDK examples](https://github.com/everstacklabs/everstack/tree/main/packages/sdks/everstack-node/examples)

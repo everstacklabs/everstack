@@ -1,4 +1,4 @@
-import { Input, Label, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, Switch, Textarea } from '@everstacklabs/ui/components'
+import { Input, Label, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, Switch, Textarea } from '@everstack/ui/components'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { useFunctions } from '@/hooks/deployments/use-functions'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'

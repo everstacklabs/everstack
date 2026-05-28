@@ -1,16 +1,16 @@
 import { useState, useCallback, useRef } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
-import { Button } from '@everstacklabs/ui/components'
-import { ui } from '@everstacklabs/ui'
+import { Button } from '@everstack/ui/components'
+import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { useDataset, useCreateDatasetItem, useCreateDatasetItemBatch } from '@/hooks/evaluations/use-datasets'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { Icon } from '@iconify/react'
 import { streamTraces, getTrace, getTraceByID } from '@/server/traces'
-import { create } from '@everstacklabs/client'
-import { ListTracesRequestSchema } from '@everstacklabs/proto/everstack/traces/v1/traces_service_pb'
-import type { Trace } from '@everstacklabs/proto/everstack/traces/v1/traces_pb'
+import { create } from '@everstack/client'
+import { ListTracesRequestSchema } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
+import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import {
     formatDuration,
     formatCost,

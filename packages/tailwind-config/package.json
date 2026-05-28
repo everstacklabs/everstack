@@ -1,5 +1,5 @@
 {
-  "name": "@everstacklabs/tailwind-config",
+  "name": "@everstack/tailwind-config",
   "version": "0.0.0",
   "type": "module",
   "private": true,

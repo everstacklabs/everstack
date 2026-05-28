@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useSessions } from '@/hooks/deployments/use-agents'
 import { SessionsList } from '@/components/deployments/agents'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Iconify } from '@everstack/ui/icons'
 
 export const Route = createFileRoute('/deployments/agents/$agentId/sessions')({
     component: SessionsRoute,

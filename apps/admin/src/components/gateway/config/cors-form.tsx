@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Input, Label, Switch, Button, Badge } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Input, Label, Switch, Button, Badge } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import type { CORSConfig } from './types'
 
 interface CORSFormProps {

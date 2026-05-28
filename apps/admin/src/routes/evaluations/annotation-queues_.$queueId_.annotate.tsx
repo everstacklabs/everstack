@@ -8,9 +8,9 @@ import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
 import { getNextItem, skipItem } from '@/server/annotations'
 import { useSession } from '@/hooks/auth'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ui } from '@everstacklabs/ui'
-import { Loader, Button } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstack/ui'
+import { Loader, Button } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import { Clock, CheckCircle, SkipForward, ClipboardList, ExternalLink, Timer, Keyboard } from 'lucide-react'
 
 const {

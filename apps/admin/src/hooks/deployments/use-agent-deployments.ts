@@ -20,7 +20,7 @@ import type {
     UpdateDeploymentResponse,
     CreateDeploymentKeyResponse,
     RevokeDeploymentKeyResponse,
-} from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
+} from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { useSession } from '@/hooks/auth/use-auth'
 
 const DEPLOYMENTS_QUERY_KEY = ['agent-deployments']

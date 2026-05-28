@@ -1,5 +1,5 @@
-import { ui } from '@everstacklabs/ui'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
 import { useChangelog } from '@/hooks/vault/use-catalog'
 
 const { Dialog, DialogContent, DialogHeader, DialogTitle, Badge } = ui

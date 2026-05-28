@@ -3,13 +3,13 @@ import { createFileRoute } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
-import { ui, Trash2 } from '@everstacklabs/ui'
-import { Iconify } from '@everstacklabs/ui/icons'
-import { Button, Loader, toast } from '@everstacklabs/ui/components'
+import { ui, Trash2 } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
+import { Button, Loader, toast } from '@everstack/ui/components'
 import { BellRing, CheckCircle, Eye, Globe, Mail, Pencil, Zap, Clock, ArrowRight } from 'lucide-react'
 import { z } from 'zod'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { formatTimestamp } from '@everstacklabs/utils/functions/index'
+import { formatTimestamp } from '@everstack/utils/functions/index'
 import {
     useAlertRules,
     useAlertEvents,

@@ -5,7 +5,7 @@ import { StudioLayout } from '@/components/deployments/studio'
 import { useStudioStore } from '@/stores/studio-store'
 import { useWorkflow } from '@/hooks/deployments/use-workflows'
 import { convertProtoNodesToStudio, convertProtoEdgesToStudio } from '@/components/deployments/studio/utils/convert-workflow'
-import { Loader } from '@everstacklabs/ui/components'
+import { Loader } from '@everstack/ui/components'
 
 const workflowSearchSchema = z.object({
     version: z.coerce.number().int().positive().optional().catch(undefined),

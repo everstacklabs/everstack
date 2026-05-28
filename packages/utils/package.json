@@ -1,5 +1,5 @@
 {
-  "name": "@everstacklabs/utils",
+  "name": "@everstack/utils",
   "version": "0.0.0",
   "type": "module",
   "private": true,
@@ -13,7 +13,7 @@
     "typescript": "5.9.2"
   },
   "dependencies": {
-    "@everstacklabs/ui": "workspace:*",
+    "@everstack/ui": "workspace:*",
     "dayjs": "^1.11.18"
   }
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Iconify } from '@everstacklabs/ui/icons'
-import { Loader } from '@everstacklabs/ui/components'
+import { Iconify } from '@everstack/ui/icons'
+import { Loader } from '@everstack/ui/components'
 import { useGatewayStatus, useEgressEvents, useEgressPolicy } from '@/hooks/deployments/use-sandbox'
 import { useSandboxContext, SandboxPicker } from './sandbox-context'
 import type { EgressEvent } from '@/server/sandbox'

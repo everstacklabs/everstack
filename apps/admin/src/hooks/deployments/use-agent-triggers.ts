@@ -17,7 +17,7 @@ import type {
     UpdateAgentTriggerResponse,
     DeleteAgentTriggerResponse,
     TestAgentTriggerResponse,
-} from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
+} from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { useSession } from '@/hooks/auth/use-auth'
 
 const TRIGGERS_QUERY_KEY = ['agent-triggers']

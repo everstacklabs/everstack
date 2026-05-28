@@ -1,4 +1,4 @@
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Iconify } from '@everstack/ui/icons'
 
 interface EnvironmentCardProps {
     name: string

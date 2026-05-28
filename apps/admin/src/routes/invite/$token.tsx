@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { createFileRoute, Navigate } from '@tanstack/react-router'
 import { AuthLayout } from '@/components/layout/auth-layout'
 import { useSession, useAcceptInvitation } from '@/hooks/auth'
-import { ui } from '@everstacklabs/ui'
-import { Icon } from '@iconify/react'
+import { ui } from '@everstack/ui'
 
 
 export const Route = createFileRoute('/invite/$token')({

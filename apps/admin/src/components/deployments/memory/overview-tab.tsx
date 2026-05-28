@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import { useCollections, useMemoryAnalytics } from '@/hooks/deployments/use-memory'
-import { Button, Loader } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Button, Loader } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import { MemoryAnalyticsChart } from './memory-analytics-chart'
 import { MemoryServiceError } from '@/server/memory'
 

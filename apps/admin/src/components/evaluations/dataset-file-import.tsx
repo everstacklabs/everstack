@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react'
-import { ui } from '@everstacklabs/ui'
-import { Button, toast } from '@everstacklabs/ui/components'
+import { ui } from '@everstack/ui'
+import { Button, toast } from '@everstack/ui/components'
 import { Upload, FileText, AlertCircle } from 'lucide-react'
 import { useCreateDatasetItemBatch } from '@/hooks/evaluations/use-datasets'
 

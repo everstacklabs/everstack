@@ -5,7 +5,7 @@
  */
 
 import type { Client } from "@connectrpc/connect";
-import { ObservabilityService } from "@everstacklabs/proto/everstack/traces/v1/observability_service_pb.js";
+import { ObservabilityService } from "@everstack/proto/everstack/traces/v1/observability_service_pb.js";
 
 import { fromConnectError } from "../errors.js";
 

@@ -1,6 +1,7 @@
 import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { ModelDiscoveryService } from '@everstacklabs/proto/everstack/providers/model_discovery_pb'
+import { ModelDiscoveryService } from '@everstack/proto/everstack/providers/model_discovery_pb'
 import type {
     SearchModelsRequest,
     SearchModelsResponse,
@@ -14,7 +15,7 @@ import type {
     UpdateCustomModelResponse,
     GetCustomModelRequest,
     GetCustomModelResponse,
-} from '@everstacklabs/proto/everstack/providers/model_discovery_pb'
+} from '@everstack/proto/everstack/providers/model_discovery_pb'
 import {
     SearchModelsRequestSchema,
     AddCustomModelRequestSchema,
@@ -22,7 +23,7 @@ import {
     DeleteCustomModelRequestSchema,
     UpdateCustomModelRequestSchema,
     GetCustomModelRequestSchema,
-} from '@everstacklabs/proto/everstack/providers/model_discovery_pb'
+} from '@everstack/proto/everstack/providers/model_discovery_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

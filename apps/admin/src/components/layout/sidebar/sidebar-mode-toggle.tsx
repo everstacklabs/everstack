@@ -1,4 +1,4 @@
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 
 const { Tabs, TabsList, TabsTrigger } = ui
 

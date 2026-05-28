@@ -9,11 +9,11 @@ import {
     useDeleteDataset,
 } from '@/hooks/evaluations/use-datasets'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Iconify } from '@everstacklabs/ui/icons'
-import { Button, Loader, toast } from '@everstacklabs/ui/components'
+import { Iconify } from '@everstack/ui/icons'
+import { Button, Loader, toast } from '@everstack/ui/components'
 import { Trash2 } from 'lucide-react'
-import { formatTimestamp } from '@everstacklabs/utils/functions/index'
-import { ui } from '@everstacklabs/ui'
+import { formatTimestamp } from '@everstack/utils/functions/index'
+import { ui } from '@everstack/ui'
 
 const {
     Input,

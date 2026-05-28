@@ -16,8 +16,8 @@ import {
   Stethoscope,
   Trash2,
 } from 'lucide-react'
-import { ui } from '@everstacklabs/ui'
-import { toast } from '@everstacklabs/ui/components'
+import { ui } from '@everstack/ui'
+import { toast } from '@everstack/ui/components'
 import {
   AgentLifecycleMode,
   AgentLifecycleStatus,
@@ -48,7 +48,7 @@ import {
 } from '@/components/deployments/agents/identity-editor'
 import { AgentFormDialog } from '@/components/deployments/agents'
 import { LifecycleStatusBadge } from '@/components/deployments/agents/lifecycle-status-badge'
-import { Loader } from '@everstacklabs/ui/components'
+import { Loader } from '@everstack/ui/components'
 
 const {
   AlertDialog,

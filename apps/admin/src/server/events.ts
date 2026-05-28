@@ -1,6 +1,7 @@
 import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { EventsService } from '@everstacklabs/proto/everstack/events/v1/events_service_pb'
+import { EventsService } from '@everstack/proto/everstack/events/v1/events_service_pb'
 import type {
     ListEventsRequest,
     ListEventsResponse,
@@ -9,13 +10,13 @@ import type {
     GetEventPayloadRequest,
     GetEventPayloadResponse,
     Event,
-} from '@everstacklabs/proto/everstack/events/v1/events_service_pb'
+} from '@everstack/proto/everstack/events/v1/events_service_pb'
 import {
     ListEventsRequestSchema,
     ListEventsResponseSchema,
     GetEventRequestSchema,
     GetEventPayloadRequestSchema,
-} from '@everstacklabs/proto/everstack/events/v1/events_service_pb'
+} from '@everstack/proto/everstack/events/v1/events_service_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

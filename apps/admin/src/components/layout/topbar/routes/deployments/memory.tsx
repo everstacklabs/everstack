@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
-import { Button, toast } from '@everstacklabs/ui/components'
+import { Button, toast } from '@everstack/ui/components'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { AddDocumentsDialog } from '@/components/deployments/memory/add-documents-dialog'
 import { useDeleteCollection } from '@/hooks/deployments/use-memory'

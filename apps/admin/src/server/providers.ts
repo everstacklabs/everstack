@@ -1,6 +1,7 @@
 import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { ProvidersService } from '@everstacklabs/proto/everstack/providers/providers_service_pb'
+import { ProvidersService } from '@everstack/proto/everstack/providers/providers_service_pb'
 import type {
     ListProviderCatalogRequest,
     ListProviderCatalogResponse,
@@ -24,7 +25,7 @@ import type {
     ReloadConfigResponse,
     ProviderCatalogEntry,
     ProviderStatus,
-} from '@everstacklabs/proto/everstack/providers/providers_pb'
+} from '@everstack/proto/everstack/providers/providers_pb'
 import {
     ListProviderCatalogRequestSchema,
     ListConfiguredProvidersRequestSchema,
@@ -36,7 +37,7 @@ import {
     GetConfigYAMLRequestSchema,
     SaveConfigYAMLRequestSchema,
     ReloadConfigRequestSchema,
-} from '@everstacklabs/proto/everstack/providers/providers_pb'
+} from '@everstack/proto/everstack/providers/providers_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

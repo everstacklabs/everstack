@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { ui } from '@everstacklabs/ui'
-import { Iconify } from '@everstacklabs/ui/icons'
-import { cn } from '@everstacklabs/utils/functions/cn'
-import type { ProviderAPIKey } from '@everstacklabs/proto/everstack/providers/providers_pb'
-import { truncateString } from '@everstacklabs/utils/functions/common'
+import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
+import { cn } from '@everstack/utils/functions/cn'
+import type { ProviderAPIKey } from '@everstack/proto/everstack/providers/providers_pb'
+import { truncateString } from '@everstack/utils/functions/common'
 
 const { Input, Label, Button } = ui
 

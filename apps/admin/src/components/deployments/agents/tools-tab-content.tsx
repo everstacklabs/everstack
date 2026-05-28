@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Search } from 'lucide-react'
-import { ui } from '@everstacklabs/ui'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
 import { TOOL_CATALOG, type ToolCategoryDef } from './tool-catalog'
 import type { Function } from '@/server/functions'
 
