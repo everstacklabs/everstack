@@ -1986,6 +1986,10 @@ func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
 	meteredAt := time.Now()
 	shouldMeter := inst.Status == StatusRunning
 
+	if shouldMeter {
+		m.captureNetworkBytes(ctx, inst)
+	}
+
 	err := m.backend.Destroy(ctx, inst.ID)
 
 	if shouldMeter {
@@ -2729,6 +2733,12 @@ func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reaso
 
 	meteredAt := time.Now()
 	shouldMeter := inst.Status == StatusRunning
+
+	// Sample the network counters while the VM is still alive — they're
+	// gone once Destroy returns.
+	if shouldMeter {
+		m.captureNetworkBytes(ctx, inst)
+	}
 
 	err := m.backend.Destroy(ctx, inst.ID)
 
