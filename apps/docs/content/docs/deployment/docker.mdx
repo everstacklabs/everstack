@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## When to use Docker
 
-Docker Compose is the fastest way to get Everstack running. It works well for local development, evaluation, and small production deployments serving a single team. If you need horizontal scaling, high availability, or multi-node redundancy, use [Kubernetes](/docs/deployment/kubernetes) instead.
+Docker Compose is the fastest way to get Everstack running. It works well for local development, evaluation, and small production deployments serving a single team. If you need horizontal scaling, high availability, or multi-node redundancy, use [Kubernetes](/deployment/kubernetes) instead.
 
 ## Prerequisites
 
@@ -44,7 +44,7 @@ volumes:
   - ./everstack.yaml:/etc/everstack/config.yaml
 ```
 
-See [everstack serve](/docs/cli/serve) for the full list of configuration options.
+See [everstack serve](/cli/serve) for the full list of configuration options.
 
 ## Persistent volumes
 
@@ -62,7 +62,7 @@ Before starting Everstack for the first time, run migrations to set up the datab
 docker compose run --rm everstack migrate up
 ```
 
-See [everstack migrate](/docs/cli/migrate) for more details on migration commands.
+See [everstack migrate](/cli/migrate) for more details on migration commands.
 
 ## Starting and stopping
 

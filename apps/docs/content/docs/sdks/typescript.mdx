@@ -25,14 +25,14 @@ import Everstack from "@everstack/node";
 
 const client = new Everstack({
   apiKey: process.env.EVERSTACK_API_KEY!,
-  baseUrl: "https://gateway.everstack.ai",
+  baseUrl: "https://{instance}.{region}.everstack.ai",
 });
 ```
 
 The client accepts these options:
 
 - `apiKey` (required) -- your Everstack API key
-- `baseUrl` -- gateway URL (defaults to `https://gateway.everstack.ai`)
+- `baseUrl` -- gateway URL (defaults to `https://{instance}.{region}.everstack.ai`)
 - `provider` -- default provider for routing (e.g., `"@openai"`)
 - `orgId` -- organization ID for multi-tenant setups
 - `userId` -- user ID for tracking and attribution
@@ -346,7 +346,7 @@ import { createOpenAIConfig } from "@everstack/node/compat";
 const openai = new OpenAI(
   createOpenAIConfig({
     apiKey: process.env.EVERSTACK_API_KEY!,
-    baseURL: "https://gateway.everstack.ai",
+    baseURL: "https://{instance}.{region}.everstack.ai",
   })
 );
 ```

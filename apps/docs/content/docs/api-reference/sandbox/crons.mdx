@@ -45,7 +45,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "https://gateway.everstack.ai/v1/sandbox/crons" \
+curl -X POST "https://{instance}.{region}.everstack.ai/v1/sandbox/crons" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"tenantId":"string","sandboxId":"string","sessionId":"string","name":"string","schedule":"string","command":"string","workDir":"string","timeoutSeconds":0,"autoRecreate":true}'
@@ -55,7 +55,7 @@ curl -X POST "https://gateway.everstack.ai/v1/sandbox/crons" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("https://gateway.everstack.ai/v1/sandbox/crons", {
+const response = await fetch("https://{instance}.{region}.everstack.ai/v1/sandbox/crons", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -83,7 +83,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "https://gateway.everstack.ai/v1/sandbox/crons",
+    "https://{instance}.{region}.everstack.ai/v1/sandbox/crons",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

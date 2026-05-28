@@ -111,7 +111,7 @@ Be intentional about which tools you grant. An agent that only needs to read and
 
 ## Custom functions as tools
 
-Beyond built-in tools, you can expose your own application logic as tools through the [Functions](/getting-started/functions) system. When a function is registered with Everstack, it becomes available as a tool that agents can call.
+Beyond built-in tools, you can expose your own application logic as tools through the [Functions](/getting-started/functions/overview) system. When a function is registered with Everstack, it becomes available as a tool that agents can call.
 
 This is how you connect agents to your domain -- a function that queries your database, calls your internal API, triggers a deployment, or performs any custom operation becomes a tool the agent can reason about and invoke.
 
@@ -119,7 +119,7 @@ The agent sees the function's name, description, and parameter schema. When it d
 
 ## MCP server tools
 
-Everstack supports the [Model Context Protocol (MCP)](/getting-started/mcp), which lets you connect external tool servers. Any tools exposed by a connected MCP server are available to agents alongside built-in and custom tools.
+Everstack supports the [Model Context Protocol (MCP)](/getting-started/mcp/overview), which lets you connect external tool servers. Any tools exposed by a connected MCP server are available to agents alongside built-in and custom tools.
 
 MCP tools are useful for integrating with third-party services, existing tool infrastructure, or specialized capabilities that live outside Everstack.
 

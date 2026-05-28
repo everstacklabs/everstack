@@ -9,7 +9,7 @@ Everstack exposes an OpenAI-compatible gateway API for LLM operations, plus plat
 All endpoints are served on the same port (default `8089`) and require an API key in the `Authorization` header.
 
 ```bash
-curl https://gateway.everstack.ai/v1/chat/completions \
+curl https://{instance}.{region}.everstack.ai/v1/chat/completions \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Hello"}]}'

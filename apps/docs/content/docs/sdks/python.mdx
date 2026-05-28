@@ -36,7 +36,7 @@ async with AsyncEverstack(api_key="pk_...") as client:
 Both clients accept the same options:
 
 - `api_key` (required) -- authentication token
-- `base_url` -- gateway URL (defaults to `https://gateway.everstack.ai`)
+- `base_url` -- gateway URL (defaults to `https://{instance}.{region}.everstack.ai`)
 - `provider` -- default provider for routing (e.g., `"@openai"`)
 - `org_id` -- organization ID for multi-tenant setups
 - `user_id` -- user ID for tracking

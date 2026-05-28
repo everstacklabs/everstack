@@ -8,14 +8,14 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## When to use Kubernetes
 
-Use Kubernetes when you need horizontal scaling, high availability, or multi-tenant isolation. Everstack ships a Helm chart that deploys the full platform -- gateway, API server, and agent runtime -- with built-in support for autoscaling, secrets management, and network policies. For simpler setups, see [Docker](/docs/deployment/docker).
+Use Kubernetes when you need horizontal scaling, high availability, or multi-tenant isolation. Everstack ships a Helm chart that deploys the full platform -- gateway, API server, and agent runtime -- with built-in support for autoscaling, secrets management, and network policies. For simpler setups, see [Docker](/deployment/docker).
 
 ## Prerequisites
 
 - Kubernetes 1.27+ cluster (k3s, EKS, GKE, or AKS all work)
 - Helm 3.12+
 - `kubectl` configured to access your cluster
-- PostgreSQL 15+ and ClickHouse 24+ (managed services or in-cluster). See [Database Setup](/docs/deployment/database-setup).
+- PostgreSQL 15+ and ClickHouse 24+ (managed services or in-cluster). See [Database Setup](/deployment/database-setup).
 
 ## Helm chart installation
 

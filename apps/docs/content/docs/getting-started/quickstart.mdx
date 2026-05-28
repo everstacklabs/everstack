@@ -10,7 +10,7 @@ This guide picks up where [Installation](/getting-started/installation) left off
   Make sure Everstack is running and the health check passes before continuing:
 
 ```bash
-curl https://gateway.everstack.ai/debug/healthz
+curl https://{instance}.{region}.everstack.ai/debug/healthz
 ```
 
 </Callout>
@@ -20,7 +20,7 @@ curl https://gateway.everstack.ai/debug/healthz
 <Step>
 ## Open the Admin Dashboard
 
-Navigate to [https://gateway.everstack.ai](https://gateway.everstack.ai) in your browser.
+Navigate to `https://{instance}.{region}.everstack.ai` in your browser.
 
 If authentication is enabled, you'll be prompted to create an account. **The first user to register automatically becomes the owner** with full admin access.
 
@@ -92,7 +92,7 @@ Everstack is OpenAI API-compatible — any existing OpenAI SDK or tool works by 
 <Tabs items={["curl", "Python", "Node.js"]}>
   <Tab value="curl">
     ```bash
-    curl -X POST https://gateway.everstack.ai/v1/chat/completions \
+    curl -X POST https://{instance}.{region}.everstack.ai/v1/chat/completions \
       -H "Content-Type: application/json" \
       -H "Authorization: Bearer YOUR_EVERSTACK_API_KEY" \
       -d '{
@@ -111,7 +111,7 @@ Everstack is OpenAI API-compatible — any existing OpenAI SDK or tool works by 
     import OpenAI from "openai";
 
     const client = new OpenAI({
-      baseURL: "https://gateway.everstack.ai/v1",
+      baseURL: "https://{instance}.{region}.everstack.ai/v1",
       apiKey: "YOUR_EVERSTACK_API_KEY",
     });
 
