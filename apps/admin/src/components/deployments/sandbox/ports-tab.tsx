@@ -427,7 +427,7 @@ export function PortsTab() {
                             />
                             <p className="text-[11px] text-white/40 leading-relaxed">
                                 Protocol: TCP. UDP forwarding is not currently supported by
-                                the Firecracker backend.
+                                the sandbox backend.
                             </p>
                         </div>
                     </div>

@@ -324,7 +324,7 @@ export function SandboxForm({
                 hint={
                   isSelfHosted
                     ? 'Container runtime to use for sandboxes'
-                    : 'Cloud instances support Kubernetes and Firecracker backends'
+                    : 'Cloud instances support Kubernetes and isolated sandbox backends'
                 }
               >
                 <Select
@@ -339,7 +339,7 @@ export function SandboxForm({
                       <SelectItem value="docker">Docker</SelectItem>
                     )}
                     <SelectItem value="kubernetes">Kubernetes</SelectItem>
-                    <SelectItem value="firecracker">Firecracker</SelectItem>
+                    <SelectItem value="firecracker">Isolated Sandbox</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
@@ -782,7 +782,7 @@ export function SandboxForm({
                 ? 'Docker daemon connection and image management'
                 : backend === 'kubernetes'
                   ? 'Kubernetes namespace, auth, and scheduling'
-                  : 'Firecracker microVM paths and pool sizing'
+                  : 'Isolated sandbox paths and pool sizing'
             }
             open={!!openSections.backend}
             onToggle={() => toggle('backend')}
@@ -920,7 +920,7 @@ export function SandboxForm({
                 <div className="grid grid-cols-2 gap-4">
                   <Field
                     label="Binary Path"
-                    hint="Path to the firecracker binary"
+                    hint="Path to the sandbox runtime binary"
                   >
                     <Input
                       value={config.sandbox?.firecracker?.binaryPath ?? ''}

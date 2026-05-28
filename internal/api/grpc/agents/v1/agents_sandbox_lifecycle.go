@@ -76,7 +76,7 @@ func (s *Server) ReviveSandbox(ctx context.Context, req *connect.Request[agentsp
 		return connect.NewResponse(&agentspb.ReviveSandboxResponse{
 			Instance: &agentspb.SandboxInstance{
 				Id:             row.ID,
-				Backend:        row.Backend,
+				Backend:        publicBackendLabel(row.Backend),
 				ContainerId:    row.ContainerID.String,
 				Image:          row.Image,
 				Status:         agentspb.SandboxStatus_SANDBOX_STATUS_PENDING,
@@ -96,7 +96,7 @@ func (s *Server) ReviveSandbox(ctx context.Context, req *connect.Request[agentsp
 	}
 	pbInst := &agentspb.SandboxInstance{
 		Id:             inst.ID,
-		Backend:        inst.Backend,
+		Backend:        publicBackendLabel(inst.Backend),
 		ContainerId:    inst.ContainerID,
 		Image:          inst.Config.Image,
 		Status:         agentspb.SandboxStatus_SANDBOX_STATUS_RUNNING,

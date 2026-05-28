@@ -165,8 +165,8 @@ export function NetworkTab() {
                                             DNS queries will appear here as the sandbox makes outbound requests.
                                             If you expected events but see none, check the sandbox events tab
                                             for <span className="font-mono text-white/70">network.config</span>
-                                            entries from the firecracker agent &mdash; they show whether the
-                                            per-VM iptables and DNS proxy actually came up.
+                                            entries from the sandbox agent &mdash; they show whether the
+                                            per-sandbox iptables and DNS proxy actually came up.
                                         </>
                                     )}
                                 </p>

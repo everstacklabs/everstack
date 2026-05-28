@@ -47,7 +47,7 @@ The lifecycle type determines how long the agent's execution environment persist
 
 **Ephemeral** (`EPHEMERAL`) -- the agent has no persistent environment. Each session starts clean. State is only preserved through the memory system. This is the default and works well for most conversational and task-based agents.
 
-**Persistent** (`PERSISTENT`) -- the agent gets a dedicated Firecracker micro-VM that survives across sessions. The sandbox retains its filesystem, installed packages, running processes, and any local state. When the agent is not actively running a turn, it moves to `idle`. It can be put to `sleeping` to stop the sandbox while preserving state, and wakes automatically when a new message arrives.
+**Persistent** (`PERSISTENT`) -- the agent gets a dedicated, fully isolated sandbox that survives across sessions. The sandbox retains its filesystem, installed packages, running processes, and any local state. When the agent is not actively running a turn, it moves to `idle`. It can be put to `sleeping` to stop the sandbox while preserving state, and wakes automatically when a new message arrives.
 
 Use persistent agents when the agent needs to maintain a development environment, run background processes, keep large datasets loaded, or preserve complex local state between conversations.
 

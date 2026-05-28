@@ -75,8 +75,8 @@
   },
   "sideEffects": false,
   "scripts": {
-    "build": "buf generate ../../proto",
-    "generate": "buf generate ../../proto",
+    "build": "buf generate ../../proto --exclude-path everstack/firecracker",
+    "generate": "buf generate ../../proto --exclude-path everstack/firecracker",
     "clean": "rm -rf everstack .turbo node_modules google protoc-gen-openapiv2 validate cjs types es esquery"
   },
   "dependencies": {

@@ -12,7 +12,7 @@ Unlike a single function call or a fixed workflow, an agent decides its own path
 
 - **Tool chaining.** Agents can call any combination of 45+ built-in tools across sandbox execution, browser automation, web search, file management, memory, and storage. Each tool result feeds back into the model context for the next decision.
 
-- **Persistent or ephemeral execution.** Ephemeral agents spin up for a single session and tear down when done. Persistent agents get a dedicated Firecracker sandbox that survives across sessions, with configurable CPU, memory, disk, networking, and SSH access.
+- **Persistent or ephemeral execution.** Ephemeral agents spin up for a single session and tear down when done. Persistent agents get a dedicated, fully isolated sandbox that survives across sessions, with configurable CPU, memory, disk, networking, and SSH access.
 
 - **Memory.** Agents can store and retrieve knowledge across sessions. Memory is scoped (per-agent, per-user, or global) and supports automatic extraction and retrieval so the agent builds context over time without manual prompt engineering.
 

@@ -4169,7 +4169,7 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 		TotalInstances:   int32(len(instances)),
 		RunningInstances: int32(running),
 		MaxSandboxes:     int32(config.MaxSandboxes),
-		Backend:          s.sandboxMgr.BackendName(),
+		Backend:          publicBackendLabel(s.sandboxMgr.BackendName()),
 		MaxCpu:           config.MaxCPU,
 		MaxMemoryMb:      config.MaxMemoryMB,
 		Healthy:          healthy,
@@ -4400,7 +4400,7 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 		Id:             row.ID,
 		SessionId:      row.SessionID,
 		TenantId:       row.TenantID,
-		Backend:        row.Backend,
+		Backend:        publicBackendLabel(row.Backend),
 		ContainerId:    row.ContainerID.String,
 		Image:          row.Image,
 		Status:         sandboxStatusFromString(row.Status),
@@ -5397,12 +5397,29 @@ func spawnNodeReadModelToProto(rm *agentsquery.SpawnTreeNodeReadModel) *agentspb
 // Sandbox Helpers
 // ============================================================================
 
+// publicBackendLabel maps the internal sandbox backend identifier to the
+// label exposed on the public API and SDK. The microVM backends
+// ("firecracker", "firecracker-agent") are reported as the generic
+// "isolated" so responses never disclose the underlying isolation
+// technology; "docker" and "kubernetes" pass through unchanged. Only the
+// wire response is translated — the backend's Name(), the persisted
+// sandbox_instances.backend column, snapshot manifests, and config keys
+// all keep their real values.
+func publicBackendLabel(name string) string {
+	switch name {
+	case "firecracker", "firecracker-agent":
+		return "isolated"
+	default:
+		return name
+	}
+}
+
 func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 	pi := &agentspb.SandboxInstance{
 		Id:                inst.ID,
 		SessionId:         inst.Config.SessionID,
 		TenantId:          inst.Config.TenantID,
-		Backend:           inst.Backend,
+		Backend:           publicBackendLabel(inst.Backend),
 		ContainerId:       inst.ContainerID,
 		Image:             inst.Config.Image,
 		Status:            stringToSandboxStatus(string(inst.Status)),
@@ -5441,7 +5458,7 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 		Id:          rm.ID,
 		SessionId:   rm.SessionID,
 		TenantId:    rm.TenantID,
-		Backend:     rm.Backend,
+		Backend:     publicBackendLabel(rm.Backend),
 		ContainerId: rm.ContainerID,
 		Image:       rm.Image,
 		Status:      stringToSandboxStatus(rm.Status),
