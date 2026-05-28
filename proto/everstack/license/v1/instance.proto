@@ -156,6 +156,20 @@ message UsageReport {
   int64 channel_bindings_count = 20;
   int64 messages_monthly_count = 21;
   int64 storage_bytes = 22;
+
+  // Cumulative flow metrics for the current period (since last reset).
+  // Distinct from the delta fields above (total_requests, total_tokens, etc.
+  // which carry per-report deltas for Stripe metering). These cumulative
+  // values populate usage_totals for the period headline numbers.
+  // Costs are micro-dollars (USD * 1_000_000).
+  int64 cumulative_total_tokens = 23;
+  int64 cumulative_total_requests = 24;
+  int64 cumulative_input_tokens = 25;
+  int64 cumulative_output_tokens = 26;
+  int64 cumulative_cost_micros = 27;
+  int64 cumulative_cache_savings_micros = 28;
+  int64 cumulative_cache_hits = 29;
+  int64 cumulative_cache_misses = 30;
 }
 
 // ReportUsageRequest sends usage metrics from gateway to license service
