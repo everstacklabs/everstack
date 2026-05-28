@@ -144,7 +144,11 @@ Lists or streams lifecycle events for a sandbox.
 evs sandbox exec <sandbox-id> -- <command...> [flags]
 ```
 
-Executes a command inside a running sandbox.
+<Callout type="warn">
+**Coming soon.** The exec endpoint is not yet wired. Use `evs sandbox ssh` to run commands interactively.
+</Callout>
+
+Executes a command inside a running sandbox and returns the output.
 
 | Flag | Description |
 |---|---|
@@ -191,8 +195,8 @@ Prints SSH connection details (host, port, username, key fingerprint) without co
 evs sandbox shell <sandbox-id>
 ```
 
-<Callout type="info">
-Interactive shell over the CLI transport is in progress. Use `evs sandbox ssh` for interactive access now.
+<Callout type="warn">
+**Coming soon.** Use `evs sandbox ssh` for interactive shell access today.
 </Callout>
 
 ### stop / revive / terminate
@@ -203,8 +207,8 @@ evs sandbox revive <sandbox-id>
 evs sandbox terminate <sandbox-id>
 ```
 
-<Callout type="info">
-These lifecycle commands are scaffolded and will be fully wired in an upcoming release. Use `destroy` to remove a sandbox now.
+<Callout type="warn">
+**Coming soon.** These lifecycle commands are not yet wired to the backend. Use `evs sandbox destroy` to remove a sandbox now.
 </Callout>
 
 ### destroy
