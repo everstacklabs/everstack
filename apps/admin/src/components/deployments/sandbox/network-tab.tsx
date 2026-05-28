@@ -1,7 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Iconify } from '@everstack/ui/icons'
 import { Loader } from '@everstack/ui/components'
-import { useGatewayStatus, useEgressEvents, useEgressPolicy } from '@/hooks/deployments/use-sandbox'
+import {
+    useGatewayStatus,
+    useEgressEvents,
+    useEgressPolicy,
+    useSandboxStatsStream,
+} from '@/hooks/deployments/use-sandbox'
 import { useSandboxContext, SandboxPicker } from './sandbox-context'
 import type { EgressEvent } from '@/server/sandbox'
 
@@ -10,6 +15,14 @@ import type { EgressEvent } from '@/server/sandbox'
 type EgressFilter = 'all' | 'allowed' | 'blocked'
 
 const EMPTY_EVENTS: EgressEvent[] = []
+
+function formatBytes(bytes: number): string {
+    if (!bytes || bytes < 0) return '0 B'
+    const k = 1024
+    const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
+    const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)))
+    return `${(bytes / Math.pow(k, i)).toFixed(i === 0 ? 0 : 1)} ${sizes[i]}`
+}
 
 const ACTION_STYLES: Record<string, string> = {
     allowed: 'bg-green-500/20 text-green-400 border-green-500/30',
@@ -31,7 +44,7 @@ const MODE_STYLES: Record<string, string> = {
 
 export function NetworkTab() {
     const { data: gateway, isLoading: gwLoading, error: gwError } = useGatewayStatus()
-    const { activeSandboxId } = useSandboxContext()
+    const { activeSandboxId, activeSessionId } = useSandboxContext()
     const [egressFilter, setEgressFilter] = useState<EgressFilter>('all')
 
     const { data: egressData, isLoading: egressLoading } = useEgressEvents(
@@ -39,6 +52,15 @@ export function NetworkTab() {
         egressFilter !== 'all' ? { action: egressFilter, limit: 100 } : { limit: 100 }
     )
     const { data: egressPolicy } = useEgressPolicy(activeSandboxId)
+
+    // Live data transfer (RX/TX bytes) for the selected sandbox session.
+    // Unlike egress events (DNS allow/block decisions, only logged in
+    // whitelist mode), byte counters populate in every network mode.
+    const { latestStats, isStreaming, start, stop } = useSandboxStatsStream(activeSessionId)
+    useEffect(() => {
+        if (activeSessionId) start()
+        return () => stop()
+    }, [activeSessionId]) // eslint-disable-line react-hooks/exhaustive-deps
 
     const egressEvents = egressData?.events ?? EMPTY_EVENTS
 
@@ -112,6 +134,45 @@ export function NetworkTab() {
                     </div>
                 ) : (
                     <div className="p-4 space-y-4">
+                        {/* Data transfer (live RX/TX) */}
+                        <div>
+                            <div className="flex items-center gap-2 mb-2">
+                                <Iconify.Icon icon="heroicons:arrows-up-down" className="size-3.5 text-brand-secondary-400" />
+                                <span className="text-xs text-white/50 uppercase font-medium">Data Transfer</span>
+                                {isStreaming && (
+                                    <span className="flex items-center gap-1 text-[10px] text-green-400">
+                                        <span className="size-1.5 rounded-full bg-green-500 animate-pulse" />
+                                        Live
+                                    </span>
+                                )}
+                            </div>
+                            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                                <DataTransferCard
+                                    label="Ingress"
+                                    sublabel="received (RX)"
+                                    icon="heroicons:arrow-down-tray"
+                                    value={latestStats?.networkRxBytes ?? 0}
+                                />
+                                <DataTransferCard
+                                    label="Egress"
+                                    sublabel="transmitted (TX)"
+                                    icon="heroicons:arrow-up-tray"
+                                    value={latestStats?.networkTxBytes ?? 0}
+                                />
+                                <DataTransferCard
+                                    label="Total"
+                                    sublabel="in + out"
+                                    icon="heroicons:arrows-up-down"
+                                    value={(latestStats?.networkRxBytes ?? 0) + (latestStats?.networkTxBytes ?? 0)}
+                                />
+                            </div>
+                            {!latestStats && (
+                                <p className="mt-2 text-xs text-white/30">
+                                    Waiting for live stats from the sandbox agent…
+                                </p>
+                            )}
+                        </div>
+
                         {/* Egress policy */}
                         {egressPolicy && (
                             <div>
@@ -212,6 +273,26 @@ export function NetworkTab() {
                     </div>
                 )}
             </div>
+        </div>
+    )
+}
+
+// ─── Data Transfer Card ─────────────────────────────────────────────
+
+function DataTransferCard({ label, sublabel, icon, value }: {
+    label: string
+    sublabel: string
+    icon: string
+    value: number
+}) {
+    return (
+        <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/50 p-3">
+            <div className="flex items-center gap-1.5 mb-1">
+                <Iconify.Icon icon={icon} className="size-3.5 text-white/40" />
+                <span className="text-xs text-white/50">{label}</span>
+            </div>
+            <p className="text-xl font-bold text-white font-mono">{formatBytes(value)}</p>
+            <p className="text-[10px] text-white/30">{sublabel}</p>
         </div>
     )
 }
