@@ -7,7 +7,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/everstacklabs/everstack/cmd/auth"
 	"github.com/everstacklabs/everstack/cmd/build"
+	cliconfig "github.com/everstacklabs/everstack/cmd/cli_config"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/cmd/memory"
 	"github.com/everstacklabs/everstack/cmd/migrate"
@@ -107,6 +109,20 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(otel.New())
 	rootCmd.AddCommand(memory.New())
 	rootCmd.AddCommand(sandbox.New())
+
+	// User-facing cloud CLI commands.
+	authCmd := auth.New()
+	rootCmd.AddCommand(authCmd)
+	rootCmd.AddCommand(cliconfig.New())
+
+	// Top-level aliases so users can type `evs login` / `evs whoami` / `evs logout`
+	// without the `auth` prefix.
+	for _, sub := range authCmd.Commands() {
+		alias := *sub
+		alias.Hidden = false
+		rootCmd.AddCommand(&alias)
+	}
+
 	registerInternalCommands(rootCmd)
 	return rootCmd
 }

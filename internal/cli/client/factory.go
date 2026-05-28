@@ -1,0 +1,153 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
+)
+
+const defaultTimeout = 30 * time.Second
+
+// Options configure the client factory.
+type Options struct {
+	// APIURL is the base URL of the Everstack API (e.g. https://api.everstack.ai).
+	APIURL string
+	// AccessToken is a Bearer JWT from device-auth.
+	AccessToken string
+	// APIKey is a raw API key for x-mf-api-key auth.
+	// One of AccessToken or APIKey must be set (unless used for unauthenticated calls like device-auth).
+	APIKey string
+	// OrgID is the organization ID injected as x-mf-org-id (optional, for multi-org users).
+	OrgID string
+	// TenantID is the tenant ID injected as x-mf-tenant-id (optional).
+	TenantID string
+	// Timeout is the default per-call timeout. Defaults to 30s.
+	Timeout time.Duration
+	// Debug enables verbose request logging to stderr.
+	Debug bool
+}
+
+// WhoamiResult is a simple identity summary returned by Whoami.
+type WhoamiResult struct {
+	Email   string
+	UserID  string
+	OrgSlug string
+	OrgID   string
+	OrgName string
+}
+
+// Factory creates typed Connect clients pre-wired with auth.
+type Factory struct {
+	opts       Options
+	httpClient *http.Client
+}
+
+// New creates a Factory from the given options.
+func New(opts Options) *Factory {
+	if opts.Timeout <= 0 {
+		opts.Timeout = defaultTimeout
+	}
+	return &Factory{
+		opts:       opts,
+		httpClient: &http.Client{Timeout: opts.Timeout},
+	}
+}
+
+// Auth returns a Connect client for the AuthService.
+func (f *Factory) Auth() authconnect.AuthServiceClient {
+	return authconnect.NewAuthServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// connectOptions returns the standard set of Connect client options for this factory.
+func (f *Factory) connectOptions() []connect.ClientOption {
+	return []connect.ClientOption{
+		connect.WithInterceptors(f.authInterceptor()),
+	}
+}
+
+// authInterceptor injects authentication headers on every outbound call.
+// Bearer JWT (device-auth) goes into Authorization header.
+// Raw API key goes into x-mf-api-key (POR-58 will rename this to x-evs-api-key after
+// server-side dual-accept is deployed).
+func (f *Factory) authInterceptor() connect.UnaryInterceptorFunc {
+	return func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			h := req.Header()
+			if f.opts.AccessToken != "" {
+				h.Set("Authorization", "Bearer "+f.opts.AccessToken)
+			} else if f.opts.APIKey != "" {
+				h.Set("x-mf-api-key", f.opts.APIKey)
+			}
+			if f.opts.OrgID != "" {
+				h.Set("x-mf-org-id", f.opts.OrgID)
+			}
+			if f.opts.TenantID != "" {
+				h.Set("x-mf-tenant-id", f.opts.TenantID)
+			}
+			return next(ctx, req)
+		}
+	}
+}
+
+// Whoami calls GetSession and returns a summary of the authenticated identity.
+func (f *Factory) Whoami(ctx context.Context) (*WhoamiResult, error) {
+	resp, err := f.Auth().GetSession(ctx, connect.NewRequest(&authv1.GetSessionRequest{}))
+	if err != nil {
+		return nil, MapError(err)
+	}
+	user := resp.Msg.GetUser()
+	if user == nil {
+		return nil, fmt.Errorf("server returned an empty session")
+	}
+	result := &WhoamiResult{
+		UserID: user.GetUser().GetId(),
+		Email:  user.GetUser().GetEmail(),
+	}
+	if orgs := user.GetOrganizations(); len(orgs) > 0 {
+		result.OrgID = orgs[0].GetId()
+		result.OrgSlug = orgs[0].GetSlug()
+		result.OrgName = orgs[0].GetName()
+	}
+	return result, nil
+}
+
+// MapError converts a Connect/gRPC error into a human-readable CLI error.
+func MapError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var connectErr *connect.Error
+	if errors.As(err, &connectErr) {
+		code := connectErr.Code()
+		msg := connectErr.Message()
+		switch code {
+		case connect.CodeUnauthenticated:
+			return fmt.Errorf("not authenticated - run `evs login` first")
+		case connect.CodePermissionDenied:
+			return fmt.Errorf("permission denied: %s", msg)
+		case connect.CodeNotFound:
+			return fmt.Errorf("not found: %s", msg)
+		case connect.CodeAlreadyExists:
+			return fmt.Errorf("already exists: %s", msg)
+		case connect.CodeInvalidArgument:
+			return fmt.Errorf("invalid argument: %s", msg)
+		case connect.CodeResourceExhausted:
+			return fmt.Errorf("rate limited: %s", msg)
+		case connect.CodeUnavailable:
+			return fmt.Errorf("server unavailable - check your API URL or try again")
+		default:
+			if msg != "" {
+				return fmt.Errorf("%s", msg)
+			}
+			return fmt.Errorf("API error (%s)", strings.ToLower(code.String()))
+		}
+	}
+	return err
+}
