@@ -91,10 +91,11 @@ func (noopLicenseMonitor) GetSpendLimitStatus() (float64, float64, float64, bool
 func (noopLicenseMonitor) Subscribe(func(LicenseState)) {}
 
 // PersistentMonitor extensions
-func (noopLicenseMonitor) InitUsageSyncer(string)                       {}
-func (noopLicenseMonitor) SetSyncerCredentials(string, string, []byte)  {}
-func (noopLicenseMonitor) SetSyncerM2MConfig(*m2m.Config)               {}
-func (noopLicenseMonitor) SetLimitsUpdateCallback(LimitsUpdateCallback) {}
+func (noopLicenseMonitor) InitUsageSyncer(string)                         {}
+func (noopLicenseMonitor) SetSyncerCredentials(string, string, []byte)    {}
+func (noopLicenseMonitor) SetSyncerM2MConfig(*m2m.Config)                 {}
+func (noopLicenseMonitor) SetSyncerCountsProvider(ResourceCountsProvider) {}
+func (noopLicenseMonitor) SetLimitsUpdateCallback(LimitsUpdateCallback)   {}
 
 // ---------------------------------------------------------------------------
 // noopInstanceManager

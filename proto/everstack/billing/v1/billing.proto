@@ -163,6 +163,29 @@ message GetUsageResponse {
   google.protobuf.Timestamp period_end = 3;
 }
 
+// GetUsageHistoryRequest - Get time-series usage data for charts
+message GetUsageHistoryRequest {
+  string organization_id = 1;
+  // Optional instance filter. Empty = aggregate across all instances.
+  optional string instance_id = 2;
+  google.protobuf.Timestamp from_date = 3;
+  google.protobuf.Timestamp to_date = 4;
+  // Optional metric type filter. Empty = return all metric types.
+  repeated string metric_types = 5;
+}
+
+// UsageHistoryPoint - One daily data point for a metric
+message UsageHistoryPoint {
+  google.protobuf.Timestamp date = 1;
+  string metric_type = 2;
+  string instance_id = 3; // empty when aggregated
+  int64 value = 4;
+}
+
+message GetUsageHistoryResponse {
+  repeated UsageHistoryPoint points = 1;
+}
+
 // ReportUsageRequest - Report usage for metered billing
 message ReportUsageRequest {
   string organization_id = 1;
@@ -186,6 +209,27 @@ message ReportOverageUsageResponse {
   bool success = 1;
   int64 total_tokens = 2;
   int64 total_requests = 3;
+}
+
+// ReportInstanceSnapshotRequest records a per-instance resource snapshot.
+// Called by the license service when a gateway reports its usage.
+message ReportInstanceSnapshotRequest {
+  string organization_id = 1;
+  string instance_id = 2;
+  // Counts at the time of this snapshot
+  int64 agents_count = 3;
+  int64 persistent_agents_count = 4;
+  int64 concurrent_running_count = 5;
+  int64 dataset_items_count = 6;
+  int64 eval_runs_monthly_count = 7;
+  int64 annotation_queues_count = 8;
+  int64 channel_bindings_count = 9;
+  int64 messages_monthly_count = 10;
+  int64 storage_bytes = 11;
+}
+
+message ReportInstanceSnapshotResponse {
+  bool success = 1;
 }
 
 // SyncPlansRequest - Sync plans from config to Stripe
