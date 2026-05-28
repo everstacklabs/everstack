@@ -31,11 +31,31 @@ func (m *SandboxManager) LiveAccruedCost(ctx context.Context, tenantID string) (
 	}
 }
 
+// captureNetworkBytes samples the backend's cumulative network counters for
+// an instance and stashes them on the Instance. Must be called BEFORE the VM
+// is torn down — once it's destroyed the counters are gone. Best-effort: a
+// failed sample leaves the previously-captured value in place.
+func (m *SandboxManager) captureNetworkBytes(ctx context.Context, inst *Instance) {
+	if m == nil || inst == nil || m.backend == nil {
+		return
+	}
+	if err != nil || stats == nil {
+		return
+	}
+	if stats.NetworkRxBytes > 0 {
+		inst.LastNetworkRxBytes = stats.NetworkRxBytes
+	}
+	if stats.NetworkTxBytes > 0 {
+		inst.LastNetworkTxBytes = stats.NetworkTxBytes
+	}
+}
+
 func (m *SandboxManager) recordUsageSnapshot(
 	ctx context.Context,
 	periodStart, periodEnd time.Time,
 	lifecycleEvent EventType,
 	reason string,
+	networkRxBytes, networkTxBytes int64,
 ) {
 	if m.db == nil {
 		return
@@ -79,15 +99,32 @@ func (m *SandboxManager) recordUsageSnapshot(
 	if err != nil {
 	}
 
+	const q = `
+		INSERT INTO sandbox_usage_records (
+			sandbox_id, session_id, tenant_id, backend, lifecycle_event, reason,
+			period_start, period_end, duration_seconds,
+			cpu_limit, memory_mb, disk_mb,
+			pricing, cost_total_usd,
+			network_rx_bytes, network_tx_bytes
+		) VALUES (
+			$1, $2, $3, $4, $5, $6,
+			$7, $8, $9,
+			$10, $11, $12,
+			$13, $14,
+			$15, $16
+		)`
+
 	usageMetadata := map[string]interface{}{
-		"session_id":      sessionID,
-		"backend":         backend,
-		"lifecycle_event": lifecycleEvent,
-		"reason":          reason,
-		"cpu_limit":       cfg.CPULimit,
-		"memory_mb":       cfg.MemoryMB,
-		"disk_mb":         cfg.DiskMB,
-		"pricing":         pricingSnapshot,
+		"session_id":       sessionID,
+		"backend":          backend,
+		"lifecycle_event":  lifecycleEvent,
+		"reason":           reason,
+		"cpu_limit":        cfg.CPULimit,
+		"memory_mb":        cfg.MemoryMB,
+		"disk_mb":          cfg.DiskMB,
+		"network_rx_bytes": networkRxBytes,
+		"network_tx_bytes": networkTxBytes,
+		"pricing":          pricingSnapshot,
 	}
 	usageKey := fmt.Sprintf(
 		sandboxID,

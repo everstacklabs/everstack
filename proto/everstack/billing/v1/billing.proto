@@ -170,6 +170,9 @@ message GetUsageResponse {
   int64 cache_misses = 7;
   int64 input_tokens = 8;
   int64 output_tokens = 9;
+  // Sandbox network data transfer this period (bytes).
+  int64 network_rx_bytes = 10;
+  int64 network_tx_bytes = 11;
 }
 
 // GetUsageHistoryRequest - Get time-series usage data for charts
@@ -247,6 +250,8 @@ message ReportInstanceSnapshotRequest {
   int64 cumulative_cache_savings_micros = 17;
   int64 cumulative_cache_hits = 18;
   int64 cumulative_cache_misses = 19;
+  int64 cumulative_network_rx_bytes = 20;
+  int64 cumulative_network_tx_bytes = 21;
 }
 
 message ReportInstanceSnapshotResponse {

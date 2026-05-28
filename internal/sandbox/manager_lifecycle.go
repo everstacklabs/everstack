@@ -125,6 +125,12 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		return fmt.Errorf("failed to prepare sandbox data dir for snapshot: %w", err)
 	}
 
+	// Sample network counters while the VM is still alive — Destroy below
+	// (Phase 2b) frees them, and metering happens afterward.
+	if wasRunning {
+		m.captureNetworkBytes(ctx, inst)
+	}
+
 	// Phase 2a: Snapshot /trooper → <data-dir>/<sandbox-id>/trooper.tar.gz
 	snapshotPath := filepath.Join(m.dataDir(), sandboxID, "trooper.tar.gz")
 	if err := os.MkdirAll(filepath.Dir(snapshotPath), 0755); err != nil {
@@ -560,6 +566,10 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 				terminatedAt,
 				EventSandboxTerminated,
 				"terminated",
+				// Terminate finalize runs after the VM is gone — no live
+				// counters to sample. Data transfer was already metered at
+				// the preceding stop/destroy event.
+				0, 0,
 			)
 		}
 	}

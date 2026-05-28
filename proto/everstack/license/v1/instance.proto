@@ -170,6 +170,11 @@ message UsageReport {
   int64 cumulative_cache_savings_micros = 28;
   int64 cumulative_cache_hits = 29;
   int64 cumulative_cache_misses = 30;
+
+  // Cumulative sandbox network data transfer this period (bytes), summed
+  // across the instance's sandboxes from the usage ledger.
+  int64 cumulative_network_rx_bytes = 31;
+  int64 cumulative_network_tx_bytes = 32;
 }
 
 // ReportUsageRequest sends usage metrics from gateway to license service

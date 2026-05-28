@@ -192,6 +192,13 @@ type Instance struct {
 	// the sandbox's lifetime. Empty for legacy rows that predate the
 	// backfill.
 	ShortCode string `json:"short_code,omitempty"`
+
+	// LastNetworkRxBytes / LastNetworkTxBytes hold the most recent
+	// cumulative network counters sampled from the backend. Captured just
+	// before teardown (the VM's counters are gone once it's destroyed) so
+	// usage metering can persist the sandbox's lifetime data transfer.
+	LastNetworkRxBytes int64 `json:"last_network_rx_bytes,omitempty"`
+	LastNetworkTxBytes int64 `json:"last_network_tx_bytes,omitempty"`
 }
 
 // ExecRequest defines a command to run inside a sandbox.
