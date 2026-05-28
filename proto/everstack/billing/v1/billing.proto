@@ -161,6 +161,15 @@ message GetUsageResponse {
   repeated UsageMetric metrics = 1;
   google.protobuf.Timestamp period_start = 2;
   google.protobuf.Timestamp period_end = 3;
+
+  // Cost & cache breakdown for the current period (not quota-shaped).
+  // Costs are in micro-dollars (USD * 1_000_000) to preserve sub-cent precision.
+  int64 estimated_cost_micros = 4;
+  int64 cache_savings_micros = 5;
+  int64 cache_hits = 6;
+  int64 cache_misses = 7;
+  int64 input_tokens = 8;
+  int64 output_tokens = 9;
 }
 
 // GetUsageHistoryRequest - Get time-series usage data for charts
@@ -216,7 +225,7 @@ message ReportOverageUsageResponse {
 message ReportInstanceSnapshotRequest {
   string organization_id = 1;
   string instance_id = 2;
-  // Counts at the time of this snapshot
+  // Counts at the time of this snapshot (absolute gauges)
   int64 agents_count = 3;
   int64 persistent_agents_count = 4;
   int64 concurrent_running_count = 5;
@@ -226,6 +235,18 @@ message ReportInstanceSnapshotRequest {
   int64 channel_bindings_count = 9;
   int64 messages_monthly_count = 10;
   int64 storage_bytes = 11;
+
+  // Cumulative flow metrics for the current period (since the gateway's
+  // last reset). Stored in usage_totals with replace semantics, summed
+  // across instances on read. Costs are micro-dollars.
+  int64 cumulative_total_tokens = 12;
+  int64 cumulative_total_requests = 13;
+  int64 cumulative_input_tokens = 14;
+  int64 cumulative_output_tokens = 15;
+  int64 cumulative_cost_micros = 16;
+  int64 cumulative_cache_savings_micros = 17;
+  int64 cumulative_cache_hits = 18;
+  int64 cumulative_cache_misses = 19;
 }
 
 message ReportInstanceSnapshotResponse {
