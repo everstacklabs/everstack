@@ -161,6 +161,7 @@ flowchart TB
 | **Monitoring** | Track token usage. When the context window fills, compact it in three tiers: summarize, prune, then hard-limit. |
 | **Digestion**  | Summarize completed sessions into digests and broadcast them to related agents.                                 |
 
+**Sandboxes** — Agents can create isolated environments to run code. Three backends are available: Docker containers (development), hardware-isolated sandboxes (production), and Kubernetes pods (enterprise). Each sandbox supports file I/O, git, shell access, port exposure, and cron scheduling.
 
 ---
 

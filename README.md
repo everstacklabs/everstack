@@ -64,7 +64,7 @@ Everstack includes a full agent runtime for building and operating AI agents in 
 **Sandbox backends:**
 
 - **Docker** — Local development and simple deployments.
-- **Firecracker microVMs** — Production-grade isolation via lightweight VMs. Remote hosts managed by [`services/firecracker-agent`](./services/firecracker-agent/) over gRPC.
+- **Isolated sandboxes** — Production-grade, hardware-level isolation. Remote sandbox hosts managed over gRPC.
 - **Kubernetes** — Pod-based sandboxes for orchestrated environments.
 
 Sandboxes persist across agent follow-up messages, auto-recreate if they become unreachable, and support exec, file read/write, port exposure, browser sidecar, and cron scheduling.

@@ -32,7 +32,7 @@ message FunctionExecution {
     string function_id = 1;      // Unique function identifier
     string function_name = 2;    // Human-readable function name
     string runtime = 3;          // Runtime (e.g., "nodejs20", "deno")
-    string backend = 4;          // Isolation backend (e.g., "docker", "firecracker")
+    string backend = 4;          // Isolation backend (e.g., "docker", "isolated")
     string execution_mode = 5;   // "warm" or "cold"
     int64 duration_ms = 6;       // Execution duration in milliseconds
     bool success = 7;            // Whether execution succeeded

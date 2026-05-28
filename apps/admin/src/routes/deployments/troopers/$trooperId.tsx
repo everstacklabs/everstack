@@ -280,7 +280,7 @@ function SandboxTab({ trooper }: { trooper: { id: string; sandbox?: { image: str
     return (
         <div className="space-y-4">
             <div className="flex items-center gap-2 rounded-md bg-brand-main-900/40 border border-brand-main-700/60 px-3 py-2">
-                <span className="text-[11px] text-white/45 uppercase tracking-wider">Micro-VM Image</span>
+                <span className="text-[11px] text-white/45 uppercase tracking-wider">Sandbox Image</span>
                 <span className="text-xs text-zinc-300 font-mono">{TROOPER_VM_IMAGE}</span>
             </div>
 
