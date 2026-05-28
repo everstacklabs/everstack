@@ -10,15 +10,7 @@ The Everstack CLI (`evs`) is a cloud-provider-style tool for managing your Evers
 evs --help
 ```
 
-## Authentication
-
-Before using most commands, authenticate with your account:
-
-```bash
-evs login
-```
-
-This opens a browser-based flow. For CI use `evs login --api-key <key>`.
+## Commands
 
 <Cards>
   <Card title="evs login" href="/cli/login">
@@ -27,19 +19,12 @@ This opens a browser-based flow. For CI use `evs login --api-key <key>`.
   <Card title="evs config" href="/cli/config">
     Manage named profiles, contexts, and configuration values.
   </Card>
-</Cards>
-
-## Sandbox management
-
-<Cards>
   <Card title="evs sandbox" href="/cli/sandbox">
     Create, inspect, exec into, and manage sandbox environments.
   </Card>
 </Cards>
 
-## Self-hosted operations
-
-These commands are for operators running a self-hosted Everstack instance.
+### Self-hosted operator commands
 
 <Cards>
   <Card title="evs serve" href="/cli/serve">
@@ -50,22 +35,33 @@ These commands are for operators running a self-hosted Everstack instance.
   </Card>
 </Cards>
 
+## Installation
+
+```bash
+curl -fsSL https://get.everstack.ai/install.sh | bash
+```
+
+See [installation](/getting-started/installation) for options and manual install steps.
+
 ## Global flags
 
-These flags work on every command:
+These flags are available on every command:
 
 | Flag | Description |
 |---|---|
-| `--output` / `-o` | Output format: `table` (default), `json`, `yaml`, `wide` |
-| `--no-update-check` | Disable automatic update checks |
-| `--config` | Path to a server config file (operator use; repeatable) |
+| `--no-update-check` | Disable automatic update checks (env: `EVS_NO_UPDATE_CHECK`) |
+| `--config` | Path to a server config YAML file (repeatable; self-hosted operator use) |
+| `--help` / `-h` | Help for any command |
+| `--version` / `-v` | Print version and exit |
 
-## Environment variables
+## Authentication flags
 
-| Variable | Description |
+The `sandbox` and `memory` commands accept these flags directly until the global auth layer is fully wired:
+
+| Flag | Description |
 |---|---|
-| `EVS_API_URL` | Everstack API endpoint (default: `https://api.everstack.ai`) |
-| `EVS_API_KEY` | API key for non-interactive authentication |
-| `EVS_ORG` | Default organization slug |
-| `EVS_WORKSPACE` | Default workspace slug |
-| `EVS_OUTPUT` | Default output format |
+| `--api-key` | API key (env: `EVS_API_KEY`) |
+| `--api-url` | API server URL (env: `EVS_API_URL`) |
+| `--tenant-id` | Tenant ID override |
+
+For interactive use, run `evs login` once and credentials are stored automatically. See [evs login](/cli/login).
